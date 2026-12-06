@@ -46,6 +46,18 @@ reproduced in a running Sonarr.
   even when it is empty (`Sonarr.Http/Authentication/ApiKeyAuthenticationHandler.cs`,
   `ParseApiKey`).
 
+## Library reads (step 5b, D16)
+- **Verified:** `GET /api/v5/episode` with no filter answers 400 with an
+  `ErrorModel` body (`Sonarr.Api.V5/Episodes/EpisodeController.cs:52` throws
+  `BadRequestException`; `Sonarr.Http/ErrorManagement/SonarrErrorPipeline.cs:40`
+  writes `ApiException`s as `ErrorModel`), although the spec lists that 400 with
+  no content. We follow the runtime.
+- **Verified:** precedence is `seriesId` (+ `seasonNumber`), then `episodeIds`,
+  then `episodeFileId` (`EpisodeController.cs:34-52`); an unknown `seriesId`
+  gives an empty list, not 404.
+- **Verified:** `GET /api/v5/series?tvdbId=` filters whenever the parameter is
+  present (`Series/SeriesController.cs:127-129`).
+
 ## Episode orderings, season parts and grab overrides (D14)
 
 - **Verified:** one numbering per series. v5 `Series.SeasonType` picks one of the

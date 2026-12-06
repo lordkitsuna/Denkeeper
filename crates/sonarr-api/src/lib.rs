@@ -3,7 +3,9 @@
 mod api_info_resource;
 pub mod case_insensitive;
 mod command_resource;
+mod episode_resource;
 mod error_model;
+mod series_resource;
 mod spec;
 mod validation_failure;
 
@@ -11,6 +13,11 @@ pub use api_info_resource::ApiInfoResource;
 pub use command_resource::{
     CommandRequest, CommandRequestError, CommandResource, sort_for_listing,
 };
+pub use episode_resource::EpisodeResource;
 pub use error_model::ErrorModel;
+pub use series_resource::{
+    SeasonResource, SeasonStatisticsResource, SeasonTypeResource, SeriesResource,
+    SeriesStatisticsResource, at_midnight, poster_url, series_status, series_type,
+};
 pub use spec::OPENAPI_V5;
 pub use validation_failure::{Severity, ValidationFailure};

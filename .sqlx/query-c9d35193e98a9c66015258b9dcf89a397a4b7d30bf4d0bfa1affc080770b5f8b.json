@@ -1,0 +1,427 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT s.id, s.title, s.sort_title, s.clean_title, s.original_title, s.title_slug,\n               s.status AS \"status: SeriesStatus\", s.overview, s.network, s.air_time, s.year, s.runtime,\n               s.first_aired, s.last_aired, s.certification, s.genres, s.original_country,\n               s.original_language, s.images, s.ratings, s.path, r.path AS \"root_folder_path?\",\n               s.series_type AS \"series_type: SeriesType\", s.season_folder, s.monitored,\n               s.monitor_new_items, s.use_scene_numbering, s.quality_profile_id, s.added,\n               array(SELECT t.tag_id FROM series_tags t WHERE t.series_id = s.id ORDER BY t.tag_id)\n                   AS \"tags!\",\n               (SELECT o.kind FROM orderings o WHERE o.series_id = s.id AND o.is_display) AS season_type,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tmdb') AS tmdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'imdb') AS imdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvrage') AS tvrage_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvmaze') AS tvmaze_id,\n               array(SELECT x.external_id FROM series_external_ids x\n                     WHERE x.series_id = s.id AND x.provider = 'mal' ORDER BY x.external_id) AS \"mal_ids!\",\n               array(SELECT x.external_id FROM series_external_ids x\n                     WHERE x.series_id = s.id AND x.provider = 'anilist' ORDER BY x.external_id) AS \"anilist_ids!\"\n        FROM series s\n        LEFT JOIN root_folders r ON r.id = s.root_folder_id\n        WHERE $1::int4[] IS NULL OR s.id = ANY($1)\n        ORDER BY s.sort_title, s.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "sort_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "sort_title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "clean_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "clean_title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "original_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "original_title"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "title_slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "title_slug"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "status: SeriesStatus",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "overview",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "overview"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "network",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "network"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "air_time",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "air_time"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "year",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "year"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "runtime",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "runtime"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "first_aired",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "first_aired"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "last_aired",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "last_aired"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "certification",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "certification"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "genres",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "genres"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "original_country",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "original_country"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "original_language",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "original_language"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "images",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "images"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "ratings",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "ratings"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "root_folder_path?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "root_folders",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
+        "name": "series_type: SeriesType",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "series_type"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "season_folder",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "season_folder"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
+        "name": "monitored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "monitored"
+          }
+        }
+      },
+      {
+        "ordinal": 25,
+        "name": "monitor_new_items",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "monitor_new_items"
+          }
+        }
+      },
+      {
+        "ordinal": 26,
+        "name": "use_scene_numbering",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "use_scene_numbering"
+          }
+        }
+      },
+      {
+        "ordinal": 27,
+        "name": "quality_profile_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "quality_profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 28,
+        "name": "added",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "added"
+          }
+        }
+      },
+      {
+        "ordinal": 29,
+        "name": "tags!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 30,
+        "name": "season_type",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 31,
+        "name": "tmdb_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 32,
+        "name": "tvdb_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 33,
+        "name": "imdb_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 34,
+        "name": "tvrage_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 35,
+        "name": "tvmaze_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 36,
+        "name": "mal_ids!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 37,
+        "name": "anilist_ids!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "c9d35193e98a9c66015258b9dcf89a397a4b7d30bf4d0bfa1affc080770b5f8b"
+}

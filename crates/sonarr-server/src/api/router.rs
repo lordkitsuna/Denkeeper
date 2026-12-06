@@ -5,7 +5,7 @@ use axum::middleware;
 use axum::routing;
 
 use crate::api::api_state::ApiState;
-use crate::api::{api_info, api_key, command_routes};
+use crate::api::{api_info, api_key, command_routes, episode_routes, series_routes};
 
 /// Every `/api` route, behind the API key. Unknown `/api` paths fall through to
 /// the app's 404 without asking for a key, as upstream (routing runs before
@@ -21,6 +21,11 @@ pub fn router(state: ApiState) -> Router {
             "/api/v5/command/{id}",
             routing::get(command_routes::get).delete(command_routes::cancel),
         )
+        .route("/api/v5/series", routing::get(series_routes::list))
+        .route("/api/v5/series/lookup", routing::get(series_routes::lookup))
+        .route("/api/v5/series/{id}", routing::get(series_routes::get))
+        .route("/api/v5/episode", routing::get(episode_routes::list))
+        .route("/api/v5/episode/{id}", routing::get(episode_routes::get))
         .route_layer(middleware::from_fn_with_state(
             state.api_key.clone(),
             api_key::require,

@@ -5,7 +5,10 @@ mod api_info;
 mod api_key;
 mod api_state;
 mod command_routes;
+mod episode_routes;
+mod query;
 mod router;
+mod series_routes;
 
 pub use api_state::ApiState;
 pub use router::router;

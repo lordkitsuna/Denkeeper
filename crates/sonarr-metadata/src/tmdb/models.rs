@@ -194,6 +194,13 @@ pub struct SearchResults {
     pub results: Vec<SearchResult>,
 }
 
+/// `GET /find/{external_id}`: only the series part is read.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FindResults {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub tv_results: Vec<SearchResult>,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct SearchResult {
     pub id: i64,

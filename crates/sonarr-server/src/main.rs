@@ -182,7 +182,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
         };
         let registry = Arc::new(sonarr_server::commands::registry(
             database.pool().clone(),
-            tmdb,
+            tmdb.clone(),
         ));
         let state = AppState {
             health: Arc::new(database.clone()),
@@ -191,6 +191,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
                 pool: database.pool().clone(),
                 registry: registry.clone(),
                 url_base: config.server.url_base.as_str().into(),
+                tmdb,
             },
         };
         let worker = Worker::new(database.pool().clone(), registry, WorkerOptions::default());

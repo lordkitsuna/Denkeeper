@@ -17,6 +17,9 @@ pub enum ApiError {
     Conflict(String),
     /// 415: the body isn't JSON (upstream's `[Consumes("application/json")]`).
     UnsupportedMediaType,
+    /// 503 with an `ErrorModel`: a service the request needs (TMDB) isn't
+    /// configured or isn't answering.
+    Unavailable(String),
     /// Status 500; the detail goes to the log, never to the client
     /// (FINDINGS.md: upstream sends stack traces).
     Database(sonarr_db::sqlx::Error),
@@ -41,6 +44,11 @@ impl IntoResponse for ApiError {
             ApiError::Conflict(message) => {
                 (StatusCode::CONFLICT, Json(ErrorModel::new(message))).into_response()
             }
+            ApiError::Unavailable(message) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(ErrorModel::new(message)),
+            )
+                .into_response(),
             ApiError::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response(),
             ApiError::Database(error) => {
                 tracing::error!(%error, "API request failed on the database");

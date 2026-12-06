@@ -5,6 +5,7 @@ use std::sync::Arc;
 use sonarr_db::Secret;
 use sonarr_db::commands::Registry;
 use sonarr_db::sqlx::PgPool;
+use sonarr_metadata::tmdb::TmdbClient;
 
 #[derive(Debug, Clone)]
 pub struct ApiState {
@@ -15,4 +16,7 @@ pub struct ApiState {
     pub registry: Arc<Registry>,
     /// Prefix for `Location` headers, as in `ServerConfig::url_base`.
     pub url_base: Arc<str>,
+    /// For series lookup; `None` without a TMDB key, and lookups then fail
+    /// with 503.
+    pub tmdb: Option<Arc<TmdbClient>>,
 }

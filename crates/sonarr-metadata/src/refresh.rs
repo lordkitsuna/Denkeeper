@@ -18,7 +18,7 @@ use crate::tmdb::models::{Episode, EpisodeGroup, SeasonDetails, TvDetails};
 use crate::tmdb::{TmdbClient, TmdbError};
 
 /// TMDB serves original-size images here; `remoteUrl` in API v5 `MediaCover`.
-const IMAGE_BASE: &str = "https://image.tmdb.org/t/p/original";
+pub(crate) const IMAGE_BASE: &str = "https://image.tmdb.org/t/p/original";
 
 /// What a refresh changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -336,7 +336,7 @@ fn group_entries(
     (entries, seasons)
 }
 
-fn series_metadata(details: &TvDetails, seasons: &[SeasonDetails]) -> SeriesMetadata {
+pub(crate) fn series_metadata(details: &TvDetails, seasons: &[SeasonDetails]) -> SeriesMetadata {
     let title = details
         .name
         .clone()
@@ -428,13 +428,13 @@ fn last_regular_episode(seasons: &[SeasonDetails]) -> Option<i64> {
         .map(|episode| episode.id)
 }
 
-fn parse_date(text: Option<&str>) -> Option<NaiveDate> {
+pub(crate) fn parse_date(text: Option<&str>) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(text?.trim(), "%Y-%m-%d").ok()
 }
 
 /// Lowercase without a leading article, for sorting. Approximates Sonarr's
 /// `SeriesTitleNormalizer`; the parser step ports the exact rules.
-fn sort_title(title: &str) -> String {
+pub(crate) fn sort_title(title: &str) -> String {
     let lower = title.to_lowercase();
     for article in ["the ", "a ", "an "] {
         if let Some(rest) = lower.strip_prefix(article) {
@@ -446,7 +446,7 @@ fn sort_title(title: &str) -> String {
 
 /// Letters and digits only, lowercase, for matching release names. Approximates
 /// Sonarr's `Parser.CleanSeriesTitle`; the parser step ports the exact rules.
-fn clean_title(title: &str) -> String {
+pub(crate) fn clean_title(title: &str) -> String {
     let mut clean = String::with_capacity(title.len());
     for character in title.chars() {
         if character.is_alphanumeric() {

@@ -150,3 +150,21 @@ async fn search_sends_the_query() {
         fake.seen()[0]
     );
 }
+
+#[tokio::test]
+async fn find_asks_by_external_source_and_keeps_the_id_one_segment() {
+    let fake = FakeTmdb::start().await;
+    fake.serve(
+        "/find/tt0001",
+        json!({"movie_results": [], "tv_results": [{"id": 900001, "name": "Found"}]}),
+    );
+    let client = client(&fake, V3_KEY, Duration::ZERO);
+    let found = client.find("tt0001", "imdb_id").await.unwrap();
+    assert_eq!(found.tv_results[0].id, 900001);
+    assert!(fake.seen()[0].query.contains("external_source=imdb_id"));
+
+    // Anything but letters and digits is dropped, so no other path is reachable.
+    let err = client.find("../tv/1", "tvdb_id").await.unwrap_err();
+    assert!(matches!(err, TmdbError::NotFound(_)), "{err:?}");
+    assert_eq!(fake.seen()[1].path, "/find/tv1");
+}
