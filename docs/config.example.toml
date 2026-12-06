@@ -38,6 +38,13 @@ max_connections = 10
 # SONARR_RS_API_KEY
 # api_key = "0123456789abcdef0123456789abcdef"
 
+[metadata]
+# Your own TMDB key (free for non-commercial use; create one in your TMDB
+# account settings under API). Either the v3 "API Key" or the v4 "API Read
+# Access Token" works. Without one, series can't be refreshed.
+# SONARR_RS_TMDB_API_KEY
+# tmdb_api_key = ""
+
 [log]
 # tracing filter, such as "info" or "sonarr_server=debug". RUST_LOG wins.
 # SONARR_RS_LOG_LEVEL

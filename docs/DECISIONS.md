@@ -247,3 +247,13 @@ coverage → episodes failed. That key is `DEFERRABLE INITIALLY DEFERRED`: check
 at commit, where only the end state counts. Deleting a single episode that has a
 file still fails, at commit. Test: `tests/library.rs`,
 `episodes_with_files_survive_and_series_deletion_cleans_up`.
+
+### G3. rustls deprecates ring's provider (2026-12-06)
+rustls 0.23.48 marks `rustls::crypto::ring::default_provider` deprecated: ring
+has no post-quantum key exchange; only aws-lc-rs (a C library) does. There is no
+other way to get a ring provider, so `sonarr-metadata` uses it under one
+`#[allow(deprecated)]` with the reason. The cost is classical key exchange for
+TLS to TMDB (public metadata); sqlx's rustls/ring setup makes the same choice
+(D9). Revisit when ring gains post-quantum support or when a C dependency is
+acceptable; switching is a one-line provider change plus reqwest's `rustls`
+feature.

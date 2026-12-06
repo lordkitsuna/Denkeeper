@@ -88,3 +88,20 @@ coming metadata refresh, `displayed_episodes`, `episodes_numbered`. Tests: 7 on
 PostgreSQL 19, including the Kim Possible-style merged/split ordering switch;
 the trigger's NULL-on-INSERT bug was caught before commit and replayed to prove
 the test detects it.
+
+## 2026-12-06: Step 5a, TMDB client and series refresh (cloud session)
+New crate `sonarr-metadata`. TMDB v3 client on reqwest with rustls/ring (no
+aws-lc-rs; ring's deprecated provider accepted, G3): v3 keys as `api_key`, v4
+tokens as bearer; 20 requests per second; 429 (with `Retry-After`), 5xx and
+network errors retried three times; errors stripped of URLs so keys never leak.
+Models built from TMDB's published OpenAPI field names, tolerant of nulls and
+additions. `refresh_series` fetches details (with external ids and episode
+groups in one request), seasons and groups, then writes in one transaction:
+series metadata, TVDB/IMDb/TVRage ids (conflicts skipped in a savepoint),
+episodes by TMDB id, removals only without files, the `official` ordering and
+one ordering per episode group (absolute numbering for absolute groups),
+withdrawn orderings removed with display falling back to `official`.
+Migration 4: `orderings` source unique with NULLS NOT DISTINCT (migration 3
+allowed two `official` orderings). Server: `[metadata] tmdb_api_key`,
+`RefreshSeries` command (Sonarr's arguments, long running, clear failure
+without a key). Tests use a fake TMDB server with a fictional show.

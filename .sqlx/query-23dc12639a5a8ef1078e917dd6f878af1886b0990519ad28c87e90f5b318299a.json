@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO ordering_seasons (ordering_id, season_number, title)\n        SELECT $1, s.season_number, s.title FROM unnest($2::int4[], $3::text[]) AS s(season_number, title)\n        ON CONFLICT (ordering_id, season_number) DO UPDATE SET title = EXCLUDED.title\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "23dc12639a5a8ef1078e917dd6f878af1886b0990519ad28c87e90f5b318299a"
+}

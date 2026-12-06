@@ -28,16 +28,18 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (API v5 harness): fmt clean, clippy 0 warnings, 63 tests passed
-(sonarr-api 11, sonarr-db 6, sonarr-server 40 lib, 3 bin, 3 in
-`tests/listeners.rs`), 0 failed. Database suites: sonarr-db 22 (commands 15,
-library 7), api_v5 5 passed.
+Baseline (TMDB refresh): fmt clean, clippy 0 warnings, 78 tests passed
+(sonarr-api 11, sonarr-db 6, sonarr-metadata 5 unit + 7 `tests/tmdb_client.rs`,
+sonarr-server 43 lib, 3 bin, 3 in `tests/listeners.rs`), 0 failed. Database
+suites: sonarr-db 23 (commands 15, library 8), sonarr-metadata refresh 5,
+api_v5 5 passed. No test calls TMDB: `tests/support` is a fake TMDB server.
 
 Database suite: needs a PostgreSQL 19 server; never commit connection details.
 Run them separately from the regular suite, never in parallel with it:
 ```
 DATABASE_URL=postgres://... cargo test -p sonarr-db --features db-tests --locked
 DATABASE_URL=postgres://... cargo test -p sonarr-server --features db-tests --test api_v5 --locked
+DATABASE_URL=postgres://... cargo test -p sonarr-metadata --features db-tests --test refresh --locked
 ```
 Each `#[sqlx::test]` creates and drops its own database, so the role needs
 `CREATEDB`. In a cloud session, install `postgresql-19` from apt.postgresql.org
@@ -60,7 +62,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/app.rs`: the router, URL base handling.
   - `src/client_info.rs`: connection peer and trusted `X-Forwarded-*` → `ClientInfo`.
   - `src/ping.rs`: `GET`/`HEAD /ping`, database health cached 5 s.
-  - `src/commands.rs`: built-in command registry (`MessagingCleanup` so far).
+  - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`).
   - `src/app_state.rs`: `AppState` (health check + `ApiState`).
   - `src/api/`: `/api` routes: `router.rs` (route table, key check),
     `api_key.rs`, `api_error.rs` (Sonarr error shapes), `command_routes.rs`.
@@ -72,6 +74,12 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/case_insensitive.rs`: case-insensitive JSON input, as Sonarr's STJson.
   - `src/command_resource.rs`, `error_model.rs`, `validation_failure.rs`,
     `api_info_resource.rs`: resources.
+- `crates/sonarr-metadata/`: metadata providers (D13).
+  - `src/tmdb/tmdb_client.rs`: TMDB v3 client (pacing, bounded retries,
+    errors without the key); `src/tmdb/models.rs`: the response fields used.
+  - `src/refresh.rs`: `refresh_series`: fetch everything, then one
+    transaction (metadata, external ids, episodes, aired + episode-group orderings).
+  - `tests/support/`: fake TMDB server; `tests/refresh.rs` (`db-tests`).
 - `crates/sonarr-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations).
   - `src/secret.rs`: `Secret`, a string kept out of logs.

@@ -1,20 +1,30 @@
 //! Commands built into the server. Later steps register theirs here too.
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use sonarr_db::commands::{self, CommandError, CommandFlags, Registry};
+use serde::Deserialize;
+use serde_json::Value;
+use sonarr_db::commands::{self, Command, CommandError, CommandFlags, HandlerResult, Registry};
+use sonarr_db::library::{self, MetadataProvider};
 use sonarr_db::sqlx::PgPool;
+use sonarr_metadata::tmdb::TmdbClient;
 
 /// How long finished commands are kept (Sonarr: one day).
 const KEEP_FINISHED: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// The registry of every command this build can run.
-pub fn registry(pool: PgPool) -> Registry {
+const NO_TMDB_KEY: &str =
+    "No TMDB API key configured: set [metadata] tmdb_api_key or SONARR_RS_TMDB_API_KEY";
+
+/// The registry of every command this build can run. `tmdb` is `None` when no
+/// TMDB key is configured; refreshes then fail with a message saying so.
+pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
     let mut registry = Registry::new();
     // Sonarr's `MessagingCleanupCommand`. Sonarr schedules it every 5 minutes;
     // the scheduler arrives in a later step, until then it runs when pushed.
+    let cleanup_pool = pool.clone();
     registry.register("MessagingCleanup", CommandFlags::default(), move |_| {
-        let pool = pool.clone();
+        let pool = cleanup_pool.clone();
         async move {
             let removed = commands::trim(&pool, KEEP_FINISHED)
                 .await
@@ -22,5 +32,131 @@ pub fn registry(pool: PgPool) -> Registry {
             Ok(Some(format!("Removed {removed} finished commands")))
         }
     });
+    // Sonarr's `RefreshSeriesCommand`: long running, so exclusive commands wait.
+    let refresh_flags = CommandFlags {
+        is_long_running: true,
+        ..CommandFlags::default()
+    };
+    registry.register("RefreshSeries", refresh_flags, move |command| {
+        let pool = pool.clone();
+        let tmdb = tmdb.clone();
+        async move { refresh(&pool, tmdb.as_deref(), &command).await }
+    });
     registry
+}
+
+/// `RefreshSeriesCommand`'s arguments: `seriesIds`, or the older single
+/// `seriesId`, in any letter case. Neither means every series.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RefreshArguments {
+    #[serde(default)]
+    series_ids: Vec<i32>,
+    #[serde(default)]
+    series_id: Option<i32>,
+}
+
+fn series_to_refresh(body: &Value) -> Result<Vec<i32>, CommandError> {
+    let arguments = sonarr_api::case_insensitive::from_value::<RefreshArguments>(body.clone())
+        .map_err(|error| CommandError::new(format!("Invalid RefreshSeries arguments: {error}")))?;
+    let mut ids = arguments.series_ids;
+    if ids.is_empty() {
+        ids.extend(arguments.series_id.filter(|id| *id > 0));
+    }
+    Ok(ids)
+}
+
+async fn refresh(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) -> HandlerResult {
+    let Some(tmdb) = tmdb else {
+        return Err(CommandError::new(NO_TMDB_KEY.to_owned()));
+    };
+    let mut ids = series_to_refresh(&command.body)?;
+    if ids.is_empty() {
+        ids = library::series_ids_by_provider(pool, MetadataProvider::Tmdb)
+            .await
+            .map_err(|error| CommandError::new(format!("Could not list series: {error}")))?;
+    }
+    // One series failing doesn't stop the others; the command fails at the end
+    // if any did, naming them.
+    let mut failures = Vec::new();
+    for id in &ids {
+        if let Err(error) = sonarr_metadata::refresh_series(pool, tmdb, *id).await {
+            tracing::warn!(series_id = id, %error, "series refresh failed");
+            failures.push(format!("series {id}: {error}"));
+        }
+    }
+    if failures.is_empty() {
+        return Ok(Some("Completed".to_owned()));
+    }
+    Err(CommandError {
+        message: format!(
+            "Refreshed {} of {} series",
+            ids.len() - failures.len(),
+            ids.len()
+        ),
+        detail: Some(failures.join("\n")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use serde_json::json;
+    use sonarr_db::commands::{CommandResult, Priority, Status, Trigger};
+    use sonarr_db::sqlx::postgres::PgPoolOptions;
+
+    #[test]
+    fn series_ids_come_from_either_upstream_spelling() {
+        assert_eq!(
+            series_to_refresh(&json!({"seriesIds": [3, 1]})).unwrap(),
+            vec![3, 1]
+        );
+        assert_eq!(series_to_refresh(&json!({"SeriesId": 7})).unwrap(), vec![7]);
+        assert_eq!(
+            series_to_refresh(&json!({"seriesId": 0})).unwrap(),
+            Vec::<i32>::new()
+        );
+        assert_eq!(series_to_refresh(&json!({})).unwrap(), Vec::<i32>::new());
+        assert!(series_to_refresh(&json!({"seriesIds": "all"})).is_err());
+    }
+
+    #[tokio::test]
+    async fn refresh_without_a_tmdb_key_fails_with_instructions() {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://127.0.0.1:1/unused")
+            .unwrap();
+        let registry = registry(pool, None);
+        let command = Command {
+            id: 1,
+            name: "RefreshSeries".to_owned(),
+            body: json!({}),
+            priority: Priority::Normal,
+            trigger: Trigger::Manual,
+            status: Status::Started,
+            result: CommandResult::Unknown,
+            message: None,
+            exception: None,
+            requires_disk_access: false,
+            is_exclusive: false,
+            is_long_running: true,
+            send_updates_to_client: true,
+            update_scheduled_task: true,
+            client_user_agent: None,
+            queued_at: Utc::now(),
+            started_at: None,
+            ended_at: None,
+            state_changed_at: Utc::now(),
+            attempts: 1,
+            max_attempts: 2,
+            suppress_messages: false,
+        };
+        let definition = registry.get("refreshseries").unwrap();
+        assert!(
+            definition.flags.is_long_running,
+            "long running, as upstream"
+        );
+        let error = definition.start(command).await.unwrap_err();
+        assert!(error.message.contains("tmdb_api_key"), "{}", error.message);
+    }
 }
