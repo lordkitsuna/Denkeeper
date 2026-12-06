@@ -15,11 +15,11 @@ reason. Cases upstream marks `Ignore` are skipped as upstream skips them
 (none so far). Tests upstream writes without cases (`[Test]` methods) are
 ported by hand in the matching file under `tests/`.
 
-## Waiting for a later step
+## Ported elsewhere
 
-| Fixture | Why |
+| Fixture | Where |
 |---|---|
-| `ValidateParsedEpisodeInfoFixture` | Checks a parse against a library series (`Series.SeriesType`); it moves with upstream's `ParsingService` into the matching step. |
+| `ValidateParsedEpisodeInfoFixture` | It checks a parse against a library series, so it lives with matching: `crates/sonarr-matching/tests/matching.rs` (`specials_by_title_and_daily_rules`: a daily release matches nothing for a standard series and its episode for a daily one). Upstream's other two cases (not daily, warning logging) have no separate behaviour here. |
 
 ## Behaving differently from upstream
 

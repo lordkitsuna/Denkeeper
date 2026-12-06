@@ -1,0 +1,441 @@
+//! Which episodes a release is, read in every ordering of the series (D14,
+//! D21). The per-number rules follow upstream's `ParsingService.GetEpisodes`
+//! (GPLv3, Copyright Team Sonarr); choosing between orderings is ours.
+
+use chrono::NaiveDate;
+use sonarr_parser::parsed_episode_info::ParsedEpisodeInfo;
+use sonarr_parser::title_parser::{clean_series_title, normalize_episode_title};
+
+use crate::library::{Entry, OrderingData, SeriesKind, SeriesLibrary};
+use crate::season_parts::{part_entries, season_entries};
+
+/// An episode a release holds; `part` > 0 when it holds a piece of one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MatchedEpisode {
+    pub episode_id: i32,
+    pub part: i16,
+}
+
+/// What settled the choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    /// Nothing in the library fits the release.
+    NoMatch,
+    /// A daily release for a standard series (upstream's
+    /// `ValidateParsedEpisodeInfo`).
+    WrongSeriesType,
+    /// By air date, which is the same in every ordering.
+    AirDate,
+    /// A special named by its episode title.
+    SpecialTitle,
+    /// Every ordering that reads the release reads it the same way.
+    Agreement,
+    /// The release names an episode title only one reading holds.
+    EpisodeTitle,
+    /// Readings differ; the display ordering's was taken.
+    DisplayOrdering,
+    /// Readings differ; TMDB's aired order was taken.
+    AiredOrder,
+    /// Readings differ and neither default ordering reads it.
+    FirstOrdering,
+}
+
+/// One ordering's reading of the release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reading {
+    pub ordering_id: i32,
+    pub episodes: Vec<MatchedEpisode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpisodeMatch {
+    pub episodes: Vec<MatchedEpisode>,
+    /// The ordering read, when one was.
+    pub ordering_id: Option<i32>,
+    pub decided_by: Decision,
+    /// Readings that differ from the chosen one.
+    pub alternatives: Vec<Reading>,
+}
+
+impl EpisodeMatch {
+    fn none(decided_by: Decision) -> Self {
+        Self {
+            episodes: Vec::new(),
+            ordering_id: None,
+            decided_by,
+            alternatives: Vec::new(),
+        }
+    }
+
+    /// Chosen by a default while other readings exist: grabbing may go
+    /// ahead, importing a file must not (D14).
+    #[must_use]
+    pub fn is_ambiguous(&self) -> bool {
+        !self.alternatives.is_empty()
+            && matches!(
+                self.decided_by,
+                Decision::DisplayOrdering | Decision::AiredOrder | Decision::FirstOrdering
+            )
+    }
+
+    #[must_use]
+    pub fn episode_ids(&self) -> Vec<i32> {
+        let mut ids: Vec<i32> = self.episodes.iter().map(|e| e.episode_id).collect();
+        ids.dedup();
+        ids
+    }
+}
+
+/// Matches a parsed release to episodes of `library`'s series.
+#[must_use]
+pub fn match_episodes(library: &SeriesLibrary, parsed: &ParsedEpisodeInfo) -> EpisodeMatch {
+    if parsed.is_daily() {
+        if library.kind == SeriesKind::Standard {
+            tracing::debug!(
+                series_id = library.series_id,
+                "daily-style release for a standard series"
+            );
+            return EpisodeMatch::none(Decision::WrongSeriesType);
+        }
+        return by_air_date(library, parsed);
+    }
+    // Upstream needs a season (absolute-only releases carry season 0).
+    let Some(&season) = parsed.season_numbers.first() else {
+        return EpisodeMatch::none(Decision::NoMatch);
+    };
+    if !parsed.full_season && !parsed.is_partial_season && !parsed.is_absolute_numbering() {
+        if parsed.is_possible_scene_season_special() {
+            if let Some(found) = special_by_title(library, &parsed.release_title) {
+                return found;
+            }
+        }
+        if parsed.special && season != 0 {
+            return EpisodeMatch::none(Decision::NoMatch);
+        }
+    }
+
+    let readings: Vec<Reading> = library
+        .orderings
+        .iter()
+        .filter_map(|ordering| {
+            read(library, ordering, parsed, season).map(|episodes| Reading {
+                ordering_id: ordering.id,
+                episodes,
+            })
+        })
+        .collect();
+    choose(library, parsed, readings)
+}
+
+/// One ordering's reading, `None` unless every number the release names is
+/// in it.
+fn read(
+    library: &SeriesLibrary,
+    ordering: &OrderingData,
+    parsed: &ParsedEpisodeInfo,
+    season: i32,
+) -> Option<Vec<MatchedEpisode>> {
+    let entries: Vec<Entry> = if parsed.full_season {
+        let seasons = if parsed.is_multi_season() {
+            parsed.season_numbers.clone()
+        } else {
+            vec![season]
+        };
+        seasons
+            .iter()
+            .flat_map(|s| season_entries(ordering, *s))
+            .collect()
+    } else if parsed.is_partial_season {
+        part_entries(library, ordering, season, parsed.season_part)?
+    } else if parsed.is_absolute_numbering() {
+        let mut entries = Vec::new();
+        for number in &parsed.absolute_episode_numbers {
+            let found = if parsed.special {
+                // Upstream: an absolute special is episode N of season 0.
+                at_number(ordering, 0, *number)
+            } else {
+                at_absolute(ordering, *number)
+            };
+            if found.is_empty() {
+                return None;
+            }
+            entries.extend(found);
+        }
+        entries
+    } else {
+        let mut entries = Vec::new();
+        for number in &parsed.episode_numbers {
+            let found = at_number(ordering, season, *number);
+            if found.is_empty() {
+                return None;
+            }
+            entries.extend(found);
+        }
+        entries
+    };
+    if entries.is_empty() {
+        return None;
+    }
+    let mut episodes: Vec<MatchedEpisode> = Vec::new();
+    for entry in entries {
+        let matched = MatchedEpisode {
+            episode_id: entry.episode_id,
+            part: entry.part,
+        };
+        if !episodes.contains(&matched) {
+            episodes.push(matched);
+        }
+    }
+    Some(episodes)
+}
+
+/// The entries numbered `season`x`number` (several when the ordering merges
+/// episodes into one number).
+fn at_number(ordering: &OrderingData, season: i32, number: i32) -> Vec<Entry> {
+    let mut found: Vec<Entry> = ordering
+        .entries
+        .iter()
+        .copied()
+        .filter(|entry| entry.season == season && entry.episode == number)
+        .collect();
+    found.sort_by_key(|entry| (entry.episode_id, entry.part));
+    found
+}
+
+/// Absolute `number`: the ordering's own absolute numbers when it has any,
+/// else the position in aired order across regular seasons.
+fn at_absolute(ordering: &OrderingData, number: i32) -> Vec<Entry> {
+    if ordering
+        .entries
+        .iter()
+        .any(|entry| entry.absolute.is_some())
+    {
+        return ordering
+            .entries
+            .iter()
+            .copied()
+            .filter(|entry| entry.absolute == Some(number))
+            .collect();
+    }
+    let mut regular: Vec<Entry> = ordering
+        .entries
+        .iter()
+        .copied()
+        .filter(|entry| entry.season > 0)
+        .collect();
+    regular.sort_by_key(|entry| (entry.season, entry.episode, entry.part));
+    let mut position = 0;
+    let mut last_episode = None;
+    let mut found = Vec::new();
+    for entry in regular {
+        if last_episode != Some(entry.episode_id) {
+            position += 1;
+            last_episode = Some(entry.episode_id);
+        }
+        if position == number {
+            found.push(entry);
+        } else if position > number {
+            break;
+        }
+    }
+    found
+}
+
+/// Upstream's daily lookup: the episode that aired that day; `daily_part`
+/// picks among several (1-based), as upstream's `FindEpisode(date, part)`.
+fn by_air_date(library: &SeriesLibrary, parsed: &ParsedEpisodeInfo) -> EpisodeMatch {
+    let Some(date) = parsed
+        .air_date
+        .as_deref()
+        .and_then(|text| NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
+    else {
+        return EpisodeMatch::none(Decision::NoMatch);
+    };
+    let mut on_date: Vec<i32> = library
+        .episodes
+        .iter()
+        .filter(|e| e.air_date == Some(date))
+        .map(|e| e.id)
+        .collect();
+    on_date.sort_unstable();
+    let chosen = match (on_date.as_slice(), parsed.daily_part) {
+        ([only], _) => Some(*only),
+        (many, Some(part)) if many.len() > 1 => usize::try_from(part - 1)
+            .ok()
+            .and_then(|index| many.get(index).copied()),
+        _ => None,
+    };
+    match chosen {
+        Some(episode_id) => EpisodeMatch {
+            episodes: vec![MatchedEpisode {
+                episode_id,
+                part: 0,
+            }],
+            ordering_id: None,
+            decided_by: Decision::AirDate,
+            alternatives: Vec::new(),
+        },
+        None => EpisodeMatch::none(Decision::NoMatch),
+    }
+}
+
+/// Upstream's `FindEpisodeByTitle` in season 0 of any ordering: the special
+/// whose title appears earliest (then longest) in the release title.
+fn special_by_title(library: &SeriesLibrary, release_title: &str) -> Option<EpisodeMatch> {
+    let normalized = normalize_episode_title(release_title);
+    let clean = clean_series_title(&normalized);
+    let mut specials: Vec<i32> = library
+        .orderings
+        .iter()
+        .flat_map(|o| {
+            o.entries
+                .iter()
+                .filter(|e| e.season == 0)
+                .map(|e| e.episode_id)
+        })
+        .collect();
+    specials.sort_unstable();
+    specials.dedup();
+    let mut best: Option<(usize, usize, i32)> = None;
+    for id in specials {
+        let Some(title) = library
+            .episode(id)
+            .and_then(|e| e.title.as_deref())
+            .filter(|t| !t.is_empty())
+        else {
+            continue;
+        };
+        let episode_title = normalize_episode_title(title);
+        let clean_title = clean_series_title(&episode_title);
+        let positions = [
+            (!episode_title.is_empty())
+                .then(|| normalized.find(&episode_title))
+                .flatten(),
+            (!clean_title.is_empty())
+                .then(|| clean.find(&clean_title))
+                .flatten(),
+        ];
+        for position in positions.into_iter().flatten() {
+            let candidate = (position, usize::MAX - episode_title.len(), id);
+            if best.is_none_or(|current| candidate < current) {
+                best = Some(candidate);
+            }
+        }
+    }
+    best.map(|(_, _, episode_id)| EpisodeMatch {
+        episodes: vec![MatchedEpisode {
+            episode_id,
+            part: 0,
+        }],
+        ordering_id: None,
+        decided_by: Decision::SpecialTitle,
+        alternatives: Vec::new(),
+    })
+}
+
+/// Chooses among readings by D21's evidence.
+fn choose(
+    library: &SeriesLibrary,
+    parsed: &ParsedEpisodeInfo,
+    readings: Vec<Reading>,
+) -> EpisodeMatch {
+    if readings.is_empty() {
+        return EpisodeMatch::none(Decision::NoMatch);
+    }
+    // Group orderings that read the release the same way.
+    let mut groups: Vec<(Vec<MatchedEpisode>, Vec<i32>)> = Vec::new();
+    for reading in &readings {
+        let mut key = reading.episodes.clone();
+        key.sort_unstable();
+        match groups.iter_mut().find(|(episodes, _)| *episodes == key) {
+            Some((_, orderings)) => orderings.push(reading.ordering_id),
+            None => groups.push((key, vec![reading.ordering_id])),
+        }
+    }
+    let ordering = |id: i32| library.orderings.iter().find(|o| o.id == id);
+    let preferred = |orderings: &[i32]| -> i32 {
+        orderings
+            .iter()
+            .copied()
+            .find(|id| ordering(*id).is_some_and(|o| o.is_display))
+            .or_else(|| {
+                orderings
+                    .iter()
+                    .copied()
+                    .find(|id| ordering(*id).is_some_and(OrderingData::is_aired_order))
+            })
+            .unwrap_or(orderings[0])
+    };
+    let reading_of = |id: i32| {
+        readings
+            .iter()
+            .find(|r| r.ordering_id == id)
+            .map(|r| r.episodes.clone())
+            .unwrap_or_default()
+    };
+    let finish = |chosen_group: usize, decided_by: Decision| {
+        let chosen = preferred(&groups[chosen_group].1);
+        let alternatives = groups
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != chosen_group)
+            .map(|(_, (_, orderings))| {
+                let id = preferred(orderings);
+                Reading {
+                    ordering_id: id,
+                    episodes: reading_of(id),
+                }
+            })
+            .collect();
+        EpisodeMatch {
+            episodes: reading_of(chosen),
+            ordering_id: Some(chosen),
+            decided_by,
+            alternatives,
+        }
+    };
+
+    if groups.len() == 1 {
+        return finish(0, Decision::Agreement);
+    }
+
+    // An episode title in the release that only one reading holds.
+    let release = normalize_episode_title(
+        parsed
+            .release_tokens
+            .as_deref()
+            .unwrap_or(&parsed.release_title),
+    );
+    let titled: Vec<usize> = groups
+        .iter()
+        .enumerate()
+        .filter(|(_, (episodes, _))| {
+            episodes.iter().any(|e| {
+                library
+                    .episode(e.episode_id)
+                    .and_then(|e| e.title.as_deref())
+                    .is_some_and(|title| {
+                        let title = normalize_episode_title(title);
+                        title.len() >= 3 && release.contains(&title)
+                    })
+            })
+        })
+        .map(|(index, _)| index)
+        .collect();
+    if let [only] = titled.as_slice() {
+        return finish(*only, Decision::EpisodeTitle);
+    }
+
+    let with = |test: fn(&OrderingData) -> bool| {
+        groups
+            .iter()
+            .position(|(_, orderings)| orderings.iter().any(|id| ordering(*id).is_some_and(test)))
+    };
+    if let Some(index) = with(|o| o.is_display) {
+        return finish(index, Decision::DisplayOrdering);
+    }
+    if let Some(index) = with(OrderingData::is_aired_order) {
+        return finish(index, Decision::AiredOrder);
+    }
+    finish(0, Decision::FirstOrdering)
+}

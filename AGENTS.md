@@ -28,11 +28,11 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (parser 6b): fmt clean, clippy 0 warnings, 140 tests passed
-(sonarr-api 15, sonarr-db 9, sonarr-parser 11 unit + 36 corpus tests covering 1,692 upstream cases, sonarr-metadata 7 unit + 8 `tests/tmdb_client.rs`,
+Baseline (matching 7a): fmt clean, clippy 0 warnings, 150 tests passed
+(sonarr-api 15, sonarr-db 9, sonarr-matching 3 unit + 7 scenarios, sonarr-parser 11 unit + 36 corpus tests covering 1,692 upstream cases, sonarr-metadata 7 unit + 8 `tests/tmdb_client.rs`,
 sonarr-server 48 lib, 3 bin, 3 in `tests/listeners.rs`), 0 failed. Database
 suites: sonarr-db 23 (commands 15, library 8), sonarr-metadata refresh 7,
-api_v5 14 passed. No test calls TMDB: `tests/support` is a fake TMDB server,
+api_v5 15 passed. No test calls TMDB: `tests/support` is a fake TMDB server,
 which `api_v5` also includes by path.
 
 Database suite: needs a PostgreSQL 19 server; never commit connection details.
@@ -71,7 +71,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `api_key.rs`, `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
     query strings), `command_routes.rs`, `series_routes.rs` (incl. lookup), `series_add.rs` (add, delete; D18),
     `series_edit.rs` (series, season and episode PUTs; D19),
-    `root_folder_routes.rs`,
+    `root_folder_routes.rs`, `parse_routes.rs` (`/api/v5/parse`, D21),
     `episode_routes.rs`.
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
@@ -81,7 +81,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/case_insensitive.rs`: case-insensitive JSON input, as Sonarr's STJson.
   - `src/command_resource.rs`, `error_model.rs`, `validation_failure.rs`,
     `api_info_resource.rs`, `series_resource.rs`, `episode_resource.rs`,
-    `root_folder_resource.rs`: resources; `series_request.rs`, `episode_request.rs`:
+    `root_folder_resource.rs`, `parse_resource.rs`: resources; `series_request.rs`, `episode_request.rs`:
     request bodies.
 - `crates/sonarr-metadata/`: metadata providers (D13).
   - `src/tmdb/tmdb_client.rs`: TMDB v3 client (pacing, bounded retries,
@@ -106,6 +106,13 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `DIFFERENCES.md` lists any case that doesn't run and why.
   - `tests/`: one file per upstream fixture; `tests/corpus/mod.rs` runs a
     fixture and lists every failing case.
+- `crates/sonarr-matching/`: from a parsed release to a series and episodes
+  (D14, D21). Pure functions over data the caller loads.
+  - `src/library.rs`: the data matching reads (identities, episodes,
+    orderings with seasons and entries).
+  - `src/find_series.rs`: upstream's series finding; `src/episode_match.rs`:
+    readings per ordering and the choice between them; `src/season_parts.rs`.
+  - `tests/matching.rs`: scenarios on small fictional libraries.
 - `crates/sonarr-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations).
   - `src/secret.rs`: `Secret`, a string kept out of logs.
@@ -115,7 +122,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     reads episodes through the display ordering; `library_view.rs` holds the
     batched API read views (D16); `root_folder.rs` the root folder rows (D17); `pending_add.rs` the add
     choices and upstream's monitoring rules (D18); `monitoring.rs` season and
-    episode flags and the display ordering by kind (D19).
+    episode flags and the display ordering by kind (D19); `match_data.rs`
+    loads what matching reads (D21).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

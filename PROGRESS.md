@@ -1,19 +1,19 @@
 # Progress
 
 ## State
-Steps 0 to 6b are done. `sonarr-rs` needs PostgreSQL 19 and serves, behind
+Steps 0 to 7a are done. `sonarr-rs` needs PostgreSQL 19 and serves, behind
 API key auth: `/ping`, commands, root folders, series (list, get, lookup,
-add, edit, delete, season monitoring) and episodes (list, get, monitoring).
-It refreshes series from TMDB with the user's own key. `sonarr-parser` is a
-complete port of upstream's release parser (titles, paths, quality,
-languages, release groups) running upstream's regexes unchanged (D20) and
-passing all 1,692 converted upstream test cases. Nothing yet matches a parse
-to library episodes. Decisions D1 to D20, gotchas G1 to G3.
+add, edit, delete, season monitoring), episodes (list, get, monitoring) and
+`/api/v5/parse`. It refreshes series from TMDB with the user's own key.
+`sonarr-parser` ports upstream's parser (1,692 upstream cases pass);
+`sonarr-matching` finds the series and reads a release in every ordering,
+choosing by evidence and flagging defaults as ambiguous (D21). Nothing
+downloads yet; no UI. Decisions D1 to D21, gotchas G1 to G3.
 
 ## Next
-Matching (PLAN.md "Later steps", D14): from a parsed release to library
-episodes through orderings, evidence and user-declared contents, including
-multi-part seasons and upstream's `ParsingService` and
-`ValidateParsedEpisodeInfo` (its fixture waits there, see
-`crates/sonarr-parser/corpus/DIFFERENCES.md`). Write its PLAN.md section
-first and confirm the step order with the owner.
+The rest of D14's evidence (declared contents from the grab override,
+release group history, the review list) needs downloads to exist, so the
+next step is the download lifecycle (D8): tracked downloads as persistent
+state, and the first download clients. Write its PLAN.md section first from
+PLAN.md's "Later steps" and FINDINGS.md's "Queue items stuck on already
+imported", and confirm the client order with the owner.

@@ -1827,6 +1827,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sonarr-db",
+ "sonarr-parser",
 ]
 
 [[package]]
@@ -1836,11 +1837,22 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
+ "sonarr-matching",
+ "sonarr-parser",
  "sqlx",
  "thiserror",
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "sonarr-matching"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "sonarr-parser",
+ "tracing",
 ]
 
 [[package]]
@@ -1888,7 +1900,9 @@ dependencies = [
  "serde_urlencoded",
  "sonarr-api",
  "sonarr-db",
+ "sonarr-matching",
  "sonarr-metadata",
+ "sonarr-parser",
  "sqlx",
  "subtle",
  "tempfile",

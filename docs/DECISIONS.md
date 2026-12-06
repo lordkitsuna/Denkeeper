@@ -357,6 +357,31 @@ How the library (D13, D14) shows through `SeriesResource`, `SeasonResource` and
 - Upstream's test cases are converted by a script, not retyped, and
   deviations are listed in `corpus/DIFFERENCES.md`.
 
+## D21. Matching reads a release in every ordering (2026-12-06)
+Upstream asks one question: which episode is `S01E05` in this series'
+numbering (plus XEM scene numbers). D14 keeps several orderings per series,
+so matching asks every ordering and then chooses:
+- Each ordering yields a candidate reading (episodes, and parts for split
+  entries) or none. Orderings that read the release the same way agree, and
+  most releases end there.
+- When candidates differ, evidence decides, strongest first: an episode title
+  in the release naming a candidate's episode; the display ordering; TMDB's
+  aired order. Later steps add declared contents (grab override) and release
+  group history above these.
+- A choice made only by a default, with disagreeing alternatives, is marked
+  ambiguous and carries the alternatives. Grabbing may go ahead on it;
+  importing a file must not (review list, D14).
+- Absolute numbers: an ordering with absolute numbers (TMDB's absolute
+  episode groups) uses them; otherwise episodes are numbered in aired order
+  across regular seasons, which is what absolute numbering means for most
+  anime on TMDB.
+- Partial season packs (`S01 Part 2`, upstream parses then rejects them):
+  the season of an ordering whose title names that part, else the season
+  split at air-date gaps of four weeks or more (a cour break). With fewer
+  blocks than the part number, nothing matches.
+- Series finding follows upstream (clean title, alternate titles, all titles,
+  title plus year, then ids). The ids include TMDB's, which upstream lacks.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)
