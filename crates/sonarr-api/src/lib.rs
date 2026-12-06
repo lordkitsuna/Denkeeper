@@ -6,6 +6,7 @@ mod command_resource;
 mod episode_request;
 mod episode_resource;
 mod error_model;
+mod parse_resource;
 mod root_folder_resource;
 mod series_request;
 mod series_resource;
@@ -19,6 +20,7 @@ pub use command_resource::{
 pub use episode_request::{EpisodesMonitoredRequest, MonitoredRequest};
 pub use episode_resource::EpisodeResource;
 pub use error_model::ErrorModel;
+pub use parse_resource::{ParseResource, ParsedEpisodeInfoResource, SeriesTitleInfoResource};
 pub use root_folder_resource::{RootFolderRequest, RootFolderResource, UnmappedFolder};
 pub use series_request::{
     AddOptionsRequest, SeasonRequest, SeriesRequest, parse_monitor, parse_new_item_monitor,

@@ -308,6 +308,43 @@ Decision D20.
 fixtures (single, multi, season, daily, absolute, anime, mini-series, crap,
 unicode, hashed, path, release group, sub group). Expand before starting.
 
+## Step 7a: matching a release to the library (done)
+Goal: from a parsed release (6b) to a series and its episodes, choosing the
+ordering the release was numbered in (D14), with upstream's series finding.
+Exposed as `GET /api/v5/parse` (title or path), as upstream's
+`ParseController`. Upstream: `Parser/ParsingService.cs`, `Tv/SeriesService`
+(`FindAllByTitle`, `FindByTitleInexact`), `Tv/EpisodeService.FindEpisodeByTitle`,
+`ValidateParsedEpisodeInfo`. Decision D21.
+- New crate `sonarr-matching`, pure functions over loaded data (no I/O), so
+  every case is a unit test:
+  - finding the series: upstream's order (clean title, original title and
+    alternate titles; every title of `A (B)` / `A AKA B`; title plus year;
+    then indexer ids: TVDB, TMDB, IMDb), ambiguity reported with the
+    candidates, a known target series (search) checked first. Scene mappings
+    don't exist yet; the alternate titles table stands in for them.
+  - reading the release in every ordering: `SxxEyy` through each ordering's
+    entries (a merged entry gives several episodes, a split one a part);
+    absolute numbers through absolute orderings, else numbered in aired order
+    across regular seasons; daily releases by air date (and part); season
+    packs and multi-season packs by season; partial season packs (`Part 2`)
+    by blocks: an ordering season titled as that part when there is one, else
+    the season split at gaps of four weeks or more between air dates;
+    specials (`S00`, `E00`, `Special`) by episode title as upstream.
+  - choosing: orderings that read the release the same way agree. When they
+    differ: an episode title in the release that names a candidate's episode,
+    then the display ordering, then TMDB's aired order. A choice made only by
+    the default with disagreeing alternatives is marked ambiguous and lists
+    them, so import (later) can send it to review instead of guessing (D14).
+    Release group history and declared contents arrive with downloads (7b).
+  - `ValidateParsedEpisodeInfo`: a daily release for a standard series
+    matches nothing, as upstream (its fixture runs here).
+- `sonarr-db`: loaders for series identities (titles, ids, year) and one
+  series' library (episodes, orderings, seasons, entries).
+- Tests: matching scenarios as unit tests (a merged two-parter that DVD and
+  aired orders number differently, anime absolute numbers, a `Part 2` pack,
+  specials by title, ambiguity), the loaders on PostgreSQL, and
+  `/api/v5/parse` against the spec.
+
 ## Later steps (order to be confirmed)
 parser and its test corpus; matching
 (D14: orderings, evidence, user-declared contents, multi-part seasons); download lifecycle state machine and download

@@ -193,3 +193,24 @@ deferred from 6a; `ValidateParsedEpisodeInfoFixture` waits for matching.
 Without capture history 59 cases fail, and skipping pre-substitutions fails
 62, so the corpus checks both.
 
+## 2026-12-06: Step 7a, matching a release to the library (cloud session)
+New crate `sonarr-matching` (pure): `find_series` ports upstream's
+`ParsingService.FindSeries` order (clean and original titles, alternate
+titles in place of scene mappings, all titles, title plus year, then TVDB,
+TMDB, TVRage, IMDb ids; ambiguity reported; a search target checked first).
+`match_episodes` reads a release in every ordering (numbers through entries,
+merged entries as several episodes, split ones as parts; absolute numbers
+through absolute orderings or aired order across regular seasons; season and
+multi-season packs; `Part N` packs by a titled ordering season or air-date
+gaps of four weeks; daily by air date and part; specials by episode title as
+upstream's `FindEpisodeByTitle`; daily releases refused for standard series)
+and chooses: agreement, then an episode title in the release, then the
+display ordering, then TMDB's aired order; a default with disagreeing
+readings is flagged ambiguous with the alternatives (D21). `sonarr-db` loads
+series identities and one series' library for it. `GET /api/v5/parse`
+answers as upstream's `ParseController` (custom formats empty). Tests:
+scenarios on fictional libraries (a two-parter numbered differently by aired
+and DVD orders, anime absolute numbers, a part 2 pack, specials, daily),
+series finding, and `/api/v5/parse` against the spec; removing the
+episode-title evidence fails the scenarios.
+

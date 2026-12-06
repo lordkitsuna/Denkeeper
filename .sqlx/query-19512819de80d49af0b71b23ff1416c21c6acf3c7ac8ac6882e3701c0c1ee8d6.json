@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT s.ordering_id, s.season_number, s.title FROM ordering_seasons s\n        JOIN orderings o ON o.id = s.ordering_id\n        WHERE o.series_id = $1 ORDER BY s.ordering_id, s.season_number\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ordering_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_seasons",
+            "name": "ordering_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "season_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_seasons",
+            "name": "season_number"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "ordering_seasons",
+            "name": "title"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "19512819de80d49af0b71b23ff1416c21c6acf3c7ac8ac6882e3701c0c1ee8d6"
+}

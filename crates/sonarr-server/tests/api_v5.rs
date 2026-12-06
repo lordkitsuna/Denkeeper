@@ -42,6 +42,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("post", "/api/v5/command"),
     ("get", "/api/v5/command/{id}"),
     ("delete", "/api/v5/command/{id}"),
+    ("get", "/api/v5/parse"),
     ("get", "/api/v5/rootfolder"),
     ("post", "/api/v5/rootfolder"),
     ("get", "/api/v5/rootfolder/{id}"),
@@ -1663,4 +1664,97 @@ async fn season_and_episode_monitoring(pool: PgPool) {
     )
     .await;
     assert_eq!(no_episode.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn parse_matches_releases_to_the_library(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let spec = &spec;
+    let parse = |query: String| {
+        let app = app.clone();
+        async move {
+            let reply = send(&app, "GET", &format!("/api/v5/parse?{query}"), None).await;
+            assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+            spec.check("get", "/api/v5/parse", reply.status, &reply.body);
+            reply.body
+        }
+    };
+    let episode_ids = |body: &Value| -> Vec<i64> {
+        body["episodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["id"].as_i64().unwrap())
+            .collect()
+    };
+    let numbers = |body: &Value| -> Vec<(i64, i64)> {
+        body["episodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                (
+                    e["seasonNumber"].as_i64().unwrap(),
+                    e["episodeNumber"].as_i64().unwrap(),
+                )
+            })
+            .collect()
+    };
+
+    // S01E03 is the same episode in the aired and DVD orders.
+    let agreed = parse("title=Possible.Agents.S01E03.720p.HDTV.x264-GRP".to_owned()).await;
+    assert_eq!(agreed["series"]["id"], show.series);
+    assert_eq!(numbers(&agreed), vec![(1, 3)]);
+    let info = &agreed["parsedEpisodeInfo"];
+    assert_eq!(info["seriesTitle"], "Possible Agents");
+    assert_eq!(info["releaseGroup"], "GRP");
+    assert_eq!(info["quality"]["quality"]["name"], "HDTV-720p");
+    assert_eq!(info["releaseType"], "singleEpisode");
+    assert_eq!(agreed["customFormats"], json!([]));
+    assert_eq!(agreed["customFormatScore"], 0);
+
+    // S01E01 differs (aired: 1101, DVD: 1102); the display (aired) order wins.
+    let differing = parse("title=Possible.Agents.S01E01.720p.HDTV.x264-GRP".to_owned()).await;
+    assert_eq!(episode_ids(&differing), vec![i64::from(show.first)]);
+
+    // Absolute 4 is S02E01 in both the aired order and the absolute group.
+    let absolute =
+        parse("title=%5BGrp%5D%20Possible%20Agents%20-%2004%20%5B1080p%5D".to_owned()).await;
+    assert_eq!(numbers(&absolute), vec![(2, 1)]);
+    assert_eq!(
+        absolute["parsedEpisodeInfo"]["absoluteEpisodeNumbers"],
+        json!([4])
+    );
+
+    // A season pack: the whole season, in order.
+    let pack = parse("title=Possible.Agents.S01.1080p.BluRay.x264-GRP".to_owned()).await;
+    assert_eq!(numbers(&pack), vec![(1, 1), (1, 2), (1, 3)]);
+    assert_eq!(pack["parsedEpisodeInfo"]["releaseType"], "seasonPack");
+
+    // A path wins over the title.
+    let by_path = parse(
+        "title=x&path=%2Ftv%2FPossible%20Agents%2FSeason%202%2FPossible.Agents.S02E02.mkv"
+            .to_owned(),
+    )
+    .await;
+    assert_eq!(numbers(&by_path), vec![(2, 2)]);
+
+    // An unknown series: what was parsed, no series, no episodes.
+    let unknown = parse("title=Unknown.Show.S01E01.720p.HDTV-GRP".to_owned()).await;
+    assert!(unknown.get("series").is_none(), "{unknown}");
+    assert_eq!(unknown["episodes"], json!([]));
+    assert_eq!(unknown["parsedEpisodeInfo"]["seriesTitle"], "Unknown Show");
+
+    // Nothing parsable, or no title: the title alone, as upstream.
+    // (`!!!` would parse as a season title: upstream's ParseSeasonTitle
+    // takes anything without brackets.)
+    let nothing = parse("title=%5Bnothing%5D".to_owned()).await;
+    assert_eq!(
+        nothing,
+        json!({"id": 0, "title": "[nothing]", "customFormatScore": 0})
+    );
+    let empty = parse(String::new()).await;
+    assert_eq!(empty, json!({"id": 0, "customFormatScore": 0}));
 }
