@@ -30,6 +30,8 @@ pub struct FieldResource {
     pub advanced: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub select_options: Option<Vec<SelectOptionResource>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub select_options_provider_action: Option<String>,
     pub privacy: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub placeholder: Option<String>,
@@ -77,9 +79,15 @@ impl FieldResource {
             kind: definition.kind.as_str().to_owned(),
             advanced: definition.advanced,
             select_options,
+            select_options_provider_action: definition
+                .select_options_provider_action
+                .map(str::to_owned),
             privacy: definition.privacy.as_str().to_owned(),
             placeholder: definition.placeholder.map(str::to_owned),
-            is_float: definition.value_kind == sonarr_provider::ValueKind::Float,
+            is_float: matches!(
+                definition.value_kind,
+                sonarr_provider::ValueKind::Float | sonarr_provider::ValueKind::OptionalFloat
+            ),
         }
     }
 }

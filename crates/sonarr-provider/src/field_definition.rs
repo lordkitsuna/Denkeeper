@@ -17,6 +17,9 @@ pub struct FieldDefinition {
     pub privacy: Privacy,
     pub advanced: bool,
     pub select_options: Vec<SelectOption>,
+    /// The provider action that lists the options instead (upstream's
+    /// `SelectOptionsProviderAction`, e.g. `newznabCategories`).
+    pub select_options_provider_action: Option<&'static str>,
     /// The value a new provider starts with.
     pub default: serde_json::Value,
 }
@@ -44,6 +47,7 @@ impl FieldDefinition {
             privacy: Privacy::Normal,
             advanced: false,
             select_options: Vec::new(),
+            select_options_provider_action: None,
             default,
         }
     }
@@ -63,6 +67,18 @@ impl FieldDefinition {
     #[must_use]
     pub fn with_select_options(mut self, options: Vec<SelectOption>) -> Self {
         self.select_options = options;
+        self
+    }
+
+    #[must_use]
+    pub fn with_options_action(mut self, action: &'static str) -> Self {
+        self.select_options_provider_action = Some(action);
+        self
+    }
+
+    #[must_use]
+    pub fn with_unit(mut self, unit: &'static str) -> Self {
+        self.unit = Some(unit);
         self
     }
 
@@ -116,6 +132,10 @@ pub enum ValueKind {
     Text,
     Integer,
     Float,
+    /// `int?`: empty or unparsable is `null`.
+    OptionalInteger,
+    /// `double?`.
+    OptionalFloat,
     Bool,
     IntegerList,
     TextList,
@@ -161,6 +181,19 @@ impl SelectOption {
             name: name.to_owned(),
             order: value,
             hint: None,
+        }
+    }
+
+    /// An option from an enum member with upstream's `FieldOption`
+    /// attribute: its label, the attribute's `order` (upstream: the source
+    /// line), and the hint `(value)`.
+    #[must_use]
+    pub fn labelled(value: i32, name: &str, order: i32) -> Self {
+        Self {
+            value,
+            name: name.to_owned(),
+            order,
+            hint: Some(format!("({value})")),
         }
     }
 }

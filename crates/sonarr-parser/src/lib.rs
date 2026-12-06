@@ -12,3 +12,5 @@ pub mod release_group_parser;
 mod text;
 pub mod title_parser;
 pub mod upstream_regex;
+
+pub use text::remove_diacritics;

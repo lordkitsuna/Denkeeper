@@ -1,0 +1,24 @@
+//! Newznab and Torznab indexers (upstream `Indexers/Newznab`,
+//! `Indexers/Torznab`): capabilities, search requests, feed parsing and the
+//! settings fields (D23).
+
+mod implementation;
+mod indexer_error;
+mod newznab_capabilities;
+mod newznab_indexer;
+mod newznab_settings;
+mod release_info;
+mod request_generator;
+mod rss_parser;
+mod search_criteria;
+mod xml_dates;
+
+pub use implementation::{Implementation, find_implementation, implementations};
+pub use indexer_error::IndexerError;
+pub use newznab_capabilities::{Capabilities, Category, parse_capabilities};
+pub use newznab_indexer::{Indexer, page_size};
+pub use newznab_settings::{Flavor, NewznabSettings};
+pub use release_info::{DownloadProtocol, IndexerFlags, ReleaseInfo};
+pub use request_generator::{PagedRequest, RequestChain, recent_requests, search_requests};
+pub use rss_parser::parse_feed;
+pub use search_criteria::{SearchCriteria, SearchKind, SeriesIds, clean_scene_title};
