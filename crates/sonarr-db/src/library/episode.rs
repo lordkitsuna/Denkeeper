@@ -1,0 +1,141 @@
+//! Episodes: content without numbers, read through the display ordering (D14).
+
+use chrono::{DateTime, NaiveDate, Utc};
+use sqlx::{PgConnection, PgPool};
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NewEpisode {
+    pub title: Option<String>,
+    pub overview: Option<String>,
+    pub air_date: Option<NaiveDate>,
+    pub air_date_utc: Option<DateTime<Utc>>,
+    /// Minutes.
+    pub runtime: Option<i32>,
+    /// `series`, `season` or `midseason`.
+    pub finale_type: Option<String>,
+}
+
+/// An episode as the API shows it: numbers from the series' display ordering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayedEpisode {
+    pub id: i32,
+    pub series_id: i32,
+    pub title: Option<String>,
+    pub air_date: Option<NaiveDate>,
+    pub air_date_utc: Option<DateTime<Utc>>,
+    pub runtime: Option<i32>,
+    pub monitored: bool,
+    /// `None` when the display ordering doesn't list the episode. When it lists
+    /// several pieces of it, the first piece's numbers.
+    pub season_number: Option<i32>,
+    pub episode_number: Option<i32>,
+    pub absolute_number: Option<i32>,
+    /// The file holding the episode (or its first piece), if any.
+    pub episode_file_id: Option<i32>,
+}
+
+/// Adds an episode to a series; returns its id.
+pub async fn insert_episode(
+    connection: &mut PgConnection,
+    series_id: i32,
+    new: &NewEpisode,
+) -> Result<i32, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        INSERT INTO episodes (series_id, title, overview, air_date, air_date_utc, runtime, finale_type)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        RETURNING id
+        "#,
+        series_id,
+        new.title,
+        new.overview,
+        new.air_date,
+        new.air_date_utc,
+        new.runtime,
+        new.finale_type,
+    )
+    .fetch_one(connection)
+    .await
+}
+
+/// Records a provider's id for an episode (`tmdb`, `tvdb` or `imdb`),
+/// replacing any earlier one from that provider.
+pub async fn set_episode_external_id(
+    connection: &mut PgConnection,
+    episode_id: i32,
+    provider: &str,
+    external_id: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"
+        INSERT INTO episode_external_ids (episode_id, provider, external_id) VALUES ($1, $2, $3)
+        ON CONFLICT (episode_id, provider) DO UPDATE SET external_id = EXCLUDED.external_id
+        "#,
+        episode_id,
+        provider,
+        external_id,
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// A series' episodes in display order. Episodes the display ordering doesn't
+/// list come last, by id.
+pub async fn displayed_episodes(
+    pool: &PgPool,
+    series_id: i32,
+) -> Result<Vec<DisplayedEpisode>, sqlx::Error> {
+    sqlx::query_as!(
+        DisplayedEpisode,
+        r#"
+        SELECT e.id, e.series_id, e.title, e.air_date, e.air_date_utc, e.runtime, e.monitored,
+               shown.season_number AS "season_number?",
+               shown.episode_number AS "episode_number?",
+               shown.absolute_number AS "absolute_number?",
+               file.episode_file_id AS "episode_file_id?"
+        FROM episodes e
+        LEFT JOIN LATERAL (
+            SELECT oe.season_number, oe.episode_number, oe.absolute_number
+            FROM ordering_entries oe
+            JOIN orderings o ON o.id = oe.ordering_id AND o.is_display
+            WHERE oe.episode_id = e.id
+            ORDER BY oe.part, oe.season_number, oe.episode_number
+            LIMIT 1
+        ) shown ON true
+        LEFT JOIN LATERAL (
+            SELECT c.episode_file_id FROM episode_file_coverage c
+            WHERE c.episode_id = e.id
+            ORDER BY c.part
+            LIMIT 1
+        ) file ON true
+        WHERE e.series_id = $1
+        ORDER BY shown.season_number NULLS LAST, shown.episode_number NULLS LAST, e.id
+        "#,
+        series_id,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// The episodes an ordering numbers `season`×`episode`: none, one, or several
+/// when the ordering merges episodes under one number.
+pub async fn episodes_numbered(
+    pool: &PgPool,
+    ordering_id: i32,
+    season: i32,
+    episode: i32,
+) -> Result<Vec<i32>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        SELECT DISTINCT episode_id FROM ordering_entries
+        WHERE ordering_id = $1 AND season_number = $2 AND episode_number = $3
+        ORDER BY episode_id
+        "#,
+        ordering_id,
+        season,
+        episode,
+    )
+    .fetch_all(pool)
+    .await
+}

@@ -107,7 +107,7 @@ persistent queue. Decisions: D11 (API key), D12 (API conventions).
 - Database tests for the endpoints run under `sonarr-server`'s `db-tests`
   feature in the CI database job.
 
-## Step 4: library schema
+## Step 4: library schema (done)
 Goal: the tables for series, episodes, orderings and files, built for D13 and
 D14, with the integrity rules in the schema, and the queries the API will need
 (episodes with their display numbering). No metadata client yet.

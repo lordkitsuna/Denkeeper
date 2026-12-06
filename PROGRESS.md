@@ -1,18 +1,20 @@
 # Progress
 
 ## State
-Steps 0 to 3 are done. `sonarr-rs` needs PostgreSQL 19, serves `/ping` and the
-API v5 command endpoints (`/api`, `/api/v5/command`) behind Sonarr-style API key
-auth on a Unix socket and/or TCP, runs a persistent command queue, and tests
-API responses against Sonarr's vendored spec. No library data (series,
-episodes, files) and no UI yet. Decisions D1 to D12 in docs/DECISIONS.md.
+Steps 0 to 4 are done. `sonarr-rs` needs PostgreSQL 19, serves `/ping` and the
+API v5 command endpoints behind API key auth, runs a persistent command queue,
+and has the library schema: series, episodes as content without numbers,
+orderings with merged and split entries, files with coverage (D13, D14). Nothing
+fills the library yet; there is no metadata client, parser or UI. Decisions D1 to
+D15 and gotchas G1, G2 in docs/DECISIONS.md.
 
 ## Next
-PLAN.md step 4, core library schema. Expand its PLAN.md section first. Scope:
-tables for series, seasons, episodes, episode files, root folders, tags, quality
-definitions and profiles, custom formats, with constraints and foreign keys
-(episode ↔ file links that can't dangle), shaped so the v5 resources
-(`SeriesResource`, `EpisodeResource`, `EpisodeFileResource`, ...) map onto them;
-read upstream's v5 resources and `NzbDrone.Core` models first. Open question for
-the owner before coding: the metadata source (Sonarr's Skyhook, or TVDB/TMDB
-directly), since series and episode ids depend on it.
+PLAN.md step 5, TMDB metadata. Expand its PLAN.md section first. Scope: a
+user-supplied TMDB key (config and later UI; D13), a TMDB client on rustls with
+rate limiting and attribution text kept for the About page, series search and
+details, refresh as a command that creates and updates episodes, the TMDB aired
+ordering and episode-group orderings, and series/episode external ids (TVDB ids
+via TMDB `external_ids`), never deleting an episode that has a file; then the
+read routes `GET /api/v5/series`, `/api/v5/series/{id}`, `/api/v5/episode` and
+`/api/v5/series/lookup`, contract-tested like the command routes. Tests must not
+call TMDB: record fixtures. Open question: none.

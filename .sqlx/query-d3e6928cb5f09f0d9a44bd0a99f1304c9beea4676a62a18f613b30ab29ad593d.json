@@ -1,0 +1,148 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT e.id, e.series_id, e.title, e.air_date, e.air_date_utc, e.runtime, e.monitored,\n               shown.season_number AS \"season_number?\",\n               shown.episode_number AS \"episode_number?\",\n               shown.absolute_number AS \"absolute_number?\",\n               file.episode_file_id AS \"episode_file_id?\"\n        FROM episodes e\n        LEFT JOIN LATERAL (\n            SELECT oe.season_number, oe.episode_number, oe.absolute_number\n            FROM ordering_entries oe\n            JOIN orderings o ON o.id = oe.ordering_id AND o.is_display\n            WHERE oe.episode_id = e.id\n            ORDER BY oe.part, oe.season_number, oe.episode_number\n            LIMIT 1\n        ) shown ON true\n        LEFT JOIN LATERAL (\n            SELECT c.episode_file_id FROM episode_file_coverage c\n            WHERE c.episode_id = e.id\n            ORDER BY c.part\n            LIMIT 1\n        ) file ON true\n        WHERE e.series_id = $1\n        ORDER BY shown.season_number NULLS LAST, shown.episode_number NULLS LAST, e.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "series_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "series_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "air_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "air_date"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "air_date_utc",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "air_date_utc"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "runtime",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "runtime"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "monitored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "monitored"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "season_number?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "season_number"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "episode_number?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "episode_number"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "absolute_number?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "absolute_number"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "episode_file_id?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "episode_file_coverage",
+            "name": "episode_file_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "d3e6928cb5f09f0d9a44bd0a99f1304c9beea4676a62a18f613b30ab29ad593d"
+}

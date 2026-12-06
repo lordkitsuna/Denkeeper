@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE orderings SET is_display = false WHERE series_id = $1 AND is_display",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "51aaf0c7f593b5c347d56baefe7d60355394940d8d93d0f13009c7c8034c2deb"
+}

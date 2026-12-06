@@ -237,3 +237,13 @@ axum 0.8's `nest("/sonarr", ..)` matches `/sonarr` but not `/sonarr/`, so the
 trailing-slash form fell through to the "outside the base" redirect and went to
 `/sonarr/sonarr/`. The base is stripped by `app::url_base_layer` before routing
 instead. Regression test: `app::tests::url_base_itself_is_inside_the_base`.
+
+### G2. Cascades are checked step by step, not per statement (2026-12-06)
+`NO ACTION` foreign keys are not checked only at the end of a statement when
+cascades are involved: each cascade runs as its own step. Deleting a series
+cascades to `episodes` while `episode_file_coverage` still holds rows (they go
+with `episode_files`, a different cascade), so a plain `NO ACTION` key on
+coverage → episodes failed. That key is `DEFERRABLE INITIALLY DEFERRED`: checked
+at commit, where only the end state counts. Deleting a single episode that has a
+file still fails, at commit. Test: `tests/library.rs`,
+`episodes_with_files_survive_and_series_deletion_cleans_up`.

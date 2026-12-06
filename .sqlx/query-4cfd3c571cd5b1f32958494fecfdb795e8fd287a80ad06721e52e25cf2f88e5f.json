@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO series_external_ids (series_id, provider, external_id) VALUES ($1, $2, $3)\n        ON CONFLICT (series_id, provider, external_id) DO NOTHING\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4cfd3c571cd5b1f32958494fecfdb795e8fd287a80ad06721e52e25cf2f88e5f"
+}

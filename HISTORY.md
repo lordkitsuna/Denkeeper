@@ -71,3 +71,20 @@ with upstream's dedupe, ordering and status codes except the documented
 differences (D12). `--print-api-key` added; logs moved to stderr. Contract
 tests validate every response against the spec (mutation-checked). Live-tested
 through the Unix socket.
+
+## 2026-12-06: Step 4, library schema (cloud session)
+Recorded D13 (TMDB default, optional TVDB, user keys, internal ids, re-link
+instead of reset), D14 (episodes are content, orderings are labels, release
+decides the ordering, user-declared download contents, multi-part seasons) and
+D15 (download folder cleanup), with upstream evidence in FINDINGS.md. Migration 3:
+tags, root folders, series (provider cache plus user settings, `metadata_provider`),
+series external ids (one TMDB/TVDB/IMDb/TVmaze/TVRage id per series, never on two
+series), alternate titles, episodes without numbers, episode external ids,
+orderings (one display ordering per series), ordering seasons, ordering entries
+(merges and split parts), episode files, coverage (one file per episode part,
+whole-or-parts trigger, coverage→episode key deferred, G2). Composite keys keep
+entries and coverage inside one series. `sonarr-db::library`: inserts for the
+coming metadata refresh, `displayed_episodes`, `episodes_numbered`. Tests: 7 on
+PostgreSQL 19, including the Kim Possible-style merged/split ordering switch;
+the trigger's NULL-on-INSERT bug was caught before commit and replayed to prove
+the test detects it.
