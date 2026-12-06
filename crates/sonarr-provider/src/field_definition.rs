@@ -1,0 +1,166 @@
+//! [`FieldDefinition`]: one settings field of a provider implementation.
+
+/// Upstream's `FieldDefinitionAttribute`, with the label and help text
+/// already in English.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldDefinition {
+    /// The camelCase setting name, also its key in the stored settings.
+    pub name: &'static str,
+    pub label: String,
+    pub help_text: Option<String>,
+    pub help_text_warning: Option<String>,
+    pub help_link: Option<&'static str>,
+    pub unit: Option<&'static str>,
+    pub placeholder: Option<&'static str>,
+    pub kind: FieldType,
+    pub value_kind: ValueKind,
+    pub privacy: Privacy,
+    pub advanced: bool,
+    pub select_options: Vec<SelectOption>,
+    /// The value a new provider starts with.
+    pub default: serde_json::Value,
+}
+
+impl FieldDefinition {
+    /// A visible, non-advanced field with no help text or options.
+    #[must_use]
+    pub fn new(
+        name: &'static str,
+        label: &str,
+        kind: FieldType,
+        value_kind: ValueKind,
+        default: serde_json::Value,
+    ) -> Self {
+        Self {
+            name,
+            label: label.to_owned(),
+            help_text: None,
+            help_text_warning: None,
+            help_link: None,
+            unit: None,
+            placeholder: None,
+            kind,
+            value_kind,
+            privacy: Privacy::Normal,
+            advanced: false,
+            select_options: Vec::new(),
+            default,
+        }
+    }
+
+    #[must_use]
+    pub fn with_help_text(mut self, help_text: &str) -> Self {
+        self.help_text = Some(help_text.to_owned());
+        self
+    }
+
+    #[must_use]
+    pub fn with_privacy(mut self, privacy: Privacy) -> Self {
+        self.privacy = privacy;
+        self
+    }
+
+    #[must_use]
+    pub fn with_select_options(mut self, options: Vec<SelectOption>) -> Self {
+        self.select_options = options;
+        self
+    }
+
+    #[must_use]
+    pub fn advanced(mut self) -> Self {
+        self.advanced = true;
+        self
+    }
+
+    /// Whether the value is a secret that goes out masked.
+    #[must_use]
+    pub fn is_secret(&self) -> bool {
+        matches!(self.privacy, Privacy::Password | Privacy::ApiKey)
+    }
+}
+
+/// Upstream's `FieldType`, serialized in camelCase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldType {
+    Textbox,
+    Number,
+    Password,
+    Checkbox,
+    Select,
+    Path,
+    Tag,
+    Url,
+}
+
+impl FieldType {
+    /// The API's spelling.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Textbox => "textbox",
+            Self::Number => "number",
+            Self::Password => "password",
+            Self::Checkbox => "checkbox",
+            Self::Select => "select",
+            Self::Path => "path",
+            Self::Tag => "tag",
+            Self::Url => "url",
+        }
+    }
+}
+
+/// The type of the setting behind a field, which decides how incoming
+/// values convert (upstream converts by the C# property type).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueKind {
+    Text,
+    Integer,
+    Float,
+    Bool,
+    IntegerList,
+    TextList,
+}
+
+/// Upstream's `PrivacyLevel`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Privacy {
+    Normal,
+    Password,
+    ApiKey,
+    UserName,
+}
+
+impl Privacy {
+    /// The API's spelling.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Password => "password",
+            Self::ApiKey => "apiKey",
+            Self::UserName => "userName",
+        }
+    }
+}
+
+/// One option of a select field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectOption {
+    pub value: i32,
+    pub name: String,
+    pub order: i32,
+    pub hint: Option<String>,
+}
+
+impl SelectOption {
+    /// An option from an enum member: its name, ordered by value.
+    #[must_use]
+    pub fn new(value: i32, name: &str) -> Self {
+        Self {
+            value,
+            name: name.to_owned(),
+            order: value,
+            hint: None,
+        }
+    }
+}

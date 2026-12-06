@@ -1,0 +1,101 @@
+//! [`DownloadClient`]: one configured client, whatever its implementation.
+
+use serde_json::Map;
+use serde_json::Value;
+use sonarr_provider::SettingsFailure;
+
+use crate::DownloadClientError;
+use crate::DownloadClientItem;
+use crate::transmission::Transmission;
+
+/// A client built from its stored definition. One variant per
+/// implementation this build has.
+pub enum DownloadClient {
+    Transmission(Transmission),
+}
+
+/// What to add and how.
+#[derive(Debug, Clone)]
+pub struct AddRequest {
+    /// The torrent's info hash; the download id the client will report.
+    pub hash: String,
+    pub source: DownloadSource,
+    /// The episodes aired in the last 14 days, which picks the client's
+    /// recent priority instead of the older one.
+    pub recent: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum DownloadSource {
+    Magnet(String),
+    TorrentFile(Vec<u8>),
+}
+
+/// Whether removing a download also deletes its files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoveData {
+    Keep,
+    Delete,
+}
+
+impl DownloadClient {
+    /// The client for `implementation` (upstream's name, any letter case)
+    /// with `settings` as stored.
+    pub fn new(
+        implementation: &str,
+        settings: &Map<String, Value>,
+        remove_completed_downloads: bool,
+    ) -> Result<Self, DownloadClientError> {
+        if implementation.eq_ignore_ascii_case("Transmission") {
+            return Ok(Self::Transmission(Transmission::new(
+                settings,
+                remove_completed_downloads,
+            )?));
+        }
+        Err(DownloadClientError::Settings(format!(
+            "unknown download client implementation {implementation}"
+        )))
+    }
+
+    /// Everything the client holds for sonarr-rs (its category or
+    /// directory).
+    pub async fn items(&self) -> Result<Vec<DownloadClientItem>, DownloadClientError> {
+        match self {
+            Self::Transmission(client) => client.items().await,
+        }
+    }
+
+    /// Adds a download; returns its download id.
+    pub async fn add(&self, request: &AddRequest) -> Result<String, DownloadClientError> {
+        match self {
+            Self::Transmission(client) => client.add(request).await,
+        }
+    }
+
+    pub async fn remove(
+        &self,
+        download_id: &str,
+        data: RemoveData,
+    ) -> Result<(), DownloadClientError> {
+        match self {
+            Self::Transmission(client) => {
+                client.remove(download_id, data == RemoveData::Delete).await
+            }
+        }
+    }
+
+    /// Moves the download to the post-import category, where the client has one.
+    pub async fn mark_imported(&self, download_id: &str) -> Result<(), DownloadClientError> {
+        match self {
+            Self::Transmission(client) => client.mark_imported(download_id).await,
+        }
+    }
+
+    /// Upstream's `Test()`: what stops the client from working. Empty when
+    /// it works.
+    pub async fn test(&self) -> Vec<SettingsFailure> {
+        match self {
+            Self::Transmission(client) => client.test().await,
+        }
+    }
+}

@@ -220,12 +220,25 @@ pub async fn finish(
             exception.as_deref(),
         ),
     };
-    let done = sqlx::query!(
+    // A completed command that updates its scheduled task records the run
+    // there in the same statement (upstream's `TaskManager` on
+    // `CommandExecutedEvent`).
+    let done = sqlx::query_scalar!(
         r#"
-        UPDATE commands
-        SET status = $3, result = $4, message = coalesce($5, message), exception = $6,
-            ended_at = now(), lease_owner = NULL, lease_expires_at = NULL
-        WHERE id = $1 AND lease_owner = $2 AND status = 'started'
+        WITH done AS (
+            UPDATE commands
+            SET status = $3, result = $4, message = coalesce($5, message), exception = $6,
+                ended_at = now(), lease_owner = NULL, lease_expires_at = NULL
+            WHERE id = $1 AND lease_owner = $2 AND status = 'started'
+            RETURNING name, update_scheduled_task, started_at
+        ), task AS (
+            UPDATE scheduled_tasks t
+            SET last_execution = now(), last_start = done.started_at
+            FROM done
+            WHERE done.update_scheduled_task AND $3 = 'completed' AND t.name = done.name
+            RETURNING 1
+        )
+        SELECT count(*) AS "count!" FROM done
         "#,
         id,
         owner,
@@ -234,9 +247,9 @@ pub async fn finish(
         message,
         exception,
     )
-    .execute(pool)
+    .fetch_one(pool)
     .await?;
-    Ok(done.rows_affected() == 1)
+    Ok(done == 1)
 }
 
 /// Puts every command `owner` still runs back in the queue, giving back the

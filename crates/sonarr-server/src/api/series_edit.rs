@@ -24,7 +24,7 @@ use crate::api::series_routes::series_resources;
 use crate::disk;
 
 /// A JSON body read case-insensitively, as upstream's binder.
-fn read_body<T: DeserializeOwned>(
+pub(crate) fn read_body<T: DeserializeOwned>(
     headers: &HeaderMap,
     body: &Bytes,
     what: &str,

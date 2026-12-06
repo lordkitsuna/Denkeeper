@@ -28,12 +28,13 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (matching 7a): fmt clean, clippy 0 warnings, 150 tests passed
-(sonarr-api 15, sonarr-db 9, sonarr-matching 3 unit + 7 scenarios, sonarr-parser 11 unit + 36 corpus tests covering 1,692 upstream cases, sonarr-metadata 7 unit + 8 `tests/tmdb_client.rs`,
-sonarr-server 48 lib, 3 bin, 3 in `tests/listeners.rs`), 0 failed. Database
-suites: sonarr-db 23 (commands 15, library 8), sonarr-metadata refresh 7,
-api_v5 15 passed. No test calls TMDB: `tests/support` is a fake TMDB server,
-which `api_v5` also includes by path.
+Baseline (download clients 7b): fmt clean, clippy 0 warnings, 179 tests
+passed (adds sonarr-provider 3, sonarr-download 7 unit + 10 Transmission,
+sonarr-api 16, sonarr-server 56 lib), 0 failed. Database suites: sonarr-db
+27 (commands 15, downloads 4, library 8), sonarr-metadata refresh 7, api_v5
+17 passed. No test calls TMDB or a real download client: `tests/support` in
+sonarr-metadata is a fake TMDB and in sonarr-download a fake Transmission,
+which `api_v5` both include by path.
 
 Database suite: needs a PostgreSQL 19 server; never commit connection details.
 Run them separately from the regular suite, never in parallel with it:
@@ -65,14 +66,20 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/ping.rs`: `GET`/`HEAD /ping`, database health cached 5 s.
   - `src/disk.rs`: path rules and root folder disk details (D17).
   - `src/naming.rs`: series folder names as upstream's default format.
-  - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`).
+  - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
+    `RefreshMonitoredDownloads`).
+  - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
+  - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
+    `release_match.rs` (a title to series and episodes), `tracked_state.rs`
+    (upstream's checks deciding a tracked download's state; D8, D22).
   - `src/app_state.rs`: `AppState` (health check + `ApiState`).
   - `src/api/`: `/api` routes: `router.rs` (route table, key check),
     `api_key.rs`, `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
     query strings), `command_routes.rs`, `series_routes.rs` (incl. lookup), `series_add.rs` (add, delete; D18),
     `series_edit.rs` (series, season and episode PUTs; D19),
     `root_folder_routes.rs`, `parse_routes.rs` (`/api/v5/parse`, D21),
-    `episode_routes.rs`.
+    `episode_routes.rs`, `download_client_routes.rs` (provider routes),
+    `queue_routes.rs`.
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
     spec (`db-tests` feature); its `ROUTES` list must name every served route.
@@ -81,7 +88,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/case_insensitive.rs`: case-insensitive JSON input, as Sonarr's STJson.
   - `src/command_resource.rs`, `error_model.rs`, `validation_failure.rs`,
     `api_info_resource.rs`, `series_resource.rs`, `episode_resource.rs`,
-    `root_folder_resource.rs`, `parse_resource.rs`: resources; `series_request.rs`, `episode_request.rs`:
+    `root_folder_resource.rs`, `parse_resource.rs`, `download_client_resource.rs`
+    (with field lists), `queue_resource.rs`, `paging_resource.rs`: resources; `series_request.rs`, `episode_request.rs`:
     request bodies.
 - `crates/sonarr-metadata/`: metadata providers (D13).
   - `src/tmdb/tmdb_client.rs`: TMDB v3 client (pacing, bounded retries,
@@ -113,6 +121,13 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/find_series.rs`: upstream's series finding; `src/episode_match.rs`:
     readings per ordering and the choice between them; `src/season_parts.rs`.
   - `tests/matching.rs`: scenarios on small fictional libraries.
+- `crates/sonarr-provider/`: provider settings as upstream's field lists
+  (`FieldDefinition`, masking, `read_fields`), shared by download clients and,
+  later, indexers.
+- `crates/sonarr-download/`: download clients (D22). `src/download_client.rs`
+  (the client enum), `src/implementation.rs` (what `schema` lists),
+  `src/transmission/` (RPC, settings and validator, item mapping);
+  `tests/support/` is the fake Transmission.
 - `crates/sonarr-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations).
   - `src/secret.rs`: `Secret`, a string kept out of logs.
@@ -128,9 +143,12 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.
   - `src/commands/worker.rs`: the `Worker` loop.
+  - `src/commands/scheduled_task.rs`: scheduled task rows and claiming due ones.
+  - `src/downloads/`: download client rows and tracked downloads (one poll per
+    transaction, the queue read, state changes).
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).
   - `migrations/`: embedded SQL migrations.
-  - `tests/commands.rs`, `tests/library.rs`: database suites (`db-tests` feature).
+  - `tests/commands.rs`, `tests/library.rs`, `tests/downloads.rs`: database suites (`db-tests` feature).
 - `.sqlx/`: offline query data for the sqlx macros; regenerate, never hand-edit.
 - `docs/config.example.toml`, `docs/nginx.example.conf`: deployment examples.
 - `docs/DECISIONS.md`: architecture decisions and lasting gotchas.

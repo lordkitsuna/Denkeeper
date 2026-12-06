@@ -214,3 +214,28 @@ and DVD orders, anime absolute numbers, a part 2 pack, specials, daily),
 series finding, and `/api/v5/parse` against the spec; removing the
 episode-title evidence fails the scenarios.
 
+## 2026-12-06: Step 7b, download clients, tracked downloads and the queue (cloud session)
+New crate `sonarr-provider`: provider settings as upstream's field lists
+(declared fields with English labels, defaults, `********` masking that keeps
+the stored secret, upstream's value conversions). New crate
+`sonarr-download`: the `DownloadClient` enum and Transmission over its JSON
+RPC (session-id handshake, basic auth, labels on 4.0+ else the category
+subfolder, upstream's status mapping, eta and seed limits, add, remove, mark
+imported, test with upstream's messages); its tests carry the cases of
+upstream's `TransmissionFixture` against a fake RPC server
+(`tests/support`, shared with the API tests). Migration `downloads`:
+`download_clients` (+ tags), `tracked_downloads` (client view, state,
+status messages, match) with `tracked_download_episodes`, and
+`scheduled_tasks`; finishing a command records its scheduled task's run in
+the same statement. `RefreshMonitoredDownloads` (and the deprecated
+`CheckForFinishedDownload`) polls every enabled client, matches new or
+unmatched titles (D21), applies upstream's checks (completed and matched:
+`importPending`; unknown or ambiguous series, or episodes only a default
+chose: `importBlocked` with a reason) and writes one transaction per client;
+an unreachable client keeps its rows and records `poll_error`. A scheduler
+pushes it every minute and `MessagingCleanup` every five. Routes:
+`/api/v5/downloadclient` (list, get, create, update, delete, bulk, schema,
+test, testall, action) and `/api/v5/queue` (paged with upstream's filters
+and sorts, status, details, delete and bulk delete with removeFromClient,
+changeCategory and ignore; blocklisting refused until 7c). Tested live over
+the socket against a fake Transmission.

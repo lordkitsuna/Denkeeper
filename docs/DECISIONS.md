@@ -382,6 +382,24 @@ so matching asks every ordering and then chooses:
 - Series finding follows upstream (clean title, alternate titles, all titles,
   title plus year, then ids). The ids include TMDB's, which upstream lacks.
 
+## D22. Download clients and tracked downloads (2026-12-06)
+Owner's setup: Transmission, with indexers through Jackett (Torznab). Those
+come first; other clients follow later.
+- Tracked downloads are rows, not a cache rebuilt on start (D6). Upstream
+  rebuilds them from the client and history on every start; here a restart
+  changes nothing, and D8's per-file import state hangs off these rows.
+- The queue id is the row id. Upstream hashes client id and download id into
+  an int; a row id is stable as well and simpler.
+- Downloads the client holds in our category but that sonarr-rs didn't grab
+  are tracked too, matched from their title, as upstream.
+- A row whose download leaves the client is kept, marked gone, and drops out
+  of the queue; D15 needs the history.
+- Provider settings use upstream's field names and value types, so the
+  importer (later) can copy them across.
+- No remote path mappings yet: output paths are what the client reports.
+  Import (7d) needs them when the client sees different paths than
+  sonarr-rs (another host or container).
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

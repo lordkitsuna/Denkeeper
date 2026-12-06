@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM download_client_tags WHERE download_client_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "65a3db324e160b88e93cb9ad8758c718eb1ed1249c5ab735160b74bbd13b6700"
+}

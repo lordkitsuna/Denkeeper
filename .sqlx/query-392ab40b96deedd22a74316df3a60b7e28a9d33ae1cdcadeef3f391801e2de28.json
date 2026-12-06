@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE scheduled_tasks SET last_start = now()\n        WHERE greatest(last_execution, last_start) IS NULL\n           OR greatest(last_execution, last_start)\n              + make_interval(mins => interval_minutes) <= now()\n        RETURNING name\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "392ab40b96deedd22a74316df3a60b7e28a9d33ae1cdcadeef3f391801e2de28"
+}

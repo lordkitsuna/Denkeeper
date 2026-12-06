@@ -1,0 +1,64 @@
+//! The scheduler: pushes commands on an interval (upstream's `Scheduler`
+//! and `TaskManager`). Run times live in `scheduled_tasks`, so a restart
+//! doesn't reset them.
+
+use std::future::Future;
+use std::time::Duration;
+
+use serde_json::json;
+use sonarr_db::commands::{self, Priority, Registry, Trigger};
+use sonarr_db::sqlx::PgPool;
+
+/// How often due tasks are looked for (upstream's timer: 30 seconds).
+const TICK: Duration = Duration::from_secs(30);
+
+/// Upstream's default tasks that exist here: name, interval in minutes and
+/// the priority the command is pushed with.
+const TASKS: &[(&str, i32, Priority)] = &[
+    ("RefreshMonitoredDownloads", 1, Priority::High),
+    ("MessagingCleanup", 5, Priority::Low),
+];
+
+/// Registers the tasks, then pushes each when due until `stopped` resolves.
+/// A database error is logged and the next tick tries again.
+pub async fn run(pool: PgPool, registry: &Registry, stopped: impl Future<Output = ()>) {
+    for (name, interval, _) in TASKS {
+        if let Err(error) = commands::ensure_scheduled_task(&pool, name, *interval).await {
+            tracing::warn!(task = name, %error, "could not register scheduled task");
+        }
+    }
+    tokio::pin!(stopped);
+    let mut ticks = tokio::time::interval(TICK);
+    loop {
+        tokio::select! {
+            () = &mut stopped => return,
+            _ = ticks.tick() => push_due(&pool, registry).await,
+        }
+    }
+}
+
+async fn push_due(pool: &PgPool, registry: &Registry) {
+    let due = match commands::claim_due_tasks(pool).await {
+        Ok(due) => due,
+        Err(error) => {
+            tracing::warn!(%error, "could not read scheduled tasks");
+            return;
+        }
+    };
+    for name in due {
+        let priority = TASKS
+            .iter()
+            .find(|(task, _, _)| *task == name)
+            .map_or(Priority::Low, |(_, _, priority)| *priority);
+        let command = match registry.new_command(&name, json!({}), priority, Trigger::Scheduled) {
+            Ok(command) => command,
+            Err(error) => {
+                tracing::warn!(task = %name, %error, "scheduled task has no command");
+                continue;
+            }
+        };
+        if let Err(error) = commands::push(pool, &command).await {
+            tracing::warn!(task = %name, %error, "could not queue scheduled task");
+        }
+    }
+}

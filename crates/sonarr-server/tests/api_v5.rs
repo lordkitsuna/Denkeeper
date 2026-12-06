@@ -11,6 +11,14 @@
 #[path = "../../sonarr-metadata/tests/support/mod.rs"]
 mod support;
 
+// The fake Transmission lives with the download crate's tests.
+#[path = "../../sonarr-download/tests/support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "shared with sonarr-download's tests, which use more of it"
+)]
+mod transmission_support;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -58,6 +66,22 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/series/lookup"),
     ("get", "/api/v5/episode"),
     ("get", "/api/v5/episode/{id}"),
+    ("get", "/api/v5/downloadclient"),
+    ("post", "/api/v5/downloadclient"),
+    ("put", "/api/v5/downloadclient/bulk"),
+    ("delete", "/api/v5/downloadclient/bulk"),
+    ("get", "/api/v5/downloadclient/schema"),
+    ("post", "/api/v5/downloadclient/test"),
+    ("post", "/api/v5/downloadclient/testall"),
+    ("post", "/api/v5/downloadclient/action/{name}"),
+    ("get", "/api/v5/downloadclient/{id}"),
+    ("put", "/api/v5/downloadclient/{id}"),
+    ("delete", "/api/v5/downloadclient/{id}"),
+    ("get", "/api/v5/queue"),
+    ("delete", "/api/v5/queue/bulk"),
+    ("get", "/api/v5/queue/details"),
+    ("get", "/api/v5/queue/status"),
+    ("delete", "/api/v5/queue/{id}"),
 ];
 
 /// Sonarr's spec, with response schemas turned into JSON Schema validators.
@@ -1757,4 +1781,431 @@ async fn parse_matches_releases_to_the_library(pool: PgPool) {
     );
     let empty = parse(String::new()).await;
     assert_eq!(empty, json!({"id": 0, "customFormatScore": 0}));
+}
+
+/// A Transmission client resource for the fake, as the UI sends it.
+fn transmission_client(port: u16, password: &str) -> Value {
+    json!({
+        "name": "Transmission",
+        "implementation": "Transmission",
+        "configContract": "TransmissionSettings",
+        "enable": true,
+        "priority": 1,
+        "removeCompletedDownloads": true,
+        "removeFailedDownloads": true,
+        "tags": [],
+        "fields": [
+            {"name": "host", "value": "127.0.0.1"},
+            {"name": "port", "value": port},
+            {"name": "urlBase", "value": "/transmission/"},
+            {"name": "username", "value": "admin"},
+            {"name": "password", "value": password},
+            {"name": "tvCategory", "value": "tv-sonarr"}
+        ]
+    })
+}
+
+fn field<'a>(resource: &'a Value, name: &str) -> &'a Value {
+    &resource["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field| field["name"] == name)
+        .unwrap()["value"]
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn download_clients_are_validated_tested_and_masked(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    let fake = transmission_support::FakeTransmission::start().await;
+    fake.with(|fake| fake.credentials = Some(("admin".to_owned(), "pass".to_owned())));
+
+    let schema = send(&app, "GET", "/api/v5/downloadclient/schema", None).await;
+    assert_eq!(schema.status, StatusCode::OK);
+    spec.check(
+        "get",
+        "/api/v5/downloadclient/schema",
+        schema.status,
+        &schema.body,
+    );
+    let template = &schema.body[0];
+    assert_eq!(template["implementation"], "Transmission");
+    assert_eq!(template["protocol"], "torrent");
+    assert_eq!(field(template, "port"), &json!(9091), "{template}");
+    assert_eq!(field(template, "tvCategory"), &json!("tv-sonarr"));
+    assert_eq!(template["fields"][5]["privacy"], "password");
+
+    // The controller's rules come first.
+    let mut invalid = transmission_client(fake.port, "pass");
+    invalid["name"] = json!("");
+    invalid["priority"] = json!(0);
+    let reply = send(&app, "POST", "/api/v5/downloadclient", Some(invalid)).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.body);
+    let names: Vec<&str> = reply
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["propertyName"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Name", "Priority"], "{}", reply.body);
+    assert_eq!(
+        reply.body[1]["errorMessage"],
+        "'Priority' must be between 1 and 50. You entered 0."
+    );
+
+    // Then the settings validator, then the client's test.
+    let mut bad_host = transmission_client(fake.port, "pass");
+    bad_host["fields"][0]["value"] = json!("http://box");
+    let reply = send(&app, "POST", "/api/v5/downloadclient", Some(bad_host)).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.body);
+    assert_eq!(
+        reply.body[0]["errorMessage"],
+        "must be valid Host without http://"
+    );
+    let reply = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient",
+        Some(transmission_client(fake.port, "wrong")),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.body);
+    first_validation_failure(&spec, &reply.body);
+    assert_eq!(reply.body[0]["propertyName"], "Username");
+    assert_eq!(reply.body[0]["errorMessage"], "Authentication Failure");
+
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient",
+        Some(transmission_client(fake.port, "pass")),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v5/downloadclient",
+        created.status,
+        &created.body,
+    );
+    let id = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        created.location.as_deref(),
+        Some(format!("/api/v5/downloadclient/{id}").as_str())
+    );
+    assert_eq!(
+        field(&created.body, "password"),
+        &json!("********"),
+        "secrets go out masked"
+    );
+    assert_eq!(field(&created.body, "username"), &json!("admin"));
+
+    let duplicate = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient?skipTesting=true",
+        Some(transmission_client(fake.port, "pass")),
+    )
+    .await;
+    assert_eq!(duplicate.status, StatusCode::BAD_REQUEST);
+    assert_eq!(duplicate.body[0]["errorMessage"], "Should be unique");
+
+    // The mask sent back keeps the stored password: the test passes.
+    let mut edited = created.body.clone();
+    edited["priority"] = json!(3);
+    let updated = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/downloadclient/{id}"),
+        Some(edited.clone()),
+    )
+    .await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED, "{}", updated.body);
+    spec.check(
+        "put",
+        "/api/v5/downloadclient/{id}",
+        updated.status,
+        &updated.body,
+    );
+    assert_eq!(updated.body["priority"], 3);
+    let stored = sqlx::query_scalar!(
+        "SELECT settings->>'password' FROM download_clients WHERE id = $1",
+        id as i32
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored.as_deref(), Some("pass"), "stored secret kept");
+    let tested = send(&app, "POST", "/api/v5/downloadclient/test", Some(edited)).await;
+    assert_eq!(tested.status, StatusCode::NO_CONTENT, "{}", tested.body);
+
+    let all = send(&app, "POST", "/api/v5/downloadclient/testall", None).await;
+    assert_eq!(all.status, StatusCode::OK, "{}", all.body);
+    spec.check(
+        "post",
+        "/api/v5/downloadclient/testall",
+        all.status,
+        &all.body,
+    );
+    assert_eq!(
+        all.body,
+        json!([{"id": id, "isValid": true, "validationFailures": []}])
+    );
+
+    let listed = send(&app, "GET", "/api/v5/downloadclient", None).await;
+    spec.check("get", "/api/v5/downloadclient", listed.status, &listed.body);
+    assert_eq!(listed.body.as_array().unwrap().len(), 1);
+
+    let bulk = send(
+        &app,
+        "PUT",
+        "/api/v5/downloadclient/bulk",
+        Some(json!({"ids": [id], "enable": false, "priority": 7})),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::OK, "{}", bulk.body);
+    spec.check(
+        "put",
+        "/api/v5/downloadclient/bulk",
+        bulk.status,
+        &bulk.body,
+    );
+    assert_eq!(bulk.body[0]["enable"], false);
+    assert_eq!(bulk.body[0]["priority"], 7);
+
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/downloadclient/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let gone = send(&app, "GET", &format!("/api/v5/downloadclient/{id}"), None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+}
+
+fn torrent(hash: &str, name: &str, label: &str, left: i64) -> Value {
+    json!({
+        "hashString": hash,
+        "name": name,
+        "downloadDir": "/downloads",
+        "totalSize": 1000,
+        "leftUntilDone": left,
+        "isFinished": left == 0,
+        "status": if left == 0 { 6 } else { 4 },
+        "labels": [label],
+        "eta": if left == 0 { -1 } else { 600 },
+    })
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn the_queue_shows_what_the_client_holds(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let fake = transmission_support::FakeTransmission::start().await;
+    fake.with(|fake| {
+        fake.torrents = vec![
+            torrent(
+                "aaa",
+                "Possible.Agents.S01E03.720p.HDTV.x264-GRP",
+                "tv-sonarr",
+                0,
+            ),
+            torrent(
+                "bbb",
+                "Unknown.Show.S01E01.1080p.WEB-DL-GRP",
+                "tv-sonarr",
+                400,
+            ),
+            torrent("ccc", "Some.Movie.2020.1080p", "movies", 0),
+        ];
+    });
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient?skipTesting=true",
+        Some(transmission_client(fake.port, "")),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let client = created.body["id"].as_i64().unwrap() as i32;
+
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let queue = send(
+        &app,
+        "GET",
+        "/api/v5/queue?includeSubresources=series",
+        None,
+    )
+    .await;
+    assert_eq!(queue.status, StatusCode::OK, "{}", queue.body);
+    spec.check("get", "/api/v5/queue", queue.status, &queue.body);
+    assert_eq!(
+        queue.body["totalRecords"], 2,
+        "the movie isn't ours: {}",
+        queue.body
+    );
+    let records = queue.body["records"].as_array().unwrap();
+    // By time left: the downloading item (10 minutes) before the finished one.
+    assert_eq!(records[0]["downloadId"], "BBB");
+    assert_eq!(records[0]["timeLeft"], "00:10:00");
+    assert_eq!(records[0]["status"], "downloading");
+    assert!(records[0].get("seriesId").is_none(), "{}", records[0]);
+    let done = &records[1];
+    assert_eq!(done["downloadId"], "AAA");
+    assert_eq!(done["seriesId"], show.series);
+    assert_eq!(done["series"]["id"], show.series, "series embedded");
+    assert_eq!(done["episodeIds"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        done["seasons"],
+        json!([{"seasonNumber": 1, "episodeCount": 1, "episodesWithFilesCount": 0}])
+    );
+    assert_eq!(done["status"], "completed");
+    assert_eq!(done["trackedDownloadState"], "importPending");
+    assert_eq!(done["trackedDownloadStatus"], "ok");
+    assert_eq!(done["quality"]["quality"]["name"], "HDTV-720p");
+    assert_eq!(done["downloadClient"], "Transmission");
+    assert_eq!(
+        done["outputPath"],
+        "/downloads/Possible.Agents.S01E03.720p.HDTV.x264-GRP"
+    );
+
+    let known_only = send(
+        &app,
+        "GET",
+        "/api/v5/queue?includeUnknownSeriesItems=false",
+        None,
+    )
+    .await;
+    assert_eq!(known_only.body["totalRecords"], 1);
+    let page_two = send(
+        &app,
+        "GET",
+        "/api/v5/queue?page=2&pageSize=1&sortKey=title&sortDirection=descending",
+        None,
+    )
+    .await;
+    assert_eq!(
+        page_two.body["records"][0]["downloadId"], "AAA",
+        "{}",
+        page_two.body
+    );
+    assert_eq!(page_two.body["sortKey"], "title");
+
+    let status = send(&app, "GET", "/api/v5/queue/status", None).await;
+    spec.check("get", "/api/v5/queue/status", status.status, &status.body);
+    assert_eq!(status.body["totalCount"], 2);
+    assert_eq!(status.body["count"], 1);
+    assert_eq!(status.body["unknownCount"], 1);
+
+    let details = send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v5/queue/details?seriesId={}&includeSubresources=episodes",
+            show.series
+        ),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v5/queue/details",
+        details.status,
+        &details.body,
+    );
+    assert_eq!(details.body.as_array().unwrap().len(), 1);
+    assert_eq!(details.body[0]["episodes"][0]["seasonNumber"], 1);
+
+    // Removal needs both methods, and blocklisting waits for indexers.
+    let id = done["id"].as_i64().unwrap();
+    let missing = send(&app, "DELETE", &format!("/api/v5/queue/{id}"), None).await;
+    assert_eq!(missing.status, StatusCode::BAD_REQUEST);
+    let blocklist = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/queue/{id}?removalMethod=removeFromClient&blocklistMethod=blocklistOnly"),
+        None,
+    )
+    .await;
+    assert_eq!(blocklist.status, StatusCode::BAD_REQUEST);
+    let removed = send(
+        &app,
+        "DELETE",
+        &format!(
+            "/api/v5/queue/{id}?removalMethod=removeFromClient&blocklistMethod=doNotBlocklist"
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+    assert_eq!(
+        fake.calls("torrent-remove"),
+        vec![json!({"ids": ["aaa"], "delete-local-data": true})]
+    );
+    let unknown_id = records[0]["id"].as_i64().unwrap();
+    let ignored = send(
+        &app,
+        "DELETE",
+        "/api/v5/queue/bulk?removalMethod=ignore&blocklistMethod=doNotBlocklist",
+        Some(json!({"ids": [unknown_id]})),
+    )
+    .await;
+    assert_eq!(ignored.status, StatusCode::NO_CONTENT, "{}", ignored.body);
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    assert_eq!(queue.body["totalRecords"], 0, "{}", queue.body);
+    let not_found = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/queue/{id}?removalMethod=ignore&blocklistMethod=doNotBlocklist"),
+        None,
+    )
+    .await;
+    assert_eq!(not_found.status, StatusCode::NOT_FOUND);
+
+    // The client still lists both: the removed one comes back (the fake
+    // didn't drop it), the ignored one stays out.
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    let ids: Vec<&str> = queue.body["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["downloadId"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["AAA"], "{}", queue.body);
+
+    // A client that can't be reached keeps its rows and records why.
+    sqlx::query!(
+        "UPDATE download_clients SET settings = jsonb_set(settings, '{port}', '1') WHERE id = $1",
+        client
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let message = sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    assert_eq!(message.as_deref(), Some("Unable to reach: Transmission"));
+    let error = sqlx::query_scalar!(
+        "SELECT poll_error FROM download_clients WHERE id = $1",
+        client
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        error.is_some_and(|error| error.contains("Unable to connect")),
+        "poll error recorded"
+    );
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    assert_eq!(queue.body["totalRecords"], 1, "rows kept: {}", queue.body);
 }

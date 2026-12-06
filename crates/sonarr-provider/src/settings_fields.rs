@@ -1,0 +1,261 @@
+//! Settings to and from field lists, as upstream's `SchemaBuilder`.
+
+use serde_json::Map;
+use serde_json::Value;
+
+use crate::FieldDefinition;
+use crate::SettingsFailure;
+use crate::ValueKind;
+
+/// What a secret's value is replaced with on the way out; sent back
+/// unchanged, it keeps the stored secret.
+pub const PRIVATE_VALUE: &str = "********";
+
+/// A field with the value it shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldValue<'a> {
+    pub definition: &'a FieldDefinition,
+    pub value: Value,
+}
+
+/// The fields of stored settings, in declaration order. A setting missing
+/// from `stored` shows its default; a non-empty secret shows as
+/// [`PRIVATE_VALUE`].
+#[must_use]
+pub fn field_values<'a>(
+    definitions: &'a [FieldDefinition],
+    stored: &Map<String, Value>,
+) -> Vec<FieldValue<'a>> {
+    let mut values = Vec::with_capacity(definitions.len());
+    for definition in definitions {
+        let mut value = stored
+            .get(definition.name)
+            .cloned()
+            .unwrap_or_else(|| definition.default.clone());
+        let is_set = !(value.is_null() || value.as_str() == Some(""));
+        if definition.is_secret() && is_set {
+            value = Value::String(PRIVATE_VALUE.to_owned());
+        }
+        values.push(FieldValue { definition, value });
+    }
+    values
+}
+
+/// Settings from incoming `(name, value)` fields. As upstream: names match
+/// exactly, a field not sent takes its default (not the stored value), and
+/// [`PRIVATE_VALUE`] for a secret keeps the value in `existing`.
+pub fn read_fields(
+    definitions: &[FieldDefinition],
+    incoming: &[(String, Value)],
+    existing: Option<&Map<String, Value>>,
+) -> Result<Map<String, Value>, Vec<SettingsFailure>> {
+    let mut settings = Map::new();
+    let mut failures = Vec::new();
+    for definition in definitions {
+        let sent = incoming
+            .iter()
+            .find(|(name, _)| name == definition.name)
+            .map(|(_, value)| value);
+        let value = match sent {
+            None => definition.default.clone(),
+            Some(value) if definition.is_secret() && value.as_str() == Some(PRIVATE_VALUE) => {
+                match existing.and_then(|stored| stored.get(definition.name)) {
+                    Some(stored) => stored.clone(),
+                    None => value.clone(),
+                }
+            }
+            Some(value) => match convert(definition.value_kind, value) {
+                Some(converted) => converted,
+                None => {
+                    failures.push(SettingsFailure::new(
+                        &pascal_case(definition.name),
+                        format!("'{}' has an invalid value.", definition.label),
+                        value.clone(),
+                        "PredicateValidator",
+                    ));
+                    continue;
+                }
+            },
+        };
+        settings.insert(definition.name.to_owned(), value);
+    }
+    if failures.is_empty() {
+        Ok(settings)
+    } else {
+        Err(failures)
+    }
+}
+
+/// Upstream's value converters: numbers parse from their text and fall back
+/// to zero; text and booleans must already have their JSON type.
+fn convert(kind: ValueKind, value: &Value) -> Option<Value> {
+    match kind {
+        ValueKind::Integer => Some(Value::from(
+            text_of(value).trim().parse::<i64>().unwrap_or(0),
+        )),
+        ValueKind::Float => Some(
+            serde_json::Number::from_f64(text_of(value).trim().parse::<f64>().unwrap_or(0.0))
+                .map_or(Value::from(0), Value::Number),
+        ),
+        ValueKind::Text => match value {
+            Value::String(_) | Value::Null => Some(value.clone()),
+            _ => None,
+        },
+        ValueKind::Bool => match value {
+            Value::Bool(_) => Some(value.clone()),
+            _ => None,
+        },
+        ValueKind::IntegerList => list(value, |item| {
+            text_of(item).trim().parse::<i64>().ok().map(Value::from)
+        }),
+        ValueKind::TextList => list(value, |item| {
+            Some(Value::String(text_of(item).trim().to_owned()))
+        }),
+    }
+}
+
+/// An array as is, or a comma separated string split, as upstream.
+fn list(value: &Value, item: impl Fn(&Value) -> Option<Value>) -> Option<Value> {
+    let items: Vec<Value> = match value {
+        Value::Null => Vec::new(),
+        Value::Array(items) => items.clone(),
+        other => text_of(other)
+            .split(',')
+            .filter(|part| !part.is_empty())
+            .map(|part| Value::String(part.to_owned()))
+            .collect(),
+    };
+    let mut converted = Vec::with_capacity(items.len());
+    for value in &items {
+        converted.push(item(value)?);
+    }
+    Some(Value::Array(converted))
+}
+
+/// .NET's `JsonElement.ToString()`: a string's contents, other values as
+/// their JSON text.
+fn text_of(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn pascal_case(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::FieldType;
+    use crate::Privacy;
+    use serde_json::json;
+
+    fn definitions() -> Vec<FieldDefinition> {
+        vec![
+            FieldDefinition::new(
+                "host",
+                "Host",
+                FieldType::Textbox,
+                ValueKind::Text,
+                json!("localhost"),
+            ),
+            FieldDefinition::new(
+                "port",
+                "Port",
+                FieldType::Textbox,
+                ValueKind::Integer,
+                json!(9091),
+            ),
+            FieldDefinition::new(
+                "password",
+                "Password",
+                FieldType::Password,
+                ValueKind::Text,
+                Value::Null,
+            )
+            .with_privacy(Privacy::Password),
+            FieldDefinition::new(
+                "addPaused",
+                "Add Paused",
+                FieldType::Checkbox,
+                ValueKind::Bool,
+                json!(false),
+            ),
+        ]
+    }
+
+    fn incoming(fields: Value) -> Vec<(String, Value)> {
+        let mut pairs = Vec::new();
+        for (name, value) in fields.as_object().expect("an object").iter() {
+            pairs.push((name.clone(), value.clone()));
+        }
+        pairs
+    }
+
+    #[test]
+    fn secrets_go_out_masked_and_come_back_unchanged() {
+        let definitions = definitions();
+        let stored = json!({"host": "box", "port": 1, "password": "hunter2", "addPaused": true});
+        let stored = stored.as_object().expect("an object");
+        let shown = field_values(&definitions, stored);
+        assert_eq!(shown[2].value, json!(PRIVATE_VALUE), "password masked");
+        assert_eq!(shown[0].value, json!("box"), "host shown");
+
+        let read = read_fields(
+            &definitions,
+            &incoming(json!({"host": "box", "port": "2", "password": PRIVATE_VALUE})),
+            Some(stored),
+        )
+        .expect("valid fields");
+        assert_eq!(
+            read["password"],
+            json!("hunter2"),
+            "mask keeps the stored secret"
+        );
+        assert_eq!(read["port"], json!(2), "numbers parse from text");
+        assert_eq!(
+            read["addPaused"],
+            json!(false),
+            "unsent fields take their default"
+        );
+    }
+
+    #[test]
+    fn empty_secrets_are_not_masked() {
+        let definitions = definitions();
+        let shown = field_values(&definitions, &Map::new());
+        assert_eq!(shown[2].value, Value::Null, "nothing to hide");
+        assert_eq!(
+            shown[1].value,
+            json!(9091),
+            "defaults fill missing settings"
+        );
+    }
+
+    #[test]
+    fn wrong_types_fail_and_unparsable_numbers_become_zero() {
+        let definitions = definitions();
+        let failures = read_fields(
+            &definitions,
+            &incoming(json!({"host": 5, "addPaused": "yes"})),
+            None,
+        )
+        .expect_err("text and booleans keep their JSON types");
+        let names: Vec<&str> = failures
+            .iter()
+            .map(|failure| failure.property_name.as_str())
+            .collect();
+        assert_eq!(names, ["Host", "AddPaused"], "{failures:?}");
+
+        let read =
+            read_fields(&definitions, &incoming(json!({"port": "abc"})), None).expect("valid");
+        assert_eq!(read["port"], json!(0), "upstream's ParseInt32 ?? 0");
+    }
+}

@@ -1,0 +1,83 @@
+//! [`Implementation`]: the download client kinds this build has.
+
+use serde_json::Map;
+use serde_json::Value;
+use sonarr_provider::FieldDefinition;
+use sonarr_provider::SettingsFailure;
+
+use crate::transmission;
+
+/// Upstream's `DownloadProtocol`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadProtocol {
+    Usenet,
+    Torrent,
+}
+
+impl DownloadProtocol {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Usenet => "usenet",
+            Self::Torrent => "torrent",
+        }
+    }
+}
+
+/// One implementation: what the `schema` route lists and how its settings
+/// are declared and validated.
+#[derive(Debug, Clone, Copy)]
+pub struct Implementation {
+    /// Upstream's class name, the resource's `implementation`.
+    pub implementation: &'static str,
+    pub implementation_name: &'static str,
+    pub config_contract: &'static str,
+    pub protocol: DownloadProtocol,
+    fields: fn() -> Vec<FieldDefinition>,
+    validate: fn(&Map<String, Value>) -> Vec<SettingsFailure>,
+}
+
+impl Implementation {
+    #[must_use]
+    pub fn fields(&self) -> Vec<FieldDefinition> {
+        (self.fields)()
+    }
+
+    /// The settings validator's failures; empty when valid.
+    #[must_use]
+    pub fn validate(&self, settings: &Map<String, Value>) -> Vec<SettingsFailure> {
+        (self.validate)(settings)
+    }
+
+    /// Upstream's `InfoLink`.
+    #[must_use]
+    pub fn info_link(&self) -> String {
+        format!(
+            "https://wiki.servarr.com/sonarr/supported#{}",
+            self.implementation.to_lowercase()
+        )
+    }
+}
+
+const IMPLEMENTATIONS: &[Implementation] = &[Implementation {
+    implementation: "Transmission",
+    implementation_name: "Transmission",
+    config_contract: "TransmissionSettings",
+    protocol: DownloadProtocol::Torrent,
+    fields: transmission::fields,
+    validate: transmission::validate,
+}];
+
+/// Every implementation, ordered by name as upstream's `schema`.
+#[must_use]
+pub fn implementations() -> &'static [Implementation] {
+    IMPLEMENTATIONS
+}
+
+/// The implementation named `name`, in any letter case.
+#[must_use]
+pub fn find_implementation(name: &str) -> Option<&'static Implementation> {
+    IMPLEMENTATIONS
+        .iter()
+        .find(|implementation| implementation.implementation.eq_ignore_ascii_case(name))
+}

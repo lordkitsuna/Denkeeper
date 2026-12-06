@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE scheduled_tasks SET last_start = last_start - interval '61 seconds'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "ce165a8ccee3601d71dd30472d3b95b9f7ee5344a41889e484125c165ea30b23"
+}

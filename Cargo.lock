@@ -1828,6 +1828,7 @@ dependencies = [
  "serde_json",
  "sonarr-db",
  "sonarr-parser",
+ "sonarr-provider",
 ]
 
 [[package]]
@@ -1844,6 +1845,21 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "sonarr-download"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sonarr-provider",
+ "thiserror",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1886,6 +1902,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sonarr-provider"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "sonarr-server"
 version = "0.1.0"
 dependencies = [
@@ -1900,9 +1923,11 @@ dependencies = [
  "serde_urlencoded",
  "sonarr-api",
  "sonarr-db",
+ "sonarr-download",
  "sonarr-matching",
  "sonarr-metadata",
  "sonarr-parser",
+ "sonarr-provider",
  "sqlx",
  "subtle",
  "tempfile",

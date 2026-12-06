@@ -42,6 +42,32 @@ impl Query {
         }
     }
 
+    /// A `bool`, `default` when absent or empty; ASP.NET's binder takes
+    /// `true`/`false` in any letter case.
+    pub fn bool(&self, name: &str, default: bool) -> Result<bool, ApiError> {
+        match self.text(name).map(str::trim) {
+            None | Some("") => Ok(default),
+            Some(text) if text.eq_ignore_ascii_case("true") => Ok(true),
+            Some(text) if text.eq_ignore_ascii_case("false") => Ok(false),
+            Some(text) => Err(invalid(name, text)),
+        }
+    }
+
+    /// Every value of a repeated text parameter; commas also separate values.
+    pub fn texts<'a>(&'a self, name: &'a str) -> Vec<&'a str> {
+        let mut texts = Vec::new();
+        for value in self.values(name) {
+            for text in value
+                .split(',')
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+            {
+                texts.push(text);
+            }
+        }
+        texts
+    }
+
     /// Every value of a repeated `int` parameter; commas also separate values.
     pub fn ints(&self, name: &str) -> Result<Vec<i32>, ApiError> {
         let mut ints = Vec::new();

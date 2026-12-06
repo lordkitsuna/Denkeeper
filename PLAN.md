@@ -345,10 +345,52 @@ Exposed as `GET /api/v5/parse` (title or path), as upstream's
   specials by title, ambiguity), the loaders on PostgreSQL, and
   `/api/v5/parse` against the spec.
 
+## Step 7b: download clients, tracked downloads and the queue (done)
+Goal: sonarr-rs watches the owner's download client and shows what it holds
+in `GET /api/v5/queue`, with each download's state kept in the database (D6,
+D8). Transmission first (the owner's client); grabbing arrives with indexers
+in 7c, importing in 7d. Decision D22. Upstream: `Download/Clients/Transmission`,
+`Download/TrackedDownloads`, `Queue/QueueService`, `Sonarr.Api.V5/Provider`,
+`Sonarr.Api.V5/DownloadClient`, `Sonarr.Api.V5/Queue`,
+`Sonarr.Http/ClientSchema/SchemaBuilder`.
+- Provider framework (shared with indexers in 7c): each implementation
+  declares its settings fields (name, label and help text in upstream's
+  English, type, privacy, select options, order); settings are stored as
+  JSON; resources carry them as `fields`. Passwords and API keys go out as
+  `********` and an incoming `********` keeps the stored value, as upstream.
+  `schema` lists the implementations this build has.
+- `/api/v5/downloadclient`: list, get, create, update, delete, bulk edit and
+  delete, `schema`, `test`, `testall`; create and update test an enabled
+  client unless `skipTesting`. Name required and unique, as upstream.
+- New crate `sonarr-download`: the client enum (items, remove, test, add by
+  magnet or torrent file, mark imported) and Transmission over its JSON
+  RPC: the `X-Transmission-Session-Id` handshake, basic auth, labels on 4.0+
+  else the category subfolder, upstream's status mapping and seed limits.
+  Tested against a fake RPC server carrying upstream's fixture cases.
+- Tracked downloads: a table keyed on (client, download id) holding the
+  client's view (title, sizes, status, output path, seen times), the parsed
+  release and its match (series, episodes, ambiguity), and the state
+  (`downloading`, `importPending`, `importBlocked`, `failedPending`,
+  `failed`, `imported`, `ignored`). The `RefreshMonitoredDownloads` command
+  polls every enabled client, upserts rows in one transaction per client and
+  marks rows the client no longer has as gone. A client that can't be
+  reached keeps its rows and records the error.
+- A scheduler: `scheduled_tasks` table (name, interval, last run), pushing
+  `RefreshMonitoredDownloads` every minute and `MessagingCleanup` every five,
+  as upstream.
+- `/api/v5/queue` (paged, filters and sorts as upstream), `queue/status`,
+  `queue/details`, `DELETE queue/{id}` and `queue/bulk` with
+  `removalMethod` (remove from client, change category, ignore). Blocklisting
+  arrives with indexers (7c): until then any `blocklistMethod` other than
+  `doNotBlocklist` is a 400 saying so.
+- Tests: Transmission against the fake server, the monitor on PostgreSQL
+  (new, changed, gone, client down), the routes against the spec.
+
 ## Later steps (order to be confirmed)
-parser and its test corpus; matching
-(D14: orderings, evidence, user-declared contents, multi-part seasons); download lifecycle state machine and download
-clients (SABnzbd, NZBGet, qBittorrent, Transmission); indexers
-(Newznab/Torznab) and the decision engine, with season searches that try
-packs first (D10); import pipeline and disk scan;
-server-rendered UI; importer from an existing Sonarr database; notifications.
+7c: indexers (Torznab first, for Jackett; then Newznab), RSS sync, release
+search and the decision engine with packs first (D10), grabbing, history and
+the blocklist; grabbed downloads carry the grab's declared contents (D14).
+7d: import (D8 file tracking) and disk scan.
+Then: server-rendered UI; download folder cleanup (D15); more download
+clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr
+database; notifications.

@@ -1,0 +1,168 @@
+//! The `RefreshMonitoredDownloads` command (upstream's
+//! `DownloadMonitoringService.Refresh`): poll every enabled client and write
+//! what it holds to `tracked_downloads`, one transaction per client.
+
+use sonarr_db::commands::{CommandError, HandlerResult};
+use sonarr_db::downloads::{
+    self, ClientView, DownloadClientRow, MatchUpdate, TrackedDownload, TrackedUpdate,
+};
+use sonarr_db::library;
+use sonarr_db::sqlx::PgPool;
+use sonarr_download::{DownloadClient, DownloadClientError, DownloadClientItem};
+use sonarr_matching::library::SeriesIdentity;
+
+use crate::downloads::release_match::{ReleaseMatch, SeriesFound, match_release};
+use crate::downloads::tracked_state::{Known, evaluate};
+
+/// Polls every enabled client. A client that can't be reached keeps its
+/// rows (upstream: "TODO: Stop tracking items for the offline client") and
+/// records the error; the command still succeeds, as upstream's.
+pub async fn refresh_monitored_downloads(pool: &PgPool) -> HandlerResult {
+    let clients = downloads::download_clients(pool).await.map_err(database)?;
+    let mut identities = None;
+    let mut unreachable = Vec::new();
+    for client in clients.iter().filter(|client| client.definition.enable) {
+        match poll_client(pool, client, &mut identities).await {
+            Ok(()) => downloads::record_poll(pool, client.id, None)
+                .await
+                .map_err(database)?,
+            Err(PollError::Client(error)) => {
+                tracing::warn!(client = %client.definition.name, %error, "download client poll failed");
+                let message = error.to_string();
+                downloads::record_poll(pool, client.id, Some(&message))
+                    .await
+                    .map_err(database)?;
+                unreachable.push(client.definition.name.clone());
+            }
+            Err(PollError::Database(error)) => return Err(database(error)),
+        }
+    }
+    if unreachable.is_empty() {
+        Ok(Some("Completed".to_owned()))
+    } else {
+        Ok(Some(format!("Unable to reach: {}", unreachable.join(", "))))
+    }
+}
+
+enum PollError {
+    Client(DownloadClientError),
+    Database(sonarr_db::sqlx::Error),
+}
+
+impl From<sonarr_db::sqlx::Error> for PollError {
+    fn from(error: sonarr_db::sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+fn database(error: sonarr_db::sqlx::Error) -> CommandError {
+    CommandError::new(format!(
+        "Database error while refreshing downloads: {error}"
+    ))
+}
+
+/// One client's poll. `identities` is loaded once per command, on the first
+/// title that needs matching.
+async fn poll_client(
+    pool: &PgPool,
+    client: &DownloadClientRow,
+    identities: &mut Option<Vec<SeriesIdentity>>,
+) -> Result<(), PollError> {
+    let definition = &client.definition;
+    let connection = DownloadClient::new(
+        &definition.implementation,
+        &definition.settings,
+        definition.remove_completed_downloads,
+    )
+    .map_err(PollError::Client)?;
+    let items = connection.items().await.map_err(PollError::Client)?;
+    let existing = downloads::tracked_downloads_of_client(pool, client.id).await?;
+
+    let mut updates = Vec::with_capacity(items.len());
+    for item in &items {
+        let known = existing
+            .iter()
+            .find(|row| row.view.download_id == item.download_id);
+        let (matched, new_match) = match known.filter(|row| !needs_match(row, &item.title)) {
+            Some(row) => (stored_match(row), None),
+            None => {
+                if identities.is_none() {
+                    *identities = Some(library::series_identities(pool).await?);
+                }
+                let loaded = identities.as_deref().unwrap_or_default();
+                let matched = match_release(pool, loaded, &item.title).await?;
+                let update = MatchUpdate {
+                    title: item.title.clone(),
+                    series_id: matched.series_id(),
+                    episode_ids: matched.episode_ids.clone(),
+                    ambiguous: matched.episodes_ambiguous,
+                };
+                (matched, Some(update))
+            }
+        };
+        let state = Known {
+            state: known.map_or("downloading", |row| row.state.as_str()),
+            grabbed: known.is_some_and(|row| row.added.is_some()),
+        };
+        let update = match evaluate(state, item, &matched) {
+            Some(evaluation) => TrackedUpdate {
+                view: client_view(item),
+                state: evaluation.state.to_owned(),
+                status: evaluation.status.to_owned(),
+                status_messages: evaluation.messages,
+                matched: new_match,
+            },
+            None => {
+                // Past the checks: keep what was decided.
+                let row = known.expect("evaluate keeps the state only of stored rows");
+                TrackedUpdate {
+                    view: client_view(item),
+                    state: row.state.clone(),
+                    status: row.status.clone(),
+                    status_messages: row.status_messages.clone(),
+                    matched: new_match,
+                }
+            }
+        };
+        updates.push(update);
+    }
+    downloads::apply_poll(pool, client.id, &definition.protocol, &updates).await?;
+    Ok(())
+}
+
+/// A row is matched again when its title changed or nothing matched yet
+/// (the series may have been added since).
+fn needs_match(row: &TrackedDownload, title: &str) -> bool {
+    row.matched_title.as_deref() != Some(title) || row.series_id.is_none()
+}
+
+/// The stored match, as the state rules read it.
+fn stored_match(row: &TrackedDownload) -> ReleaseMatch {
+    ReleaseMatch {
+        series: row
+            .series_id
+            .map_or(SeriesFound::NotFound, SeriesFound::Found),
+        episode_ids: row.episode_ids.clone(),
+        episodes_ambiguous: row.match_ambiguous,
+    }
+}
+
+fn client_view(item: &DownloadClientItem) -> ClientView {
+    ClientView {
+        download_id: item.download_id.clone(),
+        title: item.title.clone(),
+        category: item.category.clone(),
+        output_path: item.output_path.clone(),
+        total_size: item.total_size,
+        remaining_size: item.remaining_size,
+        remaining_ms: item
+            .remaining_time
+            .and_then(|time| i64::try_from(time.as_millis()).ok()),
+        seed_ratio: item.seed_ratio,
+        client_status: item.status.as_str().to_owned(),
+        client_message: item.message.clone(),
+        can_be_removed: item.can_be_removed,
+        can_move_files: item.can_move_files,
+        has_post_import_category: item.has_post_import_category,
+    }
+}
