@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE episodes e SET monitored = $3\n        WHERE e.series_id = $1 AND EXISTS (\n            SELECT 1 FROM ordering_entries oe\n            WHERE oe.ordering_id = $2 AND oe.episode_id = e.id AND oe.season_number = $4)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Bool",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d5036509efbe598dc5f38770bdf2c51d8368104c79a762b6aaf9b6c7cc8e1892"
+}

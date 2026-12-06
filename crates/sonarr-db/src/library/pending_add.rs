@@ -8,7 +8,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
 
-use crate::library::ordering::set_display_ordering;
+use crate::library::monitoring::display_ordering_kind;
 use crate::library::series::SeriesStatus;
 
 /// Sonarr's `MonitorTypes`, as v5 spells them.
@@ -223,22 +223,12 @@ async fn choose_display_ordering(
     series_id: i32,
     kind: &str,
 ) -> Result<(), sqlx::Error> {
-    let wanted = sqlx::query_scalar!(
-        "SELECT id FROM orderings WHERE series_id = $1 AND kind = $2 ORDER BY id LIMIT 1",
-        series_id,
-        kind,
-    )
-    .fetch_optional(&mut *connection)
-    .await?;
-    match wanted {
-        Some(id) => {
-            set_display_ordering(connection, series_id, id).await?;
-        }
-        None => tracing::info!(
+    if !display_ordering_kind(connection, series_id, kind).await? {
+        tracing::info!(
             series_id,
             kind,
             "no ordering of the chosen season type; keeping the display ordering"
-        ),
+        );
     }
     Ok(())
 }

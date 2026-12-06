@@ -49,7 +49,11 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/series"),
     ("post", "/api/v5/series"),
     ("get", "/api/v5/series/{id}"),
+    ("put", "/api/v5/series/{id}"),
     ("delete", "/api/v5/series/{id}"),
+    ("put", "/api/v5/series/{id}/season"),
+    ("put", "/api/v5/episode/{id}"),
+    ("put", "/api/v5/episode/monitor"),
     ("get", "/api/v5/series/lookup"),
     ("get", "/api/v5/episode"),
     ("get", "/api/v5/episode/{id}"),
@@ -1400,4 +1404,263 @@ async fn adding_a_series_is_validated_as_upstream(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(count, 1);
+}
+
+/// `(seasonNumber, monitored)` of every listed episode, in order.
+async fn episode_flags(app: &Router, series: i32) -> Vec<(i64, i64, bool)> {
+    let episodes = send(
+        app,
+        "GET",
+        &format!("/api/v5/episode?seriesId={series}"),
+        None,
+    )
+    .await;
+    episodes
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|episode| {
+            (
+                episode["seasonNumber"].as_i64().unwrap(),
+                episode["episodeNumber"].as_i64().unwrap(),
+                episode["monitored"].as_bool().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn editing_a_series_applies_upstream_fields_seasons_and_season_type(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let tag: i32 = sqlx::query_scalar("INSERT INTO tags (label) VALUES ('kids') RETURNING id")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let app = app(pool.clone());
+    let uri = format!("/api/v5/series/{}", show.series);
+    let mut body = send(&app, "GET", &uri, None).await.body;
+    body["monitored"] = json!(false);
+    body["qualityProfileId"] = json!(2);
+    body["seasonFolder"] = json!(false);
+    body["monitorNewItems"] = json!("none");
+    body["seriesType"] = json!("anime");
+    body["tags"] = json!([tag]);
+    body["seasons"][1]["monitored"] = json!(false);
+    // The DVD order, though S01E01 has a file: files cover episodes, not
+    // numbers, so switching is safe (upstream refuses).
+    body["seasonType"] = json!("dvd");
+
+    let updated = send(&app, "PUT", &uri, Some(body.clone())).await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED, "{}", updated.body);
+    spec.check("put", "/api/v5/series/{id}", updated.status, &updated.body);
+    assert_eq!(updated.body["monitored"], false);
+    assert_eq!(updated.body["qualityProfileId"], 2);
+    assert_eq!(updated.body["seasonFolder"], false);
+    assert_eq!(updated.body["monitorNewItems"], "none");
+    assert_eq!(updated.body["seriesType"], "anime");
+    assert_eq!(updated.body["tags"], json!([tag]));
+    assert_eq!(updated.body["seasonType"], "dvd");
+    // Season 1 was switched off in the aired order the client saw: its three
+    // episodes are off. Shown now in DVD numbers, where 1101 and 1102 swap.
+    assert_eq!(
+        episode_flags(&app, show.series).await,
+        vec![
+            (1, 1, false),
+            (1, 2, false),
+            (1, 3, false),
+            (2, 1, true),
+            (2, 2, true)
+        ]
+    );
+    let first = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode/{}", show.first),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (
+            first.body["seasonNumber"].as_i64(),
+            first.body["episodeNumber"].as_i64()
+        ),
+        (Some(1), Some(2))
+    );
+    assert_eq!(first.body["hasFile"], true, "the file follows the episode");
+
+    // Path: unchanged with moveFiles is fine; a new path with moveFiles is
+    // refused until files can be moved; without it the path just changes.
+    let same = send(
+        &app,
+        "PUT",
+        &format!("{uri}?moveFiles=true"),
+        Some(updated.body.clone()),
+    )
+    .await;
+    assert_eq!(same.status, StatusCode::ACCEPTED);
+    let mut moved = updated.body.clone();
+    moved["path"] = json!("/tv/Elsewhere/");
+    let refused = send(
+        &app,
+        "PUT",
+        &format!("{uri}?moveFiles=true"),
+        Some(moved.clone()),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let changed = send(&app, "PUT", &uri, Some(moved)).await;
+    assert_eq!(changed.body["path"], "/tv/Elsewhere");
+
+    // Validation, every failing property at once.
+    let mut bad = updated.body.clone();
+    bad["path"] = json!("");
+    bad["qualityProfileId"] = json!(0);
+    bad["seasonType"] = json!("nope");
+    bad["tags"] = json!([999]);
+    let reply = send(&app, "PUT", &uri, Some(bad)).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    first_validation_failure(&spec, &reply.body);
+    let codes: Vec<&str> = reply
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["errorCode"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        vec![
+            "NotEmptyValidator",
+            "GreaterThanValidator",
+            "SeasonTypeExistsValidator",
+            "TagExistsValidator"
+        ]
+    );
+    assert_eq!(
+        reply.body[2]["errorMessage"],
+        "This series has no 'nope' season type; it has: official, dvd, absolute"
+    );
+
+    let missing = send(
+        &app,
+        "PUT",
+        "/api/v5/series/999999",
+        Some(updated.body.clone()),
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    spec.check("put", "/api/v5/series/{id}", missing.status, &missing.body);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn season_and_episode_monitoring(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let season_uri = format!("/api/v5/series/{}/season", show.series);
+
+    let off = send(
+        &app,
+        "PUT",
+        &season_uri,
+        Some(json!({"SeasonNumber": 2, "monitored": false})),
+    )
+    .await;
+    assert_eq!(off.status, StatusCode::OK, "{}", off.body);
+    spec.check("put", "/api/v5/series/{id}/season", off.status, &off.body);
+    assert_eq!(off.body, json!({"seasonNumber": 2, "monitored": false}));
+    assert_eq!(
+        episode_flags(&app, show.series).await,
+        vec![
+            (0, 1, true),
+            (1, 1, true),
+            (1, 2, true),
+            (1, 3, true),
+            (2, 1, false),
+            (2, 2, false)
+        ]
+    );
+
+    // One episode back on.
+    let episodes = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode?seriesId={}&seasonNumber=2", show.series),
+        None,
+    )
+    .await;
+    let two_one = episodes.body[0]["id"].as_i64().unwrap();
+    let on = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/episode/{two_one}"),
+        Some(json!({"monitored": true})),
+    )
+    .await;
+    assert_eq!(on.status, StatusCode::OK);
+    spec.check("put", "/api/v5/episode/{id}", on.status, &on.body);
+    assert_eq!(on.body["monitored"], true);
+
+    // The same season flag again changes nothing, so the episode stays on.
+    send(
+        &app,
+        "PUT",
+        &season_uri,
+        Some(json!({"seasonNumber": 2, "monitored": false})),
+    )
+    .await;
+    assert_eq!(episode_flags(&app, show.series).await[4], (2, 1, true));
+
+    // Many at once.
+    let ids = json!([episodes.body[0]["id"], episodes.body[1]["id"]]);
+    let both = send(
+        &app,
+        "PUT",
+        "/api/v5/episode/monitor",
+        Some(json!({"episodeIds": ids, "monitored": true})),
+    )
+    .await;
+    assert_eq!(both.status, StatusCode::OK);
+    spec.check("put", "/api/v5/episode/monitor", both.status, &both.body);
+    assert_eq!(both.body.as_array().map(Vec::len), Some(2));
+    assert!(
+        both.body
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|episode| episode["monitored"] == true)
+    );
+    let none = send(
+        &app,
+        "PUT",
+        "/api/v5/episode/monitor",
+        Some(json!({"episodeIds": [], "monitored": true})),
+    )
+    .await;
+    assert_eq!(none.body, json!([]));
+
+    let no_season = send(
+        &app,
+        "PUT",
+        &season_uri,
+        Some(json!({"seasonNumber": 9, "monitored": true})),
+    )
+    .await;
+    assert_eq!(no_season.status, StatusCode::NOT_FOUND);
+    spec.check(
+        "put",
+        "/api/v5/series/{id}/season",
+        no_season.status,
+        &no_season.body,
+    );
+    let no_episode = send(
+        &app,
+        "PUT",
+        "/api/v5/episode/999999",
+        Some(json!({"monitored": true})),
+    )
+    .await;
+    assert_eq!(no_episode.status, StatusCode::NOT_FOUND);
 }

@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT s.ordering_id, s.monitored FROM ordering_seasons s\n        JOIN orderings o ON o.id = s.ordering_id AND o.is_display\n        WHERE o.series_id = $1 AND s.season_number = $2\n        FOR UPDATE OF s\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ordering_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_seasons",
+            "name": "ordering_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "monitored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "ordering_seasons",
+            "name": "monitored"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "5eb7060e440543fd9022c34fbfa90c7671d87f8a3666fb3591d7115546072139"
+}

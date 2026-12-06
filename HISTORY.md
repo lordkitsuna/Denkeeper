@@ -151,3 +151,14 @@ D18. Tests: monitoring rules as unit tests, refresh applying and keeping
 choices on PostgreSQL, API add/refresh/delete and validation against the
 spec; dropping the clear was confirmed to fail the refresh test.
 
+## 2026-12-06: Step 5e, editing series and monitoring (cloud session)
+`PUT /api/v5/series/{id}` (upstream's `ApplyChanges` fields in one
+transaction; changed season flags carry to their episodes; `seasonType`
+switches the display ordering even with files present, D14; `moveFiles` with
+a new path refused for now), `PUT /api/v5/series/{id}/season`,
+`PUT /api/v5/episode/{id}`, `PUT /api/v5/episode/monitor`.
+`sonarr-db::library::monitoring` holds the season/episode flag and
+display-ordering-by-kind functions; `pending_add` now uses the latter. D19.
+Contract tests for every response; sending an unchanged season flag was
+confirmed not to touch episodes (a mutation that cascades anyway fails).
+

@@ -244,11 +244,32 @@ Goal: `POST /api/v5/series` and `DELETE /api/v5/series/{id}`. Upstream:
   `deleteFiles` is accepted but files are only deleted once the disk layer
   exists (until then 400 if true, never a silent no-op).
 
-## Step 5e: editing series and monitoring
-`PUT /api/v5/series/{id}` (no `moveFiles` until the disk layer), season
-monitoring (`PUT /api/v5/series/{id}/season`), `seasonType` choosing the display
-ordering (D14), episode monitoring (`PUT /api/v5/episode/{id}`,
-`/episode/monitor`).
+## Step 5e: editing series and monitoring (done)
+Goal: v5 clients edit a series and monitor seasons and episodes. Upstream:
+`SeriesController.UpdateSeries`/`UpdateSeasonMonitored`, `Series.ApplyChanges`,
+`SeriesService.UpdateSeries`, `SeriesEditedService`, `EpisodeController` PUTs,
+`EpisodeRepository.SetMonitoredBySeason`. Decision D19.
+- `PUT /api/v5/series/{id}` (202): applies upstream's `ApplyChanges` fields:
+  path, quality profile, season folder, monitored, new-item monitoring,
+  series type, tags, seasons, season type. A season whose flag changes sets
+  every episode in it to match, as upstream. All in one transaction.
+  Validation as upstream's PUT rules (path not empty and path rules against
+  other series; quality profile > 0; season type not empty), plus: the season
+  type must be one the series has, and tags must exist.
+- `seasonType` switches the display ordering at once (D14). Upstream refuses
+  to change it once files exist ("Unable to change Season Type for a series
+  with episode files") because its files hang off numbers; ours cover
+  episodes, so switching is safe and allowed. Season flags in the same
+  request apply to the seasons the client saw, before the switch.
+- `moveFiles=true` with a changed path answers 400 until files can be moved,
+  rather than changing the path while the files stay behind. Seasons missing
+  from the body are left alone (upstream would drop them).
+- `PUT /api/v5/series/{id}/season` (season flag plus its episodes; 404 for a
+  season the display ordering doesn't have), `PUT /api/v5/episode/{id}`,
+  `PUT /api/v5/episode/monitor` (`episodeIds`, `monitored`).
+- Tests: contract tests for every response; season flags cascading to
+  episodes only when changed; switching season type with a file present;
+  validation failures; 404s.
 
 ## Later steps (order to be confirmed)
 parser and its test corpus; matching

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE ordering_seasons SET monitored = $3 WHERE ordering_id = $1 AND season_number = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "be720e578e17fa6c2a125e0f2256479d5eab27e0fd29535a81244fd00e02475c"
+}

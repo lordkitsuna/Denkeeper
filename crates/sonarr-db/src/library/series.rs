@@ -166,17 +166,7 @@ pub async fn set_series_choices(
     )
     .execute(&mut *connection)
     .await?;
-    sqlx::query!("DELETE FROM series_tags WHERE series_id = $1", series_id)
-        .execute(&mut *connection)
-        .await?;
-    sqlx::query!(
-        "INSERT INTO series_tags (series_id, tag_id) SELECT $1, unnest($2::int4[]) ON CONFLICT DO NOTHING",
-        series_id,
-        &choices.tags,
-    )
-    .execute(connection)
-    .await?;
-    Ok(())
+    set_series_tags(connection, series_id, &choices.tags).await
 }
 
 /// Of `ids`, the ones that aren't tags.
@@ -337,4 +327,61 @@ pub async fn series_ids_by_provider(
     )
     .fetch_all(pool)
     .await
+}
+
+/// The fields `PUT /api/v5/series/{id}` may change (upstream's `ApplyChanges`
+/// minus seasons, season type and tags, which have their own functions).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesEdit {
+    pub path: String,
+    pub quality_profile_id: i32,
+    pub season_folder: bool,
+    pub monitored: bool,
+    /// `all` or `none`.
+    pub monitor_new_items: String,
+    pub series_type: SeriesType,
+}
+
+/// `false` if there is no such series.
+pub async fn update_series(
+    connection: &mut PgConnection,
+    series_id: i32,
+    edit: &SeriesEdit,
+) -> Result<bool, sqlx::Error> {
+    let updated = sqlx::query!(
+        r#"
+        UPDATE series SET path = $2, quality_profile_id = $3, season_folder = $4, monitored = $5,
+                          monitor_new_items = $6, series_type = $7
+        WHERE id = $1
+        "#,
+        series_id,
+        edit.path,
+        edit.quality_profile_id,
+        edit.season_folder,
+        edit.monitored,
+        edit.monitor_new_items,
+        edit.series_type as SeriesType,
+    )
+    .execute(connection)
+    .await?;
+    Ok(updated.rows_affected() > 0)
+}
+
+/// Replaces the series' tags.
+pub async fn set_series_tags(
+    connection: &mut PgConnection,
+    series_id: i32,
+    tags: &[i32],
+) -> Result<(), sqlx::Error> {
+    sqlx::query!("DELETE FROM series_tags WHERE series_id = $1", series_id)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query!(
+        "INSERT INTO series_tags (series_id, tag_id) SELECT $1, unnest($2::int4[]) ON CONFLICT DO NOTHING",
+        series_id,
+        tags,
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
 }
