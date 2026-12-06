@@ -2,4 +2,8 @@
 //! (GPLv3, Copyright Team Sonarr). Pure functions over strings; nothing here
 //! touches the database or the network (docs/DECISIONS.md D20).
 
+pub mod language;
+pub mod language_parser;
+pub mod quality;
+pub mod quality_parser;
 pub mod upstream_regex;

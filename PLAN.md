@@ -271,7 +271,7 @@ Goal: v5 clients edit a series and monitor seasons and episodes. Upstream:
   episodes only when changed; switching season type with a file present;
   validation failures; 404s.
 
-## Step 6a: parser crate, regex layer, quality and language parsing
+## Step 6a: parser crate, regex layer, quality and language parsing (done)
 Goal: the `sonarr-parser` crate with upstream's quality and language parsing,
 proven on upstream's own test cases. Pure functions, no database. Upstream:
 `NzbDrone.Core/Parser/QualityParser.cs`, `LanguageParser.cs`, `IsoLanguages.cs`,
