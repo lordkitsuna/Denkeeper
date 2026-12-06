@@ -10,19 +10,21 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing;
 
+use crate::api;
+use crate::app_state::AppState;
 use crate::client_info::{self, TrustedProxies};
 use crate::config::ServerConfig;
-use crate::ping::{self, HealthCheck, PingState};
+use crate::ping::{self, PingState};
 
-/// Builds the application router for `config`. `health` is what `/ping` checks
-/// (the database, in production).
-pub fn router(config: &ServerConfig, health: Arc<dyn HealthCheck>) -> Router {
+/// Builds the application router for `config`.
+pub fn router(config: &ServerConfig, state: AppState) -> Router {
     use tower::Layer;
 
     let trusted = Arc::new(TrustedProxies::new(config.trusted_networks.clone()));
     let routes = Router::new()
         .route("/ping", routing::get(ping::ping))
-        .with_state(Arc::new(PingState::new(health)))
+        .with_state(Arc::new(PingState::new(state.health)))
+        .merge(api::router(state.api))
         .fallback(not_found)
         .layer(middleware::from_fn_with_state(trusted, client_info::layer));
 
@@ -92,12 +94,16 @@ async fn url_base_layer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::ApiState;
     use crate::client_info::{ClientInfo, Peer};
     use crate::config::Config;
     use crate::ping::FixedHealth;
     use axum::body::{self, Body};
     use axum::extract::ConnectInfo;
     use axum::http::Request;
+    use sonarr_db::Secret;
+    use sonarr_db::commands::Registry;
+    use sonarr_db::sqlx::postgres::PgPoolOptions;
     use tower::{Layer, ServiceExt};
 
     fn config(url_base: &str) -> ServerConfig {
@@ -109,8 +115,23 @@ mod tests {
         .server
     }
 
+    /// State for routes that don't reach the database; the pool never connects.
+    fn state(health: FixedHealth) -> AppState {
+        AppState {
+            health: Arc::new(health),
+            api: ApiState {
+                api_key: Arc::new(Secret::new("test-api-key".to_owned())),
+                pool: PgPoolOptions::new()
+                    .connect_lazy("postgres://127.0.0.1:1/unused")
+                    .unwrap(),
+                registry: Arc::new(Registry::new()),
+                url_base: "".into(),
+            },
+        }
+    }
+
     fn app(url_base: &str) -> Router {
-        router(&config(url_base), Arc::new(FixedHealth::Healthy))
+        router(&config(url_base), state(FixedHealth::Healthy))
     }
 
     struct Sent {
@@ -159,10 +180,27 @@ mod tests {
 
     #[tokio::test]
     async fn ping_is_500_error_when_unhealthy() {
-        let app = router(&config(""), Arc::new(FixedHealth::Unhealthy));
+        let app = router(&config(""), state(FixedHealth::Unhealthy));
         let Sent { status, body, .. } = send(app, "GET", "/ping").await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(body, r#"{"status":"Error"}"#);
+    }
+
+    #[tokio::test]
+    async fn only_api_routes_ask_for_the_key() {
+        let Sent { status, .. } = send(app(""), "GET", "/ping").await;
+        assert_eq!(status, StatusCode::OK, "/ping is anonymous, as upstream");
+        let Sent { status, .. } = send(app(""), "GET", "/api").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        // Routing comes before authorization upstream too.
+        let Sent { status, .. } = send(app(""), "GET", "/api/v5/nothing-here").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let Sent { status, .. } = send(app("/sonarr"), "GET", "/sonarr/api").await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "API routes live under the URL base"
+        );
     }
 
     #[tokio::test]

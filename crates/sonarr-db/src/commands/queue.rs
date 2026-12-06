@@ -41,14 +41,14 @@ pub async fn push(pool: &PgPool, new: &NewCommand) -> Result<Pushed, sqlx::Error
             r#"
             INSERT INTO commands (name, body, priority, trigger, requires_disk_access, is_exclusive,
                                   is_long_running, send_updates_to_client, update_scheduled_task,
-                                  client_user_agent, max_attempts)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                                  client_user_agent, max_attempts, suppress_messages)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             ON CONFLICT (name, md5(body::text)) WHERE status IN ('queued', 'started') DO NOTHING
             RETURNING id, name, body, priority AS "priority: Priority", trigger AS "trigger: Trigger",
                       status AS "status: Status", result AS "result: CommandResult", message, exception,
                       requires_disk_access, is_exclusive, is_long_running, send_updates_to_client,
                       update_scheduled_task, client_user_agent, queued_at, started_at, ended_at,
-                      state_changed_at, attempts, max_attempts
+                      state_changed_at, attempts, max_attempts, suppress_messages
             "#,
             new.name,
             new.body,
@@ -61,6 +61,7 @@ pub async fn push(pool: &PgPool, new: &NewCommand) -> Result<Pushed, sqlx::Error
             new.update_scheduled_task,
             new.client_user_agent,
             new.max_attempts,
+            new.suppress_messages,
         )
         .fetch_optional(pool)
         .await?;
@@ -75,7 +76,7 @@ pub async fn push(pool: &PgPool, new: &NewCommand) -> Result<Pushed, sqlx::Error
                    status AS "status: Status", result AS "result: CommandResult", message, exception,
                    requires_disk_access, is_exclusive, is_long_running, send_updates_to_client,
                    update_scheduled_task, client_user_agent, queued_at, started_at, ended_at,
-                   state_changed_at, attempts, max_attempts
+                   state_changed_at, attempts, max_attempts, suppress_messages
             FROM commands
             WHERE name = $1 AND md5(body::text) = md5($2::jsonb::text)
               AND status IN ('queued', 'started')
@@ -157,7 +158,7 @@ pub async fn claim(
                   status AS "status: Status", result AS "result: CommandResult", message, exception,
                   requires_disk_access, is_exclusive, is_long_running, send_updates_to_client,
                   update_scheduled_task, client_user_agent, queued_at, started_at, ended_at,
-                  state_changed_at, attempts, max_attempts
+                  state_changed_at, attempts, max_attempts, suppress_messages
         "#,
         candidate.id,
         owner,
@@ -304,7 +305,7 @@ pub async fn cancel(pool: &PgPool, id: i32) -> Result<Command, CancelError> {
                   status AS "status: Status", result AS "result: CommandResult", message, exception,
                   requires_disk_access, is_exclusive, is_long_running, send_updates_to_client,
                   update_scheduled_task, client_user_agent, queued_at, started_at, ended_at,
-                  state_changed_at, attempts, max_attempts
+                  state_changed_at, attempts, max_attempts, suppress_messages
         "#,
         id,
     )
@@ -317,6 +318,32 @@ pub async fn cancel(pool: &PgPool, id: i32) -> Result<Command, CancelError> {
     }
 }
 
+/// Commands an API client should see: everything queued or running, plus those
+/// that ended within `ended_within`. Sonarr shows what its in-memory queue
+/// still holds, which drops finished commands after about five minutes.
+pub async fn list_recent(
+    pool: &PgPool,
+    ended_within: Duration,
+) -> Result<Vec<Command>, sqlx::Error> {
+    sqlx::query_as!(
+        Command,
+        r#"
+        SELECT id, name, body, priority AS "priority: Priority", trigger AS "trigger: Trigger",
+               status AS "status: Status", result AS "result: CommandResult", message, exception,
+               requires_disk_access, is_exclusive, is_long_running, send_updates_to_client,
+               update_scheduled_task, client_user_agent, queued_at, started_at, ended_at,
+               state_changed_at, attempts, max_attempts, suppress_messages
+        FROM commands
+        WHERE status IN ('queued', 'started')
+           OR ended_at > now() - make_interval(secs => $1)
+        ORDER BY id
+        "#,
+        seconds(ended_within),
+    )
+    .fetch_all(pool)
+    .await
+}
+
 pub async fn get(pool: &PgPool, id: i32) -> Result<Option<Command>, sqlx::Error> {
     sqlx::query_as!(
         Command,
@@ -325,7 +352,7 @@ pub async fn get(pool: &PgPool, id: i32) -> Result<Option<Command>, sqlx::Error>
                status AS "status: Status", result AS "result: CommandResult", message, exception,
                requires_disk_access, is_exclusive, is_long_running, send_updates_to_client,
                update_scheduled_task, client_user_agent, queued_at, started_at, ended_at,
-               state_changed_at, attempts, max_attempts
+               state_changed_at, attempts, max_attempts, suppress_messages
         FROM commands WHERE id = $1
         "#,
         id,

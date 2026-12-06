@@ -32,6 +32,12 @@ trusted_networks = []
 # Pool size. SONARR_RS_DATABASE_MAX_CONNECTIONS
 max_connections = 10
 
+[auth]
+# Overrides the API key stored in the database. Leave unset to use the stored
+# one, generated on first start; print it with `sonarr-rs --print-api-key`.
+# SONARR_RS_API_KEY
+# api_key = "0123456789abcdef0123456789abcdef"
+
 [log]
 # tracing filter, such as "info" or "sonarr_server=debug". RUST_LOG wins.
 # SONARR_RS_LOG_LEVEL

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, name, body, priority AS \"priority: Priority\", trigger AS \"trigger: Trigger\",\n               status AS \"status: Status\", result AS \"result: CommandResult\", message, exception,\n               requires_disk_access, is_exclusive, is_long_running, send_updates_to_client,\n               update_scheduled_task, client_user_agent, queued_at, started_at, ended_at,\n               state_changed_at, attempts, max_attempts\n        FROM commands WHERE id = $1\n        ",
+  "query": "\n            INSERT INTO commands (name, body, priority, trigger, requires_disk_access, is_exclusive,\n                                  is_long_running, send_updates_to_client, update_scheduled_task,\n                                  client_user_agent, max_attempts, suppress_messages)\n            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)\n            ON CONFLICT (name, md5(body::text)) WHERE status IN ('queued', 'started') DO NOTHING\n            RETURNING id, name, body, priority AS \"priority: Priority\", trigger AS \"trigger: Trigger\",\n                      status AS \"status: Status\", result AS \"result: CommandResult\", message, exception,\n                      requires_disk_access, is_exclusive, is_long_running, send_updates_to_client,\n                      update_scheduled_task, client_user_agent, queued_at, started_at, ended_at,\n                      state_changed_at, attempts, max_attempts, suppress_messages\n            ",
   "describe": {
     "columns": [
       {
@@ -233,11 +233,33 @@
             "name": "max_attempts"
           }
         }
+      },
+      {
+        "ordinal": 21,
+        "name": "suppress_messages",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "suppress_messages"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Int4"
+        "Text",
+        "Jsonb",
+        "Int2",
+        "Text",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Text",
+        "Int4",
+        "Bool"
       ]
     },
     "nullable": [
@@ -261,8 +283,9 @@
       true,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "fe0e50cf1557f397be99f007461ff8b88112aabd88d671f2375249c2f3bd11da"
+  "hash": "d94dfcb96e77e32fa5260ae24cf1044f04e58bd22833bb2e8da6028d1f9391f7"
 }

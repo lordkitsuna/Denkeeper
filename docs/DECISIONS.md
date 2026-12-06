@@ -119,6 +119,44 @@ Also: each search logs how many indexer requests it made, and identical
 queries to one indexer inside a single search are sent once.
 API: unchanged; this is behaviour behind the same commands.
 
+## D11. API key: generated, stored in the database, overridable (2026-12-06)
+Sonarr generates its key into `config.xml` and shows it in Settings. Here it is
+generated on first start (32 lowercase hex characters, like Sonarr's
+`Guid.ToString("N")`) into a single-row `host_settings` table, so it survives
+reinstalls of the binary and is shared by anything using the same database.
+`[auth] api_key` / `SONARR_RS_API_KEY` override it, like Sonarr's
+`SONARR__AUTH__APIKEY`. Until the UI exists, `sonarr-rs --print-api-key` shows it;
+logs never do (and go to stderr, so the printed key can be captured).
+Accepted as upstream: `apikey` query (any case), `X-Api-Key`, then
+`Authorization` with or without `Bearer `; compared in constant time; failure
+is an empty 401. Every `/api` route needs it for now. Sonarr's "disabled for
+local addresses" arrives with UI auth, using `ClientInfo` so it works behind
+nginx (upstream's never applies there, FINDINGS.md).
+
+## D12. API v5 conventions (2026-12-06)
+- Output as Sonarr's STJson: camelCase, enums as camelCase strings, null fields
+  left out (not written as `null`), dates RFC 3339 UTC, durations as .NET
+  `TimeSpan` text.
+- Input: property names and enum values in any letter case
+  (`sonarr_api::case_insensitive`); unknown properties ignored. Enums given as
+  numbers are not accepted (upstream accepts them; their values don't match
+  serde's variant order). Bodies must be JSON, or carry no content type (415
+  otherwise).
+- Errors: `ErrorModel` `{message, description?, content?}` without stack
+  traces; validation failures as a `ValidationFailure` array with 400; 404s and
+  401s with empty bodies.
+- Contract: routes and response bodies are tested against the vendored spec.
+  Upstream's spec lists only base properties for `Command`, so its
+  `additionalProperties: false` is relaxed in tests.
+- Deliberate differences, behaviour only, same shapes:
+  - `DELETE /api/v5/command/{id}` for an unknown id is 404 (upstream 409).
+  - `clientUserAgent` is recorded (upstream reads a header that never exists).
+  - `stateChangeTime` is when the status last changed (upstream sends
+    `started ?? ended`).
+  - `GET /api` lists no deprecated versions (v3 isn't served, D2).
+  - Recently ended commands stay listed for 5 minutes (upstream: until the next
+    cleanup, 5 to 10 minutes).
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

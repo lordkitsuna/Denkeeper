@@ -2,7 +2,6 @@
 
 use std::future::Future;
 use std::net::SocketAddr;
-use std::sync::Arc;
 
 use axum::Router;
 use tokio::net::TcpListener;
@@ -10,10 +9,10 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use crate::app;
+use crate::app_state::AppState;
 use crate::client_info::Peer;
 use crate::config::ServerConfig;
 use crate::listen::{self, ListenError, UnixBinding};
-use crate::ping::HealthCheck;
 
 /// Listeners bound and ready; nothing is accepted until [`Server::serve`].
 #[derive(Debug)]
@@ -25,12 +24,8 @@ pub struct Server {
 
 impl Server {
     /// Binds every configured listener. Fails without serving anything if one
-    /// can't be bound, so a half-started instance never runs. `health` is what
-    /// `/ping` checks.
-    pub async fn bind(
-        config: &ServerConfig,
-        health: Arc<dyn HealthCheck>,
-    ) -> Result<Self, ListenError> {
+    /// can't be bound, so a half-started instance never runs.
+    pub async fn bind(config: &ServerConfig, state: AppState) -> Result<Self, ListenError> {
         let unix = match &config.socket_path {
             Some(path) => Some(listen::bind_unix(path, config.socket_mode)?),
             None => None,
@@ -40,7 +35,7 @@ impl Server {
             None => None,
         };
         Ok(Self {
-            router: app::router(config, health),
+            router: app::router(config, state),
             unix,
             tcp,
         })

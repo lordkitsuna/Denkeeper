@@ -31,6 +31,7 @@ fn new(name: &str, body: serde_json::Value) -> NewCommand {
         update_scheduled_task: true,
         client_user_agent: None,
         max_attempts: 2,
+        suppress_messages: false,
     }
 }
 

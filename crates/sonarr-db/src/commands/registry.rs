@@ -125,6 +125,7 @@ impl Registry {
             update_scheduled_task: true,
             client_user_agent: None,
             max_attempts: definition.max_attempts,
+            suppress_messages: false,
         })
     }
 }

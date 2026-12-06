@@ -7,6 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# API tests that need a PostgreSQL 19 server in DATABASE_URL; kept out of the
+# regular suite. Run: cargo test -p sonarr-server --features db-tests --test api_v5
+db-tests = []
+
 [[bin]]
 name = "sonarr-rs"
 path = "src/main.rs"
@@ -19,7 +24,11 @@ anyhow = "1.0.105"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query", "form", "matched-path", "original-uri", "tracing"] }
 ipnet = "2.12.3"
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+serde_urlencoded = "0.7.1"
+sonarr-api = { version = "0.1.0", path = "../sonarr-api" }
 sonarr-db = { version = "0.1.0", path = "../sonarr-db" }
+subtle = "2.6.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "io-util", "time", "sync"] }
 toml = "1.2.3"
@@ -28,7 +37,9 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 
 [dev-dependencies]
-serde_json = "1.0.154"
+jsonschema = { version = "0.64.1", default-features = false }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["test-util", "macros", "rt-multi-thread"] }
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
+uuid = { version = "1.26.1", features = ["v4"] }

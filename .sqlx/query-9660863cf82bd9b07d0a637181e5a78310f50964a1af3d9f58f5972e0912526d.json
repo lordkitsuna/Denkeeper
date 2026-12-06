@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO host_settings (id, api_key) VALUES (1, $1) ON CONFLICT (id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9660863cf82bd9b07d0a637181e5a78310f50964a1af3d9f58f5972e0912526d"
+}

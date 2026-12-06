@@ -68,9 +68,44 @@ persistent queue that survives restarts (D6). `/ping` reflects database health.
   `db-tests` feature, run against a throwaway PG19 with `DATABASE_URL`.
   CI gets a database job.
 
-## Step 3: API v5 contract harness
-Vendor `openapi.json`, API key auth, error shape, contract tests that check
-routes and response schemas against the spec.
+## Step 3: API v5 contract harness (done)
+Goal: `/api/v5` exists with Sonarr's auth, JSON conventions and error shape,
+checked against Sonarr's own spec, and the command endpoints work on the
+persistent queue. Decisions: D11 (API key), D12 (API conventions).
+- New crate `sonarr-api`:
+  - `openapi/v5.json`: Sonarr's spec, vendored at the reference commit.
+  - `json`: Sonarr's JSON rules. Output: camelCase, enums as camelCase
+    strings, `null` fields omitted (STJson `WhenWritingNull`). Input: property
+    names and enum values matched case-insensitively (STJson
+    `PropertyNameCaseInsensitive`, `JsonStringEnumConverter`), through a wrapper
+    deserializer so every DTO gets it without per-type code.
+  - `error`: `ErrorModel` `{message, description?, content?}`, never a stack
+    trace; 400 validation responses as a `ValidationFailure` array.
+  - `command`: `CommandResource` and the mapping from `Command`.
+- API key (D11): generated on first start (32 lowercase hex, like Sonarr's
+  `Guid.ToString("N")`) and stored in a new single-row `host_settings` table;
+  `SONARR_RS_API_KEY` / `[auth] api_key` override it. Checked from the `apikey`
+  query parameter, then `X-Api-Key`, then `Authorization: Bearer`, in constant
+  time; failure is an empty 401. All of `/api` requires it for now; the
+  "disabled for local addresses" option arrives with UI auth.
+- Routes: `GET /api` (`{"current":"v5","deprecated":[]}`), and
+  `GET/POST /api/v5/command`, `GET/DELETE /api/v5/command/{id}`:
+  - POST: name required (400 validation array), unknown name 400, the rest
+    of the body kept as the command's arguments, `Priority` from the body,
+    trigger `manual`, `sendUpdatesToClient` forced on with
+    `suppressMessages` = the client's value negated (as upstream), real
+    `User-Agent` recorded; 201 with the resource and a `Location` header.
+  - GET list: queued and started commands plus those ended in the last
+    5 minutes (upstream's in-memory window); started first, then by status,
+    then priority (high first).
+  - DELETE: 204; 409 when not queued; 404 when unknown (upstream: 409).
+- Contract tests: every implemented route and method must exist in the spec,
+  and each response body is validated against the spec's response schema
+  (JSON Schema; OpenAPI `nullable` translated). `Command.additionalProperties`
+  is relaxed, since real command bodies carry command-specific fields the
+  spec doesn't list.
+- Database tests for the endpoints run under `sonarr-server`'s `db-tests`
+  feature in the CI database job.
 
 ## Step 4: core library schema
 Series, seasons, episodes, episode files, root folders, tags, quality
