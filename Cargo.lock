@@ -1828,6 +1828,7 @@ dependencies = [
  "serde_json",
  "sonarr-db",
  "sonarr-parser",
+ "sonarr-provider",
 ]
 
 [[package]]
@@ -1922,9 +1923,11 @@ dependencies = [
  "serde_urlencoded",
  "sonarr-api",
  "sonarr-db",
+ "sonarr-download",
  "sonarr-matching",
  "sonarr-metadata",
  "sonarr-parser",
+ "sonarr-provider",
  "sqlx",
  "subtle",
  "tempfile",

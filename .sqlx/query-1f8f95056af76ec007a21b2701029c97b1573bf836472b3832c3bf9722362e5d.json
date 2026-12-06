@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE tracked_downloads SET gone_at = now()\n        WHERE download_client_id = $1 AND gone_at IS NULL AND download_id <> ALL($2)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1f8f95056af76ec007a21b2701029c97b1573bf836472b3832c3bf9722362e5d"
+}

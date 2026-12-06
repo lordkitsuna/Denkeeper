@@ -3,6 +3,7 @@
 
 pub mod commands;
 mod database;
+pub mod downloads;
 pub mod host_settings;
 pub mod library;
 mod secret;

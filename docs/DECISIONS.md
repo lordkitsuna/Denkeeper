@@ -396,6 +396,9 @@ come first; other clients follow later.
   of the queue; D15 needs the history.
 - Provider settings use upstream's field names and value types, so the
   importer (later) can copy them across.
+- No remote path mappings yet: output paths are what the client reports.
+  Import (7d) needs them when the client sees different paths than
+  sonarr-rs (another host or container).
 
 ## Gotchas
 

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tracked_download_episodes WHERE tracked_download_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d944e30ccb75f17a7c89c35966ece6ff0c695e1adc32b9319e8182979fa056c8"
+}

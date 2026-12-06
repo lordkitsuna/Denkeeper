@@ -25,7 +25,6 @@ use crate::transmission::transmission_settings::TransmissionSettings;
 /// overflows above it and upstream then reads milliseconds.
 const MAX_ETA_SECONDS: i64 = i64::MAX / 10_000_000;
 
-/// A Transmission client.
 pub struct Transmission {
     settings: TransmissionSettings,
     rpc: TransmissionRpc,

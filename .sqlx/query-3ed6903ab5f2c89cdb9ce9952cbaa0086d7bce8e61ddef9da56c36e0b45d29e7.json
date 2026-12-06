@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE download_clients SET settings = jsonb_set(settings, '{port}', '1') WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3ed6903ab5f2c89cdb9ce9952cbaa0086d7bce8e61ddef9da56c36e0b45d29e7"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tracked_downloads SET gone_at = now() WHERE id = $1 AND gone_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0ea6c3b21947c8b4ebb5fc1c8d4680046e8c75abe7d418dda8684e8d104992e1"
+}

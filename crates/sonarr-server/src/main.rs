@@ -194,6 +194,12 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
                 tmdb,
             },
         };
+        let scheduler = {
+            let pool = database.pool().clone();
+            let registry = registry.clone();
+            let stopped = stopped();
+            tokio::spawn(async move { sonarr_server::scheduler::run(pool, &registry, stopped).await })
+        };
         let worker = Worker::new(database.pool().clone(), registry, WorkerOptions::default());
         let worker = {
             let stop_tx = stop_tx.clone();
@@ -218,6 +224,9 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
             .await
             .context("command worker crashed")?
             .context("command worker");
+        if let Err(error) = scheduler.await {
+            tracing::warn!(%error, "scheduler crashed");
+        }
         served.and(worked)
     })
 }

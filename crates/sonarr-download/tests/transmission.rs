@@ -1,19 +1,10 @@
 //! Transmission against a fake RPC server, with the cases of upstream's
 //! `TransmissionFixture` (`NzbDrone.Core.Test/Download/DownloadClientTests`).
 
-use std::net::SocketAddr;
-use std::sync::Arc;
-use std::sync::Mutex;
+mod support;
+
 use std::time::Duration;
 
-use axum::Json;
-use axum::Router;
-use axum::extract::State;
-use axum::http::HeaderMap;
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
-use axum::response::Response;
-use axum::routing::post;
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
@@ -22,155 +13,26 @@ use sonarr_download::DownloadClient;
 use sonarr_download::DownloadItemStatus;
 use sonarr_download::DownloadSource;
 use sonarr_download::RemoveData;
+use support::Fake;
+use support::FakeTransmission;
 
-const SESSION: &str = "fake-session";
 const TITLE: &str = "Droned.S01E01.Pilot.1080p.WEB-DL-DRONE";
-
-/// The fake's state: what it answers and what it was asked.
-#[derive(Default)]
-struct Fake {
-    version: String,
-    config: Map<String, Value>,
-    torrents: Vec<Value>,
-    /// `(user, password)` the fake requires, as basic auth.
-    credentials: Option<(String, String)>,
-    calls: Vec<(String, Value)>,
-    handshakes: usize,
-}
-
-type Shared = Arc<Mutex<Fake>>;
-
-async fn rpc(
-    State(fake): State<Shared>,
-    headers: HeaderMap,
-    body: Option<Json<Value>>,
-) -> Response {
-    let mut fake = fake.lock().expect("fake state");
-    if let Some((user, password)) = &fake.credentials {
-        let expected = format!("Basic {}", base64(&format!("{user}:{password}")));
-        if headers
-            .get("authorization")
-            .and_then(|value| value.to_str().ok())
-            != Some(&expected)
-        {
-            return StatusCode::UNAUTHORIZED.into_response();
-        }
-    }
-    if headers
-        .get("x-transmission-session-id")
-        .and_then(|value| value.to_str().ok())
-        != Some(SESSION)
-    {
-        fake.handshakes += 1;
-        return (
-            StatusCode::CONFLICT,
-            [("X-Transmission-Session-Id", SESSION)],
-        )
-            .into_response();
-    }
-    let Some(Json(body)) = body else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    let method = body["method"].as_str().unwrap_or_default().to_owned();
-    let arguments = body.get("arguments").cloned().unwrap_or(Value::Null);
-    fake.calls.push((method.clone(), arguments.clone()));
-    let answer = match method.as_str() {
-        "session-get" => {
-            let mut config = fake.config.clone();
-            config.insert("version".to_owned(), json!(fake.version));
-            Value::Object(config)
-        }
-        "torrent-get" => {
-            let ids: Vec<String> = arguments["ids"]
-                .as_array()
-                .map(|ids| {
-                    ids.iter()
-                        .filter_map(|id| id.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let torrents: Vec<Value> = fake
-                .torrents
-                .iter()
-                .filter(|torrent| {
-                    ids.is_empty()
-                        || ids
-                            .iter()
-                            .any(|id| torrent["hashString"].as_str() == Some(id))
-                })
-                .cloned()
-                .collect();
-            json!({ "torrents": torrents })
-        }
-        "torrent-add" | "torrent-remove" | "torrent-set" | "queue-move-top" => json!({}),
-        _ => return Json(json!({ "result": "method name not recognized" })).into_response(),
-    };
-    Json(json!({ "result": "success", "arguments": answer })).into_response()
-}
-
-fn base64(text: &str) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let data = text.as_bytes();
-    let mut out = String::new();
-    for chunk in data.chunks(3) {
-        let bytes = [
-            chunk[0],
-            *chunk.get(1).unwrap_or(&0),
-            *chunk.get(2).unwrap_or(&0),
-        ];
-        let joined = (u32::from(bytes[0]) << 16) | (u32::from(bytes[1]) << 8) | u32::from(bytes[2]);
-        for index in 0..4 {
-            if index <= chunk.len() {
-                out.push(char::from(
-                    ALPHABET[((joined >> (18 - 6 * index)) & 0x3f) as usize],
-                ));
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
 
 /// A fake Transmission and settings pointing at it, as upstream's fixture:
 /// category blank, version 4.0.6, download dir `C:/Downloads/Finished/transmission`.
 struct Setup {
-    fake: Shared,
+    fake: FakeTransmission,
     settings: Map<String, Value>,
     remove_completed: bool,
 }
 
 impl Setup {
     async fn new() -> Self {
-        let mut config = Map::new();
-        config.insert(
-            "download-dir".to_owned(),
-            json!("C:/Downloads/Finished/transmission"),
-        );
-        config.insert("incomplete-dir".to_owned(), Value::Null);
-        config.insert("incomplete-dir-enabled".to_owned(), json!(false));
-        let fake = Arc::new(Mutex::new(Fake {
-            version: "4.0.6".to_owned(),
-            config,
-            ..Fake::default()
-        }));
-        let app = Router::new()
-            .route("/transmission/rpc", post(rpc))
-            .with_state(Arc::clone(&fake));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind");
-        let address: SocketAddr = listener.local_addr().expect("address");
-        tokio::spawn(async move { axum::serve(listener, app).await });
-        let settings = json!({
-            "host": "127.0.0.1",
-            "port": address.port(),
-            "urlBase": "/transmission/",
-            "tvCategory": "",
-        });
+        let fake = FakeTransmission::start().await;
+        let settings = fake.settings();
         Self {
             fake,
-            settings: settings.as_object().expect("an object").clone(),
+            settings,
             remove_completed: true,
         }
     }
@@ -180,7 +42,7 @@ impl Setup {
     }
 
     fn with_fake(&self, change: impl FnOnce(&mut Fake)) {
-        change(&mut self.fake.lock().expect("fake state"));
+        self.fake.with(change);
     }
 
     fn torrents(&self, torrents: Vec<Value>) {
@@ -188,12 +50,7 @@ impl Setup {
     }
 
     fn calls(&self, method: &str) -> Vec<Value> {
-        let fake = self.fake.lock().expect("fake state");
-        fake.calls
-            .iter()
-            .filter(|(name, _)| name == method)
-            .map(|(_, arguments)| arguments.clone())
-            .collect()
+        self.fake.calls(method)
     }
 
     fn tv_category(&mut self) {
@@ -339,7 +196,7 @@ async fn items_have_upstream_statuses() {
         items[0]
     );
     assert_eq!(
-        setup.fake.lock().expect("fake").handshakes,
+        setup.fake.state.lock().expect("fake").handshakes,
         1,
         "the session id is reused"
     );

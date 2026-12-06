@@ -345,7 +345,7 @@ Exposed as `GET /api/v5/parse` (title or path), as upstream's
   specials by title, ambiguity), the loaders on PostgreSQL, and
   `/api/v5/parse` against the spec.
 
-## Step 7b: download clients, tracked downloads and the queue
+## Step 7b: download clients, tracked downloads and the queue (done)
 Goal: sonarr-rs watches the owner's download client and shows what it holds
 in `GET /api/v5/queue`, with each download's state kept in the database (D6,
 D8). Transmission first (the owner's client); grabbing arrives with indexers
@@ -362,8 +362,8 @@ in 7c, importing in 7d. Decision D22. Upstream: `Download/Clients/Transmission`,
 - `/api/v5/downloadclient`: list, get, create, update, delete, bulk edit and
   delete, `schema`, `test`, `testall`; create and update test an enabled
   client unless `skipTesting`. Name required and unique, as upstream.
-- New crate `sonarr-download`: the client trait (items, remove, test, add by
-  magnet, URL or torrent file, mark imported) and Transmission over its JSON
+- New crate `sonarr-download`: the client enum (items, remove, test, add by
+  magnet or torrent file, mark imported) and Transmission over its JSON
   RPC: the `X-Transmission-Session-Id` handshake, basic auth, labels on 4.0+
   else the category subfolder, upstream's status mapping and seed limits.
   Tested against a fake RPC server carrying upstream's fixture cases.

@@ -6,8 +6,8 @@ use axum::routing;
 
 use crate::api::api_state::ApiState;
 use crate::api::{
-    api_info, api_key, command_routes, episode_routes, parse_routes, root_folder_routes,
-    series_add, series_edit, series_routes,
+    api_info, api_key, command_routes, download_client_routes, episode_routes, parse_routes,
+    queue_routes, root_folder_routes, series_add, series_edit, series_routes,
 };
 
 /// Every `/api` route, behind the API key. Unknown `/api` paths fall through to
@@ -24,6 +24,45 @@ pub fn router(state: ApiState) -> Router {
             "/api/v5/command/{id}",
             routing::get(command_routes::get).delete(command_routes::cancel),
         )
+        .route(
+            "/api/v5/downloadclient",
+            routing::get(download_client_routes::list).post(download_client_routes::create),
+        )
+        .route(
+            "/api/v5/downloadclient/bulk",
+            routing::put(download_client_routes::bulk_update)
+                .delete(download_client_routes::bulk_delete),
+        )
+        .route(
+            "/api/v5/downloadclient/schema",
+            routing::get(download_client_routes::schema),
+        )
+        .route(
+            "/api/v5/downloadclient/test",
+            routing::post(download_client_routes::test),
+        )
+        .route(
+            "/api/v5/downloadclient/testall",
+            routing::post(download_client_routes::test_all),
+        )
+        .route(
+            "/api/v5/downloadclient/action/{name}",
+            routing::post(download_client_routes::action),
+        )
+        .route(
+            "/api/v5/downloadclient/{id}",
+            routing::get(download_client_routes::get)
+                .put(download_client_routes::update)
+                .delete(download_client_routes::delete),
+        )
+        .route("/api/v5/queue", routing::get(queue_routes::list))
+        .route(
+            "/api/v5/queue/bulk",
+            routing::delete(queue_routes::bulk_delete),
+        )
+        .route("/api/v5/queue/details", routing::get(queue_routes::details))
+        .route("/api/v5/queue/status", routing::get(queue_routes::status))
+        .route("/api/v5/queue/{id}", routing::delete(queue_routes::delete))
         .route(
             "/api/v5/rootfolder",
             routing::get(root_folder_routes::list).post(root_folder_routes::create),

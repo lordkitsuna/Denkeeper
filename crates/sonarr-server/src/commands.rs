@@ -10,6 +10,8 @@ use sonarr_db::library::{self, MetadataProvider};
 use sonarr_db::sqlx::PgPool;
 use sonarr_metadata::tmdb::TmdbClient;
 
+use crate::downloads;
+
 /// How long finished commands are kept (Sonarr: one day).
 const KEEP_FINISHED: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -37,11 +39,21 @@ pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
         is_long_running: true,
         ..CommandFlags::default()
     };
+    let refresh_pool = pool.clone();
     registry.register("RefreshSeries", refresh_flags, move |command| {
-        let pool = pool.clone();
+        let pool = refresh_pool.clone();
         let tmdb = tmdb.clone();
         async move { refresh(&pool, tmdb.as_deref(), &command).await }
     });
+    // Sonarr's `RefreshMonitoredDownloadsCommand`, and the deprecated
+    // `CheckForFinishedDownload` that third-party apps still send.
+    for name in ["RefreshMonitoredDownloads", "CheckForFinishedDownload"] {
+        let pool = pool.clone();
+        registry.register(name, CommandFlags::default(), move |_| {
+            let pool = pool.clone();
+            async move { downloads::monitor::refresh_monitored_downloads(&pool).await }
+        });
+    }
     registry
 }
 

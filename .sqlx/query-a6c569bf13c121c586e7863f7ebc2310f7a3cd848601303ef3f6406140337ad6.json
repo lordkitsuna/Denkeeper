@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO scheduled_tasks (name, interval_minutes) VALUES ($1, $2)\n        ON CONFLICT (name) DO UPDATE SET interval_minutes = excluded.interval_minutes\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a6c569bf13c121c586e7863f7ebc2310f7a3cd848601303ef3f6406140337ad6"
+}
