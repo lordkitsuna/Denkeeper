@@ -4,31 +4,41 @@
 //! environment variables. An environment variable set to an empty string counts
 //! as unset, so a deployment can blank a value without knowing the file's contents.
 
-use std::net::SocketAddr;
+use std::fmt;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 
 use ipnet::IpNet;
 use serde::Deserialize;
 use sonarr_db::Secret;
 
-/// Sonarr's default port, kept so existing habits and firewall rules carry over.
-pub const DEFAULT_TCP_BIND: &str = "127.0.0.1:8989";
+/// TCP fallback address when no socket is configured: loopback on Sonarr's
+/// default port, kept so existing habits and firewall rules carry over.
+pub const DEFAULT_TCP_BIND: SocketAddr =
+    SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8989));
 
 /// Owner and group may connect; nginx joins through the group.
 pub const DEFAULT_SOCKET_MODE: u32 = 0o660;
 
+/// Log filter when none is configured.
 pub const DEFAULT_LOG_LEVEL: &str = "info";
 
+/// Database pool size when none is configured.
 pub const DEFAULT_DATABASE_MAX_CONNECTIONS: u32 = 10;
 
-/// Fully resolved configuration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Fully resolved configuration. `Default` is what an empty file and
+/// environment give.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
+    /// Listeners and HTTP behaviour.
     pub server: ServerConfig,
+    /// The PostgreSQL connection.
     pub database: DatabaseConfig,
+    /// Logging.
     pub log: LogConfig,
 }
 
+/// Listeners and HTTP behaviour.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
     /// Unix socket nginx proxies to. The primary listener (D4).
@@ -44,33 +54,74 @@ pub struct ServerConfig {
     pub trusted_networks: Vec<IpNet>,
 }
 
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            socket_path: None,
+            socket_mode: DEFAULT_SOCKET_MODE,
+            tcp_bind: Some(DEFAULT_TCP_BIND),
+            url_base: String::new(),
+            trusted_networks: Vec::new(),
+        }
+    }
+}
+
+/// The PostgreSQL connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DatabaseConfig {
     /// `postgres://` URL; holds the password, so never logged. Required to run,
     /// checked at startup rather than here so tests can build configs without one.
     pub url: Option<Secret>,
+    /// Pool size.
     pub max_connections: u32,
 }
 
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            url: None,
+            max_connections: DEFAULT_DATABASE_MAX_CONNECTIONS,
+        }
+    }
+}
+
+/// Logging.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogConfig {
     /// A `tracing` filter directive such as `info` or `sonarr_server=debug`.
     pub level: String,
 }
 
+impl Default for LogConfig {
+    fn default() -> Self {
+        Self {
+            level: DEFAULT_LOG_LEVEL.to_owned(),
+        }
+    }
+}
+
+/// Why the configuration couldn't be loaded.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
+    /// The file couldn't be read.
     #[error("cannot read config file {path}: {source}")]
     Read {
+        /// The file.
         path: PathBuf,
+        /// What reading it returned.
         source: std::io::Error,
     },
+    /// The file isn't valid TOML or has unknown keys.
     #[error("invalid config file: {0}")]
     Parse(#[from] toml::de::Error),
+    /// A value is out of range or malformed.
     #[error("invalid {field} {value:?}: {reason}")]
     Invalid {
+        /// The setting.
         field: &'static str,
+        /// The value given.
         value: String,
+        /// What's wrong with it.
         reason: String,
     },
 }
@@ -95,8 +146,8 @@ struct FileDatabase {
 }
 
 // By hand so the URL (and its password) can't reach a log through `{:?}`.
-impl std::fmt::Debug for FileDatabase {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for FileDatabase {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FileDatabase")
             .field("url", &self.url.as_ref().map(|_| "[redacted]"))
             .field("max_connections", &self.max_connections)
@@ -147,6 +198,7 @@ impl Config {
             None => FileConfig::default(),
         };
         let env = |name: &str| env(name).filter(|value| !value.trim().is_empty());
+        let defaults = Config::default();
 
         let socket_path = env("SONARR_RS_SOCKET_PATH")
             .map(PathBuf::from)
@@ -154,13 +206,13 @@ impl Config {
 
         let socket_mode = match env("SONARR_RS_SOCKET_MODE").or(file.server.socket_mode) {
             Some(text) => parse_mode(&text)?,
-            None => DEFAULT_SOCKET_MODE,
+            None => defaults.server.socket_mode,
         };
 
         let tcp_bind = match env("SONARR_RS_TCP_BIND").or(file.server.tcp_bind) {
             Some(text) => Some(parse_socket_addr(&text)?),
             // Socket first: TCP only comes on by itself when there is no socket.
-            None if socket_path.is_none() => Some(parse_socket_addr(DEFAULT_TCP_BIND)?),
+            None if socket_path.is_none() => defaults.server.tcp_bind,
             None => None,
         };
 
@@ -181,12 +233,12 @@ impl Config {
         let max_connections = match env("SONARR_RS_DATABASE_MAX_CONNECTIONS") {
             Some(text) => text
                 .trim()
-                .parse()
+                .parse::<u32>()
                 .map_err(|error| invalid("database.max_connections", &text, error))?,
             None => file
                 .database
                 .max_connections
-                .unwrap_or(DEFAULT_DATABASE_MAX_CONNECTIONS),
+                .unwrap_or(defaults.database.max_connections),
         };
         if max_connections == 0 {
             return Err(invalid(
@@ -198,7 +250,7 @@ impl Config {
 
         let level = env("SONARR_RS_LOG_LEVEL")
             .or(file.log.level)
-            .unwrap_or_else(|| DEFAULT_LOG_LEVEL.to_owned());
+            .unwrap_or(defaults.log.level);
 
         Ok(Config {
             server: ServerConfig {
@@ -217,7 +269,7 @@ impl Config {
     }
 }
 
-fn invalid(field: &'static str, value: &str, reason: impl ToString) -> ConfigError {
+fn invalid(field: &'static str, value: &str, reason: impl fmt::Display) -> ConfigError {
     ConfigError::Invalid {
         field,
         value: value.to_owned(),
@@ -243,7 +295,7 @@ fn parse_mode(text: &str) -> Result<u32, ConfigError> {
 
 fn parse_socket_addr(text: &str) -> Result<SocketAddr, ConfigError> {
     text.trim()
-        .parse()
+        .parse::<SocketAddr>()
         .map_err(|error| invalid("tcp_bind", text, error))
 }
 
@@ -289,7 +341,7 @@ fn parse_networks<S: AsRef<str>>(
         }
         let network = entry
             .parse::<IpNet>()
-            .or_else(|_| entry.parse::<std::net::IpAddr>().map(IpNet::from))
+            .or_else(|_| entry.parse::<IpAddr>().map(IpNet::from))
             .map_err(|_| {
                 invalid(
                     "trusted_networks",
@@ -319,14 +371,20 @@ mod tests {
     fn no_file_no_env_listens_on_default_tcp_only() {
         let config = load(None, &[]).unwrap();
         assert_eq!(config.server.socket_path, None);
-        assert_eq!(
-            config.server.tcp_bind,
-            Some(DEFAULT_TCP_BIND.parse().unwrap())
-        );
+        assert_eq!(config.server.tcp_bind, Some(DEFAULT_TCP_BIND));
         assert_eq!(config.server.socket_mode, DEFAULT_SOCKET_MODE);
         assert_eq!(config.server.url_base, "");
-        assert!(config.server.trusted_networks.is_empty());
+        assert!(
+            config.server.trusted_networks.is_empty(),
+            "no trusted networks by default, got {:?}",
+            config.server.trusted_networks
+        );
         assert_eq!(config.log.level, "info");
+        assert_eq!(
+            config,
+            Config::default(),
+            "Default must match an empty file and environment"
+        );
     }
 
     #[test]
@@ -346,7 +404,7 @@ mod tests {
         assert!(config.server.socket_path.is_some());
         assert_eq!(
             config.server.tcp_bind,
-            Some("0.0.0.0:9000".parse().unwrap())
+            Some("0.0.0.0:9000".parse::<SocketAddr>().unwrap())
         );
     }
 

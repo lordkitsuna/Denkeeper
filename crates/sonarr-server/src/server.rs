@@ -5,21 +5,21 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::Router;
-use tokio::net::{TcpListener, UnixListener};
+use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use crate::app;
+use crate::client_info::Peer;
 use crate::config::ServerConfig;
-use crate::forwarded::Peer;
-use crate::listen::{self, ListenError, SocketFile};
+use crate::listen::{self, ListenError, UnixBinding};
 use crate::ping::HealthCheck;
 
 /// Listeners bound and ready; nothing is accepted until [`Server::serve`].
 #[derive(Debug)]
 pub struct Server {
     router: Router,
-    unix: Option<(UnixListener, SocketFile)>,
+    unix: Option<UnixBinding>,
     tcp: Option<TcpListener>,
 }
 
@@ -47,7 +47,8 @@ impl Server {
     }
 
     /// The TCP address actually bound (useful with port 0).
-    pub fn tcp_addr(&self) -> Option<SocketAddr> {
+    #[must_use]
+    pub fn tcp_address(&self) -> Option<SocketAddr> {
         self.tcp.as_ref().and_then(|tcp| tcp.local_addr().ok())
     }
 
@@ -63,7 +64,7 @@ impl Server {
         // Held until every server has stopped, then dropped to remove the file.
         let mut socket_file = None;
 
-        if let Some((listener, file)) = self.unix {
+        if let Some(UnixBinding { listener, file }) = self.unix {
             tracing::info!(path = %file.path().display(), "listening on unix socket");
             socket_file = Some(file);
             let service = self

@@ -1,6 +1,9 @@
 //! Command queue against a real PostgreSQL 19 (one fresh database per test).
 //! Run: DATABASE_URL=postgres://... cargo test -p sonarr-db --features db-tests
 #![cfg(feature = "db-tests")]
+// Test code, which STYLE.md exempts from `expect` over `unwrap`; clippy's
+// in-test allowance doesn't reach helper functions outside `#[test]`.
+#![allow(clippy::unwrap_used)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -456,8 +459,8 @@ async fn worker_runs_commands_and_records_results(pool: PgPool) {
     });
     registry.register("Fails", CommandFlags::default(), |_| async {
         Err(sonarr_db::commands::CommandError {
-            message: "no luck".into(),
-            detail: Some("trace".into()),
+            message: "no luck".to_owned(),
+            detail: Some("trace".to_owned()),
         })
     });
     registry.register("Panics", CommandFlags::default(), |_| async {

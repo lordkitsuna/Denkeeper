@@ -28,9 +28,9 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (database foundation): fmt clean, clippy 0 warnings, 47 tests passed
-(sonarr-db 5 unit; sonarr-server 36 lib unit, 3 bin unit, 3 in
-`tests/listeners.rs`), 0 failed. Database suite: 15 passed.
+Baseline (style pass): fmt clean, clippy 0 warnings (STYLE.md lints and
+`missing_docs` on), 48 tests passed (sonarr-db 6 unit; sonarr-server 36 lib
+unit, 3 bin unit, 3 in `tests/listeners.rs`), 0 failed. Database suite: 15 passed.
 
 Database suite: needs a PostgreSQL 19 server; never commit connection details.
 Run it separately from the regular suite, never in parallel with it:
@@ -53,17 +53,21 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
 - `crates/sonarr-server/`: the `sonarr-rs` binary and its library.
   - `src/main.rs`: arguments, logging, runtime, SIGINT/SIGTERM.
   - `src/config.rs`: TOML file plus `SONARR_RS_*` environment overrides.
-  - `src/listen.rs`: Unix socket (stale-file handling, mode) and TCP binding.
+  - `src/listen.rs`: Unix socket (stale-file handling, mode, `SocketFile` cleanup) and TCP binding.
   - `src/server.rs`: serves one router on every listener, graceful shutdown.
   - `src/app.rs`: the router, URL base handling.
-  - `src/forwarded.rs`: connection peer and trusted `X-Forwarded-*` → `ClientInfo`.
+  - `src/client_info.rs`: connection peer and trusted `X-Forwarded-*` → `ClientInfo`.
   - `src/ping.rs`: `GET`/`HEAD /ping`, database health cached 5 s.
   - `src/commands.rs`: built-in command registry (`MessagingCleanup` so far).
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
 - `crates/sonarr-db/`: PostgreSQL access.
-  - `src/lib.rs`: `Database::connect` (retry, version gate, migrations), `Secret`.
-  - `src/commands/mod.rs`: command queue SQL (push, claim, lease, finish, recover, cancel, trim).
-  - `src/commands/worker.rs`: `Registry` of command definitions and the `Worker` loop.
+  - `src/database.rs`: `Database::connect` (retry, version gate, migrations).
+  - `src/secret.rs`: `Secret`, a string kept out of logs.
+  - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
+  - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
+  - `src/commands/registry.rs`: `Registry` of command definitions and handlers.
+  - `src/commands/worker.rs`: the `Worker` loop.
+  - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).
   - `migrations/`: embedded SQL migrations.
   - `tests/commands.rs`: database suite (`db-tests` feature).
 - `.sqlx/`: offline query data for the sqlx macros; regenerate, never hand-edit.
@@ -73,7 +77,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
 - `FINDINGS.md`: upstream Sonarr behaviour with `file:line` evidence.
 - `PROGRESS.md`: `## State` and `## Next` only.
 - `HISTORY.md`: one "as built" entry per finished step. Search it, don't read it whole.
-- `STYLE.md`: code style; read before the first code edit of a session.
+- `STYLE.md`: the owner's Rust style guide; read in full before the first code edit.
+- `clippy.toml`: clippy settings for STYLE.md's [lint] rules.
 
 Planned crates are listed in `PLAN.md`; add each to this map when it exists.
 
@@ -87,6 +92,25 @@ Planned crates are listed in `PLAN.md`; add each to this map when it exists.
 - Sonarr is GPLv3, as is this repo, so porting logic and test cases is allowed.
   Keep upstream's copyright notices on anything ported nearly verbatim and
   say in the commit body what was ported from where.
+
+## Project conventions
+`STYLE.md` is the owner's general Rust style guide; read it in full before the
+first code edit of a session. Its **[lint]** rules are enforced through
+`[workspace.lints]` in `Cargo.toml` and `clippy.toml`; review the rest by hand
+against the diff before each commit (in a cloud session there is no helper job:
+do that review yourself). Project-specific additions:
+- Errors: `thiserror` enums in library crates, `anyhow` only at the binary's
+  top level.
+- Async: tokio. No blocking calls on the runtime; `spawn_blocking` for
+  filesystem walks and other blocking work.
+- State that must survive a restart is written to PostgreSQL in a transaction
+  before anything acts on it. Memory holds only caches that can be rebuilt.
+- SQL through the checked `sqlx` macros, offline data committed. Integrity rules
+  live in the schema (constraints, foreign keys), not in housekeeping jobs.
+- API DTOs match `openapi.json` field names and casing exactly; internal types
+  may differ. Convert at the edge.
+- Logging: `tracing` with structured fields; never secrets.
+- Unit tests beside the code (`mod tests`); cross-crate and HTTP tests in `tests/`.
 
 ## Rules
 - Never print, copy or commit secrets (`.env`, API keys, connection strings).

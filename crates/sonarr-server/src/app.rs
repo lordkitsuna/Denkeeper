@@ -4,25 +4,27 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{Request, State};
+use axum::http::uri::PathAndQuery;
 use axum::http::{StatusCode, Uri, header};
-use axum::middleware::{Next, from_fn_with_state};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
-use tower::Layer;
+use axum::routing;
 
+use crate::client_info::{self, TrustedProxies};
 use crate::config::ServerConfig;
-use crate::forwarded::{TrustedProxies, client_info_layer};
 use crate::ping::{self, HealthCheck, PingState};
 
 /// Builds the application router for `config`. `health` is what `/ping` checks
 /// (the database, in production).
 pub fn router(config: &ServerConfig, health: Arc<dyn HealthCheck>) -> Router {
+    use tower::Layer;
+
     let trusted = Arc::new(TrustedProxies::new(config.trusted_networks.clone()));
     let routes = Router::new()
-        .route("/ping", get(ping::ping))
+        .route("/ping", routing::get(ping::ping))
         .with_state(Arc::new(PingState::new(health)))
         .fallback(not_found)
-        .layer(from_fn_with_state(trusted, client_info_layer));
+        .layer(middleware::from_fn_with_state(trusted, client_info::layer));
 
     if config.url_base.is_empty() {
         return routes;
@@ -32,7 +34,7 @@ pub fn router(config: &ServerConfig, health: Arc<dyn HealthCheck>) -> Router {
     // `/sonarr/` fell through to the redirect and went to `/sonarr/sonarr/`. The
     // base is stripped before routing instead, as Sonarr's `UsePathBase` does.
     let base: Arc<str> = config.url_base.as_str().into();
-    let with_base = from_fn_with_state(base, url_base_layer).layer(routes);
+    let with_base = middleware::from_fn_with_state(base, url_base_layer).layer(routes);
     Router::new().fallback_service(with_base)
 }
 
@@ -56,7 +58,7 @@ async fn url_base_layer(
         .filter(|rest| rest.is_empty() || rest.starts_with('/'));
 
     let Some(rest) = inside else {
-        let path_and_query = uri.path_and_query().map_or("/", |pq| pq.as_str());
+        let path_and_query = uri.path_and_query().map_or("/", PathAndQuery::as_str);
         return (
             StatusCode::TEMPORARY_REDIRECT,
             [(header::LOCATION, format!("{base}{path_and_query}"))],
@@ -70,10 +72,13 @@ async fn url_base_layer(
         None => rest.to_owned(),
     };
     let mut parts = uri.clone().into_parts();
-    let rewritten = path_and_query.parse().ok().and_then(|pq| {
-        parts.path_and_query = Some(pq);
-        Uri::from_parts(parts).ok()
-    });
+    let rewritten = path_and_query
+        .parse::<PathAndQuery>()
+        .ok()
+        .and_then(|path_and_query| {
+            parts.path_and_query = Some(path_and_query);
+            Uri::from_parts(parts).ok()
+        });
     match rewritten {
         Some(uri) => {
             *request.uri_mut() = uri;
@@ -87,13 +92,13 @@ async fn url_base_layer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client_info::{ClientInfo, Peer};
     use crate::config::Config;
-    use crate::forwarded::{ClientInfo, Peer};
     use crate::ping::FixedHealth;
-    use axum::body::{Body, to_bytes};
+    use axum::body::{self, Body};
     use axum::extract::ConnectInfo;
     use axum::http::Request;
-    use tower::ServiceExt;
+    use tower::{Layer, ServiceExt};
 
     fn config(url_base: &str) -> ServerConfig {
         let env = [("SONARR_RS_URL_BASE", url_base.to_owned())];
@@ -105,10 +110,17 @@ mod tests {
     }
 
     fn app(url_base: &str) -> Router {
-        router(&config(url_base), Arc::new(FixedHealth(true)))
+        router(&config(url_base), Arc::new(FixedHealth::Healthy))
     }
 
-    async fn send(router: Router, method: &str, uri: &str) -> (StatusCode, Option<String>, String) {
+    /// What a test request got back.
+    struct Sent {
+        status: StatusCode,
+        location: Option<String>,
+        body: String,
+    }
+
+    async fn send(router: Router, method: &str, uri: &str) -> Sent {
         let response = router
             .oneshot(
                 Request::builder()
@@ -124,60 +136,70 @@ mod tests {
             .headers()
             .get(header::LOCATION)
             .map(|v| v.to_str().unwrap().to_owned());
-        let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
-        (status, location, String::from_utf8(body.to_vec()).unwrap())
+        let body = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        Sent {
+            status,
+            location,
+            body: String::from_utf8(body.to_vec()).unwrap(),
+        }
     }
 
     #[tokio::test]
     async fn ping_answers_ok_json() {
-        let (status, _, body) = send(app(""), "GET", "/ping").await;
+        let Sent { status, body, .. } = send(app(""), "GET", "/ping").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, r#"{"status":"OK"}"#);
     }
 
     #[tokio::test]
     async fn head_ping_has_no_body() {
-        let (status, _, body) = send(app(""), "HEAD", "/ping").await;
+        let Sent { status, body, .. } = send(app(""), "HEAD", "/ping").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, "");
     }
 
     #[tokio::test]
     async fn ping_is_500_error_when_unhealthy() {
-        let app = router(&config(""), Arc::new(FixedHealth(false)));
-        let (status, _, body) = send(app, "GET", "/ping").await;
+        let app = router(&config(""), Arc::new(FixedHealth::Unhealthy));
+        let Sent { status, body, .. } = send(app, "GET", "/ping").await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(body, r#"{"status":"Error"}"#);
     }
 
     #[tokio::test]
     async fn unknown_path_is_404() {
-        let (status, _, _) = send(app(""), "GET", "/nope").await;
+        let Sent { status, .. } = send(app(""), "GET", "/nope").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
     async fn url_base_serves_under_the_base() {
-        let (status, _, body) = send(app("/sonarr"), "GET", "/sonarr/ping").await;
+        let Sent { status, body, .. } = send(app("/sonarr"), "GET", "/sonarr/ping").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, r#"{"status":"OK"}"#);
     }
 
     #[tokio::test]
     async fn url_base_unknown_path_under_base_is_404_not_redirect() {
-        let (status, location, _) = send(app("/sonarr"), "GET", "/sonarr/nope").await;
+        let Sent {
+            status, location, ..
+        } = send(app("/sonarr"), "GET", "/sonarr/nope").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(location, None);
     }
 
     #[tokio::test]
     async fn url_base_redirects_requests_outside_it() {
-        let (status, location, _) = send(app("/sonarr"), "GET", "/ping?x=1").await;
+        let Sent {
+            status, location, ..
+        } = send(app("/sonarr"), "GET", "/ping?x=1").await;
         assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(location.as_deref(), Some("/sonarr/ping?x=1"));
 
         // A path that merely starts with the base's letters is outside it.
-        let (status, location, _) = send(app("/sonarr"), "GET", "/sonarrx/ping").await;
+        let Sent {
+            status, location, ..
+        } = send(app("/sonarr"), "GET", "/sonarrx/ping").await;
         assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(location.as_deref(), Some("/sonarr/sonarrx/ping"));
     }
@@ -186,7 +208,9 @@ mod tests {
     async fn url_base_itself_is_inside_the_base() {
         // Regression: `/sonarr/` used to redirect to `/sonarr/sonarr/`.
         for path in ["/sonarr", "/sonarr/"] {
-            let (status, location, _) = send(app("/sonarr"), "GET", path).await;
+            let Sent {
+                status, location, ..
+            } = send(app("/sonarr"), "GET", path).await;
             assert_eq!(location, None, "{path} must not redirect");
             assert_eq!(status, StatusCode::NOT_FOUND, "{path}: no root page yet");
         }
@@ -194,11 +218,14 @@ mod tests {
 
     #[tokio::test]
     async fn url_base_keeps_the_query_string() {
-        let echo = Router::new().route("/q", get(|uri: Uri| async move { uri.to_string() }));
+        let echo = Router::new().route(
+            "/q",
+            routing::get(|uri: Uri| async move { uri.to_string() }),
+        );
         let base: Arc<str> = "/tv".into();
-        let app =
-            Router::new().fallback_service(from_fn_with_state(base, url_base_layer).layer(echo));
-        let (status, _, body) = send(app, "GET", "/tv/q?a=1&b=2").await;
+        let app = Router::new()
+            .fallback_service(middleware::from_fn_with_state(base, url_base_layer).layer(echo));
+        let Sent { status, body, .. } = send(app, "GET", "/tv/q?a=1&b=2").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, "/q?a=1&b=2");
     }
@@ -208,15 +235,15 @@ mod tests {
         let echo = Router::new()
             .route(
                 "/who",
-                get(
+                routing::get(
                     |axum::Extension(info): axum::Extension<ClientInfo>| async move {
                         format!("{:?} {}", info.ip, info.scheme)
                     },
                 ),
             )
-            .layer(axum::middleware::from_fn_with_state(
+            .layer(middleware::from_fn_with_state(
                 Arc::new(TrustedProxies::default()),
-                client_info_layer,
+                client_info::layer,
             ));
         let mut request = Request::builder()
             .uri("/who")
@@ -226,7 +253,7 @@ mod tests {
             .unwrap();
         request.extensions_mut().insert(ConnectInfo(Peer::Unix));
         let response = echo.oneshot(request).await.unwrap();
-        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let body = body::to_bytes(response.into_body(), 1024).await.unwrap();
         assert_eq!(&body[..], b"Some(198.51.100.7) https");
     }
 }

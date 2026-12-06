@@ -25,11 +25,13 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PingResource {
+    /// `OK` or `Error`.
     pub status: Option<String>,
 }
 
 /// Something `/ping` can ask "are you working?".
 pub trait HealthCheck: Send + Sync + 'static {
+    /// `true` when healthy.
     fn check(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>>;
 }
 
@@ -48,12 +50,17 @@ impl HealthCheck for sonarr_db::Database {
 }
 
 /// A fixed answer, for tests and tools that run without a database.
-#[derive(Debug, Clone, Copy)]
-pub struct FixedHealth(pub bool);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixedHealth {
+    /// Always passes.
+    Healthy,
+    /// Always fails.
+    Unhealthy,
+}
 
 impl HealthCheck for FixedHealth {
     fn check(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>> {
-        let healthy = self.0;
+        let healthy = *self == FixedHealth::Healthy;
         Box::pin(async move { healthy })
     }
 }
@@ -65,6 +72,8 @@ pub struct PingState {
 }
 
 impl PingState {
+    /// Checks `health`, nothing cached yet.
+    #[must_use]
     pub fn new(health: Arc<dyn HealthCheck>) -> Self {
         Self {
             health,
@@ -95,6 +104,7 @@ impl PingState {
     }
 }
 
+/// The `/ping` handler.
 pub async fn ping(State(state): State<Arc<PingState>>) -> (StatusCode, Json<PingResource>) {
     if state.healthy().await {
         (

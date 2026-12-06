@@ -1,4 +1,5 @@
-//! Who is on the other end of a request, and how far to believe `X-Forwarded-*`.
+//! [`ClientInfo`]: who is on the other end of a request, and how far to believe
+//! `X-Forwarded-*`.
 //!
 //! Follows Sonarr's setup (ASP.NET `ForwardedHeaders` with `ForwardLimit = null`):
 //! loopback and the configured `trusted_networks` are trusted proxies. Here a
@@ -23,7 +24,9 @@ use tokio::net::{TcpListener, UnixListener};
 /// The transport a connection arrived on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Peer {
+    /// The Unix socket: a local process with access to the socket file (nginx).
     Unix,
+    /// TCP, from this address.
     Tcp(SocketAddr),
 }
 
@@ -58,10 +61,14 @@ pub struct TrustedProxies {
 }
 
 impl TrustedProxies {
+    /// Trusts loopback plus `networks`.
+    #[must_use]
     pub fn new(networks: Vec<IpNet>) -> Self {
         Self { networks }
     }
 
+    /// Whether forwarded headers from `ip` are believed.
+    #[must_use]
     pub fn is_trusted(&self, ip: IpAddr) -> bool {
         // An IPv4 client on a dual-stack socket shows up as ::ffff:a.b.c.d.
         let ip = ip.to_canonical();
@@ -78,6 +85,7 @@ impl TrustedProxies {
 
 /// Works out the client from the connection and, when the connection is from a
 /// trusted proxy, its forwarded headers.
+#[must_use]
 pub fn resolve(peer: Option<Peer>, headers: &HeaderMap, trusted: &TrustedProxies) -> ClientInfo {
     let peer_ip = match peer {
         Some(Peer::Tcp(addr)) => Some(addr.ip().to_canonical()),
@@ -96,7 +104,7 @@ pub fn resolve(peer: Option<Peer>, headers: &HeaderMap, trusted: &TrustedProxies
     // Walk the chain from the nearest hop outwards. Each hop is the client of the
     // one after it; stop at the first hop we don't trust to tell the truth.
     let mut ip = peer_ip;
-    for entry in list_values(headers, "x-forwarded-for").rev() {
+    for entry in list_values(headers, "x-forwarded-for").iter().rev() {
         let Some(hop) = parse_forwarded_ip(entry) else {
             break;
         };
@@ -106,20 +114,20 @@ pub fn resolve(peer: Option<Peer>, headers: &HeaderMap, trusted: &TrustedProxies
         }
     }
 
-    let scheme = match list_values(headers, "x-forwarded-proto").next_back() {
+    let scheme = match list_values(headers, "x-forwarded-proto").last() {
         Some(proto) if proto.eq_ignore_ascii_case("https") => "https",
         _ => "http",
     };
     let host = list_values(headers, "x-forwarded-host")
-        .next_back()
-        .map(str::to_owned)
+        .last()
+        .map(|host| (*host).to_owned())
         .or(host_header);
 
     ClientInfo { ip, scheme, host }
 }
 
 /// Middleware: adds [`ClientInfo`] to every request.
-pub async fn client_info_layer(
+pub async fn layer(
     State(trusted): State<Arc<TrustedProxies>>,
     mut request: Request,
     next: Next,
@@ -142,16 +150,20 @@ fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 }
 
 /// All comma-separated entries across every instance of a header, in order.
-fn list_values<'a>(headers: &'a HeaderMap, name: &str) -> impl DoubleEndedIterator<Item = &'a str> {
-    headers
-        .get_all(name)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
-        .map(str::trim)
-        .filter(|entry| !entry.is_empty())
-        .collect::<Vec<_>>()
-        .into_iter()
+fn list_values<'a>(headers: &'a HeaderMap, name: &str) -> Vec<&'a str> {
+    let mut entries = Vec::new();
+    for value in headers.get_all(name) {
+        let Ok(text) = value.to_str() else {
+            continue;
+        };
+        for entry in text.split(',') {
+            let entry = entry.trim();
+            if !entry.is_empty() {
+                entries.push(entry);
+            }
+        }
+    }
+    entries
 }
 
 /// Accepts `1.2.3.4`, `1.2.3.4:5678`, `::1` and `[::1]:5678`.
@@ -170,6 +182,10 @@ mod tests {
     use super::*;
     use axum::http::HeaderValue;
 
+    fn address(text: &str) -> IpAddr {
+        text.parse::<IpAddr>().unwrap()
+    }
+
     fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
         let mut map = HeaderMap::new();
         for (name, value) in pairs {
@@ -179,11 +195,16 @@ mod tests {
     }
 
     fn tcp(ip: &str) -> Option<Peer> {
-        Some(Peer::Tcp(SocketAddr::new(ip.parse().unwrap(), 40000)))
+        Some(Peer::Tcp(SocketAddr::new(address(ip), 40000)))
     }
 
     fn trusting(networks: &[&str]) -> TrustedProxies {
-        TrustedProxies::new(networks.iter().map(|n| n.parse().unwrap()).collect())
+        TrustedProxies::new(
+            networks
+                .iter()
+                .map(|network| network.parse::<IpNet>().unwrap())
+                .collect(),
+        )
     }
 
     #[test]
@@ -195,7 +216,7 @@ mod tests {
             ("x-forwarded-host", "fake.example"),
         ]);
         let info = resolve(tcp("203.0.113.9"), &h, &trusting(&[]));
-        assert_eq!(info.ip, Some("203.0.113.9".parse().unwrap()));
+        assert_eq!(info.ip, Some(address("203.0.113.9")));
         assert_eq!(info.scheme, "http");
         assert_eq!(info.host.as_deref(), Some("real.example"));
     }
@@ -208,7 +229,7 @@ mod tests {
             ("x-forwarded-host", "tv.example"),
         ]);
         let info = resolve(tcp("127.0.0.1"), &h, &trusting(&[]));
-        assert_eq!(info.ip, Some("198.51.100.7".parse().unwrap()));
+        assert_eq!(info.ip, Some(address("198.51.100.7")));
         assert_eq!(info.scheme, "https");
         assert_eq!(info.host.as_deref(), Some("tv.example"));
     }
@@ -217,7 +238,7 @@ mod tests {
     fn unix_socket_peer_is_trusted() {
         let h = headers(&[("x-forwarded-for", "198.51.100.7")]);
         let info = resolve(Some(Peer::Unix), &h, &trusting(&[]));
-        assert_eq!(info.ip, Some("198.51.100.7".parse().unwrap()));
+        assert_eq!(info.ip, Some(address("198.51.100.7")));
     }
 
     #[test]
@@ -231,7 +252,7 @@ mod tests {
         // client spoofed 1.1.1.1, real client 198.51.100.7, then an internal proxy.
         let h = headers(&[("x-forwarded-for", "1.1.1.1, 198.51.100.7, 10.0.0.2")]);
         let info = resolve(tcp("10.0.0.1"), &h, &trusting(&["10.0.0.0/8"]));
-        assert_eq!(info.ip, Some("198.51.100.7".parse().unwrap()));
+        assert_eq!(info.ip, Some(address("198.51.100.7")));
     }
 
     #[test]
@@ -241,34 +262,31 @@ mod tests {
             ("x-forwarded-for", "10.0.0.2"),
         ]);
         let info = resolve(tcp("10.0.0.1"), &h, &trusting(&["10.0.0.0/8"]));
-        assert_eq!(info.ip, Some("198.51.100.7".parse().unwrap()));
+        assert_eq!(info.ip, Some(address("198.51.100.7")));
     }
 
     #[test]
     fn unparseable_hop_stops_the_walk() {
         let h = headers(&[("x-forwarded-for", "198.51.100.7, unknown")]);
         let info = resolve(tcp("127.0.0.1"), &h, &trusting(&[]));
-        assert_eq!(info.ip, Some("127.0.0.1".parse().unwrap()));
+        assert_eq!(info.ip, Some(address("127.0.0.1")));
     }
 
     #[test]
     fn ports_brackets_and_mapped_addresses_are_understood() {
-        assert_eq!(
-            parse_forwarded_ip("1.2.3.4:80"),
-            Some("1.2.3.4".parse().unwrap())
-        );
+        assert_eq!(parse_forwarded_ip("1.2.3.4:80"), Some(address("1.2.3.4")));
         assert_eq!(
             parse_forwarded_ip("[2001:db8::1]:443"),
-            Some("2001:db8::1".parse().unwrap())
+            Some(address("2001:db8::1"))
         );
         assert_eq!(
             parse_forwarded_ip("::ffff:10.0.0.1"),
-            Some("10.0.0.1".parse().unwrap())
+            Some(address("10.0.0.1"))
         );
         let trusted = trusting(&["10.0.0.0/8"]);
-        assert!(trusted.is_trusted("::ffff:10.1.2.3".parse().unwrap()));
-        assert!(trusted.is_trusted("::1".parse().unwrap()));
-        assert!(!trusted.is_trusted("11.0.0.1".parse().unwrap()));
+        assert!(trusted.is_trusted(address("::ffff:10.1.2.3")));
+        assert!(trusted.is_trusted(address("::1")));
+        assert!(!trusted.is_trusted(address("11.0.0.1")));
     }
 
     #[test]

@@ -1,0 +1,169 @@
+//! [`Database`]: connecting, the version gate and migrations.
+
+use std::future::Future;
+use std::time::Duration;
+
+use sqlx::migrate::Migrator;
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
+
+use crate::secret::Secret;
+
+/// Oldest PostgreSQL server accepted, as `server_version_num` (D3: 19).
+pub const MIN_SERVER_VERSION_NUM: i32 = 190_000;
+
+/// Migrations compiled into the binary.
+pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+/// How to reach the database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseOptions {
+    /// `postgres://` URL. A Unix socket works too:
+    /// `postgres:///sonarr?host=/run/postgresql`. Empty by default; must be set.
+    pub url: Secret,
+    /// Pool size.
+    pub max_connections: u32,
+}
+
+impl Default for DatabaseOptions {
+    fn default() -> Self {
+        Self {
+            url: Secret::default(),
+            max_connections: 10,
+        }
+    }
+}
+
+/// Why [`Database::connect`] gave up.
+#[derive(Debug, thiserror::Error)]
+pub enum DatabaseError {
+    /// The URL doesn't parse.
+    #[error("invalid database url: {0}")]
+    InvalidUrl(sqlx::Error),
+    /// The server is older than PostgreSQL 19.
+    #[error("PostgreSQL {found} is not supported; sonarr-rs needs PostgreSQL 19 or newer")]
+    ServerTooOld {
+        /// The server's version string.
+        found: String,
+    },
+    /// A migration failed.
+    #[error("migration failed: {0}")]
+    Migrate(#[from] sqlx::migrate::MigrateError),
+    /// `cancel` completed before the database answered.
+    #[error("stopped while waiting for the database")]
+    Cancelled,
+    /// Any other database failure.
+    #[error(transparent)]
+    Sqlx(#[from] sqlx::Error),
+}
+
+/// The server's version, as PostgreSQL reports it.
+#[derive(sqlx::FromRow)]
+struct ServerVersion {
+    number: String,
+    text: String,
+}
+
+/// The application's database: a connection pool on a migrated schema.
+#[derive(Debug, Clone)]
+pub struct Database {
+    pool: PgPool,
+}
+
+impl Database {
+    /// Connects, retrying with backoff until the server answers or `cancel`
+    /// completes (PostgreSQL may start after us), then checks the server version
+    /// and runs migrations. Version and migration errors are not retried.
+    pub async fn connect(
+        options: &DatabaseOptions,
+        cancel: impl Future<Output = ()>,
+    ) -> Result<Self, DatabaseError> {
+        use std::str::FromStr;
+
+        let connect_options = PgConnectOptions::from_str(options.url.expose())
+            .map_err(DatabaseError::InvalidUrl)?
+            .application_name("sonarr-rs");
+        // Where we're connecting, without credentials, for the logs.
+        let target = format!(
+            "{}:{}/{}",
+            connect_options.get_host(),
+            connect_options.get_port(),
+            connect_options.get_database().unwrap_or("(default)")
+        );
+        let pool_options = PgPoolOptions::new()
+            .max_connections(options.max_connections)
+            .acquire_timeout(Duration::from_secs(5));
+
+        tokio::pin!(cancel);
+        let mut delay = Duration::from_secs(1);
+        let pool = loop {
+            // The attempt itself can take seconds (unreachable host), so it has
+            // to be cancellable too, not only the wait between attempts.
+            let attempt = tokio::select! {
+                _ = &mut cancel => return Err(DatabaseError::Cancelled),
+                attempt = pool_options.clone().connect_with(connect_options.clone()) => attempt,
+            };
+            match attempt {
+                Ok(pool) => break pool,
+                Err(error) => {
+                    tracing::warn!(%target, %error, retry_in = ?delay, "database not reachable");
+                    tokio::select! {
+                        _ = &mut cancel => return Err(DatabaseError::Cancelled),
+                        _ = tokio::time::sleep(delay) => {}
+                    }
+                    delay = (delay * 2).min(Duration::from_secs(30));
+                }
+            }
+        };
+
+        let version = sqlx::query_as::<_, ServerVersion>(
+            "SELECT current_setting('server_version_num') AS number, \
+                    current_setting('server_version') AS text",
+        )
+        .fetch_one(&pool)
+        .await?;
+        if version.number.parse::<i32>().unwrap_or(0) < MIN_SERVER_VERSION_NUM {
+            return Err(DatabaseError::ServerTooOld {
+                found: version.text,
+            });
+        }
+        tracing::info!(%target, version = %version.text, "connected to PostgreSQL");
+
+        MIGRATOR.run(&pool).await?;
+        Ok(Self { pool })
+    }
+
+    /// Wraps an existing pool whose schema is already migrated (tests).
+    #[must_use]
+    pub fn from_pool(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// The connection pool.
+    #[must_use]
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
+    /// One trivial query: is the database answering?
+    pub async fn check(&self) -> Result<(), sqlx::Error> {
+        sqlx::query("SELECT 1")
+            .execute(&self.pool)
+            .await
+            .map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_debug_hides_the_url() {
+        let options = DatabaseOptions {
+            url: Secret::new("postgres://user:hunter2@db/sonarr".to_owned()),
+            ..DatabaseOptions::default()
+        };
+        let shown = format!("{options:?}");
+        assert!(!shown.contains("hunter2"), "secret leaked into {shown}");
+    }
+}

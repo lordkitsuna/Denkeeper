@@ -1,7 +1,8 @@
 # Progress
 
 ## State
-Steps 0 to 2 are done. `sonarr-rs` needs PostgreSQL 19, migrates on start, runs a
+Steps 0 to 2 are done, and all code follows the owner's STYLE.md (its lints
+are on in `Cargo.toml`/`clippy.toml`). `sonarr-rs` needs PostgreSQL 19, migrates on start, runs a
 persistent command queue (only `MessagingCleanup` registered), and serves
 `/ping` with a database health check on a Unix socket and/or TCP. No API v5
 endpoints beyond `/ping`, no domain tables, no UI yet. Decisions D1 to D10 and
