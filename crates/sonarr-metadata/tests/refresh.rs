@@ -12,8 +12,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use sonarr_db::Secret;
 use sonarr_db::library::{
-    self, Coverage, ExternalProvider, MetadataProvider, NewEpisodeFile, NewSeries,
-    OrderingProvider, SeriesStatus, SeriesType,
+    self, Coverage, ExternalProvider, MetadataProvider, MonitorType, NewEpisodeFile, NewSeries,
+    OrderingProvider, PendingAdd, SeriesStatus, SeriesType,
 };
 use sonarr_metadata::tmdb::TmdbClient;
 use sonarr_metadata::{RefreshError, refresh_series};
@@ -394,4 +394,107 @@ async fn a_series_without_a_tmdb_id_is_an_error(pool: PgPool) {
         "{error}"
     );
     assert!(fake.seen().is_empty(), "nothing asked of TMDB");
+}
+
+fn pending(monitor: MonitorType, season_type: &str) -> PendingAdd {
+    PendingAdd {
+        monitor,
+        ignore_episodes_with_files: false,
+        ignore_episodes_without_files: false,
+        search_for_missing_episodes: true,
+        search_for_cutoff_unmet_episodes: false,
+        seasons: Vec::new(),
+        season_type: season_type.to_owned(),
+    }
+}
+
+async fn monitored(pool: &PgPool, series: i32) -> Vec<i32> {
+    sqlx::query_scalar("SELECT id FROM episodes WHERE series_id = $1 AND monitored ORDER BY id")
+        .bind(series)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+/// D18: the first refresh applies the add choices with the episodes, over the
+/// chosen display ordering, and clears them.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn first_refresh_applies_the_add_choices(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    let mut connection = pool.acquire().await.unwrap();
+    library::set_pending_add(
+        &mut connection,
+        series,
+        &pending(MonitorType::FirstSeason, "dvd"),
+    )
+    .await
+    .unwrap();
+    drop(connection);
+
+    let report = refresh_series(&pool, &client(&fake), series).await.unwrap();
+    let applied = report.applied_add.expect("choices applied");
+    assert!(
+        applied.search_for_missing_episodes,
+        "recorded for the search step"
+    );
+    assert!(!library::has_pending_add(&pool, series).await.unwrap());
+
+    // DVD season 1 is 1102, 1101, 1103; aired 1x04 sits in DVD season 2.
+    let mut wanted = vec![
+        ours(&pool, series, 1101).await,
+        ours(&pool, series, 1102).await,
+        ours(&pool, series, 1103).await,
+    ];
+    wanted.sort_unstable();
+    assert_eq!(monitored(&pool, series).await, wanted);
+    assert_eq!(applied.monitored_seasons, vec![1]);
+    let shown: Vec<(i32, bool)> = sqlx::query_as(
+        "SELECT s.season_number, s.monitored FROM ordering_seasons s JOIN orderings o ON o.id = s.ordering_id \
+         WHERE o.series_id = $1 AND o.is_display ORDER BY 1",
+    )
+    .bind(series)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(shown, vec![(1, true), (2, false)]);
+    let display: String =
+        sqlx::query_scalar("SELECT kind FROM orderings WHERE series_id = $1 AND is_display")
+            .bind(series)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(display, "dvd", "the chosen season type is displayed");
+
+    // Later refreshes leave monitoring alone.
+    let again = refresh_series(&pool, &client(&fake), series).await.unwrap();
+    assert!(again.applied_add.is_none());
+    assert_eq!(monitored(&pool, series).await, wanted);
+}
+
+/// D18: a refresh that fails keeps the choices for the next attempt.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn a_failed_first_refresh_keeps_the_add_choices(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    fake.forget(&format!("/tv/{SHOW}/season/2"));
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    let mut connection = pool.acquire().await.unwrap();
+    library::set_pending_add(
+        &mut connection,
+        series,
+        &pending(MonitorType::None, "official"),
+    )
+    .await
+    .unwrap();
+    drop(connection);
+
+    assert!(refresh_series(&pool, &client(&fake), series).await.is_err());
+    assert!(library::has_pending_add(&pool, series).await.unwrap());
+
+    serve_first_version(&fake);
+    let report = refresh_series(&pool, &client(&fake), series).await.unwrap();
+    assert!(report.applied_add.is_some());
+    assert!(monitored(&pool, series).await.is_empty(), "monitor none");
 }

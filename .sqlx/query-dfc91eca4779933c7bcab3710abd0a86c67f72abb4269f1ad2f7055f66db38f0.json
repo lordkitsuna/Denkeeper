@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE ordering_seasons s SET monitored = wanted.monitored\n        FROM unnest($2::int4[], $3::bool[]) AS wanted (season_number, monitored), orderings o\n        WHERE o.id = s.ordering_id AND o.series_id = $1 AND o.is_display\n          AND s.season_number = wanted.season_number\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array",
+        "BoolArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dfc91eca4779933c7bcab3710abd0a86c67f72abb4269f1ad2f7055f66db38f0"
+}

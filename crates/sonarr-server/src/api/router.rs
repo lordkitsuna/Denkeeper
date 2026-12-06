@@ -6,7 +6,8 @@ use axum::routing;
 
 use crate::api::api_state::ApiState;
 use crate::api::{
-    api_info, api_key, command_routes, episode_routes, root_folder_routes, series_routes,
+    api_info, api_key, command_routes, episode_routes, root_folder_routes, series_add,
+    series_routes,
 };
 
 /// Every `/api` route, behind the API key. Unknown `/api` paths fall through to
@@ -31,9 +32,15 @@ pub fn router(state: ApiState) -> Router {
             "/api/v5/rootfolder/{id}",
             routing::get(root_folder_routes::get).delete(root_folder_routes::delete),
         )
-        .route("/api/v5/series", routing::get(series_routes::list))
+        .route(
+            "/api/v5/series",
+            routing::get(series_routes::list).post(series_add::create),
+        )
         .route("/api/v5/series/lookup", routing::get(series_routes::lookup))
-        .route("/api/v5/series/{id}", routing::get(series_routes::get))
+        .route(
+            "/api/v5/series/{id}",
+            routing::get(series_routes::get).delete(series_add::delete),
+        )
         .route("/api/v5/episode", routing::get(episode_routes::list))
         .route("/api/v5/episode/{id}", routing::get(episode_routes::get))
         .route_layer(middleware::from_fn_with_state(

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::commands::command::{
@@ -33,6 +33,16 @@ fn seconds(duration: Duration) -> f64 {
 
 /// Queues `new`, or returns the identical command already queued or running.
 pub async fn push(pool: &PgPool, new: &NewCommand) -> Result<Pushed, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    push_in(&mut connection, new).await
+}
+
+/// [`push`] on a connection, so a command can be queued in the transaction
+/// that makes it necessary; the worker hears of it when that commits.
+pub async fn push_in(
+    connection: &mut PgConnection,
+    new: &NewCommand,
+) -> Result<Pushed, sqlx::Error> {
     // Two tries: the existing duplicate can finish between the insert and the
     // lookup, and then a fresh insert succeeds.
     for _ in 0..2 {
@@ -63,7 +73,7 @@ pub async fn push(pool: &PgPool, new: &NewCommand) -> Result<Pushed, sqlx::Error
             new.max_attempts,
             new.suppress_messages,
         )
-        .fetch_optional(pool)
+        .fetch_optional(&mut *connection)
         .await?;
         if let Some(command) = created {
             return Ok(Pushed::Created(command));
@@ -84,7 +94,7 @@ pub async fn push(pool: &PgPool, new: &NewCommand) -> Result<Pushed, sqlx::Error
             new.name,
             new.body,
         )
-        .fetch_optional(pool)
+        .fetch_optional(&mut *connection)
         .await?;
         if let Some(command) = existing {
             return Ok(Pushed::Existing(command));

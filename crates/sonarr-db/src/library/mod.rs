@@ -4,6 +4,7 @@ mod episode;
 mod episode_file;
 mod library_view;
 mod ordering;
+mod pending_add;
 mod root_folder;
 mod series;
 
@@ -22,12 +23,17 @@ pub use ordering::{
     insert_entry, insert_ordering, orderings_of, replace_entries, set_display_ordering,
     sync_ordering_seasons, upsert_ordering,
 };
+pub use pending_add::{
+    AppliedAdd, MonitorRow, MonitorType, PendingAdd, SeasonChoice, apply_pending_add,
+    has_pending_add, plan_monitoring, set_pending_add,
+};
 pub use root_folder::{
     AddRootFolderError, RootFolder, delete_root_folder, insert_root_folder, root_folder,
     root_folders, series_paths,
 };
 pub use series::{
-    ExternalProvider, MetadataProvider, NewSeries, Series, SeriesMetadata, SeriesStatus,
-    SeriesType, get_series, insert_series, series_by_external_id, series_external_id,
-    series_ids_by_provider, set_series_external_id, update_series_metadata,
+    ExternalProvider, MetadataProvider, NewSeries, Series, SeriesChoices, SeriesMetadata,
+    SeriesStatus, SeriesType, delete_series, get_series, insert_series, missing_tags,
+    series_by_external_id, series_external_id, series_ids_by_provider, set_series_choices,
+    set_series_external_id, update_series_metadata,
 };

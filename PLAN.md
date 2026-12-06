@@ -218,7 +218,7 @@ to one. Upstream: `Sonarr.Api.V5/RootFolders/`, `NzbDrone.Core/RootFolders/RootF
   folder showing as inaccessible, unmapped folders against series paths, and
   `rootFolderPath` before and after deleting the root folder.
 
-## Step 5d: adding and deleting series
+## Step 5d: adding and deleting series (done)
 Goal: `POST /api/v5/series` and `DELETE /api/v5/series/{id}`. Upstream:
 `SeriesController` (`AddSeries`, `DeleteSeries`), `Tv/AddSeriesService.cs`,
 `AddSeriesValidator`, `SeriesFolderAsRootFolderValidator`,

@@ -136,3 +136,18 @@ The plan now splits series writes into 5d (add, delete) and 5e (edit,
 monitoring). A test comparing free space between calls was flaky; it now
 compares everything but the space fields.
 
+## 2026-12-06: Step 5d, adding and deleting series (cloud session)
+`POST /api/v5/series` with upstream's validators and messages; series found
+by `tmdbId` or by `tvdbId` through TMDB `/find`; folder from the TMDB title
+as upstream's default naming (`sonarr-server::naming`). One transaction
+writes the series, its first metadata, tags and choices (`series.pending_add`,
+migration 6) and queues `RefreshSeries` (`commands::push_in`). The refresh
+applies the choices in its own transaction and clears them
+(`library::apply_pending_add`: upstream's monitor types, season rules, older
+rules without `monitor`, the chosen season type as display ordering); a
+failed refresh keeps them. `DELETE /api/v5/series/{id}` (404 when unknown;
+`deleteFiles=true` refused for now). Lookup results now show their `folder`.
+D18. Tests: monitoring rules as unit tests, refresh applying and keeping
+choices on PostgreSQL, API add/refresh/delete and validation against the
+spec; dropping the clear was confirmed to fail the refresh test.
+

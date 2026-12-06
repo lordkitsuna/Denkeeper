@@ -47,7 +47,9 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/rootfolder/{id}"),
     ("delete", "/api/v5/rootfolder/{id}"),
     ("get", "/api/v5/series"),
+    ("post", "/api/v5/series"),
     ("get", "/api/v5/series/{id}"),
+    ("delete", "/api/v5/series/{id}"),
     ("get", "/api/v5/series/lookup"),
     ("get", "/api/v5/episode"),
     ("get", "/api/v5/episode/{id}"),
@@ -1073,4 +1075,329 @@ async fn root_folder_paths_are_validated_in_upstream_order(pool: PgPool) {
     assert_eq!(gone["accessible"], false);
     assert!(gone.get("freeSpace").is_none(), "{gone}");
     assert_eq!(gone["unmappedFolders"], json!([]));
+}
+
+/// A root folder on a temporary disk, through the API.
+async fn root_folder(app: &Router) -> (tempfile::TempDir, String) {
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    let added = send(
+        app,
+        "POST",
+        "/api/v5/rootfolder",
+        Some(json!({"path": root})),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    (disk, root)
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn add_refresh_and_delete_a_series(pool: PgPool) {
+    let spec = Spec::load();
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let tmdb = tmdb_client(&fake);
+    let app = app_with_tmdb(pool.clone(), Some(tmdb.clone()));
+    let (_disk, root) = root_folder(&app).await;
+    let request = json!({
+        "title": "Whatever the client shows", "tmdbId": SHOW, "rootFolderPath": root,
+        "qualityProfileId": 1, "seasonType": "official", "monitored": true, "seasonFolder": true,
+        "tags": [], "addOptions": {"monitor": "firstSeason", "searchForMissingEpisodes": true}
+    });
+
+    let added = send(&app, "POST", "/api/v5/series", Some(request.clone())).await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    spec.check("post", "/api/v5/series", added.status, &added.body);
+    let id = added.body["id"].as_i64().unwrap();
+    assert_eq!(
+        added.location.as_deref(),
+        Some(format!("/api/v5/series/{id}").as_str())
+    );
+    assert_eq!(added.body["title"], "Possible Agents", "TMDB's title");
+    assert_eq!(added.body["path"], format!("{root}/Possible Agents"));
+    assert_eq!(added.body["rootFolderPath"], root.as_str());
+    assert_eq!(added.body["tmdbId"], SHOW);
+    assert_eq!(added.body["monitored"], true);
+    assert_eq!(added.body["qualityProfileId"], 1);
+
+    // The refresh is queued with the series, as upstream's SeriesAddedHandler.
+    let queued = send(&app, "GET", "/api/v5/command", None).await;
+    let refresh = &queued.body[0];
+    assert_eq!(refresh["name"], "RefreshSeries");
+    assert_eq!(refresh["body"]["seriesIds"], json!([id]));
+    assert_eq!(refresh["body"]["isNewSeries"], true);
+
+    // Running it applies "first season".
+    let series_id = i32::try_from(id).unwrap();
+    sonarr_metadata::refresh_series(&pool, &tmdb, series_id)
+        .await
+        .unwrap();
+    let episodes = send(&app, "GET", &format!("/api/v5/episode?seriesId={id}"), None).await;
+    let watched: Vec<(i64, bool)> = episodes
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|episode| {
+            (
+                episode["seasonNumber"].as_i64().unwrap(),
+                episode["monitored"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        watched,
+        vec![
+            (0, false),
+            (1, true),
+            (1, true),
+            (1, true),
+            (2, false),
+            (2, false)
+        ]
+    );
+    let series = send(&app, "GET", &format!("/api/v5/series/{id}"), None).await;
+    let seasons: Vec<bool> = series.body["seasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|season| season["monitored"].as_bool().unwrap())
+        .collect();
+    assert_eq!(seasons, vec![false, true, false]);
+
+    // Again, by either id: already added.
+    let again = send(&app, "POST", "/api/v5/series", Some(request.clone())).await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST);
+    let failure = first_validation_failure(&spec, &again.body);
+    assert_eq!(
+        (
+            failure["propertyName"].as_str(),
+            failure["errorMessage"].as_str()
+        ),
+        (Some("TmdbId"), Some("This series has already been added"))
+    );
+    let mut by_tvdb = request.clone();
+    by_tvdb["tmdbId"] = json!(0);
+    by_tvdb["tvdbId"] = json!(70001);
+    let again = send(&app, "POST", "/api/v5/series", Some(by_tvdb.clone())).await;
+    assert_eq!(
+        first_validation_failure(&spec, &again.body)["propertyName"],
+        "TvdbId"
+    );
+
+    // Delete: files are refused until the disk layer exists, never ignored.
+    let refused = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/series/{id}?deleteFiles=true"),
+        None,
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/series/{id}?deleteFiles=false&addImportListExclusion=true"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    spec.check(
+        "delete",
+        "/api/v5/series/{id}",
+        deleted.status,
+        &deleted.body,
+    );
+    assert_eq!(
+        send(&app, "GET", &format!("/api/v5/series/{id}"), None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(&app, "DELETE", &format!("/api/v5/series/{id}"), None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM episodes")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "episodes go with the series");
+
+    // A client that only knows the TVDB id: resolved through TMDB's /find.
+    fake.serve(
+        "/find/70001",
+        json!({"tv_results": [{"id": SHOW, "name": "Possible Agents"}]}),
+    );
+    let added = send(&app, "POST", "/api/v5/series", Some(by_tvdb)).await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    assert_eq!(added.body["tmdbId"], SHOW);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn adding_a_series_is_validated_as_upstream(pool: PgPool) {
+    let spec = Spec::load();
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let app = app_with_tmdb(pool.clone(), Some(tmdb_client(&fake)));
+    let (disk, root) = root_folder(&app).await;
+    let failures = |body: &Value| -> Vec<(String, String)> {
+        first_validation_failure(&spec, body);
+        body.as_array()
+            .unwrap()
+            .iter()
+            .map(|failure| {
+                (
+                    failure["propertyName"].as_str().unwrap().to_owned(),
+                    failure["errorCode"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+    let pair = |property: &str, code: &str| (property.to_owned(), code.to_owned());
+
+    let empty = send(&app, "POST", "/api/v5/series", Some(json!({}))).await;
+    assert_eq!(empty.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        failures(&empty.body),
+        vec![
+            pair("Path", "NotEmptyValidator"),
+            pair("RootFolderPath", "NotEmptyValidator"),
+            pair("QualityProfileId", "GreaterThanValidator"),
+            pair("SeasonType", "NotEmptyValidator"),
+            pair("Title", "NotEmptyValidator"),
+            pair("TvdbId", "GreaterThanValidator"),
+        ]
+    );
+    assert_eq!(
+        empty.body[2]["errorMessage"],
+        "'Quality Profile Id' must be greater than '0'."
+    );
+
+    let valid = json!({"title": "Possible Agents", "tmdbId": SHOW, "rootFolderPath": root,
+                       "qualityProfileId": 1, "seasonType": "official"});
+    let with = |field: &str, value: Value| {
+        let mut body = valid.clone();
+        body[field] = value;
+        body
+    };
+    for (body, expected) in [
+        (
+            with("rootFolderPath", json!(format!("{root}/elsewhere"))),
+            pair("RootFolderPath", "RootFolderExistsValidator"),
+        ),
+        (
+            with("tags", json!([42])),
+            pair("Tags", "TagExistsValidator"),
+        ),
+        (
+            with("path", json!(root)),
+            pair("Path", "RootFolderValidator"),
+        ),
+        (
+            with("path", json!("/usr/bin/show")),
+            pair("Path", "SystemFolderValidator"),
+        ),
+    ] {
+        let reply = send(&app, "POST", "/api/v5/series", Some(body)).await;
+        assert_eq!(failures(&reply.body), vec![expected], "{}", reply.body);
+    }
+
+    // A root folder named like the series.
+    std::fs::create_dir(disk.path().join("Possible Agents")).unwrap();
+    let named = format!("{root}/Possible Agents");
+    send(
+        &app,
+        "POST",
+        "/api/v5/rootfolder",
+        Some(json!({"path": named})),
+    )
+    .await;
+    let reply = send(
+        &app,
+        "POST",
+        "/api/v5/series",
+        Some(with("rootFolderPath", json!(named))),
+    )
+    .await;
+    assert_eq!(
+        failures(&reply.body),
+        vec![pair("RootFolderPath", "SeriesFolderAsRootFolderValidator")]
+    );
+
+    // An unknown id at TMDB (its /find answers an empty list).
+    fake.serve("/find/5", json!({"tv_results": []}));
+    let reply = send(
+        &app,
+        "POST",
+        "/api/v5/series",
+        Some(with("tmdbId", json!(123))),
+    )
+    .await;
+    assert_eq!(
+        failures(&reply.body),
+        vec![pair("TmdbId", "SeriesNotFound")]
+    );
+    let reply = send(
+        &app,
+        "POST",
+        "/api/v5/series",
+        Some(
+            with("tvdbId", json!(5))
+                .as_object()
+                .map(|object| {
+                    let mut object = object.clone();
+                    object.remove("tmdbId");
+                    Value::Object(object)
+                })
+                .unwrap(),
+        ),
+    )
+    .await;
+    assert_eq!(
+        failures(&reply.body),
+        vec![pair("TvdbId", "SeriesNotFound")]
+    );
+
+    // A series inside another's folder makes that folder an ancestor.
+    let first = send(
+        &app,
+        "POST",
+        "/api/v5/series",
+        Some(with("path", json!(format!("{root}/shows/inner")))),
+    )
+    .await;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+    let reply = send(
+        &app,
+        "POST",
+        "/api/v5/series",
+        Some(
+            json!({"title": "Other", "tmdbId": 900_002, "path": format!("{root}/shows"),
+        "qualityProfileId": 1, "seasonType": "official"}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        failures(&reply.body),
+        vec![pair("Path", "SeriesAncestorValidator")]
+    );
+
+    // A valid request without TMDB: 503, nothing added.
+    let without = send(
+        &app_with_tmdb(pool.clone(), None),
+        "POST",
+        "/api/v5/series",
+        Some(with("tmdbId", json!(900_003))),
+    )
+    .await;
+    assert_eq!(without.status, StatusCode::SERVICE_UNAVAILABLE);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM series")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
 }

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE episodes SET monitored = (id = ANY($2)) WHERE series_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5e020ddbc67e2025f6c1d0074f93de1d5e9fe97c2320e6cc14dd2056c283206a"
+}

@@ -142,6 +142,64 @@ pub async fn get_series(pool: &PgPool, id: i32) -> Result<Option<Series>, sqlx::
     .await
 }
 
+/// The settings a client chooses when adding a series that [`NewSeries`]
+/// doesn't carry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesChoices {
+    /// `all` or `none`.
+    pub monitor_new_items: String,
+    pub use_scene_numbering: bool,
+    pub tags: Vec<i32>,
+}
+
+/// Writes [`SeriesChoices`]; replaces the series' tags.
+pub async fn set_series_choices(
+    connection: &mut PgConnection,
+    series_id: i32,
+    choices: &SeriesChoices,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE series SET monitor_new_items = $2, use_scene_numbering = $3 WHERE id = $1",
+        series_id,
+        choices.monitor_new_items,
+        choices.use_scene_numbering,
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!("DELETE FROM series_tags WHERE series_id = $1", series_id)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query!(
+        "INSERT INTO series_tags (series_id, tag_id) SELECT $1, unnest($2::int4[]) ON CONFLICT DO NOTHING",
+        series_id,
+        &choices.tags,
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// Of `ids`, the ones that aren't tags.
+pub async fn missing_tags(pool: &PgPool, ids: &[i32]) -> Result<Vec<i32>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT id AS "id!" FROM unnest($1::int4[]) AS wanted (id)
+           WHERE NOT EXISTS (SELECT 1 FROM tags t WHERE t.id = wanted.id) ORDER BY id"#,
+        ids,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Deletes a series and everything under it (episodes, orderings, files'
+/// records, ids, tags) in one statement; `false` if there was none. Files on
+/// disk are untouched.
+pub async fn delete_series(pool: &PgPool, series_id: i32) -> Result<bool, sqlx::Error> {
+    let deleted = sqlx::query!("DELETE FROM series WHERE id = $1", series_id)
+        .execute(pool)
+        .await?;
+    Ok(deleted.rows_affected() > 0)
+}
+
 /// Records a provider's id for a series. For single-id providers this replaces
 /// the previous id; the schema refuses an id that another series already has.
 pub async fn set_series_external_id(

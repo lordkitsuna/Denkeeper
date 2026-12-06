@@ -279,6 +279,41 @@ How the library (D13, D14) shows through `SeriesResource`, `SeasonResource` and
 - Unmapped folders look one level deep: the series folder format is
   `{Series Title}` until naming settings exist.
 
+## D18. Adding and deleting series (2026-12-06)
+- `POST /api/v5/series` follows upstream's validators and messages (path or
+  root folder rules, quality profile id > 0, season type and title not empty,
+  already added), every property's first failure in one `ValidationFailure`
+  array.
+- A series is identified by `tmdbId`, else by `tvdbId` resolved through TMDB's
+  `/find`: clients that only know TVDB ids keep working. Upstream requires
+  `tvdbId`; here either will do. "Already added" checks both ids, and the
+  unique TMDB id decides a race between two adds.
+- The folder is `rootFolderPath` + the TMDB title cleaned as upstream's
+  default `{Series Title}` format (smart colon, illegal characters replaced,
+  repeated separators collapsed). Lookup results show that `folder`.
+- **State fix.** The insert, the first metadata, the user's choices
+  (`pending_add`: monitor type, season flags, season type, search flags) and
+  the queued `RefreshSeries` commit together. The refresh applies the choices
+  in its own transaction once episodes exist, then clears them; a failed
+  refresh leaves them for the next attempt. Upstream applies them after the
+  disk scan, and a series whose first refresh fails sits without episodes
+  and without its monitoring choice.
+- Monitoring follows upstream's `SetMonitored` and `EpisodeMonitoredService`
+  over the display ordering's numbers; aired means the air date (TMDB has no
+  times). `addOptions` without `monitor` uses upstream's older rules; no
+  `addOptions` at all leaves episodes to the seasons' flags. Episodes the
+  display ordering doesn't number end up unmonitored.
+- `seasonType` picks the display ordering when the series has one of that
+  kind, else TMDB's aired order.
+- Quality profiles don't exist yet: the id is stored and must be > 0.
+  Languages aren't stored, so upstream's language rule is skipped. Unknown
+  tags are a validation failure (upstream doesn't check). Searches after add
+  are recorded and logged; nothing searches yet.
+- `DELETE /api/v5/series/{id}` removes the series and everything under it in
+  one statement. `deleteFiles=true` answers 400 until the disk layer can
+  delete files, instead of being ignored; `addImportListExclusion` waits for
+  import lists. An unknown id answers 404 (upstream fails with a 500).
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

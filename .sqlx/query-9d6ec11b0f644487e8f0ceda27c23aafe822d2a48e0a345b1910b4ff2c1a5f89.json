@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO series_tags (series_id, tag_id) SELECT $1, unnest($2::int4[]) ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9d6ec11b0f644487e8f0ceda27c23aafe822d2a48e0a345b1910b4ff2c1a5f89"
+}
