@@ -107,12 +107,43 @@ persistent queue. Decisions: D11 (API key), D12 (API conventions).
 - Database tests for the endpoints run under `sonarr-server`'s `db-tests`
   feature in the CI database job.
 
-## Step 4: core library schema
-Series, seasons, episodes, episode files, root folders, tags, quality
-definitions/profiles, custom formats; with constraints. Metadata source decision.
+## Step 4: library schema
+Goal: the tables for series, episodes, orderings and files, built for D13 and
+D14, with the integrity rules in the schema, and the queries the API will need
+(episodes with their display numbering). No metadata client yet.
+- `tags`, `root_folders`, `series` (Sonarr's `Series` fields that are ours to
+  keep: path, root folder, monitoring, series type, season folders, quality
+  profile id; metadata fields cached from the provider), `series_tags`,
+  `series_external_ids` (provider, id; one TMDB/TVDB/IMDb id can't belong to two
+  series), `alternate_titles`.
+- `episodes`: content with no numbers (title, overview, air dates, runtime,
+  finale type, monitored, last search), `episode_external_ids`.
+- `orderings` (per series: provider, kind such as aired/dvd/absolute/group/scene,
+  provider reference such as a TMDB episode group id, name; exactly one display
+  ordering per series), `ordering_seasons` (season number, title, monitored),
+  `ordering_entries` (ordering, episode, part, season, episode number, absolute
+  number; several episodes may share a number, one episode may be split into parts).
+- `episode_files` (path relative to the series, size, release group, scene name,
+  quality and media info as `jsonb` until their own steps), `episode_file_coverage`
+  (file, episode, part; primary key on episode and part, so no episode has two
+  files; deleting a file frees its episodes; an episode with a file can't be
+  deleted).
+- Rust: row types and the queries for series and episodes in the display
+  ordering, in `sonarr-db`.
+- Tests: constraints (duplicate external ids, two display orderings, a second
+  file for an episode, deleting an episode that has a file) and display numbering
+  for merged and split entries.
+
+## Step 5: TMDB metadata
+User-supplied TMDB key (D13); client (rustls, rate limits); series search and
+lookup; refresh that creates and updates episodes and orderings (aired order and
+episode groups) without ever deleting an episode that has a file; external ids
+(TVDB via TMDB). `/api/v5/series` and `/api/v5/episode` read routes,
+`/api/v5/series/lookup`.
 
 ## Later steps (order to be confirmed)
-Parser and its test corpus; download lifecycle state machine and download
+Adding series and series write routes; parser and its test corpus; matching
+(D14: orderings, evidence, user-declared contents, multi-part seasons); download lifecycle state machine and download
 clients (SABnzbd, NZBGet, qBittorrent, Transmission); indexers
 (Newznab/Torznab) and the decision engine, with season searches that try
 packs first (D10); import pipeline and disk scan;
