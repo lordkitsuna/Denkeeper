@@ -1847,6 +1847,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "sonarr-download"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sonarr-provider",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "sonarr-matching"
 version = "0.1.0"
 dependencies = [
@@ -1883,6 +1898,13 @@ dependencies = [
  "serde_json",
  "tracing",
  "unicode-normalization",
+]
+
+[[package]]
+name = "sonarr-provider"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

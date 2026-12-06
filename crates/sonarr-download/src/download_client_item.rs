@@ -1,0 +1,57 @@
+//! [`DownloadClientItem`]: one download as the client reports it.
+
+use std::time::Duration;
+
+/// Upstream's `DownloadClientItem`, without the client info it carries
+/// (the caller knows which client it asked).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DownloadClientItem {
+    /// The client's id for it; for torrents the info hash in upper case.
+    pub download_id: String,
+    pub title: String,
+    pub category: Option<String>,
+    /// Where the download's files are, as the client sees the path.
+    pub output_path: String,
+    /// Bytes.
+    pub total_size: i64,
+    /// Bytes still to download.
+    pub remaining_size: i64,
+    pub remaining_time: Option<Duration>,
+    pub seed_ratio: Option<f64>,
+    pub status: DownloadItemStatus,
+    /// The client's error or warning text.
+    pub message: Option<String>,
+    /// Seeding goals are met and removal of completed downloads is on.
+    pub can_be_removed: bool,
+    /// Can be removed and the client has stopped it, so files may move.
+    pub can_move_files: bool,
+    /// The client can move it to a post-import category (upstream's
+    /// `DownloadClientInfo.HasPostImportCategory`).
+    pub has_post_import_category: bool,
+}
+
+/// Upstream's `DownloadItemStatus`; also the queue's `status` values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadItemStatus {
+    Queued,
+    Paused,
+    Downloading,
+    Completed,
+    Failed,
+    Warning,
+}
+
+impl DownloadItemStatus {
+    /// The API's spelling (`QueueStatus`).
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Paused => "paused",
+            Self::Downloading => "downloading",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Warning => "warning",
+        }
+    }
+}
