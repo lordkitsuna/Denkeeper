@@ -92,6 +92,10 @@ class Reader:
                 self.at += 1
                 self.peek()
                 value += self.string()
+            # Test helpers such as .AsOsAgnostic(): the tests handle both
+            # path separators, so the call is dropped.
+            while re.match(r"\.\w+\(\)", self.text[self.at:]):
+                self.at += re.match(r"\.\w+\(\)", self.text[self.at:]).end()
             return value
         if self.text.startswith("new", self.at):
             m = re.match(r"new\s*[A-Za-z_.]*\s*\[\s*(\d*)\s*\]", self.text[self.at:])
@@ -136,8 +140,44 @@ class Reader:
         return args, named
 
 
+def blank_comments(text):
+    """Replaces // and /* */ comments with spaces, leaving string literals
+    (regular, verbatim and char) alone; offsets stay the same."""
+    out = list(text)
+    i = 0
+    while i < len(text):
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            end = len(text) if end == -1 else end
+            out[i:end] = " " * (end - i)
+            i = end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i) + 2
+            out[i:end] = [c if c == "\n" else " " for c in text[i:end]]
+            i = end
+        elif text.startswith('@"', i):
+            i += 2
+            while i < len(text):
+                if text[i] == '"' and text[i + 1:i + 2] == '"':
+                    i += 2
+                elif text[i] == '"':
+                    i += 1
+                    break
+                else:
+                    i += 1
+        elif text[i] in "\"'":
+            quote = text[i]
+            i += 1
+            while i < len(text) and text[i] != quote:
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+        else:
+            i += 1
+    return "".join(out)
+
+
 def convert(path):
-    text = path.read_text(encoding="utf-8-sig")
+    text = blank_comments(path.read_text(encoding="utf-8-sig"))
     methods, pending = {}, []
     at = 0
     pattern = re.compile(r"\[TestCase(?=\s*\()|public\s+(?:static\s+)?\w+\s+(\w+)\s*\(")
@@ -155,7 +195,29 @@ def convert(path):
                 methods.setdefault(m.group(1), []).extend(pending)
                 pending = []
             at = m.end()
-    return {"source": f"NzbDrone.Core.Test/ParserTests/{path.name}", "methods": methods}
+    # TestCaseSource lists: `static object[] Name = { new object[] { ... }, ... };`
+    sources = {}
+    for m in re.finditer(r"static\s+object\[\]\s+(\w+)\s*=\s*(?:new\s*object\[\]\s*)?\{", text):
+        reader = Reader(text, m.end())
+        rows = []
+        while reader.peek() != "}":
+            reader.expect("new")
+            reader.skip()
+            reader.at = text.index("{", reader.at) + 1
+            row = []
+            while reader.peek() != "}":
+                row.append(reader.value())
+                if reader.peek() == ",":
+                    reader.at += 1
+            reader.expect("}")
+            rows.append(row)
+            if reader.peek() == ",":
+                reader.at += 1
+        sources[m.group(1)] = rows
+    data = {"source": f"NzbDrone.Core.Test/ParserTests/{path.name}", "methods": methods}
+    if sources:
+        data["sources"] = sources
+    return data
 
 
 def main():

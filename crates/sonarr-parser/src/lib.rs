@@ -4,6 +4,11 @@
 
 pub mod language;
 pub mod language_parser;
+pub mod parsed_episode_info;
+mod patterns;
 pub mod quality;
 pub mod quality_parser;
+pub mod release_group_parser;
+mod text;
+pub mod title_parser;
 pub mod upstream_regex;

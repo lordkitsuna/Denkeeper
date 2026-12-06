@@ -1,0 +1,83 @@
+{
+ "source": "NzbDrone.Core.Test/ParserTests/ParsedEpisodeInfoFixture.cs",
+ "methods": {
+  "should_format_full_season": [
+   {
+    "args": [
+     [
+      1,
+      2,
+      3
+     ],
+     "Seasons 01-03"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     [
+      1,
+      3,
+      5
+     ],
+     "Seasons 01, 03, 05"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     [
+      2
+     ],
+     "Season 02"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     [],
+     "[Unknown Season]"
+    ],
+    "named": {}
+   }
+  ],
+  "should_get_release_type": [
+   {
+    "args": [
+     "Series.Title.S01-S03.1080p.BluRay.x264-RlsGrp",
+     {
+      "ref": "ReleaseType.MultiSeasonPack"
+     }
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Series.Title.S01.1080p.BluRay.x264-RlsGrp",
+     {
+      "ref": "ReleaseType.SeasonPack"
+     }
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Series.Title.S01E01-E02.1080p.BluRay.x264-RlsGrp",
+     {
+      "ref": "ReleaseType.MultiEpisode"
+     }
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Series.Title.S01E01.1080p.BluRay.x264-RlsGrp",
+     {
+      "ref": "ReleaseType.SingleEpisode"
+     }
+    ],
+    "named": {}
+   }
+  ]
+ }
+}

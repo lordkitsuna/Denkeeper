@@ -1,0 +1,148 @@
+{
+ "source": "NzbDrone.Core.Test/ParserTests/SeasonTitleParserFixture.cs",
+ "methods": {
+  "should_return_the_title_when_there_is_no_season_or_episode": [
+   {
+    "args": [
+     "[Group] Series Title Curse (BS11 1280x720 x264 AAC)",
+     "Series Title Curse"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "[Group] Series Title Curse (BDRip 1920x1080 x264 FLAC) [ABCD1234]",
+     "Series Title Curse"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "[Group] Series.Title - Curse (BD, 720p)",
+     "Series.Title - Curse"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Series Title Curse [Bluray.1080p.HEVC.AAC.ITA.FLAC.JAP.Sub.Ita]",
+     "Series Title Curse"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "[Group] Series Title: Curse [Dual Audio 10bit 1080p][HEVC-x265]",
+     "Series Title: Curse"
+    ],
+    "named": {}
+   }
+  ],
+  "should_populate_the_fields_the_decision_engine_reads": [
+   {
+    "args": [
+     "[Group] Series Title Curse (BD 1280x720 x264 AAC)"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "[Group] Series Title: Curse [Dual Audio 10bit 1080p][HEVC-x265]"
+    ],
+    "named": {}
+   }
+  ],
+  "should_not_return_a_title_when_stripping_leaves_metadata": [
+   {
+    "args": [
+     "[Group][Series Title: Curse][BDRip][1080P_x265(10bit)-FLAC][ALL]"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "[Group][Series Title Curse][1080p][x264]"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "[Group] Series Title Curse () (1080p)"
+    ],
+    "named": {}
+   }
+  ],
+  "should_not_return_a_title_for_an_extra": [
+   {
+    "args": [
+     "[Group] Series Title Curse (OVA)"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "[Group] Series Title Curse [OVA]"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "[Group] Series Title Curse (Special)"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "[Group] Series Title Curse (NCOP)"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "[Group] Series Title Curse (NCED)"
+    ],
+    "named": {}
+   }
+  ],
+  "should_not_flag_a_release_the_regexes_can_parse": [
+   {
+    "args": [
+     "Series Title S02E05 1080p WEB-DL"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "[Group] Series Title - 05 (1080p)"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Series Title S02 1080p WEB-DL"
+    ],
+    "named": {}
+   }
+  ],
+  "should_leave_parse_title_rejecting_what_it_rejects_today": [
+   {
+    "args": [
+     "THIS SHOULD NEVER PARSE"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Vrq6e1Aba3U amCjuEgV5R2QvdsLEGYF3YQAQkw8"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "[Group] Series Title Curse (BS11 1280x720 x264 AAC)"
+    ],
+    "named": {}
+   }
+  ]
+ }
+}

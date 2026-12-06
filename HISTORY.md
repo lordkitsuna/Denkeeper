@@ -177,3 +177,19 @@ language and 29 ISO cases pass; 19 language cases wait for `ParseTitle`
 (6b), listed in `corpus/DIFFERENCES.md`. Mutations in both parsers were
 confirmed to fail the corpus. D20.
 
+## 2026-12-06: Step 6b, title and episode parsing (cloud session)
+Ported `Parser.cs` (`ParseTitle`, `ParsePath`, `ParseSeasonTitle`,
+`SimplifyTitle`, `ParseSeasonFolder`, title normalization, IMDb ids),
+`ReleaseGroupParser`, `FileExtensions.RemoveFileExtension`, `SceneChecker`,
+`SeasonNumbersFormatter` and `ParsedEpisodeInfo`. The 170 patterns of
+`Parser.cs`, `ParserCommon.cs`, `ReleaseGroupParser.cs` and `FileExtensions.cs`
+are generated into `src/patterns.rs` by `tools/generate_patterns.py` with
+upstream's comments (109 report title patterns, as upstream). .NET details
+kept: indices cut at UTF-16 positions, numbers via NFKC and Unicode digits,
+`RemoveDiacritics` approximated by NFD plus non-decomposing letters. The
+converter now reads `TestCaseSource` lists and ignores commented-out cases.
+All 1,692 converted upstream cases pass, including the 19 language cases
+deferred from 6a; `ValidateParsedEpisodeInfoFixture` waits for matching.
+Without capture history 59 cases fail, and skipping pre-substitutions fails
+62, so the corpus checks both.
+
