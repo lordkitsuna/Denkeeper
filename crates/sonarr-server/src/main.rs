@@ -159,8 +159,8 @@ fn run(config_path: Option<PathBuf>) -> anyhow::Result<()> {
 
 /// Resolves on SIGINT or SIGTERM (systemd's stop signal).
 async fn shutdown_signal() {
-    use tokio::signal::unix::{SignalKind, signal};
-    let mut terminate = match signal(SignalKind::terminate()) {
+    use tokio::signal::unix::{self, SignalKind};
+    let mut terminate = match unix::signal(SignalKind::terminate()) {
         Ok(stream) => stream,
         Err(error) => {
             tracing::warn!(%error, "cannot listen for SIGTERM; only Ctrl-C will stop the server");

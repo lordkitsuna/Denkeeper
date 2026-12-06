@@ -25,6 +25,7 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PingResource {
+    /// `OK` or `Error`.
     pub status: Option<String>,
 }
 
@@ -48,12 +49,15 @@ impl HealthCheck for sonarr_db::Database {
 }
 
 /// A fixed answer, for tests and tools that run without a database.
-#[derive(Debug, Clone, Copy)]
-pub struct FixedHealth(pub bool);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixedHealth {
+    Healthy,
+    Unhealthy,
+}
 
 impl HealthCheck for FixedHealth {
     fn check(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>> {
-        let healthy = self.0;
+        let healthy = *self == FixedHealth::Healthy;
         Box::pin(async move { healthy })
     }
 }
@@ -65,6 +69,7 @@ pub struct PingState {
 }
 
 impl PingState {
+    #[must_use]
     pub fn new(health: Arc<dyn HealthCheck>) -> Self {
         Self {
             health,

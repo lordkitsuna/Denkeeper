@@ -1,12 +1,15 @@
 //! End to end: the real listeners, a real Unix socket and TCP port, raw HTTP/1.1.
+// Test code, which STYLE.md exempts from `expect` over `unwrap`; clippy's
+// in-test allowance doesn't reach helper functions outside `#[test]`.
+#![allow(clippy::unwrap_used)]
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use sonarr_server::config::Config;
 use sonarr_server::ping::FixedHealth;
 use sonarr_server::server::Server;
-use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::oneshot;
@@ -25,12 +28,19 @@ fn config(socket: Option<&Path>, tcp: Option<&str>, url_base: &str) -> Config {
     .unwrap()
 }
 
-/// Sends one request with `Connection: close` and returns (status, raw head, body).
+struct RawResponse {
+    status: u16,
+    /// Status line and headers, unparsed.
+    head: String,
+    body: String,
+}
+
+/// Sends one request with `Connection: close` and reads the whole response.
 async fn request<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     method: &str,
     path: &str,
-) -> (u16, String, String) {
+) -> RawResponse {
     let request = format!("{method} {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).await.unwrap();
     let mut raw = Vec::new();
@@ -40,8 +50,12 @@ async fn request<S: AsyncRead + AsyncWrite + Unpin>(
         .unwrap();
     let text = String::from_utf8(raw).unwrap();
     let (head, body) = text.split_once("\r\n\r\n").expect("no header end");
-    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
-    (status, head.to_owned(), body.to_owned())
+    let status = head.split(' ').nth(1).unwrap().parse::<u16>().unwrap();
+    RawResponse {
+        status,
+        head: head.to_owned(),
+        body: body.to_owned(),
+    }
 }
 
 #[tokio::test]
@@ -50,16 +64,16 @@ async fn ping_over_socket_and_tcp_then_clean_shutdown() {
     let socket = dir.path().join("sonarr-rs.sock");
     let config = config(Some(&socket), Some("127.0.0.1:0"), "");
 
-    let server = Server::bind(&config.server, Arc::new(FixedHealth(true)))
+    let server = Server::bind(&config.server, Arc::new(FixedHealth::Healthy))
         .await
         .unwrap();
-    let tcp = server.tcp_addr().unwrap();
+    let tcp = server.tcp_address().unwrap();
     let (stop, stopped) = oneshot::channel::<()>();
     let serving = tokio::spawn(server.serve(async move {
         let _ = stopped.await;
     }));
 
-    let (status, head, body) =
+    let RawResponse { status, head, body } =
         request(UnixStream::connect(&socket).await.unwrap(), "GET", "/ping").await;
     assert_eq!(status, 200);
     assert!(
@@ -68,11 +82,13 @@ async fn ping_over_socket_and_tcp_then_clean_shutdown() {
     );
     assert!(body.ends_with(r#"{"status":"OK"}"#), "body was {body:?}");
 
-    let (status, _, body) = request(TcpStream::connect(tcp).await.unwrap(), "GET", "/ping").await;
+    let RawResponse { status, body, .. } =
+        request(TcpStream::connect(tcp).await.unwrap(), "GET", "/ping").await;
     assert_eq!(status, 200);
     assert!(body.ends_with(r#"{"status":"OK"}"#));
 
-    let (status, _, body) = request(TcpStream::connect(tcp).await.unwrap(), "HEAD", "/ping").await;
+    let RawResponse { status, body, .. } =
+        request(TcpStream::connect(tcp).await.unwrap(), "HEAD", "/ping").await;
     assert_eq!(status, 200);
     assert_eq!(body, "");
 
@@ -98,23 +114,23 @@ async fn socket_only_with_url_base() {
         "socket alone must not open TCP"
     );
 
-    let server = Server::bind(&config.server, Arc::new(FixedHealth(true)))
+    let server = Server::bind(&config.server, Arc::new(FixedHealth::Healthy))
         .await
         .unwrap();
-    assert_eq!(server.tcp_addr(), None);
+    assert_eq!(server.tcp_address(), None);
     let (stop, stopped) = oneshot::channel::<()>();
     let serving = tokio::spawn(server.serve(async move {
         let _ = stopped.await;
     }));
 
-    let (status, _, _) = request(
+    let RawResponse { status, .. } = request(
         UnixStream::connect(&socket).await.unwrap(),
         "GET",
         "/sonarr/ping",
     )
     .await;
     assert_eq!(status, 200);
-    let (status, head, _) =
+    let RawResponse { status, head, .. } =
         request(UnixStream::connect(&socket).await.unwrap(), "GET", "/ping").await;
     assert_eq!(status, 307);
     assert!(head.to_ascii_lowercase().contains("location: /sonarr/ping"));
@@ -133,7 +149,7 @@ async fn failed_bind_leaves_no_socket_behind() {
     let config = config(Some(&socket), Some(&port), "");
 
     assert!(
-        Server::bind(&config.server, Arc::new(FixedHealth(true)))
+        Server::bind(&config.server, Arc::new(FixedHealth::Healthy))
             .await
             .is_err()
     );

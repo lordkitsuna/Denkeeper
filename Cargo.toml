@@ -12,5 +12,18 @@ repository = "https://github.com/lordkitsuna/sonarr-rs"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+# STYLE.md rules marked [lint]. Beyond clippy's default set (which already
+# covers ptr_arg, should_implement_trait, derivable_impls, new_ret_no_self,
+# wrong_self_convention, len_without_is_empty and unnecessary_unwrap):
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+wildcard_imports = "warn"
+redundant_clone = "warn"
+fn_params_excessive_bools = "warn"
+unwrap_used = "warn"
+missing_assert_message = "warn"
+disallowed_methods = "warn"
+return_self_not_must_use = "warn"
+needless_for_each = "warn"
+undocumented_unsafe_blocks = "warn"
+missing_panics_doc = "warn"

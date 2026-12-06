@@ -1,0 +1,10 @@
+# STYLE.md: `expect`, not `unwrap`, outside tests.
+allow-unwrap-in-tests = true
+
+# STYLE.md: never reach into a poisoned mutex; don't call catch_unwind.
+disallowed-methods = [
+    { path = "std::panic::catch_unwind", reason = "STYLE.md: don't call panic::catch_unwind" },
+    { path = "std::sync::PoisonError::into_inner", reason = "STYLE.md: never reach into a poisoned mutex" },
+    { path = "std::sync::PoisonError::get_ref", reason = "STYLE.md: never reach into a poisoned mutex" },
+    { path = "std::sync::PoisonError::get_mut", reason = "STYLE.md: never reach into a poisoned mutex" },
+]

@@ -1,7 +1,8 @@
-//! Binding the Unix socket and TCP listeners.
+//! Binding the Unix socket and TCP listeners; [`SocketFile`] cleans up after.
 
+use std::fs;
 use std::io;
-use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use tokio::net::{TcpListener, UnixListener};
@@ -16,8 +17,7 @@ pub enum ListenError {
     Io { what: String, source: io::Error },
 }
 
-fn io_error(what: impl Into<String>) -> impl FnOnce(io::Error) -> ListenError {
-    let what = what.into();
+fn io_error(what: String) -> impl FnOnce(io::Error) -> ListenError {
     move |source| ListenError::Io { what, source }
 }
 
@@ -29,6 +29,7 @@ pub struct SocketFile {
 }
 
 impl SocketFile {
+    #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -36,7 +37,7 @@ impl SocketFile {
 
 impl Drop for SocketFile {
     fn drop(&mut self) {
-        match std::fs::remove_file(&self.path) {
+        match fs::remove_file(&self.path) {
             Ok(()) => tracing::debug!(path = %self.path.display(), "removed socket file"),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => {
@@ -46,6 +47,13 @@ impl Drop for SocketFile {
     }
 }
 
+#[derive(Debug)]
+pub struct UnixBinding {
+    pub listener: UnixListener,
+    /// Removes the socket file when dropped; keep it until serving stops.
+    pub file: SocketFile,
+}
+
 /// Binds a Unix socket at `path` with file mode `mode`.
 ///
 /// A socket file left behind by a crash is removed first, but only when nothing
@@ -53,16 +61,18 @@ impl Drop for SocketFile {
 /// that is not a socket is left alone.
 ///
 /// Must be called inside a tokio runtime.
-pub fn bind_unix(path: &Path, mode: u32) -> Result<(UnixListener, SocketFile), ListenError> {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) if !meta.file_type().is_socket() => {
+pub fn bind_unix(path: &Path, mode: u32) -> Result<UnixBinding, ListenError> {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if !metadata.file_type().is_socket() => {
             return Err(ListenError::NotASocket(path.to_path_buf()));
         }
         Ok(_) => match std::os::unix::net::UnixStream::connect(path) {
             Ok(_) => return Err(ListenError::SocketInUse(path.to_path_buf())),
             Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
                 tracing::info!(path = %path.display(), "removing stale socket file");
-                std::fs::remove_file(path)
+                fs::remove_file(path)
                     .map_err(io_error(format!("stale socket {}", path.display())))?;
             }
             Err(error) => {
@@ -81,31 +91,32 @@ pub fn bind_unix(path: &Path, mode: u32) -> Result<(UnixListener, SocketFile), L
     // Until this runs the socket has umask permissions, which are never wider
     // than needed for connecting (connect needs write access), so the short
     // window is not a hole.
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
         .map_err(io_error(format!("permissions on {}", path.display())))?;
-    Ok((listener, file))
+    Ok(UnixBinding { listener, file })
 }
 
-pub async fn bind_tcp(addr: std::net::SocketAddr) -> Result<TcpListener, ListenError> {
-    TcpListener::bind(addr)
+pub async fn bind_tcp(address: SocketAddr) -> Result<TcpListener, ListenError> {
+    TcpListener::bind(address)
         .await
-        .map_err(io_error(format!("tcp {addr}")))
+        .map_err(io_error(format!("tcp {address}")))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     #[tokio::test]
     async fn binds_with_mode_and_removes_file_on_drop() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("s.sock");
-        let (listener, file) = bind_unix(&path, 0o600).unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        let UnixBinding { listener, file } = bind_unix(&path, 0o600).unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "socket mode should be 0600, got {mode:o}");
         drop(listener);
         drop(file);
-        assert!(!path.exists());
+        assert!(!path.exists(), "socket file should be removed on drop");
     }
 
     #[tokio::test]
@@ -115,7 +126,7 @@ mod tests {
         // A bound-then-dropped std listener leaves a socket file nobody answers on.
         drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
         assert!(path.exists());
-        let (_listener, _file) = bind_unix(&path, 0o660).unwrap();
+        let _binding = bind_unix(&path, 0o660).unwrap();
     }
 
     #[tokio::test]
@@ -134,11 +145,11 @@ mod tests {
     async fn regular_file_is_never_deleted() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("s.sock");
-        std::fs::write(&path, b"keep me").unwrap();
+        fs::write(&path, b"keep me").unwrap();
         assert!(matches!(
             bind_unix(&path, 0o660),
             Err(ListenError::NotASocket(_))
         ));
-        assert_eq!(std::fs::read(&path).unwrap(), b"keep me");
+        assert_eq!(fs::read(&path).unwrap(), b"keep me");
     }
 }
