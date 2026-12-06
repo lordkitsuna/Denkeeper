@@ -157,6 +157,79 @@ nginx (upstream's never applies there, FINDINGS.md).
   - Recently ended commands stay listed for 5 minutes (upstream: until the next
     cleanup, 5 to 10 minutes).
 
+## D13. Metadata: TMDB by default, TVDB optional, both on the user's own key (2026-12-06)
+Owner's decision. Not Sonarr's Skyhook (run for Sonarr; using it from a rewrite
+would be rude). TMDB is free for non-commercial use; each user supplies their own
+TMDB API key (a key shipped in GPL source would be public, and its abuse would
+break every install). TVDB is optional, also on the user's own key (TVDB offers
+contracts or $12/year subscriber keys). A project key may come later.
+- Our IDs are our own. Series and episodes have internal ids that never change;
+  files, history, downloads and the API point at those. TMDB, TVDB, IMDb,
+  TVmaze, MAL and AniList ids are attributes (v5's `SeriesResource` already
+  carries them side by side).
+- `tvdbId` is filled from TMDB's external ids (series and episodes) when no TVDB
+  key is set, so clients and indexer searches keyed on TVDB ids keep working.
+  Shows without one fall back to title search.
+- Switching provider is a background re-link per series, never a reset: fetch
+  the new provider's episodes, match by numbering, air date and title, keep every
+  file link, flag what doesn't match for review. Each series records which
+  provider it currently follows, so a half-done switch is visible and resumable.
+- TMDB attribution (its logo and "This product uses the TMDB API but is not
+  endorsed or certified by TMDB.") goes on the UI's About page.
+
+## D14. Episodes are content; orderings are labels; the release picks the ordering (2026-12-06)
+Owner's request: stop making users force downloads into one "true" numbering
+(Kim Possible, anime). Sonarr has one numbering per series (v5 lets you pick
+one `seasonType`; switching refetches everything) plus XEM scene mappings.
+- An episode row is a piece of content with no numbers of its own. Every
+  ordering we know (TMDB aired, each TMDB episode group, TVDB aired/DVD/absolute
+  when keyed, scene) is a table of entries: "S02E05 in this ordering is episode
+  X" (several episodes when an ordering merges them; a part index when it
+  splits one). One ordering per series is the display ordering, which is what
+  v5's `seasonType` names and what the API's season/episode numbers show;
+  `seasonTypes` lists the rest.
+- Files cover episodes, not numbers. An episode has at most one file (enforced
+  by the schema); "missing" is an episode no file covers, the same in every
+  ordering. Changing the display ordering renames files; it never re-matches.
+- Matching a release or file asks which ordering makes it make sense, with
+  evidence in this order: user-declared contents; episode titles in the name;
+  season pack shape (file count against each ordering's season sizes); what this
+  release group used before for this series; the series' track record; indexer
+  hints (TVDB ids and numbers on results); runtimes after download.
+- User-declared contents are authoritative. Sonarr's grab override
+  (`OverrideReleaseResource`: series, episode ids) is stored with the download,
+  and import assigns files within that set (parsed numbers in any ordering, then
+  natural file order when counts and runtimes agree, then runtimes for merged or
+  split files). The same declaration is available on a stuck queue item. Upstream
+  keeps the override only for the grab (FINDINGS.md).
+- Multi-part seasons (`S01 Part 2`, `S01P02`, `Vol 2`, `Cour 2`, `2nd Cour`)
+  map to episode blocks: a provider season of its own when the provider splits
+  it; otherwise blocks split at the season's largest air-date gaps, or a TMDB
+  episode group that models the parts; at import, file numbers decide (with
+  restart-at-E01 offsets). Upstream parses the part number and then rejects the
+  pack as unsupported (FINDINGS.md).
+- Confirmed matches are recorded as evidence (release group, series, ordering,
+  offset), so the same question is not asked twice.
+- Never guess when the guess could overwrite or delete a file: ambiguous cases go
+  to a review list with the candidate mapping prefilled.
+
+## D15. Download folder cleanup from tracked downloads (2026-12-06)
+Owner's request: list what in the download folder no longer serves the library.
+- Default setup: a category dedicated to sonarr-rs with separate downloading and
+  seeding paths (set through the client's API where it allows, e.g. qBittorrent
+  category paths); the setup screen says the folder must be dedicated.
+- Health checks: the seeding folder shared with other categories, downloading
+  and seeding paths the same, library on another filesystem (hardlinks fail).
+- The download rows from D8 outlive import, so each item in the managed folder
+  gets a reason: superseded (its episode was upgraded), removed from the library,
+  never imported, unknown (not grabbed by sonarr-rs), or a leftover partial in
+  the downloading folder. Inode comparison against the library confirms
+  hardlinked files are in use regardless of history.
+- Never automatic: a list with size, age and seed ratio/time; the user picks.
+  Torrents are removed through the client's API with their data; only plain
+  leftovers are deleted as files, after confirmation.
+- Served under the UI's own routes, not `/api/v5` (v5 has no such endpoint).
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)
@@ -164,3 +237,13 @@ axum 0.8's `nest("/sonarr", ..)` matches `/sonarr` but not `/sonarr/`, so the
 trailing-slash form fell through to the "outside the base" redirect and went to
 `/sonarr/sonarr/`. The base is stripped by `app::url_base_layer` before routing
 instead. Regression test: `app::tests::url_base_itself_is_inside_the_base`.
+
+### G2. Cascades are checked step by step, not per statement (2026-12-06)
+`NO ACTION` foreign keys are not checked only at the end of a statement when
+cascades are involved: each cascade runs as its own step. Deleting a series
+cascades to `episodes` while `episode_file_coverage` still holds rows (they go
+with `episode_files`, a different cascade), so a plain `NO ACTION` key on
+coverage → episodes failed. That key is `DEFERRABLE INITIALLY DEFERRED`: checked
+at commit, where only the end state counts. Deleting a single episode that has a
+file still fails, at commit. Test: `tests/library.rs`,
+`episodes_with_files_survive_and_series_deletion_cleans_up`.

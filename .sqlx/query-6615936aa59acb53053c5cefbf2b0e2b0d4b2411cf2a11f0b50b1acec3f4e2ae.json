@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT DISTINCT episode_id FROM ordering_entries\n        WHERE ordering_id = $1 AND season_number = $2 AND episode_number = $3\n        ORDER BY episode_id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "episode_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "episode_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6615936aa59acb53053c5cefbf2b0e2b0d4b2411cf2a11f0b50b1acec3f4e2ae"
+}

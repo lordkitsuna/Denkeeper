@@ -30,7 +30,8 @@ CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
 Baseline (API v5 harness): fmt clean, clippy 0 warnings, 63 tests passed
 (sonarr-api 11, sonarr-db 6, sonarr-server 40 lib, 3 bin, 3 in
-`tests/listeners.rs`), 0 failed. Database suites: sonarr-db 15, api_v5 5 passed.
+`tests/listeners.rs`), 0 failed. Database suites: sonarr-db 22 (commands 15,
+library 7), api_v5 5 passed.
 
 Database suite: needs a PostgreSQL 19 server; never commit connection details.
 Run them separately from the regular suite, never in parallel with it:
@@ -75,13 +76,16 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations).
   - `src/secret.rs`: `Secret`, a string kept out of logs.
   - `src/host_settings.rs`: the API key row (D11).
+  - `src/library/`: series, episodes (content without numbers), orderings and
+    their entries, episode files and coverage (D13, D14); `displayed_episodes`
+    reads episodes through the display ordering.
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.
   - `src/commands/worker.rs`: the `Worker` loop.
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).
   - `migrations/`: embedded SQL migrations.
-  - `tests/commands.rs`: database suite (`db-tests` feature).
+  - `tests/commands.rs`, `tests/library.rs`: database suites (`db-tests` feature).
 - `.sqlx/`: offline query data for the sqlx macros; regenerate, never hand-edit.
 - `docs/config.example.toml`, `docs/nginx.example.conf`: deployment examples.
 - `docs/DECISIONS.md`: architecture decisions and lasting gotchas.

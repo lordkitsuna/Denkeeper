@@ -46,6 +46,23 @@ reproduced in a running Sonarr.
   even when it is empty (`Sonarr.Http/Authentication/ApiKeyAuthenticationHandler.cs`,
   `ParseApiKey`).
 
+## Episode orderings, season parts and grab overrides (D14)
+
+- **Verified:** one numbering per series. v5 `Series.SeasonType` picks one of the
+  `SeasonTypes` Skyhook offers (`Tv/Series.cs:67-68`, `Tv/SeasonType.cs`); the
+  episodes are fetched for that type only (`MetadataSource/SkyHook/SkyHookProxy.cs:42-48`),
+  and changing it refetches (`Tv/SeriesEditedService.cs:21`).
+- **Verified:** partial season packs are parsed and then refused. The parser's
+  `seasonpart` group (`Parser/Parser.cs:101`, `:225`, matching `Part`, `Vol` and
+  `p`) sets `SeasonPart` and `IsPartialSeason` (`:1116-1123`); nothing maps the
+  part to episodes, and import rejects the files with "Partial season packs are
+  not supported" (`MediaFiles/EpisodeImport/ImportDecisionMaker.cs:126-130`).
+- **Verified:** the grab override is used for the grab only.
+  `Sonarr.Api.V5/Release/ReleaseController.cs:101-128` replaces the release's
+  episodes with `Override.EpisodeIds`; at import each file is mapped from its own
+  parsed name (`MediaFiles/EpisodeImport/Aggregation/Aggregators/AggregateEpisodes.cs:67-95`),
+  so the declared episodes don't help match files.
+
 ## Season searches and per-episode queries (D10)
 
 - **Verified:** anime season search (`IndexerSearch/ReleaseSearchService.cs:410-461`)

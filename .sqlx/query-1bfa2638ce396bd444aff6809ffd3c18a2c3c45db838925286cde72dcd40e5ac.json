@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO episode_external_ids (episode_id, provider, external_id) VALUES ($1, $2, $3)\n        ON CONFLICT (episode_id, provider) DO UPDATE SET external_id = EXCLUDED.external_id\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1bfa2638ce396bd444aff6809ffd3c18a2c3c45db838925286cde72dcd40e5ac"
+}
