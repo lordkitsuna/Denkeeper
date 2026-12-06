@@ -1,0 +1,15 @@
+[package]
+name = "sonarr-server"
+description = "Sonarr-compatible PVR server: HTTP API v5 and server-rendered web UI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "sonarr-rs"
+path = "src/main.rs"
+
+[lints]
+workspace = true
