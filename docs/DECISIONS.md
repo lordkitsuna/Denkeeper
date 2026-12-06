@@ -314,6 +314,30 @@ How the library (D13, D14) shows through `SeriesResource`, `SeasonResource` and
   delete files, instead of being ignored; `addImportListExclusion` waits for
   import lists. An unknown id answers 404 (upstream fails with a 500).
 
+## D19. Editing series and monitoring (2026-12-06)
+- `PUT /api/v5/series/{id}` applies upstream's `ApplyChanges` fields in one
+  transaction: path, quality profile, season folder, monitored, new-item
+  monitoring, series type, tags, season flags, season type. Answers 202 with
+  the series. `useSceneNumbering` and provider ids aren't editable, as
+  upstream.
+- A season flag that changes sets all of that season's episodes to match;
+  sending the same flag again leaves episodes alone (upstream compares with
+  the stored season first). Seasons missing from the body are left as they
+  are; upstream would drop them.
+- **Season type can change with files present.** Upstream refuses ("Unable
+  to change Season Type for a series with episode files") because its files
+  hang off season/episode numbers. Here files cover episodes and orderings
+  only number them (D14), so switching the display ordering moves no file
+  and loses nothing. The season type must be one the series has (a new
+  validation failure listing the ones it has). Season flags in the same
+  request apply to the seasons the client saw, before the switch. Changing
+  series type or season type needs no refresh here (upstream refreshes).
+- `moveFiles=true` with a changed path answers 400 until files can be moved;
+  upstream would queue a move. Without it the path just changes, as upstream.
+- `PUT /api/v5/series/{id}/season`, `PUT /api/v5/episode/{id}` and
+  `PUT /api/v5/episode/monitor` as upstream; unknown series, seasons and
+  episodes answer 404 where upstream fails with a 500 for some of them.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

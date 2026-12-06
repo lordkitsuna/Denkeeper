@@ -3,6 +3,7 @@
 mod episode;
 mod episode_file;
 mod library_view;
+mod monitoring;
 mod ordering;
 mod pending_add;
 mod root_folder;
@@ -18,6 +19,9 @@ pub use library_view::{
     EpisodeFilter, EpisodeView, SeasonStatistics, SeasonTypeView, SeasonView, SeriesView,
     episode_views, season_statistics, season_type_views, season_views, series_views,
 };
+pub use monitoring::{
+    SeasonEdit, display_ordering_kind, ordering_kinds, set_episodes_monitored, set_season_monitored,
+};
 pub use ordering::{
     NewOrdering, NewOrderingEntry, Ordering, OrderingProvider, OrderingSeason, delete_ordering,
     insert_entry, insert_ordering, orderings_of, replace_entries, set_display_ordering,
@@ -32,8 +36,9 @@ pub use root_folder::{
     root_folders, series_paths,
 };
 pub use series::{
-    ExternalProvider, MetadataProvider, NewSeries, Series, SeriesChoices, SeriesMetadata,
-    SeriesStatus, SeriesType, delete_series, get_series, insert_series, missing_tags,
-    series_by_external_id, series_external_id, series_ids_by_provider, set_series_choices,
-    set_series_external_id, update_series_metadata,
+    ExternalProvider, MetadataProvider, NewSeries, Series, SeriesChoices, SeriesEdit,
+    SeriesMetadata, SeriesStatus, SeriesType, delete_series, get_series, insert_series,
+    missing_tags, series_by_external_id, series_external_id, series_ids_by_provider,
+    set_series_choices, set_series_external_id, set_series_tags, update_series,
+    update_series_metadata,
 };

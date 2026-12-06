@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, is_display FROM orderings WHERE series_id = $1 AND kind = $2 ORDER BY is_display DESC, id LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "orderings",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "is_display",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "orderings",
+            "name": "is_display"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "773d639bc02171b7b6cf65451e70e32323aebd2c7949d65b9cbd8a35864e0aa8"
+}

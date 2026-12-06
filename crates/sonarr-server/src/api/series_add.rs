@@ -36,10 +36,10 @@ const ALREADY_ADDED: &str = "This series has already been added";
 /// Validation failures gathered across properties, first failure per
 /// property, as FluentValidation with `CascadeMode.Stop` reports them.
 #[derive(Default)]
-struct Failures(Vec<ValidationFailure>);
+pub(crate) struct Failures(Vec<ValidationFailure>);
 
 impl Failures {
-    fn add(&mut self, property: &str, code: &str, message: String, attempted: Value) {
+    pub(crate) fn add(&mut self, property: &str, code: &str, message: String, attempted: Value) {
         if !self
             .0
             .iter()
@@ -50,7 +50,7 @@ impl Failures {
         }
     }
 
-    fn empty(&mut self, property: &str, display: &str, attempted: Value) {
+    pub(crate) fn empty(&mut self, property: &str, display: &str, attempted: Value) {
         self.add(
             property,
             "NotEmptyValidator",
@@ -59,7 +59,7 @@ impl Failures {
         );
     }
 
-    fn into_result(self) -> Result<(), ApiError> {
+    pub(crate) fn into_result(self) -> Result<(), ApiError> {
         if self.0.is_empty() {
             Ok(())
         } else {
@@ -68,11 +68,11 @@ impl Failures {
     }
 }
 
-fn blank(text: Option<&str>) -> bool {
+pub(crate) fn blank(text: Option<&str>) -> bool {
     text.is_none_or(|text| text.trim().is_empty())
 }
 
-fn text_value(text: Option<&str>) -> Value {
+pub(crate) fn text_value(text: Option<&str>) -> Value {
     text.map_or(Value::Null, |text| Value::String(text.to_owned()))
 }
 
@@ -384,7 +384,7 @@ async fn validate_request(api: &ApiState, request: &SeriesRequest) -> Result<(),
 }
 
 /// Upstream's path rules for a series path, first failure only.
-fn path_failure(
+pub(crate) fn path_failure(
     raw: &str,
     roots: &[library::RootFolder],
     series_paths: &[String],
