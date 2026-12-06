@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use sonarr_db::Secret;
 use tokio::sync::Mutex;
 
-use crate::tmdb::models::{EpisodeGroup, SearchResults, SeasonDetails, TvDetails};
+use crate::tmdb::models::{EpisodeGroup, FindResults, SearchResults, SeasonDetails, TvDetails};
 
 pub const TMDB_API_BASE: &str = "https://api.themoviedb.org/3";
 
@@ -122,6 +122,13 @@ impl TmdbClient {
             .await
     }
 
+    /// Series known to TMDB under another provider's id; `source` is TMDB's
+    /// `external_source` (`tvdb_id`, `imdb_id`).
+    pub async fn find(&self, external_id: &str, source: &str) -> Result<FindResults, TmdbError> {
+        let path = format!("/find/{}", id_segment(external_id));
+        self.get(&path, &[("external_source", source)]).await
+    }
+
     /// Waits for this request's slot, so requests start at most once per
     /// `spacing` across all tasks sharing the client.
     async fn pace(&self) {
@@ -212,6 +219,14 @@ impl TmdbClient {
 )]
 fn install_ring_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+/// A user-typed id reduced to letters and digits, so it stays one path segment.
+fn id_segment(segment: &str) -> String {
+    segment
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect()
 }
 
 /// 0.5 s, 1 s, 2 s, ...

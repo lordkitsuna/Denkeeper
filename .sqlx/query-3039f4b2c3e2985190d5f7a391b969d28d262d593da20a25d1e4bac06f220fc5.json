@@ -1,0 +1,189 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT e.id, e.series_id, e.title, e.overview, e.air_date, e.air_date_utc, e.runtime,\n               e.finale_type, e.monitored, e.last_search_time,\n               shown.season_number, shown.episode_number,\n               coalesce(absolute.absolute_number, shown.absolute_number) AS absolute_number,\n               (SELECT x.external_id FROM episode_external_ids x\n                WHERE x.episode_id = e.id AND x.provider = 'tvdb') AS tvdb_id,\n               file.episode_file_id AS \"episode_file_id?\"\n        FROM episodes e\n        JOIN LATERAL (\n            SELECT oe.season_number, oe.episode_number, oe.absolute_number\n            FROM ordering_entries oe\n            JOIN orderings o ON o.id = oe.ordering_id AND o.is_display\n            WHERE oe.episode_id = e.id\n            ORDER BY oe.part LIMIT 1\n        ) shown ON true\n        LEFT JOIN LATERAL (\n            SELECT oe.absolute_number FROM ordering_entries oe\n            JOIN orderings o ON o.id = oe.ordering_id AND o.kind = 'absolute'\n            WHERE oe.episode_id = e.id AND oe.absolute_number IS NOT NULL\n            ORDER BY o.id, oe.part LIMIT 1\n        ) absolute ON true\n        LEFT JOIN LATERAL (\n            SELECT c.episode_file_id FROM episode_file_coverage c\n            WHERE c.episode_id = e.id\n            ORDER BY c.part LIMIT 1\n        ) file ON true\n        WHERE ($1::int4[] IS NULL OR e.series_id = ANY($1))\n          AND ($2::int4 IS NULL OR shown.season_number = $2)\n          AND ($3::int4[] IS NULL OR e.id = ANY($3))\n          AND ($4::int4 IS NULL OR file.episode_file_id = $4)\n        ORDER BY e.series_id, shown.season_number, shown.episode_number, e.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "series_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "series_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "overview",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "overview"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "air_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "air_date"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "air_date_utc",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "air_date_utc"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "runtime",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "runtime"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "finale_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "finale_type"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "monitored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "monitored"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "last_search_time",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "last_search_time"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "season_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "season_number"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "episode_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "episode_number"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "absolute_number",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "tvdb_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 14,
+        "name": "episode_file_id?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "episode_file_coverage",
+            "name": "episode_file_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Int4",
+        "Int4Array",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+      null,
+      null,
+      false
+    ]
+  },
+  "hash": "3039f4b2c3e2985190d5f7a391b969d28d262d593da20a25d1e4bac06f220fc5"
+}

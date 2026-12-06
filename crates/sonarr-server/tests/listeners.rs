@@ -44,6 +44,7 @@ fn state() -> AppState {
                 .unwrap(),
             registry: Arc::new(Registry::new()),
             url_base: "".into(),
+            tmdb: None,
         },
     }
 }

@@ -1,0 +1,113 @@
+//! `/api/v5/series` reads and `/api/v5/series/lookup` (upstream's
+//! `Sonarr.Api.V5/Series/SeriesController.cs`, `SeriesLookupController.cs`).
+
+use axum::Json;
+use axum::extract::{Path, RawQuery, State};
+use chrono::Utc;
+use sonarr_api::SeriesResource;
+use sonarr_db::library::{self, ExternalProvider};
+use sonarr_db::sqlx::PgPool;
+
+use crate::api::api_error::ApiError;
+use crate::api::api_state::ApiState;
+use crate::api::query::Query;
+
+/// Every series, or with `tvdbId` the one with that TVDB id (an empty list when
+/// none has it). `includeSubresources` (season images) is accepted and ignored:
+/// season images aren't stored (D16).
+pub async fn list(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Vec<SeriesResource>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let tvdb_id = query.int("tvdbId")?;
+    let mut resources = series_resources(&api.pool, None).await?;
+    if let Some(tvdb_id) = tvdb_id {
+        resources.retain(|series| series.tvdb_id == tvdb_id);
+    }
+    Ok(Json(resources))
+}
+
+pub async fn get(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<SeriesResource>, ApiError> {
+    series_resources(&api.pool, Some(&[id]))
+        .await?
+        .into_iter()
+        .next()
+        .map(Json)
+        .ok_or(ApiError::NotFound)
+}
+
+/// TMDB candidates for `term`; series already in the library come back as
+/// their library resource, as upstream. `language` is accepted and ignored
+/// (D16).
+pub async fn lookup(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Vec<SeriesResource>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let term = query.text("term").unwrap_or("");
+    let Some(tmdb) = &api.tmdb else {
+        return Err(ApiError::Unavailable(
+            "Series lookup needs TMDB: set [metadata] tmdb_api_key or SONARR_RS_TMDB_API_KEY"
+                .to_owned(),
+        ));
+    };
+    let candidates = sonarr_metadata::lookup_series(tmdb, term)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "series lookup failed at TMDB");
+            ApiError::Unavailable(format!("TMDB lookup failed: {error}"))
+        })?;
+    let mut in_library = Vec::with_capacity(candidates.len());
+    for candidate in &candidates {
+        let id = library::series_by_external_id(
+            &api.pool,
+            ExternalProvider::Tmdb,
+            &candidate.tmdb_id.to_string(),
+        )
+        .await?;
+        in_library.push(id);
+    }
+    let library_ids: Vec<i32> = in_library.iter().flatten().copied().collect();
+    let mut library_resources = if library_ids.is_empty() {
+        Vec::new()
+    } else {
+        series_resources(&api.pool, Some(&library_ids)).await?
+    };
+    let mut resources = Vec::with_capacity(candidates.len());
+    for (candidate, id) in candidates.iter().zip(in_library) {
+        let known = id.and_then(|id| {
+            let index = library_resources
+                .iter()
+                .position(|series| series.id == id)?;
+            Some(library_resources.swap_remove(index))
+        });
+        resources.push(known.unwrap_or_else(|| {
+            SeriesResource::from_candidate(
+                candidate.tmdb_id,
+                &candidate.title_slug,
+                &candidate.metadata,
+            )
+        }));
+    }
+    Ok(Json(resources))
+}
+
+/// Library series as resources: four queries however many series.
+pub async fn series_resources(
+    pool: &PgPool,
+    ids: Option<&[i32]>,
+) -> Result<Vec<SeriesResource>, ApiError> {
+    let today = Utc::now().date_naive();
+    let views = library::series_views(pool, ids).await?;
+    let seasons = library::season_views(pool, ids).await?;
+    let statistics = library::season_statistics(pool, ids, today).await?;
+    let season_types = library::season_type_views(pool, ids).await?;
+    Ok(views
+        .iter()
+        .map(|view| SeriesResource::from_views(view, &seasons, &statistics, &season_types))
+        .collect())
+}

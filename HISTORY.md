@@ -105,3 +105,21 @@ Migration 4: `orderings` source unique with NULLS NOT DISTINCT (migration 3
 allowed two `official` orderings). Server: `[metadata] tmdb_api_key`,
 `RefreshSeries` command (Sonarr's arguments, long running, clear failure
 without a key). Tests use a fake TMDB server with a fictional show.
+
+## 2026-12-06: Step 5b, series and episode read routes (cloud session)
+`sonarr-db::library` read views, each batched over series ids (four queries
+for any number of series): series with root folder, tags and external ids;
+display-ordering seasons; per-season statistics after upstream's SQL (aired by
+date, files counted once); season types from every ordering; episodes with
+display numbers, absolute number from an absolute ordering, TVDB id and file.
+`sonarr-api`: `SeriesResource` and parts, `EpisodeResource`. `sonarr-metadata`:
+TMDB `/find`, `lookup_series` (`tmdb:`, `tvdb:`, `imdb:` prefixes, else title
+search), title slugs. Server: `GET /api/v5/series` (`tvdbId`),
+`/series/{id}`, `/series/lookup` (library series returned as themselves; 503
+without TMDB), `/episode` (upstream's filter precedence, 400 otherwise),
+`/episode/{id}`; ASP.NET-style query parsing (names ignore case, repeated
+lists). D16 records the mapping. Contract tests run on a library filled by the
+real refresh code from the fake TMDB, including a display-ordering switch; a
+renamed field was caught by the spec check. Finding: the spec lists the
+episode 400 without a body, upstream sends an `ErrorModel`.
+

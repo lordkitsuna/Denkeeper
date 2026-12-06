@@ -230,6 +230,34 @@ Owner's request: list what in the download folder no longer serves the library.
   leftovers are deleted as files, after confirmation.
 - Served under the UI's own routes, not `/api/v5` (v5 has no such endpoint).
 
+## D16. Library reads in API v5 (2026-12-06)
+How the library (D13, D14) shows through `SeriesResource`, `SeasonResource` and
+`EpisodeResource`.
+- Season and episode numbers, `seasons` and `seasonType` come from the series'
+  display ordering. `seasonTypes` lists every ordering (`type` is its kind).
+  Episodes the display ordering doesn't number are left out of episode lists:
+  v5's `seasonNumber`/`episodeNumber` can't be empty, and inventing numbers
+  would mislead clients. They stay in the library and show again when the
+  display ordering changes.
+- `absoluteEpisodeNumber` comes from an absolute ordering when the series has
+  one, else from the display ordering's entry.
+- Statistics follow upstream's `SeriesStatisticsRepository`: "episode count" is
+  monitored-and-aired or has a file; specials don't count as seasons; a file
+  holding several episodes counts once towards `sizeOnDisk`. TMDB has dates and
+  no air times, so aired/next/previous use the air date.
+- Not stored yet, so left out or empty: `language`, `originalLanguage`,
+  alternate titles, translations, season images, release types and file
+  qualities. `includeSubresources` and lookup's `language` are accepted and
+  ignored.
+- Ids a series lacks are 0, as upstream's ints. `added` of a lookup result is
+  upstream's `DateTime.MinValue` (`0001-01-01T00:00:00Z`).
+- Lookup goes to TMDB (`tmdb:`, `tvdb:`/`imdb:` through `/find`, else title
+  search, first page). Results carry TMDB search fields only, so `tvdbId` is 0
+  until the series is added. Series already in the library come back as their
+  library resource. Without a TMDB key, or when TMDB fails, lookup answers 503
+  with an `ErrorModel` rather than an empty list, so clients don't read
+  "nothing found".
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

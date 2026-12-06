@@ -6,7 +6,13 @@
 // in-test allowance doesn't reach helper functions outside `#[test]`.
 #![allow(clippy::unwrap_used)]
 
+// The fake TMDB lives with the metadata crate's tests; the library here is
+// filled by the real refresh code reading from it.
+#[path = "../../sonarr-metadata/tests/support/mod.rs"]
+mod support;
+
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::{self, Body};
@@ -14,11 +20,16 @@ use axum::http::{Request, StatusCode, header};
 use serde_json::{Map, Value, json};
 use sonarr_db::Secret;
 use sonarr_db::commands::{self, CommandFlags, Registry};
+use sonarr_db::library::{
+    self, Coverage, ExternalProvider, MetadataProvider, NewEpisodeFile, NewSeries, SeriesType,
+};
+use sonarr_metadata::tmdb::TmdbClient;
 use sonarr_server::api::ApiState;
 use sonarr_server::app_state::AppState;
 use sonarr_server::config::Config;
 use sonarr_server::ping::FixedHealth;
 use sqlx::PgPool;
+use support::FakeTmdb;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -31,6 +42,11 @@ const ROUTES: &[(&str, &str)] = &[
     ("post", "/api/v5/command"),
     ("get", "/api/v5/command/{id}"),
     ("delete", "/api/v5/command/{id}"),
+    ("get", "/api/v5/series"),
+    ("get", "/api/v5/series/{id}"),
+    ("get", "/api/v5/series/lookup"),
+    ("get", "/api/v5/episode"),
+    ("get", "/api/v5/episode/{id}"),
 ];
 
 /// Sonarr's spec, with response schemas turned into JSON Schema validators.
@@ -114,6 +130,10 @@ fn to_json_schema(value: &mut Value) {
 }
 
 fn app(pool: PgPool) -> Router {
+    app_with_tmdb(pool, None)
+}
+
+fn app_with_tmdb(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
     let mut registry = Registry::new();
     registry.register("RssSync", CommandFlags::default(), |_| async { Ok(None) });
     registry.register("RefreshSeries", CommandFlags::default(), |_| async {
@@ -129,6 +149,7 @@ fn app(pool: PgPool) -> Router {
                 pool,
                 registry: Arc::new(registry),
                 url_base: "".into(),
+                tmdb,
             },
         },
     )
@@ -387,4 +408,441 @@ async fn errors_use_upstream_shapes(pool: PgPool) {
     let conflict = send(&app, "DELETE", &format!("/api/v5/command/{id}"), None).await;
     assert_eq!(conflict.status, StatusCode::CONFLICT);
     assert_eq!(conflict.body["message"], "Unable to cancel task");
+}
+
+/// A fictional show; nothing here is real TMDB data.
+const SHOW: i64 = 900_001;
+
+fn tmdb_client(fake: &FakeTmdb) -> Arc<TmdbClient> {
+    Arc::new(
+        TmdbClient::with_base_url(
+            Secret::new("test-key".to_owned()),
+            fake.base_url.clone(),
+            Duration::ZERO,
+        )
+        .unwrap(),
+    )
+}
+
+fn tmdb_episode(id: i64, season: i32, number: i32) -> Value {
+    json!({"id": id, "season_number": season, "episode_number": number,
+           "name": format!("Episode {id}"), "air_date": format!("2003-0{}-1{number}", season.max(1)),
+           "runtime": 22, "episode_type": "standard"})
+}
+
+/// The show on the fake TMDB: a special, 3 + 2 episodes, a DVD order that
+/// swaps the first two, and an absolute order.
+fn serve_show(fake: &FakeTmdb) {
+    fake.serve(
+        &format!("/tv/{SHOW}"),
+        json!({
+            "id": SHOW, "name": "Possible Agents", "original_name": "Possible Agents",
+            "status": "Ended", "first_air_date": "2002-06-07", "last_air_date": "2007-09-07",
+            "episode_run_time": [22], "genres": [{"id": 16, "name": "Animation"}],
+            "networks": [{"id": 1, "name": "Imaginary Channel"}], "origin_country": ["US"],
+            "original_language": "en", "poster_path": "/poster.jpg", "vote_average": 7.5, "vote_count": 100,
+            "seasons": [{"season_number": 0}, {"season_number": 1}, {"season_number": 2}],
+            "external_ids": {"tvdb_id": 70001, "imdb_id": "tt0000001"},
+            "episode_groups": {"results": [
+                {"id": "grp-dvd", "name": "DVD Order", "type": 3, "episode_count": 5, "group_count": 2},
+                {"id": "grp-abs", "name": "Absolute", "type": 2, "episode_count": 5, "group_count": 1}]}
+        }),
+    );
+    fake.serve(
+        &format!("/tv/{SHOW}/season/0"),
+        json!({"season_number": 0, "episodes": [tmdb_episode(1000, 0, 1)]}),
+    );
+    fake.serve(
+        &format!("/tv/{SHOW}/season/1"),
+        json!({"season_number": 1, "episodes": [
+            tmdb_episode(1101, 1, 1), tmdb_episode(1102, 1, 2), tmdb_episode(1103, 1, 3)]}),
+    );
+    fake.serve(
+        &format!("/tv/{SHOW}/season/2"),
+        json!({"season_number": 2, "episodes": [tmdb_episode(1201, 2, 1), tmdb_episode(1202, 2, 2)]}),
+    );
+    fake.serve(
+        "/tv/episode_group/grp-dvd",
+        json!({"id": "grp-dvd", "name": "DVD Order", "type": 3, "groups": [
+            {"id": "v1", "name": "Volume 1", "order": 1, "episodes": [
+                {"id": 1102, "order": 0}, {"id": 1101, "order": 1}, {"id": 1103, "order": 2}]},
+            {"id": "v2", "name": "Volume 2", "order": 2, "episodes": [
+                {"id": 1201, "order": 0}, {"id": 1202, "order": 1}]}]}),
+    );
+    fake.serve(
+        "/tv/episode_group/grp-abs",
+        json!({"id": "grp-abs", "name": "Absolute", "type": 2, "groups": [
+            {"id": "a1", "name": "Episodes", "order": 1, "episodes": [
+                {"id": 1101, "order": 0}, {"id": 1102, "order": 1}, {"id": 1103, "order": 2},
+                {"id": 1201, "order": 3}, {"id": 1202, "order": 4}]}]}),
+    );
+}
+
+struct Library {
+    fake: FakeTmdb,
+    series: i32,
+    /// The episode TMDB calls 1101 (S01E01 in the aired order).
+    first: i32,
+    file: i32,
+}
+
+/// Adds the show, refreshes it from the fake TMDB, and gives S01E01 a file.
+async fn library_with_show(pool: &PgPool) -> Library {
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let mut connection = pool.acquire().await.unwrap();
+    let series = library::insert_series(
+        &mut connection,
+        &NewSeries {
+            title: "Possible Agents".to_owned(),
+            sort_title: "possible agents".to_owned(),
+            clean_title: "possibleagents".to_owned(),
+            title_slug: "possible-agents".to_owned(),
+            path: "/tv/Possible Agents".to_owned(),
+            root_folder_id: None,
+            metadata_provider: MetadataProvider::Tmdb,
+            series_type: SeriesType::Standard,
+            quality_profile_id: 1,
+            monitored: true,
+            season_folder: true,
+        },
+    )
+    .await
+    .unwrap();
+    library::set_series_external_id(
+        &mut connection,
+        series,
+        ExternalProvider::Tmdb,
+        &SHOW.to_string(),
+    )
+    .await
+    .unwrap();
+    sonarr_metadata::refresh_series(pool, &tmdb_client(&fake), series)
+        .await
+        .unwrap();
+    let first = library::episodes_by_external_id(&mut connection, series, "tmdb")
+        .await
+        .unwrap()["1101"];
+    let file = library::insert_episode_file(
+        &mut connection,
+        &NewEpisodeFile {
+            series_id: series,
+            relative_path: "Season 1/s01e01.mkv".to_owned(),
+            size: 1000,
+            scene_name: None,
+            release_group: Some("GRP".to_owned()),
+            quality: json!({}),
+        },
+        &[Coverage {
+            episode_id: first,
+            part: 0,
+        }],
+    )
+    .await
+    .unwrap();
+    Library {
+        fake,
+        series,
+        first,
+        file,
+    }
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn series_reads_match_the_spec(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool);
+
+    let all = send(&app, "GET", "/api/v5/series", None).await;
+    assert_eq!(all.status, StatusCode::OK);
+    spec.check("get", "/api/v5/series", all.status, &all.body);
+    let series = &all.body[0];
+    assert_eq!(all.body.as_array().map(Vec::len), Some(1));
+    assert_eq!(series["id"], show.series);
+    assert_eq!(series["title"], "Possible Agents");
+    assert_eq!(series["status"], "ended");
+    assert_eq!(series["ended"], true);
+    assert_eq!(
+        (series["tmdbId"].as_i64(), series["tvdbId"].as_i64()),
+        (Some(SHOW), Some(70001))
+    );
+    assert_eq!(series["imdbId"], "tt0000001");
+    assert_eq!(series["seasonType"], "official");
+    assert_eq!(
+        series["remotePoster"],
+        "https://image.tmdb.org/t/p/original/poster.jpg"
+    );
+    assert_eq!(series["folder"], "Possible Agents");
+    let seasons: Vec<i64> = series["seasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|season| season["seasonNumber"].as_i64().unwrap())
+        .collect();
+    assert_eq!(seasons, vec![0, 1, 2]);
+    let kinds: Vec<&str> = series["seasonTypes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|kind| kind["type"].as_str().unwrap())
+        .collect();
+    assert!(
+        kinds.contains(&"official") && kinds.contains(&"dvd") && kinds.contains(&"absolute"),
+        "{kinds:?}"
+    );
+    let statistics = &series["statistics"];
+    assert_eq!(statistics["seasonCount"], 2, "specials don't count");
+    assert_eq!(statistics["totalEpisodeCount"], 6);
+    assert_eq!(statistics["episodeFileCount"], 1);
+    assert_eq!(statistics["sizeOnDisk"], 1000);
+    assert_eq!(statistics["releaseGroups"], json!(["GRP"]));
+    let season_one = &series["seasons"][1]["statistics"];
+    assert_eq!(season_one["episodeFileCount"], 1);
+    assert_eq!(season_one["totalEpisodeCount"], 3);
+
+    let by_tvdb = send(&app, "GET", "/api/v5/series?tvdbId=70001", None).await;
+    spec.check("get", "/api/v5/series", by_tvdb.status, &by_tvdb.body);
+    assert_eq!(by_tvdb.body.as_array().map(Vec::len), Some(1));
+    let other_tvdb = send(&app, "GET", "/api/v5/series?TVDBID=5", None).await;
+    assert_eq!(other_tvdb.body, json!([]));
+
+    let one = send(
+        &app,
+        "GET",
+        &format!("/api/v5/series/{}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(one.status, StatusCode::OK);
+    spec.check("get", "/api/v5/series/{id}", one.status, &one.body);
+    assert_eq!(&one.body, series);
+    let missing = send(&app, "GET", "/api/v5/series/999999", None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    spec.check("get", "/api/v5/series/{id}", missing.status, &missing.body);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn episode_reads_match_the_spec_and_follow_the_display_ordering(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let numbers = |body: &Value| -> Vec<(i64, i64)> {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .map(|episode| {
+                (
+                    episode["seasonNumber"].as_i64().unwrap(),
+                    episode["episodeNumber"].as_i64().unwrap(),
+                )
+            })
+            .collect()
+    };
+
+    let all = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(all.status, StatusCode::OK);
+    spec.check("get", "/api/v5/episode", all.status, &all.body);
+    assert_eq!(
+        numbers(&all.body),
+        vec![(0, 1), (1, 1), (1, 2), (1, 3), (2, 1), (2, 2)]
+    );
+    let first = &all.body[1];
+    assert_eq!(first["id"], show.first);
+    assert_eq!(first["hasFile"], true);
+    assert_eq!(first["episodeFileId"], show.file);
+    assert_eq!(first["airDate"], "2003-01-11");
+    assert_eq!(
+        first["absoluteEpisodeNumber"], 1,
+        "from the absolute ordering"
+    );
+    assert_eq!(all.body[2]["hasFile"], false);
+    assert_eq!(all.body[2]["episodeFileId"], 0);
+
+    let season = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode?seriesId={}&seasonNumber=1", show.series),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/episode", season.status, &season.body);
+    assert_eq!(numbers(&season.body), vec![(1, 1), (1, 2), (1, 3)]);
+
+    let ids = format!(
+        "/api/v5/episode?episodeIds={}&episodeIds={}",
+        all.body[1]["id"], all.body[4]["id"]
+    );
+    let by_ids = send(&app, "GET", &ids, None).await;
+    spec.check("get", "/api/v5/episode", by_ids.status, &by_ids.body);
+    assert_eq!(numbers(&by_ids.body), vec![(1, 1), (2, 1)]);
+
+    let by_file = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode?episodeFileId={}", show.file),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/episode", by_file.status, &by_file.body);
+    assert_eq!(by_file.body.as_array().map(Vec::len), Some(1));
+    assert_eq!(by_file.body[0]["id"], show.first);
+
+    let nothing = send(&app, "GET", "/api/v5/episode", None).await;
+    assert_eq!(nothing.status, StatusCode::BAD_REQUEST);
+    // The spec declares this 400 without a body, but upstream throws
+    // BadRequestException, which its middleware sends as an ErrorModel
+    // (FINDINGS.md); the body follows the runtime.
+    assert_eq!(
+        nothing.body["message"],
+        "seriesId or episodeIds must be provided"
+    );
+
+    let one = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode/{}", show.first),
+        None,
+    )
+    .await;
+    assert_eq!(one.status, StatusCode::OK);
+    spec.check("get", "/api/v5/episode/{id}", one.status, &one.body);
+    assert_eq!(&one.body, first);
+    let missing = send(&app, "GET", "/api/v5/episode/999999", None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    // D14: switching the display ordering renumbers the same episodes.
+    let mut connection = pool.acquire().await.unwrap();
+    let dvd = library::orderings_of(&mut connection, show.series)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|ordering| ordering.kind == "dvd")
+        .unwrap();
+    assert!(
+        library::set_display_ordering(&mut connection, show.series, dvd.id)
+            .await
+            .unwrap()
+    );
+    let renumbered = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode/{}", show.first),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (
+            renumbered.body["seasonNumber"].as_i64(),
+            renumbered.body["episodeNumber"].as_i64()
+        ),
+        (Some(1), Some(2))
+    );
+    let series = send(
+        &app,
+        "GET",
+        &format!("/api/v5/series/{}", show.series),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/series/{id}", series.status, &series.body);
+    assert_eq!(series.body["seasonType"], "dvd");
+    let after = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(
+        after.body.as_array().map(Vec::len),
+        Some(5),
+        "the DVD order has no special, so it isn't listed (D16)"
+    );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn lookup_searches_tmdb_and_knows_library_series(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    show.fake.serve(
+        "/search/tv",
+        json!({"page": 1, "total_pages": 1, "results": [
+            {"id": 900_002, "name": "Possible Agents: Next", "first_air_date": "2010-01-01", "poster_path": "/n.jpg"},
+            {"id": SHOW, "name": "Possible Agents"}]}),
+    );
+    let app = app_with_tmdb(pool.clone(), Some(tmdb_client(&show.fake)));
+
+    let found = send(
+        &app,
+        "GET",
+        "/api/v5/series/lookup?term=possible%20agents",
+        None,
+    )
+    .await;
+    assert_eq!(found.status, StatusCode::OK, "{}", found.body);
+    spec.check("get", "/api/v5/series/lookup", found.status, &found.body);
+    let new = &found.body[0];
+    assert_eq!(new["id"], 0);
+    assert_eq!(new["tmdbId"], 900_002);
+    assert_eq!(new["titleSlug"], "possible-agents-next");
+    assert_eq!(new["year"], 2010);
+    assert_eq!(
+        new["remotePoster"],
+        "https://image.tmdb.org/t/p/original/n.jpg"
+    );
+    assert!(new.get("path").is_none());
+    let known = &found.body[1];
+    assert_eq!(
+        known["id"], show.series,
+        "library series come back as themselves"
+    );
+    assert_eq!(known["path"], "/tv/Possible Agents");
+    assert!(
+        show.fake
+            .seen()
+            .iter()
+            .any(|seen| seen.path == "/search/tv" && seen.query.contains("query=possible+agents"))
+    );
+
+    let by_id = send(
+        &app,
+        "GET",
+        &format!("/api/v5/series/lookup?term=tmdb:{SHOW}"),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/series/lookup", by_id.status, &by_id.body);
+    assert_eq!(by_id.body[0]["id"], show.series);
+    let unknown = send(&app, "GET", "/api/v5/series/lookup?term=tmdb:123", None).await;
+    assert_eq!(
+        unknown.body,
+        json!([]),
+        "an id TMDB doesn't know finds nothing"
+    );
+    let not_an_id = send(&app, "GET", "/api/v5/series/lookup?term=tvdb:abc", None).await;
+    assert_eq!(not_an_id.body, json!([]));
+
+    let without_key = send(
+        &app_with_tmdb(pool, None),
+        "GET",
+        "/api/v5/series/lookup?term=x",
+        None,
+    )
+    .await;
+    assert_eq!(without_key.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        without_key.body["message"]
+            .as_str()
+            .unwrap()
+            .contains("tmdb_api_key"),
+        "{}",
+        without_key.body
+    );
 }

@@ -2,6 +2,7 @@
 
 mod episode;
 mod episode_file;
+mod library_view;
 mod ordering;
 mod series;
 
@@ -11,6 +12,10 @@ pub use episode::{
     update_episode,
 };
 pub use episode_file::{Coverage, NewEpisodeFile, insert_episode_file};
+pub use library_view::{
+    EpisodeFilter, EpisodeView, SeasonStatistics, SeasonTypeView, SeasonView, SeriesView,
+    episode_views, season_statistics, season_type_views, season_views, series_views,
+};
 pub use ordering::{
     NewOrdering, NewOrderingEntry, Ordering, OrderingProvider, OrderingSeason, delete_ordering,
     insert_entry, insert_ordering, orderings_of, replace_entries, set_display_ordering,

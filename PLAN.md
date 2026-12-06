@@ -164,14 +164,43 @@ TMDB aired ordering, one ordering per TMDB episode group, external ids.
   fake server (create, then a changed second refresh: rename, removal with and
   without a file, a dropped group). No test calls TMDB.
 
-## Step 5b: series and episode read routes
-`GET /api/v5/series`, `/api/v5/series/{id}`, `/api/v5/episode?seriesId=`,
-`/api/v5/episode/{id}`, `/api/v5/series/lookup` (TMDB search), mapping the
-library onto `SeriesResource`/`EpisodeResource` (display ordering numbers,
-`seasonType`/`seasonTypes`, statistics), contract-tested against the spec.
+## Step 5b: series and episode read routes (done)
+Goal: v5 clients can read the library and search TMDB. Upstream:
+`Sonarr.Api.V5/Series/SeriesController.cs`, `SeriesLookupController.cs`,
+`Episodes/EpisodeController.cs`, the resource mappers, and
+`NzbDrone.Core/SeriesStats/SeriesStatisticsRepository.cs`. Decision D16.
+- `sonarr-db` views: series with root folder path, tags, external ids and the
+  display ordering's kind; seasons of the display ordering; per-season
+  statistics as upstream's SQL (`episodeCount` = monitored and aired, or with a
+  file; `episodeFileCount` = episodes with a file; size from distinct files;
+  next/previous airing from monitored episodes; release groups); season types
+  from all orderings (name, kind, season numbers, episode count); episodes with
+  display numbers, absolute number (from an absolute ordering when there is one),
+  TVDB id and file id, filtered by series (+ season), ids, or file.
+- `sonarr-api`: `SeriesResource`, `SeasonResource`, `SeasonStatisticsResource`,
+  `SeriesStatisticsResource`, `SeasonTypeResource`, `EpisodeResource`, with
+  upstream's defaults (ids 0 when absent, `ended`, `percentOfEpisodes`,
+  `folder`, dates as upstream formats them).
+- Routes: `GET /api/v5/series` (`tvdbId` filter), `/api/v5/series/{id}`,
+  `/api/v5/episode` (`seriesId` [+ `seasonNumber`], `episodeIds`,
+  `episodeFileId`; 400 otherwise, as upstream), `/api/v5/episode/{id}`,
+  `/api/v5/series/lookup?term=` (TMDB search; `tmdb:`, `tvdb:`/`tvdbid:`,
+  `imdb:` prefixes through TMDB's find endpoint; series already in the
+  library come back as their library resource).
+- Contract tests for every route on a library filled by the real refresh code
+  from the fake TMDB.
+
+## Step 5c: adding series and series writes
+Goal: v5 clients add, edit and delete series. Upstream:
+`Sonarr.Api.V5/Series/SeriesController.cs` (POST, PUT, DELETE),
+`NzbDrone.Core/Tv/AddSeriesService.cs`, `AddSeriesValidator`,
+`SeriesPathValidator` and friends, `MonitoringOptions`. Expand this section
+first. Open questions: quality profiles don't exist yet (store the id, validate
+later or add a minimal profile table); root folders need a route
+(`/api/v5/rootfolder`) for clients to pick one; adding queues `RefreshSeries`.
 
 ## Later steps (order to be confirmed)
-Adding series and series write routes; parser and its test corpus; matching
+parser and its test corpus; matching
 (D14: orderings, evidence, user-declared contents, multi-part seasons); download lifecycle state machine and download
 clients (SABnzbd, NZBGet, qBittorrent, Transmission); indexers
 (Newznab/Torznab) and the decision engine, with season searches that try
