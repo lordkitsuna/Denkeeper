@@ -16,7 +16,7 @@ Planned crates (create each when its step starts):
 ## Step 0: bootstrap (done)
 License, docs, workspace skeleton, CI.
 
-## Step 1: server shell
+## Step 1: server shell (done)
 Goal: a `sonarr-rs` binary that serves `GET /ping` on a Unix socket and/or TCP,
 shuts down cleanly, and has an nginx example config.
 - Config: file plus environment overrides (socket path, socket mode/group, TCP

@@ -1,0 +1,374 @@
+//! Runtime configuration: an optional TOML file, then environment overrides.
+//!
+//! Precedence, lowest first: built-in defaults, the config file, `SONARR_RS_*`
+//! environment variables. An environment variable set to an empty string counts
+//! as unset, so a deployment can blank a value without knowing the file's contents.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use ipnet::IpNet;
+use serde::Deserialize;
+
+/// Sonarr's default port, kept so existing habits and firewall rules carry over.
+pub const DEFAULT_TCP_BIND: &str = "127.0.0.1:8989";
+
+/// Owner and group may connect; nginx joins through the group.
+pub const DEFAULT_SOCKET_MODE: u32 = 0o660;
+
+pub const DEFAULT_LOG_LEVEL: &str = "info";
+
+/// Fully resolved configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Config {
+    pub server: ServerConfig,
+    pub log: LogConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerConfig {
+    /// Unix socket nginx proxies to. The primary listener (D4).
+    pub socket_path: Option<PathBuf>,
+    /// File mode applied to the socket after binding.
+    pub socket_mode: u32,
+    /// TCP HTTP/1.1 fallback listener.
+    pub tcp_bind: Option<SocketAddr>,
+    /// Sonarr's `UrlBase`: empty, or a path starting with `/` and not ending with one.
+    pub url_base: String,
+    /// Proxies, besides loopback and the Unix socket, whose `X-Forwarded-*`
+    /// headers are believed. Sonarr's `TrustedNetworks`.
+    pub trusted_networks: Vec<IpNet>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogConfig {
+    /// A `tracing` filter directive such as `info` or `sonarr_server=debug`.
+    pub level: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("cannot read config file {path}: {source}")]
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("invalid config file: {0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("invalid {field} {value:?}: {reason}")]
+    Invalid {
+        field: &'static str,
+        value: String,
+        reason: String,
+    },
+}
+
+/// The file as written; every field optional so defaults fill the gaps.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileConfig {
+    #[serde(default)]
+    server: FileServer,
+    #[serde(default)]
+    log: FileLog,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileServer {
+    socket_path: Option<PathBuf>,
+    socket_mode: Option<String>,
+    tcp_bind: Option<String>,
+    url_base: Option<String>,
+    trusted_networks: Option<Vec<String>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileLog {
+    level: Option<String>,
+}
+
+impl Config {
+    /// Loads `path` (if given) and applies the process environment.
+    pub fn load(path: Option<&Path>) -> Result<Self, ConfigError> {
+        let text = match path {
+            Some(path) => {
+                Some(
+                    std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+                        path: path.to_path_buf(),
+                        source,
+                    })?,
+                )
+            }
+            None => None,
+        };
+        Self::from_sources(text.as_deref(), |name| std::env::var(name).ok())
+    }
+
+    /// Builds a config from file text and an environment lookup; the seam tests use.
+    pub fn from_sources(
+        file_text: Option<&str>,
+        env: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self, ConfigError> {
+        let file: FileConfig = match file_text {
+            Some(text) => toml::from_str(text)?,
+            None => FileConfig::default(),
+        };
+        let env = |name: &str| env(name).filter(|value| !value.trim().is_empty());
+
+        let socket_path = env("SONARR_RS_SOCKET_PATH")
+            .map(PathBuf::from)
+            .or(file.server.socket_path);
+
+        let socket_mode = match env("SONARR_RS_SOCKET_MODE").or(file.server.socket_mode) {
+            Some(text) => parse_mode(&text)?,
+            None => DEFAULT_SOCKET_MODE,
+        };
+
+        let tcp_bind = match env("SONARR_RS_TCP_BIND").or(file.server.tcp_bind) {
+            Some(text) => Some(parse_socket_addr(&text)?),
+            // Socket first: TCP only comes on by itself when there is no socket.
+            None if socket_path.is_none() => Some(parse_socket_addr(DEFAULT_TCP_BIND)?),
+            None => None,
+        };
+
+        let url_base = normalize_url_base(
+            &env("SONARR_RS_URL_BASE")
+                .or(file.server.url_base)
+                .unwrap_or_default(),
+        )?;
+
+        let trusted_networks = match env("SONARR_RS_TRUSTED_NETWORKS") {
+            Some(list) => parse_networks(list.split(','))?,
+            None => parse_networks(file.server.trusted_networks.unwrap_or_default().iter())?,
+        };
+
+        let level = env("SONARR_RS_LOG_LEVEL")
+            .or(file.log.level)
+            .unwrap_or_else(|| DEFAULT_LOG_LEVEL.to_owned());
+
+        Ok(Config {
+            server: ServerConfig {
+                socket_path,
+                socket_mode,
+                tcp_bind,
+                url_base,
+                trusted_networks,
+            },
+            log: LogConfig { level },
+        })
+    }
+}
+
+fn invalid(field: &'static str, value: &str, reason: impl ToString) -> ConfigError {
+    ConfigError::Invalid {
+        field,
+        value: value.to_owned(),
+        reason: reason.to_string(),
+    }
+}
+
+/// Octal permission bits, written like `chmod` takes them: `660` or `0660`.
+fn parse_mode(text: &str) -> Result<u32, ConfigError> {
+    let trimmed = text.trim();
+    let digits = trimmed.strip_prefix("0o").unwrap_or(trimmed);
+    let mode =
+        u32::from_str_radix(digits, 8).map_err(|error| invalid("socket_mode", text, error))?;
+    if mode > 0o777 {
+        return Err(invalid(
+            "socket_mode",
+            text,
+            "only permission bits (at most 0777) are allowed",
+        ));
+    }
+    Ok(mode)
+}
+
+fn parse_socket_addr(text: &str) -> Result<SocketAddr, ConfigError> {
+    text.trim()
+        .parse()
+        .map_err(|error| invalid("tcp_bind", text, error))
+}
+
+/// Mirrors Sonarr's `ConfigFileProvider.UrlBase`: surrounding slashes trimmed,
+/// then a single leading `/` added back unless empty.
+fn normalize_url_base(text: &str) -> Result<String, ConfigError> {
+    let trimmed = text.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, '?' | '#' | '%' | '\\'))
+    {
+        return Err(invalid(
+            "url_base",
+            text,
+            "must be a plain path without whitespace, '?', '#', '%' or '\\'",
+        ));
+    }
+    if trimmed
+        .split('/')
+        .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+    {
+        return Err(invalid(
+            "url_base",
+            text,
+            "must not contain empty, '.' or '..' segments",
+        ));
+    }
+    Ok(format!("/{trimmed}"))
+}
+
+/// Accepts CIDR (`10.0.0.0/8`) or a bare address (`192.168.1.5`, a single host).
+fn parse_networks<S: AsRef<str>>(
+    entries: impl IntoIterator<Item = S>,
+) -> Result<Vec<IpNet>, ConfigError> {
+    let mut networks = Vec::new();
+    for entry in entries {
+        let entry = entry.as_ref().trim();
+        if entry.is_empty() {
+            continue;
+        }
+        let network = entry
+            .parse::<IpNet>()
+            .or_else(|_| entry.parse::<std::net::IpAddr>().map(IpNet::from))
+            .map_err(|_| {
+                invalid(
+                    "trusted_networks",
+                    entry,
+                    "expected an address or CIDR network",
+                )
+            })?;
+        networks.push(network);
+    }
+    Ok(networks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn load(file: Option<&str>, env: &[(&str, &str)]) -> Result<Config, ConfigError> {
+        let env: HashMap<String, String> = env
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        Config::from_sources(file, |name| env.get(name).cloned())
+    }
+
+    #[test]
+    fn no_file_no_env_listens_on_default_tcp_only() {
+        let config = load(None, &[]).unwrap();
+        assert_eq!(config.server.socket_path, None);
+        assert_eq!(
+            config.server.tcp_bind,
+            Some(DEFAULT_TCP_BIND.parse().unwrap())
+        );
+        assert_eq!(config.server.socket_mode, DEFAULT_SOCKET_MODE);
+        assert_eq!(config.server.url_base, "");
+        assert!(config.server.trusted_networks.is_empty());
+        assert_eq!(config.log.level, "info");
+    }
+
+    #[test]
+    fn socket_alone_turns_tcp_off() {
+        let config = load(Some("[server]\nsocket_path = \"/run/s/s.sock\"\n"), &[]).unwrap();
+        assert_eq!(
+            config.server.socket_path,
+            Some(PathBuf::from("/run/s/s.sock"))
+        );
+        assert_eq!(config.server.tcp_bind, None);
+    }
+
+    #[test]
+    fn socket_and_tcp_can_both_be_set() {
+        let file = "[server]\nsocket_path = \"/run/s.sock\"\ntcp_bind = \"0.0.0.0:9000\"\n";
+        let config = load(Some(file), &[]).unwrap();
+        assert!(config.server.socket_path.is_some());
+        assert_eq!(
+            config.server.tcp_bind,
+            Some("0.0.0.0:9000".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn environment_overrides_file_and_empty_means_unset() {
+        let file = "[server]\nsocket_path = \"/file.sock\"\nurl_base = \"/file\"\n[log]\nlevel = \"warn\"\n";
+        let config = load(
+            Some(file),
+            &[
+                ("SONARR_RS_SOCKET_PATH", "/env.sock"),
+                ("SONARR_RS_URL_BASE", ""),
+                ("SONARR_RS_LOG_LEVEL", "debug"),
+                ("SONARR_RS_TRUSTED_NETWORKS", "10.0.0.0/8, 192.168.1.5"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(config.server.socket_path, Some(PathBuf::from("/env.sock")));
+        assert_eq!(config.server.url_base, "/file");
+        assert_eq!(config.log.level, "debug");
+        assert_eq!(
+            config.server.trusted_networks,
+            vec![
+                "10.0.0.0/8".parse::<IpNet>().unwrap(),
+                "192.168.1.5/32".parse::<IpNet>().unwrap()
+            ]
+        );
+    }
+
+    #[test]
+    fn url_base_is_normalized_like_sonarr() {
+        assert_eq!(normalize_url_base("").unwrap(), "");
+        assert_eq!(normalize_url_base("/").unwrap(), "");
+        assert_eq!(normalize_url_base("sonarr").unwrap(), "/sonarr");
+        assert_eq!(normalize_url_base("/sonarr/").unwrap(), "/sonarr");
+        assert_eq!(normalize_url_base(" /tv/sonarr ").unwrap(), "/tv/sonarr");
+    }
+
+    #[test]
+    fn url_base_rejects_unsafe_paths() {
+        for bad in ["/a b", "/a?b", "/a#b", "/a//b", "/../x", "/a/./b", "/a%2f"] {
+            assert!(normalize_url_base(bad).is_err(), "{bad} should be rejected");
+        }
+    }
+
+    #[test]
+    fn socket_mode_parses_octal_and_rejects_non_permission_bits() {
+        assert_eq!(parse_mode("660").unwrap(), 0o660);
+        assert_eq!(parse_mode("0600").unwrap(), 0o600);
+        assert_eq!(parse_mode("0o666").unwrap(), 0o666);
+        assert!(parse_mode("4777").is_err());
+        assert!(parse_mode("rw-rw----").is_err());
+    }
+
+    #[test]
+    fn bad_values_are_reported_with_their_field() {
+        let error = load(None, &[("SONARR_RS_TCP_BIND", "localhost")]).unwrap_err();
+        assert!(matches!(
+            error,
+            ConfigError::Invalid {
+                field: "tcp_bind",
+                ..
+            }
+        ));
+        let error = load(Some("[server]\ntrusted_networks = [\"nope\"]\n"), &[]).unwrap_err();
+        assert!(matches!(
+            error,
+            ConfigError::Invalid {
+                field: "trusted_networks",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn unknown_keys_are_rejected() {
+        assert!(matches!(
+            load(Some("[server]\nport = 8989\n"), &[]),
+            Err(ConfigError::Parse(_))
+        ));
+    }
+}

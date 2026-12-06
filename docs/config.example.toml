@@ -1,0 +1,28 @@
+# Example sonarr-rs config. Pass it with `sonarr-rs --config <file>` or
+# SONARR_RS_CONFIG. Every key is optional. Each one can be overridden by the
+# environment variable named in its comment; an empty variable counts as unset.
+
+[server]
+# Unix socket nginx proxies to: the primary listener. SONARR_RS_SOCKET_PATH
+socket_path = "/run/sonarr-rs/sonarr-rs.sock"
+
+# Socket file mode, octal. Default 0660 (owner and group). SONARR_RS_SOCKET_MODE
+socket_mode = "0660"
+
+# TCP HTTP/1.1 fallback. When socket_path is set, TCP is off unless this is set
+# too. With neither set, the default is 127.0.0.1:8989. SONARR_RS_TCP_BIND
+# tcp_bind = "127.0.0.1:8989"
+
+# Path prefix when nginx serves sonarr-rs under a sub-path, like Sonarr's
+# UrlBase. SONARR_RS_URL_BASE
+url_base = "/sonarr"
+
+# Proxies whose X-Forwarded-* headers are believed, besides loopback and the
+# Unix socket (always trusted). Addresses or CIDR networks.
+# SONARR_RS_TRUSTED_NETWORKS (comma-separated)
+trusted_networks = []
+
+[log]
+# tracing filter, such as "info" or "sonarr_server=debug". RUST_LOG wins.
+# SONARR_RS_LOG_LEVEL
+level = "info"
