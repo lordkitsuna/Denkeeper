@@ -5,6 +5,7 @@ pub mod case_insensitive;
 mod command_resource;
 mod episode_resource;
 mod error_model;
+mod root_folder_resource;
 mod series_resource;
 mod spec;
 mod validation_failure;
@@ -15,6 +16,7 @@ pub use command_resource::{
 };
 pub use episode_resource::EpisodeResource;
 pub use error_model::ErrorModel;
+pub use root_folder_resource::{RootFolderRequest, RootFolderResource, UnmappedFolder};
 pub use series_resource::{
     SeasonResource, SeasonStatisticsResource, SeasonTypeResource, SeriesResource,
     SeriesStatisticsResource, at_midnight, poster_url, series_status, series_type,

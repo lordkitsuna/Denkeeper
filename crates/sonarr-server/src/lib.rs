@@ -6,6 +6,7 @@ pub mod app_state;
 pub mod client_info;
 pub mod commands;
 pub mod config;
+pub mod disk;
 pub mod listen;
 pub mod ping;
 pub mod server;

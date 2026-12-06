@@ -20,7 +20,6 @@ fn new_series(title: &str) -> NewSeries {
         clean_title: title.to_lowercase().replace(' ', ""),
         title_slug: slug,
         path: format!("/tv/{title}"),
-        root_folder_id: None,
         metadata_provider: MetadataProvider::Tmdb,
         series_type: SeriesType::Standard,
         quality_profile_id: 1,

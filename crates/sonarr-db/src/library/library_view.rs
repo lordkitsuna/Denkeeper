@@ -35,7 +35,8 @@ pub struct SeriesView {
     pub images: Value,
     pub ratings: Option<Value>,
     pub path: String,
-    pub root_folder_path: Option<String>,
+    /// The longest root folder holding `path`; see [`SeriesView::root_folder_path`].
+    pub root_folder: Option<String>,
     pub series_type: SeriesType,
     pub season_folder: bool,
     pub monitored: bool,
@@ -138,7 +139,9 @@ pub async fn series_views(
         SELECT s.id, s.title, s.sort_title, s.clean_title, s.original_title, s.title_slug,
                s.status AS "status: SeriesStatus", s.overview, s.network, s.air_time, s.year, s.runtime,
                s.first_aired, s.last_aired, s.certification, s.genres, s.original_country,
-               s.original_language, s.images, s.ratings, s.path, r.path AS "root_folder_path?",
+               s.original_language, s.images, s.ratings, s.path,
+               (SELECT r.path FROM root_folders r WHERE starts_with(s.path, r.path || '/')
+                ORDER BY length(r.path) DESC LIMIT 1) AS root_folder,
                s.series_type AS "series_type: SeriesType", s.season_folder, s.monitored,
                s.monitor_new_items, s.use_scene_numbering, s.quality_profile_id, s.added,
                array(SELECT t.tag_id FROM series_tags t WHERE t.series_id = s.id ORDER BY t.tag_id)
@@ -154,7 +157,6 @@ pub async fn series_views(
                array(SELECT x.external_id FROM series_external_ids x
                      WHERE x.series_id = s.id AND x.provider = 'anilist' ORDER BY x.external_id) AS "anilist_ids!"
         FROM series s
-        LEFT JOIN root_folders r ON r.id = s.root_folder_id
         WHERE $1::int4[] IS NULL OR s.id = ANY($1)
         ORDER BY s.sort_title, s.id
         "#,
@@ -162,6 +164,23 @@ pub async fn series_views(
     )
     .fetch_all(pool)
     .await
+}
+
+impl SeriesView {
+    /// Upstream's `GetBestRootFolderPath`: the root folder holding the series,
+    /// else the folder the series folder is in.
+    #[must_use]
+    pub fn root_folder_path(&self) -> String {
+        if let Some(root) = &self.root_folder {
+            return root.clone();
+        }
+        let trimmed = self.path.trim_end_matches('/');
+        match trimmed.rfind('/') {
+            Some(0) => "/".to_owned(),
+            Some(index) => trimmed[..index].to_owned(),
+            None => String::new(),
+        }
+    }
 }
 
 /// Seasons of each series' display ordering.

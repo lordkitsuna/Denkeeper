@@ -190,14 +190,65 @@ Goal: v5 clients can read the library and search TMDB. Upstream:
 - Contract tests for every route on a library filled by the real refresh code
   from the fake TMDB.
 
-## Step 5c: adding series and series writes
-Goal: v5 clients add, edit and delete series. Upstream:
-`Sonarr.Api.V5/Series/SeriesController.cs` (POST, PUT, DELETE),
-`NzbDrone.Core/Tv/AddSeriesService.cs`, `AddSeriesValidator`,
-`SeriesPathValidator` and friends, `MonitoringOptions`. Expand this section
-first. Open questions: quality profiles don't exist yet (store the id, validate
-later or add a minimal profile table); root folders need a route
-(`/api/v5/rootfolder`) for clients to pick one; adding queues `RefreshSeries`.
+## Step 5c: root folders (done)
+Goal: v5 clients list, add and remove root folders, so a series can be added
+to one. Upstream: `Sonarr.Api.V5/RootFolders/`, `NzbDrone.Core/RootFolders/RootFolderService.cs`,
+`Validation/Paths/*`. Decision D17.
+- Routes: `GET /api/v5/rootfolder`, `GET /api/v5/rootfolder/{id}` (`timeout`
+  query, default true), `POST /api/v5/rootfolder` (201 + `Location`),
+  `DELETE /api/v5/rootfolder/{id}` (204).
+- Validation on `path`, in upstream's order and messages, as a
+  `ValidationFailure` array: valid absolute path without traversal, not already
+  a root folder, exists, not a system folder (upstream's Linux list), writable.
+  Paths are cleaned (no trailing `/`) before comparing; comparison is
+  case-sensitive as on Linux.
+- Disk details (`accessible`, `isEmpty`, free/total space via `statvfs`,
+  unmapped folders: subfolders no series uses, minus upstream's special
+  folders, sorted by name ignoring case) run on the blocking pool with a 5 s
+  limit per folder; a folder that doesn't answer shows as inaccessible
+  instead of holding up the list (upstream waits, and a hung mount stalls the
+  page).
+- Series no longer store a root folder id (migration 5 drops it):
+  `rootFolderPath` is worked out on read as upstream's
+  `GetBestRootFolderPath` (the longest root folder that holds the series
+  path, else the path's parent), so deleting a root folder never touches
+  series.
+- `statvfs` through `rustix` (pure Rust syscalls, already in the tree).
+- Tests: contract tests for every response, validation failures, a missing
+  folder showing as inaccessible, unmapped folders against series paths, and
+  `rootFolderPath` before and after deleting the root folder.
+
+## Step 5d: adding and deleting series
+Goal: `POST /api/v5/series` and `DELETE /api/v5/series/{id}`. Upstream:
+`SeriesController` (`AddSeries`, `DeleteSeries`), `Tv/AddSeriesService.cs`,
+`AddSeriesValidator`, `SeriesFolderAsRootFolderValidator`,
+`SeriesScannedHandler`, `EpisodeMonitoredService`, `EpisodeRepository.SetMonitored`.
+- Identify the series by `tmdbId`, else `tvdbId` (resolved through TMDB's
+  `/find`), since clients that only know TVDB ids send those; 400 when
+  neither resolves. Duplicate check on the TMDB id ("This series has already
+  been added").
+- Path from `path`, or `rootFolderPath` + folder name (upstream's default
+  series folder format `{Series Title}`, cleaned of characters invalid in
+  paths); upstream's validators and messages.
+- `addOptions` stored on the series in the same transaction as the insert,
+  together with a queued `RefreshSeries`; the refresh applies them (episode
+  and season monitoring per `MonitorTypes`) in its own transaction and clears
+  them there, so a failed refresh leaves the options for the next attempt
+  instead of a half-added series (upstream applies them after the scan, and
+  a refresh failure leaves the series without episodes and without its
+  monitoring choice). Searches after add are recorded and wait for the search
+  step.
+- Quality profiles don't exist yet: the id is stored and must be > 0; the
+  check that it exists comes with profiles.
+- Delete: removes the series and everything under it in one transaction;
+  `deleteFiles` is accepted but files are only deleted once the disk layer
+  exists (until then 400 if true, never a silent no-op).
+
+## Step 5e: editing series and monitoring
+`PUT /api/v5/series/{id}` (no `moveFiles` until the disk layer), season
+monitoring (`PUT /api/v5/series/{id}/season`), `seasonType` choosing the display
+ordering (D14), episode monitoring (`PUT /api/v5/episode/{id}`,
+`/episode/monitor`).
 
 ## Later steps (order to be confirmed)
 parser and its test corpus; matching

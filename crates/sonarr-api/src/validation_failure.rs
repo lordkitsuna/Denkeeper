@@ -38,4 +38,22 @@ impl ValidationFailure {
             error_code: "NotEmptyValidator".to_owned(),
         }
     }
+
+    /// A custom property validator failing: `error_code` is its class name
+    /// (`PathExistsValidator`), as FluentValidation reports it.
+    #[must_use]
+    pub fn rule(
+        property_name: &str,
+        error_code: &str,
+        error_message: String,
+        attempted_value: Value,
+    ) -> Self {
+        Self {
+            property_name: property_name.to_owned(),
+            error_message,
+            attempted_value,
+            severity: Severity::Error,
+            error_code: error_code.to_owned(),
+        }
+    }
 }

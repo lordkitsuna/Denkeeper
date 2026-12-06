@@ -123,3 +123,16 @@ real refresh code from the fake TMDB, including a display-ordering switch; a
 renamed field was caught by the spec check. Finding: the spec lists the
 episode 400 without a body, upstream sends an `ErrorModel`.
 
+## 2026-12-06: Step 5c, root folders (cloud session)
+`/api/v5/rootfolder` list, get (`timeout`), add, delete. Validation in
+upstream's order and wording as `ValidationFailure` arrays. `sonarr-server::disk`:
+Linux path rules, start-up and system folder checks, write probe, folder
+details (`statvfs` through rustix, unmapped folders minus upstream's special
+folders) on the blocking pool with a 5 s limit per folder, all folders read
+at once. Migration 5 drops `series.root_folder_id`; `rootFolderPath` is the
+longest root folder holding the series path, else its parent (upstream's
+`GetBestRootFolderPath`), so deleting a root folder leaves series alone. D17.
+The plan now splits series writes into 5d (add, delete) and 5e (edit,
+monitoring). A test comparing free space between calls was flaky; it now
+compares everything but the space fields.
+

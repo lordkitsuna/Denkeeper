@@ -113,7 +113,7 @@ pub async fn cancel(
 
 /// JSON or no content type at all; some API clients omit it, and accepting a
 /// missing header costs nothing.
-fn is_json(headers: &HeaderMap) -> bool {
+pub(crate) fn is_json(headers: &HeaderMap) -> bool {
     let Some(value) = headers.get(header::CONTENT_TYPE) else {
         return true;
     };

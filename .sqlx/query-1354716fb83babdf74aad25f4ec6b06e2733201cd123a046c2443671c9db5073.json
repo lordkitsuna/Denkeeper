@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT s.id, s.title, s.sort_title, s.clean_title, s.original_title, s.title_slug,\n               s.status AS \"status: SeriesStatus\", s.overview, s.network, s.air_time, s.year, s.runtime,\n               s.first_aired, s.last_aired, s.certification, s.genres, s.original_country,\n               s.original_language, s.images, s.ratings, s.path, r.path AS \"root_folder_path?\",\n               s.series_type AS \"series_type: SeriesType\", s.season_folder, s.monitored,\n               s.monitor_new_items, s.use_scene_numbering, s.quality_profile_id, s.added,\n               array(SELECT t.tag_id FROM series_tags t WHERE t.series_id = s.id ORDER BY t.tag_id)\n                   AS \"tags!\",\n               (SELECT o.kind FROM orderings o WHERE o.series_id = s.id AND o.is_display) AS season_type,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tmdb') AS tmdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'imdb') AS imdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvrage') AS tvrage_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvmaze') AS tvmaze_id,\n               array(SELECT x.external_id FROM series_external_ids x\n                     WHERE x.series_id = s.id AND x.provider = 'mal' ORDER BY x.external_id) AS \"mal_ids!\",\n               array(SELECT x.external_id FROM series_external_ids x\n                     WHERE x.series_id = s.id AND x.provider = 'anilist' ORDER BY x.external_id) AS \"anilist_ids!\"\n        FROM series s\n        LEFT JOIN root_folders r ON r.id = s.root_folder_id\n        WHERE $1::int4[] IS NULL OR s.id = ANY($1)\n        ORDER BY s.sort_title, s.id\n        ",
+  "query": "\n        SELECT s.id, s.title, s.sort_title, s.clean_title, s.original_title, s.title_slug,\n               s.status AS \"status: SeriesStatus\", s.overview, s.network, s.air_time, s.year, s.runtime,\n               s.first_aired, s.last_aired, s.certification, s.genres, s.original_country,\n               s.original_language, s.images, s.ratings, s.path,\n               (SELECT r.path FROM root_folders r WHERE starts_with(s.path, r.path || '/')\n                ORDER BY length(r.path) DESC LIMIT 1) AS root_folder,\n               s.series_type AS \"series_type: SeriesType\", s.season_folder, s.monitored,\n               s.monitor_new_items, s.use_scene_numbering, s.quality_profile_id, s.added,\n               array(SELECT t.tag_id FROM series_tags t WHERE t.series_id = s.id ORDER BY t.tag_id)\n                   AS \"tags!\",\n               (SELECT o.kind FROM orderings o WHERE o.series_id = s.id AND o.is_display) AS season_type,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tmdb') AS tmdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'imdb') AS imdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvrage') AS tvrage_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvmaze') AS tvmaze_id,\n               array(SELECT x.external_id FROM series_external_ids x\n                     WHERE x.series_id = s.id AND x.provider = 'mal' ORDER BY x.external_id) AS \"mal_ids!\",\n               array(SELECT x.external_id FROM series_external_ids x\n                     WHERE x.series_id = s.id AND x.provider = 'anilist' ORDER BY x.external_id) AS \"anilist_ids!\"\n        FROM series s\n        WHERE $1::int4[] IS NULL OR s.id = ANY($1)\n        ORDER BY s.sort_title, s.id\n        ",
   "describe": {
     "columns": [
       {
@@ -236,14 +236,9 @@
       },
       {
         "ordinal": 21,
-        "name": "root_folder_path?",
+        "name": "root_folder",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "root_folders",
-            "name": "path"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 22,
@@ -404,7 +399,7 @@
       false,
       true,
       false,
-      false,
+      null,
       false,
       false,
       false,
@@ -423,5 +418,5 @@
       null
     ]
   },
-  "hash": "c9d35193e98a9c66015258b9dcf89a397a4b7d30bf4d0bfa1affc080770b5f8b"
+  "hash": "1354716fb83babdf74aad25f4ec6b06e2733201cd123a046c2443671c9db5073"
 }
