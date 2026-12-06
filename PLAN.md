@@ -271,6 +271,43 @@ Goal: v5 clients edit a series and monitor seasons and episodes. Upstream:
   episodes only when changed; switching season type with a file present;
   validation failures; 404s.
 
+## Step 6a: parser crate, regex layer, quality and language parsing (done)
+Goal: the `sonarr-parser` crate with upstream's quality and language parsing,
+proven on upstream's own test cases. Pure functions, no database. Upstream:
+`NzbDrone.Core/Parser/QualityParser.cs`, `LanguageParser.cs`, `IsoLanguages.cs`,
+`ParserCommon.cs`, `RegexReplace.cs`, `Qualities/{Quality,QualityModel,
+Revision,QualitySource,QualityDetectionSource}.cs`, `Languages/Language.cs`;
+tests `NzbDrone.Core.Test/ParserTests/{QualityParserFixture,
+ExtendedQualityParserRegex,LanguageParserFixture,IsoLanguagesFixture}.cs`.
+Decision D20.
+- Regex layer (`upstream_regex`): upstream's patterns verbatim on
+  `fancy-regex` (pure Rust; lookaround, variable-length lookbehind,
+  conditionals; all 190 upstream patterns compile). Two .NET behaviours added:
+  - capture history: a repeated group's every capture, as .NET's
+    `Group.Captures` (upstream reads them for multi-episode ranges, seasons,
+    alternate titles). Each repeated group is wrapped in a hidden group, and
+    its span is split back into units with the repeated part's own pattern,
+    matched against the full text so lookarounds see the same text. If the
+    split doesn't land exactly on the span's end, only the last capture is
+    reported, and a debug event logged.
+  - `IgnorePatternWhitespace` as .NET does it (whitespace inside `[...]`
+    kept), by stripping the pattern ourselves.
+- Models: `Quality` (upstream's ids, names, sources, resolutions),
+  `QualityModel` with `Revision` and detection sources, `Language` (ids and
+  names) and ISO language lookup. Serialized names match API v5's.
+- Test corpus: upstream's `[TestCase]` rows turned into Rust tables by a
+  script kept in the repo (`crates/sonarr-parser/corpus/convert.py`), so a
+  newer upstream can be re-converted; assertions ported by hand per fixture.
+  Any case that fails is listed with the reason in `corpus/DIFFERENCES.md`;
+  none is skipped silently.
+
+## Step 6b: title and episode parsing
+`Parser.cs` (`ParseTitle`, `ParsePath`, `ParseSeasonTitle`, normalization,
+`SeriesTitleInfo`), `ReleaseGroupParser`, `SceneChecker`,
+`ValidateParsedEpisodeInfo`, `SeasonNumbersFormatter`, with the remaining
+fixtures (single, multi, season, daily, absolute, anime, mini-series, crap,
+unicode, hashed, path, release group, sub group). Expand before starting.
+
 ## Later steps (order to be confirmed)
 parser and its test corpus; matching
 (D14: orderings, evidence, user-declared contents, multi-part seasons); download lifecycle state machine and download

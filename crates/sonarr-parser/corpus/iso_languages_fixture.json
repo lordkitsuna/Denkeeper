@@ -1,0 +1,202 @@
+{
+ "source": "NzbDrone.Core.Test/ParserTests/IsoLanguagesFixture.cs",
+ "methods": {
+  "should_return_iso_language_for_English": [
+   {
+    "args": [
+     "en"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "eng"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "en-US"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "en-GB"
+    ],
+    "named": {}
+   }
+  ],
+  "unknown_or_invalid_code_should_return_null": [
+   {
+    "args": [
+     "enus"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "enusa"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "wo"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "fr-CA"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_portuguese": [
+   {
+    "args": [
+     "pt"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "por"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "pt-PT"
+    ],
+    "named": {}
+   }
+  ],
+  "should_not_return_portuguese": [
+   {
+    "args": [
+     "de-AU"
+    ],
+    "named": {}
+   }
+  ],
+  "should_lookup_cze_via_alternate_iso_code_mapping": [
+   {
+    "args": [
+     "cze"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_urdu": [
+   {
+    "args": [
+     "ur"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "urd"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "ur-PK"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_romansh": [
+   {
+    "args": [
+     "rm"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "roh"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "rm-CH"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_georgian": [
+   {
+    "args": [
+     "ka"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "geo"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "kat"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "ka-GE"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_irish": [
+   {
+    "args": [
+     "ga"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "gle"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "ga-IE"
+    ],
+    "named": {}
+   }
+  ],
+  "should_find_iso_language_regardless_of_culture": [
+   {
+    "args": [
+     "IT",
+     "Italian"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "ITA",
+     "Italian"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "ID",
+     "Indonesian"
+    ],
+    "named": {}
+   }
+  ]
+ }
+}

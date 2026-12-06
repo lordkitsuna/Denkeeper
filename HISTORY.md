@@ -162,3 +162,18 @@ display-ordering-by-kind functions; `pending_add` now uses the latter. D19.
 Contract tests for every response; sending an unchanged season flag was
 confirmed not to touch episodes (a mutation that cascades anyway fails).
 
+## 2026-12-06: Step 6a, parser crate, quality and language parsing (cloud session)
+New crate `sonarr-parser`. `upstream_regex` runs upstream's .NET patterns on
+fancy-regex (pure Rust) with the .NET behaviours the parser relies on:
+capture history of repeated groups (repeated groups wrapped, spans split back
+into units), duplicate group names, named backreferences, .NET group
+numbering in replacements, `IgnorePatternWhitespace` keeping class whitespace,
+`Matches`/`Replace` iteration. All 190 upstream parser patterns compile (69
+with repeated groups). Ported: qualities, revisions and their ordering,
+`QualityParser`, media file extensions, languages, ISO 639 table (generated
+from upstream's source), `LanguageParser` with subtitle parsing. Upstream's
+test cases converted to JSON by `corpus/convert.py`: 320 quality, 208
+language and 29 ISO cases pass; 19 language cases wait for `ParseTitle`
+(6b), listed in `corpus/DIFFERENCES.md`. Mutations in both parsers were
+confirmed to fail the corpus. D20.
+

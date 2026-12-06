@@ -1,0 +1,19 @@
+[package]
+name = "sonarr-parser"
+description = "Release and file name parsing for sonarr-rs, ported from Sonarr's parser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fancy-regex = "0.21.0"
+serde = { version = "1.0.229", features = ["derive"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+serde_json = "1.0.154"

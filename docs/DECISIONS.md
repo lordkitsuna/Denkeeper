@@ -338,6 +338,25 @@ How the library (D13, D14) shows through `SeriesResource`, `SeasonResource` and
   `PUT /api/v5/episode/monitor` as upstream; unknown series, seasons and
   episodes answer 404 where upstream fails with a 500 for some of them.
 
+## D20. Release parsing on upstream's regexes (2026-12-06)
+- The parser ports upstream's regular expressions verbatim rather than
+  rewriting them: they encode years of release-name cases, and upstream's
+  ~1,800 test cases check the port. Engine: `fancy-regex` (pure Rust;
+  backtracking with lookaround, variable-length lookbehind and conditionals).
+  Every upstream parser pattern (190 at the reference commit) compiles.
+- .NET behaviours `fancy-regex` lacks are added in one layer
+  (`sonarr-parser::upstream_regex`), not worked around per pattern:
+  capture history of repeated groups, and .NET's `IgnorePatternWhitespace`
+  (whitespace inside character classes stays significant; Rust's `x` flag
+  would drop it).
+- Capture history splits a repeated group's span back into units by matching
+  the repeated part again from each unit's end. That matches .NET whenever
+  the units' own greedy matches tile the span, which holds for upstream's
+  episode, season and title repeats; when it doesn't, the last capture alone
+  is reported and the test corpus shows it.
+- Upstream's test cases are converted by a script, not retyped, and
+  deviations are listed in `corpus/DIFFERENCES.md`.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

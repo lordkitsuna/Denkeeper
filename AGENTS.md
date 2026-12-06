@@ -28,8 +28,8 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (editing series): fmt clean, clippy 0 warnings, 93 tests passed
-(sonarr-api 15, sonarr-db 9, sonarr-metadata 7 unit + 8 `tests/tmdb_client.rs`,
+Baseline (parser 6a): fmt clean, clippy 0 warnings, 108 tests passed
+(sonarr-api 15, sonarr-db 9, sonarr-parser 8 unit + 4 quality + 3 language corpus, sonarr-metadata 7 unit + 8 `tests/tmdb_client.rs`,
 sonarr-server 48 lib, 3 bin, 3 in `tests/listeners.rs`), 0 failed. Database
 suites: sonarr-db 23 (commands 15, library 8), sonarr-metadata refresh 7,
 api_v5 14 passed. No test calls TMDB: `tests/support` is a fake TMDB server,
@@ -90,6 +90,16 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/refresh.rs`: `refresh_series`: fetch everything, then one
     transaction (metadata, external ids, episodes, aired + episode-group orderings).
   - `tests/support/`: fake TMDB server; `tests/refresh.rs` (`db-tests`).
+- `crates/sonarr-parser/`: release and file name parsing, ported from
+  upstream (D20). Pure functions, no I/O.
+  - `src/upstream_regex.rs`: upstream's .NET patterns on fancy-regex, with
+    capture history, duplicate names, .NET numbering and extended mode.
+  - `src/quality.rs`, `src/language.rs`: upstream's quality and language
+    tables; `src/quality_parser.rs`, `src/language_parser.rs`: the parsers.
+  - `corpus/`: upstream's test cases as JSON (`convert.py` re-converts them),
+    `DIFFERENCES.md` lists any case that doesn't run and why.
+  - `tests/`: one file per upstream fixture; `tests/corpus/mod.rs` runs a
+    fixture and lists every failing case.
 - `crates/sonarr-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations).
   - `src/secret.rs`: `Secret`, a string kept out of logs.
