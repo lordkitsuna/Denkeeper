@@ -14,13 +14,11 @@ pub const MIN_SERVER_VERSION_NUM: i32 = 190_000;
 /// Migrations compiled into the binary.
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
-/// How to reach the database.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DatabaseOptions {
     /// `postgres://` URL. A Unix socket works too:
     /// `postgres:///sonarr?host=/run/postgresql`. Empty by default; must be set.
     pub url: Secret,
-    /// Pool size.
     pub max_connections: u32,
 }
 
@@ -33,30 +31,21 @@ impl Default for DatabaseOptions {
     }
 }
 
-/// Why [`Database::connect`] gave up.
 #[derive(Debug, thiserror::Error)]
 pub enum DatabaseError {
-    /// The URL doesn't parse.
     #[error("invalid database url: {0}")]
     InvalidUrl(sqlx::Error),
-    /// The server is older than PostgreSQL 19.
     #[error("PostgreSQL {found} is not supported; sonarr-rs needs PostgreSQL 19 or newer")]
-    ServerTooOld {
-        /// The server's version string.
-        found: String,
-    },
-    /// A migration failed.
+    ServerTooOld { found: String },
     #[error("migration failed: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
     /// `cancel` completed before the database answered.
     #[error("stopped while waiting for the database")]
     Cancelled,
-    /// Any other database failure.
     #[error(transparent)]
     Sqlx(#[from] sqlx::Error),
 }
 
-/// The server's version, as PostgreSQL reports it.
 #[derive(sqlx::FromRow)]
 struct ServerVersion {
     number: String,
@@ -138,7 +127,6 @@ impl Database {
         Self { pool }
     }
 
-    /// The connection pool.
     #[must_use]
     pub fn pool(&self) -> &PgPool {
         &self.pool

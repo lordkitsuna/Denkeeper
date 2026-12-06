@@ -14,7 +14,6 @@ use crate::commands::command::{Command, Outcome};
 use crate::commands::queue;
 use crate::commands::registry::Registry;
 
-/// How a [`Worker`] runs.
 #[derive(Debug, Clone)]
 pub struct WorkerOptions {
     /// Commands run at once (Sonarr's executor uses 3 threads).

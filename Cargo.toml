@@ -11,8 +11,6 @@ repository = "https://github.com/lordkitsuna/sonarr-rs"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
-# STYLE.md, Docs: document public items.
-missing_docs = "warn"
 
 # STYLE.md rules marked [lint]. Beyond clippy's default set (which already
 # covers ptr_arg, should_implement_trait, derivable_impls, new_ret_no_self,

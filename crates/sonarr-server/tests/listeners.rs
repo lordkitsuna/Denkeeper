@@ -28,7 +28,6 @@ fn config(socket: Option<&Path>, tcp: Option<&str>, url_base: &str) -> Config {
     .unwrap()
 }
 
-/// A response as read off the wire.
 struct RawResponse {
     status: u16,
     /// Status line and headers, unparsed.

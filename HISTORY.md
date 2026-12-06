@@ -45,8 +45,9 @@ Also recorded D10 (pack-first season search) and its evidence in FINDINGS.md.
 Replaced the placeholder STYLE.md with the owner's guide; its project-specific
 rules moved to AGENTS.md "Project conventions". Lints for the [lint] rules added
 to `[workspace.lints]` plus `clippy.toml` (unwrap in tests, disallowed
-catch_unwind and poisoned-mutex access), and rustc `missing_docs` to enforce
-"document public items". Code changes, behaviour unchanged: sonarr-db `lib.rs` and
+catch_unwind and poisoned-mutex access). "Document public items" is a review
+rule in AGENTS.md instead of `missing_docs`: the lint made about 90 docs that
+only restated names, which were removed. Code changes, behaviour unchanged: sonarr-db `lib.rs` and
 `commands/mod.rs` reduced to declarations and re-exports (`database.rs`,
 `secret.rs`, `command.rs`, `queue.rs`, `registry.rs`); `forwarded.rs` renamed
 `client_info.rs`; free functions called through their modules; trait imports
@@ -54,4 +55,4 @@ moved into functions; `impl Into` parameters dropped; explicit `parse::<T>()`;
 `FixedHealth` a two-variant enum instead of a bool; `Default` for the config
 structs (tested against an empty config); named structs instead of tuples
 (`UnixBinding`, test response helpers); a combinator chain rewritten as a loop;
-`Server::tcp_addr` renamed `tcp_address`; docs on every public item.
+`Server::tcp_addr` renamed `tcp_address`; docs only where they add information.

@@ -28,8 +28,7 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (style pass): fmt clean, clippy 0 warnings (STYLE.md lints and
-`missing_docs` on), 48 tests passed (sonarr-db 6 unit; sonarr-server 36 lib
+Baseline (style pass): fmt clean, clippy 0 warnings (STYLE.md lints on), 48 tests passed (sonarr-db 6 unit; sonarr-server 36 lib
 unit, 3 bin unit, 3 in `tests/listeners.rs`), 0 failed. Database suite: 15 passed.
 
 Database suite: needs a PostgreSQL 19 server; never commit connection details.
@@ -111,6 +110,13 @@ do that review yourself). Project-specific additions:
   may differ. Convert at the edge.
 - Logging: `tracing` with structured fields; never secrets.
 - Unit tests beside the code (`mod tests`); cross-crate and HTTP tests in `tests/`.
+- Doc comments (review rule, not a lint; the owner chose this over
+  `missing_docs`): document an item when its name and type leave something
+  out: units, invariants, why it exists, how it maps to Sonarr or API v5, edge
+  cases, what it does on failure, when it panics. Every module gets a `//!`
+  line, and public functions with real behaviour get a `///`. Don't write a doc
+  that restates the name (`/// When it was queued.` on `queued_at`); delete such
+  docs in review.
 
 ## Rules
 - Never print, copy or commit secrets (`.env`, API keys, connection strings).

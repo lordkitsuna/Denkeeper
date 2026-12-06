@@ -14,14 +14,12 @@ use crate::commands::command::{Command, CommandFlags, NewCommand, Priority, Trig
 /// command's `exception` field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandError {
-    /// What went wrong, for the user.
     pub message: String,
     /// Detail for the command's `exception` field.
     pub detail: Option<String>,
 }
 
 impl CommandError {
-    /// A failure with a message and no detail.
     #[must_use]
     pub fn new(message: String) -> Self {
         Self {
@@ -41,7 +39,6 @@ type Handler = Arc<dyn Fn(Command) -> HandlerFuture + Send + Sync>;
 pub struct Definition {
     /// Canonical name, as Sonarr spells it (`RefreshSeries`).
     pub name: String,
-    /// How it may run next to other commands.
     pub flags: CommandFlags,
     /// Runs allowed before a command whose worker keeps dying is `orphaned`.
     pub max_attempts: i32,
@@ -49,7 +46,6 @@ pub struct Definition {
 }
 
 impl Definition {
-    /// Starts the handler on `command`.
     pub(crate) fn start(&self, command: Command) -> HandlerFuture {
         (self.handler)(command)
     }
@@ -65,7 +61,6 @@ impl fmt::Debug for Definition {
     }
 }
 
-/// No definition has this name.
 #[derive(Debug, thiserror::Error)]
 #[error("unknown command: {0}")]
 pub struct UnknownCommand(pub String);
@@ -78,7 +73,6 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// An empty registry.
     #[must_use]
     pub fn new() -> Self {
         Self::default()

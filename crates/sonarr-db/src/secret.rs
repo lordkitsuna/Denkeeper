@@ -8,7 +8,6 @@ use std::fmt;
 pub struct Secret(String);
 
 impl Secret {
-    /// Wraps `value`.
     #[must_use]
     pub fn new(value: String) -> Self {
         Self(value)

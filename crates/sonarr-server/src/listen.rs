@@ -7,23 +7,14 @@ use std::path::{Path, PathBuf};
 
 use tokio::net::{TcpListener, UnixListener};
 
-/// Why a listener couldn't be bound.
 #[derive(Debug, thiserror::Error)]
 pub enum ListenError {
-    /// Something other than a socket is at the socket path.
     #[error("{0} exists and is not a socket; refusing to replace it")]
     NotASocket(PathBuf),
-    /// Another process answers on the socket.
     #[error("{0} is in use by a running process")]
     SocketInUse(PathBuf),
-    /// The operating system refused.
     #[error("cannot bind {what}: {source}")]
-    Io {
-        /// What was being bound or changed.
-        what: String,
-        /// The error it returned.
-        source: io::Error,
-    },
+    Io { what: String, source: io::Error },
 }
 
 fn io_error(what: String) -> impl FnOnce(io::Error) -> ListenError {
@@ -38,7 +29,6 @@ pub struct SocketFile {
 }
 
 impl SocketFile {
-    /// Where the socket file is.
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
@@ -57,10 +47,8 @@ impl Drop for SocketFile {
     }
 }
 
-/// A bound Unix socket and the guard that removes its file.
 #[derive(Debug)]
 pub struct UnixBinding {
-    /// The listener to serve on.
     pub listener: UnixListener,
     /// Removes the socket file when dropped; keep it until serving stops.
     pub file: SocketFile,
@@ -108,7 +96,6 @@ pub fn bind_unix(path: &Path, mode: u32) -> Result<UnixBinding, ListenError> {
     Ok(UnixBinding { listener, file })
 }
 
-/// Binds the TCP fallback listener.
 pub async fn bind_tcp(address: SocketAddr) -> Result<TcpListener, ListenError> {
     TcpListener::bind(address)
         .await

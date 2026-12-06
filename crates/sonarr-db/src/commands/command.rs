@@ -9,11 +9,9 @@ use serde_json::Value;
 #[serde(rename_all = "camelCase")]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum Status {
-    /// Waiting to be claimed.
     Queued,
     /// Claimed by a worker, which holds its lease.
     Started,
-    /// Ran to the end.
     Completed,
     /// The handler reported an error or panicked.
     Failed,
@@ -32,11 +30,8 @@ pub enum Status {
 #[serde(rename_all = "camelCase")]
 #[repr(i16)]
 pub enum Priority {
-    /// Runs after everything else.
     Low = -1,
-    /// The default.
     Normal = 0,
-    /// Runs before everything else.
     High = 1,
 }
 
@@ -45,11 +40,9 @@ pub enum Priority {
 #[serde(rename_all = "camelCase")]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum Trigger {
-    /// Not recorded.
     Unspecified,
     /// A user, through the UI or the API.
     Manual,
-    /// The scheduler.
     Scheduled,
 }
 
@@ -60,9 +53,7 @@ pub enum Trigger {
 pub enum CommandResult {
     /// Not finished, or finished without a verdict.
     Unknown,
-    /// Completed.
     Successful,
-    /// Failed.
     Unsuccessful,
     /// Finished, but whether it worked can't be told (kept for API v5).
     Indeterminate,
@@ -111,23 +102,17 @@ pub struct CommandFlags {
 /// A row of the `commands` table (Sonarr's `CommandModel`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Command {
-    /// Database id, as API v5 shows it.
     pub id: i32,
     /// Canonical command name (`RefreshSeries`).
     pub name: String,
     /// Command-specific arguments (a JSON object).
     pub body: Value,
-    /// Claim order relative to other queued commands.
     pub priority: Priority,
-    /// What queued it.
     pub trigger: Trigger,
-    /// Where it is in its life.
     pub status: Status,
-    /// Verdict once finished.
     pub result: CommandResult,
     /// Latest progress or completion message for the user.
     pub message: Option<String>,
-    /// Failure detail, when it failed.
     pub exception: Option<String>,
     /// See [`CommandFlags::requires_disk_access`].
     pub requires_disk_access: bool,
@@ -139,15 +124,11 @@ pub struct Command {
     pub send_updates_to_client: bool,
     /// Whether finishing it updates its scheduled task's last run time.
     pub update_scheduled_task: bool,
-    /// User agent of the API client that queued it.
     pub client_user_agent: Option<String>,
-    /// When it was queued.
     pub queued_at: DateTime<Utc>,
     /// When its current or last run started.
     pub started_at: Option<DateTime<Utc>>,
-    /// When it finished.
     pub ended_at: Option<DateTime<Utc>>,
-    /// When `status` last changed.
     pub state_changed_at: DateTime<Utc>,
     /// Runs started so far, interrupted shutdown runs not counted.
     pub attempts: i32,
@@ -160,22 +141,16 @@ pub struct Command {
 /// name and flags come from the command's definition.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewCommand {
-    /// Canonical command name.
     pub name: String,
     /// Command-specific arguments as a JSON object. Sort lists whose order
     /// doesn't matter (ids), since duplicates are detected on the exact value.
     pub body: Value,
-    /// Claim order relative to other queued commands.
     pub priority: Priority,
-    /// What is queuing it.
     pub trigger: Trigger,
-    /// How it may run next to other commands.
     pub flags: CommandFlags,
-    /// Whether the UI shows its progress.
     pub send_updates_to_client: bool,
     /// Whether finishing it updates its scheduled task's last run time.
     pub update_scheduled_task: bool,
-    /// User agent of the API client queuing it.
     pub client_user_agent: Option<String>,
     /// Runs allowed before an unresponsive command ends as orphaned.
     pub max_attempts: i32,
@@ -184,7 +159,6 @@ pub struct NewCommand {
 /// Result of [`push`](crate::commands::push).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pushed {
-    /// Queued as a new command.
     Created(Command),
     /// An identical command was already queued or running; it is returned
     /// instead of queuing a second one (Sonarr's `Push`).
@@ -192,7 +166,6 @@ pub enum Pushed {
 }
 
 impl Pushed {
-    /// The command, new or existing.
     #[must_use]
     pub fn command(&self) -> &Command {
         match self {
@@ -204,14 +177,10 @@ impl Pushed {
 /// How a run ended, reported by the worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    /// The handler finished.
     Completed {
-        /// Completion message for the user, if any.
         message: Option<String>,
     },
-    /// The handler failed or panicked.
     Failed {
-        /// What went wrong, for the user.
         message: String,
         /// Detail for the `exception` field.
         exception: Option<String>,

@@ -31,7 +31,6 @@ pub struct PingResource {
 
 /// Something `/ping` can ask "are you working?".
 pub trait HealthCheck: Send + Sync + 'static {
-    /// `true` when healthy.
     fn check(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>>;
 }
 
@@ -52,9 +51,7 @@ impl HealthCheck for sonarr_db::Database {
 /// A fixed answer, for tests and tools that run without a database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FixedHealth {
-    /// Always passes.
     Healthy,
-    /// Always fails.
     Unhealthy,
 }
 
@@ -72,7 +69,6 @@ pub struct PingState {
 }
 
 impl PingState {
-    /// Checks `health`, nothing cached yet.
     #[must_use]
     pub fn new(health: Arc<dyn HealthCheck>) -> Self {
         Self {
@@ -104,7 +100,6 @@ impl PingState {
     }
 }
 
-/// The `/ping` handler.
 pub async fn ping(State(state): State<Arc<PingState>>) -> (StatusCode, Json<PingResource>) {
     if state.healthy().await {
         (

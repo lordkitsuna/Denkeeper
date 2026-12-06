@@ -113,7 +113,6 @@ mod tests {
         router(&config(url_base), Arc::new(FixedHealth::Healthy))
     }
 
-    /// What a test request got back.
     struct Sent {
         status: StatusCode,
         location: Option<String>,

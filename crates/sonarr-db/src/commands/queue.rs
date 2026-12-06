@@ -16,16 +16,13 @@ pub const NOTIFY_CHANNEL: &str = "sonarr_commands";
 /// claim itself can't interleave between workers. Arbitrary, fixed.
 const CLAIM_LOCK_KEY: i64 = 0x736f_6e61_7272_0001;
 
-/// Why [`cancel`] refused.
 #[derive(Debug, thiserror::Error)]
 pub enum CancelError {
-    /// No command has this id.
     #[error("command {0} not found")]
     NotFound(i32),
     /// Sonarr answers 409 Conflict ("Unable to cancel task").
     #[error("command {0} is not queued")]
     NotQueued(i32),
-    /// The database failed.
     #[error(transparent)]
     Sqlx(#[from] sqlx::Error),
 }
@@ -251,9 +248,7 @@ pub async fn release_owned(pool: &PgPool, owner: Uuid) -> Result<u64, sqlx::Erro
 /// Counts from [`recover_expired`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Recovered {
-    /// Put back in the queue for another attempt.
     pub requeued: u64,
-    /// Out of attempts; ended as orphaned.
     pub orphaned: u64,
 }
 
@@ -322,7 +317,6 @@ pub async fn cancel(pool: &PgPool, id: i32) -> Result<Command, CancelError> {
     }
 }
 
-/// The command with this id, if any.
 pub async fn get(pool: &PgPool, id: i32) -> Result<Option<Command>, sqlx::Error> {
     sqlx::query_as!(
         Command,

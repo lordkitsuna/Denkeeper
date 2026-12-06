@@ -20,25 +20,19 @@ pub const DEFAULT_TCP_BIND: SocketAddr =
 /// Owner and group may connect; nginx joins through the group.
 pub const DEFAULT_SOCKET_MODE: u32 = 0o660;
 
-/// Log filter when none is configured.
 pub const DEFAULT_LOG_LEVEL: &str = "info";
 
-/// Database pool size when none is configured.
 pub const DEFAULT_DATABASE_MAX_CONNECTIONS: u32 = 10;
 
 /// Fully resolved configuration. `Default` is what an empty file and
 /// environment give.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
-    /// Listeners and HTTP behaviour.
     pub server: ServerConfig,
-    /// The PostgreSQL connection.
     pub database: DatabaseConfig,
-    /// Logging.
     pub log: LogConfig,
 }
 
-/// Listeners and HTTP behaviour.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
     /// Unix socket nginx proxies to. The primary listener (D4).
@@ -66,13 +60,11 @@ impl Default for ServerConfig {
     }
 }
 
-/// The PostgreSQL connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DatabaseConfig {
     /// `postgres://` URL; holds the password, so never logged. Required to run,
     /// checked at startup rather than here so tests can build configs without one.
     pub url: Option<Secret>,
-    /// Pool size.
     pub max_connections: u32,
 }
 
@@ -85,7 +77,6 @@ impl Default for DatabaseConfig {
     }
 }
 
-/// Logging.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogConfig {
     /// A `tracing` filter directive such as `info` or `sonarr_server=debug`.
@@ -100,28 +91,20 @@ impl Default for LogConfig {
     }
 }
 
-/// Why the configuration couldn't be loaded.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    /// The file couldn't be read.
     #[error("cannot read config file {path}: {source}")]
     Read {
-        /// The file.
         path: PathBuf,
-        /// What reading it returned.
         source: std::io::Error,
     },
     /// The file isn't valid TOML or has unknown keys.
     #[error("invalid config file: {0}")]
     Parse(#[from] toml::de::Error),
-    /// A value is out of range or malformed.
     #[error("invalid {field} {value:?}: {reason}")]
     Invalid {
-        /// The setting.
         field: &'static str,
-        /// The value given.
         value: String,
-        /// What's wrong with it.
         reason: String,
     },
 }

@@ -26,7 +26,6 @@ use tokio::net::{TcpListener, UnixListener};
 pub enum Peer {
     /// The Unix socket: a local process with access to the socket file (nginx).
     Unix,
-    /// TCP, from this address.
     Tcp(SocketAddr),
 }
 
@@ -67,7 +66,6 @@ impl TrustedProxies {
         Self { networks }
     }
 
-    /// Whether forwarded headers from `ip` are believed.
     #[must_use]
     pub fn is_trusted(&self, ip: IpAddr) -> bool {
         // An IPv4 client on a dual-stack socket shows up as ::ffff:a.b.c.d.
