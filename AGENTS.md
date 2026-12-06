@@ -26,14 +26,24 @@ cargo test --workspace --locked
 ```
 CI (`.github/workflows/ci.yml`) runs the same three commands.
 
-Baseline (bootstrap): fmt clean, clippy 0 warnings, 1 test passed, 0 failed.
+Baseline (server shell): fmt clean, clippy 0 warnings, 37 tests passed
+(31 lib unit, 3 bin unit, 3 integration in `tests/listeners.rs`), 0 failed.
 
 Database tests (from PLAN.md step 2 on) will need a PostgreSQL 19 server and
 `DATABASE_URL`; never commit connection details. Run them separately from the
 regular suite, never in parallel with it.
 
 ## Codebase map
-- `crates/sonarr-server/`: the `sonarr-rs` binary. Placeholder for now.
+- `crates/sonarr-server/`: the `sonarr-rs` binary and its library.
+  - `src/main.rs`: arguments, logging, runtime, SIGINT/SIGTERM.
+  - `src/config.rs`: TOML file plus `SONARR_RS_*` environment overrides.
+  - `src/listen.rs`: Unix socket (stale-file handling, mode) and TCP binding.
+  - `src/server.rs`: serves one router on every listener, graceful shutdown.
+  - `src/app.rs`: the router, URL base handling.
+  - `src/forwarded.rs`: connection peer and trusted `X-Forwarded-*` → `ClientInfo`.
+  - `src/ping.rs`: `GET`/`HEAD /ping`.
+  - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
+- `docs/config.example.toml`, `docs/nginx.example.conf`: deployment examples.
 - `docs/DECISIONS.md`: architecture decisions and lasting gotchas.
 - `PLAN.md`: roadmap; read only the section for the current step.
 - `PROGRESS.md`: `## State` and `## Next` only.

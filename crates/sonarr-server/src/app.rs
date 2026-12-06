@@ -1,0 +1,217 @@
+//! The axum router shared by every listener.
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::{Request, State};
+use axum::http::{StatusCode, Uri, header};
+use axum::middleware::{Next, from_fn_with_state};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use tower::Layer;
+
+use crate::config::ServerConfig;
+use crate::forwarded::{TrustedProxies, client_info_layer};
+use crate::ping;
+
+/// Builds the application router for `config`.
+pub fn router(config: &ServerConfig) -> Router {
+    let trusted = Arc::new(TrustedProxies::new(config.trusted_networks.clone()));
+    let routes = Router::new()
+        .route("/ping", get(ping::ping))
+        .fallback(not_found)
+        .layer(from_fn_with_state(trusted, client_info_layer));
+
+    if config.url_base.is_empty() {
+        return routes;
+    }
+
+    // Not `Router::nest`: it doesn't match the base with a trailing slash, so
+    // `/sonarr/` fell through to the redirect and went to `/sonarr/sonarr/`. The
+    // base is stripped before routing instead, as Sonarr's `UsePathBase` does.
+    let base: Arc<str> = config.url_base.as_str().into();
+    let with_base = from_fn_with_state(base, url_base_layer).layer(routes);
+    Router::new().fallback_service(with_base)
+}
+
+async fn not_found() -> StatusCode {
+    StatusCode::NOT_FOUND
+}
+
+/// Strips the URL base before routing. A request outside the base gets a 307 to
+/// the same path and query under it (Sonarr's `UrlBaseMiddleware`). The
+/// `Location` is relative to the host, so it is right whatever host and scheme
+/// nginx served.
+async fn url_base_layer(
+    State(base): State<Arc<str>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let uri = request.uri();
+    let inside = uri
+        .path()
+        .strip_prefix(&*base)
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'));
+
+    let Some(rest) = inside else {
+        let path_and_query = uri.path_and_query().map_or("/", |pq| pq.as_str());
+        return (
+            StatusCode::TEMPORARY_REDIRECT,
+            [(header::LOCATION, format!("{base}{path_and_query}"))],
+        )
+            .into_response();
+    };
+
+    let rest = if rest.is_empty() { "/" } else { rest };
+    let path_and_query = match uri.query() {
+        Some(query) => format!("{rest}?{query}"),
+        None => rest.to_owned(),
+    };
+    let mut parts = uri.clone().into_parts();
+    let rewritten = path_and_query.parse().ok().and_then(|pq| {
+        parts.path_and_query = Some(pq);
+        Uri::from_parts(parts).ok()
+    });
+    match rewritten {
+        Some(uri) => {
+            *request.uri_mut() = uri;
+            next.run(request).await
+        }
+        // Can't happen for a URI that parsed once; answer rather than panic.
+        None => StatusCode::BAD_REQUEST.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::forwarded::{ClientInfo, Peer};
+    use axum::body::{Body, to_bytes};
+    use axum::extract::ConnectInfo;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    fn config(url_base: &str) -> ServerConfig {
+        let env = [("SONARR_RS_URL_BASE", url_base.to_owned())];
+        Config::from_sources(None, |name| {
+            env.iter().find(|(k, _)| *k == name).map(|(_, v)| v.clone())
+        })
+        .unwrap()
+        .server
+    }
+
+    async fn send(router: Router, method: &str, uri: &str) -> (StatusCode, Option<String>, String) {
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let location = response
+            .headers()
+            .get(header::LOCATION)
+            .map(|v| v.to_str().unwrap().to_owned());
+        let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        (status, location, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn ping_answers_ok_json() {
+        let (status, _, body) = send(router(&config("")), "GET", "/ping").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, r#"{"status":"OK"}"#);
+    }
+
+    #[tokio::test]
+    async fn head_ping_has_no_body() {
+        let (status, _, body) = send(router(&config("")), "HEAD", "/ping").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, "");
+    }
+
+    #[tokio::test]
+    async fn unknown_path_is_404() {
+        let (status, _, _) = send(router(&config("")), "GET", "/nope").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn url_base_serves_under_the_base() {
+        let (status, _, body) = send(router(&config("/sonarr")), "GET", "/sonarr/ping").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, r#"{"status":"OK"}"#);
+    }
+
+    #[tokio::test]
+    async fn url_base_unknown_path_under_base_is_404_not_redirect() {
+        let (status, location, _) = send(router(&config("/sonarr")), "GET", "/sonarr/nope").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(location, None);
+    }
+
+    #[tokio::test]
+    async fn url_base_redirects_requests_outside_it() {
+        let (status, location, _) = send(router(&config("/sonarr")), "GET", "/ping?x=1").await;
+        assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(location.as_deref(), Some("/sonarr/ping?x=1"));
+
+        // A path that merely starts with the base's letters is outside it.
+        let (status, location, _) = send(router(&config("/sonarr")), "GET", "/sonarrx/ping").await;
+        assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(location.as_deref(), Some("/sonarr/sonarrx/ping"));
+    }
+
+    #[tokio::test]
+    async fn url_base_itself_is_inside_the_base() {
+        // Regression: `/sonarr/` used to redirect to `/sonarr/sonarr/`.
+        for path in ["/sonarr", "/sonarr/"] {
+            let (status, location, _) = send(router(&config("/sonarr")), "GET", path).await;
+            assert_eq!(location, None, "{path} must not redirect");
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path}: no root page yet");
+        }
+    }
+
+    #[tokio::test]
+    async fn url_base_keeps_the_query_string() {
+        let echo = Router::new().route("/q", get(|uri: Uri| async move { uri.to_string() }));
+        let base: Arc<str> = "/tv".into();
+        let app =
+            Router::new().fallback_service(from_fn_with_state(base, url_base_layer).layer(echo));
+        let (status, _, body) = send(app, "GET", "/tv/q?a=1&b=2").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, "/q?a=1&b=2");
+    }
+
+    #[tokio::test]
+    async fn client_info_is_attached_to_every_request() {
+        let echo = Router::new()
+            .route(
+                "/who",
+                get(
+                    |axum::Extension(info): axum::Extension<ClientInfo>| async move {
+                        format!("{:?} {}", info.ip, info.scheme)
+                    },
+                ),
+            )
+            .layer(axum::middleware::from_fn_with_state(
+                Arc::new(TrustedProxies::default()),
+                client_info_layer,
+            ));
+        let mut request = Request::builder()
+            .uri("/who")
+            .header("x-forwarded-for", "198.51.100.7")
+            .header("x-forwarded-proto", "https")
+            .body(Body::empty())
+            .unwrap();
+        request.extensions_mut().insert(ConnectInfo(Peer::Unix));
+        let response = echo.oneshot(request).await.unwrap();
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(&body[..], b"Some(198.51.100.7) https");
+    }
+}

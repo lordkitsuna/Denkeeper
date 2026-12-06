@@ -13,3 +13,20 @@ path = "src/main.rs"
 
 [lints]
 workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query", "form", "matched-path", "original-uri", "tracing"] }
+ipnet = "2.12.3"
+serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "io-util", "time", "sync"] }
+toml = "1.2.3"
+tower = { version = "0.5.3", default-features = false }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+
+[dev-dependencies]
+serde_json = "1.0.154"
+tempfile = "3.27.0"
+tower = { version = "0.5.3", default-features = false, features = ["util"] }

@@ -83,3 +83,11 @@ How we do it:
   removal turned off), we keep tracking it for later removal but don't list it in
   the queue. API v5's `TrackedDownloadState` enum is unchanged; we just stop
   returning finished items.
+
+## Gotchas
+
+### G1. Don't use `Router::nest` for the URL base (2026-12-06)
+axum 0.8's `nest("/sonarr", ..)` matches `/sonarr` but not `/sonarr/`, so the
+trailing-slash form fell through to the "outside the base" redirect and went to
+`/sonarr/sonarr/`. The base is stripped by `app::url_base_layer` before routing
+instead. Regression test: `app::tests::url_base_itself_is_inside_the_base`.
