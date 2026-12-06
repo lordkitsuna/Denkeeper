@@ -1,0 +1,14 @@
+{
+ "source": "NzbDrone.Core.Test/ParserTests/SubGroupParserFixture.cs",
+ "methods": {
+  "should_parse_sub_group_from_title_as_release_group": [
+   {
+    "args": [
+     "[GHOST][1080p] Series - 25 [BD HEVC 10bit Dual Audio AC3][AE0ADDBA]",
+     "GHOST"
+    ],
+    "named": {}
+   }
+  ]
+ }
+}

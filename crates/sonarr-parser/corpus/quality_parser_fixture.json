@@ -2072,5 +2072,175 @@
     "named": {}
    }
   ]
+ },
+ "sources": {
+  "SelfQualityParserCases": [
+   [
+    {
+     "ref": "Quality.SDTV"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.DVD"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.WEBDL480p"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.Bluray480p"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.Bluray576p"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.HDTV720p"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.HDTV1080p"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.HDTV2160p"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.WEBDL720p"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.WEBDL1080p"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.WEBDL2160p"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.Bluray720p"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.Bluray1080p"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.Bluray2160p"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.Bluray1080pRemux"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.Bluray2160pRemux"
+    }
+   ]
+  ],
+  "OtherSourceQualityParserCases": [
+   [
+    "SD TV",
+    {
+     "ref": "Quality.SDTV"
+    }
+   ],
+   [
+    "SD DVD",
+    {
+     "ref": "Quality.DVD"
+    }
+   ],
+   [
+    "480p WEB-DL",
+    {
+     "ref": "Quality.WEBDL480p"
+    }
+   ],
+   [
+    "HD TV",
+    {
+     "ref": "Quality.HDTV720p"
+    }
+   ],
+   [
+    "1080p HD TV",
+    {
+     "ref": "Quality.HDTV1080p"
+    }
+   ],
+   [
+    "2160p HD TV",
+    {
+     "ref": "Quality.HDTV2160p"
+    }
+   ],
+   [
+    "720p WEB-DL",
+    {
+     "ref": "Quality.WEBDL720p"
+    }
+   ],
+   [
+    "1080p WEB-DL",
+    {
+     "ref": "Quality.WEBDL1080p"
+    }
+   ],
+   [
+    "2160p WEB-DL",
+    {
+     "ref": "Quality.WEBDL2160p"
+    }
+   ],
+   [
+    "720p BluRay",
+    {
+     "ref": "Quality.Bluray720p"
+    }
+   ],
+   [
+    "1080p BluRay",
+    {
+     "ref": "Quality.Bluray1080p"
+    }
+   ],
+   [
+    "2160p BluRay",
+    {
+     "ref": "Quality.Bluray2160p"
+    }
+   ],
+   [
+    "1080p Remux",
+    {
+     "ref": "Quality.Bluray1080pRemux"
+    }
+   ],
+   [
+    "2160p Remux",
+    {
+     "ref": "Quality.Bluray2160pRemux"
+    }
+   ]
+  ]
  }
 }

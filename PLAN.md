@@ -301,7 +301,7 @@ Decision D20.
   Any case that fails is listed with the reason in `corpus/DIFFERENCES.md`;
   none is skipped silently.
 
-## Step 6b: title and episode parsing
+## Step 6b: title and episode parsing (done)
 `Parser.cs` (`ParseTitle`, `ParsePath`, `ParseSeasonTitle`, normalization,
 `SeriesTitleInfo`), `ReleaseGroupParser`, `SceneChecker`,
 `ValidateParsedEpisodeInfo`, `SeasonNumbersFormatter`, with the remaining

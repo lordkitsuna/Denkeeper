@@ -8,18 +8,7 @@ use sonarr_parser::language::{IsoLanguage, Language};
 use sonarr_parser::language_parser::{
     parse_languages, parse_subtitle_language, parse_subtitle_language_information,
 };
-
-/// These assert on `Parser.ParseTitle(...).Languages`, which step 6b ports.
-const THROUGH_PARSE_TITLE: &[&str] = &[
-    "should_add_original_language_to_german_release_with_dl_tag",
-    "should_not_add_original_language_to_german_release_when_title_contains_web_dl",
-    "should_add_original_language_and_english_to_german_release_with_ml_tag",
-    "should_parse_original_title_from_release_name",
-    "should_parse_english_and_ukranian",
-    "should_parse_turkish_and_ukranian",
-    "should_parse_azerbaijani",
-    "should_parse_uzbek",
-];
+use sonarr_parser::title_parser::parse_title;
 
 /// `should_parse_language_<name>`: the result contains that language.
 fn single_language(method: &str) -> Option<Language> {
@@ -60,7 +49,37 @@ fn contains(result: &[Language], language: Language) -> Result<(), String> {
     }
 }
 
+/// Methods that parse the whole title and check exactly these languages.
+fn through_parse_title(method: &str) -> Option<Vec<Language>> {
+    Some(match method {
+        "should_add_original_language_to_german_release_with_dl_tag" => {
+            vec![Language::GERMAN, Language::ORIGINAL]
+        }
+        "should_not_add_original_language_to_german_release_when_title_contains_web_dl" => {
+            vec![Language::GERMAN]
+        }
+        "should_add_original_language_and_english_to_german_release_with_ml_tag" => {
+            vec![Language::GERMAN, Language::ORIGINAL, Language::ENGLISH]
+        }
+        "should_parse_original_title_from_release_name" => vec![Language::ORIGINAL],
+        "should_parse_english_and_ukranian" => vec![Language::UKRAINIAN, Language::ENGLISH],
+        "should_parse_turkish_and_ukranian" => vec![Language::UKRAINIAN, Language::TURKISH],
+        "should_parse_azerbaijani" => vec![Language::AZERBAIJANI],
+        "should_parse_uzbek" => vec![Language::UZBEK],
+        _ => return None,
+    })
+}
+
 fn check_language(method: &str, case: &Case) -> Option<Result<(), String>> {
+    if let Some(mut wanted) = through_parse_title(method) {
+        let Some(result) = parse_title(case.str(0)) else {
+            return Some(Err("didn't parse".to_owned()));
+        };
+        let mut got = result.languages;
+        got.sort_by_key(|language| language.id);
+        wanted.sort_by_key(|language| language.id);
+        return Some(expect_eq("languages", got, wanted));
+    }
     if let Some(mut wanted) = exact_languages(method) {
         let mut got = parse_languages(case.str(0));
         got.sort_by_key(|language| language.id);
@@ -148,7 +167,7 @@ fn check_iso(method: &str, case: &Case) -> Option<Result<(), String>> {
 fn language_parser_fixture() {
     run(
         &load(include_str!("../corpus/language_parser_fixture.json")),
-        THROUGH_PARSE_TITLE,
+        &[],
         check_language,
     );
 }

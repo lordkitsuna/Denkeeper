@@ -8,23 +8,26 @@ commit in `AGENTS.md` (GPLv3, Copyright Team Sonarr). Re-convert with:
 python3 corpus/convert.py <sonarr>/src/NzbDrone.Core.Test/ParserTests corpus <Fixture>...
 ```
 
-Every case runs in `tests/` unless it is listed below with the reason. Cases
-upstream marks `Ignore` are skipped as upstream skips them (none so far).
+`[TestCase]` rows and `TestCaseSource` lists (`object[]` fields) are both
+converted; commented-out cases are left out, as upstream doesn't run them.
+Every converted case runs in `tests/` unless it is listed below with the
+reason. Cases upstream marks `Ignore` are skipped as upstream skips them
+(none so far). Tests upstream writes without cases (`[Test]` methods) are
+ported by hand in the matching file under `tests/`.
 
 ## Waiting for a later step
 
-| Fixture | Methods | Cases | Why |
-|---|---|---|---|
-| `LanguageParserFixture` | `should_add_original_language_to_german_release_with_dl_tag`, `should_not_add_original_language_to_german_release_when_title_contains_web_dl`, `should_add_original_language_and_english_to_german_release_with_ml_tag`, `should_parse_original_title_from_release_name`, `should_parse_english_and_ukranian`, `should_parse_turkish_and_ukranian`, `should_parse_azerbaijani`, `should_parse_uzbek` | 19 | They call `Parser.ParseTitle`, ported in step 6b. |
+| Fixture | Why |
+|---|---|
+| `ValidateParsedEpisodeInfoFixture` | Checks a parse against a library series (`Series.SeriesType`); it moves with upstream's `ParsingService` into the matching step. |
 
 ## Behaving differently from upstream
 
-None.
+None. Two upstream tests are ported in spirit rather than literally:
 
-## Not converted (test sources written as code)
-
-`QualityParserFixture`'s `parsing_our_own_quality_enum_name` and
-`should_parse_quality_from_other_source` take `TestCaseSource` lists; they are
-ported by hand in `tests/quality_parser.rs`, with every entry.
-`LanguageParserFixture.should_parse_subtitle_language_regardless_of_culture`
-has no cases; it is ported by hand in `tests/language_parser.rs`.
+- `CrapParserFixture.should_not_parse_random` draws its random strings with
+  .NET's `System.Random`; the port uses a fixed-seed xorshift generator, so a
+  failure is repeatable. The property tested is the same.
+- `ParsedEpisodeInfoFixture` and `IsPossibleSpecialEpisodeFixture` build
+  `ParsedEpisodeInfo` objects by hand upstream; the port sets the same fields
+  on a parsed value (`tests/title_parser.rs`).
