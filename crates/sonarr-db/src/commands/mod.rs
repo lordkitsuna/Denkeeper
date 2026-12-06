@@ -15,7 +15,7 @@ pub use command::{
 };
 pub use queue::{
     CancelError, NOTIFY_CHANNEL, Recovered, cancel, claim, finish, get, heartbeat, list_recent,
-    push, recover_expired, release_owned, trim,
+    push, push_in, recover_expired, release_owned, trim,
 };
 pub use registry::{CommandError, Definition, HandlerResult, Registry, UnknownCommand};
 pub use worker::{Worker, WorkerOptions};

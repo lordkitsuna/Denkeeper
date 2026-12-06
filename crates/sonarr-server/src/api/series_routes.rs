@@ -86,11 +86,14 @@ pub async fn lookup(
             Some(library_resources.swap_remove(index))
         });
         resources.push(known.unwrap_or_else(|| {
-            SeriesResource::from_candidate(
+            let mut resource = SeriesResource::from_candidate(
                 candidate.tmdb_id,
                 &candidate.title_slug,
                 &candidate.metadata,
-            )
+            );
+            // The folder it would get, as upstream's lookup shows it.
+            resource.folder = Some(crate::naming::series_folder_name(&candidate.metadata.title));
+            resource
         }));
     }
     Ok(Json(resources))

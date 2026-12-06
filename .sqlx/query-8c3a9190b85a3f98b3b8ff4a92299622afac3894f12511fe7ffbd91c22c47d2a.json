@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE series SET monitor_new_items = $2, use_scene_numbering = $3 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8c3a9190b85a3f98b3b8ff4a92299622afac3894f12511fe7ffbd91c22c47d2a"
+}

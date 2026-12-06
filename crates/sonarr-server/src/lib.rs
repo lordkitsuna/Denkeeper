@@ -8,5 +8,6 @@ pub mod commands;
 pub mod config;
 pub mod disk;
 pub mod listen;
+pub mod naming;
 pub mod ping;
 pub mod server;

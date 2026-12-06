@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 use chrono::NaiveDate;
 use serde_json::{Value, json};
 use sonarr_db::library::{
-    self, ExternalProvider, NewEpisode, NewOrdering, NewOrderingEntry, OrderingProvider,
-    OrderingSeason, SeriesMetadata, SeriesStatus,
+    self, AppliedAdd, ExternalProvider, NewEpisode, NewOrdering, NewOrderingEntry,
+    OrderingProvider, OrderingSeason, SeriesMetadata, SeriesStatus,
 };
 use sonarr_db::sqlx::{self, PgConnection, PgPool};
 
@@ -32,6 +32,8 @@ pub struct RefreshReport {
     pub orderings: usize,
     /// External ids another series already has, left off this one.
     pub external_ids_skipped: Vec<String>,
+    /// The add choices this refresh applied, on a series' first refresh (D18).
+    pub applied_add: Option<AppliedAdd>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -241,6 +243,24 @@ async fn write(
         library::set_display_ordering(connection, series_id, official).await?;
     }
     report.orderings = current.len();
+
+    // A new series: the user's choices now that its episodes exist (D18).
+    let today = chrono::Utc::now().date_naive();
+    report.applied_add = library::apply_pending_add(connection, series_id, today).await?;
+    if let Some(applied) = &report.applied_add {
+        tracing::info!(
+            series_id,
+            monitored_episodes = applied.monitored_episodes,
+            seasons = ?applied.monitored_seasons,
+            "applied the choices made when the series was added"
+        );
+        if applied.search_for_missing_episodes || applied.search_for_cutoff_unmet_episodes {
+            tracing::info!(
+                series_id,
+                "searching after add waits for the search step; nothing searched"
+            );
+        }
+    }
     Ok(report)
 }
 
@@ -334,6 +354,12 @@ fn group_entries(
         }
     }
     (entries, seasons)
+}
+
+/// The series fields TMDB's details give, before seasons are fetched.
+#[must_use]
+pub fn metadata_from_details(details: &TvDetails) -> SeriesMetadata {
+    series_metadata(details, &[])
 }
 
 pub(crate) fn series_metadata(details: &TvDetails, seasons: &[SeasonDetails]) -> SeriesMetadata {
