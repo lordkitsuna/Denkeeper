@@ -1,5 +1,7 @@
 //! Episodes: content without numbers, read through the display ordering (D14).
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::{PgConnection, PgPool};
 
@@ -137,5 +139,74 @@ pub async fn episodes_numbered(
         episode,
     )
     .fetch_all(pool)
+    .await
+}
+
+/// The series' episodes that `provider` knows, by that provider's id.
+pub async fn episodes_by_external_id(
+    connection: &mut PgConnection,
+    series_id: i32,
+    provider: &str,
+) -> Result<HashMap<String, i32>, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT x.external_id, e.id
+        FROM episodes e JOIN episode_external_ids x ON x.episode_id = e.id AND x.provider = $2
+        WHERE e.series_id = $1
+        "#,
+        series_id,
+        provider,
+    )
+    .fetch_all(connection)
+    .await?;
+    let mut found = HashMap::with_capacity(rows.len());
+    for row in rows {
+        found.insert(row.external_id, row.id);
+    }
+    Ok(found)
+}
+
+/// Overwrites the provider's fields of an episode; monitoring and search state
+/// are the user's and stay.
+pub async fn update_episode(
+    connection: &mut PgConnection,
+    episode_id: i32,
+    new: &NewEpisode,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"
+        UPDATE episodes SET title = $2, overview = $3, air_date = $4, air_date_utc = $5,
+                            runtime = $6, finale_type = $7
+        WHERE id = $1
+        "#,
+        episode_id,
+        new.title,
+        new.overview,
+        new.air_date,
+        new.air_date_utc,
+        new.runtime,
+        new.finale_type,
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// Deletes those of `episode_ids` that no file holds; returns the ids deleted.
+/// The others stay (D8, D13: never lose track of a file's episode).
+pub async fn delete_episodes_without_files(
+    connection: &mut PgConnection,
+    episode_ids: &[i32],
+) -> Result<Vec<i32>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        DELETE FROM episodes e
+        WHERE e.id = ANY($1)
+          AND NOT EXISTS (SELECT 1 FROM episode_file_coverage c WHERE c.episode_id = e.id)
+        RETURNING e.id
+        "#,
+        episode_ids,
+    )
+    .fetch_all(connection)
     .await
 }

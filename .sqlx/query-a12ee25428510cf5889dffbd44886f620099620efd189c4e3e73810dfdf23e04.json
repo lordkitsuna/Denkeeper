@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO ordering_entries (ordering_id, episode_id, series_id, part, season_number,\n                                      episode_number, absolute_number)\n        SELECT $1, e.episode_id, (SELECT series_id FROM orderings WHERE id = $1),\n               e.part, e.season_number, e.episode_number, e.absolute_number\n        FROM unnest($2::int4[], $3::int2[], $4::int4[], $5::int4[], $6::int4[])\n             AS e(episode_id, part, season_number, episode_number, absolute_number)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array",
+        "Int2Array",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a12ee25428510cf5889dffbd44886f620099620efd189c4e3e73810dfdf23e04"
+}

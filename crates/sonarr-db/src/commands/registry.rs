@@ -31,7 +31,7 @@ impl CommandError {
 
 /// `Ok(message)`: completed, with an optional completion message.
 pub type HandlerResult = Result<Option<String>, CommandError>;
-pub(crate) type HandlerFuture = Pin<Box<dyn Future<Output = HandlerResult> + Send>>;
+pub type HandlerFuture = Pin<Box<dyn Future<Output = HandlerResult> + Send>>;
 type Handler = Arc<dyn Fn(Command) -> HandlerFuture + Send + Sync>;
 
 /// A command the worker knows how to run.
@@ -46,7 +46,9 @@ pub struct Definition {
 }
 
 impl Definition {
-    pub(crate) fn start(&self, command: Command) -> HandlerFuture {
+    /// Runs the handler on `command` outside the queue. The worker normally does
+    /// this; tests call it to exercise a handler directly.
+    pub fn start(&self, command: Command) -> HandlerFuture {
         (self.handler)(command)
     }
 }

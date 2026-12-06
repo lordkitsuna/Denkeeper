@@ -1,20 +1,22 @@
 # Progress
 
 ## State
-Steps 0 to 4 are done. `sonarr-rs` needs PostgreSQL 19, serves `/ping` and the
+Steps 0 to 5a are done. `sonarr-rs` needs PostgreSQL 19, serves `/ping` and the
 API v5 command endpoints behind API key auth, runs a persistent command queue,
-and has the library schema: series, episodes as content without numbers,
-orderings with merged and split entries, files with coverage (D13, D14). Nothing
-fills the library yet; there is no metadata client, parser or UI. Decisions D1 to
-D15 and gotchas G1, G2 in docs/DECISIONS.md.
+has the library schema (D13, D14), and can refresh a series from TMDB with the
+user's own key (`RefreshSeries`): episodes, the aired ordering and every TMDB
+episode-group ordering, TVDB/IMDb ids. There is still no way to add a series
+through the API and no UI. Decisions D1 to D15, gotchas G1 to G3.
 
 ## Next
-PLAN.md step 5, TMDB metadata. Expand its PLAN.md section first. Scope: a
-user-supplied TMDB key (config and later UI; D13), a TMDB client on rustls with
-rate limiting and attribution text kept for the About page, series search and
-details, refresh as a command that creates and updates episodes, the TMDB aired
-ordering and episode-group orderings, and series/episode external ids (TVDB ids
-via TMDB `external_ids`), never deleting an episode that has a file; then the
-read routes `GET /api/v5/series`, `/api/v5/series/{id}`, `/api/v5/episode` and
-`/api/v5/series/lookup`, contract-tested like the command routes. Tests must not
-call TMDB: record fixtures. Open question: none.
+PLAN.md step 5b, series and episode read routes. Expand its PLAN.md section
+first. Scope: `GET /api/v5/series`, `/api/v5/series/{id}`,
+`/api/v5/episode?seriesId=` (and `episodeIds`, `seasonNumber` filters as
+upstream), `/api/v5/episode/{id}`, `/api/v5/series/lookup?term=` (TMDB search;
+`tmdb:`/`tvdb:` prefixes as upstream). Map the library onto `SeriesResource`
+(`seasonType` = display ordering kind, `seasonTypes` from all orderings,
+seasons from the display ordering, statistics from coverage) and
+`EpisodeResource` (display numbers, `tvdbId` from episode external ids when
+present). Read upstream's `Sonarr.Api.V5/Series` and `Episodes` controllers and
+mappers first. Contract-test every response against the spec. Then adding a
+series (`POST /api/v5/series`) is the step after.

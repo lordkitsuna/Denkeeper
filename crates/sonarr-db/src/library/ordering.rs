@@ -116,3 +116,152 @@ pub async fn insert_entry(
     .await?;
     Ok(())
 }
+
+/// An ordering as stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ordering {
+    pub id: i32,
+    pub provider: OrderingProvider,
+    pub kind: String,
+    pub provider_ref: Option<String>,
+    pub name: String,
+    pub is_display: bool,
+}
+
+/// One season of an ordering, as the provider names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderingSeason {
+    pub season_number: i32,
+    pub title: Option<String>,
+}
+
+pub async fn orderings_of(
+    connection: &mut PgConnection,
+    series_id: i32,
+) -> Result<Vec<Ordering>, sqlx::Error> {
+    sqlx::query_as!(
+        Ordering,
+        r#"
+        SELECT id, provider AS "provider: OrderingProvider", kind, provider_ref, name, is_display
+        FROM orderings WHERE series_id = $1 ORDER BY id
+        "#,
+        series_id,
+    )
+    .fetch_all(connection)
+    .await
+}
+
+/// The id of the series' ordering with this provider, kind and reference,
+/// created if missing; its name is updated to `new.name`.
+pub async fn upsert_ordering(
+    connection: &mut PgConnection,
+    series_id: i32,
+    new: &NewOrdering,
+) -> Result<i32, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        INSERT INTO orderings (series_id, provider, kind, provider_ref, name)
+        VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT ON CONSTRAINT orderings_one_per_source DO UPDATE SET name = EXCLUDED.name
+        RETURNING id
+        "#,
+        series_id,
+        new.provider as OrderingProvider,
+        new.kind,
+        new.provider_ref,
+        new.name,
+    )
+    .fetch_one(connection)
+    .await
+}
+
+/// Replaces all entries of an ordering in one statement per step (delete, then
+/// one multi-row insert).
+pub async fn replace_entries(
+    connection: &mut PgConnection,
+    ordering_id: i32,
+    entries: &[NewOrderingEntry],
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "DELETE FROM ordering_entries WHERE ordering_id = $1",
+        ordering_id
+    )
+    .execute(&mut *connection)
+    .await?;
+    let mut episode_ids = Vec::with_capacity(entries.len());
+    let mut parts = Vec::with_capacity(entries.len());
+    let mut seasons = Vec::with_capacity(entries.len());
+    let mut numbers = Vec::with_capacity(entries.len());
+    let mut absolutes = Vec::with_capacity(entries.len());
+    for entry in entries {
+        episode_ids.push(entry.episode_id);
+        parts.push(entry.part);
+        seasons.push(entry.season_number);
+        numbers.push(entry.episode_number);
+        absolutes.push(entry.absolute_number);
+    }
+    sqlx::query!(
+        r#"
+        INSERT INTO ordering_entries (ordering_id, episode_id, series_id, part, season_number,
+                                      episode_number, absolute_number)
+        SELECT $1, e.episode_id, (SELECT series_id FROM orderings WHERE id = $1),
+               e.part, e.season_number, e.episode_number, e.absolute_number
+        FROM unnest($2::int4[], $3::int2[], $4::int4[], $5::int4[], $6::int4[])
+             AS e(episode_id, part, season_number, episode_number, absolute_number)
+        "#,
+        ordering_id,
+        &episode_ids,
+        &parts,
+        &seasons,
+        &numbers,
+        &absolutes as &[Option<i32>],
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// Makes the ordering's seasons exactly `seasons`, keeping the user's
+/// `monitored` choice on seasons that stay.
+pub async fn sync_ordering_seasons(
+    connection: &mut PgConnection,
+    ordering_id: i32,
+    seasons: &[OrderingSeason],
+) -> Result<(), sqlx::Error> {
+    let mut numbers = Vec::with_capacity(seasons.len());
+    let mut titles = Vec::with_capacity(seasons.len());
+    for season in seasons {
+        numbers.push(season.season_number);
+        titles.push(season.title.clone());
+    }
+    sqlx::query!(
+        "DELETE FROM ordering_seasons WHERE ordering_id = $1 AND NOT (season_number = ANY($2))",
+        ordering_id,
+        &numbers,
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        r#"
+        INSERT INTO ordering_seasons (ordering_id, season_number, title)
+        SELECT $1, s.season_number, s.title FROM unnest($2::int4[], $3::text[]) AS s(season_number, title)
+        ON CONFLICT (ordering_id, season_number) DO UPDATE SET title = EXCLUDED.title
+        "#,
+        ordering_id,
+        &numbers,
+        &titles as &[Option<String>],
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_ordering(
+    connection: &mut PgConnection,
+    ordering_id: i32,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!("DELETE FROM orderings WHERE id = $1", ordering_id)
+        .execute(connection)
+        .await?;
+    Ok(())
+}

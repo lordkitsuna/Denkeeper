@@ -456,3 +456,31 @@ async fn episodes_with_files_survive_and_series_deletion_cleans_up(pool: PgPool)
         assert_eq!(left, 0, "{table} should be empty after deleting the series");
     }
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn an_ordering_source_exists_once_per_series_even_without_a_reference(pool: PgPool) {
+    let mut connection = pool.acquire().await.unwrap();
+    let series = library::insert_series(&mut connection, &new_series("Show"))
+        .await
+        .unwrap();
+    let first = ordering(&mut connection, series, "official").await;
+    // Migration 4: NULL provider_ref no longer lets a second `official` in.
+    let new = NewOrdering {
+        provider: OrderingProvider::Tmdb,
+        kind: "official".to_owned(),
+        provider_ref: None,
+        name: "again".to_owned(),
+    };
+    assert!(
+        library::insert_ordering(&mut connection, series, &new)
+            .await
+            .is_err()
+    );
+    // Upsert finds the existing one and renames it.
+    assert_eq!(
+        library::upsert_ordering(&mut connection, series, &new)
+            .await
+            .unwrap(),
+        first
+    );
+}

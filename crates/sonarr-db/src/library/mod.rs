@@ -6,15 +6,18 @@ mod ordering;
 mod series;
 
 pub use episode::{
-    DisplayedEpisode, NewEpisode, displayed_episodes, episodes_numbered, insert_episode,
-    set_episode_external_id,
+    DisplayedEpisode, NewEpisode, delete_episodes_without_files, displayed_episodes,
+    episodes_by_external_id, episodes_numbered, insert_episode, set_episode_external_id,
+    update_episode,
 };
 pub use episode_file::{Coverage, NewEpisodeFile, insert_episode_file};
 pub use ordering::{
-    NewOrdering, NewOrderingEntry, OrderingProvider, insert_entry, insert_ordering,
-    set_display_ordering,
+    NewOrdering, NewOrderingEntry, Ordering, OrderingProvider, OrderingSeason, delete_ordering,
+    insert_entry, insert_ordering, orderings_of, replace_entries, set_display_ordering,
+    sync_ordering_seasons, upsert_ordering,
 };
 pub use series::{
-    ExternalProvider, MetadataProvider, NewSeries, Series, SeriesStatus, SeriesType, get_series,
-    insert_series, series_by_external_id, set_series_external_id,
+    ExternalProvider, MetadataProvider, NewSeries, Series, SeriesMetadata, SeriesStatus,
+    SeriesType, get_series, insert_series, series_by_external_id, series_external_id,
+    series_ids_by_provider, set_series_external_id, update_series_metadata,
 };

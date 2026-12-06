@@ -134,12 +134,41 @@ D14, with the integrity rules in the schema, and the queries the API will need
   file for an episode, deleting an episode that has a file) and display numbering
   for merged and split entries.
 
-## Step 5: TMDB metadata
-User-supplied TMDB key (D13); client (rustls, rate limits); series search and
-lookup; refresh that creates and updates episodes and orderings (aired order and
-episode groups) without ever deleting an episode that has a file; external ids
-(TVDB via TMDB). `/api/v5/series` and `/api/v5/episode` read routes,
-`/api/v5/series/lookup`.
+## Step 5a: TMDB client and series refresh (done)
+Goal: a series row with a TMDB id becomes a full library entry: episodes, the
+TMDB aired ordering, one ordering per TMDB episode group, external ids.
+- Config: `[metadata] tmdb_api_key` / `SONARR_RS_TMDB_API_KEY` (D13, user's own).
+  A v4 read access token (starts `eyJ`) is sent as `Authorization: Bearer`, a
+  v3 key as `api_key`.
+- New crate `sonarr-metadata`: TMDB client on reqwest/rustls; requests paced
+  (20 per second, under TMDB's limit); 429 honours `Retry-After`, 5xx retried
+  with backoff, both a bounded number of times. Endpoints: TV details with
+  `append_to_response=external_ids,episode_groups`, season details, episode
+  group details, TV search. Models keep only the fields used; everything
+  optional and unknown fields ignored, so TMDB additions never break parsing.
+- Refresh, in one transaction per series: cached series fields (title, status,
+  overview, network, years, genres, images as TMDB image URLs); external ids
+  (TVDB, IMDb, TVRage from TMDB, D13; an id another series already has is
+  skipped with a warning, not a failed refresh); episodes matched by their TMDB
+  episode id, inserted or updated; episodes gone from TMDB deleted only when no
+  file holds them, otherwise kept and reported; the `official` ordering rebuilt
+  from season/episode numbers; one ordering per episode group (kind from the
+  group type: absolute, dvd, digital, storyarc, production, tv, original), its
+  seasons from the groups and its entries from episode order; orderings no
+  longer offered removed (display falls back to `official`); a display
+  ordering set when there is none.
+- `RefreshSeries` command (Sonarr's name; `seriesIds` in the body, none = all),
+  failing with a clear message when no TMDB key is configured.
+- Tests: models parsed from fixtures; pacing and retries against a fake TMDB
+  server; refresh end to end on PostgreSQL with a fictional show served by the
+  fake server (create, then a changed second refresh: rename, removal with and
+  without a file, a dropped group). No test calls TMDB.
+
+## Step 5b: series and episode read routes
+`GET /api/v5/series`, `/api/v5/series/{id}`, `/api/v5/episode?seriesId=`,
+`/api/v5/episode/{id}`, `/api/v5/series/lookup` (TMDB search), mapping the
+library onto `SeriesResource`/`EpisodeResource` (display ordering numbers,
+`seasonType`/`seasonTypes`, statistics), contract-tested against the spec.
 
 ## Later steps (order to be confirmed)
 Adding series and series write routes; parser and its test corpus; matching

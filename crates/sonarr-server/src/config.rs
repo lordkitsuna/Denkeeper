@@ -31,7 +31,16 @@ pub struct Config {
     pub server: ServerConfig,
     pub database: DatabaseConfig,
     pub auth: AuthConfig,
+    pub metadata: MetadataConfig,
     pub log: LogConfig,
+}
+
+/// Metadata providers (D13).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MetadataConfig {
+    /// The user's own TMDB key: a v3 API key or a v4 read access token. Without
+    /// one, series can't be refreshed.
+    pub tmdb_api_key: Option<Secret>,
 }
 
 /// API authentication.
@@ -129,7 +138,27 @@ struct FileConfig {
     #[serde(default)]
     auth: FileAuth,
     #[serde(default)]
+    metadata: FileMetadata,
+    #[serde(default)]
     log: FileLog,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileMetadata {
+    tmdb_api_key: Option<String>,
+}
+
+// By hand so the key can't reach a log through `{:?}`.
+impl fmt::Debug for FileMetadata {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FileMetadata")
+            .field(
+                "tmdb_api_key",
+                &self.tmdb_api_key.as_ref().map(|_| "[redacted]"),
+            )
+            .finish()
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -249,6 +278,10 @@ impl Config {
             None => None,
         };
 
+        let tmdb_api_key = env("SONARR_RS_TMDB_API_KEY")
+            .or(file.metadata.tmdb_api_key)
+            .map(|key| Secret::new(key.trim().to_owned()));
+
         let url = env("SONARR_RS_DATABASE_URL")
             .or(file.database.url)
             .map(Secret::new);
@@ -287,6 +320,7 @@ impl Config {
                 max_connections,
             },
             auth: AuthConfig { api_key },
+            metadata: MetadataConfig { tmdb_api_key },
             log: LogConfig { level },
         })
     }
@@ -555,6 +589,24 @@ mod tests {
             !error.to_string().contains("has space"),
             "error shows the key: {error}"
         );
+    }
+
+    #[test]
+    fn tmdb_key_comes_from_file_or_environment_and_is_never_shown() {
+        assert_eq!(load(None, &[]).unwrap().metadata.tmdb_api_key, None);
+        let file = "[metadata]\ntmdb_api_key = \"filetmdb\"\n";
+        let config = load(Some(file), &[]).unwrap();
+        assert_eq!(
+            config.metadata.tmdb_api_key.as_ref().unwrap().expose(),
+            "filetmdb"
+        );
+        let config = load(Some(file), &[("SONARR_RS_TMDB_API_KEY", "envtmdb")]).unwrap();
+        assert_eq!(
+            config.metadata.tmdb_api_key.as_ref().unwrap().expose(),
+            "envtmdb"
+        );
+        let shown = format!("{config:?}");
+        assert!(!shown.contains("envtmdb"), "TMDB key leaked into {shown}");
     }
 
     #[test]

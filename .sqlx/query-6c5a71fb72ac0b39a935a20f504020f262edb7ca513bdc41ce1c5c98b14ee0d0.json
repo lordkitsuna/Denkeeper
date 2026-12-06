@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM ordering_seasons WHERE ordering_id = $1 AND NOT (season_number = ANY($2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6c5a71fb72ac0b39a935a20f504020f262edb7ca513bdc41ce1c5c98b14ee0d0"
+}

@@ -191,3 +191,95 @@ pub async fn series_by_external_id(
     .fetch_optional(pool)
     .await
 }
+
+/// What a metadata refresh writes onto a series. Everything here is the
+/// provider's; the user's settings are never touched by a refresh.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SeriesMetadata {
+    pub title: String,
+    pub sort_title: String,
+    pub clean_title: String,
+    pub original_title: Option<String>,
+    pub status: Option<SeriesStatus>,
+    pub overview: Option<String>,
+    pub network: Option<String>,
+    pub year: Option<i32>,
+    /// Minutes.
+    pub runtime: Option<i32>,
+    pub first_aired: Option<chrono::NaiveDate>,
+    pub last_aired: Option<chrono::NaiveDate>,
+    pub genres: Vec<String>,
+    pub original_country: Option<String>,
+    pub original_language: Option<String>,
+    /// API v5 `MediaCover` objects.
+    pub images: serde_json::Value,
+    /// API v5 `Ratings` (`votes`, `value`).
+    pub ratings: Option<serde_json::Value>,
+}
+
+/// Writes refreshed metadata and stamps `last_refreshed`; `false` if the series
+/// is gone.
+pub async fn update_series_metadata(
+    connection: &mut PgConnection,
+    series_id: i32,
+    metadata: &SeriesMetadata,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        r#"
+        UPDATE series SET
+            title = $2, sort_title = $3, clean_title = $4, original_title = $5,
+            status = coalesce($6, status), overview = $7, network = $8, year = $9, runtime = $10,
+            first_aired = $11, last_aired = $12, genres = $13, original_country = $14,
+            original_language = $15, images = $16, ratings = $17, last_refreshed = now()
+        WHERE id = $1
+        "#,
+        series_id,
+        metadata.title,
+        metadata.sort_title,
+        metadata.clean_title,
+        metadata.original_title,
+        metadata.status as Option<SeriesStatus>,
+        metadata.overview,
+        metadata.network,
+        metadata.year,
+        metadata.runtime,
+        metadata.first_aired,
+        metadata.last_aired,
+        &metadata.genres,
+        metadata.original_country,
+        metadata.original_language,
+        metadata.images,
+        metadata.ratings,
+    )
+    .execute(connection)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// The series' id at `provider`, if recorded.
+pub async fn series_external_id(
+    pool: &PgPool,
+    series_id: i32,
+    provider: ExternalProvider,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT external_id FROM series_external_ids WHERE series_id = $1 AND provider = $2",
+        series_id,
+        provider.as_str(),
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// Ids of the series whose metadata comes from `provider`, in id order.
+pub async fn series_ids_by_provider(
+    pool: &PgPool,
+    provider: MetadataProvider,
+) -> Result<Vec<i32>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT id FROM series WHERE metadata_provider = $1 ORDER BY id",
+        provider as MetadataProvider,
+    )
+    .fetch_all(pool)
+    .await
+}

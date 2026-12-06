@@ -26,6 +26,7 @@ Options:
 Environment overrides: SONARR_RS_SOCKET_PATH, SONARR_RS_SOCKET_MODE,
 SONARR_RS_TCP_BIND, SONARR_RS_URL_BASE, SONARR_RS_TRUSTED_NETWORKS,
 SONARR_RS_DATABASE_URL, SONARR_RS_DATABASE_MAX_CONNECTIONS, SONARR_RS_API_KEY,
+SONARR_RS_TMDB_API_KEY,
 SONARR_RS_LOG_LEVEL (RUST_LOG, if set, wins over the log level).";
 
 fn version_line() -> String {
@@ -164,7 +165,25 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
             return Ok(());
         }
 
-        let registry = Arc::new(sonarr_server::commands::registry(database.pool().clone()));
+        let tmdb = match &config.metadata.tmdb_api_key {
+            Some(key) => {
+                tracing::info!("TMDB: key configured");
+                Some(Arc::new(
+                    sonarr_metadata::tmdb::TmdbClient::new(key.clone())
+                        .context("setting up the TMDB client")?,
+                ))
+            }
+            None => {
+                tracing::warn!(
+                    "TMDB: no key configured ([metadata] tmdb_api_key or SONARR_RS_TMDB_API_KEY); series can't be refreshed"
+                );
+                None
+            }
+        };
+        let registry = Arc::new(sonarr_server::commands::registry(
+            database.pool().clone(),
+            tmdb,
+        ));
         let state = AppState {
             health: Arc::new(database.clone()),
             api: ApiState {
