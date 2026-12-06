@@ -1,0 +1,5 @@
+//! Release and file name parsing, ported from Sonarr's `NzbDrone.Core/Parser`
+//! (GPLv3, Copyright Team Sonarr). Pure functions over strings; nothing here
+//! touches the database or the network (docs/DECISIONS.md D20).
+
+pub mod upstream_regex;
