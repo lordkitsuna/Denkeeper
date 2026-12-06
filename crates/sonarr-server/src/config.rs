@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use ipnet::IpNet;
 use serde::Deserialize;
+use sonarr_db::Secret;
 
 /// Sonarr's default port, kept so existing habits and firewall rules carry over.
 pub const DEFAULT_TCP_BIND: &str = "127.0.0.1:8989";
@@ -18,10 +19,13 @@ pub const DEFAULT_SOCKET_MODE: u32 = 0o660;
 
 pub const DEFAULT_LOG_LEVEL: &str = "info";
 
+pub const DEFAULT_DATABASE_MAX_CONNECTIONS: u32 = 10;
+
 /// Fully resolved configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub server: ServerConfig,
+    pub database: DatabaseConfig,
     pub log: LogConfig,
 }
 
@@ -38,6 +42,14 @@ pub struct ServerConfig {
     /// Proxies, besides loopback and the Unix socket, whose `X-Forwarded-*`
     /// headers are believed. Sonarr's `TrustedNetworks`.
     pub trusted_networks: Vec<IpNet>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseConfig {
+    /// `postgres://` URL; holds the password, so never logged. Required to run,
+    /// checked at startup rather than here so tests can build configs without one.
+    pub url: Option<Secret>,
+    pub max_connections: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +82,26 @@ struct FileConfig {
     #[serde(default)]
     server: FileServer,
     #[serde(default)]
+    database: FileDatabase,
+    #[serde(default)]
     log: FileLog,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileDatabase {
+    url: Option<String>,
+    max_connections: Option<u32>,
+}
+
+// By hand so the URL (and its password) can't reach a log through `{:?}`.
+impl std::fmt::Debug for FileDatabase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileDatabase")
+            .field("url", &self.url.as_ref().map(|_| "[redacted]"))
+            .field("max_connections", &self.max_connections)
+            .finish()
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -144,6 +175,27 @@ impl Config {
             None => parse_networks(file.server.trusted_networks.unwrap_or_default().iter())?,
         };
 
+        let url = env("SONARR_RS_DATABASE_URL")
+            .or(file.database.url)
+            .map(Secret::new);
+        let max_connections = match env("SONARR_RS_DATABASE_MAX_CONNECTIONS") {
+            Some(text) => text
+                .trim()
+                .parse()
+                .map_err(|error| invalid("database.max_connections", &text, error))?,
+            None => file
+                .database
+                .max_connections
+                .unwrap_or(DEFAULT_DATABASE_MAX_CONNECTIONS),
+        };
+        if max_connections == 0 {
+            return Err(invalid(
+                "database.max_connections",
+                "0",
+                "must be at least 1",
+            ));
+        }
+
         let level = env("SONARR_RS_LOG_LEVEL")
             .or(file.log.level)
             .unwrap_or_else(|| DEFAULT_LOG_LEVEL.to_owned());
@@ -155,6 +207,10 @@ impl Config {
                 tcp_bind,
                 url_base,
                 trusted_networks,
+            },
+            database: DatabaseConfig {
+                url,
+                max_connections,
             },
             log: LogConfig { level },
         })
@@ -362,6 +418,45 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn database_url_comes_from_file_or_environment_and_is_never_shown() {
+        let config = load(None, &[]).unwrap();
+        assert_eq!(config.database.url, None);
+        assert_eq!(
+            config.database.max_connections,
+            DEFAULT_DATABASE_MAX_CONNECTIONS
+        );
+
+        let file = "[database]\nurl = \"postgres://u:filepass@db/sonarr\"\nmax_connections = 4\n";
+        let config = load(Some(file), &[]).unwrap();
+        assert_eq!(
+            config.database.url.as_ref().unwrap().expose(),
+            "postgres://u:filepass@db/sonarr"
+        );
+        assert_eq!(config.database.max_connections, 4);
+
+        let config = load(
+            Some(file),
+            &[("SONARR_RS_DATABASE_URL", "postgres://u:envpass@db/x")],
+        )
+        .unwrap();
+        assert_eq!(
+            config.database.url.as_ref().unwrap().expose(),
+            "postgres://u:envpass@db/x"
+        );
+        let shown = format!("{config:?}");
+        assert!(
+            !shown.contains("envpass") && !shown.contains("filepass"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn database_max_connections_must_be_positive() {
+        assert!(load(None, &[("SONARR_RS_DATABASE_MAX_CONNECTIONS", "0")]).is_err());
+        assert!(load(None, &[("SONARR_RS_DATABASE_MAX_CONNECTIONS", "many")]).is_err());
     }
 
     #[test]

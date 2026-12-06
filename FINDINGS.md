@@ -1,0 +1,57 @@
+# Findings
+
+Research notes about upstream Sonarr behaviour, with `file:line` evidence at the
+reference commit in AGENTS.md (paths under `src/NzbDrone.Core/` unless noted).
+**Verified** means read in the code; **inferred** means reasoned from it, not
+reproduced in a running Sonarr.
+
+## Command queue
+
+- **Verified:** duplicate detection can merge commands that differ.
+  `Messaging/Commands/CommandEqualityComparer.cs:42-45` returns `true` (equal) as
+  soon as one property is null on both commands, without comparing the remaining
+  properties. Collections compare as sets (`:57-58`), so order and duplicates are
+  ignored, which is intended.
+  We: store the command-specific arguments as `jsonb` and dedupe on the whole
+  value; callers sort id lists so set semantics still hold.
+- **Verified:** after a restart every `started` command becomes `orphaned`
+  (`Messaging/Commands/CommandRepository.cs:32-34`, called from
+  `CommandQueueManager.cs:279`); nothing is retried.
+  We: leases; an expired lease is requeued while attempts remain (D6).
+- **Verified:** exclusivity rules live in memory in `CommandQueue.cs:160-215`
+  (disk access, long running, exclusive). We apply the same rules in the claim
+  transaction.
+- **Verified:** finished commands are deleted after a day
+  (`CommandRepository.cs:25-30`).
+
+## Season searches and per-episode queries (D10)
+
+- **Verified:** anime season search (`IndexerSearch/ReleaseSearchService.cs:410-461`)
+  sends a season query per season, then an episode query for *every* searched
+  episode unless all episodes of the season have an air date in the past or
+  within 24 h (`:425`, `:455-458`). The episode queries run whatever the season
+  query found; nothing checks whether a pack already covers the season.
+- **Verified:** an episode without an air date makes
+  `allEpisodesAiredOrAiringSoon` false (`:425`), so one undated episode sends a
+  finished season to one query per episode per indexer.
+- **Verified:** for Newznab, the anime season query only uses season-specific
+  alias titles unless the indexer's "Anime Standard Format Search" is on
+  (`Indexers/Newznab/NewznabRequestGenerator.cs:449-489`); the setting is a plain
+  `bool`, so off by default (`Indexers/Newznab/NewznabSettings.cs:81-82`). For a
+  typical series the season query then sends nothing.
+- **Verified:** standard series send one season query per scene mapping and no
+  per-episode queries (`ReleaseSearchService.cs:131-158`); Newznab's
+  `tvsearch&season=N` also returns single episodes, which is why that works.
+  Anime releases are numbered absolutely (`- 13`), so season queries miss them;
+  that is why anime falls back to episodes.
+- **Verified:** a missing search with more than one episode in a season becomes a
+  season search (`IndexerSearch/EpisodeSearchService.cs:70-74`).
+- **Inferred, not reproduced:** the "every episode, every time" behaviour the
+  owner sees comes from the undated-episode rule above, the standard-format
+  setting being off, or both.
+
+## Queue items stuck on "already imported"
+See D8 in `docs/DECISIONS.md`. Evidence: `Download/CompletedDownloadService.cs:168`
+and `:225-296` (completion judged by episodes parsed from the title),
+`MediaFiles/EpisodeImport/Specifications/AlreadyImportedSpecification.cs:67,73`
+(rejection), `CompletedDownloadService.cs:221` (rejections block the item).

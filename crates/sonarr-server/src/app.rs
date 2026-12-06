@@ -12,13 +12,15 @@ use tower::Layer;
 
 use crate::config::ServerConfig;
 use crate::forwarded::{TrustedProxies, client_info_layer};
-use crate::ping;
+use crate::ping::{self, HealthCheck, PingState};
 
-/// Builds the application router for `config`.
-pub fn router(config: &ServerConfig) -> Router {
+/// Builds the application router for `config`. `health` is what `/ping` checks
+/// (the database, in production).
+pub fn router(config: &ServerConfig, health: Arc<dyn HealthCheck>) -> Router {
     let trusted = Arc::new(TrustedProxies::new(config.trusted_networks.clone()));
     let routes = Router::new()
         .route("/ping", get(ping::ping))
+        .with_state(Arc::new(PingState::new(health)))
         .fallback(not_found)
         .layer(from_fn_with_state(trusted, client_info_layer));
 
@@ -87,6 +89,7 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::forwarded::{ClientInfo, Peer};
+    use crate::ping::FixedHealth;
     use axum::body::{Body, to_bytes};
     use axum::extract::ConnectInfo;
     use axum::http::Request;
@@ -99,6 +102,10 @@ mod tests {
         })
         .unwrap()
         .server
+    }
+
+    fn app(url_base: &str) -> Router {
+        router(&config(url_base), Arc::new(FixedHealth(true)))
     }
 
     async fn send(router: Router, method: &str, uri: &str) -> (StatusCode, Option<String>, String) {
@@ -123,46 +130,54 @@ mod tests {
 
     #[tokio::test]
     async fn ping_answers_ok_json() {
-        let (status, _, body) = send(router(&config("")), "GET", "/ping").await;
+        let (status, _, body) = send(app(""), "GET", "/ping").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, r#"{"status":"OK"}"#);
     }
 
     #[tokio::test]
     async fn head_ping_has_no_body() {
-        let (status, _, body) = send(router(&config("")), "HEAD", "/ping").await;
+        let (status, _, body) = send(app(""), "HEAD", "/ping").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, "");
     }
 
     #[tokio::test]
+    async fn ping_is_500_error_when_unhealthy() {
+        let app = router(&config(""), Arc::new(FixedHealth(false)));
+        let (status, _, body) = send(app, "GET", "/ping").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body, r#"{"status":"Error"}"#);
+    }
+
+    #[tokio::test]
     async fn unknown_path_is_404() {
-        let (status, _, _) = send(router(&config("")), "GET", "/nope").await;
+        let (status, _, _) = send(app(""), "GET", "/nope").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
     async fn url_base_serves_under_the_base() {
-        let (status, _, body) = send(router(&config("/sonarr")), "GET", "/sonarr/ping").await;
+        let (status, _, body) = send(app("/sonarr"), "GET", "/sonarr/ping").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, r#"{"status":"OK"}"#);
     }
 
     #[tokio::test]
     async fn url_base_unknown_path_under_base_is_404_not_redirect() {
-        let (status, location, _) = send(router(&config("/sonarr")), "GET", "/sonarr/nope").await;
+        let (status, location, _) = send(app("/sonarr"), "GET", "/sonarr/nope").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(location, None);
     }
 
     #[tokio::test]
     async fn url_base_redirects_requests_outside_it() {
-        let (status, location, _) = send(router(&config("/sonarr")), "GET", "/ping?x=1").await;
+        let (status, location, _) = send(app("/sonarr"), "GET", "/ping?x=1").await;
         assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(location.as_deref(), Some("/sonarr/ping?x=1"));
 
         // A path that merely starts with the base's letters is outside it.
-        let (status, location, _) = send(router(&config("/sonarr")), "GET", "/sonarrx/ping").await;
+        let (status, location, _) = send(app("/sonarr"), "GET", "/sonarrx/ping").await;
         assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(location.as_deref(), Some("/sonarr/sonarrx/ping"));
     }
@@ -171,7 +186,7 @@ mod tests {
     async fn url_base_itself_is_inside_the_base() {
         // Regression: `/sonarr/` used to redirect to `/sonarr/sonarr/`.
         for path in ["/sonarr", "/sonarr/"] {
-            let (status, location, _) = send(router(&config("/sonarr")), "GET", path).await;
+            let (status, location, _) = send(app("/sonarr"), "GET", path).await;
             assert_eq!(location, None, "{path} must not redirect");
             assert_eq!(status, StatusCode::NOT_FOUND, "{path}: no root page yet");
         }

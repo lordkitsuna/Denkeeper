@@ -84,6 +84,41 @@ How we do it:
   the queue. API v5's `TrackedDownloadState` enum is unchanged; we just stop
   returning finished items.
 
+## D9. Database stack details (2026-12-06)
+- sqlx 0.9 with `tls-rustls-ring-webpki`. `ring` contains some C and assembly;
+  it is the usual rustls backend and far smaller than OpenSSL or aws-lc-rs, so it
+  is accepted under D7.
+- Times are `chrono::DateTime<Utc>` in Rust and `timestamptz` in SQL.
+- API-visible ids are `integer` (int32), like Sonarr's.
+- Enum-like columns are `text` with CHECK constraints holding the API v5
+  strings, not Postgres enum types: no translation layer, and adding a value is
+  a constraint change, not an `ALTER TYPE`.
+- Queries use the checked macros with offline data in `.sqlx/` (STYLE.md).
+- Database tests run behind the `db-tests` feature against a real PostgreSQL 19,
+  one fresh database per test (`#[sqlx::test]`).
+
+## D10. Season searches try packs first, for every series type (2026-12-06)
+Requested by the owner: searching anime spends many indexer API calls on
+per-episode queries, which some indexers penalize. Evidence in FINDINGS.md.
+How we search a season (season search command, or a missing search that groups
+several episodes of one season):
+1. Pack queries first: the season query for every title alias, plus for anime
+   the free-text title queries that find batches, whatever the indexer's
+   "standard format" setting.
+2. Run the decision engine on those results. If accepted releases cover every
+   wanted episode of the season, grab them and stop: no per-episode queries.
+3. Otherwise search per episode, but only for wanted episodes that step 2 left
+   uncovered.
+Step 1 is skipped for a season that is still airing (an episode that hasn't
+aired yet and isn't within 24 h), where packs can't exist yet; for anime the
+search then goes per episode for what's wanted, for other types the season query
+already returns single episodes. An episode with no air date counts as aired
+when a later episode of the same season has aired; Sonarr treats it as not
+aired, which sends whole finished seasons to per-episode search.
+Also: each search logs how many indexer requests it made, and identical
+queries to one indexer inside a single search are sent once.
+API: unchanged; this is behaviour behind the same commands.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

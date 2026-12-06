@@ -2,10 +2,14 @@
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use anyhow::Context;
+use sonarr_db::commands::{Worker, WorkerOptions};
+use sonarr_db::{Database, DatabaseError, DatabaseOptions};
 use sonarr_server::config::Config;
 use sonarr_server::server::Server;
+use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
 const USAGE: &str = "\
@@ -18,6 +22,7 @@ Options:
 
 Environment overrides: SONARR_RS_SOCKET_PATH, SONARR_RS_SOCKET_MODE,
 SONARR_RS_TCP_BIND, SONARR_RS_URL_BASE, SONARR_RS_TRUSTED_NETWORKS,
+SONARR_RS_DATABASE_URL, SONARR_RS_DATABASE_MAX_CONNECTIONS,
 SONARR_RS_LOG_LEVEL (RUST_LOG, if set, wins over the log level).";
 
 fn version_line() -> String {
@@ -81,6 +86,12 @@ fn main() -> ExitCode {
 
 fn run(config_path: Option<PathBuf>) -> anyhow::Result<()> {
     let config = Config::load(config_path.as_deref()).context("loading configuration")?;
+    let database_options = DatabaseOptions {
+        url: config.database.url.clone().context(
+            "no database configured: set [database] url in the config file or SONARR_RS_DATABASE_URL",
+        )?,
+        max_connections: config.database.max_connections,
+    };
 
     let filter = EnvFilter::try_from_default_env()
         .or_else(|_| EnvFilter::try_new(&config.log.level))
@@ -93,10 +104,56 @@ fn run(config_path: Option<PathBuf>) -> anyhow::Result<()> {
         .build()
         .context("starting the async runtime")?;
     runtime.block_on(async {
-        let server = Server::bind(&config.server)
+        // One stop switch for everything: a signal flips it, and so does any
+        // part failing, so the rest never runs half-alive.
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let stop_tx = Arc::new(stop_tx);
+        {
+            let stop_tx = stop_tx.clone();
+            tokio::spawn(async move {
+                shutdown_signal().await;
+                let _ = stop_tx.send(true);
+            });
+        }
+        let stopped = move || {
+            let mut rx = stop_rx.clone();
+            async move {
+                let _ = rx.wait_for(|stop| *stop).await;
+            }
+        };
+
+        let database = match Database::connect(&database_options, stopped()).await {
+            Ok(database) => database,
+            Err(DatabaseError::Cancelled) => return Ok(()),
+            Err(error) => return Err(error).context("opening the database"),
+        };
+
+        let registry = Arc::new(sonarr_server::commands::registry(database.pool().clone()));
+        let worker = Worker::new(database.pool().clone(), registry, WorkerOptions::default());
+        let worker = {
+            let stop_tx = stop_tx.clone();
+            let stopped = stopped();
+            tokio::spawn(async move {
+                let result = worker.run(stopped).await;
+                let _ = stop_tx.send(true);
+                result
+            })
+        };
+
+        let served = async {
+            let server = Server::bind(&config.server, Arc::new(database.clone()))
+                .await
+                .context("binding listeners")?;
+            server.serve(stopped()).await.context("serving")
+        }
+        .await;
+        let _ = stop_tx.send(true);
+
+        let worked = worker
             .await
-            .context("binding listeners")?;
-        server.serve(shutdown_signal()).await.context("serving")
+            .context("command worker crashed")?
+            .context("command worker");
+        served.and(worked)
     })
 }
 

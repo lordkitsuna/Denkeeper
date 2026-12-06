@@ -1,20 +1,20 @@
 # Progress
 
 ## State
-Bootstrap and PLAN.md step 1 (server shell) are done. `sonarr-rs` serves
-`GET`/`HEAD /ping` on a Unix socket and/or TCP HTTP/1.1, with a URL base,
-trusted forwarded headers (`ClientInfo`), graceful shutdown and socket-file cleanup;
-checked through a real nginx using `docs/nginx.example.conf`. No database, API v5
-or UI code exists yet. Decisions D1 to D8 and gotcha G1 are in docs/DECISIONS.md.
+Steps 0 to 2 are done. `sonarr-rs` needs PostgreSQL 19, migrates on start, runs a
+persistent command queue (only `MessagingCleanup` registered), and serves
+`/ping` with a database health check on a Unix socket and/or TCP. No API v5
+endpoints beyond `/ping`, no domain tables, no UI yet. Decisions D1 to D10 and
+gotcha G1 are in docs/DECISIONS.md; upstream evidence in FINDINGS.md.
 
 ## Next
-PLAN.md step 2, database foundation: new crate `crates/sonarr-db` with an sqlx
-(rustls, Postgres) pool, embedded migrations, and the command/job table from D6
-(`FOR UPDATE SKIP LOCKED`, lease with heartbeat, `LISTEN/NOTIFY`, unique key against
-duplicates) with its worker loop. Add `[database]` to `config.rs` (URL from
-`SONARR_RS_DATABASE_URL`, never logged), make `/ping` return 500
-`{"status":"Error"}` when the database can't be queried (upstream caches the check
-for 5 s, see `Sonarr.Http/Ping/PingController.cs`). Tests need a throwaway
-PostgreSQL 19: in a cloud session install it from apt.postgresql.org (reachable)
-into a temp dir; run database tests separately from the regular suite. Expand the
-step 2 section of PLAN.md first.
+PLAN.md step 3, API v5 contract harness. Expand the step 3 section of PLAN.md
+first. Scope: vendor Sonarr's `src/Sonarr.Api.V5/openapi.json` (reference commit
+in AGENTS.md) into the repo; API key auth exactly as Sonarr does it (`X-Api-Key`
+header or `apikey` query, where the key is stored and generated, which routes are
+anonymous); Sonarr's error response shape; a contract test that checks each
+implemented route and response against the spec. First real endpoints worth
+doing because the queue exists: `GET/POST /api/v5/command`, `GET
+/api/v5/command/{id}`, `DELETE /api/v5/command/{id}` (cancel → 409 when not
+queued). Files: new crate `crates/sonarr-api` (DTOs), routes in
+`crates/sonarr-server`. Open question for the owner: none known.
