@@ -53,3 +53,33 @@ and duplicate commands after restarts. Here:
 ## D7. Pure Rust where reasonable (2026-12-06)
 `unsafe` forbidden workspace-wide. rustls instead of OpenSSL. A C dependency
 needs a decision entry saying why.
+
+## D8. A download whose files are all handled leaves the queue (2026-12-06)
+Sonarr bug this fixes: queue items stuck in `importBlocked` with "Episode file
+already imported at ...". Cause, in Sonarr at the reference commit:
+- A download only becomes `Imported` when every episode *parsed from the release
+  title* has a `DownloadFolderImported` history row for that download id
+  (`CompletedDownloadService.VerifyImport` and
+  `TrackedDownloadAlreadyImported.IsImported`). A pack missing an episode, a title
+  that maps to more episodes than the files hold, or episode ids that changed
+  in a metadata refresh (the code comments on this edge case) means it never
+  passes.
+- So the next poll imports the same folder again. Files already taken are
+  rejected by `EpisodeImport/Specifications/AlreadyImportedSpecification`, and the
+  rejection is treated as a blocking problem (`SetStateToImportBlocked`), so the
+  item stays in the queue forever and has to be removed by hand.
+How we do it:
+- Track each file in a download in a table, keyed on (download, relative path)
+  with size and mtime: `imported` (with the episode file it became), `skipped`
+  (sample, extra, not wanted, not an upgrade) or `rejected` (needs the user).
+- A file already imported from this download is `imported`, never a rejection.
+- The download is done when no file is left pending or `rejected`; it moves to
+  `imported` in the same transaction and leaves the queue. Episodes the title
+  promised but the files didn't hold are not a queue problem: they stay missing
+  and are searched for as usual. A status message notes them on the history entry.
+- Only real problems keep an item in the queue as `importBlocked`, such as an
+  unknown series, unparseable files or a permissions error.
+- If the client can't remove the download yet (torrent still seeding, or
+  removal turned off), we keep tracking it for later removal but don't list it in
+  the queue. API v5's `TrackedDownloadState` enum is unchanged; we just stop
+  returning finished items.
