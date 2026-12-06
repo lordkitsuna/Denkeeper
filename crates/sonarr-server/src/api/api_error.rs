@@ -1,0 +1,52 @@
+//! [`ApiError`]: how API handlers fail, in Sonarr's response shapes.
+
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use sonarr_api::{ErrorModel, ValidationFailure};
+
+#[derive(Debug)]
+pub enum ApiError {
+    /// 404 with an empty body (upstream's `NotFound`).
+    NotFound,
+    /// 400 with an `ErrorModel`.
+    BadRequest(String),
+    /// 400 with a `ValidationFailure` array (upstream's `ValidationException`).
+    Validation(Vec<ValidationFailure>),
+    /// 409 with an `ErrorModel`.
+    Conflict(String),
+    /// 415: the body isn't JSON (upstream's `[Consumes("application/json")]`).
+    UnsupportedMediaType,
+    /// Status 500; the detail goes to the log, never to the client
+    /// (FINDINGS.md: upstream sends stack traces).
+    Database(sonarr_db::sqlx::Error),
+}
+
+impl From<sonarr_db::sqlx::Error> for ApiError {
+    fn from(error: sonarr_db::sqlx::Error) -> Self {
+        ApiError::Database(error)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        match self {
+            ApiError::NotFound => StatusCode::NOT_FOUND.into_response(),
+            ApiError::BadRequest(message) => {
+                (StatusCode::BAD_REQUEST, Json(ErrorModel::new(message))).into_response()
+            }
+            ApiError::Validation(failures) => {
+                (StatusCode::BAD_REQUEST, Json(failures)).into_response()
+            }
+            ApiError::Conflict(message) => {
+                (StatusCode::CONFLICT, Json(ErrorModel::new(message))).into_response()
+            }
+            ApiError::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response(),
+            ApiError::Database(error) => {
+                tracing::error!(%error, "API request failed on the database");
+                let model = ErrorModel::new("Database error; see the server log".to_owned());
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(model)).into_response()
+            }
+        }
+    }
+}

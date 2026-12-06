@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        UPDATE commands\n        SET status = 'started', started_at = now(), attempts = attempts + 1,\n            lease_owner = $2, lease_expires_at = now() + make_interval(secs => $3)\n        WHERE id = $1\n        RETURNING id, name, body, priority AS \"priority: Priority\", trigger AS \"trigger: Trigger\",\n                  status AS \"status: Status\", result AS \"result: CommandResult\", message, exception,\n                  requires_disk_access, is_exclusive, is_long_running, send_updates_to_client,\n                  update_scheduled_task, client_user_agent, queued_at, started_at, ended_at,\n                  state_changed_at, attempts, max_attempts\n        ",
+  "query": "\n        UPDATE commands SET status = 'cancelled', ended_at = now()\n        WHERE id = $1 AND status = 'queued'\n        RETURNING id, name, body, priority AS \"priority: Priority\", trigger AS \"trigger: Trigger\",\n                  status AS \"status: Status\", result AS \"result: CommandResult\", message, exception,\n                  requires_disk_access, is_exclusive, is_long_running, send_updates_to_client,\n                  update_scheduled_task, client_user_agent, queued_at, started_at, ended_at,\n                  state_changed_at, attempts, max_attempts, suppress_messages\n        ",
   "describe": {
     "columns": [
       {
@@ -233,13 +233,22 @@
             "name": "max_attempts"
           }
         }
+      },
+      {
+        "ordinal": 21,
+        "name": "suppress_messages",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "suppress_messages"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Int4",
-        "Uuid",
-        "Float8"
+        "Int4"
       ]
     },
     "nullable": [
@@ -263,8 +272,9 @@
       true,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "989ac45b86effb01bdd3dd1565c1f30c8b51f45c8e2d91b37fe9edd75139c247"
+  "hash": "b13c3d1605cb911e2c71f3bc2d7b2191832c2b8872bb75d8595421cd0f8dba5b"
 }

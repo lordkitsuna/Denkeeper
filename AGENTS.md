@@ -28,13 +28,15 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (style pass): fmt clean, clippy 0 warnings (STYLE.md lints on), 48 tests passed (sonarr-db 6 unit; sonarr-server 36 lib
-unit, 3 bin unit, 3 in `tests/listeners.rs`), 0 failed. Database suite: 15 passed.
+Baseline (API v5 harness): fmt clean, clippy 0 warnings, 63 tests passed
+(sonarr-api 11, sonarr-db 6, sonarr-server 40 lib, 3 bin, 3 in
+`tests/listeners.rs`), 0 failed. Database suites: sonarr-db 15, api_v5 5 passed.
 
 Database suite: needs a PostgreSQL 19 server; never commit connection details.
-Run it separately from the regular suite, never in parallel with it:
+Run them separately from the regular suite, never in parallel with it:
 ```
 DATABASE_URL=postgres://... cargo test -p sonarr-db --features db-tests --locked
+DATABASE_URL=postgres://... cargo test -p sonarr-server --features db-tests --test api_v5 --locked
 ```
 Each `#[sqlx::test]` creates and drops its own database, so the role needs
 `CREATEDB`. In a cloud session, install `postgresql-19` from apt.postgresql.org
@@ -58,10 +60,21 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/client_info.rs`: connection peer and trusted `X-Forwarded-*` → `ClientInfo`.
   - `src/ping.rs`: `GET`/`HEAD /ping`, database health cached 5 s.
   - `src/commands.rs`: built-in command registry (`MessagingCleanup` so far).
+  - `src/app_state.rs`: `AppState` (health check + `ApiState`).
+  - `src/api/`: `/api` routes: `router.rs` (route table, key check),
+    `api_key.rs`, `api_error.rs` (Sonarr error shapes), `command_routes.rs`.
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
+  - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
+    spec (`db-tests` feature); its `ROUTES` list must name every served route.
+- `crates/sonarr-api/`: API v5 resources and JSON rules.
+  - `openapi/v5.json`: Sonarr's spec, vendored (see `openapi/README.md`).
+  - `src/case_insensitive.rs`: case-insensitive JSON input, as Sonarr's STJson.
+  - `src/command_resource.rs`, `error_model.rs`, `validation_failure.rs`,
+    `api_info_resource.rs`: resources.
 - `crates/sonarr-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations).
   - `src/secret.rs`: `Secret`, a string kept out of logs.
+  - `src/host_settings.rs`: the API key row (D11).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

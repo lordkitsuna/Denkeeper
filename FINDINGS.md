@@ -24,6 +24,28 @@ reproduced in a running Sonarr.
 - **Verified:** finished commands are deleted after a day
   (`CommandRepository.cs:25-30`).
 
+## API layer (D11, D12)
+
+- **Verified:** unexpected errors send the full exception, stack trace included,
+  to the client: `Sonarr.Http/ErrorManagement/SonarrErrorPipeline.cs` sets
+  `Description = exception?.ToString()` for everything not mapped to a known
+  type.
+- **Verified:** `POST /api/v5/command` records `Request.Headers["UserAgent"]`
+  (`Sonarr.Api.V5/Commands/CommandController.cs`, `StartCommand`); the header is
+  `User-Agent`, so `clientUserAgent` is always empty for API clients.
+- **Verified:** an unknown command name hits `.Single(...)`, which throws
+  `InvalidOperationException`, mapped to 400 with that stack trace (same files).
+- **Verified:** "authentication disabled for local addresses" refuses any request
+  with `X-Forwarded-For` (`Sonarr.Http/Authentication/UiAuthorizationHandler.cs`,
+  `IsClientAddressKnown`), so behind a reverse proxy it never applies.
+- **Verified:** `CommandResource.StateChangeTime` returns `Started ?? Ended`
+  (`Sonarr.Api.V5/Commands/CommandResource.cs`), not a status change time.
+- **Verified:** cancelling an unknown id answers 409 like a running one
+  (`CommandQueueManager.Cancel` → `RemoveIfQueued` false → `NzbDroneClientException(Conflict)`).
+- **Verified:** the API key check reads the `apikey` query first and stops there
+  even when it is empty (`Sonarr.Http/Authentication/ApiKeyAuthenticationHandler.cs`,
+  `ParseApiKey`).
+
 ## Season searches and per-episode queries (D10)
 
 - **Verified:** anime season search (`IndexerSearch/ReleaseSearchService.cs:410-461`)

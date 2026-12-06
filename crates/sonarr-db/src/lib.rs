@@ -3,6 +3,7 @@
 
 pub mod commands;
 mod database;
+pub mod host_settings;
 mod secret;
 
 pub use database::{Database, DatabaseError, DatabaseOptions, MIGRATOR, MIN_SERVER_VERSION_NUM};

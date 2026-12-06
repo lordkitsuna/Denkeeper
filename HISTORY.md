@@ -56,3 +56,18 @@ moved into functions; `impl Into` parameters dropped; explicit `parse::<T>()`;
 structs (tested against an empty config); named structs instead of tuples
 (`UnixBinding`, test response helpers); a combinator chain rewritten as a loop;
 `Server::tcp_addr` renamed `tcp_address`; docs only where they add information.
+
+## 2026-12-06: Step 3, API v5 contract harness (cloud session)
+New crate `sonarr-api`: Sonarr's v5 OpenAPI spec vendored, a case-insensitive
+JSON input layer (property names and enum values, like STJson),
+`CommandResource` with upstream's shape (`commandName`, .NET `TimeSpan`
+durations, `body` with base properties, nulls omitted), `ErrorModel` without
+stack traces, `ValidationFailure`, `ApiInfoResource`. Migration 2:
+`commands.suppress_messages`, single-row `host_settings` with the API key
+(generated on first start, overridable, D11). Server: `/api` routes behind the
+key (query, `X-Api-Key`, `Authorization`; constant-time; empty 401):
+`GET /api`, `GET/POST /api/v5/command`, `GET/DELETE /api/v5/command/{id}`,
+with upstream's dedupe, ordering and status codes except the documented
+differences (D12). `--print-api-key` added; logs moved to stderr. Contract
+tests validate every response against the spec (mutation-checked). Live-tested
+through the Unix socket.

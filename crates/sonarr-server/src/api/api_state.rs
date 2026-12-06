@@ -1,0 +1,18 @@
+//! [`ApiState`]: what the API handlers share.
+
+use std::sync::Arc;
+
+use sonarr_db::Secret;
+use sonarr_db::commands::Registry;
+use sonarr_db::sqlx::PgPool;
+
+#[derive(Debug, Clone)]
+pub struct ApiState {
+    /// The key clients must present (D11).
+    pub api_key: Arc<Secret>,
+    pub pool: PgPool,
+    /// Decides which command names `POST /api/v5/command` accepts.
+    pub registry: Arc<Registry>,
+    /// Prefix for `Location` headers, as in `ServerConfig::url_base`.
+    pub url_base: Arc<str>,
+}

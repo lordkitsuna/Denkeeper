@@ -7,22 +7,25 @@ use std::sync::Arc;
 use anyhow::Context;
 use sonarr_db::commands::{Worker, WorkerOptions};
 use sonarr_db::{Database, DatabaseError, DatabaseOptions};
+use sonarr_server::api::ApiState;
+use sonarr_server::app_state::AppState;
 use sonarr_server::config::Config;
 use sonarr_server::server::Server;
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
 const USAGE: &str = "\
-Usage: sonarr-rs [--config <file>]
+Usage: sonarr-rs [--config <file>] [--print-api-key]
 
 Options:
   -c, --config <file>  TOML config file (also SONARR_RS_CONFIG)
+      --print-api-key  Print the API key (creating it if needed) and exit
   -h, --help           Show this help
   -V, --version        Show the version
 
 Environment overrides: SONARR_RS_SOCKET_PATH, SONARR_RS_SOCKET_MODE,
 SONARR_RS_TCP_BIND, SONARR_RS_URL_BASE, SONARR_RS_TRUSTED_NETWORKS,
-SONARR_RS_DATABASE_URL, SONARR_RS_DATABASE_MAX_CONNECTIONS,
+SONARR_RS_DATABASE_URL, SONARR_RS_DATABASE_MAX_CONNECTIONS, SONARR_RS_API_KEY,
 SONARR_RS_LOG_LEVEL (RUST_LOG, if set, wins over the log level).";
 
 fn version_line() -> String {
@@ -30,19 +33,29 @@ fn version_line() -> String {
 }
 
 enum Command {
-    Run { config: Option<PathBuf> },
+    Run { config: Option<PathBuf>, mode: Mode },
     Help,
     Version,
+}
+
+/// What `Run` does once the database is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Serve,
+    /// There is no UI yet to show the key, so this is how users find it.
+    PrintApiKey,
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
     let mut config = std::env::var_os("SONARR_RS_CONFIG")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
+    let mut mode = Mode::Serve;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
+            "--print-api-key" => mode = Mode::PrintApiKey,
             "-V" | "--version" => return Ok(Command::Version),
             "-c" | "--config" => {
                 let path = args.next().ok_or("--config needs a file path")?;
@@ -54,12 +67,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             },
         }
     }
-    Ok(Command::Run { config })
+    Ok(Command::Run { config, mode })
 }
 
 fn main() -> ExitCode {
-    let config_path = match parse_args(std::env::args().skip(1)) {
-        Ok(Command::Run { config }) => config,
+    let (config_path, mode) = match parse_args(std::env::args().skip(1)) {
+        Ok(Command::Run { config, mode }) => (config, mode),
         Ok(Command::Help) => {
             println!("{}\n\n{USAGE}", version_line());
             return ExitCode::SUCCESS;
@@ -74,7 +87,7 @@ fn main() -> ExitCode {
         }
     };
 
-    match run(config_path) {
+    match run(config_path, mode) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             // The subscriber may not exist yet (bad config), so print directly too.
@@ -84,7 +97,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(config_path: Option<PathBuf>) -> anyhow::Result<()> {
+fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
     let config = Config::load(config_path.as_deref()).context("loading configuration")?;
     let database_options = DatabaseOptions {
         url: config.database.url.clone().context(
@@ -96,7 +109,12 @@ fn run(config_path: Option<PathBuf>) -> anyhow::Result<()> {
     let filter = EnvFilter::try_from_default_env()
         .or_else(|_| EnvFilter::try_new(&config.log.level))
         .context("invalid log level")?;
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+    // Logs go to stderr so stdout carries only requested output
+    // (`--print-api-key`), safe to capture in scripts.
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
     tracing::info!("{}", version_line());
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -128,7 +146,34 @@ fn run(config_path: Option<PathBuf>) -> anyhow::Result<()> {
             Err(error) => return Err(error).context("opening the database"),
         };
 
+        let api_key = match config.auth.api_key.clone() {
+            Some(key) => {
+                tracing::info!("API key: set in the configuration");
+                key
+            }
+            None => {
+                let key = sonarr_db::host_settings::api_key(database.pool())
+                    .await
+                    .context("reading the API key")?;
+                tracing::info!("API key: stored in the database; show it with --print-api-key");
+                key
+            }
+        };
+        if mode == Mode::PrintApiKey {
+            println!("{}", api_key.expose());
+            return Ok(());
+        }
+
         let registry = Arc::new(sonarr_server::commands::registry(database.pool().clone()));
+        let state = AppState {
+            health: Arc::new(database.clone()),
+            api: ApiState {
+                api_key: Arc::new(api_key),
+                pool: database.pool().clone(),
+                registry: registry.clone(),
+                url_base: config.server.url_base.as_str().into(),
+            },
+        };
         let worker = Worker::new(database.pool().clone(), registry, WorkerOptions::default());
         let worker = {
             let stop_tx = stop_tx.clone();
@@ -141,7 +186,7 @@ fn run(config_path: Option<PathBuf>) -> anyhow::Result<()> {
         };
 
         let served = async {
-            let server = Server::bind(&config.server, Arc::new(database.clone()))
+            let server = Server::bind(&config.server, state)
                 .await
                 .context("binding listeners")?;
             server.serve(stopped()).await.context("serving")
@@ -198,7 +243,10 @@ mod tests {
             &["--config=/a.toml"],
         ] {
             match args(form) {
-                Ok(Command::Run { config }) => assert_eq!(config, Some(PathBuf::from("/a.toml"))),
+                Ok(Command::Run { config, mode }) => {
+                    assert_eq!(config, Some(PathBuf::from("/a.toml")));
+                    assert_eq!(mode, Mode::Serve);
+                }
                 _ => panic!("{form:?} should parse"),
             }
         }
@@ -210,5 +258,12 @@ mod tests {
         assert!(args(&["--port", "1"]).is_err());
         assert!(matches!(args(&["--help"]), Ok(Command::Help)));
         assert!(matches!(args(&["-V"]), Ok(Command::Version)));
+        assert!(matches!(
+            args(&["--print-api-key"]),
+            Ok(Command::Run {
+                mode: Mode::PrintApiKey,
+                ..
+            })
+        ));
     }
 }

@@ -7,6 +7,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use sonarr_db::Secret;
+use sonarr_db::commands::Registry;
+use sonarr_db::sqlx::postgres::PgPoolOptions;
+use sonarr_server::api::ApiState;
+use sonarr_server::app_state::AppState;
 use sonarr_server::config::Config;
 use sonarr_server::ping::FixedHealth;
 use sonarr_server::server::Server;
@@ -26,6 +31,21 @@ fn config(socket: Option<&Path>, tcp: Option<&str>, url_base: &str) -> Config {
         env.iter().find(|(k, _)| *k == name).map(|(_, v)| v.clone())
     })
     .unwrap()
+}
+
+/// State without a database: these tests only touch `/ping`.
+fn state() -> AppState {
+    AppState {
+        health: Arc::new(FixedHealth::Healthy),
+        api: ApiState {
+            api_key: Arc::new(Secret::new("test-api-key".to_owned())),
+            pool: PgPoolOptions::new()
+                .connect_lazy("postgres://127.0.0.1:1/unused")
+                .unwrap(),
+            registry: Arc::new(Registry::new()),
+            url_base: "".into(),
+        },
+    }
 }
 
 struct RawResponse {
@@ -64,9 +84,7 @@ async fn ping_over_socket_and_tcp_then_clean_shutdown() {
     let socket = dir.path().join("sonarr-rs.sock");
     let config = config(Some(&socket), Some("127.0.0.1:0"), "");
 
-    let server = Server::bind(&config.server, Arc::new(FixedHealth::Healthy))
-        .await
-        .unwrap();
+    let server = Server::bind(&config.server, state()).await.unwrap();
     let tcp = server.tcp_address().unwrap();
     let (stop, stopped) = oneshot::channel::<()>();
     let serving = tokio::spawn(server.serve(async move {
@@ -114,9 +132,7 @@ async fn socket_only_with_url_base() {
         "socket alone must not open TCP"
     );
 
-    let server = Server::bind(&config.server, Arc::new(FixedHealth::Healthy))
-        .await
-        .unwrap();
+    let server = Server::bind(&config.server, state()).await.unwrap();
     assert_eq!(server.tcp_address(), None);
     let (stop, stopped) = oneshot::channel::<()>();
     let serving = tokio::spawn(server.serve(async move {
@@ -148,11 +164,7 @@ async fn failed_bind_leaves_no_socket_behind() {
     let port = taken.local_addr().unwrap().to_string();
     let config = config(Some(&socket), Some(&port), "");
 
-    assert!(
-        Server::bind(&config.server, Arc::new(FixedHealth::Healthy))
-            .await
-            .is_err()
-    );
+    assert!(Server::bind(&config.server, state()).await.is_err());
     assert!(
         !socket.exists(),
         "a failed start must not leave the socket file"

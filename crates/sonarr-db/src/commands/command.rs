@@ -134,6 +134,9 @@ pub struct Command {
     pub attempts: i32,
     /// Runs allowed before an unresponsive command ends as orphaned.
     pub max_attempts: i32,
+    /// Sonarr's `SuppressMessages`: an API client queued it without asking for
+    /// progress updates.
+    pub suppress_messages: bool,
 }
 
 /// What to queue. Build one with
@@ -154,6 +157,9 @@ pub struct NewCommand {
     pub client_user_agent: Option<String>,
     /// Runs allowed before an unresponsive command ends as orphaned.
     pub max_attempts: i32,
+    /// Sonarr's `SuppressMessages`: an API client queued it without asking for
+    /// progress updates.
+    pub suppress_messages: bool,
 }
 
 /// Result of [`push`](crate::commands::push).

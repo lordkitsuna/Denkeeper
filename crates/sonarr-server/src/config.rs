@@ -30,7 +30,16 @@ pub const DEFAULT_DATABASE_MAX_CONNECTIONS: u32 = 10;
 pub struct Config {
     pub server: ServerConfig,
     pub database: DatabaseConfig,
+    pub auth: AuthConfig,
     pub log: LogConfig,
+}
+
+/// API authentication.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuthConfig {
+    /// Overrides the API key stored in the database (D11), like Sonarr's
+    /// `SONARR__AUTH__APIKEY`. `None` uses the stored, generated one.
+    pub api_key: Option<Secret>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,7 +127,24 @@ struct FileConfig {
     #[serde(default)]
     database: FileDatabase,
     #[serde(default)]
+    auth: FileAuth,
+    #[serde(default)]
     log: FileLog,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileAuth {
+    api_key: Option<String>,
+}
+
+// By hand so the key can't reach a log through `{:?}`.
+impl fmt::Debug for FileAuth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FileAuth")
+            .field("api_key", &self.api_key.as_ref().map(|_| "[redacted]"))
+            .finish()
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -210,6 +236,19 @@ impl Config {
             None => parse_networks(file.server.trusted_networks.unwrap_or_default().iter())?,
         };
 
+        let api_key = match env("SONARR_RS_API_KEY").or(file.auth.api_key) {
+            Some(key) if key.chars().any(char::is_whitespace) => {
+                // The value is secret: name the problem, not the key.
+                return Err(invalid(
+                    "auth.api_key",
+                    "(hidden)",
+                    "must not contain whitespace",
+                ));
+            }
+            Some(key) => Some(Secret::new(key)),
+            None => None,
+        };
+
         let url = env("SONARR_RS_DATABASE_URL")
             .or(file.database.url)
             .map(Secret::new);
@@ -247,6 +286,7 @@ impl Config {
                 url,
                 max_connections,
             },
+            auth: AuthConfig { api_key },
             log: LogConfig { level },
         })
     }
@@ -498,6 +538,23 @@ mod tests {
     fn database_max_connections_must_be_positive() {
         assert!(load(None, &[("SONARR_RS_DATABASE_MAX_CONNECTIONS", "0")]).is_err());
         assert!(load(None, &[("SONARR_RS_DATABASE_MAX_CONNECTIONS", "many")]).is_err());
+    }
+
+    #[test]
+    fn api_key_override_comes_from_file_or_environment_and_is_never_shown() {
+        assert_eq!(load(None, &[]).unwrap().auth.api_key, None);
+        let file = "[auth]\napi_key = \"filekey123\"\n";
+        let config = load(Some(file), &[]).unwrap();
+        assert_eq!(config.auth.api_key.as_ref().unwrap().expose(), "filekey123");
+        let config = load(Some(file), &[("SONARR_RS_API_KEY", "envkey456")]).unwrap();
+        assert_eq!(config.auth.api_key.as_ref().unwrap().expose(), "envkey456");
+        let shown = format!("{config:?}");
+        assert!(!shown.contains("envkey456"), "API key leaked into {shown}");
+        let error = load(None, &[("SONARR_RS_API_KEY", "has space")]).unwrap_err();
+        assert!(
+            !error.to_string().contains("has space"),
+            "error shows the key: {error}"
+        );
     }
 
     #[test]
