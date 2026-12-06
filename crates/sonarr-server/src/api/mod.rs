@@ -7,6 +7,7 @@ mod api_state;
 mod command_routes;
 mod episode_routes;
 mod query;
+mod root_folder_routes;
 mod router;
 mod series_routes;
 

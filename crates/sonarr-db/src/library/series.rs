@@ -72,7 +72,6 @@ pub struct NewSeries {
     pub title_slug: String,
     /// Absolute folder of the series on disk.
     pub path: String,
-    pub root_folder_id: Option<i32>,
     pub metadata_provider: MetadataProvider,
     pub series_type: SeriesType,
     pub quality_profile_id: i32,
@@ -90,7 +89,6 @@ pub struct Series {
     pub title_slug: String,
     pub status: SeriesStatus,
     pub path: String,
-    pub root_folder_id: Option<i32>,
     pub metadata_provider: MetadataProvider,
     pub series_type: SeriesType,
     pub quality_profile_id: i32,
@@ -108,9 +106,9 @@ pub async fn insert_series(
 ) -> Result<i32, sqlx::Error> {
     sqlx::query_scalar!(
         r#"
-        INSERT INTO series (title, sort_title, clean_title, title_slug, path, root_folder_id,
+        INSERT INTO series (title, sort_title, clean_title, title_slug, path,
                             metadata_provider, series_type, quality_profile_id, monitored, season_folder)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         RETURNING id
         "#,
         new.title,
@@ -118,7 +116,6 @@ pub async fn insert_series(
         new.clean_title,
         new.title_slug,
         new.path,
-        new.root_folder_id,
         new.metadata_provider as MetadataProvider,
         new.series_type as SeriesType,
         new.quality_profile_id,
@@ -134,7 +131,7 @@ pub async fn get_series(pool: &PgPool, id: i32) -> Result<Option<Series>, sqlx::
         Series,
         r#"
         SELECT id, title, sort_title, clean_title, title_slug, status AS "status: SeriesStatus",
-               path, root_folder_id, metadata_provider AS "metadata_provider: MetadataProvider",
+               path, metadata_provider AS "metadata_provider: MetadataProvider",
                series_type AS "series_type: SeriesType", quality_profile_id, monitored,
                season_folder, use_scene_numbering, added, last_refreshed
         FROM series WHERE id = $1

@@ -258,6 +258,27 @@ How the library (D13, D14) shows through `SeriesResource`, `SeasonResource` and
   with an `ErrorModel` rather than an empty list, so clients don't read
   "nothing found".
 
+## D17. Root folders (2026-12-06)
+- `/api/v5/rootfolder` follows upstream: validation rules in upstream's order
+  and wording (valid path, not already a root folder, not the start-up
+  folder, exists, not a system folder, writable), first failure only, as a
+  `ValidationFailure` array. Upstream's mapped-drive and recycle-bin rules
+  don't apply (Linux only; no recycle bin yet).
+- Paths are cleaned (no trailing `/`, `//` or `/./`) and compared
+  case-sensitively, as on Linux.
+- Disk details (`accessible`, `isEmpty`, `statvfs` space, unmapped folders)
+  are read on the blocking pool, every folder at once, each limited to 5 s;
+  a folder that doesn't answer is listed as inaccessible. Upstream waits on
+  each folder in turn, so one hung network mount stalls the list.
+  `timeout=false` on the single-folder route waits without a limit, as
+  upstream.
+- Series don't store a root folder: `rootFolderPath` is the longest root
+  folder holding the series path, else its parent folder (upstream's
+  `GetBestRootFolderPath`). Deleting a root folder never touches series, and
+  there is no stored id to go stale (migration 5 dropped `root_folder_id`).
+- Unmapped folders look one level deep: the series folder format is
+  `{Series Title}` until naming settings exist.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

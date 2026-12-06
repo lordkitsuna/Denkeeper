@@ -28,11 +28,11 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (series reads): fmt clean, clippy 0 warnings, 85 tests passed
+Baseline (root folders): fmt clean, clippy 0 warnings, 87 tests passed
 (sonarr-api 14, sonarr-db 6, sonarr-metadata 7 unit + 8 `tests/tmdb_client.rs`,
-sonarr-server 44 lib, 3 bin, 3 in `tests/listeners.rs`), 0 failed. Database
+sonarr-server 46 lib, 3 bin, 3 in `tests/listeners.rs`), 0 failed. Database
 suites: sonarr-db 23 (commands 15, library 8), sonarr-metadata refresh 5,
-api_v5 8 passed. No test calls TMDB: `tests/support` is a fake TMDB server,
+api_v5 10 passed. No test calls TMDB: `tests/support` is a fake TMDB server,
 which `api_v5` also includes by path.
 
 Database suite: needs a PostgreSQL 19 server; never commit connection details.
@@ -63,11 +63,12 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/app.rs`: the router, URL base handling.
   - `src/client_info.rs`: connection peer and trusted `X-Forwarded-*` → `ClientInfo`.
   - `src/ping.rs`: `GET`/`HEAD /ping`, database health cached 5 s.
+  - `src/disk.rs`: path rules and root folder disk details (D17).
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`).
   - `src/app_state.rs`: `AppState` (health check + `ApiState`).
   - `src/api/`: `/api` routes: `router.rs` (route table, key check),
     `api_key.rs`, `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
-    query strings), `command_routes.rs`, `series_routes.rs` (incl. lookup),
+    query strings), `command_routes.rs`, `series_routes.rs` (incl. lookup), `root_folder_routes.rs`,
     `episode_routes.rs`.
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
@@ -76,7 +77,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `openapi/v5.json`: Sonarr's spec, vendored (see `openapi/README.md`).
   - `src/case_insensitive.rs`: case-insensitive JSON input, as Sonarr's STJson.
   - `src/command_resource.rs`, `error_model.rs`, `validation_failure.rs`,
-    `api_info_resource.rs`, `series_resource.rs`, `episode_resource.rs`: resources.
+    `api_info_resource.rs`, `series_resource.rs`, `episode_resource.rs`,
+    `root_folder_resource.rs`: resources.
 - `crates/sonarr-metadata/`: metadata providers (D13).
   - `src/tmdb/tmdb_client.rs`: TMDB v3 client (pacing, bounded retries,
     errors without the key); `src/tmdb/models.rs`: the response fields used.
@@ -91,7 +93,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/library/`: series, episodes (content without numbers), orderings and
     their entries, episode files and coverage (D13, D14); `displayed_episodes`
     reads episodes through the display ordering; `library_view.rs` holds the
-    batched API read views (D16).
+    batched API read views (D16); `root_folder.rs` the root folder rows (D17).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

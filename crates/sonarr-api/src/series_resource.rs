@@ -377,7 +377,7 @@ impl SeriesResource {
             clean_title: view.clean_title.clone(),
             imdb_id: view.imdb_id.clone(),
             title_slug: view.title_slug.clone(),
-            root_folder_path: view.root_folder_path.clone(),
+            root_folder_path: Some(view.root_folder_path()).filter(|path| !path.is_empty()),
             folder,
             folders: Vec::new(),
             certification: view.certification.clone(),

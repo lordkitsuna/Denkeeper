@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, title, sort_title, clean_title, title_slug, status AS \"status: SeriesStatus\",\n               path, root_folder_id, metadata_provider AS \"metadata_provider: MetadataProvider\",\n               series_type AS \"series_type: SeriesType\", quality_profile_id, monitored,\n               season_folder, use_scene_numbering, added, last_refreshed\n        FROM series WHERE id = $1\n        ",
+  "query": "\n        SELECT id, title, sort_title, clean_title, title_slug, status AS \"status: SeriesStatus\",\n               path, metadata_provider AS \"metadata_provider: MetadataProvider\",\n               series_type AS \"series_type: SeriesType\", quality_profile_id, monitored,\n               season_folder, use_scene_numbering, added, last_refreshed\n        FROM series WHERE id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -82,17 +82,6 @@
       },
       {
         "ordinal": 7,
-        "name": "root_folder_id",
-        "type_info": "Int4",
-        "origin": {
-          "Table": {
-            "table": "series",
-            "name": "root_folder_id"
-          }
-        }
-      },
-      {
-        "ordinal": 8,
         "name": "metadata_provider: MetadataProvider",
         "type_info": "Text",
         "origin": {
@@ -103,7 +92,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 8,
         "name": "series_type: SeriesType",
         "type_info": "Text",
         "origin": {
@@ -114,7 +103,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 9,
         "name": "quality_profile_id",
         "type_info": "Int4",
         "origin": {
@@ -125,7 +114,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 10,
         "name": "monitored",
         "type_info": "Bool",
         "origin": {
@@ -136,7 +125,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 11,
         "name": "season_folder",
         "type_info": "Bool",
         "origin": {
@@ -147,7 +136,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 12,
         "name": "use_scene_numbering",
         "type_info": "Bool",
         "origin": {
@@ -158,7 +147,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 13,
         "name": "added",
         "type_info": "Timestamptz",
         "origin": {
@@ -169,7 +158,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 14,
         "name": "last_refreshed",
         "type_info": "Timestamptz",
         "origin": {
@@ -193,7 +182,6 @@
       false,
       false,
       false,
-      true,
       false,
       false,
       false,
@@ -204,5 +192,5 @@
       true
     ]
   },
-  "hash": "6450160b16fed530199c83a8e06641ffa3db98e218d4a7dc17b2b7bf5638158d"
+  "hash": "b9c8af879fbb4e9310a12ddc668f1810d66e6b60a86f5abedf5476a5fb5d35d5"
 }

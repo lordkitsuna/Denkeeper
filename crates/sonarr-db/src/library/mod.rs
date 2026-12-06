@@ -4,6 +4,7 @@ mod episode;
 mod episode_file;
 mod library_view;
 mod ordering;
+mod root_folder;
 mod series;
 
 pub use episode::{
@@ -20,6 +21,10 @@ pub use ordering::{
     NewOrdering, NewOrderingEntry, Ordering, OrderingProvider, OrderingSeason, delete_ordering,
     insert_entry, insert_ordering, orderings_of, replace_entries, set_display_ordering,
     sync_ordering_seasons, upsert_ordering,
+};
+pub use root_folder::{
+    AddRootFolderError, RootFolder, delete_root_folder, insert_root_folder, root_folder,
+    root_folders, series_paths,
 };
 pub use series::{
     ExternalProvider, MetadataProvider, NewSeries, Series, SeriesMetadata, SeriesStatus,
