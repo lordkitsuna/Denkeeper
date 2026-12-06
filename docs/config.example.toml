@@ -22,6 +22,16 @@ url_base = "/sonarr"
 # SONARR_RS_TRUSTED_NETWORKS (comma-separated)
 trusted_networks = []
 
+[database]
+# PostgreSQL 19 or newer. Holds the password, so prefer the environment
+# variable over the file, and keep the file private if you put it here.
+# A Unix socket works too: postgres:///sonarr?host=/run/postgresql
+# SONARR_RS_DATABASE_URL
+# url = "postgres://sonarr:password@127.0.0.1:5432/sonarr"
+
+# Pool size. SONARR_RS_DATABASE_MAX_CONNECTIONS
+max_connections = 10
+
 [log]
 # tracing filter, such as "info" or "sonarr_server=debug". RUST_LOG wins.
 # SONARR_RS_LOG_LEVEL

@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT coalesce(bool_or(requires_disk_access), false) AS \"disk!\",\n               coalesce(bool_or(is_long_running), false)      AS \"long_running!\",\n               coalesce(bool_or(is_exclusive), false)         AS \"exclusive!\",\n               count(*)                                       AS \"count!\"\n        FROM commands WHERE status = 'started'\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "disk!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "long_running!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "exclusive!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "e5b7910ee00aaa67c3fb60719fc584732d06f9f0c211c409d9a5b597a459a980"
+}

@@ -1,0 +1,268 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE commands SET status = 'cancelled', ended_at = now()\n        WHERE id = $1 AND status = 'queued'\n        RETURNING id, name, body, priority AS \"priority: Priority\", trigger AS \"trigger: Trigger\",\n                  status AS \"status: Status\", result AS \"result: CommandResult\", message, exception,\n                  requires_disk_access, is_exclusive, is_long_running, send_updates_to_client,\n                  update_scheduled_task, client_user_agent, queued_at, started_at, ended_at,\n                  state_changed_at, attempts, max_attempts\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "body",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "body"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "priority: Priority",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "priority"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "trigger: Trigger",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "trigger"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "status: Status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "result: CommandResult",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "result"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "message"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "exception",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "exception"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "requires_disk_access",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "requires_disk_access"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "is_exclusive",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "is_exclusive"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "is_long_running",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "is_long_running"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "send_updates_to_client",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "send_updates_to_client"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "update_scheduled_task",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "update_scheduled_task"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "client_user_agent",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "client_user_agent"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "queued_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "queued_at"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "ended_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "ended_at"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "state_changed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "state_changed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "max_attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "max_attempts"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "21c5bdec53270e355b88ca4c3050882b87f2fc46fcf993ee3cc712933babfe41"
+}

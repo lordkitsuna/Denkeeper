@@ -4,7 +4,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use sonarr_server::config::Config;
+use sonarr_server::ping::FixedHealth;
 use sonarr_server::server::Server;
+use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::oneshot;
@@ -48,7 +50,9 @@ async fn ping_over_socket_and_tcp_then_clean_shutdown() {
     let socket = dir.path().join("sonarr-rs.sock");
     let config = config(Some(&socket), Some("127.0.0.1:0"), "");
 
-    let server = Server::bind(&config.server).await.unwrap();
+    let server = Server::bind(&config.server, Arc::new(FixedHealth(true)))
+        .await
+        .unwrap();
     let tcp = server.tcp_addr().unwrap();
     let (stop, stopped) = oneshot::channel::<()>();
     let serving = tokio::spawn(server.serve(async move {
@@ -94,7 +98,9 @@ async fn socket_only_with_url_base() {
         "socket alone must not open TCP"
     );
 
-    let server = Server::bind(&config.server).await.unwrap();
+    let server = Server::bind(&config.server, Arc::new(FixedHealth(true)))
+        .await
+        .unwrap();
     assert_eq!(server.tcp_addr(), None);
     let (stop, stopped) = oneshot::channel::<()>();
     let serving = tokio::spawn(server.serve(async move {
@@ -126,7 +132,11 @@ async fn failed_bind_leaves_no_socket_behind() {
     let port = taken.local_addr().unwrap().to_string();
     let config = config(Some(&socket), Some(&port), "");
 
-    assert!(Server::bind(&config.server).await.is_err());
+    assert!(
+        Server::bind(&config.server, Arc::new(FixedHealth(true)))
+            .await
+            .is_err()
+    );
     assert!(
         !socket.exists(),
         "a failed start must not leave the socket file"

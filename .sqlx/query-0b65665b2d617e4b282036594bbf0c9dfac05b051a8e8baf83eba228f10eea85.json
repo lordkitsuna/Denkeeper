@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE commands\n        SET status = 'queued', started_at = NULL, attempts = greatest(attempts - 1, 0),\n            lease_owner = NULL, lease_expires_at = NULL\n        WHERE lease_owner = $1 AND status = 'started'\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0b65665b2d617e4b282036594bbf0c9dfac05b051a8e8baf83eba228f10eea85"
+}

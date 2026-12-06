@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, is_exclusive FROM commands\n        WHERE status = 'queued'\n          AND (NOT $1 OR NOT requires_disk_access)\n          AND ($1 OR NOT $2 OR NOT is_exclusive)\n        ORDER BY priority DESC, queued_at, id\n        LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "is_exclusive",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "is_exclusive"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "dcb4a8dd11468635b1c9407d1f8499dc02753f5f527a038a3c56c992d5e67845"
+}

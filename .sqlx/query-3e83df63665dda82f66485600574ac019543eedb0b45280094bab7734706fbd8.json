@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH expired AS (\n            SELECT id FROM commands\n            WHERE status = 'started' AND lease_expires_at < now()\n            FOR UPDATE SKIP LOCKED\n        )\n        UPDATE commands c\n        SET status     = CASE WHEN c.attempts < c.max_attempts THEN 'queued' ELSE 'orphaned' END,\n            started_at = CASE WHEN c.attempts < c.max_attempts THEN NULL ELSE c.started_at END,\n            ended_at   = CASE WHEN c.attempts < c.max_attempts THEN NULL ELSE now() END,\n            message    = CASE WHEN c.attempts < c.max_attempts THEN c.message\n                              ELSE 'Stopped responding (lease expired) and out of attempts' END,\n            lease_owner = NULL, lease_expires_at = NULL\n        FROM expired\n        WHERE c.id = expired.id\n        RETURNING c.status AS \"status: Status\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status: Status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commands",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3e83df63665dda82f66485600574ac019543eedb0b45280094bab7734706fbd8"
+}
