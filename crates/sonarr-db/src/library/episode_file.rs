@@ -70,16 +70,25 @@ pub async fn insert_episode_file(
     Ok(id)
 }
 
-/// Every file of a series with its quality JSON, by file id.
+/// What decisions read of a file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileQuality {
+    pub id: i32,
+    /// Sonarr's `QualityModel` JSON.
+    pub quality: Value,
+    pub release_group: Option<String>,
+}
+
+/// Every file of a series with its quality and release group.
 pub async fn episode_file_qualities(
     pool: &sqlx::PgPool,
     series_id: i32,
-) -> Result<Vec<(i32, Value)>, sqlx::Error> {
-    let rows = sqlx::query!(
-        "SELECT id, quality FROM episode_files WHERE series_id = $1",
+) -> Result<Vec<FileQuality>, sqlx::Error> {
+    sqlx::query_as!(
+        FileQuality,
+        "SELECT id, quality, release_group FROM episode_files WHERE series_id = $1",
         series_id
     )
     .fetch_all(pool)
-    .await?;
-    Ok(rows.into_iter().map(|row| (row.id, row.quality)).collect())
+    .await
 }

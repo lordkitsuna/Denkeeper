@@ -1,0 +1,302 @@
+//! The decision engine's specifications that need no quality profile
+//! (upstream's `FullSeason`, `NotSample`, `MultiSeason`, `SeasonPackOnly`,
+//! `RssSync/MonitoredEpisode` and `RssSync/IndexerTag`; D25).
+
+use chrono::{DateTime, Duration, Utc};
+use sonarr_db::library::{EpisodeView, SeriesType};
+
+use crate::search::profile_specs::Failure;
+
+/// Bytes below which a release named "sample" is one (upstream: 70 MB).
+const SAMPLE_SIZE: i64 = 70 * 1024 * 1024;
+
+/// Which decision is being made: the specifications differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// The user picks from the results (`GET /release`).
+    Interactive,
+    /// A search command; `monitored_only` rejects unmonitored episodes.
+    Search { monitored_only: bool },
+    /// The RSS feeds.
+    Rss,
+}
+
+impl Mode {
+    /// Search specifications (wrong episode, wrong season) apply.
+    #[must_use]
+    pub fn is_search(self) -> bool {
+        !matches!(self, Mode::Rss)
+    }
+}
+
+/// What these specifications read.
+pub struct ReleaseFacts<'a> {
+    pub mode: Mode,
+    pub title: &'a str,
+    pub size: i64,
+    pub full_season: bool,
+    pub multi_season: bool,
+    pub series_monitored: bool,
+    pub series_type: SeriesType,
+    pub series_tags: &'a [i32],
+    pub indexer_tags: &'a [i32],
+    /// Days; 0 for no limit (the indexer's setting).
+    pub season_search_maximum_single_episode_age: i32,
+    /// The release's episodes.
+    pub episodes: &'a [&'a EpisodeView],
+    /// The episodes the search asked for; empty for RSS.
+    pub searched: &'a [&'a EpisodeView],
+    pub now: DateTime<Utc>,
+}
+
+/// Every rejection, in upstream's order.
+#[must_use]
+pub fn release_rejections(facts: &ReleaseFacts<'_>) -> Vec<Failure> {
+    [
+        full_season(facts),
+        not_sample(facts),
+        multi_season(facts),
+        season_pack_only(facts),
+        monitored_episode(facts),
+        indexer_tag(facts),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Release profiles don't exist (D25): a pack needs every episode aired.
+fn full_season(facts: &ReleaseFacts<'_>) -> Option<Failure> {
+    let soon = facts.now + Duration::hours(24);
+    (facts.full_season
+        && facts
+            .episodes
+            .iter()
+            .any(|episode| episode.aired_at().is_none_or(|aired| aired > soon)))
+    .then(|| {
+        (
+            "fullSeasonNotAired",
+            "Full season release rejected. All episodes haven't aired yet.".to_owned(),
+        )
+    })
+}
+
+fn not_sample(facts: &ReleaseFacts<'_>) -> Option<Failure> {
+    (facts.title.to_lowercase().contains("sample") && facts.size < SAMPLE_SIZE)
+        .then(|| ("sample", "Sample".to_owned()))
+}
+
+fn multi_season(facts: &ReleaseFacts<'_>) -> Option<Failure> {
+    facts.multi_season.then(|| {
+        (
+            "multiSeason",
+            "Multi-season release, not grabbed automatically. Grab it from interactive search to import all seasons".to_owned(),
+        )
+    })
+}
+
+/// A search for several episodes of a season that ended long enough ago
+/// takes packs only, when the indexer says so.
+fn season_pack_only(facts: &ReleaseFacts<'_>) -> Option<Failure> {
+    let days = facts.season_search_maximum_single_episode_age;
+    if facts.searched.len() <= 1
+        || days <= 0
+        || facts.series_type != SeriesType::Standard
+        || facts.full_season
+    {
+        return None;
+    }
+    let season = facts.episodes.first()?.season_number;
+    let last_aired = facts
+        .searched
+        .iter()
+        .filter(|episode| episode.season_number == season)
+        .filter_map(|episode| episode.aired_at())
+        .max()?;
+    (last_aired < facts.now - Duration::days(i64::from(days))).then(|| {
+        (
+            "notSeasonPack",
+            format!(
+                "Last episode in this season aired more than {days} days ago, season pack required."
+            ),
+        )
+    })
+}
+
+fn monitored_episode(facts: &ReleaseFacts<'_>) -> Option<Failure> {
+    let applies = match facts.mode {
+        Mode::Rss => true,
+        Mode::Search { monitored_only } => monitored_only,
+        Mode::Interactive => false,
+    };
+    if !applies {
+        return None;
+    }
+    if !facts.series_monitored {
+        return Some(("seriesNotMonitored", "Series is not monitored".to_owned()));
+    }
+    let monitored = facts
+        .episodes
+        .iter()
+        .filter(|episode| episode.monitored)
+        .count();
+    if monitored == facts.episodes.len() {
+        return None;
+    }
+    let message = if facts.episodes.len() == 1 {
+        "Episode is not monitored"
+    } else {
+        "One or more episodes is not monitored"
+    };
+    Some(("episodeNotMonitored", message.to_owned()))
+}
+
+/// RSS only: searches already skip indexers whose tags the series lacks.
+fn indexer_tag(facts: &ReleaseFacts<'_>) -> Option<Failure> {
+    (facts.mode == Mode::Rss
+        && !facts.indexer_tags.is_empty()
+        && !facts
+            .indexer_tags
+            .iter()
+            .any(|tag| facts.series_tags.contains(tag)))
+    .then(|| {
+        (
+            "noMatchingTag",
+            "Series tags do not match any of the indexer tags".to_owned(),
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn episode(id: i32, monitored: bool, aired_days_ago: Option<i64>) -> EpisodeView {
+        EpisodeView {
+            id,
+            series_id: 1,
+            title: None,
+            overview: None,
+            air_date: None,
+            air_date_utc: aired_days_ago.map(|days| Utc::now() - Duration::days(days)),
+            runtime: None,
+            finale_type: None,
+            monitored,
+            last_search_time: None,
+            season_number: 1,
+            episode_number: id,
+            absolute_number: None,
+            tvdb_id: None,
+            episode_file_id: None,
+        }
+    }
+
+    fn facts<'a>(
+        mode: Mode,
+        episodes: &'a [&'a EpisodeView],
+        searched: &'a [&'a EpisodeView],
+    ) -> ReleaseFacts<'a> {
+        ReleaseFacts {
+            mode,
+            title: "Show.S01E01.720p.HDTV-GRP",
+            size: 1 << 30,
+            full_season: false,
+            multi_season: false,
+            series_monitored: true,
+            series_type: SeriesType::Standard,
+            series_tags: &[],
+            indexer_tags: &[],
+            season_search_maximum_single_episode_age: 0,
+            episodes,
+            searched,
+            now: Utc::now(),
+        }
+    }
+
+    fn reasons(facts: &ReleaseFacts<'_>) -> Vec<&'static str> {
+        release_rejections(facts)
+            .into_iter()
+            .map(|(reason, _)| reason)
+            .collect()
+    }
+
+    #[test]
+    fn monitoring_counts_for_rss_and_monitored_searches() {
+        let watched = episode(1, true, Some(3));
+        let skipped = episode(2, false, Some(3));
+        let one = [&skipped];
+        assert_eq!(
+            reasons(&facts(Mode::Rss, &one, &[])),
+            ["episodeNotMonitored"]
+        );
+        assert!(reasons(&facts(Mode::Interactive, &one, &[])).is_empty());
+        assert!(
+            reasons(&facts(
+                Mode::Search {
+                    monitored_only: false
+                },
+                &one,
+                &[]
+            ))
+            .is_empty()
+        );
+        let both = [&watched, &skipped];
+        let found = release_rejections(&facts(
+            Mode::Search {
+                monitored_only: true,
+            },
+            &both,
+            &[],
+        ));
+        assert_eq!(found[0].1, "One or more episodes is not monitored");
+        let mut unwatched = facts(Mode::Rss, &both, &[]);
+        unwatched.series_monitored = false;
+        assert_eq!(reasons(&unwatched), ["seriesNotMonitored"]);
+    }
+
+    #[test]
+    fn packs_samples_and_tags() {
+        let aired = episode(1, true, Some(3));
+        let coming = episode(2, true, Some(-3));
+        let season = [&aired, &coming];
+        let mut pack = facts(Mode::Interactive, &season, &[]);
+        pack.full_season = true;
+        assert_eq!(reasons(&pack), ["fullSeasonNotAired"]);
+        let only_aired = [&aired];
+        let mut sample = facts(Mode::Rss, &only_aired, &[]);
+        sample.title = "Show.S01E01.SAMPLE";
+        sample.size = 10;
+        assert_eq!(reasons(&sample), ["sample"]);
+        sample.size = SAMPLE_SIZE;
+        assert!(reasons(&sample).is_empty(), "big enough");
+        let mut tagged = facts(Mode::Rss, &only_aired, &[]);
+        tagged.indexer_tags = &[4];
+        assert_eq!(reasons(&tagged), ["noMatchingTag"]);
+        tagged.series_tags = &[4, 5];
+        assert!(reasons(&tagged).is_empty());
+        tagged.multi_season = true;
+        assert_eq!(reasons(&tagged), ["multiSeason"]);
+    }
+
+    #[test]
+    fn old_seasons_want_packs_when_the_indexer_says() {
+        let first = episode(1, true, Some(40));
+        let second = episode(2, true, Some(30));
+        let searched = [&first, &second];
+        let release = [&first];
+        let mut single = facts(
+            Mode::Search {
+                monitored_only: true,
+            },
+            &release,
+            &searched,
+        );
+        assert!(reasons(&single).is_empty(), "no limit set");
+        single.season_search_maximum_single_episode_age = 31;
+        assert!(reasons(&single).is_empty(), "the season ended 30 days ago");
+        single.season_search_maximum_single_episode_age = 29;
+        assert_eq!(reasons(&single), ["notSeasonPack"]);
+        single.full_season = true;
+        assert!(reasons(&single).is_empty(), "a pack is fine");
+    }
+}

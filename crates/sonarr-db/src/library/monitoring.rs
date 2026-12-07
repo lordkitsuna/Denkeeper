@@ -122,3 +122,15 @@ pub async fn display_ordering_kind(
         Some(ordering) => set_display_ordering(connection, series_id, ordering.id).await,
     }
 }
+
+/// Marks the episodes as searched now (upstream's `UpdateLastSearchTime`,
+/// after an automatic search).
+pub async fn set_last_search_time(pool: &PgPool, episode_ids: &[i32]) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE episodes SET last_search_time = now() WHERE id = ANY($1)",
+        episode_ids
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}

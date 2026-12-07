@@ -1,0 +1,114 @@
+//! `RssSync` (upstream's `RssSyncService` and `FetchAndParseRssService`):
+//! every RSS-enabled indexer's feed, judged and grabbed (D25).
+
+use std::collections::{HashMap, HashSet};
+
+use sonarr_db::commands::{CommandError, HandlerResult};
+use sonarr_db::downloads;
+use sonarr_db::indexers;
+use sonarr_db::library;
+use sonarr_db::sqlx::PgPool;
+use sonarr_indexers::{Indexer, ReleaseInfo};
+use tokio::task::JoinSet;
+
+use crate::search::grab::ReleaseSource;
+use crate::search::process::process_decisions;
+use crate::search::release_search::{DecisionContext, Source, decide, release_series};
+use crate::search::release_specs::Mode;
+use crate::search::series_judge::SeriesJudge;
+
+/// Fetches every feed, judges each release against its series and grabs
+/// the approved ones, best first.
+pub async fn rss_sync(pool: &PgPool) -> HandlerResult {
+    let database =
+        |error: sonarr_db::sqlx::Error| CommandError::new(format!("Database error: {error}"));
+    let releases = fetch_feeds(pool).await.map_err(database)?;
+    let identities = library::series_identities(pool).await.map_err(database)?;
+    let queue = downloads::queue_downloads(pool).await.map_err(database)?;
+    let series_ids: HashSet<i32> = releases
+        .iter()
+        .filter_map(|(_, release)| release_series(&identities, release))
+        .collect();
+    let mut loaded = Vec::new();
+    for series_id in series_ids {
+        if let Some(judge) = SeriesJudge::load(pool, series_id, &queue)
+            .await
+            .map_err(database)?
+        {
+            loaded.push(judge);
+        }
+    }
+    let judges: HashMap<i32, &SeriesJudge> =
+        loaded.iter().map(|judge| (judge.info.id, judge)).collect();
+    let context = DecisionContext {
+        identities: &identities,
+        target: None,
+        judges: &judges,
+        search: None,
+        mode: Mode::Rss,
+        now: chrono::Utc::now(),
+    };
+    let found = releases.len();
+    let decisions = releases
+        .into_iter()
+        .map(|(source, release)| decide(&context, source, release))
+        .collect();
+    let processed = process_decisions(
+        pool,
+        decisions,
+        &judges,
+        ReleaseSource::Rss,
+        &HashSet::new(),
+    )
+    .await
+    .map_err(database)?;
+    tracing::info!(found, grabbed = processed.grabbed, "RSS sync finished");
+    Ok(Some(format!(
+        "RSS Sync Completed. Reports found: {found}, Reports grabbed: {}",
+        processed.grabbed
+    )))
+}
+
+/// Every RSS-enabled indexer at once; one failing is logged and skipped.
+async fn fetch_feeds(pool: &PgPool) -> Result<Vec<(Source, ReleaseInfo)>, sonarr_db::sqlx::Error> {
+    let mut tasks = JoinSet::new();
+    for row in indexers::indexers(pool).await? {
+        if !row.definition.enable_rss {
+            continue;
+        }
+        let source = Source::of(&row);
+        tasks.spawn(async move {
+            let definition = row.definition;
+            let indexer = match Indexer::new(&definition.implementation, &definition.settings) {
+                Ok(indexer) => indexer,
+                Err(error) => {
+                    tracing::warn!(indexer = %definition.name, %error, "indexer can't be built");
+                    return Vec::new();
+                }
+            };
+            let source = Source {
+                minimum_seeders: (indexer.flavor() == sonarr_indexers::Flavor::Torznab)
+                    .then(|| indexer.settings().minimum_seeders),
+                ..source
+            };
+            match indexer.fetch_recent().await {
+                Ok(releases) => releases
+                    .into_iter()
+                    .map(|release| (source.clone(), release))
+                    .collect(),
+                Err(error) => {
+                    tracing::warn!(indexer = %definition.name, %error, "RSS feed failed");
+                    Vec::new()
+                }
+            }
+        });
+    }
+    let mut releases = Vec::new();
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok(found) => releases.extend(found),
+            Err(error) => tracing::error!(%error, "RSS task failed"),
+        }
+    }
+    Ok(releases)
+}

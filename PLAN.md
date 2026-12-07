@@ -451,11 +451,42 @@ Upstream: `Qualities`, `Profiles/Qualities`, `DecisionEngine`
 - Tests: the profile logic on upstream's cases, the routes against the
   spec, decisions end to end with the fake indexer.
 
+## Step 7e: RSS sync and automatic search (done)
+Goal: sonarr-rs grabs on its own: the RSS feeds every 15 minutes, and the
+search commands (episode, season, series, missing), with season packs first
+for anime (D10). Decision D25.
+Upstream: `Indexers/RssSyncService`, `Indexers/FetchAndParseRssService`,
+`IndexerSearch` (`EpisodeSearchService`, `SeasonSearchService`,
+`SeriesSearchService`, `ReleaseSearchService`),
+`Download/ProcessDownloadDecisions`, `DecisionEngine/Specifications`
+(`RssSync/*`, `FullSeason`, `NotSample`, `MultiSeason`, `Repack`,
+`SeasonPackOnly`), `Indexers/SeedConfigProvider`,
+`Download/DownloadClientProvider` (round robin).
+- Decisions get a mode: interactive, automatic search (monitored episodes
+  only, or not) or RSS. New specifications: full season not aired, sample,
+  multi-season, repack, season pack only (search), monitored episodes,
+  history and indexer tags (RSS).
+- Processing decisions as upstream: approved releases, best first, one per
+  episode; a client failure skips the rest of that protocol for the run.
+  No pending releases (no delay profiles; a failure is retried next run).
+- Commands: `RssSync` (scheduled every 15 minutes), `EpisodeSearch`,
+  `SeasonSearch`, `SeriesSearch`, `MissingEpisodeSearch`. Automatic
+  searches set episodes' last search time.
+- D10 for anime seasons: pack queries first (the standard-format season
+  queries, whatever the indexer setting), grab, then episode queries only for
+  wanted episodes still uncovered; identical queries to one indexer inside a
+  search are sent once; each search logs its request count.
+- Grabbing: seed goals from the indexer sent to Transmission, round robin
+  between clients of the same priority, the release source in history.
+- Tests: decisions per mode, processing (one grab per episode), the
+  commands end to end with the fake indexer and fake Transmission, the
+  anime pack-first flow counting requests.
+
 ## Later steps (order to be confirmed)
-7e: RSS sync and automatic search with packs first (D10), the blocklist
-(queue `blocklistMethod`), indexer backoff, seed goals sent to the client,
-episodes' last search time, round robin between clients.
-7f: import (D8 file tracking) and disk scan.
+7f: the blocklist (queue `blocklistMethod`, `/api/v5/blocklist`), failed
+download handling and indexer backoff.
+7g: import (D8 file tracking) and disk scan.
 Then: server-rendered UI; download folder cleanup (D15); more download
 clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr
-database; notifications; custom formats; delay profiles.
+database; notifications; custom formats; delay profiles; cutoff unmet
+search.

@@ -17,6 +17,7 @@ const TICK: Duration = Duration::from_secs(30);
 const TASKS: &[(&str, i32, Priority)] = &[
     ("RefreshMonitoredDownloads", 1, Priority::High),
     ("MessagingCleanup", 5, Priority::Low),
+    ("RssSync", 15, Priority::Low),
 ];
 
 /// Registers the tasks, then pushes each when due until `stopped` resolves.

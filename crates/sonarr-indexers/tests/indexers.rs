@@ -391,3 +391,45 @@ async fn test_requires_results_and_search_support() {
         "{failures:?}"
     );
 }
+
+#[tokio::test]
+async fn one_search_sends_an_identical_query_once() {
+    let fake = FakeIndexer::start().await;
+    fake.with(|state| state.feed = fixture("torznab_tpb.xml"));
+    let indexer = Indexer::new("Torznab", &settings(&fake, json!({"apiKey": "memo"})))
+        .expect("indexer")
+        .without_rate_limit();
+    let criteria = sonarr_indexers::SearchCriteria {
+        series: sonarr_indexers::SeriesIds {
+            tvdb_id: 5,
+            ..sonarr_indexers::SeriesIds::default()
+        },
+        is_anime: false,
+        scene_titles: vec!["Series Title".to_owned()],
+        season_scene_titles: Vec::new(),
+        kind: sonarr_indexers::SearchKind::Season { season: 5 },
+    };
+    let memo = sonarr_indexers::SearchMemo::default();
+    let first = indexer
+        .search_memoized(&criteria, Some(&memo))
+        .await
+        .expect("search");
+    let sent = memo.requests();
+    assert!(sent >= 1, "the first search asks");
+    let searches = |fake: &FakeIndexer| {
+        fake.requests()
+            .iter()
+            .filter(|query| !query.contains("t=caps"))
+            .count()
+    };
+    let before = searches(&fake);
+    let again = indexer
+        .search_memoized(&criteria, Some(&memo))
+        .await
+        .expect("search");
+    assert_eq!(searches(&fake), before, "answered from memory");
+    assert_eq!(memo.requests(), sent, "nothing more sent");
+    assert_eq!(again.len(), first.len());
+    indexer.search(&criteria).await.expect("search");
+    assert!(searches(&fake) > before, "without a memo it asks again");
+}

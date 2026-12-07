@@ -51,6 +51,34 @@ fn next_slots() -> &'static Mutex<HashMap<String, Instant>> {
     SLOTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// One search's memory of the pages it fetched, by URL, so an identical
+/// query to an indexer is sent once (D10), and the count of requests sent.
+#[derive(Debug, Default)]
+pub struct SearchMemo {
+    pages: std::sync::Mutex<HashMap<String, Vec<ReleaseInfo>>>,
+    requests: std::sync::atomic::AtomicUsize,
+}
+
+impl SearchMemo {
+    /// Requests sent to indexers (pages served from memory don't count).
+    #[must_use]
+    pub fn requests(&self) -> usize {
+        self.requests.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn get(&self, url: &str) -> Option<Vec<ReleaseInfo>> {
+        self.pages.lock().ok()?.get(url).cloned()
+    }
+
+    fn put(&self, url: &str, page: &[ReleaseInfo]) {
+        self.requests
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Ok(mut pages) = self.pages.lock() {
+            pages.insert(url.to_owned(), page.to_vec());
+        }
+    }
+}
+
 /// Upstream's provider page size: the indexer's default, at least
 /// `min(100, max)` and at most its max.
 #[must_use]
@@ -155,12 +183,21 @@ impl Indexer {
     pub async fn fetch_recent(&self) -> Result<Vec<ReleaseInfo>, IndexerError> {
         let capabilities = self.capabilities().await?;
         let chain = recent_requests(&self.settings, &capabilities, page_size(&capabilities));
-        self.fetch(&chain).await
+        self.fetch(&chain, None).await
     }
 
     pub async fn search(
         &self,
         criteria: &SearchCriteria,
+    ) -> Result<Vec<ReleaseInfo>, IndexerError> {
+        self.search_memoized(criteria, None).await
+    }
+
+    /// [`Indexer::search`], answering pages `memo` already holds from it.
+    pub async fn search_memoized(
+        &self,
+        criteria: &SearchCriteria,
+        memo: Option<&SearchMemo>,
     ) -> Result<Vec<ReleaseInfo>, IndexerError> {
         let capabilities = self.capabilities().await?;
         let chain = search_requests(
@@ -169,18 +206,31 @@ impl Indexer {
             page_size(&capabilities),
             criteria,
         );
-        self.fetch(&chain).await
+        self.fetch(&chain, memo).await
     }
 
     /// Upstream's `FetchReleases`: tier by tier until one finds something;
     /// each paged query until a short page or a thousand results.
-    async fn fetch(&self, chain: &RequestChain) -> Result<Vec<ReleaseInfo>, IndexerError> {
+    async fn fetch(
+        &self,
+        chain: &RequestChain,
+        memo: Option<&SearchMemo>,
+    ) -> Result<Vec<ReleaseInfo>, IndexerError> {
         let mut releases: Vec<ReleaseInfo> = Vec::new();
         for tier in &chain.tiers {
             for request in tier {
                 let mut paged = Vec::new();
                 for url in request.urls() {
-                    let page = self.fetch_page(&url).await?;
+                    let page = match memo.and_then(|memo| memo.get(&url)) {
+                        Some(page) => page,
+                        None => {
+                            let page = self.fetch_page(&url).await?;
+                            if let Some(memo) = memo {
+                                memo.put(&url, &page);
+                            }
+                            page
+                        }
+                    };
                     let full = request.page_size() != 0
                         && page.len() >= usize::try_from(request.page_size()).unwrap_or(usize::MAX);
                     paged.extend(page);

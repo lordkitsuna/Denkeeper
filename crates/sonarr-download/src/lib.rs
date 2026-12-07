@@ -12,7 +12,7 @@ mod transmission;
 
 pub use transmission::Transmission;
 
-pub use download_client::{AddRequest, DownloadClient, DownloadSource, RemoveData};
+pub use download_client::{AddRequest, DownloadClient, DownloadSource, RemoveData, SeedGoal};
 pub use download_client_error::DownloadClientError;
 pub use download_client_item::{DownloadClientItem, DownloadItemStatus};
 pub use implementation::{DownloadProtocol, Implementation, find_implementation, implementations};

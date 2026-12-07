@@ -118,6 +118,20 @@ pub struct EpisodeView {
     pub episode_file_id: Option<i32>,
 }
 
+impl EpisodeView {
+    /// When the episode airs: the UTC air time, else the start of its air
+    /// date in UTC. TMDB gives dates without times, so most episodes only
+    /// have the date; decisions about airing use this (D25).
+    #[must_use]
+    pub fn aired_at(&self) -> Option<DateTime<Utc>> {
+        self.air_date_utc.or_else(|| {
+            self.air_date
+                .and_then(|date| date.and_hms_opt(0, 0, 0))
+                .map(|start| start.and_utc())
+        })
+    }
+}
+
 /// Which episodes to show; `None` fields don't filter.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EpisodeFilter {

@@ -10,6 +10,7 @@ use serde_json::json;
 use tokio::sync::Mutex;
 
 use crate::DownloadClientError;
+use crate::SeedGoal;
 use crate::transmission::transmission_settings::TransmissionSettings;
 
 const SESSION_HEADER: &str = "X-Transmission-Session-Id";
@@ -182,6 +183,31 @@ impl TransmissionRpc {
 
     pub(crate) async fn move_to_top(&self, hash: &str) -> Result<(), DownloadClientError> {
         self.call("queue-move-top", Some(json!({ "ids": [hash] })))
+            .await?;
+        Ok(())
+    }
+
+    /// Upstream's `SetTorrentSeedingConfiguration`: nothing to send when
+    /// there is no goal.
+    pub(crate) async fn set_seeding(
+        &self,
+        hash: &str,
+        goal: SeedGoal,
+    ) -> Result<(), DownloadClientError> {
+        let mut arguments = serde_json::Map::new();
+        if let Some(ratio) = goal.ratio {
+            arguments.insert("seedRatioLimit".to_owned(), json!(ratio));
+            arguments.insert("seedRatioMode".to_owned(), json!(1));
+        }
+        if let Some(minutes) = goal.idle_minutes {
+            arguments.insert("seedIdleLimit".to_owned(), json!(minutes));
+            arguments.insert("seedIdleMode".to_owned(), json!(1));
+        }
+        if arguments.is_empty() {
+            return Ok(());
+        }
+        arguments.insert("ids".to_owned(), json!([hash]));
+        self.call("torrent-set", Some(serde_json::Value::Object(arguments)))
             .await?;
         Ok(())
     }

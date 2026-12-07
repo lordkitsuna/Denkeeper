@@ -23,6 +23,17 @@ pub struct AddRequest {
     /// The episodes aired in the last 14 days, which picks the client's
     /// recent priority instead of the older one.
     pub recent: bool,
+    /// The indexer's seed goals (upstream's `TorrentSeedConfiguration`).
+    pub seed: SeedGoal,
+}
+
+/// When the client should stop seeding; `None` leaves the client's own
+/// setting.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SeedGoal {
+    pub ratio: Option<f64>,
+    /// Minutes idle (Transmission's `seedIdleLimit`).
+    pub idle_minutes: Option<i32>,
 }
 
 #[derive(Debug, Clone)]

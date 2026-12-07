@@ -68,7 +68,13 @@ fn anime() -> SearchCriteria {
 }
 
 fn anime_season() -> SearchCriteria {
-    criteria(SearchKind::AnimeSeason { season: 3 }, &["Monkey Island"])
+    criteria(
+        SearchKind::AnimeSeason {
+            season: 3,
+            packs_first: false,
+        },
+        &["Monkey Island"],
+    )
 }
 
 fn tv_params(params: &[&str]) -> Capabilities {
@@ -364,4 +370,35 @@ fn season_search_needs_only_the_season_parameter() {
 
     let chain = search(&tv_params(&["q", "tvdbid"]), &season());
     assert!(chain.tiers[0].is_empty(), "{chain:?}");
+}
+
+#[test]
+fn anime_pack_queries_ignore_the_standard_format_setting() {
+    let stored = json!({"baseUrl": "http://127.0.0.1:1234/", "categories": [1, 2], "animeCategories": [3, 4],
+                        "apiKey": "abcd"});
+    let settings =
+        NewznabSettings::from_stored(Flavor::Newznab, stored.as_object().expect("object"))
+            .expect("settings");
+    let plain = all(&search_requests(
+        &settings,
+        &Capabilities::default(),
+        100,
+        &anime_season(),
+    ));
+    assert!(
+        plain.is_empty(),
+        "setting off, no season alias: nothing to send: {plain:?}"
+    );
+    let mut packs = anime_season();
+    packs.kind = SearchKind::AnimeSeason {
+        season: 3,
+        packs_first: true,
+    };
+    let urls = tier(
+        &search_requests(&settings, &Capabilities::default(), 100, &packs),
+        0,
+    );
+    assert_eq!(urls.len(), 2, "{urls:?}");
+    assert!(urls[0].contains("rid=10&season=3"), "{urls:?}");
+    assert!(urls[1].contains("q=Monkey%20Island&season=3"), "{urls:?}");
 }

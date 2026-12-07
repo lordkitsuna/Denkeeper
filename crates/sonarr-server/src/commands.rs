@@ -11,6 +11,7 @@ use sonarr_db::sqlx::PgPool;
 use sonarr_metadata::tmdb::TmdbClient;
 
 use crate::downloads;
+use crate::search::{rss_sync, search_commands};
 
 /// How long finished commands are kept (Sonarr: one day).
 const KEEP_FINISHED: Duration = Duration::from_secs(24 * 60 * 60);
@@ -54,6 +55,35 @@ pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
             async move { downloads::monitor::refresh_monitored_downloads(&pool).await }
         });
     }
+    // Upstream's `RssSyncCommand` and the search commands (D25).
+    let rss_pool = pool.clone();
+    registry.register("RssSync", CommandFlags::default(), move |_| {
+        let pool = rss_pool.clone();
+        async move { rss_sync::rss_sync(&pool).await }
+    });
+    let episode_pool = pool.clone();
+    registry.register("EpisodeSearch", CommandFlags::default(), move |command| {
+        let pool = episode_pool.clone();
+        async move { search_commands::episode_search(&pool, &command).await }
+    });
+    let season_pool = pool.clone();
+    registry.register("SeasonSearch", CommandFlags::default(), move |command| {
+        let pool = season_pool.clone();
+        async move { search_commands::season_search(&pool, &command).await }
+    });
+    let series_pool = pool.clone();
+    registry.register("SeriesSearch", CommandFlags::default(), move |command| {
+        let pool = series_pool.clone();
+        async move { search_commands::series_search(&pool, &command).await }
+    });
+    registry.register(
+        "MissingEpisodeSearch",
+        CommandFlags::default(),
+        move |command| {
+            let pool = pool.clone();
+            async move { search_commands::missing_episode_search(&pool, &command).await }
+        },
+    );
     registry
 }
 

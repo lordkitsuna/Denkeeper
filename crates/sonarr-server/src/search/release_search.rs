@@ -1,29 +1,31 @@
-//! Interactive release search (upstream's `ReleaseSearchService` with the
-//! search side of `DownloadDecisionMaker`): criteria from the library,
-//! every enabled indexer at once, each release matched (D21) and judged.
-//! Matching and seeders first, then the series' quality profile (D24).
+//! Release search and decisions (upstream's `ReleaseSearchService` and
+//! `DownloadDecisionMaker`): criteria from the library, every enabled
+//! indexer at once, each release matched (D21) and judged: matching and
+//! seeders first, then the specifications of the mode (D24, D25).
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use chrono::Datelike;
 use sonarr_db::downloads;
 use sonarr_db::indexers::{self, IndexerRow};
 use sonarr_db::library::{self, EpisodeFilter, EpisodeView, SeriesSearchInfo, SeriesType};
-use sonarr_db::profiles;
 use sonarr_db::sqlx::PgPool;
 use sonarr_indexers::{
-    Indexer, ReleaseInfo, SearchCriteria, SearchKind, SeriesIds, clean_scene_title,
+    Indexer, ReleaseInfo, SearchCriteria, SearchKind, SearchMemo, SeriesIds, clean_scene_title,
 };
 use sonarr_matching::episode_match::match_episodes;
 use sonarr_matching::find_series::{IndexerIds, SeriesMatch, find_series};
-use sonarr_matching::library::{SeriesIdentity, SeriesLibrary};
+use sonarr_matching::library::SeriesIdentity;
 use sonarr_parser::parsed_episode_info::ParsedEpisodeInfo;
 use sonarr_parser::title_parser::parse_title;
-use sonarr_profiles::{ProperDownloadTypes, QualityProfile};
+use sonarr_profiles::QualityProfile;
 use tokio::task::JoinSet;
 
-use crate::search::profile_specs::{self, Queued, SeriesFacts, Subject};
+use crate::search::profile_specs::{self, Subject};
+use crate::search::release_specs::{self, Mode, ReleaseFacts};
+use crate::search::series_judge::SeriesJudge;
 
 /// What to search for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,11 +110,60 @@ impl ReleaseDecision {
 }
 
 /// The search a criteria describes, with the episodes it asks for.
-struct Search {
-    criteria: SearchCriteria,
-    episode_ids: Vec<i32>,
+pub struct Search {
+    pub criteria: SearchCriteria,
+    pub episode_ids: Vec<i32>,
     /// Set for season searches: the season the release must be in.
-    season: Option<i32>,
+    pub season: Option<i32>,
+}
+
+/// One search memo per indexer, shared by every query of a search run
+/// (D10: an identical query is sent once).
+pub type SearchMemos = Arc<HashMap<i32, SearchMemo>>;
+
+/// Indexers enabled for the mode that share a tag with the series, or have
+/// none (upstream's `DispatchIndexer` filter).
+pub async fn search_indexers(
+    pool: &PgPool,
+    series_tags: &[i32],
+    interactive: bool,
+) -> Result<Vec<IndexerRow>, sonarr_db::sqlx::Error> {
+    Ok(indexers::indexers(pool)
+        .await?
+        .into_iter()
+        .filter(|row| {
+            if interactive {
+                row.definition.enable_interactive_search
+            } else {
+                row.definition.enable_automatic_search
+            }
+        })
+        .filter(|row| {
+            row.definition.tags.is_empty()
+                || row
+                    .definition
+                    .tags
+                    .iter()
+                    .any(|tag| series_tags.contains(tag))
+        })
+        .collect())
+}
+
+/// A fresh memo for each of `indexers`.
+#[must_use]
+pub fn memos_for(indexers: &[IndexerRow]) -> SearchMemos {
+    Arc::new(
+        indexers
+            .iter()
+            .map(|row| (row.id, SearchMemo::default()))
+            .collect(),
+    )
+}
+
+/// Requests a run's memos sent.
+#[must_use]
+pub fn requests_sent(memos: &SearchMemos) -> usize {
+    memos.values().map(SearchMemo::requests).sum()
 }
 
 /// Searches every indexer with interactive search on (and a tag in common
@@ -151,7 +202,8 @@ pub async fn interactive_search(
             )
         }
     };
-    let Some(series) = library::series_search_info(pool, series_id).await? else {
+    let queue = downloads::queue_downloads(pool).await?;
+    let Some(judge) = SeriesJudge::load(pool, series_id, &queue).await? else {
         return Err(SearchError::Failed(format!(
             "Series with ID {series_id} does not exist"
         )));
@@ -160,108 +212,63 @@ pub async fn interactive_search(
         return Ok(Vec::new());
     }
     let searches = if season_search {
-        season_searches(&series, &episodes)
+        season_searches(&judge.info, &episodes)
     } else {
-        episode_searches(&series, &episodes[0])?
+        episode_searches(&judge.info, &episodes[0])?
     };
-
-    let indexers: Vec<IndexerRow> = indexers::indexers(pool)
-        .await?
-        .into_iter()
-        .filter(|row| row.definition.enable_interactive_search)
-        .filter(|row| {
-            row.definition.tags.is_empty()
-                || row
-                    .definition
-                    .tags
-                    .iter()
-                    .any(|tag| series.tags.contains(tag))
-        })
-        .collect();
-    tracing::info!(series = %series.title, indexers = indexers.len(), "searching indexers");
-
+    let indexers = search_indexers(pool, &judge.info.tags, true).await?;
+    tracing::info!(series = %judge.info.title, indexers = indexers.len(), "searching indexers");
     let identities = library::series_identities(pool).await?;
-    let series_library = library::series_library(pool, series_id).await?;
-    let profile = profiles::quality_profile(pool, series.quality_profile_id)
-        .await?
-        .ok_or_else(|| {
-            SearchError::Failed(format!(
-                "Quality profile with ID {} does not exist",
-                series.quality_profile_id
-            ))
-        })?;
-    let all_episodes: HashMap<i32, EpisodeView> = library::episode_views(
-        pool,
-        &EpisodeFilter {
-            series_ids: Some(vec![series_id]),
-            ..EpisodeFilter::default()
-        },
-    )
-    .await?
-    .into_iter()
-    .map(|episode| (episode.id, episode))
-    .collect();
-    let file_qualities: HashMap<i32, _> = library::episode_file_qualities(pool, series_id)
-        .await?
-        .into_iter()
-        .filter_map(|(id, quality)| Some((id, profile_specs::file_quality(&quality)?)))
-        .collect();
-    let queued = queued_downloads(pool, series_id).await?;
-    let facts = SeriesFacts {
-        profile: &profile,
-        runtime: series.runtime,
-        episodes: &all_episodes,
-        file_qualities: &file_qualities,
-        queued: &queued,
-        propers: ProperDownloadTypes::default(),
-    };
+    let memos = memos_for(&indexers);
     let mut decisions = Vec::new();
     for search in &searches {
-        let releases = dispatch(&indexers, &search.criteria).await;
-        for (indexer, release) in releases {
-            decisions.push(decide(
-                &DecisionContext {
-                    identities: &identities,
-                    target: identities.iter().find(|identity| identity.id == series_id),
-                    library: series_library.as_ref(),
-                    search,
-                    facts: &facts,
-                    anime: series.series_type == SeriesType::Anime,
-                },
-                indexer,
-                release,
-            ));
-        }
+        decisions.extend(
+            run_search(
+                &identities,
+                &judge,
+                &indexers,
+                search,
+                Mode::Interactive,
+                &memos,
+            )
+            .await,
+        );
     }
     let mut decisions = dedupe(decisions);
     prioritize(&mut decisions);
     Ok(decisions)
 }
 
-/// The series' downloads in the queue with the quality their titles show
-/// (upstream's queue holds the parsed release).
-async fn queued_downloads(pool: &PgPool, series_id: i32) -> Result<Vec<Queued>, SearchError> {
-    Ok(downloads::queue_downloads(pool)
-        .await?
+/// One search on every indexer, each release judged (not deduplicated or
+/// ordered: callers gather several searches first).
+pub async fn run_search(
+    identities: &[SeriesIdentity],
+    judge: &SeriesJudge,
+    indexers: &[IndexerRow],
+    search: &Search,
+    mode: Mode,
+    memos: &SearchMemos,
+) -> Vec<ReleaseDecision> {
+    let releases = dispatch(indexers, &search.criteria, memos).await;
+    let judges = HashMap::from([(judge.info.id, judge)]);
+    let context = DecisionContext {
+        identities,
+        target: identities
+            .iter()
+            .find(|identity| identity.id == judge.info.id),
+        judges: &judges,
+        search: Some(search),
+        mode,
+        now: chrono::Utc::now(),
+    };
+    releases
         .into_iter()
-        .filter(|tracked| tracked.series_id == Some(series_id) && !tracked.episode_ids.is_empty())
-        .filter_map(|tracked| {
-            let title = tracked
-                .matched_title
-                .as_deref()
-                .unwrap_or(&tracked.view.title);
-            let parsed = parse_title(title)?;
-            Some(Queued {
-                episode_ids: tracked.episode_ids,
-                quality: parsed.quality,
-                failed_pending: tracked.state == "failedPending",
-            })
-        })
-        .collect())
+        .map(|(source, release)| decide(&context, source, release))
+        .collect()
 }
 
 /// Upstream's `EpisodeSearch` branching, without scene numbering.
-fn episode_searches(
+pub fn episode_searches(
     series: &SeriesSearchInfo,
     episode: &EpisodeView,
 ) -> Result<Vec<Search>, SearchError> {
@@ -298,7 +305,7 @@ fn episode_searches(
 /// Upstream's `SeasonSearch` branching: anime by season (and by episode
 /// while the season is still airing), daily by year, specials by title,
 /// one episode as itself, else the season.
-fn season_searches(series: &SeriesSearchInfo, episodes: &[EpisodeView]) -> Vec<Search> {
+pub fn season_searches(series: &SeriesSearchInfo, episodes: &[EpisodeView]) -> Vec<Search> {
     let ids: Vec<i32> = episodes.iter().map(|episode| episode.id).collect();
     let season = episodes[0].season_number;
     let whole = |kind| Search {
@@ -311,16 +318,19 @@ fn season_searches(series: &SeriesSearchInfo, episodes: &[EpisodeView]) -> Vec<S
             let now = chrono::Utc::now();
             let aired: Vec<&EpisodeView> = episodes
                 .iter()
-                .filter(|episode| episode.air_date_utc.is_some_and(|aired| aired < now))
+                .filter(|episode| episode.aired_at().is_some_and(|aired| aired < now))
                 .collect();
             let mut searches = Vec::new();
             if season > 0 {
-                searches.push(whole(SearchKind::AnimeSeason { season }));
+                searches.push(whole(SearchKind::AnimeSeason {
+                    season,
+                    packs_first: false,
+                }));
             }
             let soon = now + chrono::Duration::hours(24);
             let all_aired = episodes
                 .iter()
-                .all(|episode| episode.air_date_utc.is_some_and(|aired| aired <= soon));
+                .all(|episode| episode.aired_at().is_some_and(|aired| aired <= soon));
             if !all_aired {
                 for episode in aired {
                     searches.push(Search {
@@ -425,7 +435,7 @@ fn scene_titles(series: &SeriesSearchInfo) -> Vec<String> {
     titles
 }
 
-fn criteria(series: &SeriesSearchInfo, kind: SearchKind) -> SearchCriteria {
+pub fn criteria(series: &SeriesSearchInfo, kind: SearchKind) -> SearchCriteria {
     SearchCriteria {
         series: SeriesIds {
             tvdb_id: series.tvdb_id.unwrap_or(0),
@@ -443,11 +453,32 @@ fn criteria(series: &SeriesSearchInfo, kind: SearchKind) -> SearchCriteria {
 
 /// Which indexer a release came from.
 #[derive(Debug, Clone)]
-struct Source {
-    id: i32,
-    name: String,
-    priority: i32,
-    minimum_seeders: Option<i32>,
+pub struct Source {
+    pub id: i32,
+    pub name: String,
+    pub priority: i32,
+    pub minimum_seeders: Option<i32>,
+    pub tags: Vec<i32>,
+    /// Days; 0 for no limit.
+    pub season_search_maximum_single_episode_age: i32,
+}
+
+impl Source {
+    /// The release source of an indexer row; `minimum_seeders` is filled
+    /// once the indexer is built (Torznab only).
+    #[must_use]
+    pub fn of(row: &IndexerRow) -> Self {
+        Self {
+            id: row.id,
+            name: row.definition.name.clone(),
+            priority: row.definition.priority,
+            minimum_seeders: None,
+            tags: row.definition.tags.clone(),
+            season_search_maximum_single_episode_age: row
+                .definition
+                .season_search_maximum_single_episode_age,
+        }
+    }
 }
 
 /// Every indexer at once; one failing is logged and contributes nothing,
@@ -455,17 +486,14 @@ struct Source {
 async fn dispatch(
     indexers: &[IndexerRow],
     criteria: &SearchCriteria,
+    memos: &SearchMemos,
 ) -> Vec<(Source, ReleaseInfo)> {
     let mut tasks = JoinSet::new();
     for row in indexers {
         let definition = row.definition.clone();
         let criteria = criteria.clone();
-        let source = Source {
-            id: row.id,
-            name: definition.name.clone(),
-            priority: definition.priority,
-            minimum_seeders: None,
-        };
+        let source = Source::of(row);
+        let memos = Arc::clone(memos);
         tasks.spawn(async move {
             let indexer = match Indexer::new(&definition.implementation, &definition.settings) {
                 Ok(indexer) => indexer,
@@ -479,7 +507,10 @@ async fn dispatch(
                     .then(|| indexer.settings().minimum_seeders),
                 ..source
             };
-            match indexer.search(&criteria).await {
+            match indexer
+                .search_memoized(&criteria, memos.get(&source.id))
+                .await
+            {
                 Ok(releases) => releases
                     .into_iter()
                     .map(|release| (source.clone(), release))
@@ -501,18 +532,48 @@ async fn dispatch(
     releases
 }
 
-struct DecisionContext<'a> {
-    identities: &'a [SeriesIdentity],
-    target: Option<&'a SeriesIdentity>,
-    library: Option<&'a SeriesLibrary>,
-    search: &'a Search,
-    facts: &'a SeriesFacts<'a>,
-    anime: bool,
+/// What deciding on releases reads.
+pub struct DecisionContext<'a> {
+    pub identities: &'a [SeriesIdentity],
+    /// The searched series; `None` for RSS.
+    pub target: Option<&'a SeriesIdentity>,
+    /// The judges of the series releases may belong to.
+    pub judges: &'a HashMap<i32, &'a SeriesJudge>,
+    /// `None` for RSS.
+    pub search: Option<&'a Search>,
+    pub mode: Mode,
+    pub now: chrono::DateTime<chrono::Utc>,
 }
 
-/// Upstream's search decision for one release: parse, map to the searched
-/// series first, then the specifications that need no quality profile.
-fn decide(context: &DecisionContext<'_>, source: Source, release: ReleaseInfo) -> ReleaseDecision {
+/// The series a release names, before any judge is loaded (RSS loads
+/// judges only for the series its releases name).
+#[must_use]
+pub fn release_series(identities: &[SeriesIdentity], release: &ReleaseInfo) -> Option<i32> {
+    let parsed =
+        parse_title(&release.title).filter(|parsed| !parsed.series_title.trim().is_empty())?;
+    match find_series(identities, &parsed, &indexer_ids(release), None) {
+        SeriesMatch::Found { series_id, .. } => Some(series_id),
+        _ => None,
+    }
+}
+
+fn indexer_ids(release: &ReleaseInfo) -> IndexerIds {
+    IndexerIds {
+        tvdb_id: release.tvdb_id,
+        tmdb_id: 0,
+        tvrage_id: release.tvrage_id,
+        imdb_id: release.imdb_id.clone(),
+    }
+}
+
+/// Upstream's decision for one release: parse, map to the series (the
+/// searched one first), match the episodes, then every specification of
+/// the mode.
+pub fn decide(
+    context: &DecisionContext<'_>,
+    source: Source,
+    release: ReleaseInfo,
+) -> ReleaseDecision {
     let mut decision = ReleaseDecision {
         indexer_id: source.id,
         indexer: source.name.clone(),
@@ -537,18 +598,19 @@ fn decide(context: &DecisionContext<'_>, source: Source, release: ReleaseInfo) -
         ));
         return decision;
     };
-    let ids = IndexerIds {
-        tvdb_id: decision.release.tvdb_id,
-        tmdb_id: 0,
-        tvrage_id: decision.release.tvrage_id,
-        imdb_id: decision.release.imdb_id.clone(),
-    };
-    let found = find_series(context.identities, &parsed, &ids, context.target);
+    let found = find_series(
+        context.identities,
+        &parsed,
+        &indexer_ids(&decision.release),
+        context.target,
+    );
     let target_id = context.target.map(|identity| identity.id);
+    let mut judge = None;
     match found {
-        SeriesMatch::Found { series_id, .. } if Some(series_id) == target_id => {
+        SeriesMatch::Found { series_id, .. } if target_id.is_none_or(|id| id == series_id) => {
             decision.series_id = Some(series_id);
-            if let Some(library) = context.library {
+            judge = context.judges.get(&series_id).copied();
+            if let Some(library) = judge.and_then(|judge| judge.library.as_ref()) {
                 let matched = match_episodes(library, &parsed);
                 decision.episode_ids = matched.episode_ids();
                 decision.ambiguous = matched.is_ambiguous();
@@ -579,23 +641,25 @@ fn decide(context: &DecisionContext<'_>, source: Source, release: ReleaseInfo) -
             ));
         } else {
             decision.download_allowed = true;
-            let requested: HashSet<i32> = context.search.episode_ids.iter().copied().collect();
-            decision.episode_requested =
-                decision.episode_ids.iter().any(|id| requested.contains(id));
-            if !decision.episode_requested {
-                let (reason, message) = if context.search.season.is_some() {
-                    ("wrongSeason", "Wrong season")
-                } else {
-                    ("wrongEpisode", "Episode wasn't requested")
-                };
-                decision
-                    .rejections
-                    .push(Rejection::permanent(reason, message.to_owned()));
+            if let Some(search) = context.search {
+                let requested: HashSet<i32> = search.episode_ids.iter().copied().collect();
+                decision.episode_requested =
+                    decision.episode_ids.iter().any(|id| requested.contains(id));
+                if !decision.episode_requested {
+                    let (reason, message) = if search.season.is_some() {
+                        ("wrongSeason", "Wrong season")
+                    } else {
+                        ("wrongEpisode", "Episode wasn't requested")
+                    };
+                    decision
+                        .rejections
+                        .push(Rejection::permanent(reason, message.to_owned()));
+                }
             }
         }
     }
-    if decision.download_allowed {
-        judge_by_profile(context, &mut decision, &parsed);
+    if let Some(judge) = judge.filter(|_| decision.download_allowed) {
+        judge_release(context, judge, &source, &mut decision, &parsed);
     }
     if let (Some(minimum), Some(seeders)) = (source.minimum_seeders, decision.release.seeders) {
         if seeders < minimum {
@@ -611,7 +675,7 @@ fn decide(context: &DecisionContext<'_>, source: Source, release: ReleaseInfo) -
 
 /// Upstream's `DeDupeDecisions`: one per guid, the one with the fewest
 /// rejections, then the higher priority indexer (lower number).
-fn dedupe(decisions: Vec<ReleaseDecision>) -> Vec<ReleaseDecision> {
+pub fn dedupe(decisions: Vec<ReleaseDecision>) -> Vec<ReleaseDecision> {
     let mut kept: Vec<ReleaseDecision> = Vec::with_capacity(decisions.len());
     for decision in decisions {
         match kept
@@ -631,14 +695,47 @@ fn dedupe(decisions: Vec<ReleaseDecision>) -> Vec<ReleaseDecision> {
     kept
 }
 
-/// The profile's specifications, `qualityWeight` and what ordering reads.
-fn judge_by_profile(
+/// Every specification that reads the series, `qualityWeight` and what
+/// ordering reads.
+fn judge_release(
     context: &DecisionContext<'_>,
+    judge: &SeriesJudge,
+    source: &Source,
     decision: &mut ReleaseDecision,
     parsed: &ParsedEpisodeInfo,
 ) {
-    let facts = context.facts;
+    let facts = judge.facts();
     let quality = parsed.quality;
+    let episodes: Vec<&EpisodeView> = decision
+        .episode_ids
+        .iter()
+        .filter_map(|id| judge.episodes.get(id))
+        .collect();
+    let searched: Vec<&EpisodeView> = context
+        .search
+        .map(|search| {
+            search
+                .episode_ids
+                .iter()
+                .filter_map(|id| judge.episodes.get(id))
+                .collect()
+        })
+        .unwrap_or_default();
+    let release_facts = ReleaseFacts {
+        mode: context.mode,
+        title: &decision.release.title,
+        size: decision.release.size,
+        full_season: parsed.full_season,
+        multi_season: parsed.is_multi_season(),
+        series_monitored: judge.info.monitored,
+        series_type: judge.info.series_type,
+        series_tags: &judge.info.tags,
+        indexer_tags: &source.tags,
+        season_search_maximum_single_episode_age: source.season_search_maximum_single_episode_age,
+        episodes: &episodes,
+        searched: &searched,
+        now: context.now,
+    };
     let subject = Subject {
         quality: &quality,
         full_season: parsed.full_season,
@@ -646,8 +743,14 @@ fn judge_by_profile(
         size: decision.release.size,
         publish_date: decision.release.publish_date,
         episode_ids: &decision.episode_ids,
+        release_group: parsed.release_group.as_deref(),
+        rss: context.mode == Mode::Rss,
+        now: context.now,
     };
-    for (reason, message) in profile_specs::profile_rejections(facts, &subject) {
+    for (reason, message) in release_specs::release_rejections(&release_facts)
+        .into_iter()
+        .chain(profile_specs::profile_rejections(&facts, &subject))
+    {
         decision
             .rejections
             .push(Rejection::permanent(reason, message));
@@ -656,11 +759,6 @@ fn judge_by_profile(
     decision.quality_weight = i32::try_from(quality_index).unwrap_or(i32::MAX / 100) * 100
         + quality.revision.real * 10
         + quality.revision.version;
-    let episodes: Vec<&EpisodeView> = decision
-        .episode_ids
-        .iter()
-        .filter_map(|id| facts.episodes.get(id))
-        .collect();
     let runtime: i32 = if episodes.is_empty() {
         facts.runtime
     } else {
@@ -676,7 +774,7 @@ fn judge_by_profile(
     };
     decision.ranking = Ranking {
         quality_index,
-        anime: context.anime,
+        anime: judge.info.series_type == SeriesType::Anime,
         episode_count: decision.episode_ids.len(),
         first_episode_number: episodes
             .iter()
@@ -705,7 +803,7 @@ fn preferred_size(
 /// Upstream's `PrioritizeDecisions`: per series in order of appearance, best
 /// first by `DownloadDecisionComparer`; releases of no series after them in
 /// their order.
-fn prioritize(decisions: &mut [ReleaseDecision]) {
+pub fn prioritize(decisions: &mut [ReleaseDecision]) {
     let mut series_order: Vec<i32> = Vec::new();
     for decision in decisions.iter() {
         if let Some(id) = decision.series_id {

@@ -100,6 +100,9 @@ impl Transmission {
         self.rpc
             .add(source, directory.as_deref(), &self.settings)
             .await?;
+        self.rpc
+            .set_seeding(&request.hash.to_lowercase(), request.seed)
+            .await?;
         let priority = if request.recent {
             self.settings.recent_tv_priority
         } else {

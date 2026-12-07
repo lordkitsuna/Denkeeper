@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT s.id, s.title, s.series_type AS \"series_type: SeriesType\",\n               s.quality_profile_id, COALESCE(s.runtime, 0) AS \"runtime!\",\n               array(SELECT t.tag_id FROM series_tags t WHERE t.series_id = s.id ORDER BY t.tag_id) AS \"tags!\",\n               array(SELECT a.title FROM alternate_titles a WHERE a.series_id = s.id ORDER BY a.id) AS \"alternate_titles!\",\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tmdb') AS tmdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvrage') AS tvrage_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvmaze') AS tvmaze_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'imdb') AS imdb_id\n        FROM series s\n        WHERE s.id = $1\n        ",
+  "query": "\n        SELECT s.id, s.title, s.series_type AS \"series_type: SeriesType\",\n               s.quality_profile_id, COALESCE(s.runtime, 0) AS \"runtime!\", s.monitored,\n               array(SELECT t.tag_id FROM series_tags t WHERE t.series_id = s.id ORDER BY t.tag_id) AS \"tags!\",\n               array(SELECT a.title FROM alternate_titles a WHERE a.series_id = s.id ORDER BY a.id) AS \"alternate_titles!\",\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tmdb') AS tmdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvrage') AS tvrage_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvmaze') AS tvmaze_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'imdb') AS imdb_id\n        FROM series s\n        WHERE s.id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -55,42 +55,53 @@
       },
       {
         "ordinal": 5,
+        "name": "monitored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "monitored"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
         "name": "tags!",
         "type_info": "Int4Array",
         "origin": "Expression"
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "alternate_titles!",
         "type_info": "TextArray",
         "origin": "Expression"
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "tvdb_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "tmdb_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "tvrage_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "tvmaze_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "imdb_id",
         "type_info": "Text",
         "origin": "Expression"
@@ -107,6 +118,7 @@
       false,
       false,
       null,
+      false,
       null,
       null,
       null,
@@ -116,5 +128,5 @@
       null
     ]
   },
-  "hash": "1a165318cd1351a183c2124efd0da8455a82ab592e34b352ac52037463426430"
+  "hash": "3187cc8408ad62a4d60a45059980d12182aad7633ae08daeff3e381e3063c908"
 }

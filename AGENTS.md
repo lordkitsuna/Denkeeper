@@ -28,10 +28,11 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (quality profiles 7d): fmt clean, clippy 0 warnings, 233 tests
-passed (adds sonarr-profiles 13 unit, sonarr-server profile_specs 6), 0
-failed. Database suites: sonarr-db 30 (commands 15, downloads 4, library 8,
-profiles 3), sonarr-metadata refresh 7, api_v5 22 passed. No test calls TMDB,
+Baseline (automatic search 7e): fmt clean, clippy 0 warnings, 244 tests
+passed (7e adds release_specs 3, search_commands 1, grab 2, profile_specs
+2 unit; indexers 1, requests 1, transmission 1), 0 failed. Database
+suites: sonarr-db 30 (commands 15, downloads 4, library 8, profiles 3),
+sonarr-metadata refresh 7, api_v5 26 passed. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
 a fake TMDB, in sonarr-download a fake Transmission and in sonarr-indexers a
 fake Newznab/Torznab server; `api_v5` includes all three by path.
@@ -67,11 +68,14 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/disk.rs`: path rules and root folder disk details (D17).
   - `src/naming.rs`: series folder names as upstream's default format.
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
-    `RefreshMonitoredDownloads`).
+    `RefreshMonitoredDownloads`, `RssSync`, the search commands).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
-  - `src/search/`: `release_search.rs` (interactive search: criteria,
-    dispatch, decisions, upstream's ordering), `profile_specs.rs` (the
-    quality profile specifications; D24), `release_cache.rs` (results kept 30 minutes),
+  - `src/search/`: `release_search.rs` (criteria, dispatch, decisions by
+    mode, interactive search, upstream's ordering), `series_judge.rs` (what
+    a series brings to decisions), `profile_specs.rs` and `release_specs.rs`
+    (the specifications; D24, D25), `process.rs` (grabbing approved
+    releases), `rss_sync.rs`, `search_commands.rs` (episode, season,
+    series and missing searches; D10), `release_cache.rs` (results kept 30 minutes),
     `grab.rs` (client choice, torrent or magnet, recording the grab; D23).
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`

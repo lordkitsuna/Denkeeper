@@ -142,3 +142,29 @@ pub async fn history_since(
     .fetch_all(pool)
     .await
 }
+
+/// An episode's most recent history event (upstream's `MostRecentForEpisode`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LatestEvent {
+    pub episode_id: i32,
+    pub event_type: String,
+    pub date: DateTime<Utc>,
+    /// API v5 `QualityModel` JSON.
+    pub quality: Value,
+}
+
+/// Each episode of the series with history, by its latest event.
+pub async fn latest_events(pool: &PgPool, series_id: i32) -> Result<Vec<LatestEvent>, sqlx::Error> {
+    sqlx::query_as!(
+        LatestEvent,
+        r#"
+        SELECT DISTINCT ON (episode_id) episode_id, event_type, date, quality
+        FROM history
+        WHERE series_id = $1
+        ORDER BY episode_id, date DESC, id DESC
+        "#,
+        series_id
+    )
+    .fetch_all(pool)
+    .await
+}

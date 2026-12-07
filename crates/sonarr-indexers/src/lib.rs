@@ -16,7 +16,7 @@ mod xml_dates;
 pub use implementation::{Implementation, find_implementation, implementations};
 pub use indexer_error::IndexerError;
 pub use newznab_capabilities::{Capabilities, Category, parse_capabilities};
-pub use newznab_indexer::{Indexer, page_size};
+pub use newznab_indexer::{Indexer, SearchMemo, page_size};
 pub use newznab_settings::{Flavor, NewznabSettings};
 pub use release_info::{DownloadProtocol, IndexerFlags, ReleaseInfo};
 pub use request_generator::{PagedRequest, RequestChain, recent_requests, search_requests};
