@@ -423,7 +423,7 @@ Upstream: `Indexers/Newznab`, `Indexers/Torznab`, `Indexers/HttpIndexerBase`,
   upstream's fixtures, search and grab end to end through the API with the
   fake indexer and the fake Transmission.
 
-## Step 7d: quality profiles and the decision engine
+## Step 7d: quality profiles and the decision engine (done)
 Goal: releases are judged against the series' quality profile, as upstream:
 wanted qualities, sizes for the runtime, upgrades over the files on disk and
 over what is already queued; and the best release comes first by upstream's
