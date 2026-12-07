@@ -3111,3 +3111,264 @@ async fn quality_profiles_are_validated_and_kept_while_used(pool: PgPool) {
         StatusCode::NOT_FOUND
     );
 }
+
+/// A command as the worker hands it to a handler.
+fn command(name: &str, body: Value) -> sonarr_db::commands::Command {
+    use sonarr_db::commands::{Command, CommandResult, Priority, Status, Trigger};
+    Command {
+        id: 1,
+        name: name.to_owned(),
+        body,
+        priority: Priority::Normal,
+        trigger: Trigger::Manual,
+        status: Status::Started,
+        result: CommandResult::Unknown,
+        message: None,
+        exception: None,
+        requires_disk_access: false,
+        is_exclusive: false,
+        is_long_running: false,
+        send_updates_to_client: true,
+        update_scheduled_task: true,
+        client_user_agent: None,
+        queued_at: chrono::Utc::now(),
+        started_at: None,
+        ended_at: None,
+        state_changed_at: chrono::Utc::now(),
+        attempts: 1,
+        max_attempts: 1,
+        suppress_messages: false,
+    }
+}
+
+/// A magnet release (no torrent file to fetch); `n` makes the hash.
+fn magnet_item(guid: &str, title: &str, n: u8) -> String {
+    let hash = format!("{:040x}", u128::from(n));
+    format!(
+        r#"<item><title>{title}</title><guid>{guid}</guid>
+<pubDate>Sat, 14 Mar 2015 17:10:42 -0400</pubDate>
+<enclosure url="magnet:?xt=urn:btih:{hash}&amp;dn=x" length="{}" type="application/x-bittorrent;x-scheme-handler/magnet"/>
+<torznab:attr name="magneturl" value="magnet:?xt=urn:btih:{hash}&amp;dn=x"/><torznab:attr name="seeders" value="9"/></item>"#,
+        1u64 << 30
+    )
+}
+
+/// The show monitored throughout, a Transmission and a Jackett indexer.
+async fn automatic_setup(
+    pool: &PgPool,
+) -> (
+    Library,
+    Router,
+    transmission_support::FakeTransmission,
+    indexer_support::FakeIndexer,
+) {
+    let show = library_with_show(pool).await;
+    sqlx::query("UPDATE episodes SET monitored = true WHERE series_id = $1")
+        .bind(show.series)
+        .execute(pool)
+        .await
+        .unwrap();
+    let app = app(pool.clone());
+    let transmission = transmission_support::FakeTransmission::start().await;
+    let fake = indexer_support::FakeIndexer::start().await;
+    let client = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient?skipTesting=true",
+        Some(transmission_client(transmission.port, "")),
+    )
+    .await;
+    assert_eq!(client.status, StatusCode::CREATED, "{}", client.body);
+    let indexer = send(
+        &app,
+        "POST",
+        "/api/v5/indexer?skipTesting=true",
+        Some(torznab_indexer(&fake.base_url())),
+    )
+    .await;
+    assert_eq!(indexer.status, StatusCode::CREATED, "{}", indexer.body);
+    (show, app, transmission, fake)
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn rss_sync_grabs_the_best_release_per_episode_once(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            magnet_item("hdtv", "Possible.Agents.S01E03.720p.HDTV.x264-GRP", 1),
+            magnet_item("web", "Possible.Agents.S01E03.1080p.WEB-DL-GRP", 2),
+            magnet_item("sd", "Possible.Agents.S01E02.HDTV.x264-GRP", 3),
+            magnet_item("uhd", "Possible.Agents.S01E02.2160p.WEB-DL-GRP", 4),
+            magnet_item("stranger", "Unknown.Show.S01E03.720p.HDTV-GRP", 5),
+        ]);
+    });
+    let message = sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        message.as_deref(),
+        Some("RSS Sync Completed. Reports found: 5, Reports grabbed: 2")
+    );
+    let added: Vec<String> = transmission
+        .calls("torrent-add")
+        .iter()
+        .map(|call| call["filename"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(added.len(), 2, "{added:?}");
+    assert!(
+        added[0].contains(&format!("{:040x}", 2)),
+        "WEB-DL beats HDTV: {added:?}"
+    );
+    assert!(
+        added[1].contains(&format!("{:040x}", 3)),
+        "2160p isn't wanted: {added:?}"
+    );
+
+    let history = send(
+        &app,
+        "GET",
+        &format!("/api/v5/history/series?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    let sources: Vec<&str> = history
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["data"]["releaseSource"].as_str().unwrap())
+        .collect();
+    assert_eq!(sources, ["Rss", "Rss"], "{}", history.body);
+
+    // The next sync finds the same releases and grabs nothing: they are
+    // queued and recently grabbed.
+    let message = sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        message.as_deref(),
+        Some("RSS Sync Completed. Reports found: 5, Reports grabbed: 0")
+    );
+    assert_eq!(transmission.calls("torrent-add").len(), 2);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn episode_search_grabs_and_records_the_search(pool: PgPool) {
+    let (show, _app, transmission, fake) = automatic_setup(&pool).await;
+    fake.with(|state| {
+        state.feed = torznab_feed(&[magnet_item(
+            "web",
+            "Possible.Agents.S01E03.1080p.WEB-DL-GRP",
+            7,
+        )]);
+    });
+    let episode = i32::try_from(episode_id(&app(pool.clone()), show.series, 1, 3).await).unwrap();
+    let message = sonarr_server::search::search_commands::episode_search(
+        &pool,
+        &command("EpisodeSearch", json!({"episodeIds": [episode]})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(message.as_deref(), Some("1 episode(s) grabbed"));
+    assert_eq!(transmission.calls("torrent-add").len(), 1);
+    let searched: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT last_search_time FROM episodes WHERE id = $1")
+            .bind(episode)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(searched.is_some(), "last search time set");
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn anime_seasons_search_packs_first(pool: PgPool) {
+    let (show, _app, transmission, fake) = automatic_setup(&pool).await;
+    make_anime(&pool, show.series).await;
+    let anime_queries = |fake: &indexer_support::FakeIndexer| -> Vec<String> {
+        fake.requests()
+            .into_iter()
+            .filter(|query| !query.contains("t=caps"))
+            .collect()
+    };
+
+    // A pack covers the season: no episode queries.
+    fake.with(|state| {
+        state.feed = torznab_feed(&[magnet_item(
+            "pack",
+            "Possible.Agents.S01.1080p.WEB-DL-GRP",
+            8,
+        )]);
+    });
+    let message = sonarr_server::search::search_commands::season_search(
+        &pool,
+        &command(
+            "SeasonSearch",
+            json!({"seriesId": show.series, "seasonNumber": 1}),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(message.as_deref(), Some("1 release(s) grabbed"));
+    let queries = anime_queries(&fake);
+    assert!(
+        queries.iter().all(|query| query.contains("season=1")),
+        "pack queries only: {queries:?}"
+    );
+    assert_eq!(transmission.calls("torrent-add").len(), 1);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn anime_seasons_fall_back_to_uncovered_episodes(pool: PgPool) {
+    let (show, _app, transmission, fake) = automatic_setup(&pool).await;
+    make_anime(&pool, show.series).await;
+    // Only episode 2 is out; the pack queries find it, episode 3 needs its
+    // own query, episode 1 has a file.
+    fake.with(|state| {
+        state.feed = torznab_feed(&[magnet_item("two", "[GRP] Possible Agents - 02 [1080p]", 9)]);
+    });
+    let message = sonarr_server::search::search_commands::season_search(
+        &pool,
+        &command(
+            "SeasonSearch",
+            json!({"seriesId": show.series, "seasonNumber": 1}),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(message.as_deref(), Some("1 release(s) grabbed"));
+    let queries: Vec<String> = fake
+        .requests()
+        .into_iter()
+        .filter(|query| !query.contains("t=caps"))
+        .collect();
+    assert!(
+        queries.iter().any(|query| query.contains("q=03")),
+        "{queries:?}"
+    );
+    assert!(
+        !queries
+            .iter()
+            .any(|query| query.contains("q=02") || query.contains("q=01")),
+        "covered and filed episodes aren't searched: {queries:?}"
+    );
+    assert_eq!(
+        transmission.calls("torrent-add").len(),
+        1,
+        "one release for episode 2"
+    );
+}
+
+/// The show as anime, with the indexer searching an anime category.
+async fn make_anime(pool: &PgPool, series: i32) {
+    sqlx::query("UPDATE series SET series_type = 'anime' WHERE id = $1")
+        .bind(series)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE indexers SET settings = jsonb_set(settings, '{animeCategories}', '[5070]')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}

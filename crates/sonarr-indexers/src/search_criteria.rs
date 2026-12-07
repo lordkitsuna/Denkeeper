@@ -47,6 +47,9 @@ pub enum SearchKind {
     },
     AnimeSeason {
         season: i32,
+        /// Send the standard format queries (ids and titles with the
+        /// season) whatever the indexer's setting: D10's pack queries.
+        packs_first: bool,
     },
     /// Specials, searched by `<series title> <episode title>` queries.
     Special {

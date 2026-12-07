@@ -13,6 +13,7 @@ use sonarr_download::DownloadClient;
 use sonarr_download::DownloadItemStatus;
 use sonarr_download::DownloadSource;
 use sonarr_download::RemoveData;
+use sonarr_download::SeedGoal;
 use support::Fake;
 use support::FakeTransmission;
 
@@ -488,6 +489,7 @@ fn add_request() -> AddRequest {
         hash: "CBC2F069FE8BB2F544EAE707D75BCD3DE9DCF951".to_owned(),
         source: DownloadSource::TorrentFile(vec![1, 2, 3]),
         recent: true,
+        seed: SeedGoal::default(),
     }
 }
 
@@ -679,4 +681,30 @@ async fn test_reports_upstream_failures() {
         failures[0].message, "Unable to connect to Transmission",
         "{failures:?}"
     );
+}
+
+#[tokio::test]
+async fn add_sends_the_indexer_seed_goals() {
+    let setup = Setup::new().await;
+    setup.client().add(&add_request()).await.expect("added");
+    assert!(
+        setup.calls("torrent-set").is_empty(),
+        "no goals, nothing sent"
+    );
+    let mut request = add_request();
+    request.seed = SeedGoal {
+        ratio: Some(1.5),
+        idle_minutes: Some(120),
+    };
+    setup.client().add(&request).await.expect("added");
+    let set = setup.calls("torrent-set");
+    assert_eq!(set.len(), 1, "{set:?}");
+    assert_eq!(
+        set[0]["ids"],
+        json!(["cbc2f069fe8bb2f544eae707d75bcd3de9dcf951"])
+    );
+    assert_eq!(set[0]["seedRatioLimit"], json!(1.5));
+    assert_eq!(set[0]["seedRatioMode"], json!(1));
+    assert_eq!(set[0]["seedIdleLimit"], json!(120));
+    assert_eq!(set[0]["seedIdleMode"], json!(1));
 }

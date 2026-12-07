@@ -1,6 +1,7 @@
 //! The decision engine's quality profile specifications (upstream's
 //! `QualityAllowedByProfile`, `AcceptableSize`, `UpgradeAllowed`,
-//! `UpgradeDisk` and `Queue` specifications; D24). Pure functions over what
+//! `UpgradeDisk`, `Queue`, `Repack` and `RssSync/History` specifications;
+//! D24, D25). Pure functions over what
 //! the search loaded.
 
 use std::collections::HashMap;
@@ -33,8 +34,20 @@ pub struct SeriesFacts<'a> {
     pub episodes: &'a HashMap<i32, EpisodeView>,
     /// File quality by episode file id.
     pub file_qualities: &'a HashMap<i32, QualityModel>,
+    /// Release group by episode file id, where known.
+    pub file_release_groups: &'a HashMap<i32, String>,
     pub queued: &'a [Queued],
+    /// Each episode's latest history event.
+    pub history: &'a HashMap<i32, LatestEvent>,
     pub propers: ProperDownloadTypes,
+}
+
+/// An episode's latest history event, as the history spec reads it.
+#[derive(Debug, Clone)]
+pub struct LatestEvent {
+    pub grabbed: bool,
+    pub date: DateTime<Utc>,
+    pub quality: QualityModel,
 }
 
 /// The release being judged.
@@ -47,6 +60,10 @@ pub struct Subject<'a> {
     pub publish_date: DateTime<Utc>,
     /// The matched episodes, in release order.
     pub episode_ids: &'a [i32],
+    pub release_group: Option<&'a str>,
+    /// RSS sync: the history spec applies.
+    pub rss: bool,
+    pub now: DateTime<Utc>,
 }
 
 /// One rejection: API v5's reason and upstream's message.
@@ -66,6 +83,10 @@ pub fn profile_rejections(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Vec
     failures.extend(upgrade_allowed(facts, subject, &episodes));
     failures.extend(upgrade_disk(facts, subject, &episodes));
     failures.extend(queue(facts, subject));
+    failures.extend(repack(facts, subject, &episodes));
+    if subject.rss {
+        failures.extend(history(facts, subject));
+    }
     failures
 }
 
@@ -157,10 +178,10 @@ fn runtime(facts: &SeriesFacts<'_>, subject: &Subject<'_>, episodes: &[&EpisodeV
         if let (Some(pilot), Some(first)) = (pilot, episodes.first()) {
             if first.season_number == pilot.season_number {
                 let grace_end =
-                    pilot.air_date_utc.unwrap_or(subject.publish_date) + Duration::hours(24);
+                    pilot.aired_at().unwrap_or(subject.publish_date) + Duration::hours(24);
                 if episodes
                     .iter()
-                    .all(|episode| episode.air_date_utc.is_none_or(|aired| aired < grace_end))
+                    .all(|episode| episode.aired_at().is_none_or(|aired| aired < grace_end))
                 {
                     series_runtime = NEW_SHOW_RUNTIME;
                 }
@@ -467,6 +488,141 @@ fn queue(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Option<Failure> {
     None
 }
 
+/// Upstream's `RepackSpecification`: a repack replaces a file only from
+/// the file's release group.
+fn repack(
+    facts: &SeriesFacts<'_>,
+    subject: &Subject<'_>,
+    episodes: &[&EpisodeView],
+) -> Option<Failure> {
+    if !subject.quality.revision.is_repack || facts.propers == ProperDownloadTypes::DoNotPrefer {
+        return None;
+    }
+    for file_id in episodes
+        .iter()
+        .filter_map(|episode| episode.episode_file_id)
+    {
+        let Some(file) = facts.file_qualities.get(&file_id) else {
+            continue;
+        };
+        if !is_revision_upgrade(file, subject.quality) {
+            continue;
+        }
+        if facts.propers == ProperDownloadTypes::DoNotUpgrade {
+            return Some((
+                "repackDisabled",
+                "Repack downloading is disabled".to_owned(),
+            ));
+        }
+        let file_group = facts
+            .file_release_groups
+            .get(&file_id)
+            .map(String::as_str)
+            .filter(|group| !group.trim().is_empty());
+        let Some(file_group) = file_group else {
+            return Some((
+                "repackUnknownReleaseGroup",
+                "Unable to determine release group for the existing file".to_owned(),
+            ));
+        };
+        let Some(group) = subject
+            .release_group
+            .filter(|group| !group.trim().is_empty())
+        else {
+            return Some((
+                "repackUnknownReleaseGroup",
+                "Unable to determine release group for this release".to_owned(),
+            ));
+        };
+        if !file_group.eq_ignore_ascii_case(group) {
+            return Some((
+                "repackReleaseGroupDoesNotMatch",
+                format!(
+                    "Release is a repack for a different release group. Release Group: {group}. File release group: {file_group}"
+                ),
+            ));
+        }
+    }
+    None
+}
+
+/// Upstream's `HistorySpecification` (RSS only): a grab in the last 12
+/// hours stands for the download it started. Completed download handling
+/// is always on, so older grabs don't count.
+fn history(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Option<Failure> {
+    let profile = facts.profile;
+    for episode_id in subject.episode_ids {
+        let Some(event) = facts.history.get(episode_id).filter(|event| event.grabbed) else {
+            continue;
+        };
+        if event.date <= subject.now - Duration::hours(12) {
+            continue;
+        }
+        let label = quality_label(&event.quality);
+        if !profile.cutoff_not_met(scored(&event.quality), Some(subject.quality)) {
+            return Some((
+                "historyRecentCutoffMet",
+                format!("Recent grab event in history already meets cutoff: {label}"),
+            ));
+        }
+        let failure = match profile.is_upgradable(
+            scored(&event.quality),
+            scored(subject.quality),
+            facts.propers,
+        ) {
+            Ok(()) => None,
+            Err(UpgradeRejection::BetterQuality) => Some((
+                "historyHigherPreference",
+                format!("Recent grab event in history is of equal or higher preference: {label}"),
+            )),
+            Err(UpgradeRejection::BetterRevision) => Some((
+                "historyHigherRevision",
+                format!(
+                    "Recent grab event in history is of equal or higher revision: {}",
+                    revision_label(&event.quality.revision)
+                ),
+            )),
+            Err(UpgradeRejection::QualityCutoff) => Some((
+                "historyCutoffMet",
+                format!(
+                    "Recent grab event in history meets quality cutoff: {}",
+                    profile.cutoff_entry().label()
+                ),
+            )),
+            Err(UpgradeRejection::CustomFormatCutoff) => Some((
+                "historyCustomFormatCutoffMet",
+                format!(
+                    "Recent grab event in history meets Custom Format cutoff: {}",
+                    profile.cutoff_format_score
+                ),
+            )),
+            Err(UpgradeRejection::CustomFormatScore) => Some((
+                "historyCustomFormatScore",
+                "Recent grab event in history has an equal or higher Custom Format score: 0"
+                    .to_owned(),
+            )),
+            Err(UpgradeRejection::MinCustomFormatScore) => Some((
+                "historyCustomFormatScoreIncrement",
+                format!(
+                    "Recent grab event in history has Custom Format score within Custom Format score increment: {}",
+                    profile.min_upgrade_format_score
+                ),
+            )),
+            Err(UpgradeRejection::UpgradesNotAllowed) => Some((
+                "historyUpgradesNotAllowed",
+                format!(
+                    "Recent grab event in history and Quality Profile '{}' does not allow upgrades",
+                    profile.name
+                ),
+            )),
+        };
+        if failure.is_some() {
+            return failure;
+        }
+    }
+    None
+}
+
 /// A file's quality from `episode_files.quality` (upstream's `QualityModel`
 /// JSON: the quality as an object with `id` or as its id, and the revision).
 /// `None` when it can't be read.
@@ -531,7 +687,9 @@ mod tests {
         profile: QualityProfile,
         episodes: HashMap<i32, EpisodeView>,
         files: HashMap<i32, QualityModel>,
+        groups: HashMap<i32, String>,
         queued: Vec<Queued>,
+        history: HashMap<i32, LatestEvent>,
     }
 
     impl World {
@@ -563,7 +721,9 @@ mod tests {
                     (10, model(Quality::HDTV_720P, 1)),
                     (11, model(Quality::BLURAY_720P, 1)),
                 ]),
+                groups: HashMap::from([(10, "GRP".to_owned())]),
                 queued: Vec::new(),
+                history: HashMap::new(),
             }
         }
 
@@ -574,28 +734,109 @@ mod tests {
             episode_ids: &[i32],
             full_season: bool,
         ) -> Vec<&'static str> {
+            self.judge_model(
+                &model(quality, 1),
+                size_mb,
+                episode_ids,
+                full_season,
+                None,
+                false,
+            )
+        }
+
+        fn judge_model(
+            &self,
+            quality: &QualityModel,
+            size_mb: i64,
+            episode_ids: &[i32],
+            full_season: bool,
+            release_group: Option<&str>,
+            rss: bool,
+        ) -> Vec<&'static str> {
             let facts = SeriesFacts {
                 profile: &self.profile,
                 runtime: 30,
                 episodes: &self.episodes,
                 file_qualities: &self.files,
+                file_release_groups: &self.groups,
                 queued: &self.queued,
+                history: &self.history,
                 propers: ProperDownloadTypes::PreferAndUpgrade,
             };
-            let quality = model(quality, 1);
             let subject = Subject {
-                quality: &quality,
+                quality,
                 full_season,
                 special: false,
                 size: size_mb * 1024 * 1024,
                 publish_date: Utc::now(),
                 episode_ids,
+                release_group,
+                rss,
+                now: Utc::now(),
             };
             profile_rejections(&facts, &subject)
                 .into_iter()
                 .map(|(reason, _)| reason)
                 .collect()
         }
+    }
+
+    #[test]
+    fn repacks_come_from_the_files_group() {
+        let world = World::new();
+        let repack = QualityModel {
+            revision: Revision {
+                version: 2,
+                real: 0,
+                is_repack: true,
+            },
+            ..QualityModel::new(Quality::HDTV_720P)
+        };
+        assert!(
+            world
+                .judge_model(&repack, 1000, &[2], false, Some("grp"), false)
+                .is_empty(),
+            "same group"
+        );
+        assert_eq!(
+            world.judge_model(&repack, 1000, &[2], false, Some("OTHER"), false),
+            ["repackReleaseGroupDoesNotMatch"]
+        );
+        assert_eq!(
+            world.judge_model(&repack, 1000, &[2], false, None, false),
+            ["repackUnknownReleaseGroup"]
+        );
+    }
+
+    #[test]
+    fn rss_respects_a_recent_grab() {
+        let mut world = World::new();
+        world.history.insert(
+            1,
+            LatestEvent {
+                grabbed: true,
+                date: Utc::now() - chrono::Duration::hours(1),
+                quality: model(Quality::BLURAY_720P, 1),
+            },
+        );
+        let bluray = model(Quality::BLURAY_720P, 1);
+        assert_eq!(
+            world.judge_model(&bluray, 1000, &[1], false, None, true),
+            ["historyRecentCutoffMet"]
+        );
+        assert!(
+            world
+                .judge_model(&bluray, 1000, &[1], false, None, false)
+                .is_empty(),
+            "searches ignore history"
+        );
+        world.history.get_mut(&1).expect("event").date = Utc::now() - chrono::Duration::hours(13);
+        assert!(
+            world
+                .judge_model(&bluray, 1000, &[1], false, None, true)
+                .is_empty(),
+            "old grab"
+        );
     }
 
     #[test]
@@ -633,7 +874,9 @@ mod tests {
             runtime: 30,
             episodes: &world.episodes,
             file_qualities: &world.files,
+            file_release_groups: &world.groups,
             queued: &world.queued,
+            history: &world.history,
             propers: ProperDownloadTypes::PreferAndUpgrade,
         };
         let quality = model(Quality::BLURAY_720P, 1);
@@ -644,6 +887,9 @@ mod tests {
             size: 1,
             publish_date: Utc::now(),
             episode_ids: &[1, 3],
+            release_group: None,
+            rss: false,
+            now: Utc::now(),
         };
         let episodes: Vec<&EpisodeView> = [1, 3].iter().map(|id| &world.episodes[id]).collect();
         assert_eq!(

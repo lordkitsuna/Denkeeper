@@ -278,3 +278,20 @@ upstream's comparer for the order (no longer approved first). No custom
 formats, delay profiles or media management settings yet: upstream's
 defaults stand in (D24).
 
+## 2026-12-06: Step 7e, RSS sync and automatic search (cloud session)
+Decisions now have a mode (interactive, search, RSS) and judge each series
+through a `SeriesJudge` loaded once per run (`search/series_judge.rs`). New
+specifications: full season not aired, sample, multi-season, season pack
+only, monitored episodes, indexer tags (`release_specs.rs`), repack and
+recent grab history (`profile_specs.rs`). `process.rs` grabs approved
+releases best first, one per episode, skipping a protocol whose client
+failed. Commands `RssSync` (scheduled every 15 minutes), `EpisodeSearch`,
+`SeasonSearch`, `SeriesSearch` and `MissingEpisodeSearch`; automatic
+searches set episodes' last search time. Anime seasons search packs first
+with forced standard-format queries, then only uncovered wanted episodes
+(D10); one search sends an identical indexer URL once (`SearchMemo`) and
+logs its request count. Grabs send the indexer's seed goals to
+Transmission (`torrent-set`), take turns between clients of the first
+priority, and record their release source. Airing falls back to the air
+date where TMDB has no time (D25).
+

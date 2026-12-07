@@ -451,7 +451,7 @@ Upstream: `Qualities`, `Profiles/Qualities`, `DecisionEngine`
 - Tests: the profile logic on upstream's cases, the routes against the
   spec, decisions end to end with the fake indexer.
 
-## Step 7e: RSS sync and automatic search
+## Step 7e: RSS sync and automatic search (done)
 Goal: sonarr-rs grabs on its own: the RSS feeds every 15 minutes, and the
 search commands (episode, season, series, missing), with season packs first
 for anime (D10). Decision D25.

@@ -15,14 +15,17 @@ pub use episode::{
     episodes_by_external_id, episodes_numbered, insert_episode, set_episode_external_id,
     update_episode,
 };
-pub use episode_file::{Coverage, NewEpisodeFile, episode_file_qualities, insert_episode_file};
+pub use episode_file::{
+    Coverage, FileQuality, NewEpisodeFile, episode_file_qualities, insert_episode_file,
+};
 pub use library_view::{
     EpisodeFilter, EpisodeView, SeasonStatistics, SeasonTypeView, SeasonView, SeriesView,
     episode_views, season_statistics, season_type_views, season_views, series_views,
 };
 pub use match_data::{SeriesSearchInfo, series_identities, series_library, series_search_info};
 pub use monitoring::{
-    SeasonEdit, display_ordering_kind, ordering_kinds, set_episodes_monitored, set_season_monitored,
+    SeasonEdit, display_ordering_kind, ordering_kinds, set_episodes_monitored,
+    set_last_search_time, set_season_monitored,
 };
 pub use ordering::{
     NewOrdering, NewOrderingEntry, Ordering, OrderingProvider, OrderingSeason, delete_ordering,

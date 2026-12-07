@@ -1,0 +1,153 @@
+//! [`SeriesJudge`]: everything one series brings to deciding on releases,
+//! loaded once per search or RSS sync (D24, D25).
+
+use std::collections::HashMap;
+
+use sonarr_db::downloads::TrackedDownload;
+use sonarr_db::history;
+use sonarr_db::library::{self, EpisodeFilter, EpisodeView, SeriesSearchInfo};
+use sonarr_db::profiles;
+use sonarr_db::sqlx::PgPool;
+use sonarr_matching::library::SeriesLibrary;
+use sonarr_parser::quality::QualityModel;
+use sonarr_parser::title_parser::parse_title;
+use sonarr_profiles::{ProperDownloadTypes, QualityProfile};
+
+use crate::search::profile_specs::{self, LatestEvent, Queued, SeriesFacts};
+
+pub struct SeriesJudge {
+    pub info: SeriesSearchInfo,
+    pub library: Option<SeriesLibrary>,
+    pub profile: QualityProfile,
+    /// Every episode of the series by id.
+    pub episodes: HashMap<i32, EpisodeView>,
+    file_qualities: HashMap<i32, QualityModel>,
+    file_release_groups: HashMap<i32, String>,
+    queued: Vec<Queued>,
+    history: HashMap<i32, LatestEvent>,
+}
+
+impl SeriesJudge {
+    /// The series' judge; `None` when there is no such series. `queue` is
+    /// the whole queue (read once per run).
+    ///
+    /// # Errors
+    /// A database error, or a profile that doesn't exist (the foreign key
+    /// prevents that).
+    pub async fn load(
+        pool: &PgPool,
+        series_id: i32,
+        queue: &[TrackedDownload],
+    ) -> Result<Option<Self>, sonarr_db::sqlx::Error> {
+        let Some(info) = library::series_search_info(pool, series_id).await? else {
+            return Ok(None);
+        };
+        let library = library::series_library(pool, series_id).await?;
+        let Some(profile) = profiles::quality_profile(pool, info.quality_profile_id).await? else {
+            return Err(sonarr_db::sqlx::Error::RowNotFound);
+        };
+        let episodes = library::episode_views(
+            pool,
+            &EpisodeFilter {
+                series_ids: Some(vec![series_id]),
+                ..EpisodeFilter::default()
+            },
+        )
+        .await?
+        .into_iter()
+        .map(|episode| (episode.id, episode))
+        .collect();
+        let mut file_qualities = HashMap::new();
+        let mut file_release_groups = HashMap::new();
+        for file in library::episode_file_qualities(pool, series_id).await? {
+            if let Some(quality) = profile_specs::file_quality(&file.quality) {
+                file_qualities.insert(file.id, quality);
+            }
+            if let Some(group) = file.release_group {
+                file_release_groups.insert(file.id, group);
+            }
+        }
+        let queued = queue
+            .iter()
+            .filter(|tracked| {
+                tracked.series_id == Some(series_id) && !tracked.episode_ids.is_empty()
+            })
+            .filter_map(|tracked| {
+                let title = tracked
+                    .matched_title
+                    .as_deref()
+                    .unwrap_or(&tracked.view.title);
+                Some(Queued {
+                    episode_ids: tracked.episode_ids.clone(),
+                    quality: parse_title(title)?.quality,
+                    failed_pending: tracked.state == "failedPending",
+                })
+            })
+            .collect();
+        let history = history::latest_events(pool, series_id)
+            .await?
+            .into_iter()
+            .filter_map(|event| {
+                Some((
+                    event.episode_id,
+                    LatestEvent {
+                        grabbed: event.event_type == "grabbed",
+                        date: event.date,
+                        quality: profile_specs::file_quality(&event.quality)?,
+                    },
+                ))
+            })
+            .collect();
+        Ok(Some(Self {
+            info,
+            library,
+            profile,
+            episodes,
+            file_qualities,
+            file_release_groups,
+            queued,
+            history,
+        }))
+    }
+
+    #[must_use]
+    pub fn facts(&self) -> SeriesFacts<'_> {
+        SeriesFacts {
+            profile: &self.profile,
+            runtime: self.info.runtime,
+            episodes: &self.episodes,
+            file_qualities: &self.file_qualities,
+            file_release_groups: &self.file_release_groups,
+            queued: &self.queued,
+            history: &self.history,
+            propers: ProperDownloadTypes::default(),
+        }
+    }
+
+    /// Episodes in the queue (upstream's `GetQueuedEpisodeIds`).
+    #[must_use]
+    pub fn is_queued(&self, episode_id: i32) -> bool {
+        self.queued
+            .iter()
+            .any(|queued| !queued.failed_pending && queued.episode_ids.contains(&episode_id))
+    }
+
+    /// The file's quality is below the profile's cutoff, or there is no
+    /// file: the episode is still wanted.
+    #[must_use]
+    pub fn wants(&self, episode: &EpisodeView) -> bool {
+        let Some(file) = episode
+            .episode_file_id
+            .and_then(|id| self.file_qualities.get(&id))
+        else {
+            return episode.episode_file_id.is_none();
+        };
+        self.profile.cutoff_not_met(
+            sonarr_profiles::upgradable::Scored {
+                quality: file,
+                format_score: 0,
+            },
+            None,
+        )
+    }
+}

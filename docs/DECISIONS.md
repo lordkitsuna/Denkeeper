@@ -468,6 +468,11 @@ Owner's setup: Jackett, so Torznab first; Newznab shares the code.
   the per-episode fallback covers what packs miss.
 - One search sends an identical indexer URL once (memoized per search) and
   logs how many requests it made.
+- Airing is judged by the episode's UTC air time, else the start of its
+  air date in UTC (`EpisodeView::aired_at`): TMDB gives dates without
+  times, and without this every TMDB episode would count as not aired.
+- Anime searches use the indexer's anime categories, as upstream; an
+  indexer without them sends no anime query.
 - Not ported: scene mappings (D23), release profiles (so full season packs
   always need every episode aired), `SameEpisodesGrab` (needs import),
   `SplitEpisode` (D14 keeps parts), `AlreadyImported`, `MinimumAge` and

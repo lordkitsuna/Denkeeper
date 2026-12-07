@@ -2,6 +2,11 @@
 //! grabbing.
 
 pub mod grab;
+pub mod process;
 pub mod profile_specs;
 pub mod release_cache;
 pub mod release_search;
+pub mod release_specs;
+pub mod rss_sync;
+pub mod search_commands;
+pub mod series_judge;

@@ -1,7 +1,11 @@
 //! Grabbing a release (upstream's `DownloadService.DownloadReport` and
 //! `TorrentClientBase.Download`): pick the client, hand it the torrent,
 //! then record the grab: the tracked download and a `grabbed` history row
-//! per episode, in one transaction (D8, D14).
+//! per episode, in one transaction (D8, D14). Seed goals come from the
+//! indexer; clients of the same priority take turns (D25).
+
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Map, Value, json};
 use sonarr_db::downloads::{self, DownloadClientRow, Grab};
@@ -9,9 +13,10 @@ use sonarr_db::history::NewHistory;
 use sonarr_db::indexers;
 use sonarr_db::sqlx::PgPool;
 use sonarr_download::{
-    AddRequest, DownloadClient, DownloadSource, fetch_torrent, info_hash_from_magnet,
+    AddRequest, DownloadClient, DownloadSource, SeedGoal, fetch_torrent, info_hash_from_magnet,
     info_hash_from_torrent,
 };
+use sonarr_indexers::{Indexer, NewznabSettings};
 use sonarr_parser::language::Language;
 
 use crate::search::release_search::ReleaseDecision;
@@ -31,6 +36,34 @@ pub struct GrabRequest {
     pub series_tags: Vec<i32>,
     /// Any episode aired in the last 14 days (the client's recent priority).
     pub recent: bool,
+    pub source: ReleaseSource,
+}
+
+/// Upstream's `ReleaseSourceType`, kept in the grab's history data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseSource {
+    Rss,
+    Search,
+    UserInvokedSearch,
+    InteractiveSearch,
+}
+
+impl ReleaseSource {
+    fn as_str(self) -> &'static str {
+        match self {
+            ReleaseSource::Rss => "Rss",
+            ReleaseSource::Search => "Search",
+            ReleaseSource::UserInvokedSearch => "UserInvokedSearch",
+            ReleaseSource::InteractiveSearch => "InteractiveSearch",
+        }
+    }
+}
+
+/// The client last used per protocol (upstream's `_lastUsedDownloadClient`,
+/// a cache: after a restart the turns start again from the first).
+fn last_used() -> &'static Mutex<HashMap<String, i32>> {
+    static LAST: OnceLock<Mutex<HashMap<String, i32>>> = OnceLock::new();
+    LAST.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -66,6 +99,7 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
         hash,
         source,
         recent: request.recent,
+        seed: seed_goal(pool, &request.decision).await?,
     };
 
     let mut failures = Vec::new();
@@ -84,6 +118,9 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
         };
         match connection.add(&add).await {
             Ok(download_id) => {
+                if let Ok(mut last) = last_used().lock() {
+                    last.insert(protocol.to_owned(), client.id);
+                }
                 record(pool, request, client, &download_id).await?;
                 tracing::info!(title = %release.title, client = %definition.name, %download_id, "release grabbed");
                 return Ok(download_id);
@@ -158,7 +195,66 @@ async fn candidate_clients(
         tagged
     };
     chosen.sort_by_key(|client| (client.definition.priority, client.id));
-    Ok(chosen)
+    let last = last_used()
+        .lock()
+        .ok()
+        .and_then(|last| last.get(protocol).copied());
+    Ok(take_turns(chosen, last))
+}
+
+/// Upstream's round robin: among the first priority's clients, the first
+/// after the one used last; the rest stay behind as fallbacks.
+fn take_turns(mut sorted: Vec<DownloadClientRow>, last: Option<i32>) -> Vec<DownloadClientRow> {
+    let Some(first) = sorted.first() else {
+        return sorted;
+    };
+    let priority = first.definition.priority;
+    let group = sorted
+        .iter()
+        .take_while(|client| client.definition.priority == priority)
+        .count();
+    if let Some(last) = last {
+        let next = sorted[..group]
+            .iter()
+            .position(|client| client.id > last)
+            .unwrap_or(0);
+        sorted[..group].rotate_left(next);
+    }
+    sorted
+}
+
+/// Upstream's `SeedConfigProvider`: the indexer's seed ratio and time, the
+/// season pack ones for a full season when the indexer says so.
+async fn seed_goal(pool: &PgPool, decision: &ReleaseDecision) -> Result<SeedGoal, GrabError> {
+    if decision.release.protocol != sonarr_indexers::DownloadProtocol::Torrent {
+        return Ok(SeedGoal::default());
+    }
+    let Some(row) = indexers::indexer(pool, decision.indexer_id).await? else {
+        return Ok(SeedGoal::default());
+    };
+    let Ok(indexer) = Indexer::new(&row.definition.implementation, &row.definition.settings) else {
+        return Ok(SeedGoal::default());
+    };
+    let full_season = decision
+        .parsed
+        .as_ref()
+        .is_some_and(|parsed| parsed.full_season);
+    Ok(seed_goal_of(indexer.settings(), full_season))
+}
+
+/// Season pack goal 1 is upstream's `UseSeasonPackSeedGoal`.
+fn seed_goal_of(settings: &NewznabSettings, full_season: bool) -> SeedGoal {
+    if full_season && settings.season_pack_seed_goal == 1 {
+        SeedGoal {
+            ratio: settings.season_pack_seed_ratio,
+            idle_minutes: settings.season_pack_seed_time,
+        }
+    } else {
+        SeedGoal {
+            ratio: settings.seed_ratio,
+            idle_minutes: settings.seed_time,
+        }
+    }
 }
 
 /// Upstream's choice for torrents without `PreferTorrentFile`: the magnet
@@ -288,7 +384,7 @@ fn history_data(request: &GrabRequest, client: &DownloadClientRow) -> Map<String
         }),
     );
     put("customFormatScore", Some("0".to_owned()));
-    put("releaseSource", Some("InteractiveSearch".to_owned()));
+    put("releaseSource", Some(request.source.as_str().to_owned()));
     put("indexerFlags", Some(release.indexer_flags.0.to_string()));
     put(
         "releaseType",
@@ -301,4 +397,78 @@ fn history_data(request: &GrabRequest, client: &DownloadClientRow) -> Map<String
     // D14: the episodes came from the user, not from matching.
     put("declared", request.declared.then(|| "true".to_owned()));
     data
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sonarr_db::downloads::DownloadClientDefinition;
+
+    fn client(id: i32, priority: i32) -> DownloadClientRow {
+        DownloadClientRow {
+            id,
+            definition: DownloadClientDefinition {
+                name: format!("client {id}"),
+                implementation: "Transmission".to_owned(),
+                config_contract: "TransmissionSettings".to_owned(),
+                settings: Map::new(),
+                enable: true,
+                protocol: "torrent".to_owned(),
+                priority,
+                remove_completed_downloads: true,
+                remove_failed_downloads: true,
+                tags: Vec::new(),
+            },
+            polled_at: None,
+            poll_error: None,
+        }
+    }
+
+    fn ids(clients: &[DownloadClientRow]) -> Vec<i32> {
+        clients.iter().map(|client| client.id).collect()
+    }
+
+    #[test]
+    fn clients_of_the_first_priority_take_turns() {
+        let sorted = || vec![client(1, 1), client(4, 1), client(7, 1), client(2, 5)];
+        assert_eq!(ids(&take_turns(sorted(), None)), [1, 4, 7, 2], "first time");
+        assert_eq!(ids(&take_turns(sorted(), Some(1))), [4, 7, 1, 2], "after 1");
+        assert_eq!(
+            ids(&take_turns(sorted(), Some(7))),
+            [1, 4, 7, 2],
+            "wraps around"
+        );
+        assert_eq!(
+            ids(&take_turns(sorted(), Some(2))),
+            [4, 7, 1, 2],
+            "after a lower priority one"
+        );
+    }
+
+    #[test]
+    fn season_packs_use_their_own_seed_goal_when_asked() {
+        let stored = serde_json::json!({"baseUrl": "http://127.0.0.1:1/", "apiKey": "k",
+            "seedCriteria.seedRatio": 1.0, "seedCriteria.seedTime": 60,
+            "seedCriteria.seasonPackSeedGoal": 1, "seedCriteria.seasonPackSeedRatio": 2.0,
+            "seedCriteria.seasonPackSeedTime": 600});
+        let settings = NewznabSettings::from_stored(
+            sonarr_indexers::Flavor::Torznab,
+            stored.as_object().expect("object"),
+        )
+        .expect("settings");
+        assert_eq!(
+            seed_goal_of(&settings, false),
+            SeedGoal {
+                ratio: Some(1.0),
+                idle_minutes: Some(60)
+            }
+        );
+        assert_eq!(
+            seed_goal_of(&settings, true),
+            SeedGoal {
+                ratio: Some(2.0),
+                idle_minutes: Some(600)
+            }
+        );
+    }
 }

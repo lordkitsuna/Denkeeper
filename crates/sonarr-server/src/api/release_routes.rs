@@ -19,7 +19,7 @@ use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::query::Query;
 use crate::api::series_edit::read_body;
-use crate::search::grab::{GrabError, GrabRequest, grab};
+use crate::search::grab::{GrabError, GrabRequest, ReleaseSource, grab};
 use crate::search::release_search::{
     ReleaseDecision, SearchError, SearchTarget, interactive_search,
 };
@@ -267,6 +267,7 @@ pub async fn grab_release(
             .and_then(|release| release.download_client_id),
         series_tags,
         recent,
+        source: ReleaseSource::InteractiveSearch,
     };
     match grab(&api.pool, &grab_request).await {
         Ok(_) => Ok(Json(request)),

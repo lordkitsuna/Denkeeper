@@ -168,7 +168,10 @@ pub fn search_requests(
             season,
             episode,
         } => generator.anime_episode(criteria, *absolute, *season, *episode),
-        SearchKind::AnimeSeason { season } => generator.anime_season(criteria, *season),
+        SearchKind::AnimeSeason {
+            season,
+            packs_first,
+        } => generator.anime_season(criteria, *season, *packs_first),
         SearchKind::Special {
             episode_query_titles,
         } => {
@@ -271,7 +274,13 @@ impl Generator<'_> {
         chain
     }
 
-    fn anime_season(&self, criteria: &SearchCriteria, season: i32) -> RequestChain {
+    fn anime_season(
+        &self,
+        criteria: &SearchCriteria,
+        season: i32,
+        packs_first: bool,
+    ) -> RequestChain {
+        let standard_format = packs_first || self.settings.anime_standard_format_search;
         let mut chain = RequestChain::new();
         if !self.capabilities.supports_search("q") || season <= 0 {
             return chain;
@@ -290,7 +299,7 @@ impl Generator<'_> {
         };
         let categories = &self.settings.anime_categories;
         let parameters = format!("&season={}", season_number(season));
-        if self.settings.anime_standard_format_search {
+        if standard_format {
             self.add_id_requests(&mut chain, categories, criteria, &parameters);
         }
         for title in titles {
@@ -304,7 +313,7 @@ impl Generator<'_> {
                     "search",
                     &format!("&q={}", newznabify_title(&title)),
                 ));
-            } else if self.settings.anime_standard_format_search {
+            } else if standard_format {
                 chain.add(self.paged(
                     categories,
                     "tvsearch",
