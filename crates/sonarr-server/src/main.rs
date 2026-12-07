@@ -192,6 +192,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
                 registry: registry.clone(),
                 url_base: config.server.url_base.as_str().into(),
                 tmdb,
+                releases: Arc::default(),
             },
         };
         let scheduler = {

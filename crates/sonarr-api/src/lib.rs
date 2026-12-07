@@ -3,13 +3,15 @@
 mod api_info_resource;
 pub mod case_insensitive;
 mod command_resource;
-mod download_client_resource;
 mod episode_request;
 mod episode_resource;
 mod error_model;
+mod history_resource;
 mod paging_resource;
 mod parse_resource;
+mod provider_resource;
 mod queue_resource;
+mod release_resource;
 mod root_folder_resource;
 mod series_request;
 mod series_resource;
@@ -20,17 +22,23 @@ pub use api_info_resource::ApiInfoResource;
 pub use command_resource::{
     CommandRequest, CommandRequestError, CommandResource, sort_for_listing,
 };
-pub use download_client_resource::{
-    DownloadClientBulkRequest, DownloadClientRequest, DownloadClientResource, FieldRequest,
-    FieldResource, ProviderTestAllResult, SelectOptionResource,
-};
 pub use episode_request::{EpisodesMonitoredRequest, MonitoredRequest};
 pub use episode_resource::EpisodeResource;
 pub use error_model::ErrorModel;
+pub use history_resource::{HistoryResource, history_event_type};
 pub use paging_resource::PagingResource;
 pub use parse_resource::{ParseResource, ParsedEpisodeInfoResource, SeriesTitleInfoResource};
+pub use provider_resource::{
+    FieldRequest, FieldResource, ProviderBulkRequest, ProviderRequest, ProviderResource,
+    ProviderTestAllResult, SelectOptionResource,
+};
 pub use queue_resource::{
     QueueResource, QueueSeasonResource, QueueStatusResource, StatusMessageResource, time_span,
+};
+pub use release_resource::{
+    DownloadRejectionResource, OverrideReleaseResource, ReleaseDecisionResource,
+    ReleaseEpisodeResource, ReleaseGrabResource, ReleaseHistoryResource, ReleaseInfoResource,
+    ReleaseParsedInfoResource, ReleaseResource, SearchInfoResource,
 };
 pub use root_folder_resource::{RootFolderRequest, RootFolderResource, UnmappedFolder};
 pub use series_request::{

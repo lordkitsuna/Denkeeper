@@ -7,6 +7,8 @@ use sonarr_db::commands::Registry;
 use sonarr_db::sqlx::PgPool;
 use sonarr_metadata::tmdb::TmdbClient;
 
+use crate::search::release_cache::ReleaseCache;
+
 #[derive(Debug, Clone)]
 pub struct ApiState {
     /// The key clients must present (D11).
@@ -19,4 +21,6 @@ pub struct ApiState {
     /// For series lookup; `None` without a TMDB key, and lookups then fail
     /// with 503.
     pub tmdb: Option<Arc<TmdbClient>>,
+    /// Interactive search results, for grabbing.
+    pub releases: Arc<ReleaseCache>,
 }

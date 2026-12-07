@@ -103,7 +103,7 @@ pub(crate) fn byte_index_of_utf16(text: &str, index: usize) -> Option<usize> {
 /// Letters without their diacritics (`é` -> `e`, `ø` -> `o`), as upstream's
 /// `RemoveDiacritics` (the Diacritical.Net package): canonical decomposition
 /// with combining marks dropped, plus the letters that don't decompose.
-pub(crate) fn remove_diacritics(text: &str) -> String {
+pub fn remove_diacritics(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.nfd().filter(|c| !is_combining_mark(*c)) {
         match c {

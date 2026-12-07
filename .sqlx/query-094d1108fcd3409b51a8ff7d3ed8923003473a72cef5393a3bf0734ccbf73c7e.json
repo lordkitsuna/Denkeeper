@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO tracked_downloads (download_client_id, download_id, protocol, title, output_path,\n                                       total_size, remaining_size, client_status, series_id,\n                                       matched_title, match_ambiguous, added, indexer)\n        VALUES ($1, $2, $3, $4, '', 0, 0, 'queued', $5, $4, $6, now(), $7)\n        ON CONFLICT (download_client_id, download_id) DO UPDATE SET\n            series_id = excluded.series_id, matched_title = excluded.matched_title,\n            match_ambiguous = excluded.match_ambiguous, added = excluded.added,\n            indexer = excluded.indexer,\n            state = CASE WHEN tracked_downloads.gone_at IS NULL THEN tracked_downloads.state\n                         ELSE 'downloading' END,\n            gone_at = NULL\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "094d1108fcd3409b51a8ff7d3ed8923003473a72cef5393a3bf0734ccbf73c7e"
+}

@@ -386,11 +386,47 @@ in 7c, importing in 7d. Decision D22. Upstream: `Download/Clients/Transmission`,
 - Tests: Transmission against the fake server, the monitor on PostgreSQL
   (new, changed, gone, client down), the routes against the spec.
 
+## Step 7c: indexers, interactive search and grabbing (done)
+Goal: the owner's Jackett indexers (Torznab) answer searches, the API shows
+the releases matched to the library, and grabbing one sends it to
+Transmission with the grab recorded (D8, D14, D22). Automatic decisions
+need quality profiles and come in 7d; here the user picks. Decision D23.
+Upstream: `Indexers/Newznab`, `Indexers/Torznab`, `Indexers/HttpIndexerBase`,
+`IndexerSearch` (criteria), `Download/DownloadService`,
+`Download/TorrentClientBase`, `MediaFiles/TorrentInfo`, `History`,
+`Sonarr.Api.V5/Indexer`, `Sonarr.Api.V5/Release`, `Sonarr.Api.V5/History`.
+- New crate `sonarr-indexers`: Newznab and Torznab (one request generator,
+  Torznab's attributes on top of Newznab's XML parser), capabilities fetched
+  and cached per indexer, search criteria (episode, season, daily, anime,
+  special) built as upstream's `NewznabRequestGenerator`, paging, test
+  (capabilities and Jackett's `all` endpoint warning). Tested against a fake
+  indexer serving upstream's XML fixtures.
+- Provider routes shared between download clients and indexers: one
+  generic module, so `/api/v5/indexer` gets the same set (list, get,
+  create, update, delete, bulk, schema, test, testall) plus the
+  `newznabCategories` action.
+- Interactive search: `GET /api/v5/release` for an episode or a season:
+  criteria from the library (ids, titles, the display ordering's numbers),
+  every enabled indexer queried concurrently, each release parsed and
+  matched (D21); rejections from matching only for now (unknown series,
+  episodes not asked for, ambiguous). Results are kept 30 minutes for
+  grabbing, as upstream.
+- Grabbing: `POST /api/v5/release` (guid and indexer, optionally the
+  series and episodes it holds: D14's declared contents). The torrent file
+  or magnet is fetched, its info hash read (bencode, SHA-1), the client
+  chosen (protocol, priority, tags) and the torrent added; then one
+  transaction writes the `grabbed` history rows and the tracked download
+  with its grab time, indexer and declared episodes.
+- History: `history` table (upstream's event types and data) and
+  `GET /api/v5/history` (paged), `history/since`, `history/series`.
+- Tests: Torznab and Newznab against the fake, the torrent info hash on
+  upstream's fixtures, search and grab end to end through the API with the
+  fake indexer and the fake Transmission.
+
 ## Later steps (order to be confirmed)
-7c: indexers (Torznab first, for Jackett; then Newznab), RSS sync, release
-search and the decision engine with packs first (D10), grabbing, history and
-the blocklist; grabbed downloads carry the grab's declared contents (D14).
-7d: import (D8 file tracking) and disk scan.
+7d: quality profiles, the decision engine, RSS sync and automatic search
+with packs first (D10), the blocklist (queue `blocklistMethod`).
+7e: import (D8 file tracking) and disk scan.
 Then: server-rendered UI; download folder cleanup (D15); more download
 clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr
 database; notifications.

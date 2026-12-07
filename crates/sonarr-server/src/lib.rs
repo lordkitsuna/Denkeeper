@@ -12,4 +12,5 @@ pub mod listen;
 pub mod naming;
 pub mod ping;
 pub mod scheduler;
+pub mod search;
 pub mod server;

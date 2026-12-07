@@ -372,3 +372,70 @@ pub async fn stop_tracking(pool: &PgPool, id: i32) -> Result<bool, sqlx::Error> 
     .await?;
     Ok(updated.rows_affected() > 0)
 }
+
+/// What a grab records about the download it sent (D14): the release, the
+/// indexer, and the episodes it holds, matched or declared by the user.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Grab {
+    pub download_client_id: i32,
+    pub download_id: String,
+    pub protocol: String,
+    pub title: String,
+    pub indexer: String,
+    pub series_id: i32,
+    pub episode_ids: Vec<i32>,
+    pub ambiguous: bool,
+}
+
+/// Records a grab in the caller's transaction. A row the monitor already
+/// made for the same download takes the grab's match; a gone one comes
+/// back, downloading. Returns the row id.
+pub async fn record_grab(
+    connection: &mut sqlx::PgConnection,
+    grab: &Grab,
+) -> Result<i32, sqlx::Error> {
+    let id = sqlx::query_scalar!(
+        r#"
+        INSERT INTO tracked_downloads (download_client_id, download_id, protocol, title, output_path,
+                                       total_size, remaining_size, client_status, series_id,
+                                       matched_title, match_ambiguous, added, indexer)
+        VALUES ($1, $2, $3, $4, '', 0, 0, 'queued', $5, $4, $6, now(), $7)
+        ON CONFLICT (download_client_id, download_id) DO UPDATE SET
+            series_id = excluded.series_id, matched_title = excluded.matched_title,
+            match_ambiguous = excluded.match_ambiguous, added = excluded.added,
+            indexer = excluded.indexer,
+            state = CASE WHEN tracked_downloads.gone_at IS NULL THEN tracked_downloads.state
+                         ELSE 'downloading' END,
+            gone_at = NULL
+        RETURNING id
+        "#,
+        grab.download_client_id,
+        grab.download_id,
+        grab.protocol,
+        grab.title,
+        grab.series_id,
+        grab.ambiguous,
+        grab.indexer,
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM tracked_download_episodes WHERE tracked_download_id = $1",
+        id
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        r#"
+        INSERT INTO tracked_download_episodes (tracked_download_id, episode_id, position)
+        SELECT $1, episode, position::int4
+        FROM unnest($2::int4[]) WITH ORDINALITY AS listed (episode, position)
+        ON CONFLICT DO NOTHING
+        "#,
+        id,
+        &grab.episode_ids,
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(id)
+}

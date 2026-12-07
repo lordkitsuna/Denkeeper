@@ -1,0 +1,165 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT i.id, i.name, i.implementation, i.config_contract, i.settings, i.enable_rss,\n               i.enable_automatic_search, i.enable_interactive_search, i.protocol, i.priority,\n               i.season_search_maximum_single_episode_age, i.download_client_id,\n               coalesce(array_agg(t.tag_id ORDER BY t.tag_id) FILTER (WHERE t.tag_id IS NOT NULL),\n                        '{}') AS \"tags!\"\n        FROM indexers i\n        LEFT JOIN indexer_tags t ON t.indexer_id = i.id\n        GROUP BY i.id\n        ORDER BY i.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "implementation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "implementation"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "config_contract",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "config_contract"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "settings",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "settings"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "enable_rss",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "enable_rss"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "enable_automatic_search",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "enable_automatic_search"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "enable_interactive_search",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "enable_interactive_search"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "protocol",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "protocol"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "priority",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "priority"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "season_search_maximum_single_episode_age",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "season_search_maximum_single_episode_age"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "download_client_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "download_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "tags!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "b9eac22d7692481937269dd58ef2078727b1475231bef0bac19fe688665b977b"
+}

@@ -517,8 +517,8 @@ async fn add_picks_the_directory_as_upstream() {
         }
         let id = setup.client().add(&add_request()).await.expect("added");
         assert_eq!(
-            id, "cbc2f069fe8bb2f544eae707d75bcd3de9dcf951",
-            "the hash is the id"
+            id, "CBC2F069FE8BB2F544EAE707D75BCD3DE9DCF951",
+            "the hash is the id, upper case as items report it"
         );
         let added = setup.calls("torrent-add");
         assert_eq!(added.len(), 1, "{added:?}");

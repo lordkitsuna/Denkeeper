@@ -20,7 +20,7 @@ pub use library_view::{
     EpisodeFilter, EpisodeView, SeasonStatistics, SeasonTypeView, SeasonView, SeriesView,
     episode_views, season_statistics, season_type_views, season_views, series_views,
 };
-pub use match_data::{series_identities, series_library};
+pub use match_data::{SeriesSearchInfo, series_identities, series_library, series_search_info};
 pub use monitoring::{
     SeasonEdit, display_ordering_kind, ordering_kinds, set_episodes_monitored, set_season_monitored,
 };

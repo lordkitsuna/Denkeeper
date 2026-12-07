@@ -97,6 +97,20 @@ fn convert(kind: ValueKind, value: &Value) -> Option<Value> {
             serde_json::Number::from_f64(text_of(value).trim().parse::<f64>().unwrap_or(0.0))
                 .map_or(Value::from(0), Value::Number),
         ),
+        ValueKind::OptionalInteger => Some(
+            text_of(value)
+                .trim()
+                .parse::<i64>()
+                .map_or(Value::Null, Value::from),
+        ),
+        ValueKind::OptionalFloat => Some(
+            text_of(value)
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .and_then(serde_json::Number::from_f64)
+                .map_or(Value::Null, Value::Number),
+        ),
         ValueKind::Text => match value {
             Value::String(_) | Value::Null => Some(value.clone()),
             _ => None,

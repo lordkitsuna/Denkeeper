@@ -105,11 +105,11 @@ impl Transmission {
         } else {
             self.settings.older_tv_priority
         };
-        let hash = request.hash.to_lowercase();
         if priority == PRIORITY_FIRST {
-            self.rpc.move_to_top(&hash).await?;
+            self.rpc.move_to_top(&request.hash.to_lowercase()).await?;
         }
-        Ok(hash)
+        // The id the client's items report: the hash in upper case.
+        Ok(request.hash.to_uppercase())
     }
 
     pub(crate) async fn remove(
