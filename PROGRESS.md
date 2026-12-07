@@ -17,9 +17,6 @@ the queue; D24). RSS sync runs every 15 minutes and the search commands
 first (D10, D25). Nothing is imported yet; no UI. Decisions D1 to D25, gotchas G1 to G3.
 
 ## Next
-Step 7f: the blocklist (queue `blocklistMethod`, `/api/v5/blocklist`,
-`history/failed`), failed download handling (mark failed, search again) and
-indexer backoff (`IndexerStatus`). Write its PLAN.md section first;
-upstream: `Blocklisting`, `Download/FailedDownloadService`,
-`Download/TrackedDownloads`, `Indexers/IndexerStatusService`,
-`ThingiProvider/Status`, `DecisionEngine/Specifications/Blocklist`.
+Step 7f (in progress on `feat/blocklist-and-failed`): blocklist, failed
+downloads with redownload, indexer backoff (PLAN.md, D26). Then 7g: custom
+formats (release group and title conditions).
