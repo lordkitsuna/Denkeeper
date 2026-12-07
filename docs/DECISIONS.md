@@ -500,6 +500,22 @@ Owner's setup: Jackett, so Torznab first; Newznab shares the code.
   other failure (upstream doesn't escalate those; our errors don't tell
   them apart).
 
+## D27. Custom formats (2026-12-07)
+- Indexers (Jackett included) don't send a release group: the group comes
+  from the title, through upstream's release group parser. If a feed ever
+  carries one, it can take precedence then.
+- Six of upstream's eight condition kinds: release title, release group,
+  source, resolution, size, release type. Language and indexer flag wait:
+  languages aren't part of decisions yet, and flags come from few indexers.
+- Patterns are .NET regular expressions, as upstream, run by the parser's
+  `UpstreamRegex`, case ignored; an invalid pattern is a validation error.
+- Conditions are stored as jsonb in our own shape (name, implementation,
+  negate, required, fields), checked in Rust; scores live in their own table
+  with foreign keys to both sides, so a deleted format or profile takes its
+  scores along without a cleanup job.
+- A file's score uses its scene name (else its file name), release group
+  and size; the queue's and history's use the grabbed title.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

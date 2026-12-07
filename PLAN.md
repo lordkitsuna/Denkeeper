@@ -513,11 +513,36 @@ Upstream: `Blocklisting`, `Download/FailedDownloadService`,
   queue, from history and from the client, the redownload command pushed,
   and a blocklisted release rejected end to end.
 
+## Step 7g: custom formats
+Goal: prefer or avoid releases by group, title words, source, resolution,
+size or release type, scored per quality profile. Decision D27.
+Upstream: `CustomFormats` (`CustomFormat`, `CustomFormatCalculationService`,
+`SpecificationMatchesGroup`, `Specifications/*`), `Profiles/Qualities`
+(`FormatItems`, the format events), `DecisionEngine/Specifications/
+CustomFormatAllowedByProfileSpecification`, `DownloadDecisionComparer`
+(`CompareCustomFormatScore`), `Sonarr.Api.V5/CustomFormats`,
+`Sonarr.Api.V5/Profiles/Quality` (format items validator).
+- Conditions: release title, release group (regex, case ignored, .NET
+  syntax through the parser's `UpstreamRegex`), source, resolution, size,
+  release type; each can be negated or required; conditions of one kind
+  match if any does (required ones must), the format if every kind does.
+- Tables `custom_formats` (conditions as jsonb, checked in Rust) and
+  `quality_profile_format_items` (score per profile and format; rows go
+  with either side). A new format gets score 0 in every profile; removing
+  the last one resets the profiles' format scores, as upstream.
+- Routes: `/api/v5/customformat` (list, get, create, update, delete, bulk
+  update and delete, schema with upstream's presets); quality profiles list
+  every format with its score and require all of them on input.
+- Scores everywhere upstream has them: the release (minimum score
+  rejection, upgrade rules, ordering second after quality), files on disk,
+  the queue, recent grabs in history; `customFormats` and
+  `customFormatScore` in interactive results, history and the queue.
+- Tests: matching rules on upstream's cases, routes against the spec, a
+  preferred group winning and an avoided group rejected end to end.
+
 ## Later steps (order to be confirmed)
-7g: custom formats, first cut: release group and release title conditions
-with scores in the quality profile (prefer or avoid groups), shown in
-interactive results.
 7h: import (D8 file tracking) and disk scan.
 Then: server-rendered UI; download folder cleanup (D15); more download
 clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr
-database; notifications; delay profiles; cutoff unmet search.
+database; notifications; delay profiles; cutoff unmet search; language and
+indexer flag conditions.

@@ -18,9 +18,5 @@ first (D10, D25). Failed downloads are blocklisted and searched again;
 failing indexers back off (D26). Nothing is imported yet; no UI. Decisions D1 to D26, gotchas G1 to G3.
 
 ## Next
-Step 7g: custom formats, first cut: release group and release title
-conditions, scores in the quality profile (prefer or avoid groups), shown
-in interactive results. Write its PLAN.md section and a decision first;
-upstream: `CustomFormats` (`CustomFormat`, `CustomFormatCalculationService`,
-`Specifications/ReleaseGroupSpecification`, `ReleaseTitleSpecification`),
-`Profiles/Qualities` (`FormatItems`), `Sonarr.Api.V5/CustomFormats`.
+Step 7g (in progress on `feat/custom-formats`): custom formats with scores
+in quality profiles (PLAN.md, D27). Then 7h: import and disk scan.
