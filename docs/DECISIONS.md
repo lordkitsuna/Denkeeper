@@ -451,6 +451,28 @@ Owner's setup: Jackett, so Torznab first; Newznab shares the code.
   writes files until import (7f), so for now only a disk scan of later steps
   or test data exercises it.
 
+## D25. RSS sync and automatic search (2026-12-06)
+- RSS sync runs every 15 minutes (upstream's default interval) as a
+  scheduled command; there is no setting yet.
+- No pending releases: nothing is delayed (no delay profiles), and a release
+  a client refused is simply found again next run. Upstream keeps it as
+  pending; with only RSS and search as sources, the next run does the same
+  work. Pending releases come with delay profiles.
+- D10 applied: anime season searches query packs first with the standard
+  format queries (ids and titles with the season) whatever the indexer's
+  "Anime Standard Format Search" setting, grab what they can, then query
+  per episode only for the wanted episodes still not covered by a grab or
+  the queue. Standard and daily series keep upstream's season and year
+  queries, which already return single episodes. No extra free-text batch
+  query yet: which one finds batches is not established (FINDINGS.md);
+  the per-episode fallback covers what packs miss.
+- One search sends an identical indexer URL once (memoized per search) and
+  logs how many requests it made.
+- Not ported: scene mappings (D23), release profiles (so full season packs
+  always need every episode aired), `SameEpisodesGrab` (needs import),
+  `SplitEpisode` (D14 keeps parts), `AlreadyImported`, `MinimumAge` and
+  `Retention` (usenet only), cutoff unmet search (needs imported files).
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

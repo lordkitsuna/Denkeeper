@@ -16,9 +16,7 @@ the queue; D24). Nothing is grabbed automatically and
 nothing is imported yet; no UI. Decisions D1 to D24, gotchas G1 to G3.
 
 ## Next
-Step 7e: RSS sync and automatic search with season packs first (D10), the
-blocklist (queue `blocklistMethod`, `history/failed`), and D23's leftovers
-(indexer backoff, seed goals, last search times, round robin between
-clients). Write its PLAN.md section first; upstream:
-`Indexers/RssSyncService`, `IndexerSearch`, `Download/ProcessDownloadDecisions`,
-`Blocklisting`, `DecisionEngine` (the RSS specifications).
+Step 7e (in progress on `feat/rss-and-automatic-search`): RSS sync, the
+search commands with packs first for anime, processing decisions, seed
+goals and round robin (PLAN.md, D25). Then 7f: blocklist, failed downloads,
+indexer backoff.
