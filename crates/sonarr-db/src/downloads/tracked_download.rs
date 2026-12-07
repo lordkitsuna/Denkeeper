@@ -443,3 +443,26 @@ pub async fn record_grab(
     .await?;
     Ok(id)
 }
+
+/// An import's outcome: the state, status and the messages the queue shows
+/// (upstream's `TrackedDownloadStatusMessage` list).
+pub async fn set_import_outcome(
+    executor: impl sqlx::PgExecutor<'_>,
+    id: i32,
+    state: &str,
+    status: &str,
+    messages: &[StatusMessage],
+) -> Result<(), sqlx::Error> {
+    let messages =
+        serde_json::to_value(messages).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
+    sqlx::query!(
+        "UPDATE tracked_downloads SET state = $2, status = $3, status_messages = $4 WHERE id = $1",
+        id,
+        state,
+        status,
+        messages,
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
+}

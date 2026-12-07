@@ -199,3 +199,17 @@ pub async fn series_search_info(
         monitored: row.monitored,
     }))
 }
+
+/// Where a series' files go: its folder and whether it uses season folders.
+pub async fn series_location(
+    pool: &PgPool,
+    series_id: i32,
+) -> Result<Option<(String, bool)>, sqlx::Error> {
+    let row = sqlx::query!(
+        "SELECT path, season_folder FROM series WHERE id = $1",
+        series_id
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| (row.path, row.season_folder)))
+}

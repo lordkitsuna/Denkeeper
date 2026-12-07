@@ -325,3 +325,21 @@ files (scene name or file name, group, size), the queue and recent grabs;
 interactive results, history and the queue show `customFormats` and
 `customFormatScore` (D27).
 
+
+## 2026-12-07: Step 7h, import and disk scan (cloud session)
+Table `download_files` keeps each video file of a download with its size,
+mtime and outcome (`imported` with its episode file, `skipped`, `rejected`
+with reasons; D8). After each poll, `importPending` downloads are imported:
+video files listed (upstream's extensions, extras and dot folders skipped),
+parsed with the download title as fallback for a single file, judged by
+upstream's import specifications (ambiguous ordering, full season,
+multi-season, matches the grab, sample, same episodes, upgrade with custom
+formats, free space), then hardlinked (copy as fallback) for torrents or
+moved for usenet into `Season N`/`Specials`, keeping the file name. One
+transaction per file replaces episode files and writes
+`downloadFolderImported` and `episodeFileDeleted` (Upgrade) history; the
+file is renamed into place after commit and replaced files are deleted. A
+rejected file keeps the download `importBlocked` with its reasons; a pack
+missing an episode still leaves the queue. Imported downloads are removed
+from the client when it allows. `RescanSeries` (also after a refresh) adds
+matched files without a row and removes rows whose file is gone (D28).

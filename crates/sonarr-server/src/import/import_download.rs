@@ -1,0 +1,515 @@
+//! Importing a finished download (upstream's `CompletedDownloadService.Import`
+//! with `DownloadedEpisodesImportService` and `ImportApprovedEpisodes`; D8,
+//! D28): each file judged, approved ones placed and recorded one transaction
+//! each, every outcome kept in `download_files`, and the download `imported`
+//! once nothing is left that needs the user.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+use sonarr_db::downloads::{self, DownloadFile, StatusMessage, TrackedDownload};
+use sonarr_db::history::{self, NewHistory};
+use sonarr_db::library::{self, Coverage, ImportedFile, StoredFile};
+use sonarr_db::sqlx::{self, Connection, PgPool};
+use sonarr_parser::language::Language;
+use sonarr_parser::title_parser::parse_title;
+
+use crate::import::import_decision::{FileDecision, ImportContext, Outcome, decide_file};
+use crate::import::media_files::{FoundFile, list_video_files, season_folder};
+use crate::import::transfer::{self, Mode};
+use crate::search::series_judge::SeriesJudge;
+
+/// Each `importPending` download of the client, imported (upstream's
+/// `CompletedDownloadService.Import` on every poll).
+///
+/// # Errors
+/// A database error; the download stays pending and is tried next poll.
+pub async fn process_imports(pool: &PgPool, client_id: i32) -> Result<usize, sqlx::Error> {
+    let mut imported = 0;
+    for tracked in downloads::tracked_downloads_of_client(pool, client_id).await? {
+        if tracked.state != "importPending" || tracked.gone_at.is_some() {
+            continue;
+        }
+        if import_download(pool, &tracked).await? {
+            imported += 1;
+        }
+    }
+    Ok(imported)
+}
+
+fn file_row(
+    tracked: &TrackedDownload,
+    file: &FoundFile,
+    state: &str,
+    episode_file_id: Option<i32>,
+    reasons: Vec<String>,
+) -> DownloadFile {
+    DownloadFile {
+        tracked_download_id: tracked.id,
+        relative_path: file.relative_path.clone(),
+        size: file.size,
+        modified: file.modified,
+        state: state.to_owned(),
+        episode_file_id,
+        reasons,
+    }
+}
+
+async fn block(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+    messages: Vec<StatusMessage>,
+) -> Result<bool, sqlx::Error> {
+    downloads::set_import_outcome(pool, tracked.id, "importBlocked", "warning", &messages).await?;
+    Ok(false)
+}
+
+/// Imports one download. True when it is done (`imported`).
+///
+/// # Errors
+/// A database error.
+pub async fn import_download(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+) -> Result<bool, sqlx::Error> {
+    let Some(series_id) = tracked.series_id else {
+        return Ok(false);
+    };
+    let Some((series_path, season_folders)) = library::series_location(pool, series_id).await?
+    else {
+        return Ok(false);
+    };
+    let Some(judge) = SeriesJudge::load(pool, series_id, &[]).await? else {
+        return Ok(false);
+    };
+    let root = PathBuf::from(&tracked.view.output_path);
+    let listed = {
+        let root = root.clone();
+        tokio::task::spawn_blocking(move || list_video_files(&root))
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+    };
+    let found = match listed {
+        Ok(found) => found,
+        Err(error) => {
+            let message = format!(
+                "Import failed, path does not exist or is not accessible by sonarr-rs: {} ({error})",
+                root.display()
+            );
+            return block(
+                pool,
+                tracked,
+                vec![StatusMessage {
+                    title: tracked.view.title.clone(),
+                    messages: vec![message],
+                }],
+            )
+            .await;
+        }
+    };
+    if found.is_empty() {
+        let message = format!(
+            "No files found are eligible for import in {}",
+            root.display()
+        );
+        return block(
+            pool,
+            tracked,
+            vec![StatusMessage {
+                title: tracked.view.title.clone(),
+                messages: vec![message],
+            }],
+        )
+        .await;
+    }
+
+    let known = downloads::download_files(pool, tracked.id).await?;
+    let grabbed = history::grabbed_history(pool, &tracked.view.download_id).await?;
+    let grabbed_episode_ids: Vec<i32> = grabbed.iter().map(|row| row.episode_id).collect();
+    let download = parse_title(
+        tracked
+            .matched_title
+            .as_deref()
+            .unwrap_or(&tracked.view.title),
+    );
+    let mut stored = library::series_files(pool, series_id).await?;
+    let free_space = free_space(&series_path);
+    let single_file = found.len() == 1;
+
+    // Files already settled from this download stay settled (D8): never
+    // rejected again as "already imported".
+    let mut pending = Vec::new();
+    for file in found.iter().cloned() {
+        let settled = known.iter().any(|row| {
+            row.relative_path == file.relative_path
+                && row.size == file.size
+                && row.state != "rejected"
+        });
+        if !settled {
+            pending.push(file);
+        }
+    }
+
+    let mut decisions: Vec<FileDecision> = {
+        let context = ImportContext {
+            judge: &judge,
+            files: &stored,
+            grabbed_episode_ids: &grabbed_episode_ids,
+            download: download.as_ref(),
+            single_file,
+            free_space,
+        };
+        pending
+            .into_iter()
+            .map(|file| decide_file(&context, file))
+            .collect()
+    };
+    // Upstream's order: files holding more episodes first, then bigger ones.
+    decisions.sort_by(|a, b| {
+        b.episodes
+            .len()
+            .cmp(&a.episodes.len())
+            .then(b.file.size.cmp(&a.file.size))
+    });
+
+    let mut taken: HashSet<i32> = HashSet::new();
+    for decision in decisions {
+        let outcome = match &decision.outcome {
+            Outcome::Approved if decision.episode_ids().iter().any(|id| taken.contains(id)) => {
+                Outcome::Skipped(vec![
+                    "Episode already imported from another file of this download".to_owned(),
+                ])
+            }
+            other => other.clone(),
+        };
+        match outcome {
+            Outcome::Approved => {
+                let place = Placement {
+                    tracked,
+                    judge: &judge,
+                    series_path: &series_path,
+                    season_folders,
+                };
+                match place.import(pool, &decision, &stored).await? {
+                    Ok(file_id) => {
+                        taken.extend(decision.episode_ids());
+                        stored = library::series_files(pool, series_id).await?;
+                        tracing::info!(file = %decision.file.relative_path, file_id, "imported");
+                    }
+                    Err(reason) => {
+                        let mut connection = pool.acquire().await?;
+                        downloads::set_download_file(
+                            &mut connection,
+                            &file_row(tracked, &decision.file, "rejected", None, vec![reason]),
+                        )
+                        .await?;
+                    }
+                }
+            }
+            Outcome::Skipped(reasons) => {
+                let mut connection = pool.acquire().await?;
+                downloads::set_download_file(
+                    &mut connection,
+                    &file_row(tracked, &decision.file, "skipped", None, reasons),
+                )
+                .await?;
+            }
+            Outcome::Rejected(reasons) => {
+                let mut connection = pool.acquire().await?;
+                downloads::set_download_file(
+                    &mut connection,
+                    &file_row(tracked, &decision.file, "rejected", None, reasons),
+                )
+                .await?;
+            }
+        }
+    }
+
+    // D8: done when every file is settled and none needs the user.
+    let rows = downloads::download_files(pool, tracked.id).await?;
+    let mut messages = Vec::new();
+    for file in &found {
+        match rows
+            .iter()
+            .find(|row| row.relative_path == file.relative_path)
+        {
+            Some(row) if row.state == "rejected" => messages.push(StatusMessage {
+                title: display_name(file),
+                messages: row.reasons.clone(),
+            }),
+            Some(_) => {}
+            None => messages.push(StatusMessage {
+                title: display_name(file),
+                messages: vec!["Not processed".to_owned()],
+            }),
+        }
+    }
+    if messages.is_empty() {
+        downloads::set_import_outcome(pool, tracked.id, "imported", "ok", &[]).await?;
+        tracing::info!(title = %tracked.view.title, "download imported");
+        Ok(true)
+    } else {
+        block(pool, tracked, messages).await
+    }
+}
+
+fn display_name(file: &FoundFile) -> String {
+    file.path.file_name().map_or_else(
+        || file.relative_path.clone(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// Bytes free where the series folder is (or would be).
+fn free_space(series_path: &str) -> Option<i64> {
+    let mut path = Path::new(series_path);
+    while !path.exists() {
+        path = path.parent()?;
+    }
+    let stats = rustix::fs::statvfs(path).ok()?;
+    i64::try_from(stats.f_bavail.saturating_mul(stats.f_frsize)).ok()
+}
+
+/// Where and how an approved file goes.
+struct Placement<'a> {
+    tracked: &'a TrackedDownload,
+    judge: &'a SeriesJudge,
+    series_path: &'a str,
+    season_folders: bool,
+}
+
+impl Placement<'_> {
+    /// Places and records the file. `Ok(Err(reason))` when the file couldn't
+    /// be placed (the download is blocked with that reason).
+    async fn import(
+        &self,
+        pool: &PgPool,
+        decision: &FileDecision,
+        stored: &[StoredFile],
+    ) -> Result<Result<i32, String>, sqlx::Error> {
+        let episode_ids = decision.episode_ids();
+        let season = episode_ids
+            .iter()
+            .filter_map(|id| self.judge.episodes.get(id))
+            .map(|episode| episode.season_number)
+            .min()
+            .unwrap_or(1);
+        let name = display_name(&decision.file);
+        let relative_path = if self.season_folders {
+            format!("{}/{name}", season_folder(season))
+        } else {
+            name.clone()
+        };
+        let destination = Path::new(self.series_path).join(&relative_path);
+        let replaced: Vec<&StoredFile> = stored
+            .iter()
+            .filter(|file| file.episode_ids.iter().any(|id| episode_ids.contains(id)))
+            .collect();
+        let replaced_here = replaced
+            .iter()
+            .any(|file| file.relative_path == relative_path);
+        if destination.exists() && !replaced_here {
+            return Ok(Err(format!(
+                "A file already exists at {}",
+                destination.display()
+            )));
+        }
+        let mode = if self.tracked.protocol == "usenet" {
+            Mode::Move
+        } else {
+            Mode::HardlinkOrCopy
+        };
+        let source = decision.file.path.clone();
+        let placed = {
+            let (source, destination) = (source.clone(), destination.clone());
+            tokio::task::spawn_blocking(move || transfer::place(&source, &destination, mode))
+                .await
+                .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+        };
+        let temporary = match placed {
+            Ok(temporary) => temporary,
+            Err(error) => {
+                return Ok(Err(format!(
+                    "Couldn't place the file in {}: {error}",
+                    destination.display()
+                )));
+            }
+        };
+        let recorded = self.record(pool, decision, &relative_path, &replaced).await;
+        let file_id = match recorded {
+            Ok(file_id) => file_id,
+            Err(error) => {
+                transfer::abandon(&temporary);
+                return Err(error);
+            }
+        };
+        let old: Vec<PathBuf> = replaced
+            .iter()
+            .filter(|file| file.relative_path != relative_path)
+            .map(|file| Path::new(self.series_path).join(&file.relative_path))
+            .collect();
+        let finished = tokio::task::spawn_blocking(move || {
+            transfer::finish(&temporary, &destination, &source, mode).map_err(|error| {
+                format!(
+                    "{} -> {}: {error}",
+                    temporary.display(),
+                    destination.display()
+                )
+            })?;
+            for path in old {
+                if let Err(error) = std::fs::remove_file(&path) {
+                    tracing::warn!(path = %path.display(), %error, "replaced file not deleted");
+                }
+            }
+            Ok::<(), String>(())
+        })
+        .await
+        .unwrap_or_else(|error| Err(error.to_string()));
+        if let Err(error) = finished {
+            tracing::error!(%error, "imported file recorded but not in place");
+        }
+        Ok(Ok(file_id))
+    }
+
+    /// One transaction: replaced files out, the new one in with its
+    /// coverage, history and the download file row.
+    async fn record(
+        &self,
+        pool: &PgPool,
+        decision: &FileDecision,
+        relative_path: &str,
+        replaced: &[&StoredFile],
+    ) -> Result<i32, sqlx::Error> {
+        let tracked = self.tracked;
+        let parsed = decision.parsed.as_ref();
+        let quality = json!(decision.quality);
+        let languages = match parsed.map(|parsed| parsed.languages.clone()) {
+            Some(languages) if !languages.is_empty() => json!(languages),
+            _ => json!([Language::UNKNOWN]),
+        };
+        let release_group = parsed.and_then(|parsed| parsed.release_group.clone());
+        let release_type =
+            parsed.map_or("unknown", |parsed| release_type_name(parsed.release_type()));
+        let scene_name = parse_title(&tracked.view.title)
+            .filter(|parsed| {
+                !parsed.full_season && parsed.episode_numbers.len() <= decision.episodes.len()
+            })
+            .map(|_| tracked.view.title.clone());
+        let new = ImportedFile {
+            series_id: self.judge.info.id,
+            relative_path: relative_path.to_owned(),
+            size: decision.file.size,
+            scene_name,
+            release_group: release_group.clone(),
+            original_file_path: Some(decision.file.path.to_string_lossy().into_owned()),
+            release_type: release_type.to_owned(),
+            indexer_flags: 0,
+            quality: quality.clone(),
+            languages: languages.clone(),
+            coverage: decision
+                .episodes
+                .iter()
+                .map(|held| Coverage {
+                    episode_id: held.episode_id,
+                    part: held.part,
+                })
+                .collect(),
+        };
+        let client = downloads::download_client(pool, tracked.download_client_id)
+            .await?
+            .map(|client| client.definition.implementation);
+        let mut connection = pool.acquire().await?;
+        let mut transaction = connection.begin().await?;
+        let replaced_ids: Vec<i32> = replaced.iter().map(|file| file.id).collect();
+        let file_id = library::replace_episode_files(&mut transaction, &replaced_ids, &new).await?;
+        for old in replaced {
+            let mut data = Map::new();
+            data.insert("reason".to_owned(), json!("Upgrade"));
+            if let Some(group) = &old.release_group {
+                data.insert("releaseGroup".to_owned(), json!(group));
+            }
+            data.insert("size".to_owned(), json!(old.size.to_string()));
+            NewHistory {
+                series_id: self.judge.info.id,
+                episode_ids: old.episode_ids.clone(),
+                source_title: old.relative_path.clone(),
+                quality: old.quality.clone(),
+                languages: json!([Language::UNKNOWN]),
+                event_type: "episodeFileDeleted",
+                download_id: None,
+                data: Value::Object(data),
+            }
+            .insert(&mut transaction)
+            .await?;
+        }
+        let mut data = Map::new();
+        let mut put = |key: &str, value: Option<String>| {
+            if let Some(value) = value {
+                data.insert(key.to_owned(), Value::String(value));
+            }
+        };
+        put("fileId", Some(file_id.to_string()));
+        put(
+            "droppedPath",
+            Some(decision.file.path.to_string_lossy().into_owned()),
+        );
+        put(
+            "importedPath",
+            Some(
+                Path::new(self.series_path)
+                    .join(relative_path)
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        );
+        put("downloadClient", client);
+        put(
+            "downloadClientName",
+            Some(tracked.download_client_name.clone()),
+        );
+        put("releaseGroup", release_group);
+        put("customFormatScore", Some(decision.format_score.to_string()));
+        put("size", Some(decision.file.size.to_string()));
+        put("indexerFlags", Some("0".to_owned()));
+        put("releaseType", Some(release_type.to_owned()));
+        NewHistory {
+            series_id: self.judge.info.id,
+            episode_ids: decision.episode_ids(),
+            source_title: tracked.view.title.clone(),
+            quality,
+            languages,
+            event_type: "downloadFolderImported",
+            download_id: Some(tracked.view.download_id.clone()),
+            data: Value::Object(data),
+        }
+        .insert(&mut transaction)
+        .await?;
+        downloads::set_download_file(
+            &mut transaction,
+            &file_row(
+                tracked,
+                &decision.file,
+                "imported",
+                Some(file_id),
+                Vec::new(),
+            ),
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(file_id)
+    }
+}
+
+fn release_type_name(
+    release_type: sonarr_parser::parsed_episode_info::ReleaseType,
+) -> &'static str {
+    use sonarr_parser::parsed_episode_info::ReleaseType;
+    match release_type {
+        ReleaseType::Unknown => "unknown",
+        ReleaseType::SingleEpisode => "singleEpisode",
+        ReleaseType::MultiEpisode => "multiEpisode",
+        ReleaseType::SeasonPack => "seasonPack",
+        ReleaseType::MultiSeasonPack => "multiSeasonPack",
+    }
+}

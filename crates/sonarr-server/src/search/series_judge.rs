@@ -285,3 +285,17 @@ fn history_score(profile: &QualityProfile, formats: &[CustomFormat], event: &His
         .unwrap_or(0);
     formats_of(profile, formats, &FormatInput::from_parsed(&parsed, size)).1
 }
+
+impl SeriesJudge {
+    /// A stored file's quality, when it could be read.
+    #[must_use]
+    pub fn file_quality(&self, file_id: i32) -> Option<&QualityModel> {
+        self.file_qualities.get(&file_id)
+    }
+
+    /// A stored file's custom format score (0 when unknown).
+    #[must_use]
+    pub fn file_score(&self, file_id: i32) -> i32 {
+        self.file_scores.get(&file_id).copied().unwrap_or(0)
+    }
+}

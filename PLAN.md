@@ -540,7 +540,7 @@ CustomFormatAllowedByProfileSpecification`, `DownloadDecisionComparer`
 - Tests: matching rules on upstream's cases, routes against the spec, a
   preferred group winning and an avoided group rejected end to end.
 
-## Step 7h: import and disk scan
+## Step 7h: import and disk scan (done)
 Goal: finished downloads land in the series folders as episode files, with
 D8's file tracking so a download leaves the queue once its files are
 handled; and files already in series folders are found. Decision D28.

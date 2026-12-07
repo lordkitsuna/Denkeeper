@@ -1,0 +1,193 @@
+//! Video files on disk: which files count (upstream's
+//! `MediaFileExtensions` and `DiskScanService` exclusions), samples by name
+//! (D28) and season folder names (upstream's naming defaults).
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use chrono::{DateTime, Utc};
+
+/// Upstream's video extensions.
+const VIDEO_EXTENSIONS: [&str; 44] = [
+    "webm", "m4v", "3gp", "nsv", "ty", "strm", "rm", "rmvb", "m3u", "ifo", "mov", "qt", "divx",
+    "xvid", "bivx", "nrg", "pva", "wmv", "asf", "asx", "ogm", "ogv", "m2v", "avi", "bin", "dat",
+    "mpg", "mpeg", "mp4", "avc", "vp3", "svq3", "nuv", "viv", "dv", "fli", "flv", "wpl", "img",
+    "iso", "vob", "mkv", "ts", "wtv",
+];
+
+/// Folders upstream's disk scan skips (case ignored); names starting with a
+/// dot are skipped too.
+const EXCLUDED_FOLDERS: [&str; 13] = [
+    "extras",
+    "@eadir",
+    "extrafanart",
+    "plex versions",
+    "behind the scenes",
+    "deleted scenes",
+    "featurettes",
+    "interviews",
+    "scenes",
+    "shorts",
+    "trailers",
+    "other",
+    "sample",
+];
+
+/// A video file found under a root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundFile {
+    pub path: PathBuf,
+    /// Relative to the root, `/`-separated; '' when the root is the file.
+    pub relative_path: String,
+    pub size: i64,
+    pub modified: Option<DateTime<Utc>>,
+}
+
+#[must_use]
+pub fn is_video(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            VIDEO_EXTENSIONS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(extension))
+                || extension.eq_ignore_ascii_case("m2ts")
+        })
+}
+
+fn excluded_file(name: &str) -> bool {
+    name.starts_with("._")
+        || name.eq_ignore_ascii_case("Thumbs.db")
+        || name.eq_ignore_ascii_case(".DS_Store")
+        || name.ends_with(".partial~")
+}
+
+fn excluded_folder(name: &str) -> bool {
+    name.starts_with('.')
+        || EXCLUDED_FOLDERS
+            .iter()
+            .any(|excluded| excluded.eq_ignore_ascii_case(name))
+}
+
+fn found(path: PathBuf, relative_path: String, metadata: &fs::Metadata) -> FoundFile {
+    FoundFile {
+        path,
+        relative_path,
+        size: i64::try_from(metadata.len()).unwrap_or(i64::MAX),
+        modified: metadata
+            .modified()
+            .ok()
+            .filter(|modified| *modified > SystemTime::UNIX_EPOCH)
+            .map(DateTime::<Utc>::from),
+    }
+}
+
+/// The video files at `root` (a file or a folder walked to any depth),
+/// sorted by path. Blocking: run it on a blocking thread.
+///
+/// # Errors
+/// `root` can't be read.
+pub fn list_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
+    let metadata = fs::metadata(root)?;
+    if metadata.is_file() {
+        return Ok(if is_video(root) {
+            vec![found(root.to_path_buf(), String::new(), &metadata)]
+        } else {
+            Vec::new()
+        });
+    }
+    let mut files = Vec::new();
+    let mut folders = vec![(root.to_path_buf(), String::new())];
+    while let Some((folder, prefix)) = folders.pop() {
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let relative = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                if !excluded_folder(&name) {
+                    folders.push((entry.path(), relative));
+                }
+            } else if !excluded_file(&name) && is_video(&entry.path()) {
+                let metadata = fs::metadata(entry.path())?;
+                if metadata.is_file() {
+                    files.push(found(entry.path(), relative, &metadata));
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    Ok(files)
+}
+
+/// D28: without media info, a file is a sample when a word of its name or
+/// of its folders is "sample". Specials never are, as upstream.
+#[must_use]
+pub fn is_sample(relative_path: &str, special: bool) -> bool {
+    if special {
+        return false;
+    }
+    relative_path
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| word.eq_ignore_ascii_case("sample"))
+}
+
+/// Upstream's default season folder formats: `Season {season}`, `Specials`.
+#[must_use]
+pub fn season_folder(season_number: i32) -> String {
+    if season_number == 0 {
+        "Specials".to_owned()
+    } else {
+        format!("Season {season_number}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn video_files_and_exclusions() {
+        let root = tempfile::tempdir().expect("temporary folder");
+        let make = |path: &str| {
+            let full = root.path().join(path);
+            fs::create_dir_all(full.parent().expect("parent")).expect("folders");
+            fs::write(full, b"video").expect("file");
+        };
+        make("Show.S01E01.mkv");
+        make("Season 01/Show.S01E02.MP4");
+        make("Show.S01E01.nfo");
+        make("Sample/Show.S01E01.sample.mkv");
+        make("extras/Making.Of.mkv");
+        make(".hidden/Show.S01E03.mkv");
+        make("._Show.S01E04.mkv");
+        let found = list_video_files(root.path()).expect("listed");
+        let names: Vec<&str> = found
+            .iter()
+            .map(|file| file.relative_path.as_str())
+            .collect();
+        assert_eq!(names, ["Season 01/Show.S01E02.MP4", "Show.S01E01.mkv"]);
+        assert_eq!(found[0].size, 5);
+        let single = list_video_files(&root.path().join("Show.S01E01.mkv")).expect("listed");
+        assert_eq!(single[0].relative_path, "");
+    }
+
+    #[test]
+    fn samples_and_folders() {
+        assert!(is_sample("Show.S01E01.720p-GRP-sample.mkv", false));
+        assert!(is_sample("Sample/Show.S01E01.mkv", false));
+        assert!(
+            !is_sample("Show.S01E01.Samples.Of.Life.mkv", false),
+            "a word, not a part"
+        );
+        assert!(!is_sample("Show.S00E01.Sample.mkv", true), "specials never");
+        assert_eq!(season_folder(3), "Season 3");
+        assert_eq!(season_folder(0), "Specials");
+    }
+}

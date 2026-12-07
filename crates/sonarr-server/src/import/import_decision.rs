@@ -1,0 +1,255 @@
+//! Judging one file for import (upstream's `ImportDecisionMaker` with the
+//! `EpisodeImport/Specifications`; D8, D28). A file is approved, skipped
+//! (it doesn't hold the download back) or rejected (it needs the user).
+
+use std::cmp::Ordering;
+
+use sonarr_db::library::StoredFile;
+use sonarr_matching::episode_match::{MatchedEpisode, match_episodes};
+use sonarr_parser::parsed_episode_info::ParsedEpisodeInfo;
+use sonarr_parser::quality::{Quality, QualityModel};
+use sonarr_parser::title_parser::parse_path;
+use sonarr_profiles::custom_format::FormatInput;
+
+use crate::import::media_files::{FoundFile, is_sample};
+use crate::search::series_judge::{SeriesJudge, formats_of};
+
+/// Upstream's `MinimumFreeSpaceWhenImporting` default: 100 MB.
+const MINIMUM_FREE_SPACE: i64 = 100 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Approved,
+    /// Not imported, and fine that way (D8): sample, not an upgrade.
+    Skipped(Vec<String>),
+    /// Needs the user: the download stays `importBlocked`.
+    Rejected(Vec<String>),
+}
+
+/// What is known of the file after judging it.
+#[derive(Debug, Clone)]
+pub struct FileDecision {
+    pub file: FoundFile,
+    pub parsed: Option<ParsedEpisodeInfo>,
+    pub episodes: Vec<MatchedEpisode>,
+    pub quality: QualityModel,
+    pub format_score: i32,
+    pub outcome: Outcome,
+}
+
+impl FileDecision {
+    #[must_use]
+    pub fn episode_ids(&self) -> Vec<i32> {
+        let mut ids: Vec<i32> = self.episodes.iter().map(|held| held.episode_id).collect();
+        ids.dedup();
+        ids
+    }
+}
+
+/// What a download brings to each of its files.
+pub struct ImportContext<'a> {
+    pub judge: &'a SeriesJudge,
+    /// The series' files and the episodes each holds.
+    pub files: &'a [StoredFile],
+    /// The episodes the grab promised; empty when not grabbed here.
+    pub grabbed_episode_ids: &'a [i32],
+    /// The download's title, parsed: the fallback for a single file whose
+    /// own name says too little, and the multi-season check.
+    pub download: Option<&'a ParsedEpisodeInfo>,
+    /// The download holds one video file.
+    pub single_file: bool,
+    /// Bytes free where the series lives; `None` when unknown.
+    pub free_space: Option<i64>,
+}
+
+fn reject(file: FoundFile, parsed: Option<ParsedEpisodeInfo>, reason: &str) -> FileDecision {
+    FileDecision {
+        file,
+        parsed,
+        episodes: Vec::new(),
+        quality: QualityModel::new(Quality::UNKNOWN),
+        format_score: 0,
+        outcome: Outcome::Rejected(vec![reason.to_owned()]),
+    }
+}
+
+/// Judges one file. `file.path` is where it is now.
+#[must_use]
+pub fn decide_file(context: &ImportContext<'_>, file: FoundFile) -> FileDecision {
+    let judge = context.judge;
+    let path = file.path.to_string_lossy().into_owned();
+    let own = parse_path(&path);
+    let fallback = context.single_file.then_some(context.download).flatten();
+    let Some(library) = judge.library.as_ref() else {
+        return reject(file, own, "Series has no episodes yet");
+    };
+    let mut chosen = own.clone();
+    let mut matched = own.as_ref().map(|parsed| match_episodes(library, parsed));
+    if matched
+        .as_ref()
+        .is_none_or(|found| found.episodes.is_empty())
+    {
+        if let Some(download) = fallback {
+            matched = Some(match_episodes(library, download));
+            chosen = Some(download.clone());
+        }
+    }
+    let Some(parsed) = chosen else {
+        return reject(file, None, "Unable to parse file");
+    };
+    let Some(matched) = matched.filter(|found| !found.episodes.is_empty()) else {
+        return reject(file, Some(parsed), "Invalid season or episode");
+    };
+    if matched.is_ambiguous() {
+        return reject(
+            file,
+            Some(parsed),
+            "Episode numbering differs between orderings; import needs a review.",
+        );
+    }
+    // Upstream's quality augmentation, simplified: the file's own, else the
+    // download's.
+    let mut quality = parsed.quality;
+    if quality.quality == Quality::UNKNOWN {
+        if let Some(download) = context.download {
+            quality = download.quality;
+        }
+    }
+    let file_name = file
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    let mut input = FormatInput::from_parsed(&parsed, file.size);
+    input.source = Some(quality.quality.source);
+    input.resolution = quality.quality.resolution;
+    input.filename = file_name.as_deref();
+    let (_, format_score) = formats_of(&judge.profile, &judge.formats, &input);
+    let episodes = matched.episodes;
+    let episode_ids: Vec<i32> = episodes.iter().map(|held| held.episode_id).collect();
+    let special = episode_ids.iter().any(|id| {
+        judge
+            .episodes
+            .get(id)
+            .is_some_and(|episode| episode.season_number == 0)
+    });
+    let outcome = judge_file(
+        context,
+        &file,
+        &parsed,
+        &episode_ids,
+        &quality,
+        format_score,
+        special,
+    );
+    FileDecision {
+        file,
+        parsed: Some(parsed),
+        episodes,
+        quality,
+        format_score,
+        outcome,
+    }
+}
+
+/// The specifications in upstream's order; the first failure decides.
+fn judge_file(
+    context: &ImportContext<'_>,
+    file: &FoundFile,
+    parsed: &ParsedEpisodeInfo,
+    episode_ids: &[i32],
+    quality: &QualityModel,
+    format_score: i32,
+    special: bool,
+) -> Outcome {
+    let judge = context.judge;
+    let rejected = |reason: String| Outcome::Rejected(vec![reason]);
+    if parsed.full_season {
+        return rejected(
+            "Single episode file contains all episodes in seasons. Review file name or manually import"
+                .to_owned(),
+        );
+    }
+    let multi_season = context
+        .download
+        .is_some_and(ParsedEpisodeInfo::is_multi_season);
+    if multi_season && parsed.season_numbers.is_empty() && !parsed.is_daily() {
+        return rejected(
+            "Unable to determine season of file in multi-season pack. Review file name or manually import"
+                .to_owned(),
+        );
+    }
+    if !context.grabbed_episode_ids.is_empty() {
+        let unexpected: Vec<String> = episode_ids
+            .iter()
+            .filter(|id| !context.grabbed_episode_ids.contains(id))
+            .filter_map(|id| judge.episodes.get(id))
+            .map(|episode| format!("{}x{:02}", episode.season_number, episode.episode_number))
+            .collect();
+        match unexpected.as_slice() {
+            [] => {}
+            [one] => {
+                return rejected(format!(
+                    "Episode {one} was not found in the grabbed release: {}",
+                    parsed.release_title
+                ));
+            }
+            many => {
+                return rejected(format!(
+                    "Episodes {} were not found in the grabbed release: {}",
+                    many.join(", "),
+                    parsed.release_title
+                ));
+            }
+        }
+    }
+    if is_sample(&file.relative_path, special) {
+        return Outcome::Skipped(vec!["Sample".to_owned()]);
+    }
+    let existing: Vec<&StoredFile> = context
+        .files
+        .iter()
+        .filter(|stored| stored.episode_ids.iter().any(|id| episode_ids.contains(id)))
+        .collect();
+    if existing.iter().any(|stored| {
+        stored
+            .episode_ids
+            .iter()
+            .any(|id| !episode_ids.contains(id))
+    }) {
+        return rejected(
+            "Episode file on disk contains more episodes than this file contains".to_owned(),
+        );
+    }
+    for stored in &existing {
+        let Some(current) = judge.file_quality(stored.id) else {
+            continue;
+        };
+        let compare =
+            judge
+                .profile
+                .compare_qualities(quality.quality.id, current.quality.id, false);
+        if compare == Ordering::Less {
+            return Outcome::Skipped(vec![format!(
+                "Not an upgrade for existing episode file(s). Existing quality: {}. New Quality {}.",
+                current.quality.name, quality.quality.name
+            )]);
+        }
+        if compare == Ordering::Equal && quality.revision < current.revision {
+            return Outcome::Skipped(vec![
+                "Not a quality revision upgrade for existing episode file(s)".to_owned(),
+            ]);
+        }
+        let current_score = judge.file_score(stored.id);
+        if compare == Ordering::Equal && format_score < current_score {
+            return Outcome::Skipped(vec![format!(
+                "Not a Custom Format upgrade for existing episode file(s). New: ({format_score}) do not improve on Existing: ({current_score})"
+            )]);
+        }
+    }
+    if let Some(free) = context.free_space {
+        if free < file.size + MINIMUM_FREE_SPACE {
+            return rejected("Not enough free space".to_owned());
+        }
+    }
+    Outcome::Approved
+}

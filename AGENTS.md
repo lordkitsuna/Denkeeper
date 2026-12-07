@@ -28,10 +28,10 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (custom formats 7g): fmt clean, clippy 0 warnings, 255 tests
-passed (7g adds custom_format 4, profile_validation 1, profile_specs 1
-unit), 0 failed. Database suites: sonarr-db 30 (commands 15, downloads 4,
-library 8, profiles 3), sonarr-metadata refresh 7, api_v5 31 passed. No test calls TMDB,
+Baseline (import 7h): fmt clean, clippy 0 warnings, 259 tests
+passed (7h adds media_files 2, transfer 2 unit), 0 failed. Database
+suites: sonarr-db 30 (commands 15, downloads 4, library 8, profiles 3),
+sonarr-metadata refresh 7, api_v5 34 passed. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
 a fake TMDB, in sonarr-download a fake Transmission and in sonarr-indexers a
 fake Newznab/Torznab server; `api_v5` includes all three by path.
@@ -68,7 +68,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/naming.rs`: series folder names as upstream's default format.
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
     `RefreshMonitoredDownloads`, `RssSync`, the search commands,
-    `ClearBlocklist`).
+    `ClearBlocklist`, `RescanSeries`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
   - `src/search/`: `release_search.rs` (criteria, dispatch, decisions by
     mode, interactive search, upstream's ordering), `series_judge.rs` (what
@@ -82,6 +82,12 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `failed.rs` (failing a download: blocklist, history, redownload; D26),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
     (upstream's checks deciding a tracked download's state; D8, D22).
+  - `src/import/`: `media_files.rs` (video files of a folder, samples,
+    season folder names), `import_decision.rs` (upstream's import
+    specifications per file), `transfer.rs` (hardlink or copy, move, via a
+    `.partial~` name), `import_download.rs` (importing `importPending`
+    downloads with `download_files` outcomes; D8, D28), `disk_scan.rs`
+    (`RescanSeries`: files added and removed).
   - `src/app_state.rs`: `AppState` (health check + `ApiState`).
   - `src/api/`: `/api` routes: `router.rs` (route table, key check),
     `api_key.rs`, `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
