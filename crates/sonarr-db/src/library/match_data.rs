@@ -137,3 +137,57 @@ pub async fn series_library(
         orderings,
     }))
 }
+
+/// What searching for a series' releases needs (upstream builds it from
+/// the series and its scene mappings; alternate titles stand in for those).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesSearchInfo {
+    pub id: i32,
+    pub title: String,
+    pub series_type: SeriesType,
+    pub tags: Vec<i32>,
+    /// Alternate titles, in the order stored.
+    pub alternate_titles: Vec<String>,
+    pub tvdb_id: Option<i32>,
+    pub tmdb_id: Option<i32>,
+    pub tvrage_id: Option<i32>,
+    pub tvmaze_id: Option<i32>,
+    pub imdb_id: Option<String>,
+}
+
+/// One series' search info; `None` if there is no such series.
+pub async fn series_search_info(
+    pool: &PgPool,
+    series_id: i32,
+) -> Result<Option<SeriesSearchInfo>, sqlx::Error> {
+    let row = sqlx::query!(
+        r#"
+        SELECT s.id, s.title, s.series_type AS "series_type: SeriesType",
+               array(SELECT t.tag_id FROM series_tags t WHERE t.series_id = s.id ORDER BY t.tag_id) AS "tags!",
+               array(SELECT a.title FROM alternate_titles a WHERE a.series_id = s.id ORDER BY a.id) AS "alternate_titles!",
+               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,
+               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tmdb') AS tmdb_id,
+               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvrage') AS tvrage_id,
+               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvmaze') AS tvmaze_id,
+               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'imdb') AS imdb_id
+        FROM series s
+        WHERE s.id = $1
+        "#,
+        series_id
+    )
+    .fetch_optional(pool)
+    .await?;
+    let number = |id: Option<String>| id.and_then(|id| id.parse::<i32>().ok());
+    Ok(row.map(|row| SeriesSearchInfo {
+        id: row.id,
+        title: row.title,
+        series_type: row.series_type,
+        tags: row.tags,
+        alternate_titles: row.alternate_titles,
+        tvdb_id: number(row.tvdb_id),
+        tmdb_id: number(row.tmdb_id),
+        tvrage_id: number(row.tvrage_id),
+        tvmaze_id: number(row.tvmaze_id),
+        imdb_id: row.imdb_id,
+    }))
+}

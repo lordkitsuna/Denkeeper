@@ -10,6 +10,7 @@ mod paging_resource;
 mod parse_resource;
 mod provider_resource;
 mod queue_resource;
+mod release_resource;
 mod root_folder_resource;
 mod series_request;
 mod series_resource;
@@ -31,6 +32,11 @@ pub use provider_resource::{
 };
 pub use queue_resource::{
     QueueResource, QueueSeasonResource, QueueStatusResource, StatusMessageResource, time_span,
+};
+pub use release_resource::{
+    DownloadRejectionResource, OverrideReleaseResource, ReleaseDecisionResource,
+    ReleaseEpisodeResource, ReleaseGrabResource, ReleaseHistoryResource, ReleaseInfoResource,
+    ReleaseParsedInfoResource, ReleaseResource, SearchInfoResource,
 };
 pub use root_folder_resource::{RootFolderRequest, RootFolderResource, UnmappedFolder};
 pub use series_request::{

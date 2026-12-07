@@ -12,6 +12,7 @@ mod parse_routes;
 mod provider_routes;
 mod query;
 mod queue_routes;
+mod release_routes;
 mod root_folder_routes;
 mod router;
 mod series_add;

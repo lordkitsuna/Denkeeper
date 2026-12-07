@@ -76,6 +76,7 @@ mod tests {
             registry: Arc::new(Registry::new()),
             url_base: "".into(),
             tmdb: None,
+            releases: Arc::default(),
         })
     }
 

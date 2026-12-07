@@ -96,6 +96,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/indexer/{id}"),
     ("put", "/api/v5/indexer/{id}"),
     ("delete", "/api/v5/indexer/{id}"),
+    ("get", "/api/v5/release"),
     ("get", "/api/v5/queue"),
     ("delete", "/api/v5/queue/bulk"),
     ("get", "/api/v5/queue/details"),
@@ -204,6 +205,7 @@ fn app_with_tmdb(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
                 registry: Arc::new(registry),
                 url_base: "".into(),
                 tmdb,
+                releases: Arc::default(),
             },
         },
     )
@@ -2411,4 +2413,167 @@ async fn indexers_are_validated_tested_and_masked(pool: PgPool) {
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
     let listed = send(&app, "GET", "/api/v5/indexer", None).await;
     assert_eq!(listed.body, json!([]));
+}
+
+fn torznab_item(guid: &str, title: &str, seeders: i32) -> String {
+    format!(
+        r#"<item><title>{title}</title><guid>{guid}</guid>
+<pubDate>Sat, 14 Mar 2015 17:10:42 -0400</pubDate>
+<enclosure url="http://example.invalid/{guid}.torrent" length="1000" type="application/x-bittorrent"/>
+<torznab:attr name="seeders" value="{seeders}"/><torznab:attr name="peers" value="{}"/></item>"#,
+        seeders + 2
+    )
+}
+
+fn torznab_feed(items: &[String]) -> String {
+    format!(
+        r#"<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>{}</channel></rss>"#,
+        items.join("")
+    )
+}
+
+/// The id of the episode numbered `(season, episode)` in the display ordering.
+async fn episode_id(app: &Router, series: i32, season: i64, number: i64) -> i64 {
+    let reply = send(
+        app,
+        "GET",
+        &format!("/api/v5/episode?seriesId={series}"),
+        None,
+    )
+    .await;
+    reply
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["seasonNumber"] == season && e["episodeNumber"] == number)
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let fake = indexer_support::FakeIndexer::start().await;
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            torznab_item("wanted", "Possible.Agents.S01E03.720p.HDTV.x264-GRP", 50),
+            torznab_item("other", "Possible.Agents.S01E02.1080p.WEB-DL-GRP", 50),
+            torznab_item("stranger", "Unknown.Show.S01E03.720p.HDTV-GRP", 50),
+            torznab_item("lonely", "Possible.Agents.S01E03.1080p.WEB-DL-LONE", 0),
+            torznab_item("noise", "[nothing]", 5),
+        ]);
+    });
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/indexer?skipTesting=true",
+        Some(torznab_indexer(&fake.base_url())),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let indexer = created.body["id"].as_i64().unwrap();
+
+    let missing = send(&app, "GET", "/api/v5/release?seriesId=1", None).await;
+    assert_eq!(missing.status, StatusCode::BAD_REQUEST);
+
+    let episode = episode_id(&app, show.series, 1, 3).await;
+    let reply = send(
+        &app,
+        "GET",
+        &format!("/api/v5/release?episodeId={episode}"),
+        None,
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    spec.check("get", "/api/v5/release", reply.status, &reply.body);
+    let releases = reply.body.as_array().unwrap();
+    assert_eq!(releases.len(), 5, "{}", reply.body);
+    let by_guid = |guid: &str| {
+        releases
+            .iter()
+            .find(|r| r["release"]["guid"] == guid)
+            .unwrap()
+    };
+    let reasons = |guid: &str| -> Vec<String> {
+        by_guid(guid)["decision"]["rejections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["reason"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // The wanted release comes first: approved, mapped, requested.
+    assert_eq!(releases[0]["release"]["guid"], "wanted", "{}", reply.body);
+    let wanted = by_guid("wanted");
+    assert_eq!(wanted["decision"]["approved"], true);
+    assert_eq!(wanted["mappedSeriesId"], show.series);
+    assert_eq!(wanted["mappedEpisodeNumbers"], json!([3]));
+    assert_eq!(wanted["mappedSeasonNumber"], 1);
+    assert_eq!(wanted["episodeRequested"], true);
+    assert_eq!(wanted["release"]["indexerId"], indexer);
+    assert_eq!(wanted["release"]["indexer"], "Jackett tracker");
+    assert_eq!(wanted["release"]["seeders"], 50);
+    assert_eq!(wanted["release"]["leechers"], 2);
+    assert_eq!(
+        wanted["parsedInfo"]["quality"]["quality"]["name"],
+        "HDTV-720p"
+    );
+    assert_eq!(wanted["releaseWeight"], 0);
+
+    assert_eq!(reasons("other"), ["wrongEpisode"]);
+    assert_eq!(
+        by_guid("other")["downloadAllowed"],
+        true,
+        "mapped, just not asked for"
+    );
+    assert_eq!(reasons("stranger"), ["unknownSeries"]);
+    assert_eq!(reasons("lonely"), ["minimumSeeders"]);
+    assert_eq!(
+        by_guid("lonely")["decision"]["rejections"][0]["message"],
+        "Not enough seeders: 0. Minimum seeders: 1"
+    );
+    assert_eq!(reasons("noise"), ["unableToParse"]);
+    assert!(by_guid("noise").get("parsedInfo").is_none());
+
+    // The indexer was asked by the series' TMDB id and the episode's numbers.
+    let searches: Vec<String> = fake
+        .requests()
+        .into_iter()
+        .filter(|q| q.contains("t=tvsearch"))
+        .collect();
+    assert!(
+        searches[0].contains(&format!("tmdbid={SHOW}")) && searches[0].contains("season=1&ep=3"),
+        "{searches:?}"
+    );
+
+    // A season search asks for the season; releases from it are requested.
+    let reply = send(
+        &app,
+        "GET",
+        &format!("/api/v5/release?seriesId={}&seasonNumber=1", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let releases = reply.body.as_array().unwrap();
+    let other = releases
+        .iter()
+        .find(|r| r["release"]["guid"] == "other")
+        .unwrap();
+    assert_eq!(
+        other["decision"]["approved"], true,
+        "S01E02 is in season 1: {other}"
+    );
+    let last = fake
+        .requests()
+        .into_iter()
+        .filter(|q| q.contains("t=tvsearch"))
+        .last()
+        .unwrap();
+    assert!(last.contains("season=1") && !last.contains("ep="), "{last}");
 }
