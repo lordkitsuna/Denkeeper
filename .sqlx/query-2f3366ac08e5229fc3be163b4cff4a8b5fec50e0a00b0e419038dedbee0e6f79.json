@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, name, include_custom_format_when_renaming, specifications\n        FROM custom_formats ORDER BY id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "custom_formats",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "custom_formats",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "include_custom_format_when_renaming",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "custom_formats",
+            "name": "include_custom_format_when_renaming"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "specifications",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "custom_formats",
+            "name": "specifications"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2f3366ac08e5229fc3be163b4cff4a8b5fec50e0a00b0e419038dedbee0e6f79"
+}

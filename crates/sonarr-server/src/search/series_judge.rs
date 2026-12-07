@@ -6,12 +6,15 @@ use std::collections::HashMap;
 use sonarr_db::blocklist::BlocklistEntry;
 use sonarr_db::downloads::TrackedDownload;
 use sonarr_db::history;
+use sonarr_db::history::LatestEvent as HistoryEvent;
+use sonarr_db::library::FileQuality;
 use sonarr_db::library::{self, EpisodeFilter, EpisodeView, SeriesSearchInfo};
 use sonarr_db::profiles;
 use sonarr_db::sqlx::PgPool;
 use sonarr_matching::library::SeriesLibrary;
 use sonarr_parser::quality::QualityModel;
 use sonarr_parser::title_parser::parse_title;
+use sonarr_profiles::custom_format::{CustomFormat, FormatInput, matching_formats};
 use sonarr_profiles::{ProperDownloadTypes, QualityProfile};
 
 use crate::search::profile_specs::{self, LatestEvent, Queued, SeriesFacts};
@@ -27,6 +30,9 @@ pub struct SeriesJudge {
     queued: Vec<Queued>,
     history: HashMap<i32, LatestEvent>,
     blocklist: Vec<BlocklistEntry>,
+    /// Every custom format (D27).
+    pub formats: Vec<CustomFormat>,
+    file_scores: HashMap<i32, i32>,
 }
 
 impl SeriesJudge {
@@ -59,10 +65,15 @@ impl SeriesJudge {
         .into_iter()
         .map(|episode| (episode.id, episode))
         .collect();
+        let formats = profiles::custom_formats(pool).await?;
         let mut file_qualities = HashMap::new();
         let mut file_release_groups = HashMap::new();
+        let mut file_scores = HashMap::new();
         for file in library::episode_file_qualities(pool, series_id).await? {
-            if let Some(quality) = profile_specs::file_quality(&file.quality) {
+            let quality = profile_specs::file_quality(&file.quality);
+            let (_, score) = file_formats(&profile, &formats, &file, quality.as_ref());
+            file_scores.insert(file.id, score);
+            if let Some(quality) = quality {
                 file_qualities.insert(file.id, quality);
             }
             if let Some(group) = file.release_group {
@@ -79,9 +90,16 @@ impl SeriesJudge {
                     .matched_title
                     .as_deref()
                     .unwrap_or(&tracked.view.title);
+                let parsed = parse_title(title)?;
+                let (_, format_score) = formats_of(
+                    &profile,
+                    &formats,
+                    &FormatInput::from_parsed(&parsed, tracked.view.total_size),
+                );
                 Some(Queued {
                     episode_ids: tracked.episode_ids.clone(),
-                    quality: parse_title(title)?.quality,
+                    quality: parsed.quality,
+                    format_score,
                     failed_pending: tracked.state == "failedPending",
                 })
             })
@@ -90,18 +108,22 @@ impl SeriesJudge {
             .await?
             .into_iter()
             .filter_map(|event| {
+                let format_score = history_score(&profile, &formats, &event);
                 Some((
                     event.episode_id,
                     LatestEvent {
                         grabbed: event.event_type == "grabbed",
                         date: event.date,
                         quality: profile_specs::file_quality(&event.quality)?,
+                        format_score,
                     },
                 ))
             })
             .collect();
         let blocklist = sonarr_db::blocklist::series_blocklist(pool, series_id).await?;
         Ok(Some(Self {
+            formats,
+            file_scores,
             blocklist,
             info,
             library,
@@ -122,6 +144,7 @@ impl SeriesJudge {
             episodes: &self.episodes,
             file_qualities: &self.file_qualities,
             file_release_groups: &self.file_release_groups,
+            file_scores: &self.file_scores,
             queued: &self.queued,
             history: &self.history,
             propers: ProperDownloadTypes::default(),
@@ -195,4 +218,70 @@ impl SeriesJudge {
             }),
         }
     }
+}
+
+/// The formats `input` matches (id and name, by name) and their score in
+/// the profile (D27).
+#[must_use]
+pub fn formats_of(
+    profile: &QualityProfile,
+    formats: &[CustomFormat],
+    input: &FormatInput<'_>,
+) -> (Vec<(i32, String)>, i32) {
+    let matched: Vec<(i32, String)> = matching_formats(formats, input)
+        .into_iter()
+        .map(|format| (format.id, format.name.clone()))
+        .collect();
+    let ids: Vec<i32> = matched.iter().map(|(id, _)| *id).collect();
+    let score = profile.format_score(&ids);
+    (matched, score)
+}
+
+/// Upstream's file input: the scene name, else the original file name, else
+/// the file name, as the release title; the file's group and size.
+fn file_formats(
+    profile: &QualityProfile,
+    formats: &[CustomFormat],
+    file: &FileQuality,
+    quality: Option<&QualityModel>,
+) -> (Vec<(i32, String)>, i32) {
+    let file_name = |path: &str| path.rsplit(['/', '\\']).next().map(str::to_owned);
+    let title = file
+        .scene_name
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| file.original_file_path.as_deref().and_then(file_name))
+        .or_else(|| file_name(&file.relative_path));
+    let filename = file_name(&file.relative_path);
+    let input = FormatInput {
+        release_title: title.as_deref(),
+        filename: filename.as_deref(),
+        release_group: file.release_group.as_deref(),
+        source: quality.map(|quality| quality.quality.source),
+        resolution: quality.map_or(0, |quality| quality.quality.resolution),
+        size: file.size,
+        release_type: None,
+    };
+    formats_of(profile, formats, &input)
+}
+
+/// A history event's title as a release (its recorded group first).
+fn history_score(profile: &QualityProfile, formats: &[CustomFormat], event: &HistoryEvent) -> i32 {
+    let Some(mut parsed) = parse_title(&event.source_title) else {
+        return 0;
+    };
+    if let Some(group) = event
+        .data
+        .get("releaseGroup")
+        .and_then(serde_json::Value::as_str)
+    {
+        parsed.release_group = Some(group.to_owned());
+    }
+    let size = event
+        .data
+        .get("size")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|size| size.parse().ok())
+        .unwrap_or(0);
+    formats_of(profile, formats, &FormatInput::from_parsed(&parsed, size)).1
 }

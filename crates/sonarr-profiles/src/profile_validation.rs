@@ -77,8 +77,21 @@ pub fn validate_profile(profile: &QualityProfile) -> Vec<ProfileIssue> {
             );
         }
     }
-    if profile.min_format_score > 0 {
-        // No custom formats (D24): every score is 0.
+    // Upstream's rule: the positive scores together, or the best one, must
+    // reach the minimum.
+    let positive: i32 = profile
+        .format_items
+        .iter()
+        .map(|item| item.score)
+        .filter(|score| *score > 0)
+        .sum();
+    let best = profile
+        .format_items
+        .iter()
+        .map(|item| item.score)
+        .max()
+        .unwrap_or(0);
+    if positive < profile.min_format_score && best < profile.min_format_score {
         issues.push(issue(
             "",
             "",
@@ -306,5 +319,31 @@ mod tests {
             .map(|found| found.property)
             .collect();
         assert_eq!(properties, ["Items[1].PreferredSize", "Items[1].MaxSize"]);
+    }
+
+    #[test]
+    fn the_minimum_format_score_must_be_reachable() {
+        let mut profile = default_profile("x", Some(Quality::SDTV), &[Quality::SDTV]);
+        profile.min_format_score = 30;
+        profile.format_items = vec![
+            crate::FormatItem {
+                format_id: 1,
+                score: 20,
+            },
+            crate::FormatItem {
+                format_id: 2,
+                score: 15,
+            },
+            crate::FormatItem {
+                format_id: 3,
+                score: -50,
+            },
+        ];
+        assert!(validate_profile(&profile).is_empty(), "20 + 15 reach 30");
+        profile.min_format_score = 40;
+        assert_eq!(
+            messages(&profile),
+            ["Minimum Custom Format Score can never be satisfied"]
+        );
     }
 }

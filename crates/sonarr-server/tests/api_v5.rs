@@ -106,6 +106,14 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/queue/details"),
     ("get", "/api/v5/queue/status"),
     ("delete", "/api/v5/queue/{id}"),
+    ("get", "/api/v5/customformat"),
+    ("post", "/api/v5/customformat"),
+    ("get", "/api/v5/customformat/{id}"),
+    ("put", "/api/v5/customformat/{id}"),
+    ("delete", "/api/v5/customformat/{id}"),
+    ("put", "/api/v5/customformat/bulk"),
+    ("delete", "/api/v5/customformat/bulk"),
+    ("get", "/api/v5/customformat/schema"),
     ("get", "/api/v5/blocklist"),
     ("delete", "/api/v5/blocklist/{id}"),
     ("delete", "/api/v5/blocklist/bulk"),
@@ -3667,4 +3675,312 @@ async fn a_failing_indexer_rests_then_recovers(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!((level, till), (0, None));
+}
+
+/// A custom format matching release groups by `pattern`.
+fn group_format(name: &str, pattern: &str) -> Value {
+    json!({
+        "name": name,
+        "includeCustomFormatWhenRenaming": false,
+        "specifications": [{
+            "name": "Group",
+            "implementation": "ReleaseGroupSpecification",
+            "negate": false,
+            "required": false,
+            "fields": [{"name": "value", "value": pattern}]
+        }]
+    })
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn custom_formats_are_validated_and_scored_in_profiles(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    let schema = send(&app, "GET", "/api/v5/customformat/schema", None).await;
+    assert_eq!(schema.status, StatusCode::OK);
+    spec.check(
+        "get",
+        "/api/v5/customformat/schema",
+        schema.status,
+        &schema.body,
+    );
+    let implementations: Vec<&str> = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["implementation"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        implementations,
+        [
+            "ReleaseTitleSpecification",
+            "SourceSpecification",
+            "ResolutionSpecification",
+            "SizeSpecification",
+            "ReleaseGroupSpecification",
+            "ReleaseTypeSpecification"
+        ]
+    );
+    assert_eq!(schema.body[0]["presets"][0]["name"], "x264");
+    assert_eq!(
+        schema.body[1]["fields"][0]["selectOptions"][3]["name"],
+        "Web"
+    );
+
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/customformat",
+        Some(group_format("Good groups", "^(NTb|FLUX)$")),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v5/customformat",
+        created.status,
+        &created.body,
+    );
+    let good = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        created.body["specifications"][0]["fields"][0]["value"],
+        "^(NTb|FLUX)$"
+    );
+    assert_eq!(
+        created.body["specifications"][0]["implementationName"],
+        "Release Group"
+    );
+
+    let taken = send(
+        &app,
+        "POST",
+        "/api/v5/customformat",
+        Some(group_format("Good groups", "x")),
+    )
+    .await;
+    assert_eq!(taken.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        first_validation_failure(&spec, &taken.body)["errorMessage"],
+        "Must be unique."
+    );
+    let broken = send(
+        &app,
+        "POST",
+        "/api/v5/customformat",
+        Some(group_format("Broken", "(")),
+    )
+    .await;
+    assert_eq!(broken.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        first_validation_failure(&spec, &broken.body)["propertyName"],
+        "Value"
+    );
+    let empty = send(
+        &app,
+        "POST",
+        "/api/v5/customformat",
+        Some(json!({"name": "Empty", "specifications": []})),
+    )
+    .await;
+    assert_eq!(empty.status, StatusCode::BAD_REQUEST);
+
+    let mut renamed = created.body.clone();
+    renamed["name"] = json!("Preferred groups");
+    let path = format!("/api/v5/customformat/{good}");
+    let updated = send(&app, "PUT", &path, Some(renamed)).await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED, "{}", updated.body);
+    spec.check(
+        "put",
+        "/api/v5/customformat/{id}",
+        updated.status,
+        &updated.body,
+    );
+    let read = send(&app, "GET", &path, None).await;
+    spec.check("get", "/api/v5/customformat/{id}", read.status, &read.body);
+    assert_eq!(read.body["name"], "Preferred groups");
+    let bulk = send(
+        &app,
+        "PUT",
+        "/api/v5/customformat/bulk",
+        Some(json!({"ids": [good], "includeCustomFormatWhenRenaming": true})),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::OK);
+    spec.check("put", "/api/v5/customformat/bulk", bulk.status, &bulk.body);
+    assert_eq!(bulk.body[0]["includeCustomFormatWhenRenaming"], true);
+
+    // Profiles list every format; a profile must send them all back.
+    let profile = send(&app, "GET", "/api/v5/qualityprofile/1", None).await;
+    assert_eq!(
+        profile.body["formatItems"],
+        json!([{"format": good, "name": "Preferred groups", "score": 0}])
+    );
+    let mut scored = profile.body.clone();
+    scored["formatItems"][0]["score"] = json!(50);
+    scored["minFormatScore"] = json!(60);
+    let unreachable = send(
+        &app,
+        "PUT",
+        "/api/v5/qualityprofile/1",
+        Some(scored.clone()),
+    )
+    .await;
+    assert_eq!(unreachable.status, StatusCode::BAD_REQUEST);
+    scored["minFormatScore"] = json!(0);
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/qualityprofile/1",
+        Some(scored.clone()),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    assert_eq!(saved.body["formatItems"][0]["score"], 50);
+    scored["formatItems"] = json!([]);
+    let missing = send(&app, "PUT", "/api/v5/qualityprofile/1", Some(scored)).await;
+    assert_eq!(missing.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        first_validation_failure(&spec, &missing.body)["propertyName"],
+        "FormatItems"
+    );
+
+    // Deleting the last format resets the profiles' format scores.
+    let deleted = send(&app, "DELETE", &path, None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    spec.check(
+        "delete",
+        "/api/v5/customformat/{id}",
+        deleted.status,
+        &deleted.body,
+    );
+    let profile = send(&app, "GET", "/api/v5/qualityprofile/1", None).await;
+    assert_eq!(profile.body["formatItems"], json!([]));
+    let another = send(
+        &app,
+        "POST",
+        "/api/v5/customformat",
+        Some(group_format("Other", "^X$")),
+    )
+    .await;
+    let bulk = send(
+        &app,
+        "DELETE",
+        "/api/v5/customformat/bulk",
+        Some(json!({"ids": [another.body["id"]]})),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::NO_CONTENT);
+    spec.check(
+        "delete",
+        "/api/v5/customformat/bulk",
+        bulk.status,
+        &bulk.body,
+    );
+    let listed = send(&app, "GET", "/api/v5/customformat", None).await;
+    spec.check("get", "/api/v5/customformat", listed.status, &listed.body);
+    assert_eq!(listed.body, json!([]));
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn preferred_groups_win_and_avoided_groups_are_rejected(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let preferred = send(
+        &app,
+        "POST",
+        "/api/v5/customformat",
+        Some(group_format("Preferred", "^GOOD$")),
+    )
+    .await;
+    let avoided = send(
+        &app,
+        "POST",
+        "/api/v5/customformat",
+        Some(group_format("Avoided", "^BAD$")),
+    )
+    .await;
+    let mut profile = send(&app, "GET", "/api/v5/qualityprofile/1", None)
+        .await
+        .body;
+    for item in profile["formatItems"].as_array_mut().unwrap() {
+        item["score"] = if item["format"] == preferred.body["id"] {
+            json!(100)
+        } else {
+            json!(-1000)
+        };
+    }
+    let saved = send(&app, "PUT", "/api/v5/qualityprofile/1", Some(profile)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let _ = avoided;
+
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            magnet_item("bad", "Possible.Agents.S01E03.1080p.WEB-DL-BAD", 1),
+            magnet_item("plain", "Possible.Agents.S01E03.1080p.WEB-DL-PLAIN", 2),
+            magnet_item("good", "Possible.Agents.S01E03.1080p.WEB-DL-GOOD", 3),
+        ]);
+    });
+    let episode = episode_id(&app, show.series, 1, 3).await;
+    let reply = send(
+        &app,
+        "GET",
+        &format!("/api/v5/release?episodeId={episode}"),
+        None,
+    )
+    .await;
+    let order: Vec<&str> = reply
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["release"]["guid"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        order,
+        ["good", "plain", "bad"],
+        "same quality: score decides"
+    );
+    let good = &reply.body[0];
+    assert_eq!(good["customFormatScore"], 100);
+    assert_eq!(good["customFormats"][0]["name"], "Preferred");
+    let bad = &reply.body[2];
+    assert_eq!(
+        bad["decision"]["rejections"][0]["reason"],
+        "customFormatMinimumScore"
+    );
+    assert_eq!(
+        bad["decision"]["rejections"][0]["message"],
+        "Custom Formats Avoided have score -1000 below Series profile minimum 0"
+    );
+
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    let added = transmission.calls("torrent-add");
+    assert_eq!(added.len(), 1);
+    assert!(
+        added[0]["filename"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("{:040x}", 3)),
+        "{added:?}"
+    );
+    let history = send(
+        &app,
+        "GET",
+        &format!("/api/v5/history/series?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(
+        history.body[0]["customFormatScore"], 100,
+        "{}",
+        history.body
+    );
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    assert_eq!(
+        queue.body["records"][0]["customFormatScore"], 100,
+        "{}",
+        queue.body
+    );
 }

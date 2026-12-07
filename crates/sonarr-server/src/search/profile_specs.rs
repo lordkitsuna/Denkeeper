@@ -21,6 +21,7 @@ const NEW_SHOW_RUNTIME: i32 = 45;
 pub struct Queued {
     pub episode_ids: Vec<i32>,
     pub quality: QualityModel,
+    pub format_score: i32,
     /// Upstream skips these: failed and about to be replaced.
     pub failed_pending: bool,
 }
@@ -36,6 +37,8 @@ pub struct SeriesFacts<'a> {
     pub file_qualities: &'a HashMap<i32, QualityModel>,
     /// Release group by episode file id, where known.
     pub file_release_groups: &'a HashMap<i32, String>,
+    /// Custom format score by episode file id; 0 when absent.
+    pub file_scores: &'a HashMap<i32, i32>,
     pub queued: &'a [Queued],
     /// Each episode's latest history event.
     pub history: &'a HashMap<i32, LatestEvent>,
@@ -48,6 +51,7 @@ pub struct LatestEvent {
     pub grabbed: bool,
     pub date: DateTime<Utc>,
     pub quality: QualityModel,
+    pub format_score: i32,
 }
 
 /// The release being judged.
@@ -61,6 +65,9 @@ pub struct Subject<'a> {
     /// The matched episodes, in release order.
     pub episode_ids: &'a [i32],
     pub release_group: Option<&'a str>,
+    /// The custom formats matched, by name, and their score in the profile.
+    pub format_names: &'a [String],
+    pub format_score: i32,
     /// RSS sync: the history spec applies.
     pub rss: bool,
     pub now: DateTime<Utc>,
@@ -78,6 +85,7 @@ pub fn profile_rejections(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Vec
         .filter_map(|id| facts.episodes.get(id))
         .collect();
     let mut failures = Vec::new();
+    failures.extend(format_minimum(facts.profile, subject));
     failures.extend(quality_allowed(facts.profile, subject.quality));
     failures.extend(acceptable_size(facts, subject, &episodes));
     failures.extend(upgrade_allowed(facts, subject, &episodes));
@@ -90,11 +98,15 @@ pub fn profile_rejections(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Vec
     failures
 }
 
-fn scored(quality: &QualityModel) -> Scored<'_> {
+fn scored(quality: &QualityModel, format_score: i32) -> Scored<'_> {
     Scored {
         quality,
-        format_score: 0,
+        format_score,
     }
+}
+
+fn release<'a>(subject: &Subject<'a>) -> Scored<'a> {
+    scored(subject.quality, subject.format_score)
 }
 
 /// Upstream's `QualityModel.ToString`: `HDTV-720p v2 Real:1`.
@@ -113,6 +125,21 @@ fn revision_label(revision: &Revision) -> String {
     } else {
         format!("v{}", revision.version)
     }
+}
+
+/// Upstream's `CustomFormatAllowedByProfileSpecification`.
+fn format_minimum(profile: &QualityProfile, subject: &Subject<'_>) -> Option<Failure> {
+    (subject.format_score < profile.min_format_score).then(|| {
+        (
+            "customFormatMinimumScore",
+            format!(
+                "Custom Formats {} have score {} below Series profile minimum {}",
+                subject.format_names.join(", "),
+                subject.format_score,
+                profile.min_format_score
+            ),
+        )
+    })
 }
 
 fn quality_allowed(profile: &QualityProfile, quality: &QualityModel) -> Option<Failure> {
@@ -254,11 +281,18 @@ fn acceptable_size(
     None
 }
 
-fn files<'a>(facts: &'a SeriesFacts<'_>, episodes: &[&EpisodeView]) -> Vec<&'a QualityModel> {
+/// The episodes' files: quality and custom format score.
+fn files<'a>(facts: &'a SeriesFacts<'_>, episodes: &[&EpisodeView]) -> Vec<Scored<'a>> {
     episodes
         .iter()
         .filter_map(|episode| episode.episode_file_id)
-        .filter_map(|id| facts.file_qualities.get(&id))
+        .filter_map(|id| {
+            let quality = facts.file_qualities.get(&id)?;
+            Some(scored(
+                quality,
+                facts.file_scores.get(&id).copied().unwrap_or(0),
+            ))
+        })
         .collect()
 }
 
@@ -269,11 +303,7 @@ fn upgrade_allowed(
 ) -> Option<Failure> {
     files(facts, episodes)
         .into_iter()
-        .any(|file| {
-            !facts
-                .profile
-                .is_upgrade_allowed(scored(file), scored(subject.quality))
-        })
+        .any(|file| !facts.profile.is_upgrade_allowed(file, release(subject)))
         .then(|| {
             (
                 "qualityUpgradesDisabled",
@@ -304,9 +334,9 @@ fn upgrade_disk(
         let upgradable = existing
             .iter()
             .filter(|file| {
-                profile.cutoff_not_met(scored(file), Some(subject.quality))
+                profile.cutoff_not_met(**file, Some(subject.quality))
                     && profile
-                        .is_upgradable(scored(file), scored(subject.quality), facts.propers)
+                        .is_upgradable(**file, release(subject), facts.propers)
                         .is_ok()
             })
             .count();
@@ -326,7 +356,7 @@ fn upgrade_disk(
         ));
     }
     for file in files(facts, episodes) {
-        if !profile.cutoff_not_met(scored(file), Some(subject.quality)) {
+        if !profile.cutoff_not_met(file, Some(subject.quality)) {
             return Some((
                 "diskCutoffMet",
                 format!(
@@ -335,10 +365,8 @@ fn upgrade_disk(
                 ),
             ));
         }
-        if let Err(rejection) =
-            profile.is_upgradable(scored(file), scored(subject.quality), facts.propers)
-        {
-            return Some(disk_failure(profile, file, rejection));
+        if let Err(rejection) = profile.is_upgradable(file, release(subject), facts.propers) {
+            return Some(disk_failure(profile, &file, rejection));
         }
     }
     None
@@ -352,7 +380,7 @@ fn trim_percentage(value: f64) -> String {
 
 fn disk_failure(
     profile: &QualityProfile,
-    file: &QualityModel,
+    file: &Scored<'_>,
     rejection: UpgradeRejection,
 ) -> Failure {
     match rejection {
@@ -360,14 +388,14 @@ fn disk_failure(
             "diskHigherPreference",
             format!(
                 "Existing file on disk is of equal or higher preference: {}",
-                quality_label(file)
+                quality_label(file.quality)
             ),
         ),
         UpgradeRejection::BetterRevision => (
             "diskHigherRevision",
             format!(
                 "Existing file on disk is of equal or higher revision: {}",
-                revision_label(&file.revision)
+                revision_label(&file.quality.revision)
             ),
         ),
         UpgradeRejection::QualityCutoff => (
@@ -386,7 +414,10 @@ fn disk_failure(
         ),
         UpgradeRejection::CustomFormatScore => (
             "diskCustomFormatScore",
-            "Existing file on disk has a equal or higher Custom Format score: 0".to_owned(),
+            format!(
+                "Existing file on disk has a equal or higher Custom Format score: {}",
+                file.format_score
+            ),
         ),
         UpgradeRejection::MinCustomFormatScore => (
             "diskCustomFormatScoreIncrement",
@@ -417,15 +448,18 @@ fn queue(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Option<Failure> {
             continue;
         }
         let label = quality_label(&queued.quality);
-        if !profile.cutoff_not_met(scored(&queued.quality), Some(subject.quality)) {
+        if !profile.cutoff_not_met(
+            scored(&queued.quality, queued.format_score),
+            Some(subject.quality),
+        ) {
             return Some((
                 "queueCutoffMet",
                 format!("Release in queue already meets cutoff: {label}"),
             ));
         }
         let failure = match profile.is_upgradable(
-            scored(&queued.quality),
-            scored(subject.quality),
+            scored(&queued.quality, queued.format_score),
+            release(subject),
             facts.propers,
         ) {
             Ok(()) => None,
@@ -456,7 +490,10 @@ fn queue(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Option<Failure> {
             )),
             Err(UpgradeRejection::CustomFormatScore) => Some((
                 "queueCustomFormatScore",
-                "Release in queue has an equal or higher Custom Format score: 0".to_owned(),
+                format!(
+                    "Release in queue has an equal or higher Custom Format score: {}",
+                    queued.format_score
+                ),
             )),
             Err(UpgradeRejection::MinCustomFormatScore) => Some((
                 "queueCustomFormatScoreIncrement",
@@ -559,15 +596,18 @@ fn history(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Option<Failure> {
             continue;
         }
         let label = quality_label(&event.quality);
-        if !profile.cutoff_not_met(scored(&event.quality), Some(subject.quality)) {
+        if !profile.cutoff_not_met(
+            scored(&event.quality, event.format_score),
+            Some(subject.quality),
+        ) {
             return Some((
                 "historyRecentCutoffMet",
                 format!("Recent grab event in history already meets cutoff: {label}"),
             ));
         }
         let failure = match profile.is_upgradable(
-            scored(&event.quality),
-            scored(subject.quality),
+            scored(&event.quality, event.format_score),
+            release(subject),
             facts.propers,
         ) {
             Ok(()) => None,
@@ -598,8 +638,10 @@ fn history(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Option<Failure> {
             )),
             Err(UpgradeRejection::CustomFormatScore) => Some((
                 "historyCustomFormatScore",
-                "Recent grab event in history has an equal or higher Custom Format score: 0"
-                    .to_owned(),
+                format!(
+                    "Recent grab event in history has an equal or higher Custom Format score: {}",
+                    event.format_score
+                ),
             )),
             Err(UpgradeRejection::MinCustomFormatScore) => Some((
                 "historyCustomFormatScoreIncrement",
@@ -759,6 +801,7 @@ mod tests {
                 episodes: &self.episodes,
                 file_qualities: &self.files,
                 file_release_groups: &self.groups,
+                file_scores: &HashMap::new(),
                 queued: &self.queued,
                 history: &self.history,
                 propers: ProperDownloadTypes::PreferAndUpgrade,
@@ -771,6 +814,8 @@ mod tests {
                 publish_date: Utc::now(),
                 episode_ids,
                 release_group,
+                format_names: &[],
+                format_score: 0,
                 rss,
                 now: Utc::now(),
             };
@@ -817,6 +862,7 @@ mod tests {
                 grabbed: true,
                 date: Utc::now() - chrono::Duration::hours(1),
                 quality: model(Quality::BLURAY_720P, 1),
+                format_score: 0,
             },
         );
         let bluray = model(Quality::BLURAY_720P, 1);
@@ -875,6 +921,7 @@ mod tests {
             episodes: &world.episodes,
             file_qualities: &world.files,
             file_release_groups: &world.groups,
+            file_scores: &HashMap::new(),
             queued: &world.queued,
             history: &world.history,
             propers: ProperDownloadTypes::PreferAndUpgrade,
@@ -888,6 +935,8 @@ mod tests {
             publish_date: Utc::now(),
             episode_ids: &[1, 3],
             release_group: None,
+            format_names: &[],
+            format_score: 0,
             rss: false,
             now: Utc::now(),
         };
@@ -950,6 +999,7 @@ mod tests {
         world.queued.push(Queued {
             episode_ids: vec![1],
             quality: model(Quality::WEBDL_720P, 1),
+            format_score: 0,
             failed_pending: false,
         });
         assert_eq!(
@@ -994,5 +1044,15 @@ mod tests {
             Some(Quality::WEBDL_720P)
         );
         assert!(file_quality(&serde_json::json!({})).is_none());
+    }
+
+    #[test]
+    fn a_minimum_format_score_rejects_releases_below_it() {
+        let mut world = World::new();
+        world.profile.min_format_score = 10;
+        assert_eq!(
+            world.judge(Quality::WEBDL_720P, 1000, &[1], false),
+            ["customFormatMinimumScore"]
+        );
     }
 }

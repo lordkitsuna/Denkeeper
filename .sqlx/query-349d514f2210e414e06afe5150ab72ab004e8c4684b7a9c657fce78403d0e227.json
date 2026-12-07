@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT quality_profile_id, custom_format_id, score\n        FROM quality_profile_format_items\n        WHERE quality_profile_id = ANY($1)\n        ORDER BY custom_format_id DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "quality_profile_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "quality_profile_format_items",
+            "name": "quality_profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "custom_format_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "quality_profile_format_items",
+            "name": "custom_format_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "score",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "quality_profile_format_items",
+            "name": "score"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "349d514f2210e414e06afe5150ab72ab004e8c4684b7a9c657fce78403d0e227"
+}

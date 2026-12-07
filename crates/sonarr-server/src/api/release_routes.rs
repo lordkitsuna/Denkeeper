@@ -192,8 +192,12 @@ fn resource(decision: &ReleaseDecision, views: &[EpisodeView], weight: i32) -> R
         episode_requested: decision.episode_requested,
         download_allowed: decision.download_allowed,
         release_weight: weight,
-        custom_formats: Vec::new(),
-        custom_format_score: 0,
+        custom_formats: decision
+            .custom_formats
+            .iter()
+            .map(|(id, name)| serde_json::json!({ "id": id, "name": name }))
+            .collect(),
+        custom_format_score: decision.custom_format_score,
     }
 }
 

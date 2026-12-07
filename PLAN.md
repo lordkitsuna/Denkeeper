@@ -513,7 +513,7 @@ Upstream: `Blocklisting`, `Download/FailedDownloadService`,
   queue, from history and from the client, the redownload command pushed,
   and a blocklisted release rejected end to end.
 
-## Step 7g: custom formats
+## Step 7g: custom formats (done)
 Goal: prefer or avoid releases by group, title words, source, resolution,
 size or release type, scored per quality profile. Decision D27.
 Upstream: `CustomFormats` (`CustomFormat`, `CustomFormatCalculationService`,

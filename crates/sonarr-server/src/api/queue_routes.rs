@@ -182,6 +182,13 @@ async fn resources(
     } else {
         HashMap::new()
     };
+    let mut series_ids: Vec<i32> = entries
+        .iter()
+        .filter_map(|entry| entry.row.series_id)
+        .collect();
+    series_ids.sort_unstable();
+    series_ids.dedup();
+    let scores = crate::api::format_scores::FormatScores::load(&api.pool, &series_ids).await?;
     let now = Utc::now();
     let mut resources = Vec::with_capacity(entries.len());
     for entry in entries {
@@ -213,6 +220,12 @@ async fn resources(
                 messages: message.messages.clone(),
             });
         }
+        let (custom_formats, custom_format_score) = scores.of(
+            row.series_id,
+            row.matched_title.as_deref().unwrap_or(&row.view.title),
+            None,
+            row.view.total_size,
+        );
         resources.push(QueueResource {
             id: row.id,
             series_id: row.series_id,
@@ -228,8 +241,8 @@ async fn resources(
             }),
             languages: entry.languages.clone(),
             quality: entry.quality,
-            custom_formats: Vec::new(),
-            custom_format_score: 0,
+            custom_formats: custom_formats.clone(),
+            custom_format_score,
             size: row.view.total_size as f64,
             title: remove_file_extension(&row.view.title),
             size_left: row.view.remaining_size as f64,

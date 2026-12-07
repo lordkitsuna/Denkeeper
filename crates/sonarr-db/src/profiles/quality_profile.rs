@@ -1,8 +1,9 @@
-//! Quality profile rows; the item list is jsonb in `sonarr_profiles`'s shape.
+//! Quality profile rows; the item list is jsonb in `sonarr_profiles`'s shape,
+//! custom format scores in `quality_profile_format_items` (D27).
 
 use serde_json::Value;
-use sonarr_profiles::{ProfileItem, QualityProfile};
-use sqlx::PgPool;
+use sonarr_profiles::{FormatItem, ProfileItem, QualityProfile};
+use sqlx::{Connection, PgConnection, PgPool};
 
 /// Why a profile can't be deleted.
 #[derive(Debug, thiserror::Error)]
@@ -40,8 +41,69 @@ impl TryFrom<Row> for QualityProfile {
             min_format_score: row.min_format_score,
             cutoff_format_score: row.cutoff_format_score,
             min_upgrade_format_score: row.min_upgrade_format_score,
+            format_items: Vec::new(),
         })
     }
+}
+
+/// Fills each profile's format items, newest format first (upstream adds
+/// new formats at the top).
+async fn with_format_items(
+    pool: &PgPool,
+    mut profiles: Vec<QualityProfile>,
+) -> Result<Vec<QualityProfile>, sqlx::Error> {
+    let ids: Vec<i32> = profiles.iter().map(|profile| profile.id).collect();
+    let rows = sqlx::query!(
+        r#"
+        SELECT quality_profile_id, custom_format_id, score
+        FROM quality_profile_format_items
+        WHERE quality_profile_id = ANY($1)
+        ORDER BY custom_format_id DESC
+        "#,
+        &ids
+    )
+    .fetch_all(pool)
+    .await?;
+    for profile in &mut profiles {
+        profile.format_items = rows
+            .iter()
+            .filter(|row| row.quality_profile_id == profile.id)
+            .map(|row| FormatItem {
+                format_id: row.custom_format_id,
+                score: row.score,
+            })
+            .collect();
+    }
+    Ok(profiles)
+}
+
+/// Replaces the profile's format scores; zero scores aren't stored.
+async fn write_format_items(
+    connection: &mut PgConnection,
+    profile_id: i32,
+    items: &[FormatItem],
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "DELETE FROM quality_profile_format_items WHERE quality_profile_id = $1",
+        profile_id
+    )
+    .execute(&mut *connection)
+    .await?;
+    let scored: Vec<&FormatItem> = items.iter().filter(|item| item.score != 0).collect();
+    let formats: Vec<i32> = scored.iter().map(|item| item.format_id).collect();
+    let scores: Vec<i32> = scored.iter().map(|item| item.score).collect();
+    sqlx::query!(
+        r#"
+        INSERT INTO quality_profile_format_items (quality_profile_id, custom_format_id, score)
+        SELECT $1, format, score FROM unnest($2::int4[], $3::int4[]) AS item(format, score)
+        "#,
+        profile_id,
+        &formats,
+        &scores,
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
 }
 
 fn items_json(profile: &QualityProfile) -> Result<Value, sqlx::Error> {
@@ -50,7 +112,7 @@ fn items_json(profile: &QualityProfile) -> Result<Value, sqlx::Error> {
 
 /// Every profile by id.
 pub async fn quality_profiles(pool: &PgPool) -> Result<Vec<QualityProfile>, sqlx::Error> {
-    sqlx::query_as!(
+    let profiles = sqlx::query_as!(
         Row,
         r#"
         SELECT id, name, upgrade_allowed, cutoff, min_format_score, cutoff_format_score,
@@ -62,14 +124,15 @@ pub async fn quality_profiles(pool: &PgPool) -> Result<Vec<QualityProfile>, sqlx
     .await?
     .into_iter()
     .map(QualityProfile::try_from)
-    .collect()
+    .collect::<Result<Vec<_>, _>>()?;
+    with_format_items(pool, profiles).await
 }
 
 pub async fn quality_profile(
     pool: &PgPool,
     id: i32,
 ) -> Result<Option<QualityProfile>, sqlx::Error> {
-    sqlx::query_as!(
+    let profile = sqlx::query_as!(
         Row,
         r#"
         SELECT id, name, upgrade_allowed, cutoff, min_format_score, cutoff_format_score,
@@ -81,7 +144,11 @@ pub async fn quality_profile(
     .fetch_optional(pool)
     .await?
     .map(QualityProfile::try_from)
-    .transpose()
+    .transpose()?;
+    match profile {
+        Some(profile) => Ok(with_format_items(pool, vec![profile]).await?.pop()),
+        None => Ok(None),
+    }
 }
 
 pub async fn quality_profile_exists(pool: &PgPool, id: i32) -> Result<bool, sqlx::Error> {
@@ -94,13 +161,15 @@ pub async fn quality_profile_exists(pool: &PgPool, id: i32) -> Result<bool, sqlx
     Ok(found)
 }
 
-/// Adds a profile (its `id` is ignored) and returns the new id. The caller
-/// validates it first.
+/// Adds a profile (its `id` is ignored) with its format scores and returns
+/// the new id. The caller validates it first (format ids must exist).
 pub async fn insert_quality_profile(
     pool: &PgPool,
     profile: &QualityProfile,
 ) -> Result<i32, sqlx::Error> {
-    sqlx::query_scalar!(
+    let mut connection = pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
+    let id = sqlx::query_scalar!(
         r#"
         INSERT INTO quality_profiles (name, upgrade_allowed, cutoff, min_format_score,
                                       cutoff_format_score, min_upgrade_format_score, items)
@@ -115,15 +184,21 @@ pub async fn insert_quality_profile(
         profile.min_upgrade_format_score,
         items_json(profile)?,
     )
-    .fetch_one(pool)
-    .await
+    .fetch_one(&mut *transaction)
+    .await?;
+    write_format_items(&mut transaction, id, &profile.format_items).await?;
+    transaction.commit().await?;
+    Ok(id)
 }
 
-/// Replaces the profile with `profile.id`. False when there is none.
+/// Replaces the profile with `profile.id`, format scores included. False
+/// when there is none.
 pub async fn update_quality_profile(
     pool: &PgPool,
     profile: &QualityProfile,
 ) -> Result<bool, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
     let updated = sqlx::query!(
         r#"
         UPDATE quality_profiles
@@ -140,10 +215,15 @@ pub async fn update_quality_profile(
         profile.min_upgrade_format_score,
         items_json(profile)?,
     )
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?
     .rows_affected();
-    Ok(updated > 0)
+    if updated == 0 {
+        return Ok(false);
+    }
+    write_format_items(&mut transaction, profile.id, &profile.format_items).await?;
+    transaction.commit().await?;
+    Ok(true)
 }
 
 /// Deletes a profile; a missing one is not an error. The series foreign key

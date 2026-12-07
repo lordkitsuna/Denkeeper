@@ -77,16 +77,22 @@ pub struct FileQuality {
     /// Sonarr's `QualityModel` JSON.
     pub quality: Value,
     pub release_group: Option<String>,
+    pub scene_name: Option<String>,
+    pub original_file_path: Option<String>,
+    /// Relative to the series folder.
+    pub relative_path: String,
+    /// Bytes.
+    pub size: i64,
 }
 
-/// Every file of a series with its quality and release group.
+/// Every file of a series with what decisions read of it.
 pub async fn episode_file_qualities(
     pool: &sqlx::PgPool,
     series_id: i32,
 ) -> Result<Vec<FileQuality>, sqlx::Error> {
     sqlx::query_as!(
         FileQuality,
-        "SELECT id, quality, release_group FROM episode_files WHERE series_id = $1",
+        "SELECT id, quality, release_group, scene_name, original_file_path, relative_path, size FROM episode_files WHERE series_id = $1",
         series_id
     )
     .fetch_all(pool)

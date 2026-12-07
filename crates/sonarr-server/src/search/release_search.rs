@@ -83,6 +83,10 @@ pub struct ReleaseDecision {
     /// Upstream's `qualityWeight`: the profile's index ×100, then `REAL`
     /// ×10 and the version.
     pub quality_weight: i32,
+    /// The custom formats matched (id, name; by name) and their score in
+    /// the series' profile (D27).
+    pub custom_formats: Vec<(i32, String)>,
+    pub custom_format_score: i32,
     ranking: Ranking,
 }
 
@@ -593,6 +597,8 @@ pub fn decide(
         download_allowed: false,
         rejections: Vec::new(),
         quality_weight: 0,
+        custom_formats: Vec::new(),
+        custom_format_score: 0,
         ranking: Ranking::default(),
         release,
     };
@@ -750,7 +756,18 @@ fn judge_release(
         searched: &searched,
         now: context.now,
     };
+    let (custom_formats, custom_format_score) = crate::search::series_judge::formats_of(
+        &judge.profile,
+        &judge.formats,
+        &sonarr_profiles::custom_format::FormatInput::from_parsed(parsed, decision.release.size),
+    );
+    let format_names: Vec<String> = custom_formats
+        .iter()
+        .map(|(_, name)| name.clone())
+        .collect();
     let subject = Subject {
+        format_names: &format_names,
+        format_score: custom_format_score,
         quality: &quality,
         full_season: parsed.full_season,
         special: parsed.special,
@@ -786,6 +803,8 @@ fn judge_release(
             })
             .sum()
     };
+    decision.custom_formats = custom_formats;
+    decision.custom_format_score = custom_format_score;
     decision.ranking = Ranking {
         quality_index,
         anime: judge.info.series_type == SeriesType::Anime,
@@ -902,6 +921,7 @@ fn compare_decisions(a: &ReleaseDecision, b: &ReleaseDecision) -> Ordering {
         }
     };
     quality()
+        .then_with(|| a.custom_format_score.cmp(&b.custom_format_score))
         .then_with(episode_count)
         .then_with(|| y.first_episode_number.cmp(&x.first_episode_number))
         .then_with(|| b.indexer_priority.cmp(&a.indexer_priority))

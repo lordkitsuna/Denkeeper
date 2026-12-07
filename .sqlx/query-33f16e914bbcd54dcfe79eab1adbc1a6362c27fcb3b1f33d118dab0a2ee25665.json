@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO quality_profile_format_items (quality_profile_id, custom_format_id, score)\n        SELECT $1, format, score FROM unnest($2::int4[], $3::int4[]) AS item(format, score)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "33f16e914bbcd54dcfe79eab1adbc1a6362c27fcb3b1f33d118dab0a2ee25665"
+}

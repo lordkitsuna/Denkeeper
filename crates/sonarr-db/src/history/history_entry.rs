@@ -151,6 +151,8 @@ pub struct LatestEvent {
     pub date: DateTime<Utc>,
     /// API v5 `QualityModel` JSON.
     pub quality: Value,
+    pub source_title: String,
+    pub data: Value,
 }
 
 /// Each episode of the series with history, by its latest event.
@@ -158,7 +160,7 @@ pub async fn latest_events(pool: &PgPool, series_id: i32) -> Result<Vec<LatestEv
     sqlx::query_as!(
         LatestEvent,
         r#"
-        SELECT DISTINCT ON (episode_id) episode_id, event_type, date, quality
+        SELECT DISTINCT ON (episode_id) episode_id, event_type, date, quality, source_title, data
         FROM history
         WHERE series_id = $1
         ORDER BY episode_id, date DESC, id DESC

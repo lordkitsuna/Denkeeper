@@ -1,0 +1,618 @@
+//! Custom formats (upstream's `CustomFormat`, `CustomFormatInput`,
+//! `SpecificationMatchesGroup` and six of its `Specifications`; D27).
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sonarr_parser::parsed_episode_info::{ParsedEpisodeInfo, ReleaseType};
+use sonarr_parser::quality::QualitySource;
+use sonarr_parser::upstream_regex::{Options, UpstreamRegex};
+
+/// A .NET pattern, case ignored, as upstream's `RegexSpecificationBase`.
+#[derive(Debug, Clone)]
+pub struct Pattern {
+    raw: String,
+    regex: Arc<UpstreamRegex>,
+}
+
+impl Pattern {
+    /// # Errors
+    /// The pattern is empty or not a pattern.
+    pub fn new(raw: &str) -> Result<Self, String> {
+        if raw.trim().is_empty() {
+            return Err("Regex Pattern must not be empty".to_owned());
+        }
+        let regex = UpstreamRegex::new(raw, Options::IGNORE_CASE)
+            .map_err(|error| format!("Invalid regex pattern: {error}"))?;
+        Ok(Self {
+            raw: raw.to_owned(),
+            regex: Arc::new(regex),
+        })
+    }
+
+    #[must_use]
+    pub fn raw(&self) -> &str {
+        &self.raw
+    }
+
+    fn matches(&self, text: Option<&str>) -> bool {
+        text.is_some_and(|text| self.regex.is_match(text))
+    }
+}
+
+impl PartialEq for Pattern {
+    fn eq(&self, other: &Self) -> bool {
+        self.raw == other.raw
+    }
+}
+
+/// What a condition tests. Numbers are upstream's enum values.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Condition {
+    ReleaseTitle(Pattern),
+    ReleaseGroup(Pattern),
+    /// `QualitySource`: 0 unknown to 7 bluray raw.
+    Source(i32),
+    /// `Resolution`: lines, 0 unknown.
+    Resolution(i32),
+    /// Gigabytes: more than `min`, at most `max`.
+    Size {
+        min: f64,
+        max: f64,
+    },
+    /// `ReleaseType`: 0 unknown to 4 multi-season pack.
+    ReleaseType(i32),
+}
+
+/// Upstream's implementations in `schema` order (`Order`).
+pub const IMPLEMENTATIONS: [(&str, &str); 6] = [
+    ("ReleaseTitleSpecification", "Release Title"),
+    ("SourceSpecification", "Source"),
+    ("ResolutionSpecification", "Resolution"),
+    ("SizeSpecification", "Size"),
+    ("ReleaseGroupSpecification", "Release Group"),
+    ("ReleaseTypeSpecification", "Release Type"),
+];
+
+const SOURCES: [&str; 8] = [
+    "Unknown",
+    "Television",
+    "TelevisionRaw",
+    "Web",
+    "WebRip",
+    "DVD",
+    "Bluray",
+    "BlurayRaw",
+];
+const RESOLUTIONS: [(i32, &str); 8] = [
+    (0, "Unknown"),
+    (360, "R360p"),
+    (480, "R480p"),
+    (540, "R540p"),
+    (576, "R576p"),
+    (720, "R720p"),
+    (1080, "R1080p"),
+    (2160, "R2160p"),
+];
+const RELEASE_TYPES: [&str; 5] = [
+    "Unknown",
+    "Single Episode",
+    "Multi-Episode",
+    "Season Pack",
+    "Multi-Season Pack",
+];
+
+/// A condition with upstream's flags.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Specification {
+    pub name: String,
+    pub negate: bool,
+    pub required: bool,
+    pub condition: Condition,
+}
+
+/// A custom format.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CustomFormat {
+    pub id: i32,
+    pub name: String,
+    pub include_when_renaming: bool,
+    pub specifications: Vec<Specification>,
+}
+
+/// What a format is tested against (upstream's `CustomFormatInput`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FormatInput<'a> {
+    pub release_title: Option<&'a str>,
+    /// A file's name, also tested by release title conditions.
+    pub filename: Option<&'a str>,
+    pub release_group: Option<&'a str>,
+    pub source: Option<QualitySource>,
+    pub resolution: i32,
+    /// Bytes.
+    pub size: i64,
+    pub release_type: Option<ReleaseType>,
+}
+
+impl<'a> FormatInput<'a> {
+    /// A release as the parser read it (upstream's `ParseCustomFormat` for a
+    /// remote episode); `size` in bytes, 0 when unknown.
+    #[must_use]
+    pub fn from_parsed(parsed: &'a ParsedEpisodeInfo, size: i64) -> Self {
+        Self {
+            release_title: Some(parsed.release_title.as_str()),
+            filename: None,
+            release_group: parsed.release_group.as_deref(),
+            source: Some(parsed.quality.quality.source),
+            resolution: parsed.quality.quality.resolution,
+            size,
+            release_type: Some(parsed.release_type()),
+        }
+    }
+}
+
+fn source_number(source: QualitySource) -> i32 {
+    match source {
+        QualitySource::Unknown => 0,
+        QualitySource::Television => 1,
+        QualitySource::TelevisionRaw => 2,
+        QualitySource::Web => 3,
+        QualitySource::WebRip => 4,
+        QualitySource::Dvd => 5,
+        QualitySource::Bluray => 6,
+        QualitySource::BlurayRaw => 7,
+    }
+}
+
+fn release_type_number(release_type: ReleaseType) -> i32 {
+    match release_type {
+        ReleaseType::Unknown => 0,
+        ReleaseType::SingleEpisode => 1,
+        ReleaseType::MultiEpisode => 2,
+        ReleaseType::SeasonPack => 3,
+        ReleaseType::MultiSeasonPack => 4,
+    }
+}
+
+/// Upstream's `Gigabytes()`: a double times 1024³, truncated.
+#[expect(clippy::cast_possible_truncation, reason = "sizes in GB fit an i64")]
+fn gigabytes(value: f64) -> i64 {
+    (value * 1024.0 * 1024.0 * 1024.0) as i64
+}
+
+impl Specification {
+    fn kind(&self) -> usize {
+        match self.condition {
+            Condition::ReleaseTitle(_) => 0,
+            Condition::Source(_) => 1,
+            Condition::Resolution(_) => 2,
+            Condition::Size { .. } => 3,
+            Condition::ReleaseGroup(_) => 4,
+            Condition::ReleaseType(_) => 5,
+        }
+    }
+
+    /// `IsSatisfiedBy`: the condition, negated when asked.
+    #[must_use]
+    pub fn is_satisfied_by(&self, input: &FormatInput<'_>) -> bool {
+        let matched = match &self.condition {
+            Condition::ReleaseTitle(pattern) => {
+                pattern.matches(input.release_title) || pattern.matches(input.filename)
+            }
+            Condition::ReleaseGroup(pattern) => pattern.matches(input.release_group),
+            Condition::Source(value) => input.source.map_or(0, source_number) == *value,
+            Condition::Resolution(value) => input.resolution == *value,
+            Condition::Size { min, max } => {
+                input.size > gigabytes(*min) && input.size <= gigabytes(*max)
+            }
+            Condition::ReleaseType(value) => {
+                input.release_type.map_or(0, release_type_number) == *value
+            }
+        };
+        matched != self.negate
+    }
+
+    #[must_use]
+    pub fn implementation(&self) -> (&'static str, &'static str) {
+        IMPLEMENTATIONS[self.kind()]
+    }
+}
+
+impl CustomFormat {
+    /// Upstream's rule: per kind of condition, a required one failing or
+    /// none matching fails the kind; the format matches when no kind fails.
+    #[must_use]
+    pub fn matches(&self, input: &FormatInput<'_>) -> bool {
+        (0..IMPLEMENTATIONS.len()).all(|kind| {
+            let group: Vec<(&Specification, bool)> = self
+                .specifications
+                .iter()
+                .filter(|specification| specification.kind() == kind)
+                .map(|specification| (specification, specification.is_satisfied_by(input)))
+                .collect();
+            group.is_empty()
+                || !(group
+                    .iter()
+                    .any(|(specification, matched)| specification.required && !matched)
+                    || group.iter().all(|(_, matched)| !matched))
+        })
+    }
+}
+
+/// The formats `input` matches, by name (upstream's order).
+#[must_use]
+pub fn matching_formats<'a>(
+    formats: &'a [CustomFormat],
+    input: &FormatInput<'_>,
+) -> Vec<&'a CustomFormat> {
+    let mut matched: Vec<&CustomFormat> = formats
+        .iter()
+        .filter(|format| format.matches(input))
+        .collect();
+    matched.sort_by(|a, b| a.name.cmp(&b.name));
+    matched
+}
+
+/// The stored and API shape of a condition: upstream's schema without the
+/// field metadata, `fields` by name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredSpecification {
+    pub name: String,
+    pub implementation: String,
+    #[serde(default)]
+    pub negate: bool,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub fields: Map<String, Value>,
+}
+
+fn int_field(fields: &Map<String, Value>, name: &str) -> Result<i32, String> {
+    let value = fields.get(name).unwrap_or(&Value::Null);
+    match value {
+        Value::Null => Ok(0),
+        Value::Number(number) => number
+            .as_i64()
+            .and_then(|number| i32::try_from(number).ok())
+            .ok_or_else(|| format!("Invalid value for {name}: {number}")),
+        Value::String(text) => text
+            .trim()
+            .parse()
+            .map_err(|_| format!("Invalid value for {name}: {text}")),
+        other => Err(format!("Invalid value for {name}: {other}")),
+    }
+}
+
+fn float_field(fields: &Map<String, Value>, name: &str) -> Result<f64, String> {
+    match fields.get(name).unwrap_or(&Value::Null) {
+        Value::Null => Ok(0.0),
+        Value::Number(number) => number
+            .as_f64()
+            .ok_or_else(|| format!("Invalid value for {name}: {number}")),
+        Value::String(text) => text
+            .trim()
+            .parse()
+            .map_err(|_| format!("Invalid value for {name}: {text}")),
+        other => Err(format!("Invalid value for {name}: {other}")),
+    }
+}
+
+impl StoredSpecification {
+    /// The condition, checked by upstream's validators.
+    ///
+    /// # Errors
+    /// Upstream's message for the first rule that fails.
+    pub fn to_specification(&self) -> Result<Specification, String> {
+        let fields = &self.fields;
+        let pattern = || {
+            let raw = fields
+                .get("value")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            Pattern::new(raw)
+        };
+        let condition = match self.implementation.as_str() {
+            "ReleaseTitleSpecification" => Condition::ReleaseTitle(pattern()?),
+            "ReleaseGroupSpecification" => Condition::ReleaseGroup(pattern()?),
+            "SourceSpecification" => {
+                let value = int_field(fields, "value")?;
+                if !(0..8).contains(&value) {
+                    return Err(format!("Invalid source condition value: {value}"));
+                }
+                Condition::Source(value)
+            }
+            "ResolutionSpecification" => {
+                let value = int_field(fields, "value")?;
+                if !RESOLUTIONS.iter().any(|(lines, _)| *lines == value) {
+                    return Err(format!("Invalid resolution condition value: {value}"));
+                }
+                Condition::Resolution(value)
+            }
+            "SizeSpecification" => {
+                let min = float_field(fields, "min")?;
+                let max = float_field(fields, "max")?;
+                if min < 0.0 {
+                    return Err("'Min' must be greater than or equal to '0'.".to_owned());
+                }
+                if max <= min {
+                    return Err(format!("'Max' must be greater than '{min}'."));
+                }
+                Condition::Size { min, max }
+            }
+            "ReleaseTypeSpecification" => {
+                let value = int_field(fields, "value")?;
+                if !(0..5).contains(&value) {
+                    return Err(format!("Invalid release type condition value: {value}"));
+                }
+                Condition::ReleaseType(value)
+            }
+            other => {
+                return Err(format!(
+                    "{other} is not a valid specification implementation"
+                ));
+            }
+        };
+        Ok(Specification {
+            name: self.name.clone(),
+            negate: self.negate,
+            required: self.required,
+            condition,
+        })
+    }
+}
+
+impl From<&Specification> for StoredSpecification {
+    fn from(specification: &Specification) -> Self {
+        let fields = match &specification.condition {
+            Condition::ReleaseTitle(pattern) | Condition::ReleaseGroup(pattern) => {
+                json!({ "value": pattern.raw() })
+            }
+            Condition::Source(value)
+            | Condition::Resolution(value)
+            | Condition::ReleaseType(value) => json!({ "value": value }),
+            Condition::Size { min, max } => json!({ "min": min, "max": max }),
+        };
+        Self {
+            name: specification.name.clone(),
+            implementation: specification.implementation().0.to_owned(),
+            negate: specification.negate,
+            required: specification.required,
+            fields: fields.as_object().cloned().unwrap_or_default(),
+        }
+    }
+}
+
+/// One field of an implementation's schema: name, label, type, unit and
+/// the select options (value, name) where it has them.
+pub struct FieldShape {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub kind: &'static str,
+    pub unit: Option<&'static str>,
+    pub help_text: Option<&'static str>,
+    pub options: Vec<(i32, String)>,
+}
+
+/// Upstream's field definitions for an implementation (labels as its
+/// English strings).
+#[must_use]
+pub fn fields_of(implementation: &str) -> Vec<FieldShape> {
+    let select = |label: &'static str, options: Vec<(i32, String)>| FieldShape {
+        name: "value",
+        label,
+        kind: "select",
+        unit: None,
+        help_text: None,
+        options,
+    };
+    match implementation {
+        "ReleaseTitleSpecification" | "ReleaseGroupSpecification" => vec![FieldShape {
+            name: "value",
+            label: "Regular Expression",
+            kind: "textbox",
+            unit: None,
+            help_text: Some("Custom Format RegEx is Case Insensitive"),
+            options: Vec::new(),
+        }],
+        "SourceSpecification" => vec![select(
+            "Source",
+            (0..)
+                .zip(SOURCES.iter().map(|name| (*name).to_owned()))
+                .collect(),
+        )],
+        "ResolutionSpecification" => vec![select(
+            "Resolution",
+            RESOLUTIONS
+                .iter()
+                .map(|(lines, name)| (*lines, (*name).to_owned()))
+                .collect(),
+        )],
+        "ReleaseTypeSpecification" => vec![select(
+            "Release Type",
+            (0..)
+                .zip(RELEASE_TYPES.iter().map(|name| (*name).to_owned()))
+                .collect(),
+        )],
+        "SizeSpecification" => vec![
+            FieldShape {
+                name: "min",
+                label: "Minimum Size",
+                kind: "number",
+                unit: Some("GB"),
+                help_text: Some("Release must be greater than this size"),
+                options: Vec::new(),
+            },
+            FieldShape {
+                name: "max",
+                label: "Maximum Size",
+                kind: "number",
+                unit: Some("GB"),
+                help_text: Some("Release must be less than or equal to this size"),
+                options: Vec::new(),
+            },
+        ],
+        _ => Vec::new(),
+    }
+}
+
+/// Upstream's built-in presets (release title patterns).
+pub const PRESETS: [(&str, &str); 6] = [
+    ("x264", r"(x|h)\.?264"),
+    ("x265", r"(((x|h)\.?265)|(HEVC))"),
+    ("Simple Hardcoded Subs", r"subs?"),
+    (
+        "Hardcoded Subs",
+        r"\b(?<hcsub>(\w+SUBS?)\b)|(?<hc>(HC|SUBBED))\b",
+    ),
+    (
+        "Surround Sound",
+        r"DTS.?(HD|ES|X(?!\D))|TRUEHD|ATMOS|DD(\+|P).?([5-9])|EAC3.?([5-9])",
+    ),
+    ("Preferred Words", r"\b(SPARKS|Framestor)\b"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(name: &str, condition: Condition, negate: bool, required: bool) -> Specification {
+        Specification {
+            name: name.to_owned(),
+            negate,
+            required,
+            condition,
+        }
+    }
+
+    fn format(specifications: Vec<Specification>) -> CustomFormat {
+        CustomFormat {
+            id: 1,
+            name: "Test".to_owned(),
+            include_when_renaming: false,
+            specifications,
+        }
+    }
+
+    fn group(pattern: &str) -> Condition {
+        Condition::ReleaseGroup(Pattern::new(pattern).expect("pattern"))
+    }
+
+    fn title(pattern: &str) -> Condition {
+        Condition::ReleaseTitle(Pattern::new(pattern).expect("pattern"))
+    }
+
+    fn input<'a>(release_title: &'a str, release_group: Option<&'a str>) -> FormatInput<'a> {
+        FormatInput {
+            release_title: Some(release_title),
+            release_group,
+            source: Some(QualitySource::Web),
+            resolution: 1080,
+            size: 2 * 1024 * 1024 * 1024,
+            release_type: Some(ReleaseType::SingleEpisode),
+            ..FormatInput::default()
+        }
+    }
+
+    #[test]
+    fn group_patterns_are_case_insensitive_dotnet_regexes() {
+        let preferred = format(vec![spec("Groups", group(r"^(NTb|FLUX)$"), false, false)]);
+        assert!(preferred.matches(&input("Show.S01E01.1080p.WEB-DL-ntb", Some("ntb"))));
+        assert!(!preferred.matches(&input("Show.S01E01.1080p.WEB-DL-NTbX", Some("NTbX"))));
+        assert!(
+            !preferred.matches(&input("Show.S01E01.1080p.WEB-DL", None)),
+            "no group"
+        );
+        let lookahead = format(vec![spec("x", title(r"DTS.?X(?!\D)"), false, false)]);
+        assert!(lookahead.matches(&input("Show.DTS-X7.1", None)));
+    }
+
+    #[test]
+    fn any_of_a_kind_all_kinds_required_and_negated() {
+        let either = format(vec![
+            spec("a", group("^A$"), false, false),
+            spec("b", group("^B$"), false, false),
+        ]);
+        assert!(
+            either.matches(&input("t", Some("B"))),
+            "one of a kind is enough"
+        );
+        let both_kinds = format(vec![
+            spec("a", group("^A$"), false, false),
+            spec("web", Condition::Source(3), false, false),
+        ]);
+        assert!(both_kinds.matches(&input("t", Some("A"))));
+        assert!(
+            !both_kinds.matches(&input("t", Some("C"))),
+            "every kind must match"
+        );
+        let required = format(vec![
+            spec("a", group("^A$"), false, false),
+            spec("b", group("^B$"), false, true),
+        ]);
+        assert!(
+            !required.matches(&input("t", Some("A"))),
+            "a required one failed"
+        );
+        let not_hdtv = format(vec![spec("x", Condition::Source(1), true, false)]);
+        assert!(
+            not_hdtv.matches(&input("t", None)),
+            "negated: not television"
+        );
+    }
+
+    #[test]
+    fn sizes_and_types() {
+        let small = format(vec![spec(
+            "s",
+            Condition::Size { min: 1.0, max: 2.0 },
+            false,
+            false,
+        )]);
+        assert!(small.matches(&input("t", None)), "2 GB is at most 2 GB");
+        let pack = format(vec![spec("p", Condition::ReleaseType(3), false, false)]);
+        assert!(!pack.matches(&input("t", None)));
+        let resolution = format(vec![spec("r", Condition::Resolution(1080), false, false)]);
+        assert!(resolution.matches(&input("t", None)));
+    }
+
+    #[test]
+    fn stored_shape_round_trips_and_is_validated() {
+        let original = spec("Groups", group("^NTb$"), true, true);
+        let stored = StoredSpecification::from(&original);
+        assert_eq!(stored.implementation, "ReleaseGroupSpecification");
+        assert_eq!(stored.fields["value"], "^NTb$");
+        assert_eq!(stored.to_specification(), Ok(original));
+        let empty = StoredSpecification {
+            name: "x".to_owned(),
+            implementation: "ReleaseTitleSpecification".to_owned(),
+            negate: false,
+            required: false,
+            fields: Map::new(),
+        };
+        assert_eq!(
+            empty.to_specification(),
+            Err("Regex Pattern must not be empty".to_owned())
+        );
+        let broken = StoredSpecification {
+            fields: json!({"value": "("})
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+            ..empty.clone()
+        };
+        assert!(broken.to_specification().is_err());
+        let unknown = StoredSpecification {
+            implementation: "LanguageSpecification".to_owned(),
+            ..empty
+        };
+        assert_eq!(
+            unknown.to_specification(),
+            Err("LanguageSpecification is not a valid specification implementation".to_owned())
+        );
+        for (_, pattern) in PRESETS {
+            assert!(Pattern::new(pattern).is_ok(), "{pattern}");
+        }
+    }
+}

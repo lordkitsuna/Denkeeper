@@ -82,8 +82,15 @@ impl QualityIndex {
     }
 }
 
-/// A quality profile. `cutoff` is a quality id or a group id. Custom format
-/// scores are kept for the API but no formats exist yet (D24).
+/// A custom format's score in a profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FormatItem {
+    pub format_id: i32,
+    pub score: i32,
+}
+
+/// A quality profile. `cutoff` is a quality id or a group id; `format_items`
+/// scores custom formats (a format without an item scores 0; D27).
 #[derive(Debug, Clone, PartialEq)]
 pub struct QualityProfile {
     pub id: i32,
@@ -94,6 +101,7 @@ pub struct QualityProfile {
     pub min_format_score: i32,
     pub cutoff_format_score: i32,
     pub min_upgrade_format_score: i32,
+    pub format_items: Vec<FormatItem>,
 }
 
 impl QualityProfile {
@@ -186,10 +194,15 @@ impl QualityProfile {
             .then_with(|| left.revision.cmp(&right.revision))
     }
 
-    /// Custom formats don't exist yet: every release and file scores 0.
+    /// Upstream's `CalculateCustomFormatScore`: the matched formats'
+    /// scores added up.
     #[must_use]
-    pub fn format_score(&self) -> i32 {
-        0
+    pub fn format_score(&self, matched_format_ids: &[i32]) -> i32 {
+        self.format_items
+            .iter()
+            .filter(|item| matched_format_ids.contains(&item.format_id))
+            .map(|item| item.score)
+            .sum()
     }
 }
 
@@ -258,6 +271,7 @@ pub fn default_profile(name: &str, cutoff: Option<Quality>, allowed: &[Quality])
         min_format_score: 0,
         cutoff_format_score: 0,
         min_upgrade_format_score: 1,
+        format_items: Vec::new(),
     }
 }
 

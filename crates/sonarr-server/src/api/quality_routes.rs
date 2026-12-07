@@ -101,12 +101,27 @@ pub async fn update_definitions(
     list_definitions(State(api)).await
 }
 
+/// Every custom format's id and name, newest first (upstream's order in a
+/// profile's `formatItems`).
+pub async fn format_names(pool: &sonarr_db::sqlx::PgPool) -> Result<Vec<(i32, String)>, ApiError> {
+    let mut formats: Vec<(i32, String)> = profiles::custom_formats(pool)
+        .await?
+        .into_iter()
+        .map(|format| (format.id, format.name))
+        .collect();
+    formats.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
+    Ok(formats)
+}
+
 pub async fn list_profiles(
     State(api): State<ApiState>,
 ) -> Result<Json<Vec<QualityProfileResource>>, ApiError> {
     let rows = profiles::quality_profiles(&api.pool).await?;
+    let formats = format_names(&api.pool).await?;
     Ok(Json(
-        rows.iter().map(QualityProfileResource::from).collect(),
+        rows.iter()
+            .map(|profile| QualityProfileResource::from_profile(profile, &formats))
+            .collect(),
     ))
 }
 
@@ -117,20 +132,47 @@ pub async fn get_profile(
     let profile = profiles::quality_profile(&api.pool, id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok(Json(QualityProfileResource::from(&profile)))
+    let formats = format_names(&api.pool).await?;
+    Ok(Json(QualityProfileResource::from_profile(
+        &profile, &formats,
+    )))
 }
 
-/// Upstream's `GetDefaultProfile("")`: every quality, none allowed.
-pub async fn profile_schema() -> Json<QualityProfileResource> {
-    Json(QualityProfileResource::from(&default_profile(
-        "",
-        None,
-        &[],
+/// Upstream's `GetDefaultProfile("")`: every quality, none allowed, every
+/// custom format at 0.
+pub async fn profile_schema(
+    State(api): State<ApiState>,
+) -> Result<Json<QualityProfileResource>, ApiError> {
+    let formats = format_names(&api.pool).await?;
+    Ok(Json(QualityProfileResource::from_profile(
+        &default_profile("", None, &[]),
+        &formats,
     )))
 }
 
 /// The request as a valid profile, or upstream's validation failures.
-fn valid_profile(resource: &QualityProfileResource) -> Result<QualityProfile, ApiError> {
+fn valid_profile(
+    resource: &QualityProfileResource,
+    formats: &[(i32, String)],
+) -> Result<QualityProfile, ApiError> {
+    // Upstream: every format, and no other, must be in the request.
+    let mut sent: Vec<i32> = resource
+        .format_items
+        .iter()
+        .flatten()
+        .map(|item| item.format)
+        .collect();
+    sent.sort_unstable();
+    let mut known: Vec<i32> = formats.iter().map(|(id, _)| *id).collect();
+    known.sort_unstable();
+    if sent != known {
+        return Err(ApiError::Validation(vec![ValidationFailure::rule(
+            "FormatItems",
+            "PredicateValidator",
+            "All Custom Formats and no extra ones need to be present inside your Profile! Try refreshing your browser.".to_owned(),
+            json!(resource.format_items),
+        )]));
+    }
     let profile = resource.to_model().map_err(|id| {
         ApiError::Validation(vec![ValidationFailure::rule(
             "Items",
@@ -167,7 +209,8 @@ pub async fn create_profile(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let resource: QualityProfileResource = read_body(&headers, &body, "quality profile")?;
-    let profile = valid_profile(&resource)?;
+    let formats = format_names(&api.pool).await?;
+    let profile = valid_profile(&resource, &formats)?;
     let id = profiles::insert_quality_profile(&api.pool, &profile).await?;
     let stored = profiles::quality_profile(&api.pool, id)
         .await?
@@ -176,7 +219,7 @@ pub async fn create_profile(
     Ok((
         StatusCode::CREATED,
         [(header::LOCATION, location)],
-        Json(QualityProfileResource::from(&stored)),
+        Json(QualityProfileResource::from_profile(&stored, &formats)),
     )
         .into_response())
 }
@@ -189,9 +232,10 @@ pub async fn update_profile(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let resource: QualityProfileResource = read_body(&headers, &body, "quality profile")?;
+    let formats = format_names(&api.pool).await?;
     let profile = QualityProfile {
         id,
-        ..valid_profile(&resource)?
+        ..valid_profile(&resource, &formats)?
     };
     if !profiles::update_quality_profile(&api.pool, &profile).await? {
         return Err(ApiError::NotFound);
@@ -201,7 +245,7 @@ pub async fn update_profile(
         .ok_or(ApiError::NotFound)?;
     Ok((
         StatusCode::ACCEPTED,
-        Json(QualityProfileResource::from(&stored)),
+        Json(QualityProfileResource::from_profile(&stored, &formats)),
     )
         .into_response())
 }
