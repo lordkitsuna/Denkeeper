@@ -1,0 +1,15 @@
+//! Quality definitions, quality profiles and the upgrade rules built on them
+//! (upstream's `Qualities`, `Profiles/Qualities` and
+//! `DecisionEngine/Specifications/UpgradableSpecification`). Ported from
+//! Sonarr (GPLv3, Copyright Team Sonarr).
+
+pub mod profile_validation;
+pub mod quality_definition;
+pub mod quality_profile;
+pub mod upgradable;
+
+pub use quality_definition::{
+    DefaultDefinition, SIZE_LIMIT_MAX, SIZE_LIMIT_MIN, default_definitions,
+};
+pub use quality_profile::{ProfileItem, QualityIndex, QualityProfile, default_profiles};
+pub use upgradable::{ProperDownloadTypes, UpgradeRejection};

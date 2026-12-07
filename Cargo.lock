@@ -1844,6 +1844,7 @@ dependencies = [
  "serde_json",
  "sonarr-db",
  "sonarr-parser",
+ "sonarr-profiles",
  "sonarr-provider",
 ]
 
@@ -1856,6 +1857,7 @@ dependencies = [
  "serde_json",
  "sonarr-matching",
  "sonarr-parser",
+ "sonarr-profiles",
  "sqlx",
  "thiserror",
  "tokio",
@@ -1937,6 +1939,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sonarr-profiles"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sonarr-parser",
+]
+
+[[package]]
 name = "sonarr-provider"
 version = "0.1.0"
 dependencies = [
@@ -1963,6 +1974,7 @@ dependencies = [
  "sonarr-matching",
  "sonarr-metadata",
  "sonarr-parser",
+ "sonarr-profiles",
  "sonarr-provider",
  "sqlx",
  "subtle",

@@ -106,6 +106,16 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/queue/details"),
     ("get", "/api/v5/queue/status"),
     ("delete", "/api/v5/queue/{id}"),
+    ("get", "/api/v5/qualitydefinition"),
+    ("put", "/api/v5/qualitydefinition"),
+    ("get", "/api/v5/qualitydefinition/{id}"),
+    ("put", "/api/v5/qualitydefinition/{id}"),
+    ("get", "/api/v5/qualityprofile"),
+    ("post", "/api/v5/qualityprofile"),
+    ("get", "/api/v5/qualityprofile/schema"),
+    ("get", "/api/v5/qualityprofile/{id}"),
+    ("put", "/api/v5/qualityprofile/{id}"),
+    ("delete", "/api/v5/qualityprofile/{id}"),
 ];
 
 /// Sonarr's spec, with response schemas turned into JSON Schema validators.
@@ -2788,4 +2798,223 @@ async fn grabbing_sends_to_the_client_and_records_the_grab(pool: PgPool) {
         "{magnet_item}"
     );
     assert_eq!(magnet_item["title"], "Some.Other.Name");
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn quality_definitions_list_and_retitle(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool);
+    let listed = send(&app, "GET", "/api/v5/qualitydefinition", None).await;
+    assert_eq!(listed.status, StatusCode::OK);
+    spec.check(
+        "get",
+        "/api/v5/qualitydefinition",
+        listed.status,
+        &listed.body,
+    );
+    let all = listed.body.as_array().unwrap();
+    assert_eq!(all.len(), 22, "every quality");
+    assert_eq!(all[2]["quality"]["name"], "WEBRip-480p", "weight order");
+    assert_eq!(all[2]["weight"], 3);
+    assert_eq!(all[2]["quality"]["source"], "webRip");
+
+    let mut one = all[1].clone();
+    one["title"] = json!("Standard TV");
+    one["weight"] = json!(99);
+    let id = one["id"].as_i64().unwrap();
+    let path = format!("/api/v5/qualitydefinition/{id}");
+    let updated = send(&app, "PUT", &path, Some(one.clone())).await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED);
+    spec.check(
+        "put",
+        "/api/v5/qualitydefinition/{id}",
+        updated.status,
+        &updated.body,
+    );
+    assert_eq!(updated.body["title"], "Standard TV");
+    assert_eq!(updated.body["weight"], 2, "weights are upstream's");
+
+    one["title"] = json!(" ");
+    let blank = send(&app, "PUT", &path, Some(one)).await;
+    assert_eq!(blank.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        first_validation_failure(&spec, &blank.body)["propertyName"],
+        "Title"
+    );
+
+    let many = json!([{"id": 1, "title": "Mystery"}, {"id": 999, "title": "Nope"}]);
+    let refused = send(&app, "PUT", "/api/v5/qualitydefinition", Some(many)).await;
+    assert_eq!(refused.status, StatusCode::NOT_FOUND, "unknown id");
+    let many = json!([{"id": 1, "title": "Mystery"}]);
+    let renamed = send(&app, "PUT", "/api/v5/qualitydefinition", Some(many)).await;
+    assert_eq!(renamed.status, StatusCode::OK);
+    spec.check(
+        "put",
+        "/api/v5/qualitydefinition",
+        renamed.status,
+        &renamed.body,
+    );
+    assert_eq!(renamed.body[0]["title"], "Mystery");
+    assert_eq!(renamed.body[1]["title"], "Standard TV", "kept from before");
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn quality_profiles_are_validated_and_kept_while_used(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    let listed = send(&app, "GET", "/api/v5/qualityprofile", None).await;
+    assert_eq!(listed.status, StatusCode::OK);
+    spec.check("get", "/api/v5/qualityprofile", listed.status, &listed.body);
+    let names: Vec<&str> = listed
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|profile| profile["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Any",
+            "SD",
+            "HD-720p",
+            "HD-1080p",
+            "Ultra-HD",
+            "HD - 720p/1080p"
+        ]
+    );
+
+    let schema = send(&app, "GET", "/api/v5/qualityprofile/schema", None).await;
+    assert_eq!(schema.status, StatusCode::OK);
+    spec.check(
+        "get",
+        "/api/v5/qualityprofile/schema",
+        schema.status,
+        &schema.body,
+    );
+    assert_eq!(schema.body["cutoff"], 0, "Unknown");
+    assert_eq!(schema.body["items"][2]["name"], "WEB 480p");
+    assert_eq!(schema.body["items"][2]["id"], 1000);
+
+    // The schema as it comes allows nothing, so its cutoff isn't allowed.
+    let mut profile = schema.body.clone();
+    profile["name"] = json!("Mine");
+    let refused = send(
+        &app,
+        "POST",
+        "/api/v5/qualityprofile",
+        Some(profile.clone()),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let messages: Vec<&str> = refused
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorMessage"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "Cutoff must be an allowed quality or group",
+            "Must contain at least one allowed quality"
+        ]
+    );
+    first_validation_failure(&spec, &refused.body);
+
+    // Allow the WEB 720p group and make it the cutoff.
+    let web = profile["items"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|item| item["name"] == "WEB 720p")
+        .unwrap();
+    web["allowed"] = json!(true);
+    profile["cutoff"] = json!(web["id"].clone());
+    profile["upgradeAllowed"] = json!(true);
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/qualityprofile",
+        Some(profile.clone()),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v5/qualityprofile",
+        created.status,
+        &created.body,
+    );
+    let id = created.body["id"].as_i64().unwrap();
+    assert_eq!(id, 7, "after the six defaults");
+    assert_eq!(
+        created.location.as_deref(),
+        Some("/api/v5/qualityprofile/7")
+    );
+    assert_eq!(created.body["cutoff"], 1001);
+
+    let mut changed = created.body.clone();
+    changed["items"][1]["maxSize"] = json!(1001);
+    let path = format!("/api/v5/qualityprofile/{id}");
+    let too_big = send(&app, "PUT", &path, Some(changed.clone())).await;
+    assert_eq!(too_big.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        first_validation_failure(&spec, &too_big.body)["propertyName"],
+        "Items[1].MaxSize"
+    );
+
+    changed["items"][1]["maxSize"] = json!(150.5);
+    changed["name"] = json!("Mine, renamed");
+    let updated = send(&app, "PUT", &path, Some(changed)).await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED);
+    spec.check(
+        "put",
+        "/api/v5/qualityprofile/{id}",
+        updated.status,
+        &updated.body,
+    );
+    let read = send(&app, "GET", &path, None).await;
+    spec.check(
+        "get",
+        "/api/v5/qualityprofile/{id}",
+        read.status,
+        &read.body,
+    );
+    assert_eq!(read.body["name"], "Mine, renamed");
+    assert_eq!(read.body["items"][1]["maxSize"], 150.5);
+    assert_eq!(
+        send(&app, "GET", "/api/v5/qualityprofile/99", None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+
+    // A profile a series uses stays.
+    sqlx::query("INSERT INTO series (title, sort_title, clean_title, title_slug, path, metadata_provider, series_type, quality_profile_id, monitored, season_folder) VALUES ('X', 'x', 'x', 'x', '/tv/X', 'tmdb', 'standard', $1, true, true)")
+        .bind(i32::try_from(id).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let in_use = send(&app, "DELETE", &path, None).await;
+    assert_eq!(in_use.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        in_use.body["message"],
+        "QualityProfile [Mine, renamed] is in use."
+    );
+    let unused = send(&app, "DELETE", "/api/v5/qualityprofile/2", None).await;
+    assert_eq!(unused.status, StatusCode::NO_CONTENT);
+    spec.check(
+        "delete",
+        "/api/v5/qualityprofile/{id}",
+        unused.status,
+        &unused.body,
+    );
+    assert_eq!(
+        send(&app, "GET", "/api/v5/qualityprofile/2", None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
 }
