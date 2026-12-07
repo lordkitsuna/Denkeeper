@@ -5,9 +5,12 @@ pub mod commands;
 mod database;
 pub mod downloads;
 pub mod host_settings;
+pub mod indexers;
 pub mod library;
+mod save_provider_error;
 mod secret;
 
 pub use database::{Database, DatabaseError, DatabaseOptions, MIGRATOR, MIN_SERVER_VERSION_NUM};
+pub use save_provider_error::SaveProviderError;
 pub use secret::Secret;
 pub use sqlx;

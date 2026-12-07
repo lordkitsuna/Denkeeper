@@ -5,10 +5,49 @@ use axum::middleware;
 use axum::routing;
 
 use crate::api::api_state::ApiState;
+use crate::api::download_client_provider::DownloadClients;
+use crate::api::indexer_provider::Indexers;
+use crate::api::provider_routes::ProviderKind;
 use crate::api::{
-    api_info, api_key, command_routes, download_client_routes, episode_routes, parse_routes,
-    queue_routes, root_folder_routes, series_add, series_edit, series_routes,
+    api_info, api_key, command_routes, episode_routes, parse_routes, provider_routes, queue_routes,
+    root_folder_routes, series_add, series_edit, series_routes,
 };
+
+/// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
+fn provider_router<K: ProviderKind>(base: &str) -> Router<ApiState> {
+    Router::new()
+        .route(
+            base,
+            routing::get(provider_routes::list::<K>).post(provider_routes::create::<K>),
+        )
+        .route(
+            &format!("{base}/bulk"),
+            routing::put(provider_routes::bulk_update::<K>)
+                .delete(provider_routes::bulk_delete::<K>),
+        )
+        .route(
+            &format!("{base}/schema"),
+            routing::get(provider_routes::schema::<K>),
+        )
+        .route(
+            &format!("{base}/test"),
+            routing::post(provider_routes::test::<K>),
+        )
+        .route(
+            &format!("{base}/testall"),
+            routing::post(provider_routes::test_all::<K>),
+        )
+        .route(
+            &format!("{base}/action/{{name}}"),
+            routing::post(provider_routes::action::<K>),
+        )
+        .route(
+            &format!("{base}/{{id}}"),
+            routing::get(provider_routes::get::<K>)
+                .put(provider_routes::update::<K>)
+                .delete(provider_routes::delete::<K>),
+        )
+}
 
 /// Every `/api` route, behind the API key. Unknown `/api` paths fall through to
 /// the app's 404 without asking for a key, as upstream (routing runs before
@@ -24,37 +63,8 @@ pub fn router(state: ApiState) -> Router {
             "/api/v5/command/{id}",
             routing::get(command_routes::get).delete(command_routes::cancel),
         )
-        .route(
-            "/api/v5/downloadclient",
-            routing::get(download_client_routes::list).post(download_client_routes::create),
-        )
-        .route(
-            "/api/v5/downloadclient/bulk",
-            routing::put(download_client_routes::bulk_update)
-                .delete(download_client_routes::bulk_delete),
-        )
-        .route(
-            "/api/v5/downloadclient/schema",
-            routing::get(download_client_routes::schema),
-        )
-        .route(
-            "/api/v5/downloadclient/test",
-            routing::post(download_client_routes::test),
-        )
-        .route(
-            "/api/v5/downloadclient/testall",
-            routing::post(download_client_routes::test_all),
-        )
-        .route(
-            "/api/v5/downloadclient/action/{name}",
-            routing::post(download_client_routes::action),
-        )
-        .route(
-            "/api/v5/downloadclient/{id}",
-            routing::get(download_client_routes::get)
-                .put(download_client_routes::update)
-                .delete(download_client_routes::delete),
-        )
+        .merge(provider_router::<DownloadClients>("/api/v5/downloadclient"))
+        .merge(provider_router::<Indexers>("/api/v5/indexer"))
         .route("/api/v5/queue", routing::get(queue_routes::list))
         .route(
             "/api/v5/queue/bulk",

@@ -31,6 +31,7 @@ serde_urlencoded = "0.7.1"
 sonarr-api = { version = "0.1.0", path = "../sonarr-api" }
 sonarr-db = { version = "0.1.0", path = "../sonarr-db" }
 sonarr-download = { version = "0.1.0", path = "../sonarr-download" }
+sonarr-indexers = { version = "0.1.0", path = "../sonarr-indexers" }
 sonarr-matching = { version = "0.1.0", path = "../sonarr-matching" }
 sonarr-metadata = { version = "0.1.0", path = "../sonarr-metadata" }
 sonarr-parser = { version = "0.1.0", path = "../sonarr-parser" }

@@ -6,6 +6,8 @@ use serde_json::Map;
 use serde_json::Value;
 use sqlx::PgPool;
 
+use crate::SaveProviderError;
+
 /// A stored download client.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DownloadClientRow {
@@ -32,17 +34,6 @@ pub struct DownloadClientDefinition {
     pub remove_failed_downloads: bool,
     /// Ascending, without duplicates.
     pub tags: Vec<i32>,
-}
-
-/// Why a download client wasn't saved.
-#[derive(Debug, thiserror::Error)]
-pub enum SaveDownloadClientError {
-    #[error("a download client named {0} already exists")]
-    NameTaken(String),
-    #[error("tags {0:?} don't exist")]
-    MissingTags(Vec<i32>),
-    #[error(transparent)]
-    Database(#[from] sqlx::Error),
 }
 
 struct Row {
@@ -136,7 +127,7 @@ pub async fn download_client(
 pub async fn insert_download_client(
     pool: &PgPool,
     definition: &DownloadClientDefinition,
-) -> Result<i32, SaveDownloadClientError> {
+) -> Result<i32, SaveProviderError> {
     let mut transaction = pool.begin().await?;
     let inserted = sqlx::query_scalar!(
         r#"
@@ -158,7 +149,7 @@ pub async fn insert_download_client(
     )
     .fetch_one(&mut *transaction)
     .await
-    .map_err(|error| name_taken(error, &definition.name))?;
+    .map_err(|error| SaveProviderError::from_insert(error, &definition.name))?;
     set_tags(&mut transaction, inserted, &definition.tags).await?;
     transaction.commit().await?;
     Ok(inserted)
@@ -169,7 +160,7 @@ pub async fn update_download_client(
     pool: &PgPool,
     id: i32,
     definition: &DownloadClientDefinition,
-) -> Result<bool, SaveDownloadClientError> {
+) -> Result<bool, SaveProviderError> {
     let mut transaction = pool.begin().await?;
     let updated = sqlx::query!(
         r#"
@@ -192,7 +183,7 @@ pub async fn update_download_client(
     )
     .execute(&mut *transaction)
     .await
-    .map_err(|error| name_taken(error, &definition.name))?;
+    .map_err(|error| SaveProviderError::from_insert(error, &definition.name))?;
     if updated.rows_affected() == 0 {
         return Ok(false);
     }
@@ -211,7 +202,7 @@ async fn set_tags(
     transaction: &mut sqlx::PgConnection,
     id: i32,
     tags: &[i32],
-) -> Result<(), SaveDownloadClientError> {
+) -> Result<(), SaveProviderError> {
     let missing = sqlx::query_scalar!(
         r#"SELECT id AS "id!" FROM unnest($1::int4[]) AS wanted (id)
            WHERE NOT EXISTS (SELECT 1 FROM tags t WHERE t.id = wanted.id) ORDER BY id"#,
@@ -220,7 +211,7 @@ async fn set_tags(
     .fetch_all(&mut *transaction)
     .await?;
     if !missing.is_empty() {
-        return Err(SaveDownloadClientError::MissingTags(missing));
+        return Err(SaveProviderError::MissingTags(missing));
     }
     sqlx::query!(
         r#"INSERT INTO download_client_tags (download_client_id, tag_id)
@@ -231,15 +222,6 @@ async fn set_tags(
     .execute(&mut *transaction)
     .await?;
     Ok(())
-}
-
-fn name_taken(error: sqlx::Error, name: &str) -> SaveDownloadClientError {
-    match error {
-        sqlx::Error::Database(database) if database.is_unique_violation() => {
-            SaveDownloadClientError::NameTaken(name.to_owned())
-        }
-        other => other.into(),
-    }
 }
 
 /// Deletes download clients and, by cascade, their tracked downloads.

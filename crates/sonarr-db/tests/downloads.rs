@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use serde_json::Map;
 use serde_json::json;
+use sonarr_db::SaveProviderError;
 use sonarr_db::commands::{self, CommandFlags, NewCommand, Outcome, Priority, Trigger};
 use sonarr_db::downloads::{
-    self, ClientView, DownloadClientDefinition, MatchUpdate, SaveDownloadClientError,
-    StatusMessage, TrackedUpdate,
+    self, ClientView, DownloadClientDefinition, MatchUpdate, StatusMessage, TrackedUpdate,
 };
 use sonarr_db::library::{self, MetadataProvider, NewEpisode, NewSeries, SeriesType};
 use sqlx::PgPool;
@@ -109,7 +109,7 @@ async fn download_clients_round_trip_with_unique_names_and_real_tags(pool: PgPoo
 
     let duplicate = downloads::insert_download_client(&pool, &definition("TRANSMISSION")).await;
     assert!(
-        matches!(duplicate, Err(SaveDownloadClientError::NameTaken(_))),
+        matches!(duplicate, Err(SaveProviderError::NameTaken(_))),
         "names are unique ignoring case: {duplicate:?}"
     );
 
@@ -117,7 +117,7 @@ async fn download_clients_round_trip_with_unique_names_and_real_tags(pool: PgPoo
     tagged.tags = vec![99];
     let missing = downloads::update_download_client(&pool, id, &tagged).await;
     assert!(
-        matches!(missing, Err(SaveDownloadClientError::MissingTags(ref tags)) if tags == &[99]),
+        matches!(missing, Err(SaveProviderError::MissingTags(ref tags)) if tags == &[99]),
         "{missing:?}"
     );
     let tag = sqlx::query_scalar!("INSERT INTO tags (label) VALUES ('hd') RETURNING id")

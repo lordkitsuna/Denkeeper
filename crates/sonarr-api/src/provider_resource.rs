@@ -1,8 +1,9 @@
-//! Download client resources (`Sonarr.Api.V5/DownloadClient`, `Provider`)
-//! and the field lists they carry (`Sonarr.Http/ClientSchema/Field`).
+//! Provider resources (`Sonarr.Api.V5/Provider`): download clients and
+//! indexers, and the field lists they carry (`Sonarr.Http/ClientSchema/Field`).
 
 use serde::Deserialize;
 use serde::Serialize;
+use serde_json::Map;
 use serde_json::Value;
 use sonarr_provider::FieldValue;
 
@@ -92,11 +93,12 @@ impl FieldResource {
     }
 }
 
-/// Upstream's `DownloadClientResource`. `message` is never set by the
-/// clients here, so it is left out.
+/// Upstream's `ProviderResource` with the kind's own properties
+/// (`DownloadClientResource`, `IndexerResource`) flattened in. `message` is
+/// never set by the providers here, so it is left out.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DownloadClientResource {
+pub struct ProviderResource {
     pub id: i32,
     pub name: String,
     pub fields: Vec<FieldResource>,
@@ -105,29 +107,23 @@ pub struct DownloadClientResource {
     pub config_contract: String,
     pub info_link: String,
     pub tags: Vec<i32>,
-    pub presets: Vec<DownloadClientResource>,
-    pub enable: bool,
-    pub protocol: String,
-    pub priority: i32,
-    pub remove_completed_downloads: bool,
-    pub remove_failed_downloads: bool,
+    pub presets: Vec<ProviderResource>,
+    #[serde(flatten)]
+    pub options: Map<String, Value>,
 }
 
-/// A download client as sent to create, update or test one. Missing values
-/// take C#'s defaults, as upstream's binder gives them.
+/// A provider as sent to create, update or test one; the kind's own
+/// properties are read from the same body by the kind. Missing values take
+/// C#'s defaults, as upstream's binder gives them.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct DownloadClientRequest {
+pub struct ProviderRequest {
     pub id: i32,
     pub name: Option<String>,
     pub fields: Option<Vec<FieldRequest>>,
     pub implementation: Option<String>,
     pub config_contract: Option<String>,
     pub tags: Option<Vec<i32>>,
-    pub enable: bool,
-    pub priority: i32,
-    pub remove_completed_downloads: bool,
-    pub remove_failed_downloads: bool,
 }
 
 /// A field as sent: only `name` and `value` are read.
@@ -138,17 +134,14 @@ pub struct FieldRequest {
     pub value: Value,
 }
 
-/// Upstream's `DownloadClientBulkResource`.
+/// Upstream's `ProviderBulkResource`; the kind's own properties are read
+/// from the same body by the kind.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct DownloadClientBulkRequest {
+pub struct ProviderBulkRequest {
     pub ids: Vec<i32>,
     pub tags: Option<Vec<i32>>,
     pub apply_tags: Option<String>,
-    pub enable: Option<bool>,
-    pub priority: Option<i32>,
-    pub remove_completed_downloads: Option<bool>,
-    pub remove_failed_downloads: Option<bool>,
 }
 
 /// Upstream's `ProviderTestAllResult`.
