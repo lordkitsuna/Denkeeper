@@ -21,7 +21,7 @@ use crate::api::query::Query;
 use crate::api::series_edit::read_body;
 use crate::search::grab::{GrabError, GrabRequest, grab};
 use crate::search::release_search::{
-    ReleaseDecision, SearchError, SearchTarget, interactive_search, quality_rank,
+    ReleaseDecision, SearchError, SearchTarget, interactive_search,
 };
 
 /// How recently an episode aired to use the client's recent priority
@@ -167,7 +167,7 @@ fn resource(decision: &ReleaseDecision, views: &[EpisodeView], weight: i32) -> R
             rejections,
         },
         history: None,
-        quality_weight: quality_rank(decision),
+        quality_weight: decision.quality_weight,
         languages,
         mapped_season_number: episodes.first().map(|episode| episode.season_number),
         mapped_episode_numbers: episodes

@@ -135,6 +135,21 @@ impl QualityProfile {
     }
 }
 
+impl QualityProfile {
+    /// Upstream's `IsUpgradeAllowed`: false only for a quality or score
+    /// upgrade under a profile that doesn't allow upgrades.
+    #[must_use]
+    pub fn is_upgrade_allowed(&self, current: Scored<'_>, new: Scored<'_>) -> bool {
+        if is_revision_upgrade(current.quality, new.quality) {
+            return true;
+        }
+        let quality_upgrade =
+            self.compare_models(new.quality, current.quality) == Ordering::Greater;
+        let score_upgrade = new.format_score > current.format_score;
+        !(quality_upgrade || score_upgrade) || self.upgrade_allowed
+    }
+}
+
 /// Upstream's `IsRevisionUpgrade`: same quality, higher revision.
 #[must_use]
 pub fn is_revision_upgrade(current: &QualityModel, new: &QualityModel) -> bool {
@@ -254,5 +269,18 @@ mod tests {
             Err(UpgradeRejection::UpgradesNotAllowed)
         );
         assert_eq!(profile.effective_cutoff_label(), "HDTV-720p");
+        let bluray = model(Quality::BLURAY_720P, 1);
+        assert!(
+            !profile.is_upgrade_allowed(scored(&hdtv), scored(&bluray)),
+            "a quality upgrade"
+        );
+        assert!(
+            profile.is_upgrade_allowed(scored(&hdtv), scored(&model(Quality::HDTV_720P, 2))),
+            "a proper"
+        );
+        assert!(
+            profile.is_upgrade_allowed(scored(&bluray), scored(&hdtv)),
+            "not an upgrade at all"
+        );
     }
 }

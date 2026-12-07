@@ -1,15 +1,16 @@
 //! Interactive release search (upstream's `ReleaseSearchService` with the
 //! search side of `DownloadDecisionMaker`): criteria from the library,
 //! every enabled indexer at once, each release matched (D21) and judged.
-//! Rejections come from matching and seeders only until quality profiles
-//! exist (7d).
+//! Matching and seeders first, then the series' quality profile (D24).
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::Datelike;
+use sonarr_db::downloads;
 use sonarr_db::indexers::{self, IndexerRow};
 use sonarr_db::library::{self, EpisodeFilter, EpisodeView, SeriesSearchInfo, SeriesType};
+use sonarr_db::profiles;
 use sonarr_db::sqlx::PgPool;
 use sonarr_indexers::{
     Indexer, ReleaseInfo, SearchCriteria, SearchKind, SeriesIds, clean_scene_title,
@@ -19,7 +20,10 @@ use sonarr_matching::find_series::{IndexerIds, SeriesMatch, find_series};
 use sonarr_matching::library::{SeriesIdentity, SeriesLibrary};
 use sonarr_parser::parsed_episode_info::ParsedEpisodeInfo;
 use sonarr_parser::title_parser::parse_title;
+use sonarr_profiles::{ProperDownloadTypes, QualityProfile};
 use tokio::task::JoinSet;
+
+use crate::search::profile_specs::{self, Queued, SeriesFacts, Subject};
 
 /// What to search for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +78,21 @@ pub struct ReleaseDecision {
     pub episode_requested: bool,
     pub download_allowed: bool,
     pub rejections: Vec<Rejection>,
+    /// Upstream's `qualityWeight`: the profile's index ×100, then `REAL`
+    /// ×10 and the version.
+    pub quality_weight: i32,
+    ranking: Ranking,
+}
+
+/// What upstream's `DownloadDecisionComparer` reads beyond the release.
+#[derive(Debug, Clone, Copy, Default)]
+struct Ranking {
+    quality_index: usize,
+    anime: bool,
+    episode_count: usize,
+    first_episode_number: i32,
+    /// Bytes for the runtime at the quality's preferred size, when known.
+    preferred_size: Option<i64>,
 }
 
 impl ReleaseDecision {
@@ -163,6 +182,39 @@ pub async fn interactive_search(
 
     let identities = library::series_identities(pool).await?;
     let series_library = library::series_library(pool, series_id).await?;
+    let profile = profiles::quality_profile(pool, series.quality_profile_id)
+        .await?
+        .ok_or_else(|| {
+            SearchError::Failed(format!(
+                "Quality profile with ID {} does not exist",
+                series.quality_profile_id
+            ))
+        })?;
+    let all_episodes: HashMap<i32, EpisodeView> = library::episode_views(
+        pool,
+        &EpisodeFilter {
+            series_ids: Some(vec![series_id]),
+            ..EpisodeFilter::default()
+        },
+    )
+    .await?
+    .into_iter()
+    .map(|episode| (episode.id, episode))
+    .collect();
+    let file_qualities: HashMap<i32, _> = library::episode_file_qualities(pool, series_id)
+        .await?
+        .into_iter()
+        .filter_map(|(id, quality)| Some((id, profile_specs::file_quality(&quality)?)))
+        .collect();
+    let queued = queued_downloads(pool, series_id).await?;
+    let facts = SeriesFacts {
+        profile: &profile,
+        runtime: series.runtime,
+        episodes: &all_episodes,
+        file_qualities: &file_qualities,
+        queued: &queued,
+        propers: ProperDownloadTypes::default(),
+    };
     let mut decisions = Vec::new();
     for search in &searches {
         let releases = dispatch(&indexers, &search.criteria).await;
@@ -173,6 +225,8 @@ pub async fn interactive_search(
                     target: identities.iter().find(|identity| identity.id == series_id),
                     library: series_library.as_ref(),
                     search,
+                    facts: &facts,
+                    anime: series.series_type == SeriesType::Anime,
                 },
                 indexer,
                 release,
@@ -182,6 +236,28 @@ pub async fn interactive_search(
     let mut decisions = dedupe(decisions);
     prioritize(&mut decisions);
     Ok(decisions)
+}
+
+/// The series' downloads in the queue with the quality their titles show
+/// (upstream's queue holds the parsed release).
+async fn queued_downloads(pool: &PgPool, series_id: i32) -> Result<Vec<Queued>, SearchError> {
+    Ok(downloads::queue_downloads(pool)
+        .await?
+        .into_iter()
+        .filter(|tracked| tracked.series_id == Some(series_id) && !tracked.episode_ids.is_empty())
+        .filter_map(|tracked| {
+            let title = tracked
+                .matched_title
+                .as_deref()
+                .unwrap_or(&tracked.view.title);
+            let parsed = parse_title(title)?;
+            Some(Queued {
+                episode_ids: tracked.episode_ids,
+                quality: parsed.quality,
+                failed_pending: tracked.state == "failedPending",
+            })
+        })
+        .collect())
 }
 
 /// Upstream's `EpisodeSearch` branching, without scene numbering.
@@ -430,6 +506,8 @@ struct DecisionContext<'a> {
     target: Option<&'a SeriesIdentity>,
     library: Option<&'a SeriesLibrary>,
     search: &'a Search,
+    facts: &'a SeriesFacts<'a>,
+    anime: bool,
 }
 
 /// Upstream's search decision for one release: parse, map to the searched
@@ -446,6 +524,8 @@ fn decide(context: &DecisionContext<'_>, source: Source, release: ReleaseInfo) -
         episode_requested: false,
         download_allowed: false,
         rejections: Vec::new(),
+        quality_weight: 0,
+        ranking: Ranking::default(),
         release,
     };
     let Some(parsed) = parse_title(&decision.release.title)
@@ -514,6 +594,9 @@ fn decide(context: &DecisionContext<'_>, source: Source, release: ReleaseInfo) -
             }
         }
     }
+    if decision.download_allowed {
+        judge_by_profile(context, &mut decision, &parsed);
+    }
     if let (Some(minimum), Some(seeders)) = (source.minimum_seeders, decision.release.seeders) {
         if seeders < minimum {
             decision.rejections.push(Rejection::permanent(
@@ -548,38 +631,194 @@ fn dedupe(decisions: Vec<ReleaseDecision>) -> Vec<ReleaseDecision> {
     kept
 }
 
-/// Approved first, then better quality and revision, more seeders, fewer
-/// episodes for a requested one... a simplified upstream
-/// `DownloadDecisionComparer` until quality profiles exist: quality, then
-/// indexer priority, then seeders, then newer.
-fn prioritize(decisions: &mut [ReleaseDecision]) {
-    decisions.sort_by(|a, b| {
-        b.approved()
-            .cmp(&a.approved())
-            .then_with(|| quality_rank(b).cmp(&quality_rank(a)))
-            .then_with(|| a.indexer_priority.cmp(&b.indexer_priority))
-            .then_with(|| {
-                b.release
-                    .seeders
-                    .unwrap_or(0)
-                    .cmp(&a.release.seeders.unwrap_or(0))
+/// The profile's specifications, `qualityWeight` and what ordering reads.
+fn judge_by_profile(
+    context: &DecisionContext<'_>,
+    decision: &mut ReleaseDecision,
+    parsed: &ParsedEpisodeInfo,
+) {
+    let facts = context.facts;
+    let quality = parsed.quality;
+    let subject = Subject {
+        quality: &quality,
+        full_season: parsed.full_season,
+        special: parsed.special,
+        size: decision.release.size,
+        publish_date: decision.release.publish_date,
+        episode_ids: &decision.episode_ids,
+    };
+    for (reason, message) in profile_specs::profile_rejections(facts, &subject) {
+        decision
+            .rejections
+            .push(Rejection::permanent(reason, message));
+    }
+    let quality_index = facts.profile.index_of(quality.quality.id, false).index;
+    decision.quality_weight = i32::try_from(quality_index).unwrap_or(i32::MAX / 100) * 100
+        + quality.revision.real * 10
+        + quality.revision.version;
+    let episodes: Vec<&EpisodeView> = decision
+        .episode_ids
+        .iter()
+        .filter_map(|id| facts.episodes.get(id))
+        .collect();
+    let runtime: i32 = if episodes.is_empty() {
+        facts.runtime
+    } else {
+        episodes
+            .iter()
+            .map(|episode| {
+                episode
+                    .runtime
+                    .filter(|minutes| *minutes > 0)
+                    .unwrap_or(facts.runtime)
             })
-            .then_with(|| b.release.publish_date.cmp(&a.release.publish_date))
-            .then(Ordering::Equal)
+            .sum()
+    };
+    decision.ranking = Ranking {
+        quality_index,
+        anime: context.anime,
+        episode_count: decision.episode_ids.len(),
+        first_episode_number: episodes
+            .iter()
+            .map(|episode| episode.episode_number)
+            .min()
+            .unwrap_or(0),
+        preferred_size: preferred_size(facts.profile, &quality, runtime),
+    };
+}
+
+/// Bytes at the quality's preferred size for `runtime` minutes.
+fn preferred_size(
+    profile: &QualityProfile,
+    quality: &sonarr_parser::quality::QualityModel,
+    runtime: i32,
+) -> Option<i64> {
+    let preferred = profile.sizes_for(quality.quality).preferred_size?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "at most 1000 MB per minute"
+    )]
+    let per_minute = (preferred * 1024.0 * 1024.0) as i64;
+    (runtime > 0).then(|| per_minute * i64::from(runtime))
+}
+
+/// Upstream's `PrioritizeDecisions`: per series in order of appearance, best
+/// first by `DownloadDecisionComparer`; releases of no series after them in
+/// their order.
+fn prioritize(decisions: &mut [ReleaseDecision]) {
+    let mut series_order: Vec<i32> = Vec::new();
+    for decision in decisions.iter() {
+        if let Some(id) = decision.series_id {
+            if !series_order.contains(&id) {
+                series_order.push(id);
+            }
+        }
+    }
+    let rank = |decision: &ReleaseDecision| match decision.series_id {
+        Some(id) => series_order
+            .iter()
+            .position(|known| *known == id)
+            .unwrap_or(0),
+        None => series_order.len(),
+    };
+    decisions.sort_by(|a, b| {
+        rank(a).cmp(&rank(b)).then_with(|| {
+            if a.series_id.is_some() {
+                compare_decisions(b, a)
+            } else {
+                Ordering::Equal
+            }
+        })
     });
 }
 
-/// The quality's place in upstream's default order, then its revision:
-/// what `qualityWeight` shows until profiles exist.
-pub fn quality_rank(decision: &ReleaseDecision) -> i32 {
-    let Some(parsed) = &decision.parsed else {
-        return 0;
+/// Upstream's `DownloadDecisionComparer` (greater is better): quality and
+/// revision, custom format score (always 0), protocol (D24: one), season
+/// packs, episode count, first episode number, indexer priority, seeders
+/// and peers for torrents, age for usenet, size near the preferred one.
+fn compare_decisions(a: &ReleaseDecision, b: &ReleaseDecision) -> Ordering {
+    let (x, y) = (&a.ranking, &b.ranking);
+    let quality = || {
+        x.quality_index.cmp(&y.quality_index).then_with(|| {
+            let revision = |decision: &ReleaseDecision| {
+                decision
+                    .parsed
+                    .as_ref()
+                    .map(|parsed| parsed.quality.revision)
+            };
+            revision(a).cmp(&revision(b))
+        })
     };
-    let quality = parsed.quality;
-    let index = sonarr_parser::quality::Quality::ALL
-        .iter()
-        .position(|known| *known == quality.quality)
-        .and_then(|index| i32::try_from(index).ok())
-        .unwrap_or(0);
-    index * 100 + quality.revision.real * 10 + quality.revision.version
+    let full_season = |decision: &ReleaseDecision| {
+        decision
+            .parsed
+            .as_ref()
+            .is_some_and(|parsed| parsed.full_season)
+    };
+    let episode_count = || {
+        full_season(a).cmp(&full_season(b)).then_with(|| {
+            if x.anime && y.anime {
+                x.episode_count.cmp(&y.episode_count)
+            } else {
+                y.episode_count.cmp(&x.episode_count)
+            }
+        })
+    };
+    let torrent = |decision: &ReleaseDecision| {
+        decision.release.protocol == sonarr_indexers::DownloadProtocol::Torrent
+    };
+    let peers = || {
+        if !(torrent(a) && torrent(b)) {
+            return Ordering::Equal;
+        }
+        let log = |count: Option<i32>| count.filter(|count| *count > 0).map_or(0, log10_rounded);
+        log(a.release.seeders)
+            .cmp(&log(b.release.seeders))
+            .then_with(|| log(a.release.peers).cmp(&log(b.release.peers)))
+    };
+    let age = || {
+        if torrent(a) || torrent(b) {
+            return Ordering::Equal;
+        }
+        age_score(a).cmp(&age_score(b))
+    };
+    let size = |decision: &ReleaseDecision| {
+        const STEP: i64 = 200 * 1024 * 1024;
+        match decision.ranking.preferred_size {
+            Some(preferred) => -((decision.release.size - preferred) / STEP * STEP).abs(),
+            None => decision.release.size / STEP * STEP,
+        }
+    };
+    quality()
+        .then_with(episode_count)
+        .then_with(|| y.first_episode_number.cmp(&x.first_episode_number))
+        .then_with(|| b.indexer_priority.cmp(&a.indexer_priority))
+        .then_with(peers)
+        .then_with(age)
+        .then_with(|| size(a).cmp(&size(b)))
+}
+
+#[expect(clippy::cast_possible_truncation, reason = "log10 of an i32")]
+fn log10_rounded(count: i32) -> i32 {
+    f64::from(count).log10().round() as i32
+}
+
+/// Upstream's `CompareAgeIfUsenet` score: newer is better.
+fn age_score(decision: &ReleaseDecision) -> i64 {
+    let age = chrono::Utc::now() - decision.release.publish_date;
+    if age.num_minutes() < 60 {
+        1000
+    } else if age.num_hours() <= 24 {
+        100
+    } else if age.num_days() <= 7 {
+        10
+    } else {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_precision_loss,
+            reason = "days"
+        )]
+        let score = -((age.num_days() as f64).log10().round() as i64);
+        score
+    }
 }

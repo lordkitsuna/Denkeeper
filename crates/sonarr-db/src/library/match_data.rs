@@ -153,6 +153,9 @@ pub struct SeriesSearchInfo {
     pub tvrage_id: Option<i32>,
     pub tvmaze_id: Option<i32>,
     pub imdb_id: Option<String>,
+    pub quality_profile_id: i32,
+    /// Minutes; 0 when unknown.
+    pub runtime: i32,
 }
 
 /// One series' search info; `None` if there is no such series.
@@ -163,6 +166,7 @@ pub async fn series_search_info(
     let row = sqlx::query!(
         r#"
         SELECT s.id, s.title, s.series_type AS "series_type: SeriesType",
+               s.quality_profile_id, COALESCE(s.runtime, 0) AS "runtime!",
                array(SELECT t.tag_id FROM series_tags t WHERE t.series_id = s.id ORDER BY t.tag_id) AS "tags!",
                array(SELECT a.title FROM alternate_titles a WHERE a.series_id = s.id ORDER BY a.id) AS "alternate_titles!",
                (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,
@@ -189,5 +193,7 @@ pub async fn series_search_info(
         tvrage_id: number(row.tvrage_id),
         tvmaze_id: number(row.tvmaze_id),
         imdb_id: row.imdb_id,
+        quality_profile_id: row.quality_profile_id,
+        runtime: row.runtime,
     }))
 }

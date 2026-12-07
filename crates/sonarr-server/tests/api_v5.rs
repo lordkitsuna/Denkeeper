@@ -1602,6 +1602,14 @@ async fn editing_a_series_applies_upstream_fields_seasons_and_season_type(pool: 
         reply.body[2]["errorMessage"],
         "This series has no 'nope' season type; it has: official, dvd, absolute"
     );
+    let mut unknown = updated.body.clone();
+    unknown["qualityProfileId"] = json!(999);
+    let reply = send(&app, "PUT", &uri, Some(unknown)).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        first_validation_failure(&spec, &reply.body)["errorMessage"],
+        "Quality Profile does not exist"
+    );
 
     let missing = send(
         &app,
@@ -2429,11 +2437,16 @@ async fn indexers_are_validated_tested_and_masked(pool: PgPool) {
     assert_eq!(listed.body, json!([]));
 }
 
+/// A 1 GiB release: within every default size for a 22-minute episode.
 fn torznab_item(guid: &str, title: &str, seeders: i32) -> String {
+    torznab_sized(guid, title, seeders, 1 << 30)
+}
+
+fn torznab_sized(guid: &str, title: &str, seeders: i32, size: i64) -> String {
     format!(
         r#"<item><title>{title}</title><guid>{guid}</guid>
 <pubDate>Sat, 14 Mar 2015 17:10:42 -0400</pubDate>
-<enclosure url="http://example.invalid/{guid}.torrent" length="1000" type="application/x-bittorrent"/>
+<enclosure url="http://example.invalid/{guid}.torrent" length="{size}" type="application/x-bittorrent"/>
 <torznab:attr name="seeders" value="{seeders}"/><torznab:attr name="peers" value="{}"/></item>"#,
         seeders + 2
     )
@@ -2479,6 +2492,13 @@ async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
             torznab_item("stranger", "Unknown.Show.S01E03.720p.HDTV-GRP", 50),
             torznab_item("lonely", "Possible.Agents.S01E03.1080p.WEB-DL-LONE", 0),
             torznab_item("noise", "[nothing]", 5),
+            torznab_item("uhd", "Possible.Agents.S01E03.2160p.WEB-DL-GRP", 50),
+            torznab_sized(
+                "tiny",
+                "Possible.Agents.S01E03.720p.HDTV.x264-TINY",
+                50,
+                1000,
+            ),
         ]);
     });
     let created = send(
@@ -2505,7 +2525,7 @@ async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     spec.check("get", "/api/v5/release", reply.status, &reply.body);
     let releases = reply.body.as_array().unwrap();
-    assert_eq!(releases.len(), 5, "{}", reply.body);
+    assert_eq!(releases.len(), 7, "{}", reply.body);
     let by_guid = |guid: &str| {
         releases
             .iter()
@@ -2521,8 +2541,18 @@ async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
             .collect()
     };
 
-    // The wanted release comes first: approved, mapped, requested.
-    assert_eq!(releases[0]["release"]["guid"], "wanted", "{}", reply.body);
+    // Upstream's order: the series' releases by the profile's quality order
+    // (an earlier episode first among equals), then what matched no series.
+    let order: Vec<&str> = releases
+        .iter()
+        .map(|r| r["release"]["guid"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "uhd", "other", "lonely", "wanted", "tiny", "stranger", "noise"
+        ]
+    );
     let wanted = by_guid("wanted");
     assert_eq!(wanted["decision"]["approved"], true);
     assert_eq!(wanted["mappedSeriesId"], show.series);
@@ -2537,7 +2567,18 @@ async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
         wanted["parsedInfo"]["quality"]["quality"]["name"],
         "HDTV-720p"
     );
-    assert_eq!(wanted["releaseWeight"], 0);
+    assert_eq!(wanted["releaseWeight"], 3);
+    assert_eq!(
+        wanted["qualityWeight"], 601,
+        "HDTV-720p is the profile's 7th entry"
+    );
+
+    // The "Any" profile wants neither 2160p nor a 1000-byte episode.
+    assert_eq!(reasons("uhd"), ["qualityNotWanted"]);
+    assert_eq!(
+        by_guid("tiny")["decision"]["rejections"][0]["message"],
+        "1000.0 B is smaller than minimum allowed 66.0 MB (for 22min)"
+    );
 
     assert_eq!(reasons("other"), ["wrongEpisode"]);
     assert_eq!(
@@ -2589,6 +2630,58 @@ async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
         .rfind(|q| q.contains("t=tvsearch"))
         .unwrap();
     assert!(last.contains("season=1") && !last.contains("ep="), "{last}");
+
+    // A file on disk meets the profile's cutoff (upgrades off: the first
+    // allowed quality, SDTV).
+    let mut connection = pool.acquire().await.unwrap();
+    let file = sonarr_db::library::NewEpisodeFile {
+        series_id: show.series,
+        relative_path: "Season 01/E03.mkv".to_owned(),
+        size: 1 << 30,
+        scene_name: None,
+        release_group: None,
+        quality: json!({"quality": {"id": 4}, "revision": {"version": 1, "real": 0}}),
+    };
+    sonarr_db::library::insert_episode_file(
+        &mut connection,
+        &file,
+        &[sonarr_db::library::Coverage {
+            episode_id: i32::try_from(episode).unwrap(),
+            part: 0,
+        }],
+    )
+    .await
+    .unwrap();
+    let reply = send(
+        &app,
+        "GET",
+        &format!("/api/v5/release?episodeId={episode}"),
+        None,
+    )
+    .await;
+    let releases = reply.body.as_array().unwrap();
+    let wanted = releases
+        .iter()
+        .find(|r| r["release"]["guid"] == "wanted")
+        .unwrap();
+    assert_eq!(
+        wanted["decision"]["rejections"][0]["message"], "Existing file meets cutoff: SDTV",
+        "{wanted}"
+    );
+    let other = releases
+        .iter()
+        .find(|r| r["release"]["guid"] == "lonely")
+        .unwrap();
+    let reasons: Vec<&str> = other["decision"]["rejections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        reasons,
+        ["qualityUpgradesDisabled", "diskCutoffMet", "minimumSeeders"]
+    );
 }
 
 const TORRENT: &[u8] =
