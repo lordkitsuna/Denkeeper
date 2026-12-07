@@ -11,6 +11,7 @@ mod history_routes;
 mod indexer_provider;
 mod parse_routes;
 mod provider_routes;
+mod quality_routes;
 mod query;
 mod queue_routes;
 mod release_routes;

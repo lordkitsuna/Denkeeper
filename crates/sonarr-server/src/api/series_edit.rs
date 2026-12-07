@@ -14,6 +14,7 @@ use sonarr_api::{
     SeriesRequest, parse_new_item_monitor, parse_series_type,
 };
 use sonarr_db::library::{self, EpisodeFilter, SeasonEdit, SeriesEdit};
+use sonarr_db::profiles;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
@@ -92,6 +93,13 @@ pub async fn update(
             "QualityProfileId",
             "GreaterThanValidator",
             "'Quality Profile Id' must be greater than '0'.".to_owned(),
+            json!(request.quality_profile_id),
+        );
+    } else if !profiles::quality_profile_exists(&api.pool, request.quality_profile_id).await? {
+        failures.add(
+            "QualityProfileId",
+            "QualityProfileExistsValidator",
+            "Quality Profile does not exist".to_owned(),
             json!(request.quality_profile_id),
         );
     }

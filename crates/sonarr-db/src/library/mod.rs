@@ -15,7 +15,7 @@ pub use episode::{
     episodes_by_external_id, episodes_numbered, insert_episode, set_episode_external_id,
     update_episode,
 };
-pub use episode_file::{Coverage, NewEpisodeFile, insert_episode_file};
+pub use episode_file::{Coverage, NewEpisodeFile, episode_file_qualities, insert_episode_file};
 pub use library_view::{
     EpisodeFilter, EpisodeView, SeasonStatistics, SeasonTypeView, SeasonView, SeriesView,
     episode_views, season_statistics, season_type_views, season_views, series_views,

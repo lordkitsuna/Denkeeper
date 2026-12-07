@@ -1,0 +1,752 @@
+//! The decision engine's quality profile specifications (upstream's
+//! `QualityAllowedByProfile`, `AcceptableSize`, `UpgradeAllowed`,
+//! `UpgradeDisk` and `Queue` specifications; D24). Pure functions over what
+//! the search loaded.
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, Duration, Utc};
+use serde_json::Value;
+use sonarr_db::library::EpisodeView;
+use sonarr_parser::quality::{Quality, QualityModel, Revision};
+use sonarr_profiles::upgradable::{Scored, is_revision_upgrade};
+use sonarr_profiles::{ProperDownloadTypes, QualityProfile, UpgradeRejection};
+
+/// Minutes upstream assumes for a new show's first season with no runtime.
+const NEW_SHOW_RUNTIME: i32 = 45;
+
+/// A download in the queue, as the queue spec reads it.
+#[derive(Debug, Clone)]
+pub struct Queued {
+    pub episode_ids: Vec<i32>,
+    pub quality: QualityModel,
+    /// Upstream skips these: failed and about to be replaced.
+    pub failed_pending: bool,
+}
+
+/// What the series brings to every decision of one search.
+pub struct SeriesFacts<'a> {
+    pub profile: &'a QualityProfile,
+    /// Minutes; 0 when unknown.
+    pub runtime: i32,
+    /// Every episode of the series by id.
+    pub episodes: &'a HashMap<i32, EpisodeView>,
+    /// File quality by episode file id.
+    pub file_qualities: &'a HashMap<i32, QualityModel>,
+    pub queued: &'a [Queued],
+    pub propers: ProperDownloadTypes,
+}
+
+/// The release being judged.
+pub struct Subject<'a> {
+    pub quality: &'a QualityModel,
+    pub full_season: bool,
+    pub special: bool,
+    /// Bytes; 0 when the indexer didn't say.
+    pub size: i64,
+    pub publish_date: DateTime<Utc>,
+    /// The matched episodes, in release order.
+    pub episode_ids: &'a [i32],
+}
+
+/// One rejection: API v5's reason and upstream's message.
+pub type Failure = (&'static str, String);
+
+/// Every profile specification's rejection, in upstream's order.
+#[must_use]
+pub fn profile_rejections(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Vec<Failure> {
+    let episodes: Vec<&EpisodeView> = subject
+        .episode_ids
+        .iter()
+        .filter_map(|id| facts.episodes.get(id))
+        .collect();
+    let mut failures = Vec::new();
+    failures.extend(quality_allowed(facts.profile, subject.quality));
+    failures.extend(acceptable_size(facts, subject, &episodes));
+    failures.extend(upgrade_allowed(facts, subject, &episodes));
+    failures.extend(upgrade_disk(facts, subject, &episodes));
+    failures.extend(queue(facts, subject));
+    failures
+}
+
+fn scored(quality: &QualityModel) -> Scored<'_> {
+    Scored {
+        quality,
+        format_score: 0,
+    }
+}
+
+/// Upstream's `QualityModel.ToString`: `HDTV-720p v2 Real:1`.
+#[must_use]
+pub fn quality_label(quality: &QualityModel) -> String {
+    format!(
+        "{} {}",
+        quality.quality.name,
+        revision_label(&quality.revision)
+    )
+}
+
+fn revision_label(revision: &Revision) -> String {
+    if revision.real > 0 {
+        format!("v{} Real:{}", revision.version, revision.real)
+    } else {
+        format!("v{}", revision.version)
+    }
+}
+
+fn quality_allowed(profile: &QualityProfile, quality: &QualityModel) -> Option<Failure> {
+    (!profile.entry_for(quality.quality).allowed).then(|| {
+        (
+            "qualityNotWanted",
+            format!("{} is not wanted in profile", quality.quality.name),
+        )
+    })
+}
+
+/// MB to bytes, as upstream's `Megabytes()` on a double.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "sizes are at most 1000 MB per minute"
+)]
+fn megabytes(value: f64) -> i64 {
+    (value * 1024.0 * 1024.0) as i64
+}
+
+/// Upstream's `SizeSuffix`: `1.5 GB`.
+#[must_use]
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a display figure"
+)]
+pub fn size_suffix(bytes: i64) -> String {
+    const SUFFIXES: [&str; 7] = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
+    if bytes == 0 {
+        return "0 B".to_owned();
+    }
+    if bytes < 0 {
+        return format!("-{}", size_suffix(bytes.saturating_abs()));
+    }
+    let magnitude = ((bytes as f64).ln() / 1024f64.ln()) as usize;
+    let adjusted = bytes as f64 / 1024f64.powi(magnitude as i32);
+    format!(
+        "{adjusted:.1} {}",
+        SUFFIXES[magnitude.min(SUFFIXES.len() - 1)]
+    )
+}
+
+/// The runtime upstream judges sizes by: each episode's, else the series',
+/// which for a new show's first season with none known is 45 minutes.
+fn runtime(facts: &SeriesFacts<'_>, subject: &Subject<'_>, episodes: &[&EpisodeView]) -> i32 {
+    let mut series_runtime = facts.runtime;
+    if series_runtime == 0 {
+        let first_season = facts
+            .episodes
+            .values()
+            .filter(|episode| episode.season_number > 0)
+            .map(|episode| episode.season_number)
+            .min();
+        let pilot = first_season.and_then(|season| {
+            facts
+                .episodes
+                .values()
+                .filter(|episode| episode.season_number == season)
+                .min_by_key(|episode| episode.episode_number)
+        });
+        if let (Some(pilot), Some(first)) = (pilot, episodes.first()) {
+            if first.season_number == pilot.season_number {
+                let grace_end =
+                    pilot.air_date_utc.unwrap_or(subject.publish_date) + Duration::hours(24);
+                if episodes
+                    .iter()
+                    .all(|episode| episode.air_date_utc.is_none_or(|aired| aired < grace_end))
+                {
+                    series_runtime = NEW_SHOW_RUNTIME;
+                }
+            }
+        }
+    }
+    episodes
+        .iter()
+        .map(|episode| {
+            episode
+                .runtime
+                .filter(|minutes| *minutes > 0)
+                .unwrap_or(series_runtime)
+        })
+        .sum()
+}
+
+fn acceptable_size(
+    facts: &SeriesFacts<'_>,
+    subject: &Subject<'_>,
+    episodes: &[&EpisodeView],
+) -> Option<Failure> {
+    if subject.special || subject.size == 0 {
+        return None;
+    }
+    let runtime = runtime(facts, subject, episodes);
+    if runtime == 0 {
+        return Some((
+            "unknownRuntime",
+            "Runtime of all episodes is 0, unable to validate size until it is available"
+                .to_owned(),
+        ));
+    }
+    let item = facts.profile.sizes_for(subject.quality.quality);
+    let runtime_message = || {
+        if episodes.len() == 1 {
+            format!("{runtime}min")
+        } else {
+            format!("{} episodes totalling {runtime}min", episodes.len())
+        }
+    };
+    if let Some(min) = item.min_size {
+        let minimum = megabytes(min) * i64::from(runtime);
+        if subject.size < minimum {
+            return Some((
+                "belowMinimumSize",
+                format!(
+                    "{} is smaller than minimum allowed {} (for {})",
+                    size_suffix(subject.size),
+                    size_suffix(minimum),
+                    runtime_message()
+                ),
+            ));
+        }
+    }
+    if let Some(max) = item.max_size.filter(|max| *max != 0.0) {
+        let maximum = megabytes(max) * i64::from(runtime);
+        if subject.size > maximum {
+            return Some((
+                "aboveMaximumSize",
+                format!(
+                    "{} is larger than maximum allowed {} (for {})",
+                    size_suffix(subject.size),
+                    size_suffix(maximum),
+                    runtime_message()
+                ),
+            ));
+        }
+    }
+    None
+}
+
+fn files<'a>(facts: &'a SeriesFacts<'_>, episodes: &[&EpisodeView]) -> Vec<&'a QualityModel> {
+    episodes
+        .iter()
+        .filter_map(|episode| episode.episode_file_id)
+        .filter_map(|id| facts.file_qualities.get(&id))
+        .collect()
+}
+
+fn upgrade_allowed(
+    facts: &SeriesFacts<'_>,
+    subject: &Subject<'_>,
+    episodes: &[&EpisodeView],
+) -> Option<Failure> {
+    files(facts, episodes)
+        .into_iter()
+        .any(|file| {
+            !facts
+                .profile
+                .is_upgrade_allowed(scored(file), scored(subject.quality))
+        })
+        .then(|| {
+            (
+                "qualityUpgradesDisabled",
+                "Existing file and the Quality profile does not allow upgrades".to_owned(),
+            )
+        })
+}
+
+fn upgrade_disk(
+    facts: &SeriesFacts<'_>,
+    subject: &Subject<'_>,
+    episodes: &[&EpisodeView],
+) -> Option<Failure> {
+    let profile = facts.profile;
+    if subject.full_season {
+        let total = episodes.len();
+        if total == 0 {
+            return None;
+        }
+        let existing = files(facts, episodes);
+        if existing.is_empty() {
+            return None;
+        }
+        let missing = episodes
+            .iter()
+            .filter(|episode| episode.episode_file_id.is_none())
+            .count();
+        let upgradable = existing
+            .iter()
+            .filter(|file| {
+                profile.cutoff_not_met(scored(file), Some(subject.quality))
+                    && profile
+                        .is_upgradable(scored(file), scored(subject.quality), facts.propers)
+                        .is_ok()
+            })
+            .count();
+        let upgraded = missing + upgradable;
+        // Upstream's default season pack upgrade mode, "all" (D24).
+        if upgraded == total {
+            return None;
+        }
+        #[expect(clippy::cast_precision_loss, reason = "episode counts")]
+        let percentage = upgraded as f64 / total as f64 * 100.0;
+        return Some((
+            "diskNotUpgrade",
+            format!(
+                "Season pack does not meet the upgrade criteria. Upgradable: {upgraded}/{total} ({}%), Mode: All, Threshold: 100%",
+                trim_percentage(percentage)
+            ),
+        ));
+    }
+    for file in files(facts, episodes) {
+        if !profile.cutoff_not_met(scored(file), Some(subject.quality)) {
+            return Some((
+                "diskCutoffMet",
+                format!(
+                    "Existing file meets cutoff: {}",
+                    profile.effective_cutoff_label()
+                ),
+            ));
+        }
+        if let Err(rejection) =
+            profile.is_upgradable(scored(file), scored(subject.quality), facts.propers)
+        {
+            return Some(disk_failure(profile, file, rejection));
+        }
+    }
+    None
+}
+
+/// C#'s `{0:0.##}`.
+fn trim_percentage(value: f64) -> String {
+    let text = format!("{value:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn disk_failure(
+    profile: &QualityProfile,
+    file: &QualityModel,
+    rejection: UpgradeRejection,
+) -> Failure {
+    match rejection {
+        UpgradeRejection::BetterQuality => (
+            "diskHigherPreference",
+            format!(
+                "Existing file on disk is of equal or higher preference: {}",
+                quality_label(file)
+            ),
+        ),
+        UpgradeRejection::BetterRevision => (
+            "diskHigherRevision",
+            format!(
+                "Existing file on disk is of equal or higher revision: {}",
+                revision_label(&file.revision)
+            ),
+        ),
+        UpgradeRejection::QualityCutoff => (
+            "diskCutoffMet",
+            format!(
+                "Existing file on disk meets quality cutoff: {}",
+                profile.cutoff_entry().label()
+            ),
+        ),
+        UpgradeRejection::CustomFormatCutoff => (
+            "diskCustomFormatCutoffMet",
+            format!(
+                "Existing file on disk meets Custom Format cutoff: {}",
+                profile.cutoff_format_score
+            ),
+        ),
+        UpgradeRejection::CustomFormatScore => (
+            "diskCustomFormatScore",
+            "Existing file on disk has a equal or higher Custom Format score: 0".to_owned(),
+        ),
+        UpgradeRejection::MinCustomFormatScore => (
+            "diskCustomFormatScoreIncrement",
+            format!(
+                "Existing file on disk has Custom Format score within Custom Format score increment: {}",
+                profile.min_upgrade_format_score
+            ),
+        ),
+        UpgradeRejection::UpgradesNotAllowed => (
+            "diskUpgradesNotAllowed",
+            format!(
+                "Existing file on disk and Quality Profile '{}' does not allow upgrades",
+                profile.name
+            ),
+        ),
+    }
+}
+
+fn queue(facts: &SeriesFacts<'_>, subject: &Subject<'_>) -> Option<Failure> {
+    let profile = facts.profile;
+    for queued in facts.queued {
+        if queued.failed_pending
+            || !queued
+                .episode_ids
+                .iter()
+                .any(|id| subject.episode_ids.contains(id))
+        {
+            continue;
+        }
+        let label = quality_label(&queued.quality);
+        if !profile.cutoff_not_met(scored(&queued.quality), Some(subject.quality)) {
+            return Some((
+                "queueCutoffMet",
+                format!("Release in queue already meets cutoff: {label}"),
+            ));
+        }
+        let failure = match profile.is_upgradable(
+            scored(&queued.quality),
+            scored(subject.quality),
+            facts.propers,
+        ) {
+            Ok(()) => None,
+            Err(UpgradeRejection::BetterQuality) => Some((
+                "queueHigherPreference",
+                format!("Release in queue is of equal or higher preference: {label}"),
+            )),
+            Err(UpgradeRejection::BetterRevision) => Some((
+                "queueHigherRevision",
+                format!(
+                    "Release in queue is of equal or higher revision: {}",
+                    revision_label(&queued.quality.revision)
+                ),
+            )),
+            Err(UpgradeRejection::QualityCutoff) => Some((
+                "queueCutoffMet",
+                format!(
+                    "Release in queue meets quality cutoff: {}",
+                    profile.cutoff_entry().label()
+                ),
+            )),
+            Err(UpgradeRejection::CustomFormatCutoff) => Some((
+                "queueCustomFormatCutoffMet",
+                format!(
+                    "Release in queue meets Custom Format cutoff: {}",
+                    profile.cutoff_format_score
+                ),
+            )),
+            Err(UpgradeRejection::CustomFormatScore) => Some((
+                "queueCustomFormatScore",
+                "Release in queue has an equal or higher Custom Format score: 0".to_owned(),
+            )),
+            Err(UpgradeRejection::MinCustomFormatScore) => Some((
+                "queueCustomFormatScoreIncrement",
+                format!(
+                    "Release in queue has Custom Format score within Custom Format score increment: {}",
+                    profile.min_upgrade_format_score
+                ),
+            )),
+            Err(UpgradeRejection::UpgradesNotAllowed) => Some((
+                "queueUpgradesNotAllowed",
+                format!(
+                    "Release in queue and Quality Profile '{}' does not allow upgrades",
+                    profile.name
+                ),
+            )),
+        };
+        if failure.is_some() {
+            return failure;
+        }
+        if is_revision_upgrade(&queued.quality, subject.quality)
+            && facts.propers == ProperDownloadTypes::DoNotUpgrade
+        {
+            return Some((
+                "queuePropersDisabled",
+                "Proper downloading is disabled".to_owned(),
+            ));
+        }
+    }
+    None
+}
+
+/// A file's quality from `episode_files.quality` (upstream's `QualityModel`
+/// JSON: the quality as an object with `id` or as its id, and the revision).
+/// `None` when it can't be read.
+#[must_use]
+pub fn file_quality(value: &Value) -> Option<QualityModel> {
+    let quality = &value["quality"];
+    let id = quality["id"].as_i64().or_else(|| quality.as_i64())?;
+    let quality = Quality::by_id(i32::try_from(id).ok()?)?;
+    let revision = &value["revision"];
+    let number = |name: &str, default: i32| {
+        revision[name]
+            .as_i64()
+            .and_then(|value| i32::try_from(value).ok())
+            .unwrap_or(default)
+    };
+    Some(QualityModel {
+        revision: Revision {
+            version: number("version", 1),
+            real: number("real", 0),
+            is_repack: revision["isRepack"].as_bool().unwrap_or(false),
+        },
+        ..QualityModel::new(quality)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sonarr_profiles::quality_profile::default_profile;
+
+    fn episode(id: i32, number: i32, runtime: Option<i32>, file: Option<i32>) -> EpisodeView {
+        EpisodeView {
+            id,
+            series_id: 1,
+            title: None,
+            overview: None,
+            air_date: None,
+            air_date_utc: None,
+            runtime,
+            finale_type: None,
+            monitored: true,
+            last_search_time: None,
+            season_number: 1,
+            episode_number: number,
+            absolute_number: None,
+            tvdb_id: None,
+            episode_file_id: file,
+        }
+    }
+
+    fn model(quality: Quality, version: i32) -> QualityModel {
+        QualityModel {
+            revision: Revision {
+                version,
+                ..Revision::default()
+            },
+            ..QualityModel::new(quality)
+        }
+    }
+
+    struct World {
+        profile: QualityProfile,
+        episodes: HashMap<i32, EpisodeView>,
+        files: HashMap<i32, QualityModel>,
+        queued: Vec<Queued>,
+    }
+
+    impl World {
+        fn new() -> Self {
+            let profile = QualityProfile {
+                upgrade_allowed: true,
+                ..default_profile(
+                    "HD",
+                    Some(Quality::BLURAY_720P),
+                    &[
+                        Quality::HDTV_720P,
+                        Quality::WEBDL_720P,
+                        Quality::BLURAY_720P,
+                    ],
+                )
+            };
+            let episodes = [
+                episode(1, 1, Some(60), None),
+                episode(2, 2, Some(60), Some(10)),
+                episode(3, 3, None, Some(11)),
+            ];
+            Self {
+                profile,
+                episodes: episodes
+                    .into_iter()
+                    .map(|episode| (episode.id, episode))
+                    .collect(),
+                files: HashMap::from([
+                    (10, model(Quality::HDTV_720P, 1)),
+                    (11, model(Quality::BLURAY_720P, 1)),
+                ]),
+                queued: Vec::new(),
+            }
+        }
+
+        fn judge(
+            &self,
+            quality: Quality,
+            size_mb: i64,
+            episode_ids: &[i32],
+            full_season: bool,
+        ) -> Vec<&'static str> {
+            let facts = SeriesFacts {
+                profile: &self.profile,
+                runtime: 30,
+                episodes: &self.episodes,
+                file_qualities: &self.files,
+                queued: &self.queued,
+                propers: ProperDownloadTypes::PreferAndUpgrade,
+            };
+            let quality = model(quality, 1);
+            let subject = Subject {
+                quality: &quality,
+                full_season,
+                special: false,
+                size: size_mb * 1024 * 1024,
+                publish_date: Utc::now(),
+                episode_ids,
+            };
+            profile_rejections(&facts, &subject)
+                .into_iter()
+                .map(|(reason, _)| reason)
+                .collect()
+        }
+    }
+
+    #[test]
+    fn unwanted_quality_and_sizes() {
+        let world = World::new();
+        assert_eq!(
+            world.judge(Quality::WEBDL_720P, 1000, &[1], false),
+            Vec::<&str>::new()
+        );
+        assert_eq!(
+            world.judge(Quality::SDTV, 1000, &[1], false),
+            ["qualityNotWanted"]
+        );
+        // WEBDL-720p: 3 to 130 MB per minute, 60 minutes.
+        assert_eq!(
+            world.judge(Quality::WEBDL_720P, 179, &[1], false),
+            ["belowMinimumSize"]
+        );
+        assert_eq!(
+            world.judge(Quality::WEBDL_720P, 7801, &[1], false),
+            ["aboveMaximumSize"]
+        );
+        assert_eq!(
+            world.judge(Quality::WEBDL_720P, 0, &[1], false),
+            Vec::<&str>::new(),
+            "size unknown"
+        );
+    }
+
+    #[test]
+    fn size_runtime_falls_back_to_the_series() {
+        let world = World::new();
+        let facts = SeriesFacts {
+            profile: &world.profile,
+            runtime: 30,
+            episodes: &world.episodes,
+            file_qualities: &world.files,
+            queued: &world.queued,
+            propers: ProperDownloadTypes::PreferAndUpgrade,
+        };
+        let quality = model(Quality::BLURAY_720P, 1);
+        let subject = Subject {
+            quality: &quality,
+            full_season: false,
+            special: false,
+            size: 1,
+            publish_date: Utc::now(),
+            episode_ids: &[1, 3],
+        };
+        let episodes: Vec<&EpisodeView> = [1, 3].iter().map(|id| &world.episodes[id]).collect();
+        assert_eq!(
+            runtime(&facts, &subject, &episodes),
+            90,
+            "60 + the series' 30"
+        );
+        let (reason, message) = acceptable_size(&facts, &subject, &episodes).expect("too small");
+        assert_eq!(reason, "belowMinimumSize");
+        assert_eq!(
+            message,
+            "1.0 B is smaller than minimum allowed 360.0 MB (for 2 episodes totalling 90min)"
+        );
+    }
+
+    #[test]
+    fn files_on_disk() {
+        let world = World::new();
+        assert_eq!(
+            world.judge(Quality::BLURAY_720P, 1000, &[2], false),
+            Vec::<&str>::new(),
+            "HDTV upgrades"
+        );
+        assert_eq!(
+            world.judge(Quality::HDTV_720P, 1000, &[2], false),
+            ["diskCustomFormatScore"],
+            "same quality"
+        );
+        assert_eq!(
+            world.judge(Quality::WEBDL_720P, 1000, &[3], false),
+            ["diskCutoffMet"]
+        );
+        let mut world = World::new();
+        world.profile.upgrade_allowed = false;
+        assert_eq!(
+            world.judge(Quality::BLURAY_720P, 1000, &[2], false),
+            ["qualityUpgradesDisabled", "diskCutoffMet"]
+        );
+    }
+
+    #[test]
+    fn season_packs_need_every_episode_upgraded() {
+        let world = World::new();
+        assert_eq!(
+            world.judge(Quality::BLURAY_720P, 5000, &[1, 2, 3], true),
+            ["diskNotUpgrade"],
+            "3 has Bluray"
+        );
+        assert_eq!(
+            world.judge(Quality::BLURAY_720P, 3000, &[1, 2], true),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn the_queue() {
+        let mut world = World::new();
+        world.queued.push(Queued {
+            episode_ids: vec![1],
+            quality: model(Quality::WEBDL_720P, 1),
+            failed_pending: false,
+        });
+        assert_eq!(
+            world.judge(Quality::BLURAY_720P, 1000, &[1], false),
+            Vec::<&str>::new(),
+            "an upgrade"
+        );
+        assert_eq!(
+            world.judge(Quality::HDTV_720P, 1000, &[1], false),
+            ["queueHigherPreference"]
+        );
+        world.queued[0].quality = model(Quality::BLURAY_720P, 1);
+        assert_eq!(
+            world.judge(Quality::BLURAY_720P, 1000, &[1], false),
+            ["queueCutoffMet"]
+        );
+        assert_eq!(
+            world.judge(Quality::BLURAY_720P, 1000, &[2], false),
+            Vec::<&str>::new(),
+            "other episode"
+        );
+        world.queued[0].failed_pending = true;
+        assert_eq!(
+            world.judge(Quality::BLURAY_720P, 1000, &[1], false),
+            Vec::<&str>::new(),
+            "failed pending"
+        );
+    }
+
+    #[test]
+    fn labels_and_file_json() {
+        assert_eq!(size_suffix(1_610_612_736), "1.5 GB");
+        assert_eq!(trim_percentage(66.666), "66.67");
+        assert_eq!(trim_percentage(50.0), "50");
+        assert_eq!(quality_label(&model(Quality::HDTV_720P, 2)), "HDTV-720p v2");
+        let json = serde_json::json!({"quality": {"id": 4}, "revision": {"version": 2, "real": 1}});
+        let read = file_quality(&json).expect("readable");
+        assert_eq!(read.quality, Quality::HDTV_720P);
+        assert_eq!((read.revision.version, read.revision.real), (2, 1));
+        assert_eq!(
+            file_quality(&serde_json::json!({"quality": 5})).map(|model| model.quality),
+            Some(Quality::WEBDL_720P)
+        );
+        assert!(file_quality(&serde_json::json!({})).is_none());
+    }
+}

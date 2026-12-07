@@ -69,3 +69,17 @@ pub async fn insert_episode_file(
     transaction.commit().await?;
     Ok(id)
 }
+
+/// Every file of a series with its quality JSON, by file id.
+pub async fn episode_file_qualities(
+    pool: &sqlx::PgPool,
+    series_id: i32,
+) -> Result<Vec<(i32, Value)>, sqlx::Error> {
+    let rows = sqlx::query!(
+        "SELECT id, quality FROM episode_files WHERE series_id = $1",
+        series_id
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|row| (row.id, row.quality)).collect())
+}

@@ -10,6 +10,7 @@ mod history_resource;
 mod paging_resource;
 mod parse_resource;
 mod provider_resource;
+mod quality_profile_resource;
 mod queue_resource;
 mod release_resource;
 mod root_folder_resource;
@@ -31,6 +32,10 @@ pub use parse_resource::{ParseResource, ParsedEpisodeInfoResource, SeriesTitleIn
 pub use provider_resource::{
     FieldRequest, FieldResource, ProviderBulkRequest, ProviderRequest, ProviderResource,
     ProviderTestAllResult, SelectOptionResource,
+};
+pub use quality_profile_resource::{
+    ProfileFormatItemResource, QualityDefinitionResource, QualityProfileQualityItemResource,
+    QualityProfileResource, QualityResource,
 };
 pub use queue_resource::{
     QueueResource, QueueSeasonResource, QueueStatusResource, StatusMessageResource, time_span,

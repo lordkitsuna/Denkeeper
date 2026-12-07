@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT s.id, s.title, s.series_type AS \"series_type: SeriesType\",\n               array(SELECT t.tag_id FROM series_tags t WHERE t.series_id = s.id ORDER BY t.tag_id) AS \"tags!\",\n               array(SELECT a.title FROM alternate_titles a WHERE a.series_id = s.id ORDER BY a.id) AS \"alternate_titles!\",\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tmdb') AS tmdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvrage') AS tvrage_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvmaze') AS tvmaze_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'imdb') AS imdb_id\n        FROM series s\n        WHERE s.id = $1\n        ",
+  "query": "\n        SELECT s.id, s.title, s.series_type AS \"series_type: SeriesType\",\n               s.quality_profile_id, COALESCE(s.runtime, 0) AS \"runtime!\",\n               array(SELECT t.tag_id FROM series_tags t WHERE t.series_id = s.id ORDER BY t.tag_id) AS \"tags!\",\n               array(SELECT a.title FROM alternate_titles a WHERE a.series_id = s.id ORDER BY a.id) AS \"alternate_titles!\",\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tmdb') AS tmdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvrage') AS tvrage_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvmaze') AS tvmaze_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'imdb') AS imdb_id\n        FROM series s\n        WHERE s.id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -38,42 +38,59 @@
       },
       {
         "ordinal": 3,
+        "name": "quality_profile_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "quality_profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "runtime!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
         "name": "tags!",
         "type_info": "Int4Array",
         "origin": "Expression"
       },
       {
-        "ordinal": 4,
+        "ordinal": 6,
         "name": "alternate_titles!",
         "type_info": "TextArray",
         "origin": "Expression"
       },
       {
-        "ordinal": 5,
+        "ordinal": 7,
         "name": "tvdb_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 6,
+        "ordinal": 8,
         "name": "tmdb_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 7,
+        "ordinal": 9,
         "name": "tvrage_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 8,
+        "ordinal": 10,
         "name": "tvmaze_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 9,
+        "ordinal": 11,
         "name": "imdb_id",
         "type_info": "Text",
         "origin": "Expression"
@@ -88,6 +105,8 @@
       false,
       false,
       false,
+      false,
+      null,
       null,
       null,
       null,
@@ -97,5 +116,5 @@
       null
     ]
   },
-  "hash": "be6efdc2ba6825c32905d4ca0d6519437c538d2e0ea945873557f1caacbc9e02"
+  "hash": "1a165318cd1351a183c2124efd0da8455a82ab592e34b352ac52037463426430"
 }

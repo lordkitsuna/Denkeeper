@@ -10,8 +10,8 @@ use crate::api::indexer_provider::Indexers;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
     api_info, api_key, command_routes, episode_routes, history_routes, parse_routes,
-    provider_routes, queue_routes, release_routes, root_folder_routes, series_add, series_edit,
-    series_routes,
+    provider_routes, quality_routes, queue_routes, release_routes, root_folder_routes, series_add,
+    series_edit, series_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -75,6 +75,28 @@ pub fn router(state: ApiState) -> Router {
         .route(
             "/api/v5/history/series",
             routing::get(history_routes::series),
+        )
+        .route(
+            "/api/v5/qualitydefinition",
+            routing::get(quality_routes::list_definitions).put(quality_routes::update_definitions),
+        )
+        .route(
+            "/api/v5/qualitydefinition/{id}",
+            routing::get(quality_routes::get_definition).put(quality_routes::update_definition),
+        )
+        .route(
+            "/api/v5/qualityprofile",
+            routing::get(quality_routes::list_profiles).post(quality_routes::create_profile),
+        )
+        .route(
+            "/api/v5/qualityprofile/schema",
+            routing::get(quality_routes::profile_schema),
+        )
+        .route(
+            "/api/v5/qualityprofile/{id}",
+            routing::get(quality_routes::get_profile)
+                .put(quality_routes::update_profile)
+                .delete(quality_routes::delete_profile),
         )
         .route("/api/v5/queue", routing::get(queue_routes::list))
         .route(

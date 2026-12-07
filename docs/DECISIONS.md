@@ -426,7 +426,30 @@ Owner's setup: Jackett, so Torznab first; Newznab shares the code.
   file or the magnet link, as the client's items report it.
 - Not yet: indexer failure backoff, per-indexer seed goals sent to the
   client, episodes' last search time, round robin between clients of the
-  same priority. They come with 7d.
+  same priority. They come with 7e.
+
+## D24. Quality profiles and the decision engine (2026-12-06)
+- Profiles keep upstream's shape: an ordered list of qualities and named
+  groups, a cutoff (quality id or group id, groups numbered from 1000) and
+  sizes per quality in MB per minute (API v5 moved them from definitions
+  to profiles). The list is jsonb, validated in Rust by upstream's rules
+  (every quality once, groups named with two or more qualities, the cutoff
+  allowed). Relational columns for it would buy nothing: it is always read
+  and written whole.
+- Quality definitions keep only the title; weights are upstream's and not
+  editable, as upstream (`WithWeight`).
+- Default profiles are seeded by the migration, not at startup, so a fresh
+  database is complete before the server runs and the series foreign key
+  can hold from the start. A test checks the seed equals the Rust defaults.
+- No custom formats or delay profiles yet: `formatItems` is always empty,
+  every score is 0 (so equal qualities never upgrade, as upstream with no
+  formats), and torrents are the only protocol. Release profiles too.
+- Settings upstream keeps in config use upstream's defaults until media
+  management settings exist: propers and repacks "prefer and upgrade",
+  season pack upgrades "all".
+- Decisions read the files on disk from `episode_files.quality`; nothing
+  writes files until import (7f), so for now only a disk scan of later steps
+  or test data exercises it.
 
 ## Gotchas
 

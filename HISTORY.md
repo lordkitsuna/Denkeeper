@@ -260,3 +260,21 @@ and `grabbed` history in one transaction; `override` declares the episodes.
 Grabbed downloads keep their recorded episodes when the monitor polls.
 `/api/v5/history`, `history/since` and `history/series`. Tested live over the
 socket against a stand-in Jackett.
+
+## 2026-12-06: Step 7d, quality profiles and the decision engine (cloud session)
+New crate `sonarr-profiles`: upstream's default quality definitions and six
+default profiles, `GetIndex`, the quality comparer, the profile validators
+(with upstream's messages and validator names) and
+`UpgradableSpecification`. Migration `quality_profiles`: definitions
+(titles only; weights stay upstream's), profiles with their items as jsonb,
+the defaults seeded (a test keeps the seed equal to the Rust defaults) and
+`series.quality_profile_id` as a foreign key. `/api/v5/qualitydefinition`
+(list, get, retitle one or many) and `/api/v5/qualityprofile` (list, get,
+schema, create, update, delete refused while a series uses it); adding or
+editing a series checks the profile exists. Interactive search now applies
+the profile: quality wanted, size for the runtime, upgrades over files on
+disk and over the queue, with `qualityWeight` from the profile and
+upstream's comparer for the order (no longer approved first). No custom
+formats, delay profiles or media management settings yet: upstream's
+defaults stand in (D24).
+

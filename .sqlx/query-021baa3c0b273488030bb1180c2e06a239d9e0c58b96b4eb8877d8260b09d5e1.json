@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, name, upgrade_allowed, cutoff, min_format_score, cutoff_format_score,\n               min_upgrade_format_score, items\n        FROM quality_profiles WHERE id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "upgrade_allowed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "upgrade_allowed"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "cutoff",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "cutoff"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "min_format_score",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "min_format_score"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "cutoff_format_score",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "cutoff_format_score"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "min_upgrade_format_score",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "min_upgrade_format_score"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "items",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "quality_profiles",
+            "name": "items"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "021baa3c0b273488030bb1180c2e06a239d9e0c58b96b4eb8877d8260b09d5e1"
+}

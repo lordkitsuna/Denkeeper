@@ -106,6 +106,16 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/queue/details"),
     ("get", "/api/v5/queue/status"),
     ("delete", "/api/v5/queue/{id}"),
+    ("get", "/api/v5/qualitydefinition"),
+    ("put", "/api/v5/qualitydefinition"),
+    ("get", "/api/v5/qualitydefinition/{id}"),
+    ("put", "/api/v5/qualitydefinition/{id}"),
+    ("get", "/api/v5/qualityprofile"),
+    ("post", "/api/v5/qualityprofile"),
+    ("get", "/api/v5/qualityprofile/schema"),
+    ("get", "/api/v5/qualityprofile/{id}"),
+    ("put", "/api/v5/qualityprofile/{id}"),
+    ("delete", "/api/v5/qualityprofile/{id}"),
 ];
 
 /// Sonarr's spec, with response schemas turned into JSON Schema validators.
@@ -1592,6 +1602,14 @@ async fn editing_a_series_applies_upstream_fields_seasons_and_season_type(pool: 
         reply.body[2]["errorMessage"],
         "This series has no 'nope' season type; it has: official, dvd, absolute"
     );
+    let mut unknown = updated.body.clone();
+    unknown["qualityProfileId"] = json!(999);
+    let reply = send(&app, "PUT", &uri, Some(unknown)).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        first_validation_failure(&spec, &reply.body)["errorMessage"],
+        "Quality Profile does not exist"
+    );
 
     let missing = send(
         &app,
@@ -2419,11 +2437,16 @@ async fn indexers_are_validated_tested_and_masked(pool: PgPool) {
     assert_eq!(listed.body, json!([]));
 }
 
+/// A 1 GiB release: within every default size for a 22-minute episode.
 fn torznab_item(guid: &str, title: &str, seeders: i32) -> String {
+    torznab_sized(guid, title, seeders, 1 << 30)
+}
+
+fn torznab_sized(guid: &str, title: &str, seeders: i32, size: i64) -> String {
     format!(
         r#"<item><title>{title}</title><guid>{guid}</guid>
 <pubDate>Sat, 14 Mar 2015 17:10:42 -0400</pubDate>
-<enclosure url="http://example.invalid/{guid}.torrent" length="1000" type="application/x-bittorrent"/>
+<enclosure url="http://example.invalid/{guid}.torrent" length="{size}" type="application/x-bittorrent"/>
 <torznab:attr name="seeders" value="{seeders}"/><torznab:attr name="peers" value="{}"/></item>"#,
         seeders + 2
     )
@@ -2469,6 +2492,13 @@ async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
             torznab_item("stranger", "Unknown.Show.S01E03.720p.HDTV-GRP", 50),
             torznab_item("lonely", "Possible.Agents.S01E03.1080p.WEB-DL-LONE", 0),
             torznab_item("noise", "[nothing]", 5),
+            torznab_item("uhd", "Possible.Agents.S01E03.2160p.WEB-DL-GRP", 50),
+            torznab_sized(
+                "tiny",
+                "Possible.Agents.S01E03.720p.HDTV.x264-TINY",
+                50,
+                1000,
+            ),
         ]);
     });
     let created = send(
@@ -2495,7 +2525,7 @@ async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     spec.check("get", "/api/v5/release", reply.status, &reply.body);
     let releases = reply.body.as_array().unwrap();
-    assert_eq!(releases.len(), 5, "{}", reply.body);
+    assert_eq!(releases.len(), 7, "{}", reply.body);
     let by_guid = |guid: &str| {
         releases
             .iter()
@@ -2511,8 +2541,18 @@ async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
             .collect()
     };
 
-    // The wanted release comes first: approved, mapped, requested.
-    assert_eq!(releases[0]["release"]["guid"], "wanted", "{}", reply.body);
+    // Upstream's order: the series' releases by the profile's quality order
+    // (an earlier episode first among equals), then what matched no series.
+    let order: Vec<&str> = releases
+        .iter()
+        .map(|r| r["release"]["guid"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "uhd", "other", "lonely", "wanted", "tiny", "stranger", "noise"
+        ]
+    );
     let wanted = by_guid("wanted");
     assert_eq!(wanted["decision"]["approved"], true);
     assert_eq!(wanted["mappedSeriesId"], show.series);
@@ -2527,7 +2567,18 @@ async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
         wanted["parsedInfo"]["quality"]["quality"]["name"],
         "HDTV-720p"
     );
-    assert_eq!(wanted["releaseWeight"], 0);
+    assert_eq!(wanted["releaseWeight"], 3);
+    assert_eq!(
+        wanted["qualityWeight"], 601,
+        "HDTV-720p is the profile's 7th entry"
+    );
+
+    // The "Any" profile wants neither 2160p nor a 1000-byte episode.
+    assert_eq!(reasons("uhd"), ["qualityNotWanted"]);
+    assert_eq!(
+        by_guid("tiny")["decision"]["rejections"][0]["message"],
+        "1000.0 B is smaller than minimum allowed 66.0 MB (for 22min)"
+    );
 
     assert_eq!(reasons("other"), ["wrongEpisode"]);
     assert_eq!(
@@ -2579,6 +2630,58 @@ async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
         .rfind(|q| q.contains("t=tvsearch"))
         .unwrap();
     assert!(last.contains("season=1") && !last.contains("ep="), "{last}");
+
+    // A file on disk meets the profile's cutoff (upgrades off: the first
+    // allowed quality, SDTV).
+    let mut connection = pool.acquire().await.unwrap();
+    let file = sonarr_db::library::NewEpisodeFile {
+        series_id: show.series,
+        relative_path: "Season 01/E03.mkv".to_owned(),
+        size: 1 << 30,
+        scene_name: None,
+        release_group: None,
+        quality: json!({"quality": {"id": 4}, "revision": {"version": 1, "real": 0}}),
+    };
+    sonarr_db::library::insert_episode_file(
+        &mut connection,
+        &file,
+        &[sonarr_db::library::Coverage {
+            episode_id: i32::try_from(episode).unwrap(),
+            part: 0,
+        }],
+    )
+    .await
+    .unwrap();
+    let reply = send(
+        &app,
+        "GET",
+        &format!("/api/v5/release?episodeId={episode}"),
+        None,
+    )
+    .await;
+    let releases = reply.body.as_array().unwrap();
+    let wanted = releases
+        .iter()
+        .find(|r| r["release"]["guid"] == "wanted")
+        .unwrap();
+    assert_eq!(
+        wanted["decision"]["rejections"][0]["message"], "Existing file meets cutoff: SDTV",
+        "{wanted}"
+    );
+    let other = releases
+        .iter()
+        .find(|r| r["release"]["guid"] == "lonely")
+        .unwrap();
+    let reasons: Vec<&str> = other["decision"]["rejections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        reasons,
+        ["qualityUpgradesDisabled", "diskCutoffMet", "minimumSeeders"]
+    );
 }
 
 const TORRENT: &[u8] =
@@ -2788,4 +2891,223 @@ async fn grabbing_sends_to_the_client_and_records_the_grab(pool: PgPool) {
         "{magnet_item}"
     );
     assert_eq!(magnet_item["title"], "Some.Other.Name");
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn quality_definitions_list_and_retitle(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool);
+    let listed = send(&app, "GET", "/api/v5/qualitydefinition", None).await;
+    assert_eq!(listed.status, StatusCode::OK);
+    spec.check(
+        "get",
+        "/api/v5/qualitydefinition",
+        listed.status,
+        &listed.body,
+    );
+    let all = listed.body.as_array().unwrap();
+    assert_eq!(all.len(), 22, "every quality");
+    assert_eq!(all[2]["quality"]["name"], "WEBRip-480p", "weight order");
+    assert_eq!(all[2]["weight"], 3);
+    assert_eq!(all[2]["quality"]["source"], "webRip");
+
+    let mut one = all[1].clone();
+    one["title"] = json!("Standard TV");
+    one["weight"] = json!(99);
+    let id = one["id"].as_i64().unwrap();
+    let path = format!("/api/v5/qualitydefinition/{id}");
+    let updated = send(&app, "PUT", &path, Some(one.clone())).await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED);
+    spec.check(
+        "put",
+        "/api/v5/qualitydefinition/{id}",
+        updated.status,
+        &updated.body,
+    );
+    assert_eq!(updated.body["title"], "Standard TV");
+    assert_eq!(updated.body["weight"], 2, "weights are upstream's");
+
+    one["title"] = json!(" ");
+    let blank = send(&app, "PUT", &path, Some(one)).await;
+    assert_eq!(blank.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        first_validation_failure(&spec, &blank.body)["propertyName"],
+        "Title"
+    );
+
+    let many = json!([{"id": 1, "title": "Mystery"}, {"id": 999, "title": "Nope"}]);
+    let refused = send(&app, "PUT", "/api/v5/qualitydefinition", Some(many)).await;
+    assert_eq!(refused.status, StatusCode::NOT_FOUND, "unknown id");
+    let many = json!([{"id": 1, "title": "Mystery"}]);
+    let renamed = send(&app, "PUT", "/api/v5/qualitydefinition", Some(many)).await;
+    assert_eq!(renamed.status, StatusCode::OK);
+    spec.check(
+        "put",
+        "/api/v5/qualitydefinition",
+        renamed.status,
+        &renamed.body,
+    );
+    assert_eq!(renamed.body[0]["title"], "Mystery");
+    assert_eq!(renamed.body[1]["title"], "Standard TV", "kept from before");
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn quality_profiles_are_validated_and_kept_while_used(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    let listed = send(&app, "GET", "/api/v5/qualityprofile", None).await;
+    assert_eq!(listed.status, StatusCode::OK);
+    spec.check("get", "/api/v5/qualityprofile", listed.status, &listed.body);
+    let names: Vec<&str> = listed
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|profile| profile["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Any",
+            "SD",
+            "HD-720p",
+            "HD-1080p",
+            "Ultra-HD",
+            "HD - 720p/1080p"
+        ]
+    );
+
+    let schema = send(&app, "GET", "/api/v5/qualityprofile/schema", None).await;
+    assert_eq!(schema.status, StatusCode::OK);
+    spec.check(
+        "get",
+        "/api/v5/qualityprofile/schema",
+        schema.status,
+        &schema.body,
+    );
+    assert_eq!(schema.body["cutoff"], 0, "Unknown");
+    assert_eq!(schema.body["items"][2]["name"], "WEB 480p");
+    assert_eq!(schema.body["items"][2]["id"], 1000);
+
+    // The schema as it comes allows nothing, so its cutoff isn't allowed.
+    let mut profile = schema.body.clone();
+    profile["name"] = json!("Mine");
+    let refused = send(
+        &app,
+        "POST",
+        "/api/v5/qualityprofile",
+        Some(profile.clone()),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let messages: Vec<&str> = refused
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorMessage"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "Cutoff must be an allowed quality or group",
+            "Must contain at least one allowed quality"
+        ]
+    );
+    first_validation_failure(&spec, &refused.body);
+
+    // Allow the WEB 720p group and make it the cutoff.
+    let web = profile["items"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|item| item["name"] == "WEB 720p")
+        .unwrap();
+    web["allowed"] = json!(true);
+    profile["cutoff"] = json!(web["id"].clone());
+    profile["upgradeAllowed"] = json!(true);
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/qualityprofile",
+        Some(profile.clone()),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v5/qualityprofile",
+        created.status,
+        &created.body,
+    );
+    let id = created.body["id"].as_i64().unwrap();
+    assert_eq!(id, 7, "after the six defaults");
+    assert_eq!(
+        created.location.as_deref(),
+        Some("/api/v5/qualityprofile/7")
+    );
+    assert_eq!(created.body["cutoff"], 1001);
+
+    let mut changed = created.body.clone();
+    changed["items"][1]["maxSize"] = json!(1001);
+    let path = format!("/api/v5/qualityprofile/{id}");
+    let too_big = send(&app, "PUT", &path, Some(changed.clone())).await;
+    assert_eq!(too_big.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        first_validation_failure(&spec, &too_big.body)["propertyName"],
+        "Items[1].MaxSize"
+    );
+
+    changed["items"][1]["maxSize"] = json!(150.5);
+    changed["name"] = json!("Mine, renamed");
+    let updated = send(&app, "PUT", &path, Some(changed)).await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED);
+    spec.check(
+        "put",
+        "/api/v5/qualityprofile/{id}",
+        updated.status,
+        &updated.body,
+    );
+    let read = send(&app, "GET", &path, None).await;
+    spec.check(
+        "get",
+        "/api/v5/qualityprofile/{id}",
+        read.status,
+        &read.body,
+    );
+    assert_eq!(read.body["name"], "Mine, renamed");
+    assert_eq!(read.body["items"][1]["maxSize"], 150.5);
+    assert_eq!(
+        send(&app, "GET", "/api/v5/qualityprofile/99", None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+
+    // A profile a series uses stays.
+    sqlx::query("INSERT INTO series (title, sort_title, clean_title, title_slug, path, metadata_provider, series_type, quality_profile_id, monitored, season_folder) VALUES ('X', 'x', 'x', 'x', '/tv/X', 'tmdb', 'standard', $1, true, true)")
+        .bind(i32::try_from(id).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let in_use = send(&app, "DELETE", &path, None).await;
+    assert_eq!(in_use.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        in_use.body["message"],
+        "QualityProfile [Mine, renamed] is in use."
+    );
+    let unused = send(&app, "DELETE", "/api/v5/qualityprofile/2", None).await;
+    assert_eq!(unused.status, StatusCode::NO_CONTENT);
+    spec.check(
+        "delete",
+        "/api/v5/qualityprofile/{id}",
+        unused.status,
+        &unused.body,
+    );
+    assert_eq!(
+        send(&app, "GET", "/api/v5/qualityprofile/2", None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
 }
