@@ -28,10 +28,10 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (blocklist 7f): fmt clean, clippy 0 warnings, 249 tests passed
-(7f adds indexer_status 2, indexer_health 1, failed 1, tracked_state 1
+Baseline (custom formats 7g): fmt clean, clippy 0 warnings, 255 tests
+passed (7g adds custom_format 4, profile_validation 1, profile_specs 1
 unit), 0 failed. Database suites: sonarr-db 30 (commands 15, downloads 4,
-library 8, profiles 3), sonarr-metadata refresh 7, api_v5 29 passed. No test calls TMDB,
+library 8, profiles 3), sonarr-metadata refresh 7, api_v5 31 passed. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
 a fake TMDB, in sonarr-download a fake Transmission and in sonarr-indexers a
 fake Newznab/Torznab server; `api_v5` includes all three by path.
@@ -92,7 +92,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `download_client_provider.rs` and `indexer_provider.rs`, `queue_routes.rs`,
     `release_routes.rs` (search and grab), `history_routes.rs`,
     `quality_routes.rs` (quality definitions and profiles),
-    `blocklist_routes.rs`.
+    `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
+    (formats and scores for history and queue resources).
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
     spec (`db-tests` feature); its `ROUTES` list must name every served route.
@@ -103,7 +104,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `api_info_resource.rs`, `series_resource.rs`, `episode_resource.rs`,
     `root_folder_resource.rs`, `parse_resource.rs`, `provider_resource.rs`
     (with field lists), `queue_resource.rs`, `paging_resource.rs`,
-    `release_resource.rs`, `history_resource.rs`, `quality_profile_resource.rs`, `blocklist_resource.rs`: resources; `series_request.rs`, `episode_request.rs`:
+    `release_resource.rs`, `history_resource.rs`, `quality_profile_resource.rs`, `blocklist_resource.rs`, `custom_format_resource.rs`: resources; `series_request.rs`, `episode_request.rs`:
     request bodies.
 - `crates/sonarr-metadata/`: metadata providers (D13).
   - `src/tmdb/tmdb_client.rs`: TMDB v3 client (pacing, bounded retries,
@@ -139,7 +140,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   `src/quality_definition.rs` (upstream's defaults), `src/quality_profile.rs`
   (model, index, comparer, default profiles; jsonb shape),
   `src/profile_validation.rs`, `src/upgradable.rs`
-  (`UpgradableSpecification`).
+  (`UpgradableSpecification`), `src/custom_format.rs` (conditions,
+  matching, stored shape, presets; D27).
 - `crates/sonarr-provider/`: provider settings as upstream's field lists
   (`FieldDefinition`, masking, `read_fields`), shared by download clients and
   indexers.
@@ -173,7 +175,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     transaction, the queue read, state changes, grabs).
   - `src/indexers/`: indexer rows and back-off status; `src/history/`:
     history rows; `src/blocklist/`: blocklist rows;
-    `src/profiles/`: quality definition and profile rows;
+    `src/profiles/`: quality definition, profile (with format scores) and
+    custom format rows;
     `src/save_provider_error.rs`.
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).
   - `migrations/`: embedded SQL migrations.

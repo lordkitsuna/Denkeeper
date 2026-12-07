@@ -310,3 +310,18 @@ upstream's escalation (1 minute to 24 hours, an hour at least for request
 limits, 5 minutes at most in the first 15 minutes after start); RSS and
 searches skip resting indexers, a success steps one level down (D26).
 
+## 2026-12-07: Step 7g, custom formats (cloud session)
+`sonarr-profiles/src/custom_format.rs`: six of upstream's condition kinds
+(release title, release group, source, resolution, size, release type),
+negate and required, upstream's matching rule (any of a kind, every kind),
+.NET patterns through `UpstreamRegex`, the stored shape and validators,
+upstream's presets. Tables `custom_formats` and
+`quality_profile_format_items`. `/api/v5/customformat` (list, get, create,
+update, delete, bulk update and delete, schema with presets); quality
+profiles list every format with its score and require all of them back;
+deleting the last format resets profile format scores. Decisions score
+releases (minimum score rejection, upgrade rules, ordering after quality),
+files (scene name or file name, group, size), the queue and recent grabs;
+interactive results, history and the queue show `customFormats` and
+`customFormatScore` (D27).
+

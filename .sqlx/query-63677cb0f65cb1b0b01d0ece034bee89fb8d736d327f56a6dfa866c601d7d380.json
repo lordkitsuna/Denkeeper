@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM quality_profile_format_items WHERE quality_profile_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "63677cb0f65cb1b0b01d0ece034bee89fb8d736d327f56a6dfa866c601d7d380"
+}

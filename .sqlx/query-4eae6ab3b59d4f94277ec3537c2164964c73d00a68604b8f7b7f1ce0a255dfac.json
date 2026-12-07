@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE quality_profiles\n        SET min_format_score = 0, cutoff_format_score = 0, min_upgrade_format_score = 1\n        WHERE NOT EXISTS (SELECT 1 FROM custom_formats)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "4eae6ab3b59d4f94277ec3537c2164964c73d00a68604b8f7b7f1ce0a255dfac"
+}

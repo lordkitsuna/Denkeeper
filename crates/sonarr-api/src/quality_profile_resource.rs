@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sonarr_parser::quality::Quality;
-use sonarr_profiles::{ProfileItem, QualityProfile};
+use sonarr_profiles::{FormatItem, ProfileItem, QualityProfile};
 
 /// Upstream's `Quality` as the API shows it. On input only `id` counts.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -47,10 +47,11 @@ pub struct QualityProfileQualityItemResource {
     pub preferred_size: Option<f64>,
 }
 
-/// Custom formats don't exist yet (D24): always an empty list out, ignored in.
+/// A custom format's score in a profile (D27).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProfileFormatItemResource {
+    #[serde(skip_serializing_if = "is_zero")]
     pub id: i32,
     pub format: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -92,8 +93,32 @@ impl From<&ProfileItem> for QualityProfileQualityItemResource {
     }
 }
 
-impl From<&QualityProfile> for QualityProfileResource {
-    fn from(profile: &QualityProfile) -> Self {
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if"
+)]
+fn is_zero(value: &i32) -> bool {
+    *value == 0
+}
+
+impl QualityProfileResource {
+    /// The profile with every custom format (`formats`: id and name, newest
+    /// first) and its score, 0 when the profile has none for it.
+    #[must_use]
+    pub fn from_profile(profile: &QualityProfile, formats: &[(i32, String)]) -> Self {
+        let format_items = formats
+            .iter()
+            .map(|(id, name)| ProfileFormatItemResource {
+                id: 0,
+                format: *id,
+                name: Some(name.clone()),
+                score: profile
+                    .format_items
+                    .iter()
+                    .find(|item| item.format_id == *id)
+                    .map_or(0, |item| item.score),
+            })
+            .collect();
         Self {
             id: profile.id,
             name: Some(profile.name.clone()),
@@ -109,7 +134,7 @@ impl From<&QualityProfile> for QualityProfileResource {
             min_format_score: profile.min_format_score,
             cutoff_format_score: profile.cutoff_format_score,
             min_upgrade_format_score: profile.min_upgrade_format_score,
-            format_items: Some(Vec::new()),
+            format_items: Some(format_items),
         }
     }
 }
@@ -158,6 +183,15 @@ impl QualityProfileResource {
             min_format_score: self.min_format_score,
             cutoff_format_score: self.cutoff_format_score,
             min_upgrade_format_score: self.min_upgrade_format_score,
+            format_items: self
+                .format_items
+                .iter()
+                .flatten()
+                .map(|item| FormatItem {
+                    format_id: item.format,
+                    score: item.score,
+                })
+                .collect(),
         })
     }
 }

@@ -4,6 +4,7 @@ mod api_info_resource;
 mod blocklist_resource;
 pub mod case_insensitive;
 mod command_resource;
+mod custom_format_resource;
 mod episode_request;
 mod episode_resource;
 mod error_model;
@@ -24,6 +25,10 @@ pub use api_info_resource::ApiInfoResource;
 pub use blocklist_resource::{BlocklistBulkResource, BlocklistResource};
 pub use command_resource::{
     CommandRequest, CommandRequestError, CommandResource, sort_for_listing,
+};
+pub use custom_format_resource::{
+    CustomFormatBulkResource, CustomFormatRequest, CustomFormatResource,
+    CustomFormatSpecificationSchema, FieldInput, SpecificationInput,
 };
 pub use episode_request::{EpisodesMonitoredRequest, MonitoredRequest};
 pub use episode_resource::EpisodeResource;

@@ -179,8 +179,19 @@ async fn resources(
             }
         }
     }
+    let mut series_ids: Vec<i32> = rows.iter().map(|row| row.series_id).collect();
+    series_ids.sort_unstable();
+    series_ids.dedup();
+    let scores = crate::api::format_scores::FormatScores::load(&api.pool, &series_ids).await?;
     let mut resources = Vec::with_capacity(rows.len());
     for row in rows {
+        let text = |key: &str| row.data.get(key).and_then(serde_json::Value::as_str);
+        let (custom_formats, custom_format_score) = scores.of(
+            Some(row.series_id),
+            &row.source_title,
+            text("releaseGroup"),
+            text("size").and_then(|size| size.parse().ok()).unwrap_or(0),
+        );
         resources.push(HistoryResource {
             id: row.id,
             episode_id: row.episode_id,
@@ -188,8 +199,8 @@ async fn resources(
             source_title: row.source_title,
             languages: row.languages,
             quality: row.quality,
-            custom_formats: Vec::new(),
-            custom_format_score: 0,
+            custom_formats,
+            custom_format_score,
             quality_cutoff_not_met: false,
             date: row.date,
             download_id: row.download_id,
