@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT count(*) AS \"count!\" FROM blocklist\n        WHERE (cardinality($1::int4[]) = 0 OR series_id = ANY($1))\n          AND (cardinality($2::text[]) = 0 OR protocol = ANY($2))\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "95fc1528bdf91e0f6cc62bfa8a2c5af840305be0dfff04858d3a71d90116b91f"
+}

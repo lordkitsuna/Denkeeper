@@ -491,6 +491,9 @@ Owner's setup: Jackett, so Torznab first; Newznab shares the code.
 - A queue removal with `ignore` and a blocklist method marks the download
   failed (it leaves the queue for good); with `doNotBlocklist` it is
   ignored as before.
+- Transmission never reports a download as failed (its errors are
+  warnings, as upstream), so with it failures come from the queue and from
+  history; the monitor's path serves clients that do report failure.
 - Indexer status is stored (upstream persists it too) so a restart doesn't
   hammer a failing indexer. Request limits back off an hour at least;
   `Retry-After` isn't read yet. A connection failure escalates like any

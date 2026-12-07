@@ -482,7 +482,7 @@ Upstream: `Indexers/RssSyncService`, `Indexers/FetchAndParseRssService`,
   commands end to end with the fake indexer and fake Transmission, the
   anime pack-first flow counting requests.
 
-## Step 7f: blocklist, failed downloads and indexer backoff
+## Step 7f: blocklist, failed downloads and indexer backoff (done)
 Goal: a release that failed is never grabbed again, a failed download is
 replaced by searching again, and an indexer that keeps failing is rested.
 Decision D26.

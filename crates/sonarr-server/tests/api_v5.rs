@@ -106,6 +106,10 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/queue/details"),
     ("get", "/api/v5/queue/status"),
     ("delete", "/api/v5/queue/{id}"),
+    ("get", "/api/v5/blocklist"),
+    ("delete", "/api/v5/blocklist/{id}"),
+    ("delete", "/api/v5/blocklist/bulk"),
+    ("post", "/api/v5/history/failed/{id}"),
     ("get", "/api/v5/qualitydefinition"),
     ("put", "/api/v5/qualitydefinition"),
     ("get", "/api/v5/qualitydefinition/{id}"),
@@ -2166,7 +2170,7 @@ async fn the_queue_shows_what_the_client_holds(pool: PgPool) {
     assert_eq!(details.body.as_array().unwrap().len(), 1);
     assert_eq!(details.body[0]["episodes"][0]["seasonNumber"], 1);
 
-    // Removal needs both methods, and blocklisting waits for indexers.
+    // Removal needs both methods; blocklisting needs a grab to fail.
     let id = done["id"].as_i64().unwrap();
     let missing = send(&app, "DELETE", &format!("/api/v5/queue/{id}"), None).await;
     assert_eq!(missing.status, StatusCode::BAD_REQUEST);
@@ -3371,4 +3375,296 @@ async fn make_anime(pool: &PgPool, series: i32) {
     .execute(pool)
     .await
     .unwrap();
+}
+
+/// The commands waiting in the queue, by name and body.
+async fn queued_commands(pool: &PgPool) -> Vec<(String, Value)> {
+    sqlx::query_as("SELECT name, body FROM commands WHERE status = 'queued' ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn blocklisting_from_the_queue_fails_and_replaces_the_release(pool: PgPool) {
+    let spec = Spec::load();
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            magnet_item("hdtv", "Possible.Agents.S01E03.720p.HDTV.x264-GRP", 1),
+            magnet_item("web", "Possible.Agents.S01E03.1080p.WEB-DL-GRP", 2),
+        ]);
+    });
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    let item = &queue.body["records"][0];
+    assert!(item["title"].as_str().unwrap().contains("WEB-DL"), "{item}");
+    let id = item["id"].as_i64().unwrap();
+
+    let removed = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/queue/{id}?removalMethod=removeFromClient&blocklistMethod=blocklistAndSearch&message=Bad%20audio"),
+        None,
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+    assert_eq!(
+        transmission.calls("torrent-remove").len(),
+        1,
+        "removed once, by the queue"
+    );
+
+    let listed = send(&app, "GET", "/api/v5/blocklist", None).await;
+    assert_eq!(listed.status, StatusCode::OK);
+    spec.check("get", "/api/v5/blocklist", listed.status, &listed.body);
+    assert_eq!(listed.body["totalRecords"], 1);
+    let entry = &listed.body["records"][0];
+    assert_eq!(
+        entry["sourceTitle"],
+        "Possible.Agents.S01E03.1080p.WEB-DL-GRP"
+    );
+    assert_eq!(entry["message"], "Bad audio");
+    assert_eq!(entry["protocol"], "torrent");
+    assert_eq!(entry["series"]["id"], show.series);
+
+    let history = send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v5/history/series?seriesId={}&eventType=downloadFailed",
+            show.series
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(
+        history.body.as_array().unwrap().len(),
+        1,
+        "{}",
+        history.body
+    );
+    assert_eq!(history.body[0]["data"]["message"], "Bad audio");
+    let episode = i32::try_from(episode_id(&app, show.series, 1, 3).await).unwrap();
+    assert_eq!(
+        queued_commands(&pool).await,
+        [("EpisodeSearch".to_owned(), json!({"episodeIds": [episode]}))],
+        "the replacement search"
+    );
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    assert_eq!(queue.body["totalRecords"], 0, "{}", queue.body);
+
+    // The blocklisted release is skipped; the HDTV one replaces it.
+    let message = sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        message.as_deref(),
+        Some("RSS Sync Completed. Reports found: 2, Reports grabbed: 1")
+    );
+    let added = transmission.calls("torrent-add");
+    assert!(
+        added.last().unwrap()["filename"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("{:040x}", 1)),
+        "{added:?}"
+    );
+
+    // Deleting from the blocklist, one and many.
+    let blocked = listed.body["records"][0]["id"].as_i64().unwrap();
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/blocklist/{blocked}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    spec.check(
+        "delete",
+        "/api/v5/blocklist/{id}",
+        deleted.status,
+        &deleted.body,
+    );
+    let bulk = send(
+        &app,
+        "DELETE",
+        "/api/v5/blocklist/bulk",
+        Some(json!({"ids": [blocked, 99]})),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::NO_CONTENT);
+    spec.check("delete", "/api/v5/blocklist/bulk", bulk.status, &bulk.body);
+    let listed = send(&app, "GET", "/api/v5/blocklist?protocols=torrent", None).await;
+    assert_eq!(listed.body["totalRecords"], 0);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn failed_downloads_from_the_client_and_from_history(pool: PgPool) {
+    let spec = Spec::load();
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            magnet_item("two", "Possible.Agents.S01E02.1080p.WEB-DL-GRP", 3),
+            magnet_item("three", "Possible.Agents.S01E03.1080p.WEB-DL-GRP", 4),
+        ]);
+    });
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    let hash = |n: u128| format!("{n:040x}");
+    transmission.with(|state| {
+        state.torrents = vec![
+            torrent(
+                &hash(3),
+                "Possible.Agents.S01E02.1080p.WEB-DL-GRP",
+                "tv-sonarr",
+                500,
+            ),
+            torrent(
+                &hash(4),
+                "Possible.Agents.S01E03.1080p.WEB-DL-GRP",
+                "tv-sonarr",
+                500,
+            ),
+        ];
+    });
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+
+    // The client failed E02's download: the next poll fails it here too.
+    sqlx::query(
+        "UPDATE tracked_downloads SET state = 'failedPending' WHERE upper(download_id) = upper($1)",
+    )
+    .bind(hash(3))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let state: String = sqlx::query_scalar(
+        "SELECT state FROM tracked_downloads WHERE upper(download_id) = upper($1)",
+    )
+    .bind(hash(3))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(state, "failed");
+    // Upstream removes a failed download only once the client allows it
+    // (Transmission: seed goal reached), which this one hasn't.
+    assert!(transmission.calls("torrent-remove").is_empty());
+    let listed = send(&app, "GET", "/api/v5/blocklist", None).await;
+    assert_eq!(
+        listed.body["records"][0]["source"],
+        "sonarr-rs Failed Download Handling"
+    );
+
+    // E03 failed by hand from its grab in history: it leaves the queue but
+    // stays in the client.
+    let history = send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v5/history/series?seriesId={}&eventType=grabbed",
+            show.series
+        ),
+        None,
+    )
+    .await;
+    let grab = history
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["sourceTitle"] == "Possible.Agents.S01E03.1080p.WEB-DL-GRP")
+        .unwrap();
+    let failed = send(
+        &app,
+        "POST",
+        &format!("/api/v5/history/failed/{}", grab["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(failed.status, StatusCode::NO_CONTENT, "{}", failed.body);
+    spec.check(
+        "post",
+        "/api/v5/history/failed/{id}",
+        failed.status,
+        &failed.body,
+    );
+    assert!(
+        transmission.calls("torrent-remove").is_empty(),
+        "left in the client"
+    );
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    assert_eq!(queue.body["totalRecords"], 0, "{}", queue.body);
+    let listed = send(
+        &app,
+        "GET",
+        "/api/v5/blocklist?sortKey=sourceTitle&sortDirection=ascending",
+        None,
+    )
+    .await;
+    assert_eq!(listed.body["totalRecords"], 2);
+    assert_eq!(
+        listed.body["records"][1]["sourceTitle"],
+        "Possible.Agents.S01E03.1080p.WEB-DL-GRP"
+    );
+    assert_eq!(queued_commands(&pool).await.len(), 2, "a search for each");
+    assert_eq!(
+        send(&app, "POST", "/api/v5/history/failed/9999", None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn a_failing_indexer_rests_then_recovers(pool: PgPool) {
+    let (_show, _app, _transmission, fake) = automatic_setup(&pool).await;
+    fake.with(|state| state.status = Some(503));
+    let feeds = |fake: &indexer_support::FakeIndexer| {
+        fake.requests()
+            .iter()
+            .filter(|query| query.contains("t=search") || query.contains("t=tvsearch"))
+            .count()
+    };
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    let asked = feeds(&fake);
+    let level: i32 = sqlx::query_scalar("SELECT escalation_level FROM indexer_status")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(level, 1, "one failure");
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(feeds(&fake), asked, "resting: not asked");
+
+    // Once its rest is over and it answers, it steps back down.
+    fake.with(|state| {
+        state.status = None;
+        state.feed = torznab_feed(&[]);
+    });
+    sqlx::query("UPDATE indexer_status SET disabled_till = now() - interval '1 second'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert!(feeds(&fake) > asked, "asked again");
+    let (level, till): (i32, Option<chrono::DateTime<chrono::Utc>>) =
+        sqlx::query_as("SELECT escalation_level, disabled_till FROM indexer_status")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((level, till), (0, None));
 }

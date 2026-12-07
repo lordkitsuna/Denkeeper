@@ -1,0 +1,208 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, series_id, episode_ids, source_title, quality, languages, date, published_date,\n               size, protocol, indexer, indexer_flags, release_type, message, source,\n               torrent_info_hash\n        FROM blocklist WHERE series_id = $1 ORDER BY id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "series_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "series_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "episode_ids",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "episode_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "source_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "source_title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "quality",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "quality"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "languages",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "languages"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "date"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "published_date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "published_date"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "protocol",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "protocol"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "indexer",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "indexer"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "indexer_flags",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "indexer_flags"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "release_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "release_type"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "message"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "torrent_info_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "blocklist",
+            "name": "torrent_info_hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "206041c7715ac1300233e0c003a55ba1f83696892781faf5608f00779b270e5d"
+}

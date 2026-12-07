@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use sonarr_db::blocklist::BlocklistEntry;
 use sonarr_db::downloads::TrackedDownload;
 use sonarr_db::history;
 use sonarr_db::library::{self, EpisodeFilter, EpisodeView, SeriesSearchInfo};
@@ -25,6 +26,7 @@ pub struct SeriesJudge {
     file_release_groups: HashMap<i32, String>,
     queued: Vec<Queued>,
     history: HashMap<i32, LatestEvent>,
+    blocklist: Vec<BlocklistEntry>,
 }
 
 impl SeriesJudge {
@@ -98,7 +100,9 @@ impl SeriesJudge {
                 ))
             })
             .collect();
+        let blocklist = sonarr_db::blocklist::series_blocklist(pool, series_id).await?;
         Ok(Some(Self {
+            blocklist,
             info,
             library,
             profile,
@@ -149,5 +153,46 @@ impl SeriesJudge {
             },
             None,
         )
+    }
+}
+
+impl SeriesJudge {
+    /// Upstream's `BlocklistService.Blocklisted` with `ReleaseComparer`: a
+    /// torrent by its info hash when it has one, else by title and indexer
+    /// (and, for usenet, publish date).
+    #[must_use]
+    pub fn blocklisted(&self, release: &sonarr_indexers::ReleaseInfo, indexer: &str) -> bool {
+        let same_indexer = |entry: &BlocklistEntry| {
+            entry.indexer.as_deref().is_none_or(|blocked| {
+                blocked.trim().is_empty() || blocked.eq_ignore_ascii_case(indexer)
+            })
+        };
+        match release.protocol {
+            sonarr_indexers::DownloadProtocol::Torrent => {
+                match release
+                    .info_hash
+                    .as_deref()
+                    .filter(|hash| !hash.trim().is_empty())
+                {
+                    Some(hash) => self.blocklist.iter().any(|entry| {
+                        entry
+                            .torrent_info_hash
+                            .as_deref()
+                            .is_some_and(|blocked| blocked.eq_ignore_ascii_case(hash))
+                    }),
+                    None => self.blocklist.iter().any(|entry| {
+                        entry.protocol == "torrent"
+                            && entry.source_title == release.title
+                            && same_indexer(entry)
+                    }),
+                }
+            }
+            sonarr_indexers::DownloadProtocol::Usenet => self.blocklist.iter().any(|entry| {
+                entry.protocol == "usenet"
+                    && entry.source_title == release.title
+                    && same_indexer(entry)
+                    && entry.published_date == Some(release.publish_date)
+            }),
+        }
     }
 }

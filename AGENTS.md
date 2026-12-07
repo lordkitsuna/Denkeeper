@@ -28,11 +28,10 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (automatic search 7e): fmt clean, clippy 0 warnings, 244 tests
-passed (7e adds release_specs 3, search_commands 1, grab 2, profile_specs
-2 unit; indexers 1, requests 1, transmission 1), 0 failed. Database
-suites: sonarr-db 30 (commands 15, downloads 4, library 8, profiles 3),
-sonarr-metadata refresh 7, api_v5 26 passed. No test calls TMDB,
+Baseline (blocklist 7f): fmt clean, clippy 0 warnings, 249 tests passed
+(7f adds indexer_status 2, indexer_health 1, failed 1, tracked_state 1
+unit), 0 failed. Database suites: sonarr-db 30 (commands 15, downloads 4,
+library 8, profiles 3), sonarr-metadata refresh 7, api_v5 29 passed. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
 a fake TMDB, in sonarr-download a fake Transmission and in sonarr-indexers a
 fake Newznab/Torznab server; `api_v5` includes all three by path.
@@ -68,16 +67,19 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/disk.rs`: path rules and root folder disk details (D17).
   - `src/naming.rs`: series folder names as upstream's default format.
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
-    `RefreshMonitoredDownloads`, `RssSync`, the search commands).
+    `RefreshMonitoredDownloads`, `RssSync`, the search commands,
+    `ClearBlocklist`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
   - `src/search/`: `release_search.rs` (criteria, dispatch, decisions by
     mode, interactive search, upstream's ordering), `series_judge.rs` (what
     a series brings to decisions), `profile_specs.rs` and `release_specs.rs`
     (the specifications; D24, D25), `process.rs` (grabbing approved
     releases), `rss_sync.rs`, `search_commands.rs` (episode, season,
-    series and missing searches; D10), `release_cache.rs` (results kept 30 minutes),
+    series and missing searches; D10), `indexer_health.rs` (back-off
+    around indexer requests; D26), `release_cache.rs` (results kept 30 minutes),
     `grab.rs` (client choice, torrent or magnet, recording the grab; D23).
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
+    `failed.rs` (failing a download: blocklist, history, redownload; D26),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
     (upstream's checks deciding a tracked download's state; D8, D22).
   - `src/app_state.rs`: `AppState` (health check + `ApiState`).
@@ -89,7 +91,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `episode_routes.rs`, `provider_routes.rs` (generic provider routes) with
     `download_client_provider.rs` and `indexer_provider.rs`, `queue_routes.rs`,
     `release_routes.rs` (search and grab), `history_routes.rs`,
-    `quality_routes.rs` (quality definitions and profiles).
+    `quality_routes.rs` (quality definitions and profiles),
+    `blocklist_routes.rs`.
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
     spec (`db-tests` feature); its `ROUTES` list must name every served route.
@@ -100,7 +103,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `api_info_resource.rs`, `series_resource.rs`, `episode_resource.rs`,
     `root_folder_resource.rs`, `parse_resource.rs`, `provider_resource.rs`
     (with field lists), `queue_resource.rs`, `paging_resource.rs`,
-    `release_resource.rs`, `history_resource.rs`, `quality_profile_resource.rs`: resources; `series_request.rs`, `episode_request.rs`:
+    `release_resource.rs`, `history_resource.rs`, `quality_profile_resource.rs`, `blocklist_resource.rs`: resources; `series_request.rs`, `episode_request.rs`:
     request bodies.
 - `crates/sonarr-metadata/`: metadata providers (D13).
   - `src/tmdb/tmdb_client.rs`: TMDB v3 client (pacing, bounded retries,
@@ -168,7 +171,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/commands/scheduled_task.rs`: scheduled task rows and claiming due ones.
   - `src/downloads/`: download client rows and tracked downloads (one poll per
     transaction, the queue read, state changes, grabs).
-  - `src/indexers/`: indexer rows; `src/history/`: history rows;
+  - `src/indexers/`: indexer rows and back-off status; `src/history/`:
+    history rows; `src/blocklist/`: blocklist rows;
     `src/profiles/`: quality definition and profile rows;
     `src/save_provider_error.rs`.
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).

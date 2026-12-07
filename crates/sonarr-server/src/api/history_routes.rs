@@ -201,3 +201,71 @@ async fn resources(
     }
     Ok(resources)
 }
+
+/// `POST /api/v5/history/failed/{id}` (upstream's `MarkAsFailed`): the
+/// download behind a history row fails, with its grabbed history; a grab
+/// without a download id fails only its own episode.
+pub async fn mark_failed(
+    State(api): State<ApiState>,
+    axum::extract::Path(id): axum::extract::Path<i32>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let entry = history::history_entry(&api.pool, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let grabbed = match entry
+        .download_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+    {
+        None if entry.event_type == "grabbed" => vec![entry],
+        None => {
+            return Err(ApiError::BadRequest(
+                "Unable to mark download as failed, history item was not grabbed and has no download ID"
+                    .to_owned(),
+            ));
+        }
+        Some(download_id) => {
+            let mut grabbed = Vec::new();
+            if entry.event_type == "grabbed" {
+                grabbed.push(entry.clone());
+            }
+            for row in history::grabbed_history(&api.pool, download_id).await? {
+                if !grabbed
+                    .iter()
+                    .any(|known: &HistoryEntry| known.id == row.id)
+                {
+                    grabbed.push(row);
+                }
+            }
+            if grabbed.is_empty() {
+                return Err(ApiError::BadRequest(
+                    "Unable to mark download as failed, no grabbed history available".to_owned(),
+                ));
+            }
+            grabbed
+        }
+    };
+    // The download may still be in the queue: it leaves it as failed, but
+    // stays in the client, as upstream.
+    let tracked = match grabbed[0].download_id.as_deref() {
+        Some(download_id) => sonarr_db::downloads::queue_downloads(&api.pool)
+            .await?
+            .into_iter()
+            .find(|row| row.view.download_id.eq_ignore_ascii_case(download_id)),
+        None => None,
+    };
+    crate::downloads::failed::mark_failed(
+        &api.pool,
+        &crate::downloads::failed::FailedDownload {
+            grabbed: &grabbed,
+            tracked: tracked.as_ref(),
+            message: "Manually marked as failed".to_owned(),
+            source: crate::api::queue_routes::request_source(&headers),
+            skip_redownload: false,
+            remove_from_client: false,
+        },
+    )
+    .await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}

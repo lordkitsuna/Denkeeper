@@ -128,7 +128,7 @@ pub async fn search_indexers(
     series_tags: &[i32],
     interactive: bool,
 ) -> Result<Vec<IndexerRow>, sonarr_db::sqlx::Error> {
-    Ok(indexers::indexers(pool)
+    let rows: Vec<IndexerRow> = indexers::indexers(pool)
         .await?
         .into_iter()
         .filter(|row| {
@@ -146,7 +146,8 @@ pub async fn search_indexers(
                     .iter()
                     .any(|tag| series_tags.contains(tag))
         })
-        .collect())
+        .collect();
+    Ok(crate::search::indexer_health::available(pool, rows).await)
 }
 
 /// A fresh memo for each of `indexers`.
@@ -224,6 +225,7 @@ pub async fn interactive_search(
     for search in &searches {
         decisions.extend(
             run_search(
+                pool,
                 &identities,
                 &judge,
                 &indexers,
@@ -242,6 +244,7 @@ pub async fn interactive_search(
 /// One search on every indexer, each release judged (not deduplicated or
 /// ordered: callers gather several searches first).
 pub async fn run_search(
+    pool: &PgPool,
     identities: &[SeriesIdentity],
     judge: &SeriesJudge,
     indexers: &[IndexerRow],
@@ -249,7 +252,7 @@ pub async fn run_search(
     mode: Mode,
     memos: &SearchMemos,
 ) -> Vec<ReleaseDecision> {
-    let releases = dispatch(indexers, &search.criteria, memos).await;
+    let releases = dispatch(pool, indexers, &search.criteria, memos).await;
     let judges = HashMap::from([(judge.info.id, judge)]);
     let context = DecisionContext {
         identities,
@@ -484,6 +487,7 @@ impl Source {
 /// Every indexer at once; one failing is logged and contributes nothing,
 /// as upstream's `DispatchIndexer`.
 async fn dispatch(
+    pool: &PgPool,
     indexers: &[IndexerRow],
     criteria: &SearchCriteria,
     memos: &SearchMemos,
@@ -494,6 +498,7 @@ async fn dispatch(
         let criteria = criteria.clone();
         let source = Source::of(row);
         let memos = Arc::clone(memos);
+        let pool = pool.clone();
         tasks.spawn(async move {
             let indexer = match Indexer::new(&definition.implementation, &definition.settings) {
                 Ok(indexer) => indexer,
@@ -507,10 +512,12 @@ async fn dispatch(
                     .then(|| indexer.settings().minimum_seeders),
                 ..source
             };
-            match indexer
+            let outcome = indexer
                 .search_memoized(&criteria, memos.get(&source.id))
-                .await
-            {
+                .await;
+            crate::search::indexer_health::record(&pool, source.id, &definition.name, &outcome)
+                .await;
+            match outcome {
                 Ok(releases) => releases
                     .into_iter()
                     .map(|release| (source.clone(), release))
@@ -704,6 +711,13 @@ fn judge_release(
     decision: &mut ReleaseDecision,
     parsed: &ParsedEpisodeInfo,
 ) {
+    // Upstream's `BlocklistSpecification`, in every mode.
+    if judge.blocklisted(&decision.release, &source.name) {
+        decision.rejections.push(Rejection::permanent(
+            "blocklisted",
+            "Release is blocklisted".to_owned(),
+        ));
+    }
     let facts = judge.facts();
     let quality = parsed.quality;
     let episodes: Vec<&EpisodeView> = decision

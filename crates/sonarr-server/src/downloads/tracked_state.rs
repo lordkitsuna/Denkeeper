@@ -58,6 +58,9 @@ pub fn evaluate(
                     .to_owned(),
             );
         }
+        // Upstream's `FailedDownloadService.Check`: the failure is handled
+        // right after the poll (`failed::process_failed`).
+        DownloadItemStatus::Failed => state = "failedPending",
         DownloadItemStatus::Completed => {
             if !known.grabbed
                 && item
@@ -282,5 +285,17 @@ mod tests {
             "Unable to import automatically. Matches multiple series: A, B",
             "upstream's WarnIfAmbiguous"
         );
+    }
+
+    #[test]
+    fn failures_of_grabbed_downloads_are_handled() {
+        let failed = item(DownloadItemStatus::Failed, Some("tv-sonarr"));
+        let grabbed = Known {
+            state: "downloading",
+            grabbed: true,
+        };
+        let evaluation =
+            evaluate(grabbed, &failed, &matched(SeriesFound::Found(1), false)).expect("checked");
+        assert_eq!(evaluation.state, "failedPending");
     }
 }

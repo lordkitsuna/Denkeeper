@@ -1,6 +1,7 @@
 //! Sonarr API v5 resources and JSON conventions (docs/DECISIONS.md D2, D12).
 
 mod api_info_resource;
+mod blocklist_resource;
 pub mod case_insensitive;
 mod command_resource;
 mod episode_request;
@@ -20,6 +21,7 @@ mod spec;
 mod validation_failure;
 
 pub use api_info_resource::ApiInfoResource;
+pub use blocklist_resource::{BlocklistBulkResource, BlocklistResource};
 pub use command_resource::{
     CommandRequest, CommandRequestError, CommandResource, sort_for_listing,
 };

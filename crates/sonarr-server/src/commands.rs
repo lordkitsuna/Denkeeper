@@ -22,6 +22,7 @@ const NO_TMDB_KEY: &str =
 /// The registry of every command this build can run. `tmdb` is `None` when no
 /// TMDB key is configured; refreshes then fail with a message saying so.
 pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
+    crate::search::indexer_health::mark_started();
     let mut registry = Registry::new();
     // Sonarr's `MessagingCleanupCommand`. Sonarr schedules it every 5 minutes;
     // the scheduler arrives in a later step, until then it runs when pushed.
@@ -75,6 +76,17 @@ pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
     registry.register("SeriesSearch", CommandFlags::default(), move |command| {
         let pool = series_pool.clone();
         async move { search_commands::series_search(&pool, &command).await }
+    });
+    // Upstream's `ClearBlocklistCommand` (D26).
+    let clear_pool = pool.clone();
+    registry.register("ClearBlocklist", CommandFlags::default(), move |_| {
+        let pool = clear_pool.clone();
+        async move {
+            let removed = sonarr_db::blocklist::clear_blocklist(&pool)
+                .await
+                .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
+            Ok(Some(format!("{removed} blocklist item(s) removed")))
+        }
     });
     registry.register(
         "MissingEpisodeSearch",

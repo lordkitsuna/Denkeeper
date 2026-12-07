@@ -16,6 +16,7 @@ use sonarr_api::{
     SeriesResource, StatusMessageResource, time_span,
 };
 use sonarr_db::downloads::{self, TrackedDownload};
+use sonarr_db::history;
 use sonarr_db::library::{self, EpisodeFilter, EpisodeView};
 use sonarr_download::{DownloadClient, RemoveData};
 use sonarr_parser::language::Language;
@@ -27,6 +28,7 @@ use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::query::Query;
 use crate::api::series_routes::series_resources;
+use crate::downloads::failed::{FailedDownload, mark_failed};
 
 /// The sort keys upstream accepts; others fall back to `timeleft`.
 const SORT_KEYS: &[&str] = &[
@@ -458,7 +460,25 @@ enum Removal {
     Ignore,
 }
 
-fn removal(query: &Query) -> Result<Removal, ApiError> {
+/// What a removal asks for: how the download leaves, whether it is
+/// blocklisted (and replaced), and the message for the blocklist.
+#[derive(Debug, Clone)]
+struct RemovalRequest {
+    removal: Removal,
+    blocklist: Blocklist,
+    message: Option<String>,
+    source: Option<String>,
+}
+
+/// `blocklistMethod`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Blocklist {
+    No,
+    AndSearch,
+    Only,
+}
+
+fn removal(query: &Query, headers: &HeaderMap) -> Result<RemovalRequest, ApiError> {
     let removal = match query.text("removalMethod").map(str::trim) {
         None | Some("") => {
             return Err(ApiError::BadRequest(
@@ -474,21 +494,45 @@ fn removal(query: &Query) -> Result<Removal, ApiError> {
             )));
         }
     };
-    match query.text("blocklistMethod").map(str::trim) {
-        None | Some("") => Err(ApiError::BadRequest("blocklistMethod must be provided".to_owned())),
-        Some(text) if text.eq_ignore_ascii_case("doNotBlocklist") => Ok(removal),
-        Some(text)
-            if text.eq_ignore_ascii_case("blocklistAndSearch") || text.eq_ignore_ascii_case("blocklistOnly") =>
-        {
-            Err(ApiError::BadRequest(
-                "Blocklisting isn't supported yet (it arrives with indexers): use blocklistMethod=doNotBlocklist"
-                    .to_owned(),
-            ))
+    let blocklist = match query.text("blocklistMethod").map(str::trim) {
+        None | Some("") => {
+            return Err(ApiError::BadRequest(
+                "blocklistMethod must be provided".to_owned(),
+            ));
         }
-        Some(text) => Err(ApiError::BadRequest(format!(
-            "The value '{text}' is not valid for blocklistMethod."
-        ))),
-    }
+        Some(text) if text.eq_ignore_ascii_case("doNotBlocklist") => Blocklist::No,
+        Some(text) if text.eq_ignore_ascii_case("blocklistAndSearch") => Blocklist::AndSearch,
+        Some(text) if text.eq_ignore_ascii_case("blocklistOnly") => Blocklist::Only,
+        Some(text) => {
+            return Err(ApiError::BadRequest(format!(
+                "The value '{text}' is not valid for blocklistMethod."
+            )));
+        }
+    };
+    Ok(RemovalRequest {
+        removal,
+        blocklist,
+        message: query
+            .text("message")
+            .map(str::trim)
+            .filter(|message| !message.is_empty())
+            .map(str::to_owned),
+        source: request_source(headers),
+    })
+}
+
+/// Upstream's `GetSource`: `X-Sonarr-Client`, else the user agent's product.
+pub fn request_source(headers: &HeaderMap) -> Option<String> {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    header("X-Sonarr-Client")
+        .or_else(|| header("User-Agent").and_then(|agent| agent.split(['/', ' ']).next()))
+        .map(str::to_owned)
 }
 
 /// 204; 404 when the id isn't in the queue.
@@ -496,15 +540,16 @@ pub async fn delete(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
     RawQuery(raw): RawQuery,
+    headers: HeaderMap,
 ) -> Result<StatusCode, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let removal = removal(&query)?;
+    let removal = removal(&query, &headers)?;
     let in_queue = downloads::queue_downloads(&api.pool).await?;
     let row = in_queue
         .iter()
         .find(|row| row.id == id)
         .ok_or(ApiError::NotFound)?;
-    remove(&api, row, removal).await?;
+    remove(&api, row, &removal).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -522,48 +567,87 @@ pub async fn bulk_delete(
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let removal = removal(&query)?;
+    let removal = removal(&query, &headers)?;
     let request: BulkRequest = crate::api::series_edit::read_body(&headers, &body, "queue items")?;
     let in_queue = downloads::queue_downloads(&api.pool).await?;
     for row in in_queue.iter().filter(|row| request.ids.contains(&row.id)) {
-        remove(&api, row, removal).await?;
+        remove(&api, row, &removal).await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Upstream's `Remove` then `StopTracking`: the client acts first, then the
-/// row leaves the queue (gone, or ignored for good).
-async fn remove(api: &ApiState, row: &TrackedDownload, removal: Removal) -> Result<(), ApiError> {
-    if removal == Removal::Ignore {
-        downloads::set_tracked_state(&api.pool, row.id, "ignored").await?;
-        return Ok(());
-    }
-    if removal == Removal::ChangeCategory && !row.view.has_post_import_category {
+/// Upstream's `Remove` then `StopTracking`: the client acts first, then
+/// the download is failed when a blocklist method asks (D26), then the row
+/// leaves the queue (gone, ignored, or failed).
+async fn remove(
+    api: &ApiState,
+    row: &TrackedDownload,
+    request: &RemovalRequest,
+) -> Result<(), ApiError> {
+    let blocklist = request.blocklist != Blocklist::No;
+    let grabbed = if blocklist {
+        let grabbed = history::grabbed_history(&api.pool, &row.view.download_id).await?;
+        if grabbed.is_empty() {
+            return Err(ApiError::BadRequest(
+                "Unable to mark download as failed, no grabbed history available".to_owned(),
+            ));
+        }
+        grabbed
+    } else {
+        Vec::new()
+    };
+    if request.removal == Removal::ChangeCategory && !row.view.has_post_import_category {
         return Err(ApiError::BadRequest(format!(
             "Queue item with ID {} does not support category changing.",
             row.view.download_id
         )));
     }
-    let client_row = downloads::download_client(&api.pool, row.download_client_id)
-        .await?
-        .ok_or_else(|| ApiError::BadRequest("The download's client no longer exists".to_owned()))?;
-    let definition = &client_row.definition;
-    let client = DownloadClient::new(
-        &definition.implementation,
-        &definition.settings,
-        definition.remove_completed_downloads,
-    )
-    .map_err(|error| ApiError::BadRequest(error.to_string()))?;
-    let done = match removal {
-        Removal::RemoveFromClient => {
-            client
-                .remove(&row.view.download_id, RemoveData::Delete)
-                .await
-        }
-        Removal::ChangeCategory => client.mark_imported(&row.view.download_id).await,
-        Removal::Ignore => Ok(()),
-    };
-    done.map_err(|error| ApiError::Unavailable(format!("{}: {error}", definition.name)))?;
-    downloads::stop_tracking(&api.pool, row.id).await?;
+    if request.removal != Removal::Ignore {
+        let client_row = downloads::download_client(&api.pool, row.download_client_id)
+            .await?
+            .ok_or_else(|| {
+                ApiError::BadRequest("The download's client no longer exists".to_owned())
+            })?;
+        let definition = &client_row.definition;
+        let client = DownloadClient::new(
+            &definition.implementation,
+            &definition.settings,
+            definition.remove_completed_downloads,
+        )
+        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+        let done = match request.removal {
+            Removal::RemoveFromClient => {
+                client
+                    .remove(&row.view.download_id, RemoveData::Delete)
+                    .await
+            }
+            Removal::ChangeCategory => client.mark_imported(&row.view.download_id).await,
+            Removal::Ignore => Ok(()),
+        };
+        done.map_err(|error| ApiError::Unavailable(format!("{}: {error}", definition.name)))?;
+    }
+    if blocklist {
+        mark_failed(
+            &api.pool,
+            &FailedDownload {
+                grabbed: &grabbed,
+                tracked: Some(row),
+                message: request
+                    .message
+                    .clone()
+                    .unwrap_or_else(|| "Manually marked as failed".to_owned()),
+                source: request.source.clone(),
+                skip_redownload: request.blocklist == Blocklist::Only,
+                remove_from_client: false,
+            },
+        )
+        .await?;
+    } else if request.removal == Removal::Ignore {
+        downloads::set_tracked_state(&api.pool, row.id, "ignored").await?;
+        return Ok(());
+    }
+    if request.removal != Removal::Ignore {
+        downloads::stop_tracking(&api.pool, row.id).await?;
+    }
     Ok(())
 }
