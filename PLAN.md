@@ -482,11 +482,42 @@ Upstream: `Indexers/RssSyncService`, `Indexers/FetchAndParseRssService`,
   commands end to end with the fake indexer and fake Transmission, the
   anime pack-first flow counting requests.
 
+## Step 7f: blocklist, failed downloads and indexer backoff (done)
+Goal: a release that failed is never grabbed again, a failed download is
+replaced by searching again, and an indexer that keeps failing is rested.
+Decision D26.
+Upstream: `Blocklisting`, `Download/FailedDownloadService`,
+`Download/RedownloadFailedDownloadService`, `Download/DownloadEventHub`,
+`History/HistoryService` (`DownloadFailedEvent`), `Parser/ReleaseComparer`,
+`DecisionEngine/Specifications/BlocklistSpecification`,
+`ThingiProvider/Status` and `Indexers/IndexerStatusService`,
+`Sonarr.Api.V5/Blocklist`, `Sonarr.Api.V5/Queue` (removal with blocklist),
+`Sonarr.Api.V5/History` (`failed`).
+- Tables `blocklist` (rows go with their series) and `indexer_status`.
+- Marking a download failed, in one transaction: a blocklist row, a
+  `downloadFailed` history row per episode, the tracked download `failed`,
+  and the search commands that replace it (upstream's defaults: redownload
+  on, also after an interactive grab); then the client removes it when the
+  client says so (`removeFailedDownloads`).
+- Sources: the queue (`blocklistMethod` blocklistAndSearch, blocklistOnly),
+  `POST /api/v5/history/failed/{id}`, and the monitor: a download the client
+  reports failed goes `failedPending`, then `failed` with the steps above.
+- Decisions reject blocklisted releases (`blocklisted`, all modes).
+- Routes: `/api/v5/blocklist` (paged, by series and protocol), delete one,
+  delete many; command `ClearBlocklist`.
+- Indexer backoff: upstream's escalation (1 minute to 24 hours, an hour at
+  least for request limits, gentler in the first 15 minutes after start);
+  RSS and searches skip an indexer until it may be used again; a success
+  steps it back down.
+- Tests: the backoff arithmetic, the blocklist comparer, failing from the
+  queue, from history and from the client, the redownload command pushed,
+  and a blocklisted release rejected end to end.
+
 ## Later steps (order to be confirmed)
-7f: the blocklist (queue `blocklistMethod`, `/api/v5/blocklist`), failed
-download handling and indexer backoff.
-7g: import (D8 file tracking) and disk scan.
+7g: custom formats, first cut: release group and release title conditions
+with scores in the quality profile (prefer or avoid groups), shown in
+interactive results.
+7h: import (D8 file tracking) and disk scan.
 Then: server-rendered UI; download folder cleanup (D15); more download
 clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr
-database; notifications; custom formats; delay profiles; cutoff unmet
-search.
+database; notifications; delay profiles; cutoff unmet search.

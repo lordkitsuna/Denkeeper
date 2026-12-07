@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM blocklist",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "9866ed9ba8ee533e6c4055c16985778a2ca36d51e8b95718f3464e9ee50e68eb"
+}

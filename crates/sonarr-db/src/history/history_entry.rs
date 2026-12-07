@@ -168,3 +168,37 @@ pub async fn latest_events(pool: &PgPool, series_id: i32) -> Result<Vec<LatestEv
     .fetch_all(pool)
     .await
 }
+
+pub async fn history_entry(pool: &PgPool, id: i32) -> Result<Option<HistoryEntry>, sqlx::Error> {
+    sqlx::query_as!(
+        HistoryEntry,
+        r#"
+        SELECT id, series_id, episode_id, source_title, quality, languages, date, event_type,
+               download_id, data
+        FROM history WHERE id = $1
+        "#,
+        id
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// A download's `grabbed` rows, newest first (upstream's
+/// `GetGrabbedHistory`).
+pub async fn grabbed_history(
+    pool: &PgPool,
+    download_id: &str,
+) -> Result<Vec<HistoryEntry>, sqlx::Error> {
+    sqlx::query_as!(
+        HistoryEntry,
+        r#"
+        SELECT id, series_id, episode_id, source_title, quality, languages, date, event_type,
+               download_id, data
+        FROM history WHERE download_id = $1 AND event_type = 'grabbed'
+        ORDER BY date DESC, id DESC
+        "#,
+        download_id
+    )
+    .fetch_all(pool)
+    .await
+}

@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Steps 0 to 7e are done. `sonarr-rs` needs PostgreSQL 19 and serves, behind
+Steps 0 to 7f are done. `sonarr-rs` needs PostgreSQL 19 and serves, behind
 API key auth: `/ping`, commands, root folders, series (list, get, lookup,
 add, edit, delete, season monitoring), episodes (list, get, monitoring),
 `/api/v5/parse`, download clients, indexers, the queue, interactive release
@@ -14,12 +14,13 @@ its episodes, matched or declared (D23). Releases are judged by the
 series' quality profile (wanted qualities, sizes, upgrades over files and
 the queue; D24). RSS sync runs every 15 minutes and the search commands
 (episode, season, series, missing) grab on their own, anime seasons packs
-first (D10, D25). Nothing is imported yet; no UI. Decisions D1 to D25, gotchas G1 to G3.
+first (D10, D25). Failed downloads are blocklisted and searched again;
+failing indexers back off (D26). Nothing is imported yet; no UI. Decisions D1 to D26, gotchas G1 to G3.
 
 ## Next
-Step 7f: the blocklist (queue `blocklistMethod`, `/api/v5/blocklist`,
-`history/failed`), failed download handling (mark failed, search again) and
-indexer backoff (`IndexerStatus`). Write its PLAN.md section first;
-upstream: `Blocklisting`, `Download/FailedDownloadService`,
-`Download/TrackedDownloads`, `Indexers/IndexerStatusService`,
-`ThingiProvider/Status`, `DecisionEngine/Specifications/Blocklist`.
+Step 7g: custom formats, first cut: release group and release title
+conditions, scores in the quality profile (prefer or avoid groups), shown
+in interactive results. Write its PLAN.md section and a decision first;
+upstream: `CustomFormats` (`CustomFormat`, `CustomFormatCalculationService`,
+`Specifications/ReleaseGroupSpecification`, `ReleaseTitleSpecification`),
+`Profiles/Qualities` (`FormatItems`), `Sonarr.Api.V5/CustomFormats`.

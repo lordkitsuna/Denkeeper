@@ -478,6 +478,28 @@ Owner's setup: Jackett, so Torznab first; Newznab shares the code.
   `SplitEpisode` (D14 keeps parts), `AlreadyImported`, `MinimumAge` and
   `Retention` (usenet only), cutoff unmet search (needs imported files).
 
+## D26. Blocklist, failed downloads and indexer backoff (2026-12-07)
+- Marking a download failed is one transaction: blocklist row, history,
+  tracked state and the redownload commands (the command queue is in the
+  same database). Upstream spreads this over event handlers that can fail
+  apart; here either all of it happened or none.
+- Removing a failed download from the client comes after the commit and is
+  best effort: if the client can't be reached the download stays there,
+  but it is already failed and blocklisted here.
+- Redownload follows upstream's defaults until settings exist: on, and also
+  for releases grabbed from interactive search.
+- A queue removal with `ignore` and a blocklist method marks the download
+  failed (it leaves the queue for good); with `doNotBlocklist` it is
+  ignored as before.
+- Transmission never reports a download as failed (its errors are
+  warnings, as upstream), so with it failures come from the queue and from
+  history; the monitor's path serves clients that do report failure.
+- Indexer status is stored (upstream persists it too) so a restart doesn't
+  hammer a failing indexer. Request limits back off an hour at least;
+  `Retry-After` isn't read yet. A connection failure escalates like any
+  other failure (upstream doesn't escalate those; our errors don't tell
+  them apart).
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

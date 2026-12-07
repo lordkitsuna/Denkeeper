@@ -127,6 +127,7 @@ async fn poll_client(
         updates.push(update);
     }
     downloads::apply_poll(pool, client.id, &definition.protocol, &updates).await?;
+    crate::downloads::failed::process_failed(pool, client.id).await?;
     Ok(())
 }
 

@@ -293,8 +293,18 @@ async fn search_group(
         let searches = episode_searches(&judge.info, &episodes[0]).map_err(search_error)?;
         let mut decisions = Vec::new();
         for search in &searches {
-            decisions
-                .extend(run_search(&run.identities, &judge, &indexers, search, mode, &memos).await);
+            decisions.extend(
+                run_search(
+                    pool,
+                    &run.identities,
+                    &judge,
+                    &indexers,
+                    search,
+                    mode,
+                    &memos,
+                )
+                .await,
+            );
         }
         process(pool, decisions, &judges, run.source, &HashSet::new()).await?
     } else if judge.info.series_type == SeriesType::Anime && episodes[0].season_number > 0 {
@@ -311,8 +321,18 @@ async fn search_group(
     } else {
         let mut decisions = Vec::new();
         for search in &season_searches(&judge.info, &episodes) {
-            decisions
-                .extend(run_search(&run.identities, &judge, &indexers, search, mode, &memos).await);
+            decisions.extend(
+                run_search(
+                    pool,
+                    &run.identities,
+                    &judge,
+                    &indexers,
+                    search,
+                    mode,
+                    &memos,
+                )
+                .await,
+            );
         }
         process(pool, decisions, &judges, run.source, &HashSet::new()).await?
     };
@@ -384,7 +404,8 @@ async fn anime_season(
             episode_ids: ids.clone(),
             season: Some(season),
         };
-        let decisions = run_search(&run.identities, judge, indexers, &packs, mode, memos).await;
+        let decisions =
+            run_search(pool, &run.identities, judge, indexers, &packs, mode, memos).await;
         processed = process(pool, decisions, &judges, run.source, &HashSet::new()).await?;
     }
     let uncovered: Vec<&EpisodeView> = episodes
@@ -414,7 +435,8 @@ async fn anime_season(
             episode_ids: ids.clone(),
             season: Some(season),
         };
-        decisions.extend(run_search(&run.identities, judge, indexers, &search, mode, memos).await);
+        decisions
+            .extend(run_search(pool, &run.identities, judge, indexers, &search, mode, memos).await);
     }
     let more = process(
         pool,

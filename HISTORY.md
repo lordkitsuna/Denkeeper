@@ -295,3 +295,18 @@ Transmission (`torrent-set`), take turns between clients of the first
 priority, and record their release source. Airing falls back to the air
 date where TMDB has no time (D25).
 
+## 2026-12-07: Step 7f, blocklist, failed downloads, indexer backoff (cloud session)
+Tables `blocklist` and `indexer_status`. `downloads/failed.rs` fails a
+download in one transaction: blocklist row, `downloadFailed` history,
+tracked state `failed`, and upstream's redownload searches (episode or
+whole season); then the client removes it if its settings and the item
+allow. Sources: queue removal with `blocklistAndSearch` or `blocklistOnly`
+(with `message`, source from `X-Sonarr-Client` or the user agent),
+`POST /api/v5/history/failed/{id}`, and the monitor (`failedPending` then
+`failed`). Decisions reject blocklisted releases in every mode (hash, else
+title and indexer). `/api/v5/blocklist` (paged, sorted, by series and
+protocol), delete one and bulk; `ClearBlocklist`. Indexer back-off ports
+upstream's escalation (1 minute to 24 hours, an hour at least for request
+limits, 5 minutes at most in the first 15 minutes after start); RSS and
+searches skip resting indexers, a success steps one level down (D26).
+

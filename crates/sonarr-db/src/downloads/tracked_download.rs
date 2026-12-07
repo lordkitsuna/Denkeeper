@@ -350,13 +350,17 @@ fn messages_json(messages: &[StatusMessage]) -> Value {
 
 /// Sets a tracked download's state (`ignored` from the queue, later the
 /// import's outcomes); `false` if there is no such row.
-pub async fn set_tracked_state(pool: &PgPool, id: i32, state: &str) -> Result<bool, sqlx::Error> {
+pub async fn set_tracked_state(
+    executor: impl sqlx::PgExecutor<'_>,
+    id: i32,
+    state: &str,
+) -> Result<bool, sqlx::Error> {
     let updated = sqlx::query!(
         "UPDATE tracked_downloads SET state = $2 WHERE id = $1",
         id,
         state
     )
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(updated.rows_affected() > 0)
 }

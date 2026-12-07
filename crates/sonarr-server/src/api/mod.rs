@@ -4,6 +4,7 @@ mod api_error;
 mod api_info;
 mod api_key;
 mod api_state;
+mod blocklist_routes;
 mod command_routes;
 mod download_client_provider;
 mod episode_routes;

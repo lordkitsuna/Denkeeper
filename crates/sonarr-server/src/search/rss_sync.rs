@@ -72,10 +72,13 @@ pub async fn rss_sync(pool: &PgPool) -> HandlerResult {
 /// Every RSS-enabled indexer at once; one failing is logged and skipped.
 async fn fetch_feeds(pool: &PgPool) -> Result<Vec<(Source, ReleaseInfo)>, sonarr_db::sqlx::Error> {
     let mut tasks = JoinSet::new();
-    for row in indexers::indexers(pool).await? {
-        if !row.definition.enable_rss {
-            continue;
-        }
+    let enabled = indexers::indexers(pool)
+        .await?
+        .into_iter()
+        .filter(|row| row.definition.enable_rss)
+        .collect();
+    for row in crate::search::indexer_health::available(pool, enabled).await {
+        let pool = pool.clone();
         let source = Source::of(&row);
         tasks.spawn(async move {
             let definition = row.definition;
@@ -91,7 +94,10 @@ async fn fetch_feeds(pool: &PgPool) -> Result<Vec<(Source, ReleaseInfo)>, sonarr
                     .then(|| indexer.settings().minimum_seeders),
                 ..source
             };
-            match indexer.fetch_recent().await {
+            let outcome = indexer.fetch_recent().await;
+            crate::search::indexer_health::record(&pool, source.id, &definition.name, &outcome)
+                .await;
+            match outcome {
                 Ok(releases) => releases
                     .into_iter()
                     .map(|release| (source.clone(), release))

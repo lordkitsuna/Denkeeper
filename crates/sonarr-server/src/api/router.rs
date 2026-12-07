@@ -9,9 +9,9 @@ use crate::api::download_client_provider::DownloadClients;
 use crate::api::indexer_provider::Indexers;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
-    api_info, api_key, command_routes, episode_routes, history_routes, parse_routes,
-    provider_routes, quality_routes, queue_routes, release_routes, root_folder_routes, series_add,
-    series_edit, series_routes,
+    api_info, api_key, blocklist_routes, command_routes, episode_routes, history_routes,
+    parse_routes, provider_routes, quality_routes, queue_routes, release_routes,
+    root_folder_routes, series_add, series_edit, series_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -69,6 +69,19 @@ pub fn router(state: ApiState) -> Router {
         .route(
             "/api/v5/release",
             routing::get(release_routes::search).post(release_routes::grab_release),
+        )
+        .route("/api/v5/blocklist", routing::get(blocklist_routes::list))
+        .route(
+            "/api/v5/blocklist/bulk",
+            routing::delete(blocklist_routes::bulk_delete),
+        )
+        .route(
+            "/api/v5/blocklist/{id}",
+            routing::delete(blocklist_routes::delete),
+        )
+        .route(
+            "/api/v5/history/failed/{id}",
+            routing::post(history_routes::mark_failed),
         )
         .route("/api/v5/history", routing::get(history_routes::list))
         .route("/api/v5/history/since", routing::get(history_routes::since))

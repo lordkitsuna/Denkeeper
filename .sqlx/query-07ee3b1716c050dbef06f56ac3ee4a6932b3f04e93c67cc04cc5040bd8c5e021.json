@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO indexer_status (indexer_id, initial_failure, most_recent_failure,\n                                        escalation_level, disabled_till)\n            VALUES ($1, $2, $3, $4, $5)\n            ON CONFLICT (indexer_id) DO UPDATE\n            SET initial_failure = EXCLUDED.initial_failure,\n                most_recent_failure = EXCLUDED.most_recent_failure,\n                escalation_level = EXCLUDED.escalation_level,\n                disabled_till = EXCLUDED.disabled_till\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Timestamptz",
+        "Timestamptz",
+        "Int4",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "07ee3b1716c050dbef06f56ac3ee4a6932b3f04e93c67cc04cc5040bd8c5e021"
+}
