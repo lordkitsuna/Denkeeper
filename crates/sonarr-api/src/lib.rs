@@ -6,6 +6,7 @@ mod command_resource;
 mod episode_request;
 mod episode_resource;
 mod error_model;
+mod history_resource;
 mod paging_resource;
 mod parse_resource;
 mod provider_resource;
@@ -24,6 +25,7 @@ pub use command_resource::{
 pub use episode_request::{EpisodesMonitoredRequest, MonitoredRequest};
 pub use episode_resource::EpisodeResource;
 pub use error_model::ErrorModel;
+pub use history_resource::{HistoryResource, history_event_type};
 pub use paging_resource::PagingResource;
 pub use parse_resource::{ParseResource, ParsedEpisodeInfoResource, SeriesTitleInfoResource};
 pub use provider_resource::{

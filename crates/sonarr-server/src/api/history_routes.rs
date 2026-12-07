@@ -1,0 +1,203 @@
+//! `/api/v5/history` (upstream's `HistoryController`): paged, since a date,
+//! and per series.
+
+use std::collections::HashMap;
+
+use axum::Json;
+use axum::extract::{RawQuery, State};
+use chrono::DateTime;
+use chrono::Utc;
+use sonarr_api::{
+    EpisodeResource, HistoryResource, PagingResource, SeriesResource, history_event_type,
+};
+use sonarr_db::history::{self, HistoryEntry, HistoryFilter};
+use sonarr_db::library::{self, EpisodeFilter};
+
+use crate::api::api_error::ApiError;
+use crate::api::api_state::ApiState;
+use crate::api::query::Query;
+use crate::api::series_routes::series_resources;
+
+/// Which related resources to embed (`includeSubresources`).
+#[derive(Debug, Clone, Copy, Default)]
+struct Include {
+    series: bool,
+    episode: bool,
+}
+
+fn include(query: &Query) -> Result<Include, ApiError> {
+    let mut include = Include::default();
+    for text in query.texts("includeSubresources") {
+        if text.eq_ignore_ascii_case("series") {
+            include.series = true;
+        } else if text.eq_ignore_ascii_case("episode") {
+            include.episode = true;
+        } else {
+            return Err(ApiError::BadRequest(format!(
+                "The value '{text}' is not valid for includeSubresources."
+            )));
+        }
+    }
+    Ok(include)
+}
+
+/// An event type given by name, as `since` and `series` take it.
+fn event_name(query: &Query) -> Result<Option<String>, ApiError> {
+    let Some(text) = query
+        .text("eventType")
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    else {
+        return Ok(None);
+    };
+    for value in 1..=7 {
+        if let Some(name) = history_event_type(value) {
+            if name.eq_ignore_ascii_case(text) {
+                return Ok(Some(name.to_owned()));
+            }
+        }
+    }
+    Err(ApiError::BadRequest(format!(
+        "The value '{text}' is not valid for eventType."
+    )))
+}
+
+/// The paged history, newest first by default. Language and quality
+/// filters wait for quality profiles.
+pub async fn list(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<PagingResource<HistoryResource>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let page = query.int("page")?.unwrap_or(1).max(1);
+    let page_size = query.int("pageSize")?.unwrap_or(10).max(1);
+    let oldest_first = query
+        .text("sortDirection")
+        .is_some_and(|direction| direction.trim().eq_ignore_ascii_case("ascending"));
+    let mut event_types = Vec::new();
+    for value in query.ints("eventType")? {
+        if let Some(name) = history_event_type(value) {
+            event_types.push(name.to_owned());
+        }
+    }
+    let filter = HistoryFilter {
+        event_types,
+        episode_id: query.int("episodeId")?,
+        download_id: query.text("downloadId").map(str::to_owned),
+        series_ids: query.ints("seriesIds")?,
+    };
+    let include = include(&query)?;
+    let total = history::history_count(&api.pool, &filter).await?;
+    let rows = history::history(
+        &api.pool,
+        &filter,
+        oldest_first,
+        i64::from(page_size),
+        i64::from(page - 1) * i64::from(page_size),
+    )
+    .await?;
+    Ok(Json(PagingResource {
+        page,
+        page_size,
+        sort_key: Some("date".to_owned()),
+        sort_direction: if oldest_first {
+            "ascending"
+        } else {
+            "descending"
+        }
+        .to_owned(),
+        total_records: i32::try_from(total).unwrap_or(i32::MAX),
+        records: resources(&api, rows, include).await?,
+    }))
+}
+
+/// Everything since `date`, oldest first.
+pub async fn since(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Vec<HistoryResource>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let date = query
+        .text("date")
+        .ok_or_else(|| ApiError::BadRequest("date is missing".to_owned()))?;
+    let date: DateTime<Utc> = DateTime::parse_from_rfc3339(date.trim())
+        .map(|date| date.with_timezone(&Utc))
+        .map_err(|_| ApiError::BadRequest(format!("The value '{date}' is not valid for date.")))?;
+    let event = event_name(&query)?;
+    let include = include(&query)?;
+    let rows = history::history_since(&api.pool, date, event.as_deref()).await?;
+    Ok(Json(resources(&api, rows, include).await?))
+}
+
+/// One series' history, newest first.
+pub async fn series(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Vec<HistoryResource>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let series_id = query
+        .int("seriesId")?
+        .ok_or_else(|| ApiError::BadRequest("seriesId is missing".to_owned()))?;
+    let filter = HistoryFilter {
+        event_types: event_name(&query)?.into_iter().collect(),
+        series_ids: vec![series_id],
+        ..HistoryFilter::default()
+    };
+    let include = include(&query)?;
+    let rows = history::history(&api.pool, &filter, false, i64::MAX, 0).await?;
+    Ok(Json(resources(&api, rows, include).await?))
+}
+
+async fn resources(
+    api: &ApiState,
+    rows: Vec<HistoryEntry>,
+    include: Include,
+) -> Result<Vec<HistoryResource>, ApiError> {
+    let mut series: HashMap<i32, SeriesResource> = HashMap::new();
+    if include.series {
+        let mut ids: Vec<i32> = rows.iter().map(|row| row.series_id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if !ids.is_empty() {
+            for resource in series_resources(&api.pool, Some(&ids)).await? {
+                series.insert(resource.id, resource);
+            }
+        }
+    }
+    let mut episodes: HashMap<i32, EpisodeResource> = HashMap::new();
+    if include.episode {
+        let mut ids: Vec<i32> = rows.iter().map(|row| row.episode_id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if !ids.is_empty() {
+            let filter = EpisodeFilter {
+                episode_ids: Some(ids),
+                ..EpisodeFilter::default()
+            };
+            for view in library::episode_views(&api.pool, &filter).await? {
+                episodes.insert(view.id, EpisodeResource::from_view(&view));
+            }
+        }
+    }
+    let mut resources = Vec::with_capacity(rows.len());
+    for row in rows {
+        resources.push(HistoryResource {
+            id: row.id,
+            episode_id: row.episode_id,
+            series_id: row.series_id,
+            source_title: row.source_title,
+            languages: row.languages,
+            quality: row.quality,
+            custom_formats: Vec::new(),
+            custom_format_score: 0,
+            quality_cutoff_not_met: false,
+            date: row.date,
+            download_id: row.download_id,
+            event_type: row.event_type,
+            data: row.data,
+            episode: episodes.get(&row.episode_id).cloned(),
+            series: series.get(&row.series_id).cloned(),
+        });
+    }
+    Ok(resources)
+}

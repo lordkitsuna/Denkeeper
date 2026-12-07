@@ -9,8 +9,9 @@ use crate::api::download_client_provider::DownloadClients;
 use crate::api::indexer_provider::Indexers;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
-    api_info, api_key, command_routes, episode_routes, parse_routes, provider_routes, queue_routes,
-    release_routes, root_folder_routes, series_add, series_edit, series_routes,
+    api_info, api_key, command_routes, episode_routes, history_routes, parse_routes,
+    provider_routes, queue_routes, release_routes, root_folder_routes, series_add, series_edit,
+    series_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -65,7 +66,16 @@ pub fn router(state: ApiState) -> Router {
         )
         .merge(provider_router::<DownloadClients>("/api/v5/downloadclient"))
         .merge(provider_router::<Indexers>("/api/v5/indexer"))
-        .route("/api/v5/release", routing::get(release_routes::search))
+        .route(
+            "/api/v5/release",
+            routing::get(release_routes::search).post(release_routes::grab_release),
+        )
+        .route("/api/v5/history", routing::get(history_routes::list))
+        .route("/api/v5/history/since", routing::get(history_routes::since))
+        .route(
+            "/api/v5/history/series",
+            routing::get(history_routes::series),
+        )
         .route("/api/v5/queue", routing::get(queue_routes::list))
         .route(
             "/api/v5/queue/bulk",

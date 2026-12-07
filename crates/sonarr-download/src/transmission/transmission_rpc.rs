@@ -323,7 +323,7 @@ impl TransmissionRpc {
     deprecated,
     reason = "ring has no post-quantum key exchange; accepted, see G3"
 )]
-fn install_ring_provider() {
+pub(crate) fn install_ring_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 

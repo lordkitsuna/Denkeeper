@@ -239,3 +239,24 @@ test, testall, action) and `/api/v5/queue` (paged with upstream's filters
 and sorts, status, details, delete and bulk delete with removeFromClient,
 changeCategory and ignore; blocklisting refused until 7c). Tested live over
 the socket against a fake Transmission.
+
+## 2026-12-06: Step 7c, indexers, interactive search and grabbing (cloud session)
+New crate `sonarr-indexers`: Newznab and Torznab with upstream's request
+generator (every criteria kind, ids then titles, paging), feed parsers
+(attributes, flags, languages, errors, XML cleaning), capabilities (cached a
+week, defaults on bad values), test messages and the Jackett `all`
+warning; tests carry upstream's indexer fixtures and their feed files.
+`sonarr-provider` gained provider-action options, units and nullable
+numbers. Migrations `indexers` and `history`. Provider routes became
+generic (`provider_routes.rs` with a `ProviderKind` per kind): download
+clients unchanged, `/api/v5/indexer` added with Newznab's presets and the
+`newznabCategories` action; settings warnings block saving unless
+`skipValidation=warnings`. `GET /api/v5/release` searches every enabled
+indexer at once for an episode or a season and judges releases by matching
+and seeders; results are kept 30 minutes. `POST /api/v5/release` fetches the
+torrent file or uses the magnet, reads the info hash (bencode and SHA-1, or
+the magnet), picks the client as upstream and records the tracked download
+and `grabbed` history in one transaction; `override` declares the episodes.
+Grabbed downloads keep their recorded episodes when the monitor polls.
+`/api/v5/history`, `history/since` and `history/series`. Tested live over the
+socket against a stand-in Jackett.

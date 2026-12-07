@@ -401,6 +401,33 @@ come first; other clients follow later.
   (another host or container). The owner's setup sees the same paths, so
   they wait until someone needs them.
 
+## D23. Indexers, interactive search and grabbing (2026-12-06)
+Owner's setup: Jackett, so Torznab first; Newznab shares the code.
+- Newznab and Torznab are one implementation with two flavors, as upstream
+  (Torznab is Newznab's API plus torrent attributes). Capabilities are kept
+  in memory for seven days per settings, as upstream; losing them on restart
+  costs one request.
+- Download clients and indexers share one set of provider routes; each
+  kind supplies its table, its own properties and its implementations.
+- Interactive search judges releases by matching (D21) and seeders only.
+  Everything that needs a quality profile (quality, upgrades, size, custom
+  formats) comes with profiles in 7d, as do RSS sync and the RSS listing
+  of `GET /release` (a 400 until then).
+- No scene mappings: the series' alternate titles are the search titles,
+  and searches always use upstream's default mode (ids, then titles).
+- Search results stay in memory for 30 minutes for grabbing, as upstream.
+- A grab writes the tracked download (grab time, indexer, episodes) and a
+  `grabbed` history row per episode in one transaction, after the client
+  accepted the torrent. A grabbed download keeps the episodes the grab
+  recorded, whatever title the client later shows: they came from the
+  release's match or from the user (`override`, D14's declared contents,
+  marked `declared` in the history data).
+- The download id is the info hash in upper case, read from the torrent
+  file or the magnet link, as the client's items report it.
+- Not yet: indexer failure backoff, per-indexer seed goals sent to the
+  client, episodes' last search time, round robin between clients of the
+  same priority. They come with 7d.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

@@ -97,6 +97,10 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v5/indexer/{id}"),
     ("delete", "/api/v5/indexer/{id}"),
     ("get", "/api/v5/release"),
+    ("post", "/api/v5/release"),
+    ("get", "/api/v5/history"),
+    ("get", "/api/v5/history/since"),
+    ("get", "/api/v5/history/series"),
     ("get", "/api/v5/queue"),
     ("delete", "/api/v5/queue/bulk"),
     ("get", "/api/v5/queue/details"),
@@ -2572,8 +2576,216 @@ async fn interactive_search_matches_and_judges_releases(pool: PgPool) {
     let last = fake
         .requests()
         .into_iter()
-        .filter(|q| q.contains("t=tvsearch"))
-        .last()
+        .rfind(|q| q.contains("t=tvsearch"))
         .unwrap();
     assert!(last.contains("season=1") && !last.contains("ep="), "{last}");
+}
+
+const TORRENT: &[u8] =
+    b"d8:announce5:dummy4:infod6:lengthi1e4:name5:a.mkv12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn grabbing_sends_to_the_client_and_records_the_grab(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let transmission = transmission_support::FakeTransmission::start().await;
+    let fake = indexer_support::FakeIndexer::start().await;
+    let magnet = "magnet:?xt=urn:btih:9fb267cff5ae5603f07a347676ec3bf3e35f75e1&dn=x";
+    let file_item = format!(
+        r#"<item><title>Possible.Agents.S01E03.720p.HDTV.x264-GRP</title><guid>file</guid>
+<pubDate>Sat, 14 Mar 2015 17:10:42 -0400</pubDate>
+<enclosure url="{}/download/a.torrent" length="1000" type="application/x-bittorrent"/>
+<torznab:attr name="seeders" value="9"/></item>"#,
+        fake.base_url()
+    );
+    let magnet_item = format!(
+        r#"<item><title>Possible Agents Double Pack 1080p</title><guid>magnet</guid>
+<pubDate>Sat, 14 Mar 2015 17:10:42 -0400</pubDate>
+<enclosure url="{magnet_xml}" length="1000" type="application/x-bittorrent;x-scheme-handler/magnet"/>
+<torznab:attr name="magneturl" value="{magnet_xml}"/><torznab:attr name="seeders" value="9"/></item>"#,
+        magnet_xml = magnet.replace('&', "&amp;")
+    );
+    fake.with(|state| {
+        state.feed = torznab_feed(&[file_item, magnet_item]);
+        state.files = vec![("a.torrent".to_owned(), TORRENT.to_vec())];
+    });
+    let client = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient?skipTesting=true",
+        Some(transmission_client(transmission.port, "")),
+    )
+    .await;
+    assert_eq!(client.status, StatusCode::CREATED, "{}", client.body);
+    let indexer = send(
+        &app,
+        "POST",
+        "/api/v5/indexer?skipTesting=true",
+        Some(torznab_indexer(&fake.base_url())),
+    )
+    .await;
+    assert_eq!(indexer.status, StatusCode::CREATED, "{}", indexer.body);
+    let indexer = indexer.body["id"].as_i64().unwrap();
+
+    // Grabbing needs a search first; the request itself is validated.
+    let invalid = send(
+        &app,
+        "POST",
+        "/api/v5/release",
+        Some(json!({"guid": "", "indexerId": 0})),
+    )
+    .await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    let names: Vec<&str> = invalid
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["propertyName"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Guid", "IndexerId"]);
+    let unknown = send(
+        &app,
+        "POST",
+        "/api/v5/release",
+        Some(json!({"guid": "file", "indexerId": indexer})),
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        unknown.body["message"],
+        "Couldn't find requested release in cache, try searching again"
+    );
+
+    let episode = episode_id(&app, show.series, 1, 3).await;
+    let search = send(
+        &app,
+        "GET",
+        &format!("/api/v5/release?episodeId={episode}"),
+        None,
+    )
+    .await;
+    assert_eq!(search.status, StatusCode::OK, "{}", search.body);
+
+    // The torrent file: fetched from the indexer, sent to Transmission.
+    let body = json!({"guid": "file", "indexerId": indexer, "searchInfo": {"episodeId": episode}});
+    let grabbed = send(&app, "POST", "/api/v5/release", Some(body.clone())).await;
+    assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
+    spec.check("post", "/api/v5/release", grabbed.status, &grabbed.body);
+    assert_eq!(grabbed.body, body, "the request echoed");
+    let added = transmission.calls("torrent-add");
+    assert_eq!(added.len(), 1, "{added:?}");
+    assert!(
+        added[0]["metainfo"]
+            .as_str()
+            .is_some_and(|data| !data.is_empty()),
+        "{added:?}"
+    );
+    assert_eq!(added[0]["labels"], json!(["tv-sonarr"]));
+    let hash = sonarr_download::info_hash_from_torrent(TORRENT).unwrap();
+
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    spec.check("get", "/api/v5/queue", queue.status, &queue.body);
+    let item = &queue.body["records"][0];
+    assert_eq!(item["downloadId"], hash.as_str(), "{}", queue.body);
+    assert_eq!(item["indexer"], "Jackett tracker");
+    assert!(item.get("added").is_some(), "grab time recorded: {item}");
+    assert_eq!(item["seriesId"], show.series);
+    assert_eq!(item["episodeIds"], json!([episode]));
+
+    let history = send(
+        &app,
+        "GET",
+        "/api/v5/history?includeSubresources=episode",
+        None,
+    )
+    .await;
+    assert_eq!(history.status, StatusCode::OK, "{}", history.body);
+    spec.check("get", "/api/v5/history", history.status, &history.body);
+    assert_eq!(history.body["totalRecords"], 1);
+    let row = &history.body["records"][0];
+    assert_eq!(row["eventType"], "grabbed");
+    assert_eq!(row["downloadId"], hash.as_str());
+    assert_eq!(row["data"]["guid"], "file");
+    assert_eq!(row["data"]["indexer"], "Jackett tracker");
+    assert_eq!(row["data"]["downloadClientName"], "Transmission");
+    assert_eq!(row["episode"]["id"], episode);
+    assert_eq!(row["quality"]["quality"]["name"], "HDTV-720p");
+
+    // The magnet, declared by the user to hold S01E01 and S01E02 (D14).
+    let first = episode_id(&app, show.series, 1, 1).await;
+    let second = episode_id(&app, show.series, 1, 2).await;
+    let body = json!({"guid": "magnet", "indexerId": indexer,
+                      "override": {"seriesId": show.series, "episodeIds": [first, second]}});
+    let grabbed = send(&app, "POST", "/api/v5/release", Some(body)).await;
+    assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
+    let added = transmission.calls("torrent-add");
+    assert_eq!(added[1]["filename"], magnet, "{added:?}");
+    let series_history = send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v5/history/series?seriesId={}&eventType=grabbed",
+            show.series
+        ),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v5/history/series",
+        series_history.status,
+        &series_history.body,
+    );
+    let declared: Vec<&Value> = series_history
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["data"]["guid"] == "magnet")
+        .collect();
+    assert_eq!(declared.len(), 2, "a row per declared episode");
+    assert!(declared.iter().all(|row| row["data"]["declared"] == "true"));
+    let since = send(
+        &app,
+        "GET",
+        "/api/v5/history/since?date=2000-01-01T00:00:00Z",
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/history/since", since.status, &since.body);
+    assert_eq!(since.body.as_array().unwrap().len(), 3);
+
+    // The client lists the magnet under another name; the grab's declared
+    // episodes stay.
+    transmission.with(|fake| {
+        fake.torrents = vec![json!({
+            "hashString": "9fb267cff5ae5603f07a347676ec3bf3e35f75e1",
+            "name": "Some.Other.Name",
+            "downloadDir": "/downloads",
+            "totalSize": 1000,
+            "leftUntilDone": 500,
+            "status": 4,
+            "labels": ["tv-sonarr"],
+            "eta": 60,
+        })];
+    });
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    let magnet_item = queue.body["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["downloadId"] == "9FB267CFF5AE5603F07A347676EC3BF3E35F75E1")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        magnet_item["episodeIds"],
+        json!([first, second]),
+        "{magnet_item}"
+    );
+    assert_eq!(magnet_item["title"], "Some.Other.Name");
 }

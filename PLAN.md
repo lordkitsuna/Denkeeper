@@ -386,7 +386,7 @@ in 7c, importing in 7d. Decision D22. Upstream: `Download/Clients/Transmission`,
 - Tests: Transmission against the fake server, the monitor on PostgreSQL
   (new, changed, gone, client down), the routes against the spec.
 
-## Step 7c: indexers, interactive search and grabbing
+## Step 7c: indexers, interactive search and grabbing (done)
 Goal: the owner's Jackett indexers (Torznab) answer searches, the API shows
 the releases matched to the library, and grabbing one sends it to
 Transmission with the grab recorded (D8, D14, D22). Automatic decisions

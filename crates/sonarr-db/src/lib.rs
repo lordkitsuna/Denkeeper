@@ -4,6 +4,7 @@
 pub mod commands;
 mod database;
 pub mod downloads;
+pub mod history;
 pub mod host_settings;
 pub mod indexers;
 pub mod library;

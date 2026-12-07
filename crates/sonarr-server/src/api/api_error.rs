@@ -9,6 +9,9 @@ use sonarr_api::{ErrorModel, ValidationFailure};
 pub enum ApiError {
     /// 404 with an empty body (upstream's `NotFound`).
     NotFound,
+    /// 404 with an `ErrorModel` (upstream's `NzbDroneClientException` with
+    /// `NotFound`).
+    Missing(String),
     /// 400 with an `ErrorModel`.
     BadRequest(String),
     /// 400 with a `ValidationFailure` array (upstream's `ValidationException`).
@@ -35,6 +38,9 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         match self {
             ApiError::NotFound => StatusCode::NOT_FOUND.into_response(),
+            ApiError::Missing(message) => {
+                (StatusCode::NOT_FOUND, Json(ErrorModel::new(message))).into_response()
+            }
             ApiError::BadRequest(message) => {
                 (StatusCode::BAD_REQUEST, Json(ErrorModel::new(message))).into_response()
             }

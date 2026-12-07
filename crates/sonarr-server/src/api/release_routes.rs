@@ -2,11 +2,15 @@
 //! and grabbing.
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{RawQuery, State};
+use axum::http::HeaderMap;
 use chrono::Utc;
+use serde_json::json;
 use sonarr_api::{
     DownloadRejectionResource, ReleaseDecisionResource, ReleaseEpisodeResource,
-    ReleaseInfoResource, ReleaseParsedInfoResource, ReleaseResource,
+    ReleaseGrabResource, ReleaseInfoResource, ReleaseParsedInfoResource, ReleaseResource,
+    ValidationFailure,
 };
 use sonarr_db::library::{self, EpisodeFilter, EpisodeView};
 use sonarr_parser::language::Language;
@@ -14,9 +18,15 @@ use sonarr_parser::language::Language;
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::query::Query;
+use crate::api::series_edit::read_body;
+use crate::search::grab::{GrabError, GrabRequest, grab};
 use crate::search::release_search::{
     ReleaseDecision, SearchError, SearchTarget, interactive_search, quality_rank,
 };
+
+/// How recently an episode aired to use the client's recent priority
+/// (upstream's `IsRecentEpisode`).
+const RECENT_DAYS: i64 = 14;
 
 /// Searches for an episode (`episodeId`) or a season (`seriesId` and
 /// `seasonNumber`). The RSS listing without either comes with RSS sync
@@ -185,4 +195,139 @@ fn resource(decision: &ReleaseDecision, views: &[EpisodeView], weight: i32) -> R
         custom_formats: Vec::new(),
         custom_format_score: 0,
     }
+}
+
+/// Grabs a release found by a search in the last 30 minutes. `override`
+/// names the series and episodes it holds (D14's declared contents);
+/// `searchInfo` helps when matching found none. 200 echoes the request.
+pub async fn grab_release(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<ReleaseGrabResource>, ApiError> {
+    let request: ReleaseGrabResource = read_body(&headers, &body, "release")?;
+    let guid = request
+        .guid
+        .as_deref()
+        .filter(|guid| !guid.trim().is_empty());
+    let mut failures = Vec::new();
+    if guid.is_none() {
+        failures.push(ValidationFailure::not_blank("Guid", json!(request.guid)));
+    }
+    if request.indexer_id <= 0 {
+        failures.push(ValidationFailure::rule(
+            "IndexerId",
+            "GreaterThanValidator",
+            "'Indexer Id' must be greater than '0'.".to_owned(),
+            json!(request.indexer_id),
+        ));
+    }
+    if !failures.is_empty() {
+        return Err(ApiError::Validation(failures));
+    }
+    let Some(decision) = api
+        .releases
+        .find(request.indexer_id, guid.unwrap_or_default())
+        .await
+    else {
+        tracing::debug!("release not in the cache; the 30 minutes probably passed");
+        return Err(ApiError::Missing(
+            "Couldn't find requested release in cache, try searching again".to_owned(),
+        ));
+    };
+
+    let (series_id, episode_ids, declared) = contents(&api, &request, &decision).await?;
+    let filter = EpisodeFilter {
+        series_ids: Some(vec![series_id]),
+        episode_ids: Some(episode_ids.clone()),
+        ..EpisodeFilter::default()
+    };
+    let views = library::episode_views(&api.pool, &filter).await?;
+    if views.len() != episode_ids.len() {
+        return Err(ApiError::BadRequest(
+            "Episodes must belong to the series".to_owned(),
+        ));
+    }
+    let recent_since = Utc::now() - chrono::Duration::days(RECENT_DAYS);
+    let recent = views
+        .iter()
+        .any(|view| view.air_date_utc.is_some_and(|aired| aired >= recent_since));
+    let series_tags = library::series_search_info(&api.pool, series_id)
+        .await?
+        .map(|series| series.tags)
+        .unwrap_or_default();
+    let grab_request = GrabRequest {
+        decision,
+        series_id,
+        episode_ids,
+        declared,
+        download_client_id: request
+            .override_release
+            .as_ref()
+            .and_then(|release| release.download_client_id),
+        series_tags,
+        recent,
+    };
+    match grab(&api.pool, &grab_request).await {
+        Ok(_) => Ok(Json(request)),
+        Err(GrabError::Release(message)) => Err(ApiError::Conflict(format!(
+            "Getting release from indexer failed: {message}"
+        ))),
+        Err(GrabError::Client(message)) => Err(ApiError::Unavailable(message)),
+        Err(GrabError::Database(error)) => Err(error.into()),
+    }
+}
+
+/// The series and episodes the grab is for: declared by the user, matched
+/// by the search, or taken from where the search started, in upstream's
+/// order.
+async fn contents(
+    api: &ApiState,
+    request: &ReleaseGrabResource,
+    decision: &ReleaseDecision,
+) -> Result<(i32, Vec<i32>, bool), ApiError> {
+    if let Some(declared) = &request.override_release {
+        let series_id = declared
+            .series_id
+            .ok_or_else(|| ApiError::BadRequest("override.seriesId must be provided".to_owned()))?;
+        let episode_ids = declared
+            .episode_ids
+            .clone()
+            .filter(|ids| !ids.is_empty())
+            .ok_or_else(|| {
+                ApiError::BadRequest("override.episodeIds must be provided".to_owned())
+            })?;
+        return Ok((series_id, episode_ids, true));
+    }
+    let search_episode = request
+        .search_info
+        .as_ref()
+        .and_then(|info| info.episode_id);
+    let Some(series_id) = decision
+        .series_id
+        .filter(|_| decision.download_allowed || !decision.episode_ids.is_empty())
+    else {
+        if let Some(episode_id) = search_episode {
+            let filter = EpisodeFilter {
+                episode_ids: Some(vec![episode_id]),
+                ..EpisodeFilter::default()
+            };
+            if let Some(view) = library::episode_views(&api.pool, &filter).await?.first() {
+                return Ok((view.series_id, vec![view.id], false));
+            }
+        }
+        return Err(ApiError::Missing(
+            "Unable to find matching series and episodes, will need to be manually provided"
+                .to_owned(),
+        ));
+    };
+    if !decision.episode_ids.is_empty() {
+        return Ok((series_id, decision.episode_ids.clone(), false));
+    }
+    if let Some(episode_id) = search_episode {
+        return Ok((series_id, vec![episode_id], false));
+    }
+    Err(ApiError::Missing(
+        "Unable to parse episodes in the release, will need to be manually provided".to_owned(),
+    ))
 }

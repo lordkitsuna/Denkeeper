@@ -7,6 +7,7 @@ mod api_state;
 mod command_routes;
 mod download_client_provider;
 mod episode_routes;
+mod history_routes;
 mod indexer_provider;
 mod parse_routes;
 mod provider_routes;

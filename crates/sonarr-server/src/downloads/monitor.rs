@@ -131,8 +131,13 @@ async fn poll_client(
 }
 
 /// A row is matched again when its title changed or nothing matched yet
-/// (the series may have been added since).
+/// (the series may have been added since). A grabbed download keeps what
+/// the grab recorded: the release's match or the user's declared episodes
+/// (D14), as upstream trusts its grab history.
 fn needs_match(row: &TrackedDownload, title: &str) -> bool {
+    if row.added.is_some() {
+        return false;
+    }
     row.matched_title.as_deref() != Some(title) || row.series_id.is_none()
 }
 
