@@ -423,10 +423,39 @@ Upstream: `Indexers/Newznab`, `Indexers/Torznab`, `Indexers/HttpIndexerBase`,
   upstream's fixtures, search and grab end to end through the API with the
   fake indexer and the fake Transmission.
 
+## Step 7d: quality profiles and the decision engine
+Goal: releases are judged against the series' quality profile, as upstream:
+wanted qualities, sizes for the runtime, upgrades over the files on disk and
+over what is already queued; and the best release comes first by upstream's
+comparer. Decision D24.
+Upstream: `Qualities`, `Profiles/Qualities`, `DecisionEngine`
+(`UpgradableSpecification`, `QualityAllowedByProfile`, `AcceptableSize`,
+`UpgradeDisk`, `Queue`, `DownloadDecisionComparer`),
+`Sonarr.Api.V5/Profiles/Quality`, `Sonarr.Api.V5/Qualities`.
+- New crate `sonarr-profiles`: the profile model (items, groups, cutoff,
+  sizes per quality), upstream's default profiles, the profile validators,
+  `GetIndex`, the quality comparer and `UpgradableSpecification`.
+- Tables `quality_definitions` (titles; weights stay upstream's) and
+  `quality_profiles` (items as jsonb, checked in Rust); the six default
+  profiles seeded by the migration; `series.quality_profile_id` becomes a
+  foreign key (existing rows pointing nowhere move to the first profile).
+- Routes: `/api/v5/qualitydefinition` (list, get, put one, put many),
+  `/api/v5/qualityprofile` (list, get, schema, create, update, delete;
+  delete refused while a series uses it). Adding or editing a series checks
+  the profile exists.
+- Decisions: quality allowed by profile, acceptable size (runtime of the
+  episodes, 45 minutes for a new show's first season), upgrade over the
+  files on disk (season packs by upstream's default "all"), upgrade over
+  the queue; `qualityWeight` and ordering from the profile. Propers and
+  repacks follow upstream's default (prefer and upgrade).
+- Tests: the profile logic on upstream's cases, the routes against the
+  spec, decisions end to end with the fake indexer.
+
 ## Later steps (order to be confirmed)
-7d: quality profiles, the decision engine, RSS sync and automatic search
-with packs first (D10), the blocklist (queue `blocklistMethod`).
-7e: import (D8 file tracking) and disk scan.
+7e: RSS sync and automatic search with packs first (D10), the blocklist
+(queue `blocklistMethod`), indexer backoff, seed goals sent to the client,
+episodes' last search time, round robin between clients.
+7f: import (D8 file tracking) and disk scan.
 Then: server-rendered UI; download folder cleanup (D15); more download
 clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr
-database; notifications.
+database; notifications; custom formats; delay profiles.

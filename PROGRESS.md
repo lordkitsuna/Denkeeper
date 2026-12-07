@@ -14,10 +14,6 @@ its episodes, matched or declared (D23). Nothing is grabbed automatically and
 nothing is imported yet; no UI. Decisions D1 to D23, gotchas G1 to G3.
 
 ## Next
-Step 7d: quality profiles (`/api/v5/qualityprofile`, `qualitydefinition`),
-the decision engine's profile-based specifications, RSS sync and automatic
-search with season packs first (D10), the blocklist (queue
-`blocklistMethod`, `history/failed`), and what D23 left for it (indexer
-backoff, seed goals, last search times). Write its PLAN.md section first;
-upstream: `Profiles/Qualities`, `Qualities`, `DecisionEngine`,
-`Indexers/RssSyncService`, `IndexerSearch`, `Blocklisting`.
+Step 7d (in progress on `feat/quality-profiles`): quality definitions and
+profiles, profile-based decisions (PLAN.md, D24). Then 7e: RSS sync,
+automatic search with packs first, the blocklist and D23's leftovers.
