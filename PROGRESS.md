@@ -19,8 +19,5 @@ failing indexers back off (D26). Custom formats (group, title, source,
 resolution, size, release type) score releases per profile (D27). Nothing is imported yet; no UI. Decisions D1 to D27, gotchas G1 to G3.
 
 ## Next
-Step 7h: import (D8 file tracking) and disk scan: completed downloads to
-the series folder, episode files and their coverage, history events, and a
-scan of existing folders. Write its PLAN.md section first; upstream:
-`MediaFiles` (`DownloadedEpisodesImportService`, `EpisodeImport`,
-`DiskScanService`), `Download/CompletedDownloadService`.
+Step 7h (in progress on `feat/import`): import of finished downloads with
+D8's file tracking, and the disk scan (PLAN.md, D28).
