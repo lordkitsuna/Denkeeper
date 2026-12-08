@@ -682,6 +682,18 @@ delay, metadata writers that are off. A real run brought in root folders,
 need a TMDB key. The fixture gains a no-delay profile and a disabled
 metadata writer.
 
+## 2026-12-08: Import, episodes matched by title first (cloud session)
+On the owner's library, 2,441 of 18,146 Sonarr episodes found no TMDB
+match and 318 files didn't link. Most unlinked files came from TVDB and
+TMDB ordering or splitting seasons differently (My Life as a Teenage
+Robot, Babylon 5, Miraculous) or disagreeing on dates. `match_episodes`
+now tries a title that is unique on both sides first, before season and
+episode with agreeing dates. Re-imported (with the Monogatari fix): 16,151
+of 18,146 episodes matched, 11,491 of 11,624 files linked, 19 series left
+to rescan (was 44), no failures. The rest are mostly TVDB-only specials without
+files, and shows TMDB splits in two (Great British Bake Off, Whose Line
+Is It Anyway? US, Kitchen Nightmares).
+
 ## 2026-12-08: Import, a stale TMDB id (cloud session)
 Found importing the owner's library: Sonarr kept TMDB id 301014 for
 "Debanhi: Who Killed Our Daughter?", which TMDB merged into 300957. When

@@ -298,11 +298,18 @@ async fn add_series(
         matches.matched.len(),
         theirs.len()
     );
-    if matches.by_absolute + matches.by_air_date > 0 {
-        line.push_str(&format!(
-            " ({} by absolute number, {} by air date)",
-            matches.by_absolute, matches.by_air_date
-        ));
+    // Matches by number are the usual case; the others are named.
+    let others: Vec<String> = [
+        (matches.by_title, "by title"),
+        (matches.by_absolute, "by absolute number"),
+        (matches.by_air_date, "by air date"),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, how)| format!("{count} {how}"))
+    .collect();
+    if !others.is_empty() {
+        line.push_str(&format!(" ({})", others.join(", ")));
     }
     line.push_str(&format!(", {linked} of {} files linked", files.len()));
     if left > 0 {
