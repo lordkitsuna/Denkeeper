@@ -342,3 +342,62 @@ async fn series_come_over_with_monitoring_and_files(pool: PgPool) {
         .unwrap();
     assert_eq!(count, 2);
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgPool) {
+    use sonarr_server::sonarr_import::apply_providers::apply_providers;
+    use sonarr_server::sonarr_import::apply_settings::{ImportLog, apply_settings};
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(
+        folder.path(),
+        r#"INSERT INTO Indexers (Id, Name, Implementation, Settings, ConfigContract, EnableRss,
+                                 EnableAutomaticSearch, EnableInteractiveSearch, Priority, Tags,
+                                 DownloadClientId)
+           VALUES (2, 'Jackett anime', 'Torznab',
+             '{"baseUrl":"http://jackett:9117/api/v2.0/indexers/nyaa/results/torznab/","apiPath":"/api","apiKey":"not-a-real-key","categories":[],"animeCategories":[5070]}',
+             'TorznabSettings', 1, 0, 1, 10, '[1]', 1);"#,
+    ) else {
+        return;
+    };
+    let mut log = ImportLog::default();
+    let (data, plan) = dry_run(&pool, None, &path, "sqlite3").await.unwrap();
+    let ids = apply_settings(&pool, &data, &plan, &mut log).await.unwrap();
+    apply_providers(&pool, &data, &plan, &ids, &mut log)
+        .await
+        .unwrap();
+    assert_eq!(log.failures, 0, "{:#?}", log.lines);
+
+    let clients = sonarr_db::downloads::download_clients(&pool).await.unwrap();
+    assert_eq!(clients.len(), 1);
+    let transmission = &clients[0].definition;
+    assert_eq!(
+        transmission.settings["recentTvPriority"], 0,
+        "\"last\" is option 0"
+    );
+    assert_eq!(
+        transmission.settings["olderTvPriority"], 1,
+        "\"first\" is option 1"
+    );
+    assert_eq!(transmission.settings["password"], "not-a-real-password");
+    assert!(transmission.remove_completed_downloads && !transmission.remove_failed_downloads);
+
+    let indexers = sonarr_db::indexers::indexers(&pool).await.unwrap();
+    assert_eq!(indexers.len(), 2);
+    let jackett = &indexers[0].definition;
+    assert_eq!(jackett.settings["apiKey"], "not-a-real-key");
+    assert_eq!(jackett.settings["seedCriteria.seedRatio"], 1.5);
+    assert_eq!(jackett.download_client_id, None);
+    let anime = &indexers[1].definition;
+    assert_eq!(
+        anime.download_client_id,
+        Some(clients[0].id),
+        "Sonarr's client 1 is ours"
+    );
+    assert_eq!(anime.tags, [ids.tags[&1]]);
+    assert!(!anime.enable_automatic_search);
+    assert_eq!(anime.priority, 10);
+    assert!(
+        log.lines.iter().all(|line| !line.contains("not-a-real")),
+        "keys never reach the log"
+    );
+}
