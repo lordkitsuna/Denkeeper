@@ -693,6 +693,7 @@ matched (13,646 by title), 11,440 of 11,572 files linked, 18 series left
 to rescan (was 44). The rest are mostly TVDB-only specials without
 files, and shows TMDB splits in two (Great British Bake Off, Whose Line
 Is It Anyway? US, Kitchen Nightmares).
+
 ## 2026-12-08: Import, a stale TMDB id (cloud session)
 Found importing the owner's library: Sonarr kept TMDB id 301014 for
 "Debanhi: Who Killed Our Daughter?", which TMDB merged into 300957. When
