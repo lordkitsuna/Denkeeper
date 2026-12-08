@@ -572,3 +572,12 @@ archive_after_days` (182, 0 off). Readers merge the archive behind a
 boundary (the newest archived date) since kept grabs can be older than
 archived rows: the db-test found the first design paged them wrong.
 Year pruning from chunk counts. 834k old events: 240 → 39 MB.
+
+## 2026-12-08: Step 11a (part), the sqlite3 reader (cloud session)
+`sonarr_import::sqlite_reader::SonarrDatabase`: checks the file and
+`sqlite3 -version` (3.33+ for `-json`), runs each statement as
+`sqlite3 -readonly -json -bail -batch <absolute path> <sql>` (no shell),
+parses rows as JSON objects, and offers `columns` (via
+`pragma_table_info`) and `schema_version` (`VersionInfo`). Running a
+downloaded Sonarr release to get a real schema was blocked in the cloud
+session (third-party code); the owner was asked for `.schema` output.

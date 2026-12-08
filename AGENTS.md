@@ -35,12 +35,13 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (db performance 10i): fmt clean, clippy 0 warnings, 296 tests
+Baseline (Sonarr import 11a): fmt clean, clippy 0 warnings, 301 tests
 passed (9 adds zstd_frames 2, log_archive 2, log_files 4, config 1
 unit), 0 failed. Database suites: sonarr-db 35 (commands 15, downloads
 4, library 13, profiles 3), sonarr-metadata refresh 7, api_v5 40, ui 17
 passed. The `zstd` program is used where installed (the log tests check
-`zstdcat` compatibility and level-19 compression only then). No test calls TMDB,
+`zstdcat` compatibility and level-19 compression only then); likewise
+`sqlite3` for the Sonarr import's reader tests. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
 a fake TMDB, in sonarr-download a fake Transmission and in sonarr-indexers a
 fake Newznab/Torznab server; `api_v5` includes all three by path.
@@ -125,6 +126,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     the stylesheet (upstream's palette), script and logo.
   - `src/logs/`: log files and `archive.log.zst` (D33): `zstd_frames.rs`,
     `log_archive.rs`, `log_files.rs` (list, read, `ArchiveLogFiles`).
+  - `src/sonarr_import/`: importing a Sonarr database (D35):
+    `sqlite_reader.rs` (the `sqlite3` program, read-only, JSON rows).
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).
   - `src/api/`: `/api` routes: `router.rs` (route table, key check),
     `api_key.rs`, `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
