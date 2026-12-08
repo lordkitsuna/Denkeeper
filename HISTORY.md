@@ -560,3 +560,15 @@ readers, `history_quality_id` and `history_revision_part` read writers'
 JSON, so the Rust types are unchanged. API tests check `qualities`
 equals `Quality::ALL` and a full quality model round-trips. 1M rows:
 489 → 292 MB.
+
+## 2026-12-08: Step 10i, history archive (cloud session)
+Migration 24: `history_archive` (series, UTC year; counts, dates, id
+range, packed rows), `history_archive_move` (skips grabs of tracked
+downloads), statement triggers keeping `history_counts` (net changes: a
+CHECK is tested on the proposed INSERT row before ON CONFLICT, so
+decrements go through UPDATE) and dropping archived events of deleted
+episodes. `ArchiveHistory` runs daily with `[history]
+archive_after_days` (182, 0 off). Readers merge the archive behind a
+boundary (the newest archived date) since kept grabs can be older than
+archived rows: the db-test found the first design paged them wrong.
+Year pruning from chunk counts. 834k old events: 240 → 39 MB.

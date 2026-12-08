@@ -33,6 +33,24 @@ pub struct Config {
     pub auth: AuthConfig,
     pub metadata: MetadataConfig,
     pub log: LogConfig,
+    pub history: HistoryConfig,
+}
+
+/// Activity history (D34).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryConfig {
+    /// Days an event stays in the history table before `ArchiveHistory`
+    /// packs it into the compressed archive (still shown, read more
+    /// slowly). 0 keeps everything in the table.
+    pub archive_after_days: u32,
+}
+
+impl Default for HistoryConfig {
+    fn default() -> Self {
+        Self {
+            archive_after_days: 182,
+        }
+    }
 }
 
 /// Metadata providers (D13).
@@ -161,6 +179,14 @@ struct FileConfig {
     metadata: FileMetadata,
     #[serde(default)]
     log: FileLog,
+    #[serde(default)]
+    history: FileHistory,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileHistory {
+    archive_after_days: Option<u32>,
 }
 
 #[derive(Default, Deserialize)]
@@ -382,6 +408,17 @@ impl Config {
             .filter(|command| !command.is_empty())
             .unwrap_or(defaults.log.zstd_command);
 
+        let archive_after_days = match env("SONARR_RS_HISTORY_ARCHIVE_AFTER_DAYS") {
+            Some(text) => text
+                .trim()
+                .parse::<u32>()
+                .map_err(|error| invalid("history.archive_after_days", &text, error))?,
+            None => file
+                .history
+                .archive_after_days
+                .unwrap_or(defaults.history.archive_after_days),
+        };
+
         Ok(Config {
             server: ServerConfig {
                 socket_path,
@@ -407,6 +444,7 @@ impl Config {
                 archive_level,
                 zstd_command,
             },
+            history: HistoryConfig { archive_after_days },
         })
     }
 }
@@ -526,6 +564,23 @@ mod tests {
             (30, 22)
         );
         assert!(load(None, &[("SONARR_RS_LOG_ARCHIVE_LEVEL", "23")]).is_err());
+    }
+
+    #[test]
+    fn history_archive_age_comes_from_file_or_environment() {
+        let defaults = Config::from_sources(None, |_| None).unwrap();
+        assert_eq!(defaults.history.archive_after_days, 182);
+        let file = "[history]\narchive_after_days = 0\n";
+        let config = Config::from_sources(Some(file), |_| None).unwrap();
+        assert_eq!(config.history.archive_after_days, 0, "0 keeps everything");
+        let config = Config::from_sources(Some(file), |name| {
+            (name == "SONARR_RS_HISTORY_ARCHIVE_AFTER_DAYS").then(|| "365".to_owned())
+        })
+        .unwrap();
+        assert_eq!(
+            config.history.archive_after_days, 365,
+            "the environment wins"
+        );
     }
 
     #[test]

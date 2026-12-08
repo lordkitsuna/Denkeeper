@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT count(*) AS \"count!\"\n        FROM (\n            SELECT r.* FROM history_archive a\n            CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) r\n            WHERE (cardinality($4::int4[]) = 0 OR a.series_id = ANY($4))\n              AND ($2::int4 IS NULL\n                   OR a.series_id = (SELECT e.series_id FROM episodes e WHERE e.id = $2))\n            UNION ALL\n            SELECT h.id, h.series_id, h.episode_id, h.event_type, h.date, h.quality_id,\n                   h.revision_version, h.revision_real, h.revision_is_repack, h.source_title,\n                   h.download_id, h.languages, h.data\n            FROM history h\n            WHERE h.date <= $5 AND (cardinality($4::int4[]) = 0 OR h.series_id = ANY($4))\n        ) r\n        WHERE (cardinality($1::text[]) = 0\n               OR r.event_type = ANY($1::text[]::history_event_type[]))\n          AND ($2::int4 IS NULL OR r.episode_id = $2)\n          AND ($3::text IS NULL OR r.download_id = $3)\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Int4",
+        "Text",
+        "Int4Array",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "25347b15201c2822f68f90e927931b7ea1a2a26d8c76b531babad994a8bf1c7f"
+}

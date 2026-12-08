@@ -35,10 +35,10 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (db performance 10f): fmt clean, clippy 0 warnings, 295 tests
+Baseline (db performance 10i): fmt clean, clippy 0 warnings, 296 tests
 passed (9 adds zstd_frames 2, log_archive 2, log_files 4, config 1
-unit), 0 failed. Database suites: sonarr-db 34 (commands 15, downloads
-4, library 12, profiles 3), sonarr-metadata refresh 7, api_v5 40, ui 17
+unit), 0 failed. Database suites: sonarr-db 35 (commands 15, downloads
+4, library 13, profiles 3), sonarr-metadata refresh 7, api_v5 40, ui 17
 passed. The `zstd` program is used where installed (the log tests check
 `zstdcat` compatibility and level-19 compression only then). No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
@@ -78,7 +78,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/naming.rs`: series folder names as upstream's default format.
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
     `RefreshMonitoredDownloads`, `RssSync`, the search commands,
-    `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`).
+    `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
   - `src/search/`: `release_search.rs` (criteria, dispatch, decisions by
     mode, interactive search, upstream's ordering), `series_judge.rs` (what
@@ -232,7 +232,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     transaction, the queue read, state changes, grabs).
   - `src/indexers/`: indexer rows and back-off status; `src/history/`:
     history rows (event type an enum, quality as id and
-    revision, JSON rebuilt from `qualities`; migration 23); `src/blocklist/`: blocklist rows;
+    revision, JSON rebuilt from `qualities`, migration 23; older rows
+    packed per series and year in `history_archive`, migration 24, read
+    together with recent ones); `src/blocklist/`: blocklist rows;
     `src/profiles/`: quality definition, profile (with format scores) and
     custom format rows;
     `src/save_provider_error.rs`.

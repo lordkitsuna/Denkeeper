@@ -142,6 +142,9 @@ JOIN LATERAL (SELECT episode_id FROM numbered WHERE series_id = t.series_id LIMI
 
 COMMIT;
 
+-- What ArchiveHistory does with the default `archive_after_days` (182).
+SELECT history_archive_move(now() - interval '182 days') AS archived;
+
 VACUUM ANALYZE;
 
 SELECT (SELECT count(*) FROM series) AS series, (SELECT count(*) FROM episodes) AS episodes,

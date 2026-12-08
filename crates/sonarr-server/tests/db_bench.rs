@@ -41,6 +41,9 @@ const POLL_BUDGET: u64 = 20;
 /// The whole library in one response (`GET /api/v5/series`, 11 MB of JSON
 /// for 3,000 series): building and serializing it is most of the time.
 const LIBRARY_BUDGET: u64 = 200;
+/// A page of history older than the archive cutoff: unpacks the year it
+/// falls in (migration 24; the owner accepted slower reads there).
+const ARCHIVE_BUDGET: u64 = 500;
 
 fn app(pool: PgPool) -> Router {
     let config = Config::from_sources(None, |_| None).expect("default config");
@@ -133,6 +136,11 @@ async fn hot_paths_stay_within_budget() {
     let today = chrono::Utc::now().date_naive();
     let week = today + chrono::Days::new(7);
 
+    // Past the recent rows: unpacks the archive, if the library has one.
+    let archived_pages = [
+        "/api/v5/history?page=10000&pageSize=20",
+        "/api/v5/history?page=1&pageSize=20&sortDirection=ascending",
+    ];
     let pages = [
         "/api/v5/series".to_owned(),
         format!("/api/v5/series/{big}"),
@@ -146,6 +154,8 @@ async fn hot_paths_stay_within_budget() {
         "/api/v5/history?page=1&pageSize=20".to_owned(),
         "/api/v5/history?page=2000&pageSize=20".to_owned(),
         "/api/v5/history?page=1&pageSize=20&eventType=4".to_owned(),
+        archived_pages[0].to_owned(),
+        archived_pages[1].to_owned(),
         format!("/api/v5/history/series?seriesId={big}"),
         "/api/v5/blocklist?page=1&pageSize=20".to_owned(),
         "/api/v5/blocklist?page=1&pageSize=20&sortKey=series.sortTitle".to_owned(),
@@ -167,6 +177,8 @@ async fn hot_paths_stay_within_budget() {
             median: time,
             budget: if uri == "/api/v5/series" {
                 LIBRARY_BUDGET
+            } else if archived_pages.contains(&uri.as_str()) {
+                ARCHIVE_BUDGET
             } else {
                 PAGE_BUDGET
             },

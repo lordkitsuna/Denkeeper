@@ -20,6 +20,35 @@ The numbers below come from a cloud session (release build, PostgreSQL
 19 with default settings, a few cores). They compare runs on the same
 machine; they aren't a promise about other machines.
 
+## 10i: history archive (2026-12-08)
+Migration 24 adds `history_archive`: history older than
+`[history] archive_after_days` (182 by default) packed per series and UTC
+year into one jsonb array, which PostgreSQL compresses (lz4) once it
+passes about 2 kB, with no per-row indexes. The daily `ArchiveHistory`
+command moves rows (`history_archive_move`); grabs of downloads still
+tracked stay in the table, since the queue, imports and failed-download
+handling look them up. Totals per event type include archived rows;
+deleting an episode or series deletes its archived events too.
+
+Readers return the same rows as before archiving (a db-test compares
+every reader across filters, pages and both directions). The newest
+archived date is the boundary: table rows after it page by index as
+before; archived rows and the few kept grabs at or before it are merged,
+unpacking only the series asked for, or only the years a page falls in
+(from each chunk's counts).
+
+| | before | after |
+|---|---:|---:|
+| 834k events older than 6 months | about 240 MB (rows and their index share) | 39 MB |
+| moving them the first time | | 18 s |
+| a series' whole history | 15.6 ms | 16.8 ms |
+| history page 10,000 (deep in the archive) | 3 ms | 410 ms |
+| oldest first, page 1 | 1 ms | 64 ms |
+
+Archived pages get a 500 ms budget in the bench. The first move leaves
+the history table's file at its old size: deleted rows' space is reused
+by new ones; PostgreSQL 19's `REPACK history` returns it at once.
+
 ## 10h: slimmer history rows (2026-12-08)
 Migration 23 rebuilds `history`: the event type is an enum
 (`history_event_type`), the quality is its id and the revision's three

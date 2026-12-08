@@ -68,3 +68,11 @@ level = "info"
 # The zstd program used to compress; without it sonarr-rs falls back to its
 # built-in, much weaker compressor and says so. SONARR_RS_LOG_ZSTD_COMMAND
 # zstd_command = "zstd"
+
+[history]
+# Days an activity history event stays in the history table before the
+# daily ArchiveHistory task packs it into the compressed archive. Archived
+# events are still listed (unpacked on demand, more slowly); grabs of
+# downloads still in the client are never archived. 0 keeps everything in
+# the table. SONARR_RS_HISTORY_ARCHIVE_AFTER_DAYS
+# archive_after_days = 182

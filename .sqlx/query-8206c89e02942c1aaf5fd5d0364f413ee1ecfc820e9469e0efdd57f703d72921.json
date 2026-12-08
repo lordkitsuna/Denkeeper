@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT h.id, h.series_id, h.episode_id, h.source_title,\n                   history_quality_json(h.quality_id, h.revision_version, h.revision_real,\n                                        h.revision_is_repack) AS \"quality!\",\n                   h.languages, h.date, h.event_type::text AS \"event_type!\", h.download_id, h.data\n            FROM (\n                SELECT id, date FROM history\n                WHERE (cardinality($1::text[]) = 0 OR event_type = ANY($1::text[]::history_event_type[]))\n                  AND ($2::int4 IS NULL OR episode_id = $2)\n                  AND ($3::text IS NULL OR download_id = $3)\n                  AND (cardinality($4::int4[]) = 0 OR series_id = ANY($4))\n                ORDER BY date DESC, id DESC\n                LIMIT $5 OFFSET $6\n            ) page\n            JOIN history h ON h.id = page.id\n            ORDER BY page.date DESC, page.id DESC\n            ",
+  "query": "\n            SELECT h.id, h.series_id, h.episode_id, h.source_title,\n                   history_quality_json(h.quality_id, h.revision_version, h.revision_real,\n                                        h.revision_is_repack) AS \"quality!\",\n                   h.languages, h.date, h.event_type::text AS \"event_type!\", h.download_id, h.data\n            FROM (\n                SELECT id, date FROM history\n                WHERE (cardinality($1::text[]) = 0 OR event_type = ANY($1::text[]::history_event_type[]))\n                  AND ($2::int4 IS NULL OR episode_id = $2)\n                  AND ($3::text IS NULL OR download_id = $3)\n                  AND (cardinality($4::int4[]) = 0 OR series_id = ANY($4))\n                  AND date > $7\n                ORDER BY date, id\n                LIMIT $5 OFFSET $6\n            ) page\n            JOIN history h ON h.id = page.id\n            ORDER BY page.date, page.id\n            ",
   "describe": {
     "columns": [
       {
@@ -111,7 +111,8 @@
         "Text",
         "Int4Array",
         "Int8",
-        "Int8"
+        "Int8",
+        "Timestamptz"
       ]
     },
     "nullable": [
@@ -127,5 +128,5 @@
       false
     ]
   },
-  "hash": "f482a2c76300f0dc1221ec36ecaa342fb70918a09840a93bf0afc23fc43bcc87"
+  "hash": "8206c89e02942c1aaf5fd5d0364f413ee1ecfc820e9469e0efdd57f703d72921"
 }
