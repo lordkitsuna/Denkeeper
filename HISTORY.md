@@ -651,3 +651,16 @@ if any item failed. The plan now lists only quality titles that differ
 fixture database: dry run, a run without a TMDB key (settings, Jackett
 and Transmission in; series reported), and a second run (tags reused,
 providers left alone).
+
+## 2026-12-08: Step 11g, Settings > Import (cloud session)
+`ImportSonarr` command (`path`, `dryRun`; long-running) runs
+`run_import`, its report as the message. `/settings/import`
+(`import_page.rs`, `settings_import.html`): a path and Dry Run / Import
+buttons queue it through `POST /api/v5/command` (D30) and redirect to
+`?command=<id>`, which shows status and report (`log-text`), with
+`data-live="commands"` while queued or started. Migration 25 notifies
+`sonarr_ui` with `commands` on command inserts and updates; the topic
+joins `TOPICS`. Listed in the Settings index. D35 records that the
+command is open to API-key holders. Tests: the page (queue, escape,
+live block) in `tests/ui.rs`; the handler's report and a missing file
+in `tests/sonarr_import.rs`.

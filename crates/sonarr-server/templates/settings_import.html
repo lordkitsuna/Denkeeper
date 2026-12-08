@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Import from Sonarr</h1></div>
+<div class="content">
+  <section class="settings-section">
+    <p class="muted">Brings over your series (with their monitoring and files), quality profiles,
+      custom formats, tags, root folders, indexers and download clients from a Sonarr database.
+      Sonarr's database is only read. Run a dry run first to see what would happen; running the
+      import again later only adds what's new.</p>
+    <form class="form-page" action="{{ here }}" method="post">
+      {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+      <div class="field">
+        <label for="path">sonarr.db</label>
+        <input id="path" type="text" name="path" value="{{ path }}" placeholder="/var/lib/sonarr/sonarr.db" required>
+        <span class="help">The path on this server. Stop Sonarr first, or copy sonarr.db (and its -wal file) somewhere and give that. Needs the sqlite3 program here, and a TMDB key to add series.</span>
+      </div>
+      <div class="form-actions">
+        <button class="button" type="submit" name="action" value="dryRun">Dry Run</button>
+        <button class="button primary" type="submit" name="action" value="import">Import</button>
+      </div>
+    </form>
+  </section>
+
+  {% if let Some(report) = report %}
+  <section class="settings-section"{% if report.running %} data-live="commands"{% endif %}>
+    <h2>{% if report.dry_run %}Dry run{% else %}Import{% endif %}: {{ report.status }}</h2>
+    {% if report.running %}<p class="muted" role="status">Working; this page updates when it's done.</p>{% endif %}
+    {% if let Some(text) = report.text %}<pre class="log-text">{{ text }}</pre>{% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

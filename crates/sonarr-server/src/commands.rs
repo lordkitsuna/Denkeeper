@@ -43,10 +43,18 @@ pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
         ..CommandFlags::default()
     };
     let refresh_pool = pool.clone();
+    let refresh_tmdb = tmdb.clone();
     registry.register("RefreshSeries", refresh_flags, move |command| {
         let pool = refresh_pool.clone();
-        let tmdb = tmdb.clone();
+        let tmdb = refresh_tmdb.clone();
         async move { refresh(&pool, tmdb.as_deref(), &command).await }
+    });
+    // D35: importing a Sonarr database; the report is the message.
+    let import_pool = pool.clone();
+    registry.register("ImportSonarr", refresh_flags, move |command| {
+        let pool = import_pool.clone();
+        let tmdb = tmdb.clone();
+        async move { import_sonarr(&pool, tmdb.as_deref(), &command).await }
     });
     // Sonarr's `RefreshMonitoredDownloadsCommand`, and the deprecated
     // `CheckForFinishedDownload` that third-party apps still send.
@@ -146,6 +154,36 @@ pub fn register_history_archive(registry: &mut Registry, pool: PgPool, archive_a
             Ok(Some(format!("{moved} history event(s) archived")))
         }
     });
+}
+
+/// `ImportSonarr`'s arguments: `path` to `sonarr.db` and `dryRun`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportArguments {
+    path: String,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// Runs the import (D35); its report is the command's message. A report
+/// with failed items is still a result: the report says which.
+async fn import_sonarr(
+    pool: &PgPool,
+    tmdb: Option<&TmdbClient>,
+    command: &Command,
+) -> HandlerResult {
+    let arguments: ImportArguments = serde_json::from_value(command.body.clone())
+        .map_err(|error| CommandError::new(format!("ImportSonarr needs a path: {error}")))?;
+    let report = crate::sonarr_import::import_run::run_import(
+        pool,
+        tmdb,
+        std::path::Path::new(&arguments.path),
+        "sqlite3",
+        arguments.dry_run,
+    )
+    .await
+    .map_err(|error| CommandError::new(format!("Importing from Sonarr failed: {error}")))?;
+    Ok(Some(report.text()))
 }
 
 /// `RefreshSeriesCommand`'s arguments: `seriesIds`, or the older single

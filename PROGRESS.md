@@ -37,5 +37,6 @@ every bench case is within budget. 10h slimmer history rows,
 10i the history archive. Step 10 is complete. Next: step 11, importing
 from Sonarr's SQLite database (D35): 11a reads it, 11b plans it (dry run), 11c
 applies the settings, 11d the library, 11e indexers and download
-clients, 11f `--import-sonarr` on the command line; next 11g, the
-Settings > Import page.
+clients, 11f `--import-sonarr` on the command line, 11g the
+Settings > Import page: step 11 is complete. Next: one of the later
+steps (PLAN.md) as the owner picks; cutoff unmet search is first.

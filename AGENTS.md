@@ -35,11 +35,11 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (Sonarr import 11f): fmt clean, clippy 0 warnings, 316 tests
+Baseline (Sonarr import 11g): fmt clean, clippy 0 warnings, 316 tests
 passed (9 adds zstd_frames 2, log_archive 2, log_files 4, config 1
 unit), 0 failed. Database suites: sonarr-db 35 (commands 15, downloads
-4, library 13, profiles 3), sonarr-metadata refresh 7, api_v5 40, ui 17,
-sonarr_import 5 passed. The `zstd` program is used where installed (the log tests check
+4, library 13, profiles 3), sonarr-metadata refresh 7, api_v5 40, ui 18,
+sonarr_import 6 passed. The `zstd` program is used where installed (the log tests check
 `zstdcat` compatibility and level-19 compression only then); likewise
 `sqlite3` for the Sonarr import's reader tests. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
@@ -81,7 +81,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/naming.rs`: series folder names as upstream's default format.
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
     `RefreshMonitoredDownloads`, `RssSync`, the search commands,
-    `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`).
+    `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
+    `ImportSonarr`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
   - `src/search/`: `release_search.rs` (criteria, dispatch, decisions by
     mode, interactive search, upstream's ordering), `series_judge.rs` (what
@@ -119,6 +120,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (indexers and download clients, forms from field lists),
     `profile_pages.rs` (quality profiles, quality titles),
     `custom_format_pages.rs` (formats and their conditions),
+    `import_page.rs` (Settings > Import from Sonarr, D35),
     `field_form.rs` (controls from API field lists and reading them back,
     shared by provider and condition forms), `system_pages.rs` (status,
     tasks, calendar, log files),
