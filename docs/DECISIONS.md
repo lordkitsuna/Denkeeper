@@ -738,3 +738,10 @@ The reader never uses `SELECT *`: it names the columns it reads
 (EpisodeFiles.MediaInfo alone made the owner's database take minutes).
 Not-imported counts leave out Sonarr's rows that do nothing (a delay
 profile with no delay, a disabled metadata writer).
+
+Episodes match by a title unique on both sides first, then by season and
+episode with agreeing air dates, absolute number, and a unique air date.
+On the owner's library numbers-first paired about 100 episodes wrongly
+(rotated or week-shifted orders) and missed 466 that titles catch.
+Shows TMDB splits in two (one TVDB series, two TMDB series) aren't
+handled; their other run's files stay unlinked.
