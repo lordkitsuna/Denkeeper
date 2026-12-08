@@ -127,6 +127,9 @@ async fn show(ui: &UiState, viewer: &Viewer, wanted: Wanted, query: WantedQuery)
     let notice = match query.notice.as_deref() {
         Some("EpisodeSearch") => Some("Episode search queued."),
         Some("MissingEpisodeSearch") => Some("Search for all missing episodes queued."),
+        Some("CutoffUnmetEpisodeSearch") => {
+            Some("Search for all episodes below their cutoff queued.")
+        }
         _ => None,
     };
     let page = WantedPage {
@@ -163,8 +166,9 @@ pub async fn cutoff_unmet(
 
 #[derive(Debug, Deserialize)]
 pub struct SearchForm {
-    /// One episode; without it, every missing episode
-    /// (`MissingEpisodeSearch`, upstream's "Search All").
+    /// One episode; without it, every episode of the list
+    /// (`MissingEpisodeSearch` or `CutoffUnmetEpisodeSearch`, upstream's
+    /// "Search All").
     #[serde(rename = "episodeId")]
     episode_id: Option<i32>,
     /// Back to `/wanted/missing` or `/wanted/cutoffunmet`.
@@ -172,7 +176,7 @@ pub struct SearchForm {
     monitored: Option<bool>,
 }
 
-/// `POST /wanted/search`: a row's search or the missing page's "Search All".
+/// `POST /wanted/search`: a row's search or a list's "Search All".
 pub async fn search(
     State(ui): State<UiState>,
     Extension(client): Extension<ClientInfo>,
@@ -192,9 +196,10 @@ pub async fn search(
             json!({"name": "MissingEpisodeSearch", "monitored": form.monitored.unwrap_or(true)}),
             "MissingEpisodeSearch",
         ),
-        (None, Wanted::CutoffUnmet) => {
-            return (StatusCode::BAD_REQUEST, "No episode to search").into_response();
-        }
+        (None, Wanted::CutoffUnmet) => (
+            json!({"name": "CutoffUnmetEpisodeSearch", "monitored": form.monitored.unwrap_or(true)}),
+            "CutoffUnmetEpisodeSearch",
+        ),
     };
     match ui
         .api()

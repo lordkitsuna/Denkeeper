@@ -3316,6 +3316,64 @@ async fn episode_search_grabs_and_records_the_search(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn cutoff_unmet_search_upgrades_files_below_the_cutoff(pool: PgPool) {
+    let (show, _app, transmission, fake) = automatic_setup(&pool).await;
+    // S01E01's file is HDTV-720p; the profile wants Bluray-1080p.
+    sqlx::query("UPDATE episode_files SET quality = $2 WHERE id = $1")
+        .bind(show.file)
+        .bind(json!({"quality": {"id": 4}, "revision": {"version": 1, "real": 0}}))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE quality_profiles SET upgrade_allowed = true, cutoff = 7 WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            magnet_item("web", "Possible.Agents.S01E01.1080p.WEB-DL-GRP", 7),
+            magnet_item("missing", "Possible.Agents.S01E03.1080p.WEB-DL-GRP", 8),
+        ]);
+    });
+
+    // Unmonitored episodes aren't searched unless asked for.
+    let none = sonarr_server::search::search_commands::cutoff_unmet_episode_search(
+        &pool,
+        &command("CutoffUnmetEpisodeSearch", json!({"monitored": false})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(none.as_deref(), Some("0 release(s) grabbed"));
+
+    let message = sonarr_server::search::search_commands::cutoff_unmet_episode_search(
+        &pool,
+        &command("CutoffUnmetEpisodeSearch", json!({})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(message.as_deref(), Some("1 release(s) grabbed"));
+    let added = transmission.calls("torrent-add");
+    assert_eq!(added.len(), 1, "only E01 is below its cutoff");
+    assert!(
+        added[0]["filename"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("{:040x}", 7)),
+        "{added:?}"
+    );
+
+    // Queued now: a second run leaves it alone.
+    let again = sonarr_server::search::search_commands::cutoff_unmet_episode_search(
+        &pool,
+        &command("CutoffUnmetEpisodeSearch", json!({})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.as_deref(), Some("0 release(s) grabbed"));
+    assert_eq!(transmission.calls("torrent-add").len(), 1);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
 async fn anime_seasons_search_packs_first(pool: PgPool) {
     let (show, _app, transmission, fake) = automatic_setup(&pool).await;
     make_anime(&pool, show.series).await;
