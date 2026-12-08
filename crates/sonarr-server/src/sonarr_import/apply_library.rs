@@ -2,6 +2,9 @@
 //! settings and refreshed from TMDB, then gets Sonarr's season and episode
 //! monitoring and its files, through the episodes `episode_match` pairs.
 //!
+//! Sonarr's TMDB id can be stale (TMDB merges duplicates); when TMDB no
+//! longer has it, the series is found again by its TVDB, then IMDb, id.
+//!
 //! A series is one unit: if adding or refreshing it fails, the log says so
 //! and the next goes on.
 
@@ -10,7 +13,8 @@ use sonarr_db::library::{
     SeriesType,
 };
 use sonarr_db::sqlx::PgPool;
-use sonarr_metadata::tmdb::TmdbClient;
+use sonarr_metadata::lookup_series;
+use sonarr_metadata::tmdb::{TmdbClient, TmdbError};
 use sonarr_parser::quality::{Quality, QualityModel, Revision};
 
 use super::apply_settings::{IdMap, ImportLog};
@@ -87,6 +91,26 @@ pub async fn apply_library(
     Ok(())
 }
 
+/// The TMDB series a Sonarr series' TVDB or IMDb id leads to, and which id
+/// found it.
+async fn find_again(tmdb: &TmdbClient, series: &SonarrSeries) -> Option<(i64, &'static str)> {
+    let terms = [
+        series.tvdb_id.map(|id| (format!("tvdb:{id}"), "TVDB")),
+        series
+            .imdb_id
+            .as_ref()
+            .map(|id| (format!("imdb:{id}"), "IMDb")),
+    ];
+    for (term, by) in terms.into_iter().flatten() {
+        if let Ok(candidates) = lookup_series(tmdb, &term).await
+            && let Some(candidate) = candidates.first()
+        {
+            return Some((candidate.tmdb_id, by));
+        }
+    }
+    None
+}
+
 /// One series to add: Sonarr's, the TMDB series it becomes, and the
 /// quality profile it gets here.
 struct SeriesToAdd<'a> {
@@ -108,10 +132,22 @@ async fn add_series(
         tmdb_id,
         quality_profile_id,
     } = *target;
-    let details = tmdb
-        .tv_details(tmdb_id)
-        .await
-        .map_err(|error| format!("TMDB: {error}"))?;
+    let details = match tmdb.tv_details(tmdb_id).await {
+        Ok(details) => details,
+        Err(TmdbError::NotFound(_)) => {
+            let (found, by) = find_again(tmdb, series).await.ok_or_else(|| {
+                format!("TMDB has no series {tmdb_id}, and none with its TVDB or IMDb id")
+            })?;
+            log.done(format!(
+                "{}: TMDB no longer has {tmdb_id}; using {found}, found by its {by} id",
+                series.title
+            ));
+            tmdb.tv_details(found)
+                .await
+                .map_err(|error| format!("TMDB: {error}"))?
+        }
+        Err(error) => return Err(format!("TMDB: {error}")),
+    };
     let metadata = sonarr_metadata::metadata_from_details(&details);
     let database = |error: sonarr_db::sqlx::Error| error.to_string();
 
@@ -141,7 +177,7 @@ async fn add_series(
         &mut transaction,
         series_id,
         ExternalProvider::Tmdb,
-        &tmdb_id.to_string(),
+        &details.id.to_string(),
     )
     .await
     .map_err(database)?;

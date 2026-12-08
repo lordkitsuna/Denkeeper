@@ -745,3 +745,5 @@ On the owner's library numbers-first paired about 100 episodes wrongly
 (rotated or week-shifted orders) and missed 466 that titles catch.
 Shows TMDB splits in two (one TVDB series, two TMDB series) aren't
 handled; their other run's files stay unlinked.
+Sonarr's TMDB id is trusted, but if TMDB no longer has it (TMDB merges
+duplicates) the series is found again by its TVDB, then IMDb, id.
