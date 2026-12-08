@@ -27,10 +27,8 @@ from TMDB, the queue (live progress, remove and blocklist), history and
 blocklist, the Wanted lists (missing, cutoff unmet; with their API
 routes), settings for root folders, sign-in, the account, the API key, indexers,
 download clients, quality profiles, quality titles and custom formats; pages go through the API in process where it has a shape (D30); other pages show "not built
-yet" (D29, D30). Decisions D1 to D33, gotchas G1 to G3.
+yet" (D29, D30). Decisions D1 to D34, gotchas G1 to G3.
 
 ## Next
-To choose with the owner from PLAN.md's later steps (download folder
-cleanup D15, more download clients, the Sonarr database importer,
-notifications, delay profiles, cutoff unmet search, language and indexer
-flag conditions, posters cached locally).
+Step 10, the database performance pass (PLAN.md, D34), unless the owner
+picks another of the later steps first.

@@ -771,6 +771,46 @@ append with trimming, one-day reads), `log_files.rs` (list, read, the
 Config: `[log] directory`, `file_retention_days`, `archive_level`,
 `zstd_command`.
 
+## Step 10: database performance pass (planned)
+Decision D34. Proposed as the next step: the schema is ours, but no pass has
+measured it at scale yet.
+
+Method:
+- A seed tool (`tools/`, not shipped) building a synthetic library well
+  past a big real one: 3,000 series, 200,000 episodes with two orderings
+  each, 150,000 episode files, 1,000,000 history rows, 20,000 blocklist
+  rows, 50,000 commands, tracked downloads.
+- Every hot query run with `EXPLAIN (ANALYZE, BUFFERS)`, before and after;
+  budgets at that size: page reads under 50 ms, the download poll's
+  transaction under 20 ms, no sequential scan of `episodes`, `history` or
+  `ordering_entries` for one series or one page.
+- An opt-in benchmark suite (`db-bench` feature, not in CI's default run)
+  that loads the seed and fails over budget, so regressions show.
+
+Known suspects from a first look (2026-12-07), to confirm by measuring:
+- Episode numbering: `episode_views` and the Wanted/calendar reads find
+  each episode's display numbers with a `LATERAL` subquery per row (plus
+  the absolute number and TVDB id). Candidates: a `display_numbers` table
+  (or columns on `episodes`) kept by the same transaction that changes
+  orderings, indexed by `(series_id, season_number, episode_number)`.
+- Wanted and calendar load every candidate episode and filter, sort and
+  page in Rust; the air-time filter (`coalesce(air_date_utc, air_date)`)
+  can't use an index. Candidates: a stored generated `aired_at` column with
+  an index, and the Wanted filters, sort and `LIMIT/OFFSET` in SQL.
+- Qualities live in `jsonb` (`episode_files`, `history`, `blocklist`), so
+  cutoff-unmet and quality filters parse JSON per row in Rust. Candidate:
+  a typed `quality_id smallint` (and revision) beside the JSON, indexed.
+- Series statistics (episode, file and size counts per season) are
+  aggregated on every series list. Candidate: a per-season statistics
+  table maintained by triggers on episodes, coverage and files.
+- Foreign keys without an index on the referencing side:
+  `alternate_titles(series_id)` (a series delete scans it), `sessions(user_id)`,
+  `indexers(download_client_id)` and the tag links (small, but cheap to fix).
+- History reads by `(event_type, date)` and `(download_id, event_type)`
+  as the import and failed-download paths do; check their plans.
+- Housekeeping growth: commands are trimmed; history and sessions aren't.
+  Decide retention (or partitioning `history` by month) once measured.
+
 ## Later steps (order to be confirmed)
 Then: download folder cleanup (D15); more download
 clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr
