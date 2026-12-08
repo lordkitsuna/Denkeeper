@@ -4,9 +4,11 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 use sonarr_db::library::EpisodeView;
 
+use crate::series_resource::SeriesResource;
+
 /// Sonarr's `EpisodeResource` (v5), numbered by the series' display ordering
 /// (D14). Ids an episode doesn't have are 0, as upstream's ints.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EpisodeResource {
     pub id: i32,
@@ -38,6 +40,9 @@ pub struct EpisodeResource {
     /// `airDateUtc` plus the runtime, as upstream.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end_time: Option<DateTime<Utc>>,
+    /// With `includeSubresources=series` (the Wanted lists).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series: Option<Box<SeriesResource>>,
 }
 
 impl EpisodeResource {
@@ -71,6 +76,7 @@ impl EpisodeResource {
             end_time: view
                 .air_date_utc
                 .map(|start| start + TimeDelta::minutes(i64::from(runtime))),
+            series: None,
         }
     }
 }

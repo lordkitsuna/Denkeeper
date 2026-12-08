@@ -589,10 +589,11 @@ Sub-steps, each its own PR (stacked):
   posters cached from TMDB.
 - 8c, activity: queue with live progress (SSE), history, blocklist;
   manual actions (remove, blocklist).
-- 8d, wanted (missing, cutoff unmet; with their API routes) and settings: media management (root folders), profiles, quality
+- 8d, wanted: missing and cutoff unmet, with their API routes.
+- 8e, settings: media management (root folders), profiles, quality
   definitions, custom formats, indexers, download clients, general (auth,
   API key).
-- 8e, system and calendar: status, tasks, queued commands, calendar.
+- 8f, system and calendar: status, tasks, queued commands, calendar.
 
 ### Step 8a: shell and sign-in (done)
 Upstream: `Sonarr.Http/Authentication/*` (`AuthenticationService`: 5 failed
@@ -666,6 +667,25 @@ served yet).
 - Tests: pages over a real grab (fake indexer and Transmission), remove
   with blocklist, blocklist removal; notifications reach `/events`; the
   stream ends at shutdown.
+
+### Step 8d: wanted (done)
+Upstream: `Sonarr.Api.V5/Wanted/{Missing,Cutoff}Controller.cs`,
+`EpisodeRepository.EpisodesWithoutFiles` / `EpisodesWhereCutoffUnmet`,
+`EpisodeCutoffService`, `frontend/src/Wanted`.
+- `GET /api/v5/wanted/missing`: aired (air time plus the series' runtime
+  is past) without a file; `monitored` (episode and series, or either
+  not), `includeSpecials`, `seriesIds`, `qualityProfileIds`, `seriesType`;
+  sort by air date (default, ascending), last search or series title;
+  paged; `includeSubresources=series`.
+- `GET /api/v5/wanted/cutoff`: with a file whose quality is below the
+  profile's cutoff (the first allowed quality when upgrades are off;
+  quality only, as upstream), no specials; `quality` filter and sort.
+- `GET /api/v5/wanted/{missing,cutoff}/{id}`: the episode.
+- `seriesTags` and the `episodeFile`/`images` subresources wait for tags,
+  an episode file resource and media covers.
+- Pages: both lists (50 a page), monitored/unmonitored switch, a search
+  per row (`EpisodeSearch`), "Search All" on missing
+  (`MissingEpisodeSearch`; cutoff unmet has no search command yet).
 
 ## Later steps (order to be confirmed)
 Then: download folder cleanup (D15); more download

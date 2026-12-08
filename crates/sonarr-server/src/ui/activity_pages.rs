@@ -38,7 +38,7 @@ pub struct Pager {
 }
 
 impl Pager {
-    fn new(page: i32, total: i32, link: String) -> Self {
+    pub fn new(page: i32, total: i32, link: String) -> Self {
         let pages = ((total + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
         Self {
             page,

@@ -17,3 +17,4 @@ pub mod sign_in_pages;
 pub mod ui_access;
 pub mod ui_router;
 pub mod ui_state;
+pub mod wanted_pages;
