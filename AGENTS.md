@@ -35,10 +35,10 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (activity 8c): fmt clean, clippy 0 warnings, 276 tests
-passed (8c adds activity_pages 3, live_events 1 unit), 0 failed.
-Database suites: sonarr-db 30 (commands 15, downloads 4, library 8,
-profiles 3), sonarr-metadata refresh 7, api_v5 35, ui 10 passed. No test calls TMDB,
+Baseline (wanted 8d): fmt clean, clippy 0 warnings, 277 tests passed
+(8d adds wanted_routes 1 unit), 0 failed. Database suites: sonarr-db 30
+(commands 15, downloads 4, library 8, profiles 3), sonarr-metadata
+refresh 7, api_v5 36, ui 11 passed. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
 a fake TMDB, in sonarr-download a fake Transmission and in sonarr-indexers a
 fake Newznab/Torznab server; `api_v5` includes all three by path.
@@ -108,7 +108,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     toggles, refresh and search buttons), `series_edit_page.rs` (edit,
     delete), `add_series_page.rs` (lookup and add), `activity_pages.rs`
     (queue, history, blocklist), `live_events.rs` (`sonarr_ui`
-    notifications to `GET /events`), `other_pages.rs`
+    notifications to `GET /events`), `wanted_pages.rs` (missing, cutoff
+    unmet), `other_pages.rs`
     (home, not-built pages, 404).
   - `templates/`: askama templates (`base.html` is the layout); `static/`:
     the stylesheet (upstream's palette), script and logo.
@@ -123,7 +124,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `release_routes.rs` (search and grab), `history_routes.rs`,
     `quality_routes.rs` (quality definitions and profiles),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
-    (formats and scores for history and queue resources).
+    (formats and scores for history and queue resources),
+    `wanted_routes.rs` (missing and cutoff unmet).
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
   - `tests/ui.rs`: the UI against PostgreSQL (`db-tests`): sign-in,
     lockout, access rules, pages; series added, viewed, edited and
@@ -199,7 +201,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     batched API read views (D16); `root_folder.rs` the root folder rows (D17); `pending_add.rs` the add
     choices and upstream's monitoring rules (D18); `monitoring.rs` season and
     episode flags and the display ordering by kind (D19); `match_data.rs`
-    loads what matching reads (D21).
+    loads what matching reads (D21); `wanted.rs` what the Wanted lists
+    choose from.
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

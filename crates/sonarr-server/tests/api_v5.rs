@@ -116,6 +116,10 @@ const ROUTES: &[(&str, &str)] = &[
     ("delete", "/api/v5/customformat/bulk"),
     ("get", "/api/v5/customformat/schema"),
     ("get", "/api/v5/blocklist"),
+    ("get", "/api/v5/wanted/missing"),
+    ("get", "/api/v5/wanted/missing/{id}"),
+    ("get", "/api/v5/wanted/cutoff"),
+    ("get", "/api/v5/wanted/cutoff/{id}"),
     ("delete", "/api/v5/blocklist/{id}"),
     ("delete", "/api/v5/blocklist/bulk"),
     ("post", "/api/v5/history/failed/{id}"),
@@ -4410,4 +4414,148 @@ async fn the_activity_pages_show_and_act_on_downloads(pool: PgPool) {
     assert_eq!(status, StatusCode::SEE_OTHER);
     let (_, page) = ui_page(&app, "GET", "/activity/blocklist", None).await;
     assert!(page.contains("Blocklist is empty"), "{page}");
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn wanted_lists_match_the_spec(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+
+    // Missing: aired, monitored, without a file; oldest first. E01 has the
+    // fixture's file; the special airs with S01E01.
+    let missing = send(
+        &app,
+        "GET",
+        "/api/v5/wanted/missing?pageSize=10&includeSubresources=series",
+        None,
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::OK);
+    spec.check(
+        "get",
+        "/api/v5/wanted/missing",
+        missing.status,
+        &missing.body,
+    );
+    let numbers = |body: &Value| -> Vec<(i64, i64)> {
+        body["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|episode| {
+                (
+                    episode["seasonNumber"].as_i64().unwrap(),
+                    episode["episodeNumber"].as_i64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    // Air dates: the special and S01E01 to E03 in January 2003 (the
+    // special and E01 on the 11th), season 2 in February.
+    assert_eq!(
+        numbers(&missing.body),
+        [(0, 1), (1, 2), (1, 3), (2, 1), (2, 2)],
+        "E01 has a file; oldest first: {}",
+        missing.body
+    );
+    assert_eq!(missing.body["totalRecords"], 5);
+    assert_eq!(
+        missing.body["records"][0]["series"]["title"],
+        "Possible Agents"
+    );
+    assert_eq!(missing.body["sortKey"], "episodes.airDateUtc");
+    let no_specials = send(
+        &app,
+        "GET",
+        "/api/v5/wanted/missing?includeSpecials=false",
+        None,
+    )
+    .await;
+    assert!(
+        numbers(&no_specials.body)
+            .iter()
+            .all(|(season, _)| *season > 0)
+    );
+    let paged = send(
+        &app,
+        "GET",
+        "/api/v5/wanted/missing?pageSize=1&page=2&sortDirection=descending",
+        None,
+    )
+    .await;
+    assert_eq!(numbers(&paged.body), [(2, 1)], "newest first, second page");
+    assert_eq!(paged.body["totalRecords"], missing.body["totalRecords"]);
+    assert!(
+        paged.body["records"][0].get("series").is_none(),
+        "series only when asked"
+    );
+
+    // Unmonitoring the series moves its episodes to `monitored=false`.
+    sqlx::query("UPDATE series SET monitored = false WHERE id = $1")
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let now_missing = send(&app, "GET", "/api/v5/wanted/missing", None).await;
+    assert_eq!(now_missing.body["totalRecords"], 0);
+    let unmonitored = send(&app, "GET", "/api/v5/wanted/missing?monitored=false", None).await;
+    assert_eq!(
+        unmonitored.body["totalRecords"],
+        missing.body["totalRecords"]
+    );
+    sqlx::query("UPDATE series SET monitored = true WHERE id = $1")
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Cutoff unmet: E01's HDTV-720p under a Bluray-1080p cutoff.
+    let empty = send(&app, "GET", "/api/v5/wanted/cutoff", None).await;
+    assert_eq!(
+        empty.body["totalRecords"], 0,
+        "an unreadable quality isn't listed"
+    );
+    sqlx::query("UPDATE episode_files SET quality = $2 WHERE id = $1")
+        .bind(show.file)
+        .bind(json!({"quality": {"id": 4}, "revision": {"version": 1, "real": 0}}))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE quality_profiles SET upgrade_allowed = true, cutoff = 7 WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let cutoff = send(
+        &app,
+        "GET",
+        "/api/v5/wanted/cutoff?includeSubresources=series",
+        None,
+    )
+    .await;
+    assert_eq!(cutoff.status, StatusCode::OK);
+    spec.check("get", "/api/v5/wanted/cutoff", cutoff.status, &cutoff.body);
+    assert_eq!(numbers(&cutoff.body), [(1, 1)], "{}", cutoff.body);
+    assert_eq!(cutoff.body["records"][0]["hasFile"], true);
+    let other_quality = send(&app, "GET", "/api/v5/wanted/cutoff?quality=3", None).await;
+    assert_eq!(other_quality.body["totalRecords"], 0);
+    sqlx::query("UPDATE quality_profiles SET cutoff = 4 WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let met = send(&app, "GET", "/api/v5/wanted/cutoff", None).await;
+    assert_eq!(met.body["totalRecords"], 0, "at the cutoff is met");
+
+    let one = send(
+        &app,
+        "GET",
+        &format!("/api/v5/wanted/missing/{}", show.first),
+        None,
+    )
+    .await;
+    assert_eq!(one.status, StatusCode::OK);
+    spec.check("get", "/api/v5/wanted/missing/{id}", one.status, &one.body);
+    assert_eq!(one.body["id"], show.first);
+    let none = send(&app, "GET", "/api/v5/wanted/cutoff/999999", None).await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND);
 }

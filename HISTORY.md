@@ -403,3 +403,13 @@ lock already used: serde_json 1.0.157, sha2 0.11.3, uuid 1.29.3, getrandom
 0.4.4. Remaining duplicate crates in the tree (base64, getrandom 0.2,
 hashbrown) come from other crates' requirements. No code changes; every
 suite passes unchanged.
+
+## 2026-12-07: Step 8d, wanted (cloud session)
+`/api/v5/wanted/missing` and `/cutoff` (plus `/{id}`), as upstream's v5
+controllers: one database read of numbered episodes with or without a file
+(`wanted_candidates`), filtered, sorted and paged in Rust; missing means
+the air time plus the series' runtime has passed; cutoff unmet compares the
+file's quality with the profile's cutoff (first allowed quality when
+upgrades are off), quality only, no specials. `EpisodeResource` gains the
+optional `series` subresource. Pages: missing and cutoff unmet with a
+monitored switch, row searches and "Search All" for missing.

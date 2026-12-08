@@ -56,6 +56,7 @@ fn app_with_ui(
         "SeriesSearch",
         "SeasonSearch",
         "EpisodeSearch",
+        "MissingEpisodeSearch",
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
     }
@@ -450,7 +451,7 @@ async fn the_pages_render(pool: PgPool) {
     let cookie = sign_in(&app, false).await;
     for (path, status, text) in [
         ("/series", StatusCode::OK, "<h1>Series</h1>"),
-        ("/wanted/missing", StatusCode::OK, "Not built yet"),
+        ("/system/status", StatusCode::OK, "Not built yet"),
         (
             "/settings/general",
             StatusCode::OK,
@@ -902,5 +903,119 @@ async fn database_changes_reach_the_events_stream(pool: PgPool) {
     assert!(
         end.is_none(),
         "shutdown ends the stream, so it can't hold the server open"
+    );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn the_wanted_pages_list_and_search(pool: PgPool) {
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let tmdb = tmdb_client(&fake);
+    let app = app_with_tmdb(&pool, "", Some(tmdb.clone()));
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    sonarr_db::library::insert_root_folder(&pool, &root)
+        .await
+        .unwrap();
+    let cookie = sign_in(&app, false).await;
+    let form = format!(
+        "term=possible&tmdbId={SHOW}&title=Possible+Agents&rootFolderPath={}&monitor=all&qualityProfileId=1&seriesType=standard&seasonFolder=on",
+        root.replace('/', "%2F")
+    );
+    signed_in(&app, "POST", "/add/new", &cookie, Some(&form)).await;
+    let id = i32::try_from(
+        api_json(&app, "/api/v5/series").await[0]["id"]
+            .as_i64()
+            .unwrap(),
+    )
+    .unwrap();
+    sonarr_metadata::refresh_series(&pool, &tmdb, id)
+        .await
+        .unwrap();
+
+    let page = signed_in(&app, "GET", "/wanted/missing", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    for text in [
+        "Mission 1",
+        "Mission 2",
+        "1x01",
+        r#"href="/series/possible-agents""#,
+        "Search All",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+    assert!(
+        page.body.find("Mission 1").unwrap() < page.body.find("Mission 2").unwrap(),
+        "oldest first"
+    );
+    let episodes = api_json(&app, &format!("/api/v5/episode?seriesId={id}")).await;
+    let first = episodes[0]["id"].clone();
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/wanted/search",
+        &cookie,
+        Some(&format!(
+            "episodeId={first}&from=%2Fwanted%2Fmissing&monitored=true"
+        )),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/wanted/missing?monitored=true&notice=EpisodeSearch")
+    );
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/wanted/search",
+        &cookie,
+        Some("from=%2Fwanted%2Fmissing&monitored=true"),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/wanted/missing?monitored=true&notice=MissingEpisodeSearch"),
+        "{}",
+        reply.body
+    );
+    let commands = api_json(&app, "/api/v5/command").await;
+    let all = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "MissingEpisodeSearch")
+        .unwrap();
+    assert_eq!(all["body"]["monitored"], true);
+    let page = signed_in(
+        &app,
+        "GET",
+        "/wanted/missing?notice=MissingEpisodeSearch",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body
+            .contains("Search for all missing episodes queued.")
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/wanted/missing?monitored=false",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(page.body.contains("No missing episodes"), "{}", page.body);
+    let page = signed_in(&app, "GET", "/wanted/cutoffunmet", &cookie, None).await;
+    assert!(
+        page.body.contains("No episodes below their cutoff"),
+        "{}",
+        page.body
+    );
+    assert!(
+        !page.body.contains("Search All"),
+        "no cutoff search command yet"
     );
 }

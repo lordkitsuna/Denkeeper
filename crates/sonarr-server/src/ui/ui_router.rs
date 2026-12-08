@@ -18,6 +18,7 @@ use crate::ui::series_index_page;
 use crate::ui::sign_in_pages;
 use crate::ui::ui_access;
 use crate::ui::ui_state::UiState;
+use crate::ui::wanted_pages;
 
 /// Sidebar pages with their own handlers.
 const BUILT: &[&str] = &[
@@ -26,6 +27,8 @@ const BUILT: &[&str] = &[
     "/activity/queue",
     "/activity/history",
     "/activity/blocklist",
+    "/wanted/missing",
+    "/wanted/cutoffunmet",
 ];
 
 /// The UI router. Its fallback is the UI's 404 page; the caller keeps
@@ -77,6 +80,12 @@ pub fn router(ui: UiState) -> Router {
             routing::post(activity_pages::remove_from_blocklist),
         )
         .route("/events", routing::get(live_events::stream))
+        .route("/wanted/missing", routing::get(wanted_pages::missing))
+        .route(
+            "/wanted/cutoffunmet",
+            routing::get(wanted_pages::cutoff_unmet),
+        )
+        .route("/wanted/search", routing::post(wanted_pages::search))
         .route(
             "/add/new",
             routing::get(add_series_page::show).post(add_series_page::add),

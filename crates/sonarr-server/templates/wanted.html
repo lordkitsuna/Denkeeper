@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <h1>{{ frame.title }}</h1><span class="count">{{ pager.total }}</span>
+  <span class="toolbar-gap"></span>
+  {% if monitored %}
+  <a class="tool-button" href="{{ here }}?monitored=false">Show unmonitored</a>
+  {% else %}
+  <a class="tool-button" href="{{ here }}">Show monitored</a>
+  {% endif %}
+  {% if !cutoff && !rows.is_empty() %}
+  <form action="{{ frame.base }}/wanted/search" method="post">
+    <input type="hidden" name="from" value="/wanted/missing">
+    <input type="hidden" name="monitored" value="{{ monitored }}">
+    <button class="tool-button" type="submit">Search All</button>
+  </form>
+  {% endif %}
+</div>
+<div class="content">
+  {% if let Some(notice) = notice %}
+  <div class="alert info" role="status">{{ notice }}</div>
+  {% endif %}
+  {% if !monitored %}
+  <div class="alert info">Showing episodes that are unmonitored, or whose series is.</div>
+  {% endif %}
+  {% if rows.is_empty() %}
+  <div class="empty"><h2>{% if cutoff %}No episodes below their cutoff{% else %}No missing episodes{% endif %}</h2></div>
+  {% else %}
+  <div class="table-scroll">
+  <table class="list">
+    <thead>
+      <tr><th>Series</th><th class="numeric">Episode</th><th>Title</th><th>Air Date</th><th class="hide-small">Last Searched</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td><a href="{{ row.series_href }}">{{ row.series_title }}</a></td>
+        <td class="numeric">{{ row.episode }}</td>
+        <td>{{ row.title }}</td>
+        <td class="nowrap">{{ row.air_date }}</td>
+        <td class="nowrap hide-small">{{ row.last_search }}</td>
+        <td class="narrow">
+          <form action="{{ frame.base }}/wanted/search" method="post">
+            <input type="hidden" name="episodeId" value="{{ row.episode_id }}">
+            <input type="hidden" name="from" value="{% if cutoff %}/wanted/cutoffunmet{% else %}/wanted/missing{% endif %}">
+            <input type="hidden" name="monitored" value="{{ monitored }}">
+            <button class="icon-button" type="submit" title="Automatic search" aria-label="Search {{ row.series_title }} {{ row.episode }}">&#8981;</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% include "pager.html" %}
+  {% endif %}
+</div>
+{% endblock %}

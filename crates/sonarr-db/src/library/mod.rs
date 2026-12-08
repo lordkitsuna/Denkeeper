@@ -9,6 +9,7 @@ mod ordering;
 mod pending_add;
 mod root_folder;
 mod series;
+mod wanted;
 
 pub use episode::{
     DisplayedEpisode, NewEpisode, delete_episodes_without_files, displayed_episodes,
@@ -50,3 +51,4 @@ pub use series::{
     set_series_choices, set_series_external_id, set_series_tags, update_series,
     update_series_metadata,
 };
+pub use wanted::{WantedCandidate, wanted_candidates};

@@ -11,7 +11,7 @@ use crate::api::provider_routes::ProviderKind;
 use crate::api::{
     api_info, api_key, blocklist_routes, command_routes, custom_format_routes, episode_routes,
     history_routes, parse_routes, provider_routes, quality_routes, queue_routes, release_routes,
-    root_folder_routes, series_add, series_edit, series_routes,
+    root_folder_routes, series_add, series_edit, series_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -71,6 +71,19 @@ pub fn router(state: ApiState) -> Router {
             routing::get(release_routes::search).post(release_routes::grab_release),
         )
         .route("/api/v5/blocklist", routing::get(blocklist_routes::list))
+        .route(
+            "/api/v5/wanted/missing",
+            routing::get(wanted_routes::missing),
+        )
+        .route(
+            "/api/v5/wanted/missing/{id}",
+            routing::get(wanted_routes::episode),
+        )
+        .route("/api/v5/wanted/cutoff", routing::get(wanted_routes::cutoff))
+        .route(
+            "/api/v5/wanted/cutoff/{id}",
+            routing::get(wanted_routes::episode),
+        )
         .route(
             "/api/v5/blocklist/bulk",
             routing::delete(blocklist_routes::bulk_delete),
