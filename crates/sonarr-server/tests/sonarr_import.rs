@@ -450,3 +450,46 @@ async fn the_import_command_reports_as_its_message(pool: PgPool) {
         .unwrap_err();
     assert!(error.message.contains("doesn't exist"), "{}", error.message);
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn a_stale_tmdb_id_is_found_again_by_tvdb_id(pool: PgPool) {
+    use sonarr_server::sonarr_import::apply_library::apply_library;
+    use sonarr_server::sonarr_import::apply_settings::{ImportLog, apply_settings};
+    let folder = tempfile::tempdir().unwrap();
+    // TMDB merged Kim Possible into 2045; Sonarr still has 9999.
+    let Some(path) = sonarr_database(
+        folder.path(),
+        "UPDATE Series SET TmdbId = 9999 WHERE Id = 1;",
+    ) else {
+        return;
+    };
+    let fake = FakeTmdb::start().await;
+    serve_series(&fake);
+    fake.serve(
+        "/find/77808",
+        json!({"tv_results": [{"id": 2045, "name": "Kim Possible", "first_air_date": "2002-06-07"}]}),
+    );
+    let tmdb = tmdb_client(&fake);
+    let mut log = ImportLog::default();
+    let (data, plan) = dry_run(&pool, Some(&tmdb), &path, "sqlite3").await.unwrap();
+    let ids = apply_settings(&pool, &data, &plan, &mut log).await.unwrap();
+    apply_library(&pool, Some(&tmdb), &data, &plan, &ids, &mut log)
+        .await
+        .unwrap();
+    assert_eq!(log.failures, 0, "{:#?}", log.lines);
+    assert!(
+        log.lines.contains(
+            &"Kim Possible: TMDB no longer has 9999; using 2045, found by its TVDB id".to_owned()
+        ),
+        "{:#?}",
+        log.lines
+    );
+    let tmdb_ids: Vec<String> = sqlx::query_scalar(
+        "SELECT x.external_id FROM series_external_ids x JOIN series s ON s.id = x.series_id
+         WHERE s.title = 'Kim Possible' AND x.provider = 'tmdb'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(tmdb_ids, ["2045"]);
+}
