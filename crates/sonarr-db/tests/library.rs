@@ -483,3 +483,24 @@ async fn an_ordering_source_exists_once_per_series_even_without_a_reference(pool
         first
     );
 }
+
+/// Reads take optional filters (`$1 IS NULL OR id = ANY($1)`) that a generic
+/// plan can't serve with an index; the server's connections plan each run
+/// (D34, `SESSION_SETTINGS`).
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn server_connections_plan_every_run(pool: PgPool) {
+    use sqlx::ConnectOptions;
+    let url = pool.connect_options().to_url_lossy().to_string();
+    let options = sonarr_db::DatabaseOptions {
+        url: sonarr_db::Secret::new(url),
+        max_connections: 1,
+    };
+    let database = sonarr_db::Database::connect(&options, std::future::pending())
+        .await
+        .unwrap();
+    let mode: String = sqlx::query_scalar("SHOW plan_cache_mode")
+        .fetch_one(database.pool())
+        .await
+        .unwrap();
+    assert_eq!(mode, "force_custom_plan", "connections plan every run");
+}

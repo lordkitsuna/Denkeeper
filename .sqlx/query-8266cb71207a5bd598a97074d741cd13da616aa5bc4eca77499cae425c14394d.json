@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT s.id, s.title, s.clean_title, s.original_title, s.year,\n               s.series_type AS \"series_type: SeriesType\",\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tmdb') AS tmdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvrage') AS tvrage_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'imdb') AS imdb_id,\n               array(SELECT a.clean_title FROM alternate_titles a WHERE a.series_id = s.id ORDER BY a.id) AS \"alternate_titles!\"\n        FROM series s\n        ORDER BY s.id\n        ",
+  "query": "\n        SELECT s.id, s.title, s.clean_title, s.original_title, s.year,\n               s.series_type AS \"series_type: SeriesType\",\n               x.tvdb_id, x.tmdb_id, x.tvrage_id, x.imdb_id,\n               coalesce(a.titles, '{}') AS \"alternate_titles!\"\n        FROM series s\n        -- Grouped once each rather than looked up per series: the RSS sync\n        -- and the download poll read this every run (D34).\n        LEFT JOIN (\n            SELECT series_id,\n                   min(external_id) FILTER (WHERE provider = 'tvdb') AS tvdb_id,\n                   min(external_id) FILTER (WHERE provider = 'tmdb') AS tmdb_id,\n                   min(external_id) FILTER (WHERE provider = 'tvrage') AS tvrage_id,\n                   min(external_id) FILTER (WHERE provider = 'imdb') AS imdb_id\n            FROM series_external_ids\n            WHERE provider IN ('tvdb', 'tmdb', 'tvrage', 'imdb')\n            GROUP BY series_id\n        ) x ON x.series_id = s.id\n        LEFT JOIN (\n            SELECT series_id, array_agg(clean_title ORDER BY id) AS titles\n            FROM alternate_titles GROUP BY series_id\n        ) a ON a.series_id = s.id\n        ORDER BY s.id\n        ",
   "describe": {
     "columns": [
       {
@@ -117,5 +117,5 @@
       null
     ]
   },
-  "hash": "7bbbafaa5d1eb2de9d159188c002c4b2387ea63e9139abd09a306876b12b6eac"
+  "hash": "8266cb71207a5bd598a97074d741cd13da616aa5bc4eca77499cae425c14394d"
 }

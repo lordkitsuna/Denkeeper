@@ -774,6 +774,7 @@ Config: `[log] directory`, `file_retention_days`, `archive_level`,
 ## Step 10: database performance pass (in progress)
 Decision D34. The schema is ours, but no pass had measured it at scale.
 10a (done): the seed, the bench and the baseline (`docs/db-performance.md`).
+10b (done): custom plans per run (G4), foreign key indexes (migration 17).
 Then one PR per fix, each re-running the bench.
 
 Method:

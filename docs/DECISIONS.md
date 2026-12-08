@@ -564,6 +564,17 @@ TLS to TMDB (public metadata); sqlx's rustls/ring setup makes the same choice
 acceptable; switching is a one-line provider change plus reqwest's `rustls`
 feature.
 
+### G4. Generic plans can't use an index for optional filters (2026-12-07)
+Reads take optional filters as `($1 IS NULL OR column = ANY($1))`. sqlx
+prepares every statement, and after five runs PostgreSQL may cache a
+generic plan, which can't know `$1` is set and so scans: the queue's read of
+150 episodes went through all 198,000. Every server connection starts with
+`plan_cache_mode = force_custom_plan` (`sonarr_db::SESSION_SETTINGS`), so
+each run is planned with its values. A test pool from `#[sqlx::test]`
+doesn't get the setting; the bench (`tests/db_bench.rs`) does. Planning is
+well under a millisecond for these queries; if one ever plans slowly, give
+it a fixed shape instead of dropping the setting.
+
 ## D29. Web UI: askama, forms sign-in, sessions in the database (2026-12-07)
 Settles what D5 left open.
 - Templates: askama (Jinja-like files under `crates/sonarr-server/templates`,

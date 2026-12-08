@@ -20,6 +20,24 @@ The numbers below come from a cloud session (release build, PostgreSQL
 19 with default settings, a few cores). They compare runs on the same
 machine; they aren't a promise about other machines.
 
+## 10b: custom plans, foreign key indexes (2026-12-07)
+Connections plan every run (G4), migration 17 indexes the foreign keys
+that had none plus `ordering_entries(series_id)`, and `series_identities`
+groups external ids and alternate titles once instead of per series.
+
+| before | after | case |
+|---:|---:|---|
+| 12.0 ms | 3.7 ms | `GET /api/v5/series/{id}` |
+| 9.5 ms | 1.5 ms | `GET /api/v5/episode?seriesId=&seasonNumber=1` |
+| 10.3 ms | 0.9 ms | `GET /api/v5/episode/{id}` |
+| 64.3 ms | 17.5 ms | `GET /api/v5/calendar` one week |
+| 101 ms | 32.7 ms | `GET /api/v5/queue` |
+| 873 ms | 14.2 ms | `series_identities` |
+| 11.1 ms | 1.7 ms | `series_library` |
+
+Unchanged and still over budget: the series list, the Wanted lists and
+history's deep or filtered pages (the next fixes).
+
 ## Baseline (2026-12-07, main at bcdbcc4)
 
 | median | case |
