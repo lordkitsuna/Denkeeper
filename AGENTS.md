@@ -31,11 +31,11 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (UI shell 8a): fmt clean, clippy 0 warnings, 267 tests
-passed (8a adds credentials 2, login_lockout 1, ui_access 3,
-series_index_page 2 unit), 0 failed. Database suites: sonarr-db 30
+Baseline (series pages 8b): fmt clean, clippy 0 warnings, 272 tests
+passed (8b adds api_client 1, series_summary 1, series_details_page 2,
+add_series_page 1 unit), 0 failed. Database suites: sonarr-db 30
 (commands 15, downloads 4, library 8, profiles 3), sonarr-metadata
-refresh 7, api_v5 34, ui 7 passed. No test calls TMDB,
+refresh 7, api_v5 34, ui 9 passed. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
 a fake TMDB, in sonarr-download a fake Transmission and in sonarr-indexers a
 fake Newznab/Torznab server; `api_v5` includes all three by path.
@@ -99,8 +99,12 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     the first account, password reset), `login_lockout.rs`,
     `sign_in_pages.rs` (`/login`, `/logout`), `page_frame.rs` (layout data,
     sidebar, rendering with security headers), `assets.rs` (compiled-in
-    static files), `series_index_page.rs`, `other_pages.rs` (home,
-    not-built pages, 404).
+    static files), `api_client.rs` (the API v5 router in process, D30),
+    `series_summary.rs` (series fields the pages read, lookup by slug),
+    `series_index_page.rs`, `series_details_page.rs` (details, monitor
+    toggles, refresh and search buttons), `series_edit_page.rs` (edit,
+    delete), `add_series_page.rs` (lookup and add), `other_pages.rs`
+    (home, not-built pages, 404).
   - `templates/`: askama templates (`base.html` is the layout); `static/`:
     the stylesheet (upstream's palette), script and logo.
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).
@@ -117,7 +121,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (formats and scores for history and queue resources).
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
   - `tests/ui.rs`: the UI against PostgreSQL (`db-tests`): sign-in,
-    lockout, access rules, pages.
+    lockout, access rules, pages; series added, viewed, edited and
+    deleted through the pages with the fake TMDB.
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
     spec (`db-tests` feature); its `ROUTES` list must name every served route.
 - `crates/sonarr-api/`: API v5 resources and JSON rules.

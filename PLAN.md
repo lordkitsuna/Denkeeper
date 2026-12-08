@@ -624,6 +624,30 @@ sliding), `NzbDrone.Core/Authentication/*`, `IpAddressExtensions.IsLocalAddress`
 - Tests: login, lockout, initial user, session expiry, local
   address bypass, CSRF refusal, page rendering of the index, assets.
 
+### Step 8b: series pages (done)
+Upstream: `frontend/src/Series/Details/*`, `AddSeries/AddNewSeries/*`,
+`Series/Edit/*`, `Series/Delete/*`. Decision D30.
+- Pages read and change data through the API v5 routes in process (D30):
+  the same validation and behaviour as an API client gets.
+- Series detail (`/series/{titleSlug}`): header (poster, year, network,
+  status, path, profile, size, monitored), overview, seasons newest first
+  with their episodes (number, title, air date, file or missing or
+  unaired), monitor toggles for series, season and episode, buttons for
+  refresh and scan, series, season and episode searches; links from the
+  index.
+- Edit (`/series/{titleSlug}/edit`): monitored, new seasons, profile,
+  series type, season folders, path; validation messages on the form.
+- Delete (`/series/{titleSlug}/delete`): confirm page (files stay on disk,
+  as the API refuses `deleteFiles` for now).
+- Add new (`/add/new?term=`): TMDB lookup results with poster, year,
+  overview; series already added link to their page; an add form per result
+  (root folder, monitor, profile, series type, season folders, search on
+  add) without script (`<details>`).
+- Posters load from TMDB's image server for now (`w185`); caching them
+  locally waits for a data directory.
+- Tests: detail page content, toggles, commands queued, edit with a
+  validation error, delete, add through the fake TMDB.
+
 ## Later steps (order to be confirmed)
 Then: download folder cleanup (D15); more download
 clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr

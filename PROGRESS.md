@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Steps 0 to 7h and 8a are done. `sonarr-rs` needs PostgreSQL 19 and serves, behind
+Steps 0 to 7h, 8a and 8b are done. `sonarr-rs` needs PostgreSQL 19 and serves, behind
 API key auth: `/ping`, commands, root folders, series (list, get, lookup,
 add, edit, delete, season monitoring), episodes (list, get, monitoring),
 `/api/v5/parse`, download clients, indexers, the queue, interactive release
@@ -21,9 +21,11 @@ downloads are imported into the series folders (hardlink for torrents),
 replacing upgraded files, with each file's outcome kept so a download leaves
 the queue once nothing needs the user; `RescanSeries` finds files already on
 disk (D28). The web UI has its shell: forms sign-in (first account at
-start, lockout, sessions in the database), the layout and the series index;
-other pages show "not built yet" (D29). Decisions D1 to D29, gotchas G1 to G3.
+start, lockout, sessions in the database), the layout, the series index,
+series details (monitoring, refresh and searches), edit, delete and add
+from TMDB, all through the API in process; other pages show "not built
+yet" (D29, D30). Decisions D1 to D30, gotchas G1 to G3.
 
 ## Next
-Step 8b (series pages: detail, add, edit, delete, posters), stacked on
-8a's branch while its PR waits.
+Step 8c (activity and wanted: queue with live progress, history,
+blocklist, wanted missing), stacked on 8b's branch while PRs wait.

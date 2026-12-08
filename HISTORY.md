@@ -359,3 +359,17 @@ palette (light, dark, system), the series index table with search, "not
 built yet" pages for the rest of the sidebar, a 404 page. Static files are
 compiled in and cached by content hash. Unknown `/api` paths stay a bare
 404; `/` redirects to `/series`.
+
+## 2026-12-07: Step 8b, series pages (cloud session)
+Decision D30: UI pages call the `/api/v5` router in process (`ApiClient`,
+the stored key, the browser's `ClientInfo`), so they share the API's
+validation and side effects. `/series/{titleSlug}`: poster (TMDB `w185`),
+facts, labels, overview, seasons newest first with specials last, episodes
+with downloaded / missing / unaired / TBA, monitor toggles for series,
+season and episode, refresh and series, season and episode search buttons
+(redirects carry a fixed set of notices). Edit (monitored, new seasons,
+profile, series type, season folders, path) shows the API's validation
+messages on the form; delete keeps files on disk. `/add/new` looks up TMDB
+and adds with root folder, monitor option, profile, series type, season
+folders and search on add, without script (`<details>`). The index links
+to the details.

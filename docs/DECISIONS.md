@@ -596,3 +596,12 @@ Settles what D5 left open.
   `Origin` (or `Referer`) matching the request's host.
 - Live updates (later, 8c): Server-Sent Events fed by PostgreSQL
   `LISTEN/NOTIFY`, as D5 proposed.
+
+## D30. UI pages use the API in process (2026-12-07)
+UI handlers read and change data by calling the `/api/v5` router in
+process (a request with the API key, never over the network), the way
+upstream's frontend uses the API from the browser. So a page gets exactly
+the API's validation messages, side effects and history, and the API stays
+the one place where behaviour lives; the UI only maps forms to requests and
+responses to templates. Reads that need no API shape (the series index
+predates this) may keep using the database functions directly.

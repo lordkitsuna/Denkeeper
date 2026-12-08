@@ -8,7 +8,7 @@
   {% if total == 0 %}
   <div class="empty">
     <h2>No series yet</h2>
-    <p>Add a series through the API for now; the add page comes in the next step.</p>
+    <p><a class="button primary" href="{{ frame.base }}/add/new">Add New Series</a></p>
   </div>
   {% else %}
   {% if rows.is_empty() %}
@@ -30,7 +30,7 @@
     <tbody>
       {% for row in rows %}
       <tr data-title="{{ row.search_text }}"{% if !row.monitored %} class="unmonitored"{% endif %}>
-        <td class="title"><span class="status-dot status-{{ row.status }}" title="{{ row.status_title }}"></span>{{ row.title }}</td>
+        <td class="title"><span class="status-dot status-{{ row.status }}" title="{{ row.status_title }}"></span><a href="{{ frame.base }}/series/{{ row.slug }}">{{ row.title }}</a></td>
         <td class="hide-small">{{ row.network }}</td>
         <td class="hide-small">{{ row.quality_profile }}</td>
         <td>{{ row.next_airing }}</td>
