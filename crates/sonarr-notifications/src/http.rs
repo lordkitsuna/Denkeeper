@@ -1,0 +1,67 @@
+//! The HTTP client connections post with.
+
+use std::time::Duration;
+
+use crate::ConnectionError;
+
+/// A client with upstream's 100 s request timeout and sonarr-rs' user agent.
+pub(crate) fn client() -> Result<reqwest::Client, ConnectionError> {
+    install_ring_provider();
+    reqwest::Client::builder()
+        .user_agent(concat!("sonarr-rs/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(100))
+        .build()
+        .map_err(|error| ConnectionError::Settings(error.to_string()))
+}
+
+/// Same as sonarr-download's: ring, deprecated for lacking post-quantum key
+/// exchange, accepted (gotcha G3).
+#[allow(
+    deprecated,
+    reason = "ring has no post-quantum key exchange; accepted, see G3"
+)]
+fn install_ring_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+/// Upstream's `IsValidUrl`: absolute, well formed, no surrounding spaces.
+pub(crate) fn is_valid_url(url: &str) -> bool {
+    !url.trim().is_empty()
+        && url.trim() == url
+        && reqwest::Url::parse(url)
+            .is_ok_and(|parsed| parsed.has_host() || parsed.scheme() == "file")
+}
+
+/// Turns a non-success answer into an error naming the status.
+pub(crate) async fn check(response: reqwest::Response) -> Result<(), ConnectionError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    let body = response.text().await.unwrap_or_default();
+    let body: String = body.chars().take(200).collect();
+    Err(ConnectionError::Rejected(format!(
+        "HTTP {}{}",
+        status.as_u16(),
+        if body.is_empty() {
+            String::new()
+        } else {
+            format!(": {body}")
+        }
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn urls_must_be_absolute_and_untrimmed() {
+        assert!(is_valid_url("https://discord.com/api/webhooks/1/abc"));
+        assert!(is_valid_url("http://10.0.0.2:8080/hook"));
+        assert!(!is_valid_url(""));
+        assert!(!is_valid_url(" https://example.com"));
+        assert!(!is_valid_url("example.com/hook"));
+        assert!(!is_valid_url("/relative"));
+    }
+}

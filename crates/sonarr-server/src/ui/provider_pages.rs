@@ -1,5 +1,6 @@
-//! `/settings/indexers` and `/settings/downloadclients`: upstream's provider
-//! settings, with each kind's form built from its API field list (step 8e2).
+//! `/settings/indexers`, `/settings/downloadclients` and `/settings/connect`:
+//! upstream's provider settings, with each kind's form built from its API
+//! field list (step 8e2).
 
 use askama::Template;
 use axum::Extension;
@@ -23,6 +24,7 @@ use crate::ui::ui_state::UiState;
 pub enum ProviderKind {
     Indexers,
     DownloadClients,
+    Connections,
 }
 
 impl ProviderKind {
@@ -30,6 +32,7 @@ impl ProviderKind {
         match self {
             Self::Indexers => "/api/v5/indexer",
             Self::DownloadClients => "/api/v5/downloadclient",
+            Self::Connections => "/api/v5/connection",
         }
     }
 
@@ -37,6 +40,7 @@ impl ProviderKind {
         match self {
             Self::Indexers => "/settings/indexers",
             Self::DownloadClients => "/settings/downloadclients",
+            Self::Connections => "/settings/connect",
         }
     }
 
@@ -44,6 +48,7 @@ impl ProviderKind {
         match self {
             Self::Indexers => "Indexers",
             Self::DownloadClients => "Download Clients",
+            Self::Connections => "Connect",
         }
     }
 
@@ -51,6 +56,7 @@ impl ProviderKind {
         match self {
             Self::Indexers => "Indexer",
             Self::DownloadClients => "Download Client",
+            Self::Connections => "Connection",
         }
     }
 
@@ -68,7 +74,36 @@ impl ProviderKind {
                 ("removeCompletedDownloads", "Remove Completed"),
                 ("removeFailedDownloads", "Remove Failed"),
             ],
+            // Upstream's notification triggers, in its order and words.
+            Self::Connections => &[
+                ("onGrab", "On Grab"),
+                ("onDownload", "On File Import"),
+                ("onUpgrade", "On File Upgrade"),
+                ("onImportComplete", "On Import Complete"),
+                ("onRename", "On Rename"),
+                ("onSeriesAdd", "On Series Add"),
+                ("onSeriesDelete", "On Series Delete"),
+                ("onEpisodeFileDelete", "On Episode File Delete"),
+                (
+                    "onEpisodeFileDeleteForUpgrade",
+                    "On Episode File Delete For Upgrade",
+                ),
+                ("onHealthIssue", "On Health Issue"),
+                ("includeHealthWarnings", "Include Health Warnings"),
+                ("onHealthRestored", "On Health Restored"),
+                ("onApplicationUpdate", "On Application Update"),
+                (
+                    "onManualInteractionRequired",
+                    "On Manual Interaction Required",
+                ),
+            ],
         }
+    }
+
+    /// Indexers and download clients have a protocol and a priority;
+    /// connections neither.
+    fn has_priority(self) -> bool {
+        self != Self::Connections
     }
 }
 
@@ -92,6 +127,8 @@ pub struct ListQuery {
 #[template(path = "settings_providers.html")]
 struct ProvidersPage {
     frame: PageFrame,
+    /// Protocol and priority columns.
+    has_priority: bool,
     here: String,
     singular: &'static str,
     notice: Option<&'static str>,
@@ -146,6 +183,7 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
         .collect();
     let page = ProvidersPage {
         frame: PageFrame::new(ui, viewer, kind.title(), kind.page()),
+        has_priority: kind.has_priority(),
         here: format!("{}{}", ui.url_base, kind.page()),
         singular: kind.singular(),
         notice: notice(query.notice.as_deref()),
@@ -175,6 +213,54 @@ pub async fn download_clients(
     list(&ui, &viewer, ProviderKind::DownloadClients, query).await
 }
 
+pub async fn connections(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<ListQuery>,
+) -> Response {
+    list(&ui, &viewer, ProviderKind::Connections, query).await
+}
+
+pub async fn new_connection(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<NewQuery>,
+) -> Response {
+    new(
+        &ui,
+        &viewer,
+        ProviderKind::Connections,
+        &query.implementation,
+    )
+    .await
+}
+
+pub async fn edit_connection(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<i32>,
+) -> Response {
+    edit(&ui, &viewer, ProviderKind::Connections, id).await
+}
+
+/// `POST /settings/connect/save`.
+pub async fn save_connection(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    save(&ui, &viewer, &client, ProviderKind::Connections, &body).await
+}
+
+pub async fn delete_connection(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i32>,
+) -> Response {
+    delete(&ui, &client, ProviderKind::Connections, id).await
+}
+
 // ---- Form ----
 
 #[derive(Template)]
@@ -192,6 +278,7 @@ struct ProviderFormPage {
     info_link: String,
     name: String,
     priority: i64,
+    has_priority: bool,
     switches: Vec<(&'static str, &'static str, bool)>,
     /// Indexers only: the client choices (id, name, selected).
     clients: Option<Vec<(i64, String, bool)>>,
@@ -260,6 +347,7 @@ async fn form_page(
         info_link: text(&resource["infoLink"]),
         name: text(&resource["name"]),
         priority: resource["priority"].as_i64().unwrap_or(25),
+        has_priority: kind.has_priority(),
         switches: kind
             .switches()
             .iter()

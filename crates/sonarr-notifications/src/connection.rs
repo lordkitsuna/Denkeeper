@@ -1,0 +1,91 @@
+//! [`Connection`]: a stored connection, ready to send.
+
+use chrono::Local;
+use serde_json::{Map, Value};
+use sonarr_provider::SettingsFailure;
+
+use crate::{discord, webhook};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConnectionError {
+    #[error("{0}")]
+    Settings(String),
+    /// The request didn't get an answer (no route, refused, timed out).
+    #[error("{0}")]
+    Unreachable(String),
+    /// The service answered with an error status.
+    #[error("{0}")]
+    Rejected(String),
+}
+
+/// One implementation's connection. Settings are read when sending, so an
+/// edit takes effect on the next message.
+#[derive(Debug, Clone)]
+pub enum Connection {
+    Discord(Map<String, Value>),
+    Webhook(Map<String, Value>),
+}
+
+impl Connection {
+    /// The connection for `implementation` with stored `settings`.
+    ///
+    /// # Errors
+    /// An implementation this build doesn't have.
+    pub fn new(
+        implementation: &str,
+        settings: &Map<String, Value>,
+    ) -> Result<Self, ConnectionError> {
+        match implementation.to_ascii_lowercase().as_str() {
+            "discord" => Ok(Self::Discord(settings.clone())),
+            "webhook" => Ok(Self::Webhook(settings.clone())),
+            _ => Err(ConnectionError::Settings(format!(
+                "unknown connection implementation {implementation}"
+            ))),
+        }
+    }
+
+    /// Upstream's `Test()`: sends a test message. Empty when it went
+    /// through; otherwise upstream's "Unable to send test message".
+    pub async fn test(&self) -> Vec<SettingsFailure> {
+        let (property, sent) = match self {
+            Self::Discord(settings) => {
+                let message = format!(
+                    "Test message from sonarr-rs posted at {}",
+                    Local::now().format("%-m/%-d/%Y %-I:%M:%S %p")
+                );
+                (
+                    "",
+                    discord::send(
+                        settings,
+                        &discord::payload(settings, Some(&message), Vec::new()),
+                    )
+                    .await,
+                )
+            }
+            Self::Webhook(settings) => (
+                "Url",
+                webhook::send(settings, &webhook::test_payload("sonarr-rs")).await,
+            ),
+        };
+        match sent {
+            Ok(()) => Vec::new(),
+            Err(error) => vec![SettingsFailure::new(
+                property,
+                format!("Unable to send test message: {error}"),
+                Value::Null,
+                "PredicateValidator",
+            )],
+        }
+    }
+
+    /// Posts a payload already built for this implementation.
+    ///
+    /// # Errors
+    /// The service couldn't be reached or refused it.
+    pub async fn send(&self, payload: &Value) -> Result<(), ConnectionError> {
+        match self {
+            Self::Discord(settings) => discord::send(settings, payload).await,
+            Self::Webhook(settings) => webhook::send(settings, payload).await,
+        }
+    }
+}

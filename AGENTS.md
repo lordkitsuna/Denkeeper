@@ -120,7 +120,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     notifications to `GET /events`), `wanted_pages.rs` (missing, cutoff
     unmet), `settings_pages.rs` (settings index, media management root
     folders, general: sign-in, account, API key), `provider_pages.rs`
-    (indexers and download clients, forms from field lists),
+    (indexers, download clients and connections, forms from field lists),
     `profile_pages.rs` (quality profiles, quality titles),
     `custom_format_pages.rs` (formats and their conditions),
     `import_page.rs` (Settings > Import from Sonarr, D35),
@@ -153,7 +153,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `series_edit.rs` (series, season and episode PUTs; D19),
     `root_folder_routes.rs`, `parse_routes.rs` (`/api/v5/parse`, D21),
     `episode_routes.rs`, `provider_routes.rs` (generic provider routes) with
-    `download_client_provider.rs` and `indexer_provider.rs`, `queue_routes.rs`,
+    `download_client_provider.rs`, `indexer_provider.rs` and
+    `connection_provider.rs` (D37), `queue_routes.rs`,
     `release_routes.rs` (search and grab), `history_routes.rs`,
     `quality_routes.rs` (quality definitions and profiles),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
@@ -225,6 +226,11 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   `src/transmission/` (RPC, settings and validator, item mapping),
   `src/torrent_info.rs` (info hashes), `src/torrent_fetch.rs`;
   `tests/support/` is the fake Transmission.
+- `crates/sonarr-notifications/`: connections (D37). `src/implementation.rs`
+  (what `schema` lists, supported events), `src/discord.rs`,
+  `src/webhook.rs` (fields, validators, payloads, sending),
+  `src/connection.rs` (test and send), `src/events.rs`; `tests/support/`
+  is a fake webhook receiver.
 - `crates/sonarr-indexers/`: Newznab and Torznab (D23). `src/request_generator.rs`
   (search and feed URLs), `src/rss_parser.rs` (feeds), `src/newznab_capabilities.rs`,
   `src/newznab_settings.rs` (fields, validators), `src/newznab_indexer.rs`
@@ -259,7 +265,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     packed per series and year in `history_archive`, migration 24, read
     together with recent ones); `src/blocklist/`: blocklist rows;
     `src/profiles/`: quality definition, profile (with format scores) and
-    custom format rows;
+    custom format rows; `src/connections/`: connection rows (D37);
     `src/save_provider_error.rs`.
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).
   - `migrations/`: embedded SQL migrations.

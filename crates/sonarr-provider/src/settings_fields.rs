@@ -125,7 +125,28 @@ fn convert(kind: ValueKind, value: &Value) -> Option<Value> {
         ValueKind::TextList => list(value, |item| {
             Some(Value::String(text_of(item).trim().to_owned()))
         }),
+        ValueKind::KeyValueList => key_values(value),
     }
+}
+
+/// Pairs as `{"key", "value"}` objects; `null` is none. Pairs without a
+/// key are dropped, as the binder drops them upstream.
+fn key_values(value: &Value) -> Option<Value> {
+    let items = match value {
+        Value::Null => return Some(Value::Array(Vec::new())),
+        Value::Array(items) => items,
+        _ => return None,
+    };
+    let mut pairs = Vec::with_capacity(items.len());
+    for item in items {
+        let key = item.get("key").map(text_of).unwrap_or_default();
+        if key.trim().is_empty() {
+            continue;
+        }
+        let value = item.get("value").map(text_of).unwrap_or_default();
+        pairs.push(serde_json::json!({ "key": key, "value": value }));
+    }
+    Some(Value::Array(pairs))
 }
 
 /// An array as is, or a comma separated string split, as upstream.
@@ -168,6 +189,27 @@ fn pascal_case(name: &str) -> String {
 mod tests {
     use super::*;
     use crate::FieldType;
+
+    #[test]
+    fn key_value_lists_keep_pairs_with_a_key() {
+        let posted = serde_json::json!([
+            {"key": "X-Token", "value": "abc"},
+            {"key": "", "value": "dropped"},
+            {"key": "Count", "value": 3}
+        ]);
+        assert_eq!(
+            convert(ValueKind::KeyValueList, &posted),
+            Some(serde_json::json!([
+                {"key": "X-Token", "value": "abc"},
+                {"key": "Count", "value": "3"}
+            ]))
+        );
+        assert_eq!(
+            convert(ValueKind::KeyValueList, &Value::Null),
+            Some(serde_json::json!([]))
+        );
+        assert_eq!(convert(ValueKind::KeyValueList, &Value::from("x")), None);
+    }
     use crate::Privacy;
     use serde_json::json;
 

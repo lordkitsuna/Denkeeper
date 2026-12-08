@@ -42,6 +42,7 @@ const BUILT: &[&str] = &[
     "/settings/general",
     "/settings/indexers",
     "/settings/downloadclients",
+    "/settings/connect",
     "/settings/profiles",
     "/settings/quality",
     "/settings/customformats",
@@ -165,6 +166,26 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/downloadclients/{id}/delete",
             routing::post(provider_pages::delete_download_client),
+        )
+        .route(
+            "/settings/connect",
+            routing::get(provider_pages::connections),
+        )
+        .route(
+            "/settings/connect/new",
+            routing::get(provider_pages::new_connection),
+        )
+        .route(
+            "/settings/connect/save",
+            routing::post(provider_pages::save_connection),
+        )
+        .route(
+            "/settings/connect/{id}",
+            routing::get(provider_pages::edit_connection),
+        )
+        .route(
+            "/settings/connect/{id}/delete",
+            routing::post(provider_pages::delete_connection),
         )
         .route("/settings/profiles", routing::get(profile_pages::profiles))
         .route(

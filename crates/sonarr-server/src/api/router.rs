@@ -5,6 +5,7 @@ use axum::middleware;
 use axum::routing;
 
 use crate::api::api_state::ApiState;
+use crate::api::connection_provider::Connections;
 use crate::api::download_client_provider::DownloadClients;
 use crate::api::indexer_provider::Indexers;
 use crate::api::provider_routes::ProviderKind;
@@ -17,15 +18,10 @@ use crate::api::{
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
 fn provider_router<K: ProviderKind>(base: &str) -> Router<ApiState> {
-    Router::new()
+    let router = Router::new()
         .route(
             base,
             routing::get(provider_routes::list::<K>).post(provider_routes::create::<K>),
-        )
-        .route(
-            &format!("{base}/bulk"),
-            routing::put(provider_routes::bulk_update::<K>)
-                .delete(provider_routes::bulk_delete::<K>),
         )
         .route(
             &format!("{base}/schema"),
@@ -48,7 +44,14 @@ fn provider_router<K: ProviderKind>(base: &str) -> Router<ApiState> {
             routing::get(provider_routes::get::<K>)
                 .put(provider_routes::update::<K>)
                 .delete(provider_routes::delete::<K>),
-        )
+        );
+    if !K::BULK {
+        return router;
+    }
+    router.route(
+        &format!("{base}/bulk"),
+        routing::put(provider_routes::bulk_update::<K>).delete(provider_routes::bulk_delete::<K>),
+    )
 }
 
 /// Every `/api` route, behind the API key. Unknown `/api` paths fall through to
@@ -65,6 +68,7 @@ pub fn router(state: ApiState) -> Router {
             "/api/v5/command/{id}",
             routing::get(command_routes::get).delete(command_routes::cancel),
         )
+        .merge(provider_router::<Connections>("/api/v5/connection"))
         .merge(provider_router::<DownloadClients>("/api/v5/downloadclient"))
         .merge(provider_router::<Indexers>("/api/v5/indexer"))
         .route(

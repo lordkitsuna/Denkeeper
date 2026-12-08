@@ -4,6 +4,7 @@
 pub mod auth;
 pub mod blocklist;
 pub mod commands;
+pub mod connections;
 mod database;
 pub mod downloads;
 pub mod history;

@@ -15,6 +15,9 @@
       </select>
       {% else if field.control == "number" %}
       <input type="number" step="{{ field.step }}" name="{{ field.input }}" value="{{ field.value }}">
+      {% else if field.control == "pairs" %}
+      <textarea name="{{ field.input }}" rows="3" placeholder="Name: value">{{ field.value }}</textarea>
+      <span class="help">One per line, as Name: value.</span>
       {% else if field.control == "password" %}
       <input type="password" name="{{ field.input }}" value="{{ field.value }}" autocomplete="off">
       {% else %}

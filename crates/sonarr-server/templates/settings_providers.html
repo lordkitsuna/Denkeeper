@@ -8,15 +8,15 @@
   {% else %}
   <div class="table-scroll">
   <table class="list">
-    <thead><tr><th>Name</th><th>Type</th><th class="hide-small">Protocol</th><th>Enabled</th><th class="numeric">Priority</th><th></th></tr></thead>
+    <thead><tr><th>Name</th><th>Type</th>{% if has_priority %}<th class="hide-small">Protocol</th>{% endif %}<th>Enabled</th>{% if has_priority %}<th class="numeric">Priority</th>{% endif %}<th></th></tr></thead>
     <tbody>
       {% for row in rows %}
       <tr{% if row.enabled.is_empty() %} class="unmonitored"{% endif %}>
         <td class="title"><a href="{{ here }}/{{ row.id }}">{{ row.name }}</a></td>
         <td>{{ row.implementation }}</td>
-        <td class="hide-small">{{ row.protocol }}</td>
+        {% if has_priority %}<td class="hide-small">{{ row.protocol }}</td>{% endif %}
         <td>{% if row.enabled.is_empty() %}<span class="badge muted">Disabled</span>{% else %}{% for label in row.enabled %}<span class="badge success">{{ label }}</span> {% endfor %}{% endif %}</td>
-        <td class="numeric">{{ row.priority }}</td>
+        {% if has_priority %}<td class="numeric">{{ row.priority }}</td>{% endif %}
         <td class="narrow">
           <form action="{{ here }}/{{ row.id }}/delete" method="post">
             <button class="icon-button" type="submit" title="Remove" aria-label="Remove {{ row.name }}">&#10005;</button>

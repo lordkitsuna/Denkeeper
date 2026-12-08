@@ -106,6 +106,9 @@ pub enum FieldType {
     Path,
     Tag,
     Url,
+    /// Name/value pairs (upstream's `FieldType.KeyValueList`, e.g. webhook
+    /// headers).
+    KeyValueList,
 }
 
 impl FieldType {
@@ -121,6 +124,7 @@ impl FieldType {
             Self::Path => "path",
             Self::Tag => "tag",
             Self::Url => "url",
+            Self::KeyValueList => "keyValueList",
         }
     }
 }
@@ -139,6 +143,8 @@ pub enum ValueKind {
     Bool,
     IntegerList,
     TextList,
+    /// `IEnumerable<KeyValuePair<string, string>>`: `[{"key", "value"}]`.
+    KeyValueList,
 }
 
 /// Upstream's `PrivacyLevel`.

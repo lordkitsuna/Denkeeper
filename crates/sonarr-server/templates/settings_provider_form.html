@@ -30,10 +30,12 @@
       </select>
     </div>
     {% endif %}
+    {% if has_priority %}
     <div class="field advanced">
       <label for="priority">Priority</label>
       <input id="priority" type="number" name="priority" value="{{ priority }}" min="1" max="50">
     </div>
+    {% endif %}
     <div class="form-actions">
       <a class="button" href="{{ back }}">Cancel</a>
       <button class="button" type="submit" name="intent" value="test">Test</button>

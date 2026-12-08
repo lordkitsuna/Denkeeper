@@ -17,6 +17,14 @@ mod support;
 )]
 mod transmission_support;
 
+// The fake webhook receiver lives with the notification crate's tests.
+#[path = "../../sonarr-notifications/tests/support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "shared with sonarr-notifications' tests, which use more of it"
+)]
+mod receiver_support;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1944,5 +1952,77 @@ async fn cleanup_lists_confirms_and_removes_only_what_is_listed(pool: PgPool) {
             .contains("2 item(s) removed. 1 were no longer on the list and were left alone."),
         "{}",
         after.body
+    );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn connections_are_added_through_the_connect_page(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let receiver = receiver_support::FakeReceiver::start().await;
+
+    let page = signed_in(&app, "GET", "/settings/connect", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("Add Connection") && page.body.contains("Webhook"));
+    assert!(
+        page.body.contains(r#"href="/settings/connect""#),
+        "in the sidebar"
+    );
+
+    let form = signed_in(
+        &app,
+        "GET",
+        "/settings/connect/new?implementation=Webhook",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        form.body.contains("On Grab")
+            && form.body.contains("Include Health Warnings")
+            && form.body.contains(r#"<textarea name="field.headers""#)
+            && !form.body.contains(r#"name="priority""#),
+        "{}",
+        form.body
+    );
+
+    let url = form_urlencoded::byte_serialize(receiver.url("/hook").as_bytes()).collect::<String>();
+    let posted = format!(
+        "id=0&implementation=Webhook&intent=save&name=Hook&onGrab=on&onHealthIssue=on\
+         &field.url={url}&field.method=2&field.username=&field.password=secret\
+         &field.headers=X-Token%3A+abc"
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/connect/save",
+        &cookie,
+        Some(&posted),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/connect?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let received = receiver.received();
+    assert_eq!(received.len(), 1, "saving sends the test");
+    assert_eq!(received[0].method, "PUT");
+    assert_eq!(received[0].headers["x-token"], "abc");
+
+    let listed = api_json(&app, "/api/v5/connection").await;
+    let hook = &listed[0];
+    assert_eq!(
+        (hook["onGrab"].clone(), hook["onDownload"].clone()),
+        (json!(true), json!(false))
+    );
+    assert_eq!(hook["onHealthIssue"], true);
+    let page = signed_in(&app, "GET", "/settings/connect", &cookie, None).await;
+    assert!(
+        page.body.contains("On Grab") && page.body.contains(">Hook<"),
+        "{}",
+        page.body
     );
 }

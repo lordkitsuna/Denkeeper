@@ -72,6 +72,7 @@ pub async fn index(State(ui): State<UiState>, Extension(viewer): Extension<Viewe
             "/settings/downloadclients",
             "Transmission and others",
         ),
+        ("Connect", "/settings/connect", "Discord and webhooks"),
         (
             "General",
             "/settings/general",
