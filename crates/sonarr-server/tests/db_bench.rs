@@ -14,6 +14,7 @@
 //! The test prints every case and fails if any median is over its budget.
 #![cfg(feature = "db-bench")]
 
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,7 @@ use sonarr_server::config::Config;
 use sonarr_server::ping::FixedHealth;
 use sonarr_server::ui::ui_state::UiState;
 use sqlx::PgPool;
+use sqlx::postgres::PgConnectOptions;
 use tower::ServiceExt;
 
 const KEY: &str = "0123456789abcdef0123456789abcdef";
@@ -104,7 +106,11 @@ struct Outcome {
 async fn hot_paths_stay_within_budget() {
     let url = std::env::var("PERF_DATABASE_URL")
         .expect("PERF_DATABASE_URL names a database seeded by tools/db-perf/run.sh");
-    let pool = PgPool::connect(&url).await.expect("connect");
+    // The server's connection settings, so plans match production.
+    let options = PgConnectOptions::from_str(&url)
+        .expect("PERF_DATABASE_URL")
+        .options(sonarr_db::SESSION_SETTINGS);
+    let pool = PgPool::connect_with(options).await.expect("connect");
     let app = app(pool.clone());
 
     // A mid-sized series and the busiest one, so per-series reads see both.

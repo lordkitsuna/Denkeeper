@@ -37,8 +37,8 @@ CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
 Baseline (log archive 9): fmt clean, clippy 0 warnings, 294 tests
 passed (9 adds zstd_frames 2, log_archive 2, log_files 4, config 1
-unit), 0 failed. Database suites: sonarr-db 30 (commands 15, downloads
-4, library 8, profiles 3), sonarr-metadata refresh 7, api_v5 38, ui 17
+unit), 0 failed. Database suites: sonarr-db 31 (commands 15, downloads
+4, library 9, profiles 3), sonarr-metadata refresh 7, api_v5 38, ui 17
 passed. The `zstd` program is used where installed (the log tests check
 `zstdcat` compatibility and level-19 compression only then). No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is

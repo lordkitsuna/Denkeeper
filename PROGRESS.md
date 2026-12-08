@@ -27,8 +27,9 @@ from TMDB, the queue (live progress, remove and blocklist), history and
 blocklist, the Wanted lists (missing, cutoff unmet; with their API
 routes), settings for root folders, sign-in, the account, the API key, indexers,
 download clients, quality profiles, quality titles and custom formats; pages go through the API in process where it has a shape (D30); other pages show "not built
-yet" (D29, D30). Decisions D1 to D34, gotchas G1 to G3.
+yet" (D29, D30). Decisions D1 to D34, gotchas G1 to G4.
 
 ## Next
 Step 10, the database performance pass (PLAN.md, D34): 10a measured the
-baseline (`docs/db-performance.md`); next, the fixes it found, one PR each.
+baseline (`docs/db-performance.md`), 10b fixed plans and indexes; next,
+the series list statistics, the Wanted lists in SQL and history paging.

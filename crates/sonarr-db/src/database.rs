@@ -58,6 +58,16 @@ pub struct Database {
     pool: PgPool,
 }
 
+/// Settings every connection starts with.
+///
+/// `plan_cache_mode`: sqlx prepares every statement, and after five runs
+/// PostgreSQL may switch to a generic plan, which can't use an index for
+/// the optional filters most reads take (`$1 IS NULL OR id = ANY($1)`):
+/// the queue's episode read scanned 198,000 episodes for 150 (D34,
+/// docs/db-performance.md). A custom plan per run sees the actual values;
+/// planning costs well under a millisecond for these queries.
+pub const SESSION_SETTINGS: [(&str, &str); 1] = [("plan_cache_mode", "force_custom_plan")];
+
 impl Database {
     /// Connects, retrying with backoff until the server answers or `cancel`
     /// completes (PostgreSQL may start after us), then checks the server version
@@ -70,7 +80,8 @@ impl Database {
 
         let connect_options = PgConnectOptions::from_str(options.url.expose())
             .map_err(DatabaseError::InvalidUrl)?
-            .application_name("sonarr-rs");
+            .application_name("sonarr-rs")
+            .options(SESSION_SETTINGS);
         // Where we're connecting, without credentials, for the logs.
         let target = format!(
             "{}:{}/{}",

@@ -485,3 +485,12 @@ budgets). Baseline and plan findings in `docs/db-performance.md`: generic
 plans defeat the optional-filter pattern, two foreign keys lack indexes,
 statistics and the Wanted lists aggregate the whole library per request,
 history sorts by a `CASE` expression.
+
+## 2026-12-07: Step 10b, custom plans and foreign key indexes (cloud session)
+G4: every connection sets `plan_cache_mode = force_custom_plan`
+(`SESSION_SETTINGS`), since generic plans scanned for the optional-filter
+pattern; a db-test checks `Database::connect` applies it. Migration 17
+indexes the six foreign keys without one (found from the catalog) and
+`ordering_entries(series_id)`. `series_identities` joins grouped external
+ids and alternate titles. Queue 101 → 33 ms, calendar 64 → 18 ms,
+`series_identities` 873 → 14 ms.

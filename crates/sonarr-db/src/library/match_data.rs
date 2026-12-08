@@ -23,12 +23,25 @@ pub async fn series_identities(pool: &PgPool) -> Result<Vec<SeriesIdentity>, sql
         r#"
         SELECT s.id, s.title, s.clean_title, s.original_title, s.year,
                s.series_type AS "series_type: SeriesType",
-               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,
-               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tmdb') AS tmdb_id,
-               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvrage') AS tvrage_id,
-               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'imdb') AS imdb_id,
-               array(SELECT a.clean_title FROM alternate_titles a WHERE a.series_id = s.id ORDER BY a.id) AS "alternate_titles!"
+               x.tvdb_id, x.tmdb_id, x.tvrage_id, x.imdb_id,
+               coalesce(a.titles, '{}') AS "alternate_titles!"
         FROM series s
+        -- Grouped once each rather than looked up per series: the RSS sync
+        -- and the download poll read this every run (D34).
+        LEFT JOIN (
+            SELECT series_id,
+                   min(external_id) FILTER (WHERE provider = 'tvdb') AS tvdb_id,
+                   min(external_id) FILTER (WHERE provider = 'tmdb') AS tmdb_id,
+                   min(external_id) FILTER (WHERE provider = 'tvrage') AS tvrage_id,
+                   min(external_id) FILTER (WHERE provider = 'imdb') AS imdb_id
+            FROM series_external_ids
+            WHERE provider IN ('tvdb', 'tmdb', 'tvrage', 'imdb')
+            GROUP BY series_id
+        ) x ON x.series_id = s.id
+        LEFT JOIN (
+            SELECT series_id, array_agg(clean_title ORDER BY id) AS titles
+            FROM alternate_titles GROUP BY series_id
+        ) a ON a.series_id = s.id
         ORDER BY s.id
         "#
     )
