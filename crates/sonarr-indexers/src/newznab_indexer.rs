@@ -149,10 +149,10 @@ impl Indexer {
     pub async fn capabilities(&self) -> Result<Capabilities, IndexerError> {
         {
             let cache = capabilities_cache().lock().await;
-            if let Some((fetched, capabilities)) = cache.get(&self.cache_key) {
-                if fetched.elapsed() < CAPABILITIES_TTL {
-                    return Ok(capabilities.clone());
-                }
+            if let Some((fetched, capabilities)) = cache.get(&self.cache_key)
+                && fetched.elapsed() < CAPABILITIES_TTL
+            {
+                return Ok(capabilities.clone());
             }
         }
         let mut url = format!(

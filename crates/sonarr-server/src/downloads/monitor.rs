@@ -134,13 +134,14 @@ async fn poll_client(
     // poll finds it gone.
     if definition.remove_completed_downloads {
         for row in downloads::tracked_downloads_of_client(pool, client.id).await? {
-            if row.state == "imported" && row.view.can_be_removed && row.gone_at.is_none() {
-                if let Err(error) = connection
+            if row.state == "imported"
+                && row.view.can_be_removed
+                && row.gone_at.is_none()
+                && let Err(error) = connection
                     .remove(&row.view.download_id, sonarr_download::RemoveData::Delete)
                     .await
-                {
-                    tracing::warn!(title = %row.view.title, %error, "imported download not removed");
-                }
+            {
+                tracing::warn!(title = %row.view.title, %error, "imported download not removed");
             }
         }
     }

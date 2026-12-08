@@ -185,14 +185,14 @@ fn item_rule_failures(items: &[ProfileItem]) -> Vec<(&'static str, &'static str)
 /// `QualityProfileQualityItemResourceValidator`: sizes within the limits and
 /// min ≤ preferred ≤ max.
 fn size_issues(path: &str, item: &ProfileItem, issues: &mut Vec<ProfileIssue>) {
-    if let Some(min) = item.min_size {
-        if min < SIZE_LIMIT_MIN {
-            issues.push(issue(
-                format!("{path}.MinSize"),
-                "GreaterThanOrEqualTo",
-                format!("'Min Size' must be greater than or equal to '{SIZE_LIMIT_MIN}'."),
-            ));
-        }
+    if let Some(min) = item.min_size
+        && min < SIZE_LIMIT_MIN
+    {
+        issues.push(issue(
+            format!("{path}.MinSize"),
+            "GreaterThanOrEqualTo",
+            format!("'Min Size' must be greater than or equal to '{SIZE_LIMIT_MIN}'."),
+        ));
     }
     if let Some(preferred) = item.preferred_size {
         let low = item.min_size.unwrap_or(SIZE_LIMIT_MIN);

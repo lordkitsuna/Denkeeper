@@ -146,15 +146,15 @@ pub(crate) fn validate(stored: &Map<String, Value>) -> Vec<SettingsFailure> {
         ));
     }
 
-    if let Some(url_base) = text("urlBase") {
-        if starts_with_http_url(url_base) {
-            failures.push(SettingsFailure::new(
-                "UrlBase",
-                "Must be a valid URL path (ie: '/sonarr')".to_owned(),
-                json!(url_base),
-                "RegularExpressionValidator",
-            ));
-        }
+    if let Some(url_base) = text("urlBase")
+        && starts_with_http_url(url_base)
+    {
+        failures.push(SettingsFailure::new(
+            "UrlBase",
+            "Must be a valid URL path (ie: '/sonarr')".to_owned(),
+            json!(url_base),
+            "RegularExpressionValidator",
+        ));
     }
 
     if let Some(category) = text("tvCategory") {

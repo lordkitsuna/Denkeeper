@@ -171,10 +171,10 @@ pub async fn logout(
     Extension(client): Extension<ClientInfo>,
     Extension(viewer): Extension<Viewer>,
 ) -> Response {
-    if let Some(session) = &viewer.session {
-        if let Err(error) = sonarr_db::auth::delete_session(&ui.pool, session).await {
-            return page_frame::server_error(&error);
-        }
+    if let Some(session) = &viewer.session
+        && let Err(error) = sonarr_db::auth::delete_session(&ui.pool, session).await
+    {
+        return page_frame::server_error(&error);
     }
     let cookie = ui_access::session_cookie(&ui, Some(&client), None, CookieLife::Browser);
     (

@@ -53,10 +53,10 @@ pub fn info_hash_from_magnet(url: &str) -> Result<String, TorrentInfoError> {
         if hash.len() == 40 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
             return Ok(hash.to_ascii_uppercase());
         }
-        if hash.len() == 32 {
-            if let Some(bytes) = base32(hash) {
-                return Ok(hex(&bytes));
-            }
+        if hash.len() == 32
+            && let Some(bytes) = base32(hash)
+        {
+            return Ok(hex(&bytes));
         }
     }
     Err(TorrentInfoError::NoMagnetHash)

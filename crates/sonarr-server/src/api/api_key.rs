@@ -28,12 +28,12 @@ pub async fn require(State(key): State<Arc<Secret>>, request: Request, next: Nex
 /// `Bearer ` prefix removed. Upstream stops at an empty query value; here a
 /// blank value moves on to the next source.
 fn provided_key(request: &Request) -> Option<String> {
-    if let Some(query) = request.uri().query() {
-        if let Ok(pairs) = serde_urlencoded::from_str::<Vec<(String, String)>>(query) {
-            for (name, value) in pairs {
-                if name.eq_ignore_ascii_case("apikey") && !value.trim().is_empty() {
-                    return Some(value);
-                }
+    if let Some(query) = request.uri().query()
+        && let Ok(pairs) = serde_urlencoded::from_str::<Vec<(String, String)>>(query)
+    {
+        for (name, value) in pairs {
+            if name.eq_ignore_ascii_case("apikey") && !value.trim().is_empty() {
+                return Some(value);
             }
         }
     }

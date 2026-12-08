@@ -202,16 +202,15 @@ fn runtime(facts: &SeriesFacts<'_>, subject: &Subject<'_>, episodes: &[&EpisodeV
                 .filter(|episode| episode.season_number == season)
                 .min_by_key(|episode| episode.episode_number)
         });
-        if let (Some(pilot), Some(first)) = (pilot, episodes.first()) {
-            if first.season_number == pilot.season_number {
-                let grace_end =
-                    pilot.aired_at().unwrap_or(subject.publish_date) + Duration::hours(24);
-                if episodes
-                    .iter()
-                    .all(|episode| episode.aired_at().is_none_or(|aired| aired < grace_end))
-                {
-                    series_runtime = NEW_SHOW_RUNTIME;
-                }
+        if let (Some(pilot), Some(first)) = (pilot, episodes.first())
+            && first.season_number == pilot.season_number
+        {
+            let grace_end = pilot.aired_at().unwrap_or(subject.publish_date) + Duration::hours(24);
+            if episodes
+                .iter()
+                .all(|episode| episode.aired_at().is_none_or(|aired| aired < grace_end))
+            {
+                series_runtime = NEW_SHOW_RUNTIME;
             }
         }
     }

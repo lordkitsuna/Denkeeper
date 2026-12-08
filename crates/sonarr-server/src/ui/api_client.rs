@@ -116,7 +116,8 @@ impl ApiClient {
             .clone()
             .oneshot(request)
             .await
-            .map_err(|error| ApiCallError::Unreadable(error.to_string()))?;
+            // A router's error type is `Infallible`.
+            .unwrap_or_else(|never| match never {});
         let status = response.status();
         let bytes = body::to_bytes(response.into_body(), MAX_BODY)
             .await

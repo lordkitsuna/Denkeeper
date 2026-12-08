@@ -558,15 +558,15 @@ fn ancestors(scanned: &[ScannedGroup], index: usize) -> impl Iterator<Item = usi
 
 /// A leading `(?i)`-style flag group, copied onto unit patterns.
 fn leading_flag_group(chars: &[char]) -> Vec<char> {
-    if chars.len() > 3 && chars[0] == '(' && chars[1] == '?' {
-        if let Some(close) = chars.iter().position(|c| *c == ')') {
-            if chars[2..close]
-                .iter()
-                .all(|c| c.is_ascii_alphabetic() || *c == '-')
-            {
-                return chars[..=close].to_vec();
-            }
-        }
+    if chars.len() > 3
+        && chars[0] == '('
+        && chars[1] == '?'
+        && let Some(close) = chars.iter().position(|c| *c == ')')
+        && chars[2..close]
+            .iter()
+            .all(|c| c.is_ascii_alphabetic() || *c == '-')
+    {
+        return chars[..=close].to_vec();
     }
     Vec::new()
 }

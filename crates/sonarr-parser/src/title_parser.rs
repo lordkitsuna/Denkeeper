@@ -402,30 +402,26 @@ pub fn parse_path(path: &str) -> Option<ParsedEpisodeInfo> {
     if let (Some(numbers), Some(directory)) = (
         patterns::SIMPLE_EPISODE_NUMBER.captures(&file_name),
         directory,
-    ) {
-        if result
-            .as_ref()
-            .is_none_or(|r| r.is_mini_series || !r.absolute_episode_numbers.is_empty())
-        {
-            if let Some(season) = patterns::SEASON_FOLDER
-                .captures(directory)
-                .filter(|s| s.success("season"))
-            {
-                let episodes = numbers.all("episode");
-                let low = episodes.first().and_then(|e| parse_number(e.as_str()));
-                let high = episodes.last().and_then(|e| parse_number(e.as_str()));
-                if let (Some(low), Some(high)) = (low, high) {
-                    let mut path_title = format!("S{}E{low:02}", season.value("season"));
-                    if low != high {
-                        path_title.push_str(&format!("-E{high:02}"));
-                    }
-                    if numbers.success("remaining") {
-                        path_title.push(' ');
-                        path_title.push_str(numbers.value("remaining"));
-                    }
-                    return parse_title(&path_title);
-                }
+    ) && result
+        .as_ref()
+        .is_none_or(|r| r.is_mini_series || !r.absolute_episode_numbers.is_empty())
+        && let Some(season) = patterns::SEASON_FOLDER
+            .captures(directory)
+            .filter(|s| s.success("season"))
+    {
+        let episodes = numbers.all("episode");
+        let low = episodes.first().and_then(|e| parse_number(e.as_str()));
+        let high = episodes.last().and_then(|e| parse_number(e.as_str()));
+        if let (Some(low), Some(high)) = (low, high) {
+            let mut path_title = format!("S{}E{low:02}", season.value("season"));
+            if low != high {
+                path_title.push_str(&format!("-E{high:02}"));
             }
+            if numbers.success("remaining") {
+                path_title.push(' ');
+                path_title.push_str(numbers.value("remaining"));
+            }
+            return parse_title(&path_title);
         }
     }
 
@@ -484,10 +480,10 @@ pub fn simplify_title(title: &str) -> String {
 /// The season a folder name stands for (`Season 2`, `S02`, a season pack name).
 #[must_use]
 pub fn parse_season_folder(folder_name: &str) -> Option<i32> {
-    if let Some(found) = patterns::SEASON_FOLDER.captures(folder_name) {
-        if found.success("season") {
-            return parse_number(found.value("season"));
-        }
+    if let Some(found) = patterns::SEASON_FOLDER.captures(folder_name)
+        && found.success("season")
+    {
+        return parse_number(found.value("season"));
     }
     parse_title(folder_name)
         .filter(|parsed| parsed.full_season && parsed.season_numbers.len() == 1)
