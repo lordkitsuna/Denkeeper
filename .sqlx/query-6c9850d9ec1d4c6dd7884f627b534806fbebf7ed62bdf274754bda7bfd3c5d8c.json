@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT r.id AS \"id!\", r.series_id AS \"series_id!\", r.episode_id AS \"episode_id!\",\n                   r.source_title AS \"source_title!\",\n                   history_quality_json(r.quality_id, r.revision_version, r.revision_real,\n                                        r.revision_is_repack) AS \"quality!\",\n                   r.languages AS \"languages!\", r.date AS \"date!\",\n                   r.event_type::text AS \"event_type!\", r.download_id, r.data AS \"data!\"\n        FROM history_archive a\n        CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) r\n        WHERE $1 BETWEEN a.min_id AND a.max_id AND r.id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "series_id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "episode_id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "source_title!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "quality!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "languages!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "date!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "event_type!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "data!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "6c9850d9ec1d4c6dd7884f627b534806fbebf7ed62bdf274754bda7bfd3c5d8c"
+}

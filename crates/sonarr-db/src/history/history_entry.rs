@@ -77,16 +77,69 @@ pub struct HistoryFilter {
     pub series_ids: Vec<i32>,
 }
 
-/// A page of rows, newest first unless `oldest_first`.
+/// A page of rows, newest first unless `oldest_first`, from recent history
+/// and the archive (migration 24) as one list.
 ///
-/// Two fixed orders rather than one chosen in SQL: an `ORDER BY CASE ...`
-/// can't walk an index, so every page sorted the whole table. The page's
-/// ids come from an index-only walk of the `(…, date, id)` indexes, then
-/// only those rows are read: a deep page no longer reads every row it
-/// skips (D34).
+/// The archive's newest event is the boundary: recent rows after it come
+/// first (newest first) and page by index; archived rows and the few
+/// recent rows at or before it (grabs of tracked downloads are never
+/// archived) come after, merged. The archive is unpacked only for a page
+/// that reaches past the rows after the boundary (newest first) or starts
+/// before them (oldest first).
 pub async fn history(
     pool: &PgPool,
     filter: &HistoryFilter,
+    oldest_first: bool,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<HistoryEntry>, sqlx::Error> {
+    let boundary = archive_boundary(pool).await?;
+    if oldest_first {
+        let archived = archive_count(pool, filter, boundary).await?;
+        let mut rows = Vec::new();
+        if offset < archived {
+            rows = archive_page(pool, filter, boundary, true, limit, offset).await?;
+        }
+        let wanted = limit - i64::try_from(rows.len()).unwrap_or(limit);
+        if wanted > 0 {
+            let start = (offset - archived).max(0);
+            rows.extend(recent_page(pool, filter, boundary, true, wanted, start).await?);
+        }
+        return Ok(rows);
+    }
+    let mut rows = recent_page(pool, filter, boundary, false, limit, offset).await?;
+    let got = i64::try_from(rows.len()).unwrap_or(limit);
+    if got < limit {
+        // With rows on this page, the recent ones end here; without, count
+        // them to know where the archive starts.
+        let recent = if got > 0 {
+            offset + got
+        } else {
+            recent_count(pool, filter, boundary).await?
+        };
+        let start = (offset + got - recent).max(0);
+        rows.extend(archive_page(pool, filter, boundary, false, limit - got, start).await?);
+    }
+    Ok(rows)
+}
+
+/// The newest archived event's date; with no archive, the Unix epoch
+/// (before any history).
+async fn archive_boundary(pool: &PgPool) -> Result<DateTime<Utc>, sqlx::Error> {
+    let boundary = sqlx::query_scalar!(r#"SELECT max(last_date) FROM history_archive"#)
+        .fetch_one(pool)
+        .await?;
+    Ok(boundary.unwrap_or(DateTime::<Utc>::UNIX_EPOCH))
+}
+
+/// A page of recent history after `boundary`. Two fixed orders rather than one chosen in
+/// SQL: an `ORDER BY CASE ...` can't walk an index. The page's ids come
+/// from an index-only walk of the `(…, date, id)` indexes, then only those
+/// rows are read (D34).
+async fn recent_page(
+    pool: &PgPool,
+    filter: &HistoryFilter,
+    boundary: DateTime<Utc>,
     oldest_first: bool,
     limit: i64,
     offset: i64,
@@ -105,6 +158,7 @@ pub async fn history(
                   AND ($2::int4 IS NULL OR episode_id = $2)
                   AND ($3::text IS NULL OR download_id = $3)
                   AND (cardinality($4::int4[]) = 0 OR series_id = ANY($4))
+                  AND date > $7
                 ORDER BY date, id
                 LIMIT $5 OFFSET $6
             ) page
@@ -117,6 +171,7 @@ pub async fn history(
             &filter.series_ids,
             limit,
             offset,
+            boundary,
         )
         .fetch_all(pool)
         .await
@@ -134,6 +189,7 @@ pub async fn history(
                   AND ($2::int4 IS NULL OR episode_id = $2)
                   AND ($3::text IS NULL OR download_id = $3)
                   AND (cardinality($4::int4[]) = 0 OR series_id = ANY($4))
+                  AND date > $7
                 ORDER BY date DESC, id DESC
                 LIMIT $5 OFFSET $6
             ) page
@@ -146,19 +202,185 @@ pub async fn history(
             &filter.series_ids,
             limit,
             offset,
+            boundary,
         )
         .fetch_all(pool)
         .await
     }
 }
 
-/// How many rows `filter` matches. With no filter but event types, the
-/// counts the database keeps per event type answer it (`history_counts`,
-/// migration 18).
+/// A page of archived history, with the recent rows at or before
+/// `boundary`. A series or episode filter unpacks only that series' chunks;
+/// otherwise only the years the page falls in (`page_years`).
+async fn archive_page(
+    pool: &PgPool,
+    filter: &HistoryFilter,
+    boundary: DateTime<Utc>,
+    oldest_first: bool,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<HistoryEntry>, sqlx::Error> {
+    let (years, offset) = page_years(pool, filter, boundary, oldest_first, limit, offset).await?;
+    if years.as_ref().is_some_and(Vec::is_empty) {
+        return Ok(Vec::new());
+    }
+    if oldest_first {
+        sqlx::query_as!(
+            HistoryEntry,
+            r#"
+            SELECT id AS "id!", series_id AS "series_id!", episode_id AS "episode_id!",
+                   source_title AS "source_title!",
+                   history_quality_json(quality_id, revision_version, revision_real,
+                                        revision_is_repack) AS "quality!",
+                   languages AS "languages!", date AS "date!",
+                   event_type::text AS "event_type!", download_id, data AS "data!"
+            FROM (
+                SELECT r.* FROM history_archive a
+                CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) r
+                WHERE (cardinality($4::int4[]) = 0 OR a.series_id = ANY($4))
+                  AND ($2::int4 IS NULL
+                       OR a.series_id = (SELECT e.series_id FROM episodes e WHERE e.id = $2))
+                  AND ($8::int2[] IS NULL OR a.year = ANY($8))
+                UNION ALL
+                SELECT h.id, h.series_id, h.episode_id, h.event_type, h.date, h.quality_id,
+                       h.revision_version, h.revision_real, h.revision_is_repack,
+                       h.source_title, h.download_id, h.languages, h.data
+                FROM history h
+                WHERE h.date <= $7
+                  AND (cardinality($4::int4[]) = 0 OR h.series_id = ANY($4))
+                  AND ($8::int2[] IS NULL
+                       OR extract(year FROM h.date AT TIME ZONE 'UTC')::int2 = ANY($8))
+            ) r
+            WHERE (cardinality($1::text[]) = 0
+                   OR r.event_type = ANY($1::text[]::history_event_type[]))
+              AND ($2::int4 IS NULL OR r.episode_id = $2)
+              AND ($3::text IS NULL OR r.download_id = $3)
+            ORDER BY date, id
+            LIMIT $5 OFFSET $6
+            "#,
+            &filter.event_types,
+            filter.episode_id,
+            filter.download_id,
+            &filter.series_ids,
+            limit,
+            offset,
+            boundary,
+            years.as_deref(),
+        )
+        .fetch_all(pool)
+        .await
+    } else {
+        sqlx::query_as!(
+            HistoryEntry,
+            r#"
+            SELECT id AS "id!", series_id AS "series_id!", episode_id AS "episode_id!",
+                   source_title AS "source_title!",
+                   history_quality_json(quality_id, revision_version, revision_real,
+                                        revision_is_repack) AS "quality!",
+                   languages AS "languages!", date AS "date!",
+                   event_type::text AS "event_type!", download_id, data AS "data!"
+            FROM (
+                SELECT r.* FROM history_archive a
+                CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) r
+                WHERE (cardinality($4::int4[]) = 0 OR a.series_id = ANY($4))
+                  AND ($2::int4 IS NULL
+                       OR a.series_id = (SELECT e.series_id FROM episodes e WHERE e.id = $2))
+                  AND ($8::int2[] IS NULL OR a.year = ANY($8))
+                UNION ALL
+                SELECT h.id, h.series_id, h.episode_id, h.event_type, h.date, h.quality_id,
+                       h.revision_version, h.revision_real, h.revision_is_repack,
+                       h.source_title, h.download_id, h.languages, h.data
+                FROM history h
+                WHERE h.date <= $7
+                  AND (cardinality($4::int4[]) = 0 OR h.series_id = ANY($4))
+                  AND ($8::int2[] IS NULL
+                       OR extract(year FROM h.date AT TIME ZONE 'UTC')::int2 = ANY($8))
+            ) r
+            WHERE (cardinality($1::text[]) = 0
+                   OR r.event_type = ANY($1::text[]::history_event_type[]))
+              AND ($2::int4 IS NULL OR r.episode_id = $2)
+              AND ($3::text IS NULL OR r.download_id = $3)
+            ORDER BY date DESC, id DESC
+            LIMIT $5 OFFSET $6
+            "#,
+            &filter.event_types,
+            filter.episode_id,
+            filter.download_id,
+            &filter.series_ids,
+            limit,
+            offset,
+            boundary,
+            years.as_deref(),
+        )
+        .fetch_all(pool)
+        .await
+    }
+}
+
+/// The UTC years a page of archived history falls in, and the offset into
+/// the first of them, found from each chunk's counts without unpacking.
+/// `None` (all years, offset unchanged) for an episode or download filter,
+/// whose counts would need unpacking; an empty list for a page past the end.
+async fn page_years(
+    pool: &PgPool,
+    filter: &HistoryFilter,
+    boundary: DateTime<Utc>,
+    oldest_first: bool,
+    limit: i64,
+    offset: i64,
+) -> Result<(Option<Vec<i16>>, i64), sqlx::Error> {
+    if filter.episode_id.is_some() || filter.download_id.is_some() {
+        return Ok((None, offset));
+    }
+    let mut years = sqlx::query!(
+        r#"
+        SELECT year AS "year!", sum(n)::int8 AS "count!"
+        FROM (
+            SELECT a.year, c.value::int8 AS n
+            FROM history_archive a, jsonb_each_text(a.event_counts) c
+            WHERE (cardinality($2::int4[]) = 0 OR a.series_id = ANY($2))
+              AND (cardinality($1::text[]) = 0 OR c.key = ANY($1))
+            UNION ALL
+            SELECT extract(year FROM date AT TIME ZONE 'UTC')::int2, 1 FROM history
+            WHERE date <= $3
+              AND (cardinality($2::int4[]) = 0 OR series_id = ANY($2))
+              AND (cardinality($1::text[]) = 0
+                   OR event_type = ANY($1::text[]::history_event_type[]))
+        ) counts
+        GROUP BY year
+        ORDER BY year
+        "#,
+        &filter.event_types,
+        &filter.series_ids,
+        boundary,
+    )
+    .fetch_all(pool)
+    .await?;
+    if !oldest_first {
+        years.reverse();
+    }
+    let mut skip = offset;
+    let mut chosen = Vec::new();
+    let mut covered = 0;
+    for year in years {
+        if chosen.is_empty() && skip >= year.count {
+            skip -= year.count;
+            continue;
+        }
+        chosen.push(year.year);
+        covered += year.count;
+        if covered >= skip + limit {
+            break;
+        }
+    }
+    Ok((Some(chosen), skip))
+}
+
+/// How many rows `filter` matches, recent and archived. With no filter
+/// but event types, the counts the database keeps per event type answer
+/// it (`history_counts`, migrations 18 and 24).
 pub async fn history_count(pool: &PgPool, filter: &HistoryFilter) -> Result<i64, sqlx::Error> {
-    let only_event_types =
-        filter.episode_id.is_none() && filter.download_id.is_none() && filter.series_ids.is_empty();
-    if only_event_types {
+    if only_event_types(filter) {
         return sqlx::query_scalar!(
             r#"
             SELECT coalesce(sum(count), 0)::int8 AS "count!" FROM history_counts
@@ -169,6 +391,20 @@ pub async fn history_count(pool: &PgPool, filter: &HistoryFilter) -> Result<i64,
         .fetch_one(pool)
         .await;
     }
+    let boundary = archive_boundary(pool).await?;
+    Ok(recent_count(pool, filter, boundary).await? + archive_count(pool, filter, boundary).await?)
+}
+
+fn only_event_types(filter: &HistoryFilter) -> bool {
+    filter.episode_id.is_none() && filter.download_id.is_none() && filter.series_ids.is_empty()
+}
+
+/// Recent rows after `boundary` that `filter` matches.
+async fn recent_count(
+    pool: &PgPool,
+    filter: &HistoryFilter,
+    boundary: DateTime<Utc>,
+) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar!(
         r#"
         SELECT count(*) AS "count!" FROM history
@@ -176,17 +412,82 @@ pub async fn history_count(pool: &PgPool, filter: &HistoryFilter) -> Result<i64,
           AND ($2::int4 IS NULL OR episode_id = $2)
           AND ($3::text IS NULL OR download_id = $3)
           AND (cardinality($4::int4[]) = 0 OR series_id = ANY($4))
+          AND date > $5
         "#,
         &filter.event_types,
         filter.episode_id,
         filter.download_id,
         &filter.series_ids,
+        boundary,
     )
     .fetch_one(pool)
     .await
 }
 
-/// Rows since `date`, oldest first (upstream's `Since`).
+/// Archived rows `filter` matches, with the recent rows at or before
+/// `boundary`: from each chunk's counts per event type unless an episode
+/// or download is asked for, which unpacks.
+async fn archive_count(
+    pool: &PgPool,
+    filter: &HistoryFilter,
+    boundary: DateTime<Utc>,
+) -> Result<i64, sqlx::Error> {
+    if filter.episode_id.is_none() && filter.download_id.is_none() {
+        return sqlx::query_scalar!(
+            r#"
+            SELECT (
+                SELECT coalesce(sum(c.value::int8), 0)
+                FROM history_archive a, jsonb_each_text(a.event_counts) c
+                WHERE (cardinality($2::int4[]) = 0 OR a.series_id = ANY($2))
+                  AND (cardinality($1::text[]) = 0 OR c.key = ANY($1))
+            )::int8 + (
+                SELECT count(*) FROM history
+                WHERE date <= $3
+                  AND (cardinality($2::int4[]) = 0 OR series_id = ANY($2))
+                  AND (cardinality($1::text[]) = 0
+                       OR event_type = ANY($1::text[]::history_event_type[]))
+            ) AS "count!"
+            "#,
+            &filter.event_types,
+            &filter.series_ids,
+            boundary,
+        )
+        .fetch_one(pool)
+        .await;
+    }
+    sqlx::query_scalar!(
+        r#"
+        SELECT count(*) AS "count!"
+        FROM (
+            SELECT r.* FROM history_archive a
+            CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) r
+            WHERE (cardinality($4::int4[]) = 0 OR a.series_id = ANY($4))
+              AND ($2::int4 IS NULL
+                   OR a.series_id = (SELECT e.series_id FROM episodes e WHERE e.id = $2))
+            UNION ALL
+            SELECT h.id, h.series_id, h.episode_id, h.event_type, h.date, h.quality_id,
+                   h.revision_version, h.revision_real, h.revision_is_repack, h.source_title,
+                   h.download_id, h.languages, h.data
+            FROM history h
+            WHERE h.date <= $5 AND (cardinality($4::int4[]) = 0 OR h.series_id = ANY($4))
+        ) r
+        WHERE (cardinality($1::text[]) = 0
+               OR r.event_type = ANY($1::text[]::history_event_type[]))
+          AND ($2::int4 IS NULL OR r.episode_id = $2)
+          AND ($3::text IS NULL OR r.download_id = $3)
+        "#,
+        &filter.event_types,
+        filter.episode_id,
+        filter.download_id,
+        &filter.series_ids,
+        boundary,
+    )
+    .fetch_one(pool)
+    .await
+}
+
+/// Rows since `date`, oldest first (upstream's `Since`), archived ones
+/// included when `date` reaches back that far.
 pub async fn history_since(
     pool: &PgPool,
     date: DateTime<Utc>,
@@ -195,12 +496,26 @@ pub async fn history_since(
     sqlx::query_as!(
         HistoryEntry,
         r#"
-        SELECT id, series_id, episode_id, source_title,
-               history_quality_json(quality_id, revision_version, revision_real,
-                                    revision_is_repack) AS "quality!",
-               languages, date, event_type::text AS "event_type!", download_id, data
-        FROM history
-        WHERE date >= $1 AND ($2::text IS NULL OR event_type = $2::text::history_event_type)
+        SELECT id AS "id!", series_id AS "series_id!", episode_id AS "episode_id!",
+               source_title AS "source_title!", quality AS "quality!", languages AS "languages!",
+               date AS "date!", event_type AS "event_type!", download_id, data AS "data!"
+        FROM (
+            SELECT id, series_id, episode_id, source_title,
+                   history_quality_json(quality_id, revision_version, revision_real,
+                                        revision_is_repack) AS quality,
+                   languages, date, event_type::text AS event_type, download_id, data
+            FROM history
+            WHERE date >= $1 AND ($2::text IS NULL OR event_type = $2::text::history_event_type)
+            UNION ALL
+            SELECT r.id, r.series_id, r.episode_id, r.source_title,
+                   history_quality_json(r.quality_id, r.revision_version, r.revision_real,
+                                        r.revision_is_repack),
+                   r.languages, r.date, r.event_type::text, r.download_id, r.data
+            FROM history_archive a
+            CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) r
+            WHERE a.last_date >= $1 AND r.date >= $1
+              AND ($2::text IS NULL OR r.event_type = $2::text::history_event_type)
+        ) rows
         ORDER BY date, id
         "#,
         date,
@@ -216,23 +531,33 @@ pub struct LatestEvent {
     pub episode_id: i32,
     pub event_type: String,
     pub date: DateTime<Utc>,
-    /// API v5 `QualityModel` JSON.
     pub quality: Value,
     pub source_title: String,
     pub data: Value,
 }
 
-/// Each episode of the series with history, by its latest event.
+/// Each episode of the series with history, by its latest event, archived
+/// events included.
 pub async fn latest_events(pool: &PgPool, series_id: i32) -> Result<Vec<LatestEvent>, sqlx::Error> {
     sqlx::query_as!(
         LatestEvent,
         r#"
-        SELECT DISTINCT ON (episode_id) episode_id, event_type::text AS "event_type!", date,
+        SELECT DISTINCT ON (episode_id) episode_id AS "episode_id!",
+               event_type::text AS "event_type!", date AS "date!",
                history_quality_json(quality_id, revision_version, revision_real,
                                     revision_is_repack) AS "quality!",
-               source_title, data
-        FROM history
-        WHERE series_id = $1
+               source_title AS "source_title!", data AS "data!"
+        FROM (
+            SELECT id, episode_id, event_type, date, quality_id, revision_version, revision_real,
+                   revision_is_repack, source_title, data
+            FROM history WHERE series_id = $1
+            UNION ALL
+            SELECT r.id, r.episode_id, r.event_type, r.date, r.quality_id, r.revision_version,
+                   r.revision_real, r.revision_is_repack, r.source_title, r.data
+            FROM history_archive a
+            CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) r
+            WHERE a.series_id = $1
+        ) events
         ORDER BY episode_id, date DESC, id DESC
         "#,
         series_id
@@ -241,8 +566,9 @@ pub async fn latest_events(pool: &PgPool, series_id: i32) -> Result<Vec<LatestEv
     .await
 }
 
+/// One row by id, recent or archived.
 pub async fn history_entry(pool: &PgPool, id: i32) -> Result<Option<HistoryEntry>, sqlx::Error> {
-    sqlx::query_as!(
+    let recent = sqlx::query_as!(
         HistoryEntry,
         r#"
         SELECT id, series_id, episode_id, source_title,
@@ -254,11 +580,40 @@ pub async fn history_entry(pool: &PgPool, id: i32) -> Result<Option<HistoryEntry
         id
     )
     .fetch_optional(pool)
+    .await?;
+    if recent.is_some() {
+        return Ok(recent);
+    }
+    sqlx::query_as!(
+        HistoryEntry,
+        r#"
+        SELECT r.id AS "id!", r.series_id AS "series_id!", r.episode_id AS "episode_id!",
+                   r.source_title AS "source_title!",
+                   history_quality_json(r.quality_id, r.revision_version, r.revision_real,
+                                        r.revision_is_repack) AS "quality!",
+                   r.languages AS "languages!", r.date AS "date!",
+                   r.event_type::text AS "event_type!", r.download_id, r.data AS "data!"
+        FROM history_archive a
+        CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) r
+        WHERE $1 BETWEEN a.min_id AND a.max_id AND r.id = $1
+        "#,
+        id
+    )
+    .fetch_optional(pool)
     .await
 }
 
+/// Moves history dated before `cutoff` into the archive (migration 24),
+/// except grabs of downloads still tracked. Returns how many rows moved.
+pub async fn archive_history(pool: &PgPool, cutoff: DateTime<Utc>) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!(r#"SELECT history_archive_move($1) AS "moved!""#, cutoff)
+        .fetch_one(pool)
+        .await
+}
+
 /// A download's `grabbed` rows, newest first (upstream's
-/// `GetGrabbedHistory`).
+/// `GetGrabbedHistory`). Recent history only: grabs of tracked downloads
+/// are never archived.
 pub async fn grabbed_history(
     pool: &PgPool,
     download_id: &str,

@@ -1,0 +1,87 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id AS \"id!\", series_id AS \"series_id!\", episode_id AS \"episode_id!\",\n               source_title AS \"source_title!\", quality AS \"quality!\", languages AS \"languages!\",\n               date AS \"date!\", event_type AS \"event_type!\", download_id, data AS \"data!\"\n        FROM (\n            SELECT id, series_id, episode_id, source_title,\n                   history_quality_json(quality_id, revision_version, revision_real,\n                                        revision_is_repack) AS quality,\n                   languages, date, event_type::text AS event_type, download_id, data\n            FROM history\n            WHERE date >= $1 AND ($2::text IS NULL OR event_type = $2::text::history_event_type)\n            UNION ALL\n            SELECT r.id, r.series_id, r.episode_id, r.source_title,\n                   history_quality_json(r.quality_id, r.revision_version, r.revision_real,\n                                        r.revision_is_repack),\n                   r.languages, r.date, r.event_type::text, r.download_id, r.data\n            FROM history_archive a\n            CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) r\n            WHERE a.last_date >= $1 AND r.date >= $1\n              AND ($2::text IS NULL OR r.event_type = $2::text::history_event_type)\n        ) rows\n        ORDER BY date, id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "series_id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "episode_id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "source_title!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "quality!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "languages!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "date!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "event_type!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "data!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "250063f75d93e3b3a9462afde831884576cde2f92089a451841c096fff1f464d"
+}

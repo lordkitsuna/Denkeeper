@@ -130,6 +130,24 @@ pub fn register_log_archive(registry: &mut Registry, log_files: Option<LogFiles>
     });
 }
 
+/// Registers `ArchiveHistory` (D34, migration 24): packs history older
+/// than `archive_after_days` into the compressed archive; 0 turns it off.
+pub fn register_history_archive(registry: &mut Registry, pool: PgPool, archive_after_days: u32) {
+    registry.register("ArchiveHistory", CommandFlags::default(), move |_| {
+        let pool = pool.clone();
+        async move {
+            if archive_after_days == 0 {
+                return Ok(Some("History archiving is off".to_owned()));
+            }
+            let cutoff = chrono::Utc::now() - chrono::Days::new(u64::from(archive_after_days));
+            let moved = sonarr_db::history::archive_history(&pool, cutoff)
+                .await
+                .map_err(|error| CommandError::new(format!("Archiving history failed: {error}")))?;
+            Ok(Some(format!("{moved} history event(s) archived")))
+        }
+    });
+}
+
 /// `RefreshSeriesCommand`'s arguments: `seriesIds`, or the older single
 /// `seriesId`, in any letter case. Neither means every series.
 #[derive(Debug, Default, Deserialize)]

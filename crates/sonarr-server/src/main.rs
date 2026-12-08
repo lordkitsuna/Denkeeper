@@ -224,6 +224,11 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
         };
         let mut registry = sonarr_server::commands::registry(database.pool().clone(), tmdb.clone());
         sonarr_server::commands::register_log_archive(&mut registry, log_files.clone());
+        sonarr_server::commands::register_history_archive(
+            &mut registry,
+            database.pool().clone(),
+            config.history.archive_after_days,
+        );
         let registry = Arc::new(registry);
         let state = AppState {
             health: Arc::new(database.clone()),

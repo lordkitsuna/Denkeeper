@@ -908,3 +908,216 @@ async fn library_statistics_stay_in_step(pool: PgPool) {
     .unwrap();
     assert_eq!(left, 0, "a deleted series leaves no statistics");
 }
+
+/// Everything the history readers return, for a matrix of filters, pages
+/// and directions.
+async fn history_snapshot(
+    pool: &PgPool,
+    series: i32,
+    episode: i32,
+) -> Vec<(String, Vec<sonarr_db::history::HistoryEntry>, i64)> {
+    use sonarr_db::history::{self, HistoryFilter};
+    let filters = [
+        ("all", HistoryFilter::default()),
+        (
+            "grabs",
+            HistoryFilter {
+                event_types: vec!["grabbed".to_owned()],
+                ..HistoryFilter::default()
+            },
+        ),
+        (
+            "series",
+            HistoryFilter {
+                series_ids: vec![series],
+                ..HistoryFilter::default()
+            },
+        ),
+        (
+            "episode",
+            HistoryFilter {
+                episode_id: Some(episode),
+                ..HistoryFilter::default()
+            },
+        ),
+        (
+            "download",
+            HistoryFilter {
+                download_id: Some("D3".to_owned()),
+                ..HistoryFilter::default()
+            },
+        ),
+    ];
+    let mut snapshot = Vec::new();
+    for (name, filter) in &filters {
+        let total = history::history_count(pool, filter).await.unwrap();
+        for oldest_first in [false, true] {
+            for (limit, offset) in [(4, 0), (4, 4), (4, 8), (3, 10), (50, 0), (5, 40)] {
+                let page = history::history(pool, filter, oldest_first, limit, offset)
+                    .await
+                    .unwrap();
+                snapshot.push((
+                    format!("{name} {oldest_first} {limit} {offset}"),
+                    page,
+                    total,
+                ));
+            }
+        }
+    }
+    snapshot
+}
+
+/// Archiving (migration 24) changes where history lives, not what any
+/// reader returns; grabs of tracked downloads stay; deleting an episode
+/// deletes its archived events and the totals follow.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn archived_history_reads_as_before(pool: PgPool) {
+    use sonarr_db::history;
+    let mut connection = pool.acquire().await.unwrap();
+    let series = library::insert_series(&mut connection, &new_series("Kim Possible"))
+        .await
+        .unwrap();
+    let other = library::insert_series(&mut connection, &new_series("Other Show"))
+        .await
+        .unwrap();
+    let first = episode(&mut connection, series, "First").await;
+    let second = episode(&mut connection, series, "Second").await;
+    let elsewhere = episode(&mut connection, other, "Elsewhere").await;
+    // 30 events about two weeks apart, over 2025 to 2027, so the archive
+    // spans two years.
+    sqlx::query(
+        r#"
+        INSERT INTO history (series_id, episode_id, source_title, quality_id, revision_version,
+                             revision_is_repack, date, event_type, download_id, languages, data)
+        SELECT CASE WHEN n % 3 = 2 THEN $3 ELSE $1 END,
+               CASE WHEN n % 3 = 2 THEN $4 WHEN n % 2 = 0 THEN $2 ELSE $5 END,
+               'Release ' || n, (n % 5)::int2, (1 + n % 2)::int2, n % 4 = 0,
+               timestamptz '2027-01-20 12:00:00+00' - n * interval '15 days 3 hours',
+               (ARRAY['grabbed', 'downloadFolderImported', 'downloadFailed'])[1 + n % 3]
+                   ::history_event_type,
+               'D' || (n % 7), '[{"id": 1, "name": "English"}]', jsonb_build_object('n', n)
+        FROM generate_series(0, 29) n
+        "#,
+    )
+    .bind(series)
+    .bind(first)
+    .bind(other)
+    .bind(elsewhere)
+    .bind(second)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // D3's download is still in the client: its grabs stay in history.
+    sqlx::query(
+        "INSERT INTO download_clients (name, implementation, config_contract, protocol)
+         VALUES ('Transmission', 'Transmission', 'TransmissionSettings', 'torrent')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO tracked_downloads (download_client_id, download_id, protocol, title,
+                                        output_path, total_size, remaining_size, client_status,
+                                        state)
+         SELECT id, 'D3', 'torrent', 'D3', '/downloads/D3', 1, 0, 'completed', 'imported'
+         FROM download_clients",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let before = history_snapshot(&pool, series, first).await;
+    let latest_before = history::latest_events(&pool, series).await.unwrap();
+    let since = "2026-06-01T00:00:00Z".parse().unwrap();
+    let since_before = history::history_since(&pool, since, None).await.unwrap();
+    let oldest: i32 = sqlx::query_scalar("SELECT id FROM history ORDER BY date LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let oldest_before = history::history_entry(&pool, oldest).await.unwrap();
+
+    // Twice, so a chunk also takes rows added to it later.
+    let cutoff = |days: i64| {
+        "2027-01-20T12:00:00Z"
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap()
+            - chrono::Duration::days(days)
+    };
+    let first_move = history::archive_history(&pool, cutoff(120)).await.unwrap();
+    let second_move = history::archive_history(&pool, cutoff(40)).await.unwrap();
+    assert!(
+        first_move > 0 && second_move > 0,
+        "both moves archive something"
+    );
+    let kept_grabs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM history WHERE download_id = 'D3' AND event_type = 'grabbed'
+           AND date < $1",
+    )
+    .bind(cutoff(40))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        kept_grabs > 0,
+        "grabs of a tracked download stay in history"
+    );
+
+    let after = history_snapshot(&pool, series, first).await;
+    for ((name, page_before, total_before), (_, page_after, total_after)) in
+        before.iter().zip(&after)
+    {
+        assert_eq!(page_after, page_before, "page {name}");
+        assert_eq!(total_after, total_before, "total {name}");
+    }
+    assert_eq!(
+        history::latest_events(&pool, series).await.unwrap(),
+        latest_before
+    );
+    assert_eq!(
+        history::history_since(&pool, since, None).await.unwrap(),
+        since_before
+    );
+    assert_eq!(
+        history::history_entry(&pool, oldest).await.unwrap(),
+        oldest_before
+    );
+    assert!(oldest_before.is_some());
+
+    // Deleting an episode takes its archived events too.
+    library::delete_episodes_without_files(&mut connection, &[first])
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM history_archive a,
+                LATERAL history_archive_entries(a.series_id, a.rows) r
+         WHERE r.episode_id = $1",
+    )
+    .bind(first)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0, "no archived events of a deleted episode");
+    let (counted, actual): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT sum(count) FROM history_counts)::int8,
+                (SELECT count(*) FROM history) + (SELECT coalesce(sum(row_count), 0) FROM history_archive)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(counted, actual, "totals follow the deletion");
+
+    // Deleting the series empties its archive.
+    sqlx::query("DELETE FROM series WHERE id = $1")
+        .bind(series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (counted, actual): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT sum(count) FROM history_counts)::int8,
+                (SELECT count(*) FROM history) + (SELECT coalesce(sum(row_count), 0) FROM history_archive)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(counted, actual, "totals follow a series delete");
+}

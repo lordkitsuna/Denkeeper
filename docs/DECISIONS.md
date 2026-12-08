@@ -680,6 +680,9 @@ writes, measured on a large library:
   value; `jsonb` stays for what is only ever returned whole.
 - The Sonarr database importer (a later step) translates into this layout;
   it never shapes it.
+- Applied (step 10i): history older than `archive_after_days` is packed
+  per series and year (migration 24), read with the recent rows as one
+  list; the owner chose this over keeping every row in the table.
 - Applied (step 10d): episodes carry trigger-kept copies of their display
   numbers and covering file (migration 19). D14 still holds: the copies
   say what the display ordering and coverage say, and nothing but

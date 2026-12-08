@@ -782,8 +782,9 @@ Decision D34. The schema is ours, but no pass had measured it at scale.
 10g (done): the file's quality id on the episode row (migration 22); every
 bench case is within budget.
 10h (done): slimmer history rows (migration 23).
-10i (planned, owner's choice): history older than 6 months packed per month
-and compressed (lz4 through TOAST), readable on demand.
+10i (done): history older than `archive_after_days` packed per series and
+year, compressed (migration 24, `ArchiveHistory`).
+Step 10 is complete.
 Then one PR per fix, each re-running the bench.
 
 Method:
