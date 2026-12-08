@@ -664,3 +664,15 @@ joins `TOPICS`. Listed in the Settings index. D35 records that the
 command is open to API-key holders. Tests: the page (queue, escape,
 live block) in `tests/ui.rs`; the handler's report and a missing file
 in `tests/sonarr_import.rs`.
+
+## 2026-12-08: Step 11, tested on a real Sonarr database (cloud session)
+The owner's Sonarr v4.0.17 database (migration 217; 528 series, 18,146
+episodes, 11,624 files), redacted in a private copy and deleted after.
+`SELECT *` on EpisodeFiles ran past ten minutes (MediaInfo is 375 MB
+in all); `rows()` now selects named columns that exist, and the dry run
+takes 0.6 s. Titles that already end in "(year)" keep one year. The
+not-imported counts skip rows that do nothing: delay profiles without a
+delay, metadata writers that are off. A real run brought in root folders,
+4 formats, the profile, Transmission and the Torznab indexer; series
+need a TMDB key. The fixture gains a no-delay profile and a disabled
+metadata writer.

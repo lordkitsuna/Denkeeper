@@ -159,18 +159,24 @@ pub struct SonarrProvider {
     pub season_search_maximum_single_episode_age: i32,
 }
 
-/// Tables with no counterpart yet: named in the report with their counts.
-const NOT_IMPORTED: &[&str] = &[
-    "DelayProfiles",
-    "ReleaseProfiles",
-    "Notifications",
-    "ImportLists",
-    "ImportListExclusions",
-    "AutoTagging",
-    "RemotePathMappings",
-    "Metadata",
-    "History",
-    "Blocklist",
+/// Tables with no counterpart yet, and which of their rows do something:
+/// named in the report with their counts. Sonarr's built-in rows that do
+/// nothing (the default delay profile without delays, metadata writers
+/// that are off) aren't counted.
+const NOT_IMPORTED: &[(&str, &str)] = &[
+    (
+        "DelayProfiles",
+        "\"UsenetDelay\" > 0 OR \"TorrentDelay\" > 0",
+    ),
+    ("ReleaseProfiles", "true"),
+    ("Notifications", "true"),
+    ("ImportLists", "true"),
+    ("ImportListExclusions", "true"),
+    ("AutoTagging", "true"),
+    ("RemotePathMappings", "true"),
+    ("Metadata", "\"Enable\" = 1"),
+    ("History", "true"),
+    ("Blocklist", "true"),
 ];
 
 /// Reads everything the import uses.
@@ -179,18 +185,31 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
         schema_version: database.schema_version().await?,
         ..SonarrData::default()
     };
-    for row in rows(database, "Tags").await? {
+    for row in rows(database, "Tags", &["Id", "Label"]).await? {
         data.tags.push(SonarrTag {
             id: int(&row, "Id"),
             label: text(&row, "Label").unwrap_or_default(),
         });
     }
-    for row in rows(database, "RootFolders").await? {
+    for row in rows(database, "RootFolders", &["Id", "Path"]).await? {
         if let Some(path) = text(&row, "Path") {
             data.root_folders.push(path);
         }
     }
-    for row in rows(database, "QualityDefinitions").await? {
+    for row in rows(
+        database,
+        "QualityDefinitions",
+        &[
+            "Id",
+            "Quality",
+            "Title",
+            "MinSize",
+            "MaxSize",
+            "PreferredSize",
+        ],
+    )
+    .await?
+    {
         data.quality_definitions.push(SonarrQualityDefinition {
             quality_id: int(&row, "Quality"),
             title: text(&row, "Title").unwrap_or_default(),
@@ -212,7 +231,18 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
                 .map(|definition| (definition.quality_id, definition))
                 .collect::<std::collections::HashMap<_, _>>()
         });
-    for row in rows(database, "CustomFormats").await? {
+    for row in rows(
+        database,
+        "CustomFormats",
+        &[
+            "Id",
+            "Name",
+            "Specifications",
+            "IncludeCustomFormatWhenRenaming",
+        ],
+    )
+    .await?
+    {
         data.custom_formats.push(SonarrCustomFormat {
             id: int(&row, "Id"),
             name: text(&row, "Name").unwrap_or_default(),
@@ -220,7 +250,23 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
             specifications: specifications(&json(&row, "Specifications")),
         });
     }
-    for row in rows(database, "QualityProfiles").await? {
+    for row in rows(
+        database,
+        "QualityProfiles",
+        &[
+            "Id",
+            "Name",
+            "Cutoff",
+            "Items",
+            "UpgradeAllowed",
+            "FormatItems",
+            "MinFormatScore",
+            "CutoffFormatScore",
+            "MinUpgradeFormatScore",
+        ],
+    )
+    .await?
+    {
         data.quality_profiles.push(SonarrQualityProfile {
             id: int(&row, "Id"),
             name: text(&row, "Name").unwrap_or_default(),
@@ -241,10 +287,27 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
             min_upgrade_format_score: optional_int(&row, "MinUpgradeFormatScore").unwrap_or(1),
         });
     }
-    for row in rows(database, "Series").await? {
+    for row in rows(database, "Series", &SERIES_COLUMNS).await? {
         data.series.push(series(&row));
     }
-    for row in rows(database, "Episodes").await? {
+    for row in rows(
+        database,
+        "Episodes",
+        &[
+            "Id",
+            "SeriesId",
+            "SeasonNumber",
+            "EpisodeNumber",
+            "AbsoluteEpisodeNumber",
+            "Title",
+            "AirDate",
+            "Monitored",
+            "EpisodeFileId",
+            "TvdbId",
+        ],
+    )
+    .await?
+    {
         data.episodes.push(SonarrEpisode {
             id: int(&row, "Id"),
             series_id: int(&row, "SeriesId"),
@@ -258,21 +321,40 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
             tvdb_id: optional_int(&row, "TvdbId").filter(|id| *id > 0),
         });
     }
-    for row in rows(database, "EpisodeFiles").await? {
+    for row in rows(
+        database,
+        "EpisodeFiles",
+        &[
+            "Id",
+            "SeriesId",
+            "SeasonNumber",
+            "RelativePath",
+            "Size",
+            "DateAdded",
+            "SceneName",
+            "ReleaseGroup",
+            "Quality",
+            "Languages",
+        ],
+    )
+    .await?
+    {
         data.episode_files.push(episode_file(&row));
     }
-    for row in rows(database, "Indexers").await? {
+    for row in rows(database, "Indexers", &PROVIDER_COLUMNS).await? {
         data.indexers.push(provider(&row));
     }
-    for row in rows(database, "DownloadClients").await? {
+    for row in rows(database, "DownloadClients", &PROVIDER_COLUMNS).await? {
         data.download_clients.push(provider(&row));
     }
-    for table in NOT_IMPORTED {
+    for (table, counts) in NOT_IMPORTED {
         if database.columns(table).await?.is_empty() {
             continue;
         }
         let count = database
-            .query(&format!("SELECT count(*) AS n FROM \"{table}\""))
+            .query(&format!(
+                "SELECT count(*) AS n FROM \"{table}\" WHERE {counts}"
+            ))
             .await?
             .first()
             .and_then(|row| row.get("n"))
@@ -285,10 +367,60 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
     Ok(data)
 }
 
-/// Every row of `table` by id; none when Sonarr has no such table.
-async fn rows(database: &SonarrDatabase, table: &str) -> Result<Vec<Row>, ReadError> {
+const SERIES_COLUMNS: [&str; 15] = [
+    "Id",
+    "TvdbId",
+    "TmdbId",
+    "ImdbId",
+    "Title",
+    "Year",
+    "Path",
+    "Monitored",
+    "MonitorNewItems",
+    "SeasonFolder",
+    "SeriesType",
+    "QualityProfileId",
+    "Tags",
+    "Seasons",
+    "Added",
+];
+
+const PROVIDER_COLUMNS: [&str; 15] = [
+    "Id",
+    "Name",
+    "Implementation",
+    "ConfigContract",
+    "Settings",
+    "Tags",
+    "Priority",
+    "Enable",
+    "RemoveCompletedDownloads",
+    "RemoveFailedDownloads",
+    "EnableRss",
+    "EnableAutomaticSearch",
+    "EnableInteractiveSearch",
+    "DownloadClientId",
+    "SeasonSearchMaximumSingleEpisodeAge",
+];
+
+/// Every row of `table` by id, with only the `wanted` columns it has (a
+/// v4 or v5 difference reads as missing); none when there's no such table.
+///
+/// Never `SELECT *`: Sonarr keeps large values the import doesn't use
+/// (`EpisodeFiles.MediaInfo` runs to hundreds of kB a row), and the
+/// `sqlite3` program's JSON output slows to minutes on them.
+async fn rows(
+    database: &SonarrDatabase,
+    table: &str,
+    wanted: &[&str],
+) -> Result<Vec<Row>, ReadError> {
     let columns = database.columns(table).await?;
-    if columns.is_empty() {
+    let selected: Vec<String> = wanted
+        .iter()
+        .filter(|name| columns.iter().any(|column| column == *name))
+        .map(|name| format!("\"{name}\""))
+        .collect();
+    if selected.is_empty() {
         return Ok(Vec::new());
     }
     let order = if columns.iter().any(|column| column == "Id") {
@@ -297,7 +429,10 @@ async fn rows(database: &SonarrDatabase, table: &str) -> Result<Vec<Row>, ReadEr
         ""
     };
     database
-        .query(&format!("SELECT * FROM \"{table}\"{order}"))
+        .query(&format!(
+            "SELECT {} FROM \"{table}\"{order}",
+            selected.join(", ")
+        ))
         .await
 }
 

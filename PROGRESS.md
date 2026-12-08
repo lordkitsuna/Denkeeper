@@ -38,5 +38,8 @@ every bench case is within budget. 10h slimmer history rows,
 from Sonarr's SQLite database (D35): 11a reads it, 11b plans it (dry run), 11c
 applies the settings, 11d the library, 11e indexers and download
 clients, 11f `--import-sonarr` on the command line, 11g the
-Settings > Import page: step 11 is complete. Next: one of the later
+Settings > Import page: step 11 is complete. Tested on the owner's real
+Sonarr v4 database (528 series): the reader names its columns, the plan
+no longer doubles a year in the title, and only rows that do something
+are reported as not imported. Next: one of the later
 steps (PLAN.md) as the owner picks; cutoff unmet search is first.
