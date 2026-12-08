@@ -474,3 +474,14 @@ and skips frames by size; reading a day decompresses only its frame
 (`ruzstd`). `/api/v5/log/file` (+`/{filename}`), System > Log Files with a
 viewer and `/logfile/` downloads. Smoke test with the real binary: a
 2,000-line day became 314 bytes, and `zstdcat`/`zstdgrep` read the archive.
+
+## 2026-12-07: Step 10a, database performance baseline (cloud session)
+`tools/db-perf/seed.sql` builds a deterministic synthetic library (3,000
+series, 198k episodes in two orderings, 145k files, 1M history rows);
+`tools/db-perf/run.sh` seeds a throwaway database (optionally with
+`auto_explain`) and runs `tests/db_bench.rs` (`db-bench` feature: requests
+through the real router, medians of seven, 50 ms page and 20 ms poll
+budgets). Baseline and plan findings in `docs/db-performance.md`: generic
+plans defeat the optional-filter pattern, two foreign keys lack indexes,
+statistics and the Wanted lists aggregate the whole library per request,
+history sorts by a `CASE` expression.
