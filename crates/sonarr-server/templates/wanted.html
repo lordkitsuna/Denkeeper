@@ -8,9 +8,9 @@
   {% else %}
   <a class="tool-button" href="{{ here }}">Show monitored</a>
   {% endif %}
-  {% if !cutoff && !rows.is_empty() %}
+  {% if !rows.is_empty() %}
   <form action="{{ frame.base }}/wanted/search" method="post">
-    <input type="hidden" name="from" value="/wanted/missing">
+    <input type="hidden" name="from" value="{% if cutoff %}/wanted/cutoffunmet{% else %}/wanted/missing{% endif %}">
     <input type="hidden" name="monitored" value="{{ monitored }}">
     <button class="tool-button" type="submit">Search All</button>
   </form>

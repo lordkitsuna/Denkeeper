@@ -700,3 +700,16 @@ Found importing the owner's library: Sonarr kept TMDB id 301014 for
 TMDB answers 404 for Sonarr's id, `add_series` finds the series again by
 its TVDB, then IMDb, id, logs the swap, and records the id it used.
 Test: `a_stale_tmdb_id_is_found_again_by_tvdb_id`.
+
+## 2026-12-08: Cutoff unmet search (cloud session)
+`CutoffUnmetEpisodeSearch` (upstream's `CutoffUnmetEpisodeSearchCommand`:
+`seriesId`, `seriesIds`, `monitored` default true, `qualityProfileIds`,
+`seriesType`, `quality`): `cutoff_page` with the API's filters and
+`cutoff_qualities` (now shared from `wanted_routes`), one page of
+100,000 as upstream, minus queued episodes, grouped by series and
+season and searched longest-unsearched first through `search_group`.
+The Cutoff Unmet page gets "Search All". Bench on the owner's real
+library (`sonarr_real`): every case far under budget (series list 27 ms,
+the rest under 6 ms). Tests: the handler grabs only the episode below
+its cutoff, skips unmonitored, and leaves queued episodes; the UI queues
+the command and shows the notice.

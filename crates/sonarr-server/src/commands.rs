@@ -103,12 +103,21 @@ pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
             Ok(Some(format!("{removed} blocklist item(s) removed")))
         }
     });
+    let missing_pool = pool.clone();
     registry.register(
         "MissingEpisodeSearch",
         CommandFlags::default(),
         move |command| {
-            let pool = pool.clone();
+            let pool = missing_pool.clone();
             async move { search_commands::missing_episode_search(&pool, &command).await }
+        },
+    );
+    registry.register(
+        "CutoffUnmetEpisodeSearch",
+        CommandFlags::default(),
+        move |command| {
+            let pool = pool.clone();
+            async move { search_commands::cutoff_unmet_episode_search(&pool, &command).await }
         },
     );
     registry
