@@ -790,3 +790,18 @@ whose last poll failed are skipped. Step 12 is complete. Tests: each
 check; stored folders read back; the fake Transmission's foreign
 torrents; a poll storing folders, the health warning they cause, and no
 re-read within 15 minutes.
+## 2026-12-08: Step 12b, Activity > Cleanup (cloud session)
+`/activity/cleanup` (UI routes, D15; in the sidebar under Activity)
+lists `cleanup_list` with reason, size, added date, ratio, seeding time
+and client, and any client or folder it couldn't read. Ticked items post
+to `/confirm`, which shows only those still on the list with the total
+and a warning; `/remove` needs `confirm=yes`. `remove_items` re-reads
+the list and acts only on keys still on it (`d:<client>:<id>`,
+`l:<client>:<path>`), so a stale page or a forged form can't touch
+anything else: downloads go through the client with their data,
+leftovers are deleted (folders recursively, symlinks not followed).
+Back to the list with how many were removed, failed (logged) or
+skipped. `.alert.warning` added to the stylesheet. Tests: keys, form
+parsing, notices, durations, removing leftovers; the UI end to end with
+the fake Transmission and a temp folder, including a forged path that
+stays.
