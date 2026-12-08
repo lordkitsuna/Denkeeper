@@ -348,6 +348,7 @@ table.list .title a { color: var(--ink); font-weight: 500; }
 .alert { padding: 10px 14px; border-radius: 6px; margin-bottom: 16px; }
 .alert.danger { background: var(--alertDangerBackgroundColor); color: var(--dangerColor); }
 .alert.info { background: var(--alertInfoBackgroundColor); color: var(--inkSoft); }
+.alert.warning { background: color-mix(in oklch, var(--warningColor) 18%, transparent); color: var(--ink); }
 
 /* Sign-in page */
 .login-page { display: flex; align-items: center; justify-content: center; min-height: 100%; padding: 24px; }

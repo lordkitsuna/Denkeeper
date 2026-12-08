@@ -124,6 +124,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `profile_pages.rs` (quality profiles, quality titles),
     `custom_format_pages.rs` (formats and their conditions),
     `import_page.rs` (Settings > Import from Sonarr, D35),
+    `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
     `field_form.rs` (controls from API field lists and reading them back,
     shared by provider and condition forms), `system_pages.rs` (status,
     tasks, calendar, log files),

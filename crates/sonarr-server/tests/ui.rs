@@ -9,6 +9,14 @@
 #[path = "../../sonarr-metadata/tests/support/mod.rs"]
 mod support;
 
+// The fake Transmission lives with the download crate's tests.
+#[path = "../../sonarr-download/tests/support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "shared with sonarr-download's tests, which use more of it"
+)]
+mod transmission_support;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1782,4 +1790,159 @@ async fn the_import_page_queues_an_import_and_shows_its_report(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(dry_run, false);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn cleanup_lists_confirms_and_removes_only_what_is_listed(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let folder = tempfile::tempdir().unwrap();
+    let downloads = folder.path().join("downloads");
+    std::fs::create_dir(&downloads).unwrap();
+    let dir = downloads.to_string_lossy().into_owned();
+    let fake = transmission_support::FakeTransmission::start().await;
+    let mut settings = fake.settings();
+    settings.insert("tvDirectory".to_owned(), json!(dir));
+    let client = sonarr_db::downloads::insert_download_client(
+        &pool,
+        &sonarr_db::downloads::DownloadClientDefinition {
+            name: "Transmission".to_owned(),
+            implementation: "Transmission".to_owned(),
+            config_contract: "TransmissionSettings".to_owned(),
+            settings,
+            enable: true,
+            protocol: "torrent".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let torrent = |hash: &str, name: &str| {
+        json!({"hashString": hash, "name": name, "downloadDir": dir, "status": 6,
+               "isFinished": true, "totalSize": 2048, "leftUntilDone": 0,
+               "labels": [], "eta": -1, "addedDate": 1_700_000_000,
+               "secondsSeeding": 7200, "downloadedEver": 2048, "uploadedEver": 4096})
+    };
+    let failed_hash = "a".repeat(40);
+    let unknown_hash = "b".repeat(40);
+    fake.with(|state| {
+        state.torrents = vec![
+            torrent(&failed_hash, "Failed.Show.S01E01"),
+            torrent(&unknown_hash, "Unknown.Show.S01E01"),
+        ];
+    });
+    std::fs::write(downloads.join("Failed.Show.S01E01"), b"x").unwrap();
+    std::fs::write(downloads.join("Unknown.Show.S01E01"), b"x").unwrap();
+    std::fs::write(downloads.join("stray.mkv.part"), b"1234").unwrap();
+    let outside = folder.path().join("keep.mkv");
+    std::fs::write(&outside, b"keep").unwrap();
+    sqlx::query(
+        "INSERT INTO tracked_downloads (download_client_id, download_id, protocol, title,
+             output_path, total_size, remaining_size, client_status, state)
+         VALUES ($1, $2, 'torrent', 'Failed.Show.S01E01', $3, 2048, 0, 'completed', 'failed')",
+    )
+    .bind(client)
+    .bind(failed_hash.to_uppercase())
+    .bind(format!("{dir}/Failed.Show.S01E01"))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let page = signed_in(&app, "GET", "/activity/cleanup", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    for text in [
+        "Failed.Show.S01E01",
+        "Never imported",
+        "Unknown.Show.S01E01",
+        "Not grabbed by sonarr-rs",
+        "stray.mkv.part",
+        "Leftover in the download folder",
+        "2.00",
+        "2 h",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+    assert!(
+        page.body.contains(r#"href="/activity/cleanup""#),
+        "in the sidebar"
+    );
+
+    let failed_key = format!("d:{client}:{}", failed_hash.to_uppercase());
+    let stray_key = format!("l:{client}:{dir}/stray.mkv.part");
+    let forged_key = format!("l:{client}:{}", outside.to_string_lossy());
+    let encode = |key: &str| form_urlencoded::byte_serialize(key.as_bytes()).collect::<String>();
+    let picked = format!("item={}&item={}", encode(&failed_key), encode(&stray_key));
+    let confirm = signed_in(
+        &app,
+        "POST",
+        "/activity/cleanup/confirm",
+        &cookie,
+        Some(&picked),
+    )
+    .await;
+    assert_eq!(confirm.status, StatusCode::OK, "{}", confirm.body);
+    assert!(
+        confirm.body.contains("Remove 2 item(s)?"),
+        "{}",
+        confirm.body
+    );
+    assert!(
+        !confirm.body.contains("Unknown.Show.S01E01"),
+        "only what was picked"
+    );
+
+    // Not confirmed: nothing happens.
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/activity/cleanup/remove",
+        &cookie,
+        Some(&picked),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(fake.calls("torrent-remove").is_empty());
+
+    // A path that isn't on the list is left alone, whatever the form says.
+    let form = format!("confirm=yes&{picked}&item={}", encode(&forged_key));
+    let done = signed_in(
+        &app,
+        "POST",
+        "/activity/cleanup/remove",
+        &cookie,
+        Some(&form),
+    )
+    .await;
+    assert_eq!(
+        done.location.as_deref(),
+        Some("/activity/cleanup?removed=2&failed=0&skipped=1"),
+        "{}",
+        done.body
+    );
+    let removes = fake.calls("torrent-remove");
+    assert_eq!(removes.len(), 1, "{removes:?}");
+    assert_eq!(removes[0]["delete-local-data"], true, "{removes:?}");
+    assert!(!downloads.join("stray.mkv.part").exists());
+    assert!(outside.exists(), "not on the list");
+    assert!(downloads.join("Unknown.Show.S01E01").exists(), "not picked");
+
+    let after = signed_in(
+        &app,
+        "GET",
+        "/activity/cleanup?removed=2&failed=0&skipped=1",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        after
+            .body
+            .contains("2 item(s) removed. 1 were no longer on the list and were left alone."),
+        "{}",
+        after.body
+    );
 }

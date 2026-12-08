@@ -2,6 +2,9 @@
 //! folders no longer serves the library, each with a reason. Read-only:
 //! nothing here removes anything, the user picks from the list.
 //!
+//! Removing ([`remove_items`]) re-reads the list and removes only what is
+//! still on it, so a stale page or a forged form can't touch anything else.
+//!
 //! A download is left off the list while it downloads, while sonarr-rs is
 //! still handling it, and whenever one of its files is hardlinked to a file
 //! in the library, whatever its history says.
@@ -12,7 +15,7 @@ use std::time::{Duration, SystemTime};
 
 use sonarr_db::downloads::{self, DownloadOutcome};
 use sonarr_db::sqlx::PgPool;
-use sonarr_download::{ClientFolders, DownloadClient, DownloadClientItem};
+use sonarr_download::{ClientFolders, DownloadClient, DownloadClientItem, RemoveData};
 
 /// Why an item is on the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +64,18 @@ pub struct CleanupItem {
     pub seed_ratio: Option<f64>,
     pub seeding_time: Option<Duration>,
     pub reason: CleanupReason,
+}
+
+impl CleanupItem {
+    /// What the page sends back for it: `d:<client>:<download id>` for a
+    /// download, `l:<client>:<path>` for a leftover.
+    #[must_use]
+    pub fn key(&self) -> String {
+        match &self.download_id {
+            Some(id) => format!("d:{}:{id}", self.client_id),
+            None => format!("l:{}:{}", self.client_id, self.path),
+        }
+    }
 }
 
 /// The list, and what kept parts of it from being read (a client that
@@ -151,6 +166,88 @@ pub async fn cleanup_list(pool: &PgPool) -> Result<CleanupList, sonarr_db::sqlx:
     list.items = checked.items;
     list.problems.extend(checked.problems);
     Ok(list)
+}
+
+/// What [`remove_items`] did, by title.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoveReport {
+    pub removed: Vec<String>,
+    /// Title and why.
+    pub failed: Vec<String>,
+    /// Keys no longer on the list (already gone, or now in use).
+    pub skipped: usize,
+}
+
+/// Removes the items of the current list whose [`CleanupItem::key`] is in
+/// `keys`: downloads through their client with their data, leftovers as
+/// files. Anything else in `keys` is skipped.
+pub async fn remove_items(
+    pool: &PgPool,
+    keys: &[String],
+) -> Result<RemoveReport, sonarr_db::sqlx::Error> {
+    let list = cleanup_list(pool).await?;
+    let mut report = RemoveReport::default();
+    let chosen: Vec<&CleanupItem> = list
+        .items
+        .iter()
+        .filter(|item| keys.contains(&item.key()))
+        .collect();
+    report.skipped = keys.len().saturating_sub(chosen.len());
+    let clients = downloads::download_clients(pool).await?;
+    for item in chosen {
+        let outcome = match &item.download_id {
+            Some(download_id) => remove_download(&clients, item.client_id, download_id).await,
+            None => {
+                let path = PathBuf::from(&item.path);
+                tokio::task::spawn_blocking(move || remove_path(&path))
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string()))
+            }
+        };
+        match outcome {
+            Ok(()) => {
+                tracing::info!(title = %item.title, path = %item.path, reason = item.reason.label(), "removed in download cleanup");
+                report.removed.push(item.title.clone());
+            }
+            Err(error) => {
+                tracing::warn!(title = %item.title, %error, "download cleanup removal failed");
+                report.failed.push(format!("{}: {error}", item.title));
+            }
+        }
+    }
+    Ok(report)
+}
+
+async fn remove_download(
+    clients: &[downloads::DownloadClientRow],
+    client_id: i32,
+    download_id: &str,
+) -> Result<(), String> {
+    let client = clients
+        .iter()
+        .find(|client| client.id == client_id)
+        .ok_or("its download client is gone")?;
+    let definition = &client.definition;
+    DownloadClient::new(
+        &definition.implementation,
+        &definition.settings,
+        definition.remove_completed_downloads,
+    )
+    .map_err(|error| error.to_string())?
+    .remove(download_id, RemoveData::Delete)
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// Deletes a leftover file or folder; symlinks are removed, not followed.
+fn remove_path(path: &Path) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+    let removed = if meta.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    };
+    removed.map_err(|error| error.to_string())
 }
 
 /// What one client answered.
@@ -452,6 +549,45 @@ mod tests {
                 ("Stray", CleanupReason::Leftover, 4),
             ]
         );
+    }
+
+    #[test]
+    fn keys_name_the_client_and_the_download_or_path() {
+        let mut item = CleanupItem {
+            client_id: 2,
+            client_name: "T".to_owned(),
+            download_id: Some("ABC".to_owned()),
+            title: "x".to_owned(),
+            path: "/d/x:y".to_owned(),
+            size: 0,
+            added: None,
+            seed_ratio: None,
+            seeding_time: None,
+            reason: CleanupReason::Unknown,
+        };
+        assert_eq!(item.key(), "d:2:ABC");
+        item.download_id = None;
+        assert_eq!(item.key(), "l:2:/d/x:y");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn leftovers_are_removed_as_files_or_folders_without_following_links() {
+        let root = tempfile::tempdir().unwrap();
+        let keep = root.path().join("keep");
+        std::fs::create_dir(&keep).unwrap();
+        std::fs::write(keep.join("a.mkv"), b"x").unwrap();
+        let folder = root.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("b.mkv"), b"x").unwrap();
+        std::os::unix::fs::symlink(&keep, folder.join("link")).unwrap();
+        let file = root.path().join("c.mkv.part");
+        std::fs::write(&file, b"x").unwrap();
+        remove_path(&folder).unwrap();
+        remove_path(&file).unwrap();
+        assert!(!folder.exists() && !file.exists());
+        assert!(keep.join("a.mkv").exists(), "the link's target stays");
+        assert!(remove_path(&file).is_err(), "already gone");
     }
 
     #[test]
