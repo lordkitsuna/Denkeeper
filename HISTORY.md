@@ -503,3 +503,16 @@ triggers with transition tables on insert, delete, update and truncate)
 answers totals not filtered by series, episode or download; a db-test
 checks it through updates, a series delete cascade and truncation.
 Page 2,000: 176 → 3.6 ms; filtered by event type: 151 → 1.0 ms.
+
+## 2026-12-07: Step 10d, display columns on episodes (cloud session)
+Migration 19: `episodes` gains `display_season_number`,
+`display_episode_number`, `display_absolute_number`, `episode_file_id`
+(derived; only `episode_display_refresh` writes them, from statement
+triggers on `ordering_entries`, `episode_file_coverage` and `orderings`
+updates) and a generated `aired_at`, with indexes for display order, the
+calendar window, files and missing episodes. `episode_views`,
+`season_statistics`, `wanted_candidates`, `calendar_entries`,
+`displayed_episodes` and the monitoring rows read them. A db-test compares
+the columns with a from-scratch computation after entries, display and
+kind switches, an absolute ordering, a file and removals. Wanted missing
+972 → 92 ms, series list 1.7 → 0.86 s.

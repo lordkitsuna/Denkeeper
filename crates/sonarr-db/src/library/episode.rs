@@ -31,6 +31,8 @@ pub struct DisplayedEpisode {
     /// several pieces of it, the first piece's numbers.
     pub season_number: Option<i32>,
     pub episode_number: Option<i32>,
+    /// From an absolute ordering when the series has one, else the display
+    /// one (as `EpisodeView`).
     pub absolute_number: Option<i32>,
     /// The file holding the episode (or its first piece), if any.
     pub episode_file_id: Option<i32>,
@@ -92,27 +94,13 @@ pub async fn displayed_episodes(
         DisplayedEpisode,
         r#"
         SELECT e.id, e.series_id, e.title, e.air_date, e.air_date_utc, e.runtime, e.monitored,
-               shown.season_number AS "season_number?",
-               shown.episode_number AS "episode_number?",
-               shown.absolute_number AS "absolute_number?",
-               file.episode_file_id AS "episode_file_id?"
+               e.display_season_number AS season_number,
+               e.display_episode_number AS episode_number,
+               e.display_absolute_number AS absolute_number,
+               e.episode_file_id
         FROM episodes e
-        LEFT JOIN LATERAL (
-            SELECT oe.season_number, oe.episode_number, oe.absolute_number
-            FROM ordering_entries oe
-            JOIN orderings o ON o.id = oe.ordering_id AND o.is_display
-            WHERE oe.episode_id = e.id
-            ORDER BY oe.part, oe.season_number, oe.episode_number
-            LIMIT 1
-        ) shown ON true
-        LEFT JOIN LATERAL (
-            SELECT c.episode_file_id FROM episode_file_coverage c
-            WHERE c.episode_id = e.id
-            ORDER BY c.part
-            LIMIT 1
-        ) file ON true
         WHERE e.series_id = $1
-        ORDER BY shown.season_number NULLS LAST, shown.episode_number NULLS LAST, e.id
+        ORDER BY e.display_season_number NULLS LAST, e.display_episode_number NULLS LAST, e.id
         "#,
         series_id,
     )

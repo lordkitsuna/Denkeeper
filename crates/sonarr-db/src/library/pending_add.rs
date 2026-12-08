@@ -239,14 +239,9 @@ async fn monitor_rows(
 ) -> Result<Vec<MonitorRow>, sqlx::Error> {
     let rows = sqlx::query!(
         r#"
-        SELECT e.id, shown.season_number AS "season?", shown.episode_number AS "episode?", e.air_date,
-               EXISTS (SELECT 1 FROM episode_file_coverage c WHERE c.episode_id = e.id) AS "has_file!"
+        SELECT e.id, e.display_season_number AS season, e.display_episode_number AS episode,
+               e.air_date, e.episode_file_id IS NOT NULL AS "has_file!"
         FROM episodes e
-        LEFT JOIN LATERAL (
-            SELECT oe.season_number, oe.episode_number FROM ordering_entries oe
-            JOIN orderings o ON o.id = oe.ordering_id AND o.is_display
-            WHERE oe.episode_id = e.id ORDER BY oe.part LIMIT 1
-        ) shown ON true
         WHERE e.series_id = $1
         "#,
         series_id

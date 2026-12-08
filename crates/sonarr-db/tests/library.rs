@@ -578,3 +578,136 @@ async fn history_counts_stay_in_step(pool: PgPool) {
         .unwrap();
     assert!(counts(pool).await.is_empty(), "truncate clears the counts");
 }
+
+/// Fails unless every episode's derived columns (migration 19) equal what
+/// the orderings and coverage say, computed from scratch.
+async fn assert_display_in_step(pool: &PgPool, step: &str) {
+    let drift: Vec<(i32,)> = sqlx::query_as(
+        r"
+        SELECT e.id FROM episodes e
+        LEFT JOIN LATERAL (
+            SELECT oe.season_number, oe.episode_number, oe.absolute_number
+            FROM ordering_entries oe JOIN orderings o ON o.id = oe.ordering_id AND o.is_display
+            WHERE oe.episode_id = e.id ORDER BY oe.part LIMIT 1
+        ) shown ON true
+        LEFT JOIN LATERAL (
+            SELECT oe.absolute_number FROM ordering_entries oe
+            JOIN orderings o ON o.id = oe.ordering_id AND o.kind = 'absolute'
+            WHERE oe.episode_id = e.id AND oe.absolute_number IS NOT NULL
+            ORDER BY o.id, oe.part LIMIT 1
+        ) absolute ON true
+        LEFT JOIN LATERAL (
+            SELECT c.episode_file_id FROM episode_file_coverage c
+            WHERE c.episode_id = e.id ORDER BY c.part LIMIT 1
+        ) file ON true
+        WHERE (e.display_season_number, e.display_episode_number, e.display_absolute_number,
+               e.episode_file_id)
+              IS DISTINCT FROM (shown.season_number, shown.episode_number,
+                                coalesce(absolute.absolute_number, shown.absolute_number),
+                                file.episode_file_id)
+        ",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert!(
+        drift.is_empty(),
+        "after {step}: episodes out of step: {drift:?}"
+    );
+}
+
+/// The display columns follow entries, display switches, absolute
+/// orderings, files and their removal (migration 19's triggers).
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn episode_display_columns_stay_in_step(pool: PgPool) {
+    let mut connection = pool.acquire().await.unwrap();
+    let series = library::insert_series(&mut connection, &new_series("Kim Possible"))
+        .await
+        .unwrap();
+    let first = episode(&mut connection, series, "First").await;
+    let second = episode(&mut connection, series, "Second").await;
+    let aired = ordering(&mut connection, series, "official").await;
+    let dvd = ordering(&mut connection, series, "dvd").await;
+    let absolute = ordering(&mut connection, series, "absolute").await;
+    library::set_display_ordering(&mut connection, series, aired)
+        .await
+        .unwrap();
+    entry(&mut connection, aired, first, 0, (1, 1)).await;
+    // The DVD order splits the second episode in two.
+    entry(&mut connection, dvd, first, 0, (1, 2)).await;
+    entry(&mut connection, dvd, second, 2, (1, 4)).await;
+    entry(&mut connection, dvd, second, 1, (1, 3)).await;
+    assert_display_in_step(&pool, "entries").await;
+
+    let numbers = |pool: PgPool| async move {
+        sqlx::query_as::<_, (i32, Option<i32>, Option<i32>, Option<i32>)>(
+            "SELECT id, display_episode_number, display_absolute_number, episode_file_id
+             FROM episodes ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        numbers(pool.clone()).await,
+        [(first, Some(1), None, None), (second, None, None, None)]
+    );
+
+    library::set_display_ordering(&mut connection, series, dvd)
+        .await
+        .unwrap();
+    assert_display_in_step(&pool, "switching to DVD").await;
+    assert_eq!(
+        numbers(pool.clone()).await,
+        [(first, Some(2), None, None), (second, Some(3), None, None)],
+        "the second episode shows its first part's number"
+    );
+
+    library::replace_entries(
+        &mut connection,
+        absolute,
+        &[NewOrderingEntry {
+            ordering_id: absolute,
+            episode_id: second,
+            part: 0,
+            season_number: 1,
+            episode_number: 2,
+            absolute_number: Some(7),
+        }],
+    )
+    .await
+    .unwrap();
+    assert_display_in_step(&pool, "an absolute ordering").await;
+
+    let file_id =
+        library::insert_episode_file(&mut connection, &file(series, "a"), &[whole(first)])
+            .await
+            .unwrap();
+    assert_display_in_step(&pool, "a file").await;
+    assert_eq!(
+        numbers(pool.clone()).await,
+        [
+            (first, Some(2), None, Some(file_id)),
+            (second, Some(3), Some(7), None)
+        ]
+    );
+
+    library::delete_episode_files(&pool, &[file_id])
+        .await
+        .unwrap();
+    library::replace_entries(&mut connection, dvd, &[])
+        .await
+        .unwrap();
+    assert_display_in_step(&pool, "removing the file and the DVD entries").await;
+    assert_eq!(
+        numbers(pool.clone()).await,
+        [(first, None, None, None), (second, None, Some(7), None)]
+    );
+
+    sqlx::query("UPDATE orderings SET kind = 'alternate' WHERE id = $1")
+        .bind(absolute)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_display_in_step(&pool, "an ordering changing kind").await;
+}

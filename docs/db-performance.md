@@ -20,6 +20,24 @@ The numbers below come from a cloud session (release build, PostgreSQL
 19 with default settings, a few cores). They compare runs on the same
 machine; they aren't a promise about other machines.
 
+## 10d: display numbers and file on the episode row (2026-12-07)
+Migration 19 keeps each episode's display season, episode and absolute
+numbers and its covering file on its row, written only by statement
+triggers on ordering entries, orderings and coverage, plus a generated
+`aired_at`. The library views, Wanted candidates, calendar and monitoring
+read the columns instead of `LATERAL` lookups per row.
+
+| before | after | case |
+|---:|---:|---|
+| 1687 ms | 860 ms | `GET /api/v5/series` |
+| 972 ms | 92 ms | `GET /api/v5/wanted/missing` page 1 |
+| 1345 ms | 431 ms | `GET /api/v5/wanted/cutoff` page 1 |
+| 19.2 ms | 3.2 ms | `GET /api/v5/calendar` one week |
+| 1.9 ms | 0.9 ms | `GET /api/v5/episode?seriesId=` |
+
+Still over: the series list (statistics for every season, 11 MB of
+JSON) and the Wanted lists, which still filter and page in Rust.
+
 ## 10c: history paging (2026-12-07)
 Two fixed sort orders instead of a `CASE` expression; the page's ids come
 from an index-only walk of the new `(date, id)`, `(series_id, date, id)`

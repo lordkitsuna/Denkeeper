@@ -776,6 +776,7 @@ Decision D34. The schema is ours, but no pass had measured it at scale.
 10a (done): the seed, the bench and the baseline (`docs/db-performance.md`).
 10b (done): custom plans per run (G4), foreign key indexes (migration 17).
 10c (done): history paging by index, totals from `history_counts` (migration 18).
+10d (done): display numbers, file and `aired_at` on the episode row (migration 19).
 Then one PR per fix, each re-running the bench.
 
 Method:
