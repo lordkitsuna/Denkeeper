@@ -733,3 +733,8 @@ the import converts.
   the reader only opens a file read-only with `sqlite3` and reads Sonarr's
   tables. Its report is the command's message; a `commands` live topic
   (migration 25) refreshes the page when it finishes.
+
+The reader never uses `SELECT *`: it names the columns it reads
+(EpisodeFiles.MediaInfo alone made the owner's database take minutes).
+Not-imported counts leave out Sonarr's rows that do nothing (a delay
+profile with no delay, a disabled metadata writer).

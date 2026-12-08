@@ -234,9 +234,12 @@ fn series_plan(
         .iter()
         .filter(|episode| episode.series_id == series.id)
         .collect();
+    // Sonarr's title may carry the year already ("War of the Worlds (2019)").
     let name = match series.year {
-        Some(year) => format!("{} ({year})", series.title),
-        None => series.title.clone(),
+        Some(year) if !series.title.ends_with(&format!("({year})")) => {
+            format!("{} ({year})", series.title)
+        }
+        _ => series.title.clone(),
     };
     let tmdb_id = match resolved.get(&series.id) {
         Some(Ok(id)) => Some(*id),

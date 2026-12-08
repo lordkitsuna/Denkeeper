@@ -8,8 +8,9 @@ const SCHEMA: &str = include_str!("../../tests/fixtures/sonarr-v4-schema.sql");
 
 /// Two series: Kim Possible (TMDB id known, one file holding S01E01-E02)
 /// and One Piece (anime, TVDB id only); a tag each, a profile with a
-/// group and a format score, a Torznab indexer and Transmission, and a
-/// delay profile (not imported).
+/// group and a format score, a Torznab indexer and Transmission, a delay
+/// profile with a delay and one without, and a metadata writer that's off
+/// (only the first is reported as not imported).
 pub const ROWS: &str = r#"
 INSERT INTO VersionInfo (Version, AppliedOn, Description) VALUES (214, '2024-05-01 00:00:00', 'x');
 INSERT INTO Tags (Id, Label) VALUES (1, 'anime'), (2, 'cartoons');
@@ -46,7 +47,10 @@ VALUES (1, 1, 'Transmission', 'Transmission',
   '{"host":"localhost","port":9091,"useSsl":false,"urlBase":"/transmission/","username":"user","password":"not-a-real-password","tvCategory":"tv-sonarr","recentTvPriority":"last","olderTvPriority":"first","addPaused":false}',
   'TransmissionSettings', 1, 1, 0, '[]');
 INSERT INTO DelayProfiles (Id, EnableUsenet, EnableTorrent, PreferredProtocol, UsenetDelay, TorrentDelay, "Order", Tags)
-VALUES (1, 1, 1, 1, 0, 0, 2147483647, '[]');
+VALUES (1, 1, 1, 1, 0, 120, 2147483647, '[]'),
+       (2, 1, 1, 1, 0, 0, 1, '[]');
+INSERT INTO Metadata (Id, Enable, Name, Implementation, Settings, ConfigContract)
+VALUES (1, 0, 'Kodi', 'XbmcMetadata', '{}', 'XbmcMetadataSettings');
 "#;
 
 /// A fresh `sonarr.db` in `folder` with `ROWS` and `extra` SQL.
