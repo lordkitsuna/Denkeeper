@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT e.id\n        FROM episodes e\n        JOIN series s ON s.id = e.series_id\n        WHERE e.episode_file_id IS NULL AND e.display_season_number IS NOT NULL\n          -- The first test can use the index; the second is upstream's rule.\n          AND e.aired_at <= $1\n          AND e.aired_at + make_interval(mins => coalesce(s.runtime, 0)) <= $1\n          AND (e.monitored AND s.monitored) = $2\n          AND ($3 OR e.display_season_number >= 1)\n          AND (cardinality($4::int4[]) = 0 OR e.series_id = ANY($4))\n          AND (cardinality($5::int4[]) = 0 OR s.quality_profile_id = ANY($5))\n          AND (cardinality($6::text[]) = 0 OR s.series_type = ANY($6))\n        ORDER BY\n            CASE WHEN $7 = 'searched' AND NOT $8 THEN e.last_search_time END ASC NULLS FIRST,\n            CASE WHEN $7 = 'searched' AND $8 THEN e.last_search_time END DESC NULLS LAST,\n            CASE WHEN $7 = 'series' AND NOT $8 THEN s.sort_title COLLATE \"C\" END ASC,\n            CASE WHEN $7 = 'series' AND $8 THEN s.sort_title COLLATE \"C\" END DESC,\n            CASE WHEN $7 <> 'searched' AND NOT $8 THEN e.aired_at END ASC,\n            CASE WHEN $7 <> 'searched' AND $8 THEN e.aired_at END DESC,\n            CASE WHEN NOT $8 THEN e.id END ASC,\n            CASE WHEN $8 THEN e.id END DESC\n        LIMIT $9 OFFSET $10\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Bool",
+        "Bool",
+        "Int4Array",
+        "Int4Array",
+        "TextArray",
+        "Text",
+        "Bool",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "20e3d48c03afde81f6f27d59bd591484330b99f53b88aaeb77ea5b1b02856f64"
+}

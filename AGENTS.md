@@ -220,8 +220,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     batched API read views (D16); `root_folder.rs` the root folder rows (D17); `pending_add.rs` the add
     choices and upstream's monitoring rules (D18); `monitoring.rs` season and
     episode flags and the display ordering by kind (D19); `match_data.rs`
-    loads what matching reads (D21); `wanted.rs` what the Wanted lists
-    choose from; `calendar.rs` episodes airing in a window.
+    loads what matching reads (D21); `wanted.rs` the Wanted lists' pages
+    (filtered, sorted and paged in SQL); `calendar.rs` episodes airing in a window.
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

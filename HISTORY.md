@@ -516,3 +516,14 @@ calendar window, files and missing episodes. `episode_views`,
 the columns with a from-scratch computation after entries, display and
 kind switches, an absolute ordering, a file and removals. Wanted missing
 972 → 92 ms, series list 1.7 → 0.86 s.
+
+## 2026-12-07: Step 10e, Wanted lists in SQL (cloud session)
+`wanted_candidates` gave way to `missing_page` and `cutoff_page`
+(`WantedFilter`, `WantedOrder`, `WantedSort`): filters, upstream's sort
+keys (byte order for titles, as the Rust sort had), id tiebreaks and
+paging in SQL. The route works out `CutoffQualities` (profile, quality,
+rank) from the profiles; migration 20 adds a generated
+`episode_files.quality_id` read the way `file_quality` reads it, and an
+index of numbered episodes with files by air time. API tests add a page
+past the end (total kept) and the other sort keys. Missing 92 → 17 ms,
+cutoff 431 → 73 ms (still over; see docs/db-performance.md).

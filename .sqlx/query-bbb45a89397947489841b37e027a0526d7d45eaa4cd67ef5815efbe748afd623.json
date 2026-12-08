@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT count(*) AS \"count!\"\n        FROM episodes e\n        JOIN series s ON s.id = e.series_id\n        WHERE e.episode_file_id IS NULL AND e.display_season_number IS NOT NULL\n          -- The first test can use the index; the second is upstream's rule.\n          AND e.aired_at <= $1\n          AND e.aired_at + make_interval(mins => coalesce(s.runtime, 0)) <= $1\n          AND (e.monitored AND s.monitored) = $2\n          AND ($3 OR e.display_season_number >= 1)\n          AND (cardinality($4::int4[]) = 0 OR e.series_id = ANY($4))\n          AND (cardinality($5::int4[]) = 0 OR s.quality_profile_id = ANY($5))\n          AND (cardinality($6::text[]) = 0 OR s.series_type = ANY($6))\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Bool",
+        "Bool",
+        "Int4Array",
+        "Int4Array",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "bbb45a89397947489841b37e027a0526d7d45eaa4cd67ef5815efbe748afd623"
+}

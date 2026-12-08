@@ -53,4 +53,6 @@ pub use series::{
     set_series_choices, set_series_external_id, set_series_tags, update_series,
     update_series_metadata,
 };
-pub use wanted::{WantedCandidate, wanted_candidates};
+pub use wanted::{
+    CutoffQualities, WantedFilter, WantedOrder, WantedPage, WantedSort, cutoff_page, missing_page,
+};

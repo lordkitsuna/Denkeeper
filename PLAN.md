@@ -777,6 +777,7 @@ Decision D34. The schema is ours, but no pass had measured it at scale.
 10b (done): custom plans per run (G4), foreign key indexes (migration 17).
 10c (done): history paging by index, totals from `history_counts` (migration 18).
 10d (done): display numbers, file and `aired_at` on the episode row (migration 19).
+10e (done): Wanted lists in SQL, typed `episode_files.quality_id` (migration 20).
 Then one PR per fix, each re-running the bench.
 
 Method:
