@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Quality</h1></div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if !errors.is_empty() %}<div class="alert danger" role="alert">{% for error in errors %}<div>{{ error }}</div>{% endfor %}</div>{% endif %}
+  <p class="help">The names shown for each quality. In v5, sizes belong to each profile's qualities (Settings &gt; Profiles).</p>
+  <form action="{{ action }}" method="post" class="form-page">
+    <table class="list">
+      <thead><tr><th>Quality</th><th>Title</th></tr></thead>
+      <tbody>
+        {% for (definition_id, quality, title) in rows %}
+        <tr><td>{{ quality }}</td><td><input type="text" name="title.{{ definition_id }}" value="{{ title }}" aria-label="Title for {{ quality }}"></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div class="form-actions"><button class="button primary" type="submit">Save</button></div>
+  </form>
+</div>
+{% endblock %}
