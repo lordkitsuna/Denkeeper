@@ -1,6 +1,6 @@
 //! [`DownloadClientItem`]: one download as the client reports it.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Upstream's `DownloadClientItem`, without the client info it carries
 /// (the caller knows which client it asked).
@@ -18,6 +18,10 @@ pub struct DownloadClientItem {
     pub remaining_size: i64,
     pub remaining_time: Option<Duration>,
     pub seed_ratio: Option<f64>,
+    /// When the client got it.
+    pub added: Option<SystemTime>,
+    /// How long it has seeded.
+    pub seeding_time: Option<Duration>,
     pub status: DownloadItemStatus,
     /// The client's error or warning text.
     pub message: Option<String>,
@@ -54,4 +58,18 @@ impl DownloadItemStatus {
             Self::Warning => "warning",
         }
     }
+}
+
+/// The folders a client keeps sonarr-rs' downloads in, as the client sees
+/// them (D15): `completed` only when a directory or category folder is
+/// set, so it holds nothing else.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClientFolders {
+    pub completed: Option<String>,
+    /// Where unfinished downloads sit (Transmission's incomplete folder),
+    /// shared with everything else in the client.
+    pub incomplete: Option<String>,
+    /// The name of every download in the client, sonarr-rs' or not: what an
+    /// entry of `incomplete` may belong to.
+    pub all_names: Vec<String>,
 }

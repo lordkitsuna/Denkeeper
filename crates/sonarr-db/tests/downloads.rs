@@ -378,3 +378,111 @@ async fn scheduled_tasks_run_once_per_interval(pool: PgPool) {
         "other task untouched: {other:?}"
     );
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn cleanup_reads_what_became_of_each_download(pool: PgPool) {
+    let client = downloads::insert_download_client(&pool, &definition("Transmission"))
+        .await
+        .unwrap();
+    let (series_id, episodes) = series_with_episodes(&pool).await;
+    downloads::apply_poll(
+        &pool,
+        client,
+        "torrent",
+        &[
+            update("AAA", "Droned.S01E01E02", None),
+            update("BBB", "Something.Else", None),
+        ],
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE tracked_downloads SET series_id = $1, state = 'imported' WHERE download_id = 'AAA'",
+    )
+    .bind(series_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut files = Vec::new();
+    for (episode, name) in episodes.iter().zip(["S01E01.mkv", "S01E02.mkv"]) {
+        let mut connection = pool.acquire().await.unwrap();
+        let file = library::insert_episode_file(
+            &mut connection,
+            &library::NewEpisodeFile {
+                series_id,
+                relative_path: name.to_owned(),
+                size: 10,
+                scene_name: None,
+                release_group: None,
+                quality: json!({"quality": {"id": 3}, "revision": {"version": 1, "real": 0}}),
+            },
+            &[library::Coverage {
+                episode_id: *episode,
+                part: 0,
+            }],
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO download_files (tracked_download_id, relative_path, size, state, episode_file_id)
+             SELECT id, $1, 10, 'imported', $2 FROM tracked_downloads WHERE download_id = 'AAA'",
+        )
+        .bind(name)
+        .bind(file)
+        .execute(&pool)
+        .await
+        .unwrap();
+        files.push(file);
+    }
+    let outcome = |id: &str| {
+        let pool = pool.clone();
+        let id = id.to_owned();
+        async move {
+            downloads::download_outcomes(&pool, client)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|outcome| outcome.download_id == id)
+        }
+    };
+    let both = outcome("AAA").await.unwrap();
+    assert_eq!(
+        (both.imported, both.in_library, both.has_series),
+        (2, 2, true)
+    );
+    let nothing = outcome("BBB").await.unwrap();
+    assert_eq!(
+        (nothing.state.as_str(), nothing.imported, nothing.has_series),
+        ("downloading", 0, false)
+    );
+
+    let mut paths = downloads::library_file_paths(&pool).await.unwrap();
+    paths.sort();
+    assert_eq!(paths, ["/tv/Droned/S01E01.mkv", "/tv/Droned/S01E02.mkv"]);
+
+    // An upgrade replaces one file: one still in the library.
+    sqlx::query("DELETE FROM episode_files WHERE id = $1")
+        .bind(files[0])
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(outcome("AAA").await.unwrap().in_library, 1);
+    // Deleting the series clears the rest and the series.
+    sqlx::query("DELETE FROM series WHERE id = $1")
+        .bind(series_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let gone = outcome("AAA").await.unwrap();
+    assert_eq!(
+        (gone.imported, gone.in_library, gone.has_series),
+        (2, 0, false)
+    );
+
+    // A download the client no longer lists isn't read.
+    sqlx::query("UPDATE tracked_downloads SET gone_at = now() WHERE download_id = 'BBB'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(outcome("BBB").await.is_none());
+}

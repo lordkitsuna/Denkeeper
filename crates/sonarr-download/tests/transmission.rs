@@ -708,3 +708,66 @@ async fn add_sends_the_indexer_seed_goals() {
     assert_eq!(set[0]["seedIdleLimit"], json!(120));
     assert_eq!(set[0]["seedIdleMode"], json!(1));
 }
+
+#[tokio::test]
+async fn folders_are_the_set_ones_and_the_incomplete_folder() {
+    // Nothing set: Transmission's own folder holds everything, so no
+    // folder counts as sonarr-rs'.
+    let setup = Setup::new().await;
+    setup.torrents(vec![queued()]);
+    let folders = setup.client().folders().await.expect("folders");
+    assert_eq!(folders.completed, None);
+    assert_eq!(folders.incomplete, None, "the incomplete folder is off");
+    assert_eq!(folders.all_names, [TITLE]);
+
+    let mut setup = Setup::new().await;
+    setup.tv_directory();
+    setup.with_fake(|fake| {
+        fake.config.insert(
+            "incomplete-dir".to_owned(),
+            json!("C:/Downloads/Incomplete"),
+        );
+        fake.config
+            .insert("incomplete-dir-enabled".to_owned(), json!(true));
+    });
+    let folders = setup.client().folders().await.expect("folders");
+    assert_eq!(
+        folders.completed.as_deref(),
+        Some("C:/Downloads/Finished/sonarr")
+    );
+    assert_eq!(
+        folders.incomplete.as_deref(),
+        Some("C:/Downloads/Incomplete")
+    );
+
+    // A category is a subfolder before Transmission 4, a label after.
+    let mut setup = Setup::new().await;
+    setup.tv_category();
+    setup.version("3.00");
+    let folders = setup.client().folders().await.expect("folders");
+    assert_eq!(
+        folders.completed.as_deref(),
+        Some("C:/Downloads/Finished/transmission/sonarr")
+    );
+    setup.version("4.0.6");
+    let folders = setup.client().folders().await.expect("folders");
+    assert_eq!(folders.completed, None);
+}
+
+#[tokio::test]
+async fn items_say_when_they_were_added_and_how_long_they_seeded() {
+    let setup = Setup::new().await;
+    let mut done = completed(&Completed::default());
+    done["addedDate"] = json!(1_700_000_000);
+    setup.torrents(vec![done, queued()]);
+    let items = setup.client().items().await.expect("items");
+    assert_eq!(
+        items[0].added,
+        Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000))
+    );
+    assert_eq!(
+        items[0].seeding_time,
+        Some(std::time::Duration::from_secs(3600))
+    );
+    assert_eq!(items[1].added, None, "0 means unknown");
+}

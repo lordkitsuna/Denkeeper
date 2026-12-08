@@ -1,9 +1,11 @@
 //! Download clients and tracked downloads (docs/DECISIONS.md D8, D22).
 
+mod cleanup;
 mod download_client;
 mod download_file;
 mod tracked_download;
 
+pub use cleanup::{DownloadOutcome, download_outcomes, library_file_paths};
 pub use download_client::{
     DownloadClientDefinition, DownloadClientRow, delete_download_clients, download_client,
     download_clients, insert_download_client, record_poll, update_download_client,

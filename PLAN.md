@@ -849,10 +849,30 @@ blocklist).
   then import, as a queued command (`ImportSonarr`).
 Step 11 is complete.
 
+## Step 12: download folder cleanup (D15)
+What in the client and its folders no longer serves the library, each
+with a reason; never removed automatically.
+- 12a, the list (read-only): items gain `added` and `seeding_time`;
+  `DownloadClient::folders()` (the set directory or category folder, the
+  incomplete folder, every torrent's name); `downloads/cleanup.rs` gives
+  each finished item a reason: superseded (all its imported files
+  upgraded away), removed from the library (its series deleted), never
+  imported (failed, ignored, all skipped), unknown (not tracked), or a
+  leftover (nothing in the client owns it). Items still downloading or
+  being handled, and anything hardlinked to a library file (inode
+  check), stay off.
+- 12b, the page: `/activity/cleanup` (UI routes, not `/api/v5`), the
+  list with size, age, ratio and seeding time; the user ticks items and
+  confirms. Torrents go through the client's API with their data;
+  leftovers are deleted as files.
+- 12c, health checks: the completed folder shared with other categories,
+  downloading and completed folders the same, the library on another
+  filesystem (hardlinks fail).
+
 ## Later steps (order to be confirmed)
 Done: cutoff unmet search (`CutoffUnmetEpisodeSearch`: the Cutoff Unmet
 list's episodes for the same filters, minus the queue, searched a season
 at a time, longest-unsearched first; "Search All" on its page).
-Then: download folder cleanup (D15); more download
+Then: more download
 clients (qBittorrent, SABnzbd, NZBGet); notifications; delay profiles; language and
 indexer flag conditions.

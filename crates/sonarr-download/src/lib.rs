@@ -14,7 +14,7 @@ pub use transmission::Transmission;
 
 pub use download_client::{AddRequest, DownloadClient, DownloadSource, RemoveData, SeedGoal};
 pub use download_client_error::DownloadClientError;
-pub use download_client_item::{DownloadClientItem, DownloadItemStatus};
+pub use download_client_item::{ClientFolders, DownloadClientItem, DownloadItemStatus};
 pub use implementation::{DownloadProtocol, Implementation, find_implementation, implementations};
 pub use torrent_fetch::fetch_torrent;
 pub use torrent_info::{TorrentInfoError, info_hash_from_magnet, info_hash_from_torrent};

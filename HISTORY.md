@@ -713,3 +713,23 @@ library (`sonarr_real`): every case far under budget (series list 27 ms,
 the rest under 6 ms). Tests: the handler grabs only the episode below
 its cutoff, skips unmonitored, and leaves queued episodes; the UI queues
 the command and shows the notice.
+
+## 2026-12-08: Step 12a, the download cleanup list (cloud session)
+D15's list, read-only. `DownloadClientItem` gains `added` (Transmission's
+`addedDate`) and `seeding_time`; `DownloadClient::folders()` returns the
+set directory or Transmission 3 category folder (`None` when only a
+label or nothing is set, since Transmission's own folder holds others'
+downloads), the incomplete folder when enabled, and every torrent's
+name. `sonarr_db::downloads::download_outcomes` counts each listed
+download's imported files and those still in the library;
+`library_file_paths` gives every episode file's path.
+`downloads/cleanup.rs`: `reason_for` (superseded, removed from the
+library, never imported, unknown; nothing while downloading or still
+the queue's), `cleanup_list` over enabled clients, and a blocking pass
+that drops anything hardlinked to a library file (device and inode) and
+lists leftovers in the folders (hidden files and names of any torrent,
+`.part` stripped, are skipped). A client that doesn't answer or a
+folder this machine can't read is reported, not an error. Tests: the
+reasons; hardlinks, owned and stray entries on a temp folder; the fake
+Transmission's folders and the new item fields; the outcomes as files
+are upgraded and the series deleted.

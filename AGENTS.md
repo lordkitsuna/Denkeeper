@@ -95,7 +95,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
     `failed.rs` (failing a download: blocklist, history, redownload; D26),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
-    (upstream's checks deciding a tracked download's state; D8, D22).
+    (upstream's checks deciding a tracked download's state; D8, D22),
+    `cleanup.rs` (the download folder cleanup list, D15).
   - `src/import/`: `media_files.rs` (video files of a folder, samples,
     season folder names), `import_decision.rs` (upstream's import
     specifications per file), `transfer.rs` (hardlink or copy, move, via a
