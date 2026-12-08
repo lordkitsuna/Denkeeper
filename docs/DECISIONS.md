@@ -765,3 +765,8 @@ it finds.
 - v5's `HealthCheckReason` is a closed enum. Checks of our own (D15's
   folder checks) use the closest existing reason and say the specifics
   in `message`, so clients never meet an unknown value.
+- D15's folder checks need the client's folders. The download poll
+  stores them (`download_clients.folders`, migration 26) at most every
+  15 minutes, so health still reads only stored state. A client whose
+  last poll failed gets `DownloadClientCheck`'s error and no folder
+  warnings from stale data.

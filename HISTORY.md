@@ -774,6 +774,22 @@ burst is glibc heap fragmentation; a pool idle timeout was tried and
 does nothing (sqlx reuses idle connections FIFO, so none idles out).
 `docs/sonarr-rs.example.service` sets `GLIBC_TUNABLES` (2 arenas,
 earlier trim: 104 → 64 MiB after the burst).
+
+## 2026-12-08: Step 12c2, D15's folder checks (cloud session)
+`ClientFolders.foreign_in_completed`: torrents in the sonarr-rs folder
+that `client_items` doesn't count as ours (another label). Migration 26:
+`download_clients.folders` and `folders_checked_at`; the poll stores
+`{completed, incomplete, foreign}` at most every 15 minutes
+(`record_folders`, `folders_due`, `client_folders`). Health gains
+upstream's `DownloadClientRootFolderCheck` (downloads in or under a
+root folder) and D15's three, all reason `downloadClientRootFolder`
+(D36): folder shared with other labels, incomplete folder overlapping
+the finished one, finished folder on another filesystem from a library
+root folder (`st_dev`; imports then copy instead of hardlinking). Clients
+whose last poll failed are skipped. Step 12 is complete. Tests: each
+check; stored folders read back; the fake Transmission's foreign
+torrents; a poll storing folders, the health warning they cause, and no
+re-read within 15 minutes.
 ## 2026-12-08: Step 12b, Activity > Cleanup (cloud session)
 `/activity/cleanup` (UI routes, D15; in the sidebar under Activity)
 lists `cleanup_list` with reason, size, added date, ratio, seeding time

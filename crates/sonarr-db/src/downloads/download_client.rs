@@ -244,3 +244,40 @@ pub async fn record_poll(pool: &PgPool, id: i32, error: Option<&str>) -> Result<
     .await?;
     Ok(())
 }
+
+/// Stores what the poll learnt about a client's folders (migration 26).
+pub async fn record_folders(pool: &PgPool, id: i32, folders: &Value) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE download_clients SET folders = $2, folders_checked_at = now() WHERE id = $1",
+        id,
+        folders
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Whether a client's folders were last read longer than `minutes` ago,
+/// or never.
+pub async fn folders_due(pool: &PgPool, id: i32, minutes: i32) -> Result<bool, sqlx::Error> {
+    let due = sqlx::query_scalar!(
+        r#"
+        SELECT folders_checked_at IS NULL
+               OR folders_checked_at < now() - make_interval(mins => $2) AS "due!"
+        FROM download_clients WHERE id = $1
+        "#,
+        id,
+        minutes
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(due.unwrap_or(false))
+}
+
+/// Each client's stored folders, by id (`None` until a poll has read them).
+pub async fn client_folders(pool: &PgPool) -> Result<Vec<(i32, Option<Value>)>, sqlx::Error> {
+    let rows = sqlx::query!("SELECT id, folders FROM download_clients ORDER BY id")
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.into_iter().map(|row| (row.id, row.folders)).collect())
+}

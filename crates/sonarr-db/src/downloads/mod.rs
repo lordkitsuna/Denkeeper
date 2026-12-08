@@ -7,8 +7,9 @@ mod tracked_download;
 
 pub use cleanup::{DownloadOutcome, download_outcomes, library_file_paths};
 pub use download_client::{
-    DownloadClientDefinition, DownloadClientRow, delete_download_clients, download_client,
-    download_clients, insert_download_client, record_poll, update_download_client,
+    DownloadClientDefinition, DownloadClientRow, client_folders, delete_download_clients,
+    download_client, download_clients, folders_due, insert_download_client, record_folders,
+    record_poll, update_download_client,
 };
 pub use download_file::{DownloadFile, download_files, set_download_file};
 pub use tracked_download::{

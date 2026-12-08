@@ -45,4 +45,7 @@ are reported as not imported; episodes match by a unique title first;
 a stale TMDB id is found again by TVDB or IMDb id. Cutoff unmet search
 is done (`CutoffUnmetEpisodeSearch`, "Search All" on its page). Step 12,
 download folder cleanup (D15): 12a the read-only list, 12b the
+Activity > Cleanup page and removal, 12c1 health checks (D36), 12c2
+D15's folder checks: step 12 is complete. Next: the later steps
+(PLAN.md): more download clients, notifications, delay profiles.
 Activity > Cleanup page and removal. Next: 12c, the health checks.

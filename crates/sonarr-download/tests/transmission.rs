@@ -771,3 +771,24 @@ async fn items_say_when_they_were_added_and_how_long_they_seeded() {
     );
     assert_eq!(items[1].added, None, "0 means unknown");
 }
+
+#[tokio::test]
+async fn other_labels_in_the_folder_are_foreign() {
+    let mut setup = Setup::new().await;
+    setup.tv_category();
+    setup.tv_directory();
+    let mut ours = completed(&Completed::default());
+    ours["downloadDir"] = json!("C:/Downloads/Finished/sonarr");
+    ours["labels"] = json!(["sonarr"]);
+    let mut theirs = completed(&Completed::default());
+    theirs["hashString"] = json!("OTHER");
+    theirs["name"] = json!("Some.Movie.2024");
+    theirs["downloadDir"] = json!("C:/Downloads/Finished/sonarr");
+    theirs["labels"] = json!(["radarr"]);
+    let mut elsewhere = theirs.clone();
+    elsewhere["hashString"] = json!("ELSEWHERE");
+    elsewhere["downloadDir"] = json!("C:/Downloads/Finished/movies");
+    setup.torrents(vec![ours, theirs, elsewhere]);
+    let folders = setup.client().folders().await.expect("folders");
+    assert_eq!(folders.foreign_in_completed, ["Some.Movie.2024"]);
+}

@@ -76,6 +76,8 @@ pub struct RootFolderState {
     pub path: String,
     pub exists: bool,
     pub empty: bool,
+    /// The filesystem it's on (`st_dev`), where readable.
+    pub device: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +86,19 @@ pub struct ClientState {
     pub enabled: bool,
     /// The last poll's error, if it failed.
     pub poll_error: Option<String>,
+    /// What the poll last read of its folders (migration 26), if anything.
+    pub folders: Option<FolderState>,
+}
+
+/// A client's folders as the poll stored them, and the filesystem of the
+/// completed one as seen from here.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FolderState {
+    pub completed: Option<String>,
+    pub incomplete: Option<String>,
+    /// Other categories' downloads in `completed`.
+    pub foreign: Vec<String>,
+    pub completed_device: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,7 +127,10 @@ impl IndexerState {
 pub struct HealthInput {
     pub now: DateTime<Utc>,
     pub api_key_length: usize,
+    /// Root folders holding series.
     pub root_folders: Vec<RootFolderState>,
+    /// Every root folder the user added.
+    pub stored_root_folders: Vec<String>,
     pub clients: Vec<ClientState>,
     pub indexers: Vec<IndexerState>,
 }
@@ -127,6 +145,10 @@ pub fn run_checks(input: &HealthInput) -> Vec<HealthIssue> {
         indexer_search_check(input),
         indexer_status_check(input),
         root_folder_check(input),
+        download_client_root_folder_check(input),
+        download_folder_shared_check(input),
+        incomplete_folder_check(input),
+        download_filesystem_check(input),
     ]
     .into_iter()
     .flatten()
@@ -326,6 +348,118 @@ fn root_folder_check(input: &HealthInput) -> Option<HealthIssue> {
     }
 }
 
+/// Clients that answered their last poll, with their folders.
+fn working_clients(input: &HealthInput) -> impl Iterator<Item = (&ClientState, &FolderState)> {
+    input.clients.iter().filter_map(|client| {
+        (client.enabled && client.poll_error.is_none())
+            .then_some(client.folders.as_ref())
+            .flatten()
+            .map(|folders| (client, folders))
+    })
+}
+
+/// `a` and `b` are the same folder or one holds the other.
+fn overlapping(a: &str, b: &str) -> bool {
+    let (a, b) = (disk::clean_path(a), disk::clean_path(b));
+    a == b || disk::is_parent_path(&a, &b) || disk::is_parent_path(&b, &a)
+}
+
+/// Upstream's `DownloadClientRootFolderCheck`: downloads land in a root
+/// folder (or a folder inside one).
+fn download_client_root_folder_check(input: &HealthInput) -> Option<HealthIssue> {
+    working_clients(input).find_map(|(client, folders)| {
+        let completed = disk::clean_path(folders.completed.as_deref()?);
+        let root = input
+            .stored_root_folders
+            .iter()
+            .find(|root| **root == completed || disk::is_parent_path(root, &completed))?;
+        Some(HealthIssue::new(
+            "DownloadClientRootFolderCheck",
+            IssueKind::Warning,
+            "downloadClientRootFolder",
+            format!(
+                "Download client {} places downloads in the root folder {root}. You should not download to a root folder.",
+                client.name
+            ),
+            "#downloads-in-root-folder",
+        ))
+    })
+}
+
+// D15's folder checks. v5 has no reasons of their own, so they use the
+// closest, `downloadClientRootFolder` (D36), and say the rest in the message.
+
+/// The client's sonarr-rs folder also holds other categories' downloads:
+/// the cleanup list can't tell them apart.
+fn download_folder_shared_check(input: &HealthInput) -> Option<HealthIssue> {
+    working_clients(input).find_map(|(client, folders)| {
+        let completed = folders.completed.as_deref()?;
+        let first = folders.foreign.first()?;
+        let more = folders.foreign.len() - 1;
+        Some(HealthIssue::new(
+            "DownloadClientFolderSharedCheck",
+            IssueKind::Warning,
+            "downloadClientRootFolder",
+            format!(
+                "Download client {}'s folder {completed} also holds other downloads ({first}{}). Give {APP_NAME} a folder of its own so Activity > Cleanup only lists its own downloads.",
+                client.name,
+                if more > 0 { format!(" and {more} more") } else { String::new() }
+            ),
+            "#downloads-in-root-folder",
+        ))
+    })
+}
+
+/// Unfinished downloads sit in (or around) the finished folder, so partial
+/// files mix with finished ones.
+fn incomplete_folder_check(input: &HealthInput) -> Option<HealthIssue> {
+    working_clients(input).find_map(|(client, folders)| {
+        let completed = folders.completed.as_deref()?;
+        let incomplete = folders.incomplete.as_deref()?;
+        overlapping(completed, incomplete).then(|| {
+            HealthIssue::new(
+                "DownloadClientIncompleteFolderCheck",
+                IssueKind::Warning,
+                "downloadClientRootFolder",
+                format!(
+                    "Download client {} keeps unfinished downloads in {incomplete}, which overlaps its finished folder {completed}. Use separate folders.",
+                    client.name
+                ),
+                "#downloads-in-root-folder",
+            )
+        })
+    })
+}
+
+/// The download folder and a library folder are on different filesystems:
+/// imports can't be hardlinked, so seeding torrents are copied and take
+/// twice the space.
+fn download_filesystem_check(input: &HealthInput) -> Option<HealthIssue> {
+    working_clients(input).find_map(|(client, folders)| {
+        let completed = folders.completed.as_deref()?;
+        let device = folders.completed_device?;
+        let apart: Vec<&str> = input
+            .root_folders
+            .iter()
+            .filter(|root| root.device.is_some_and(|other| other != device))
+            .map(|root| root.path.as_str())
+            .collect();
+        (!apart.is_empty()).then(|| {
+            HealthIssue::new(
+                "DownloadClientFilesystemCheck",
+                IssueKind::Warning,
+                "downloadClientRootFolder",
+                format!(
+                    "Download client {}'s folder {completed} is on a different filesystem from {}: imports are copied instead of hardlinked, so seeding downloads take twice the space.",
+                    client.name,
+                    apart.join(" | ")
+                ),
+                "#downloads-in-root-folder",
+            )
+        })
+    })
+}
+
 /// The root folder each series path sits in: the deepest stored root
 /// folder holding it, else the path's parent (upstream's
 /// `GetBestRootFolderPath`). Distinct, in first-seen order.
@@ -364,30 +498,43 @@ pub async fn health_report(
         .collect();
     let series_paths = sonarr_db::library::series_paths(pool).await?;
     let folders = series_root_folders(&roots, &series_paths);
-    let root_folders = tokio::task::spawn_blocking(move || {
-        folders
+    let stored = sonarr_db::downloads::client_folders(pool).await?;
+    let mut clients: Vec<ClientState> = sonarr_db::downloads::download_clients(pool)
+        .await?
+        .into_iter()
+        .map(|client| ClientState {
+            folders: stored
+                .iter()
+                .find(|(id, _)| *id == client.id)
+                .and_then(|(_, folders)| folders.as_ref())
+                .map(stored_folders),
+            name: client.definition.name,
+            enabled: client.definition.enable,
+            poll_error: client.poll_error,
+        })
+        .collect();
+    let (root_folders, clients) = tokio::task::spawn_blocking(move || {
+        let root_folders = folders
             .into_iter()
             .map(|path| {
                 let entries = std::fs::read_dir(&path);
                 RootFolderState {
                     exists: std::path::Path::new(&path).is_dir(),
                     empty: entries.is_ok_and(|mut entries| entries.next().is_none()),
+                    device: device(&path),
                     path,
                 }
             })
-            .collect()
+            .collect();
+        for client in &mut clients {
+            if let Some(folders) = &mut client.folders {
+                folders.completed_device = folders.completed.as_deref().and_then(device);
+            }
+        }
+        (root_folders, clients)
     })
     .await
     .unwrap_or_default();
-    let clients = sonarr_db::downloads::download_clients(pool)
-        .await?
-        .into_iter()
-        .map(|client| ClientState {
-            name: client.definition.name,
-            enabled: client.definition.enable,
-            poll_error: client.poll_error,
-        })
-        .collect();
     let statuses = sonarr_db::indexers::indexer_statuses(pool).await?;
     let indexers = sonarr_db::indexers::indexers(pool)
         .await?
@@ -408,9 +555,41 @@ pub async fn health_report(
         now: Utc::now(),
         api_key_length,
         root_folders,
+        stored_root_folders: roots,
         clients,
         indexers,
     }))
+}
+
+/// The poll's stored `{"completed", "incomplete", "foreign"}`.
+fn stored_folders(value: &serde_json::Value) -> FolderState {
+    let text = |key: &str| value[key].as_str().map(str::to_owned);
+    FolderState {
+        completed: text("completed"),
+        incomplete: text("incomplete"),
+        foreign: value["foreign"]
+            .as_array()
+            .map(|names| {
+                names
+                    .iter()
+                    .filter_map(|name| name.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        completed_device: None,
+    }
+}
+
+/// The filesystem `path` is on; `None` where it can't be read (or off Unix).
+#[cfg(unix)]
+fn device(path: &str) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|meta| meta.dev())
+}
+
+#[cfg(not(unix))]
+fn device(_path: &str) -> Option<u64> {
+    None
 }
 
 #[cfg(test)]
@@ -436,11 +615,19 @@ mod tests {
                 path: "/tv".to_owned(),
                 exists: true,
                 empty: false,
+                device: Some(1),
             }],
+            stored_root_folders: vec!["/tv".to_owned()],
             clients: vec![ClientState {
                 name: "Transmission".to_owned(),
                 enabled: true,
                 poll_error: None,
+                folders: Some(FolderState {
+                    completed: Some("/downloads/tv".to_owned()),
+                    incomplete: Some("/downloads/incomplete".to_owned()),
+                    foreign: Vec::new(),
+                    completed_device: Some(1),
+                }),
             }],
             indexers: vec![indexer("Jackett"), indexer("Nyaa")],
         }
@@ -515,6 +702,7 @@ mod tests {
             path: "/anime".to_owned(),
             exists: true,
             empty: true,
+            device: Some(1),
         });
         assert_eq!(run_checks(&input)[0].message, "Empty root folder: /anime");
         input.root_folders[0].exists = false;
@@ -529,6 +717,64 @@ mod tests {
         assert_eq!(
             run_checks(&input)[0].message,
             "Multiple root folders are missing: /tv | /anime"
+        );
+    }
+
+    #[test]
+    fn download_folders_inside_the_library_shared_overlapping_or_apart() {
+        fn folders(input: &mut HealthInput) -> &mut FolderState {
+            input.clients[0].folders.as_mut().unwrap()
+        }
+        let mut input = healthy();
+        folders(&mut input).completed = Some("/tv/downloads/".to_owned());
+        let issues = run_checks(&input);
+        assert_eq!(issues[0].source, "DownloadClientRootFolderCheck");
+        assert_eq!(
+            issues[0].message,
+            "Download client Transmission places downloads in the root folder /tv. You should not download to a root folder."
+        );
+
+        let mut input = healthy();
+        folders(&mut input).foreign = vec!["Movie.2024".to_owned(), "Other".to_owned()];
+        let issues = run_checks(&input);
+        assert_eq!(issues[0].source, "DownloadClientFolderSharedCheck");
+        assert!(
+            issues[0].message.contains("(Movie.2024 and 1 more)"),
+            "{}",
+            issues[0].message
+        );
+
+        let mut input = healthy();
+        folders(&mut input).incomplete = Some("/downloads/tv/.incomplete".to_owned());
+        assert_eq!(
+            run_checks(&input)[0].source,
+            "DownloadClientIncompleteFolderCheck"
+        );
+
+        let mut input = healthy();
+        folders(&mut input).completed_device = Some(2);
+        let issues = run_checks(&input);
+        assert_eq!(issues[0].source, "DownloadClientFilesystemCheck");
+        assert_eq!(issues[0].reason, "downloadClientRootFolder");
+
+        // A client whose last poll failed gets DownloadClientCheck's error
+        // only, not folder warnings from stale data.
+        input.clients[0].poll_error = Some("refused".to_owned());
+        let sources: Vec<_> = run_checks(&input).iter().map(|i| i.source).collect();
+        assert_eq!(sources, ["DownloadClientCheck"]);
+    }
+
+    #[test]
+    fn stored_folders_read_back() {
+        let stored = serde_json::json!({"completed": "/d", "incomplete": null, "foreign": ["a"]});
+        assert_eq!(
+            stored_folders(&stored),
+            FolderState {
+                completed: Some("/d".to_owned()),
+                incomplete: None,
+                foreign: vec!["a".to_owned()],
+                completed_device: None,
+            }
         );
     }
 

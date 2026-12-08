@@ -95,17 +95,36 @@ impl Transmission {
         let incomplete = config
             .incomplete_dir
             .filter(|dir| config.incomplete_dir_enabled && !dir.trim().is_empty());
-        let all_names = self
-            .rpc
-            .torrents()
-            .await?
-            .into_iter()
-            .map(|torrent| torrent.name)
-            .collect();
+        let torrents = self.rpc.torrents().await?;
+        let ours: Vec<String> = client_items(&ItemsContext {
+            settings: &self.settings,
+            supports_labels,
+            download_directory: completed.as_deref(),
+            remove_completed_downloads: false,
+            config: None,
+            torrents: &torrents,
+        })
+        .into_iter()
+        .map(|item| item.download_id)
+        .collect();
+        let foreign_in_completed = completed
+            .as_deref()
+            .map(|folder| {
+                torrents
+                    .iter()
+                    .filter(|torrent| {
+                        os_path::contains(folder, &torrent.download_dir)
+                            && !ours.contains(&torrent.hash_string.to_uppercase())
+                    })
+                    .map(|torrent| torrent.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(ClientFolders {
             completed,
             incomplete,
-            all_names,
+            all_names: torrents.into_iter().map(|torrent| torrent.name).collect(),
+            foreign_in_completed,
         })
     }
 

@@ -5116,3 +5116,70 @@ async fn history_keeps_a_quality_model_whole(pool: PgPool) {
     assert_eq!(read[0].quality, quality);
     assert_eq!(read[0].event_type, "grabbed");
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn the_poll_stores_client_folders_for_the_health_checks(pool: PgPool) {
+    library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let fake = transmission_support::FakeTransmission::start().await;
+    // Transmission 3: the category is a subfolder of the download folder,
+    // and the incomplete folder sits inside it.
+    fake.with(|fake| {
+        fake.version = "3.00".to_owned();
+        fake.config.insert(
+            "incomplete-dir".to_owned(),
+            json!("C:/Downloads/Finished/transmission/tv-sonarr/.incomplete"),
+        );
+        fake.config
+            .insert("incomplete-dir-enabled".to_owned(), json!(true));
+    });
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient?skipTesting=true",
+        Some(transmission_client(fake.port, "")),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let stored: Value = sqlx::query_scalar("SELECT folders FROM download_clients")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        stored,
+        json!({
+            "completed": "C:/Downloads/Finished/transmission/tv-sonarr",
+            "incomplete": "C:/Downloads/Finished/transmission/tv-sonarr/.incomplete",
+            "foreign": []
+        })
+    );
+    let health = send(&app, "GET", "/api/v5/health", None).await;
+    let incomplete = health
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["source"] == "DownloadClientIncompleteFolderCheck")
+        .unwrap_or_else(|| panic!("{}", health.body));
+    assert_eq!(incomplete["reason"], "downloadClientRootFolder");
+    assert_eq!(incomplete["type"], "warning");
+
+    // The next poll within 15 minutes leaves the stored folders alone.
+    let checked = || async {
+        sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
+            "SELECT folders_checked_at FROM download_clients",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let first = checked().await;
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    assert_eq!(checked().await, first);
+}
