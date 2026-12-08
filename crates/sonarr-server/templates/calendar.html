@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <a class="tool-button" href="{{ previous }}" aria-label="Previous week">&#8249;</a>
+  <h1>{{ title }}</h1>
+  <a class="tool-button" href="{{ next }}" aria-label="Next week">&#8250;</a>
+  <span class="toolbar-gap"></span>
+  <a class="tool-button" href="{{ here }}">Today</a>
+  {% if unmonitored %}
+  <a class="tool-button" href="{{ here }}">Hide unmonitored</a>
+  {% else %}
+  <a class="tool-button" href="{{ here }}?unmonitored=true">Show unmonitored</a>
+  {% endif %}
+</div>
+<div class="content">
+  <div class="agenda">
+    {% for day in days %}
+    <section class="agenda-day{% if day.today %} today{% endif %}">
+      <h2>{{ day.label }}</h2>
+      {% if day.episodes.is_empty() %}
+      <p class="muted">Nothing airs.</p>
+      {% else %}
+      <ul>
+        {% for episode in day.episodes %}
+        <li class="agenda-episode {{ episode.state }}">
+          <span class="agenda-time">{{ episode.time }}</span>
+          <a href="{{ episode.series_href }}">{{ episode.series_title }}</a>
+          <span class="muted">{{ episode.number }}</span>
+          <span>{{ episode.title }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

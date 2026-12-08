@@ -506,3 +506,22 @@ table.list td input[type=text] { width: 100%; height: 30px; padding: 0 8px; bord
 .condition legend { padding: 0 6px; font-weight: 600; color: var(--ink); }
 .condition-flags { display: flex; flex-wrap: wrap; gap: 0 20px; }
 .danger-text { color: var(--dangerColor); }
+
+/* System */
+.about { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 0; }
+.about dt { color: var(--inkMuted); }
+.about dd { margin: 0; color: var(--ink); }
+
+/* Calendar */
+.agenda { display: grid; gap: 12px; }
+.agenda-day { border: 1px solid var(--hairline); border-radius: 8px; background: var(--paperCard); padding: 10px 14px; }
+.agenda-day.today { border-color: var(--accent); }
+.agenda-day h2 { margin: 0 0 6px; font-size: 15px; font-weight: 600; color: var(--ink); }
+.agenda-day .muted { margin: 0; }
+.agenda-day ul { list-style: none; margin: 0; padding: 0; }
+.agenda-episode { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 4px 0 4px 10px; border-left: 4px solid var(--hairline); margin-bottom: 4px; }
+.agenda-episode.downloaded { border-left-color: var(--successColor); }
+.agenda-episode.missing { border-left-color: var(--dangerColor); }
+.agenda-episode.unmonitored { border-left-color: var(--warningColor); }
+.agenda-episode.unaired { border-left-color: var(--accent); }
+.agenda-time { min-width: 3.5em; color: var(--inkMuted); font-variant-numeric: tabular-nums; }

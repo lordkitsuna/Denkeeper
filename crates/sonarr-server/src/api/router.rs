@@ -9,9 +9,10 @@ use crate::api::download_client_provider::DownloadClients;
 use crate::api::indexer_provider::Indexers;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
-    api_info, api_key, blocklist_routes, command_routes, custom_format_routes, episode_routes,
-    history_routes, parse_routes, provider_routes, quality_routes, queue_routes, release_routes,
-    root_folder_routes, series_add, series_edit, series_routes, wanted_routes,
+    api_info, api_key, blocklist_routes, calendar_routes, command_routes, custom_format_routes,
+    episode_routes, history_routes, parse_routes, provider_routes, quality_routes, queue_routes,
+    release_routes, root_folder_routes, series_add, series_edit, series_routes, system_routes,
+    wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -80,6 +81,14 @@ pub fn router(state: ApiState) -> Router {
             routing::get(wanted_routes::episode),
         )
         .route("/api/v5/wanted/cutoff", routing::get(wanted_routes::cutoff))
+        .route("/api/v5/calendar", routing::get(calendar_routes::list))
+        .route("/api/v5/calendar/{id}", routing::get(calendar_routes::get))
+        .route("/api/v5/system/status", routing::get(system_routes::status))
+        .route("/api/v5/system/task", routing::get(system_routes::tasks))
+        .route(
+            "/api/v5/system/task/{id}",
+            routing::get(system_routes::task),
+        )
         .route(
             "/api/v5/wanted/cutoff/{id}",
             routing::get(wanted_routes::episode),

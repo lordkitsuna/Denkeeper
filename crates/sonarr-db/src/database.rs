@@ -141,6 +141,21 @@ impl Database {
     }
 }
 
+/// The server's version (`server_version`), for `/api/v5/system/status`.
+pub async fn server_version(pool: &sqlx::PgPool) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar!(r#"SELECT current_setting('server_version') AS "version!""#)
+        .fetch_one(pool)
+        .await
+}
+
+/// How many migrations have run (API v5's `migrationVersion` is a 32-bit
+/// number; the migrations' own versions are dates).
+pub async fn migration_count(pool: &sqlx::PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM _sqlx_migrations WHERE success"#)
+        .fetch_one(pool)
+        .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -20,6 +20,7 @@ use crate::ui::series_edit_page;
 use crate::ui::series_index_page;
 use crate::ui::settings_pages;
 use crate::ui::sign_in_pages;
+use crate::ui::system_pages;
 use crate::ui::ui_access;
 use crate::ui::ui_state::UiState;
 use crate::ui::wanted_pages;
@@ -41,6 +42,9 @@ const BUILT: &[&str] = &[
     "/settings/profiles",
     "/settings/quality",
     "/settings/customformats",
+    "/system/status",
+    "/system/tasks",
+    "/calendar",
 ];
 
 /// The UI router. Its fallback is the UI's 404 page; the caller keeps
@@ -189,6 +193,10 @@ pub fn router(ui: UiState) -> Router {
             "/settings/customformats/{id}/delete",
             routing::post(custom_format_pages::delete),
         )
+        .route("/system/status", routing::get(system_pages::status))
+        .route("/system/tasks", routing::get(system_pages::tasks))
+        .route("/system/tasks/run", routing::post(system_pages::run))
+        .route("/calendar", routing::get(system_pages::calendar))
         .route("/settings/general", routing::get(settings_pages::general))
         .route(
             "/settings/general/security",

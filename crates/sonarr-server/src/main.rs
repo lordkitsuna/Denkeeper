@@ -78,6 +78,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
 }
 
 fn main() -> ExitCode {
+    sonarr_server::api::system_routes::mark_started();
     let (config_path, mode) = match parse_args(std::env::args().skip(1)) {
         Ok(Command::Run { config, mode }) => (config, mode),
         Ok(Command::Help) => {

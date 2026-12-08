@@ -35,10 +35,10 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (settings 8e4): fmt clean, clippy 0 warnings, 282 tests
-passed (8e4 adds custom_format_pages 2 unit), 0 failed. Database suites:
-sonarr-db 30 (commands 15, downloads 4, library 8, profiles 3),
-sonarr-metadata refresh 7, api_v5 37, ui 15 passed. No test calls TMDB,
+Baseline (system 8f): fmt clean, clippy 0 warnings, 285 tests passed
+(8f adds system_routes 2, system_pages 1 unit), 0 failed. Database
+suites: sonarr-db 30 (commands 15, downloads 4, library 8, profiles 3),
+sonarr-metadata refresh 7, api_v5 38, ui 16 passed. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
 a fake TMDB, in sonarr-download a fake Transmission and in sonarr-indexers a
 fake Newznab/Torznab server; `api_v5` includes all three by path.
@@ -115,7 +115,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `profile_pages.rs` (quality profiles, quality titles),
     `custom_format_pages.rs` (formats and their conditions),
     `field_form.rs` (controls from API field lists and reading them back,
-    shared by provider and condition forms),
+    shared by provider and condition forms), `system_pages.rs` (status,
+    tasks, calendar),
     `other_pages.rs`
     (home, not-built pages, 404).
   - `templates/`: askama templates (`base.html` is the layout); `static/`:
@@ -132,7 +133,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `quality_routes.rs` (quality definitions and profiles),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
     (formats and scores for history and queue resources),
-    `wanted_routes.rs` (missing and cutoff unmet).
+    `wanted_routes.rs` (missing and cutoff unmet), `system_routes.rs`
+    (status, tasks; D32), `calendar_routes.rs`.
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
   - `tests/ui.rs`: the UI against PostgreSQL (`db-tests`): sign-in,
     lockout, access rules, pages; series added, viewed, edited and
@@ -147,7 +149,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `api_info_resource.rs`, `series_resource.rs`, `episode_resource.rs`,
     `root_folder_resource.rs`, `parse_resource.rs`, `provider_resource.rs`
     (with field lists), `queue_resource.rs`, `paging_resource.rs`,
-    `release_resource.rs`, `history_resource.rs`, `quality_profile_resource.rs`, `blocklist_resource.rs`, `custom_format_resource.rs`: resources; `series_request.rs`, `episode_request.rs`:
+    `release_resource.rs`, `history_resource.rs`, `system_resource.rs`, `quality_profile_resource.rs`, `blocklist_resource.rs`, `custom_format_resource.rs`: resources; `series_request.rs`, `episode_request.rs`:
     request bodies.
 - `crates/sonarr-metadata/`: metadata providers (D13).
   - `src/tmdb/tmdb_client.rs`: TMDB v3 client (pacing, bounded retries,
@@ -210,7 +212,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     choices and upstream's monitoring rules (D18); `monitoring.rs` season and
     episode flags and the display ordering by kind (D19); `match_data.rs`
     loads what matching reads (D21); `wanted.rs` what the Wanted lists
-    choose from.
+    choose from; `calendar.rs` episodes airing in a window.
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

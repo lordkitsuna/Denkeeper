@@ -57,6 +57,7 @@ fn app_with_ui(
         "SeasonSearch",
         "EpisodeSearch",
         "MissingEpisodeSearch",
+        "RssSync",
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
     }
@@ -451,7 +452,7 @@ async fn the_pages_render(pool: PgPool) {
     let cookie = sign_in(&app, false).await;
     for (path, status, text) in [
         ("/series", StatusCode::OK, "<h1>Series</h1>"),
-        ("/system/status", StatusCode::OK, "Not built yet"),
+        ("/system/events", StatusCode::OK, "Not built yet"),
         (
             "/settings/general",
             StatusCode::OK,
@@ -1429,4 +1430,101 @@ async fn custom_formats_are_built_condition_by_condition(pool: PgPool) {
         Some("/settings/customformats?notice=deleted")
     );
     assert_eq!(api_json(&app, "/api/v5/customformat").await, json!([]));
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn system_and_calendar_pages(pool: PgPool) {
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let tmdb = tmdb_client(&fake);
+    let app = app_with_tmdb(&pool, "", Some(tmdb.clone()));
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    sonarr_db::library::insert_root_folder(&pool, &root)
+        .await
+        .unwrap();
+    sonarr_db::commands::ensure_scheduled_task(&pool, "RssSync", 15)
+        .await
+        .unwrap();
+    let cookie = sign_in(&app, false).await;
+
+    let page = signed_in(&app, "GET", "/system/status", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains("PostgreSQL 19") && page.body.contains(&root),
+        "{}",
+        page.body
+    );
+
+    let page = signed_in(&app, "GET", "/system/tasks", &cookie, None).await;
+    assert!(
+        page.body.contains("Rss Sync") && page.body.contains("15 minutes"),
+        "{}",
+        page.body
+    );
+    let run = signed_in(
+        &app,
+        "POST",
+        "/system/tasks/run",
+        &cookie,
+        Some("taskName=RssSync"),
+    )
+    .await;
+    assert_eq!(
+        run.location.as_deref(),
+        Some("/system/tasks?queued=RssSync"),
+        "{}",
+        run.body
+    );
+    let page = signed_in(&app, "GET", "/system/tasks?queued=RssSync", &cookie, None).await;
+    assert!(
+        page.body.contains("RssSync queued.") && page.body.contains(">queued</span>"),
+        "{}",
+        page.body
+    );
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/system/tasks/run",
+        &cookie,
+        Some("taskName=Backup"),
+    )
+    .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "only scheduled tasks"
+    );
+
+    // The calendar's week of June 10 2002 holds both episodes (June 11, 12).
+    let form = format!(
+        "term=possible&tmdbId={SHOW}&title=Possible+Agents&rootFolderPath={}&monitor=all&qualityProfileId=1&seriesType=standard&seasonFolder=on",
+        root.replace('/', "%2F")
+    );
+    signed_in(&app, "POST", "/add/new", &cookie, Some(&form)).await;
+    let id = i32::try_from(
+        api_json(&app, "/api/v5/series").await[0]["id"]
+            .as_i64()
+            .unwrap(),
+    )
+    .unwrap();
+    sonarr_metadata::refresh_series(&pool, &tmdb, id)
+        .await
+        .unwrap();
+    let page = signed_in(&app, "GET", "/calendar?week=2002-06-12", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    for text in [
+        "Monday, Jun 10",
+        "Mission 1",
+        "Mission 2",
+        "1x02",
+        r#"agenda-episode missing"#,
+        r#"href="/series/possible-agents""#,
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+    assert!(page.body.contains("week=2002-06-03"), "previous week link");
+    let page = signed_in(&app, "GET", "/calendar?week=2002-07-01", &cookie, None).await;
+    assert!(!page.body.contains("Mission"), "nothing that week");
 }

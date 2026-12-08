@@ -5,6 +5,7 @@ mod api_info;
 mod api_key;
 mod api_state;
 mod blocklist_routes;
+mod calendar_routes;
 mod command_routes;
 mod custom_format_routes;
 mod download_client_provider;
@@ -23,6 +24,7 @@ mod router;
 mod series_add;
 mod series_edit;
 mod series_routes;
+pub mod system_routes;
 mod wanted_routes;
 
 pub use api_state::ApiState;

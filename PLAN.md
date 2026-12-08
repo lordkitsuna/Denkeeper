@@ -749,6 +749,18 @@ Upstream: `frontend/src/Settings/CustomFormats`.
 - Field controls shared with the provider forms (`field_form.rs`,
   `field_control.html`).
 
+### Step 8f: system and calendar (done)
+- API: `GET /api/v5/system/status` (D32), `GET /api/v5/system/task`
+  (+`/{id}`; tasks get an id column, upstream's display names and .NET
+  `TimeSpan` durations), `GET /api/v5/calendar` (+`/{id}`; `start`, `end`
+  as dates or instants, defaults today to two days on, `includeUnmonitored`,
+  `includeSpecials`, `tags`, `includeSubresources=series`).
+- Pages: `/system/status` (about, disk space per root folder),
+  `/system/tasks` (scheduled tasks with run now, recent commands),
+  `/calendar` (a week agenda, Monday first, previous/next/today, show
+  unmonitored). System > Events (logs) waits: logs aren't kept anywhere the
+  server can read them back.
+
 ## Later steps (order to be confirmed)
 Then: download folder cleanup (D15); more download
 clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr

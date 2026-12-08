@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Status</h1></div>
+<div class="content">
+  <section class="settings-section">
+    <h2>About</h2>
+    <dl class="about">
+      {% for (label, value) in about %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}
+    </dl>
+  </section>
+  <section class="settings-section">
+    <h2>Disk Space</h2>
+    {% if disks.is_empty() %}
+    <p class="muted">No root folders yet.</p>
+    {% else %}
+    <table class="list form-page">
+      <thead><tr><th>Location</th><th class="numeric">Free</th><th class="numeric">Total</th></tr></thead>
+      <tbody>{% for (path, free, total) in disks %}<tr><td>{{ path }}</td><td class="numeric">{{ free }}</td><td class="numeric">{{ total }}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

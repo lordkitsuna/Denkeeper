@@ -1,5 +1,6 @@
 //! The library: series, episodes, orderings and files (docs/DECISIONS.md D13, D14).
 
+mod calendar;
 mod episode;
 mod episode_file;
 mod library_view;
@@ -11,6 +12,7 @@ mod root_folder;
 mod series;
 mod wanted;
 
+pub use calendar::{CalendarEntry, calendar_entries};
 pub use episode::{
     DisplayedEpisode, NewEpisode, delete_episodes_without_files, displayed_episodes,
     episodes_by_external_id, episodes_numbered, insert_episode, set_episode_external_id,

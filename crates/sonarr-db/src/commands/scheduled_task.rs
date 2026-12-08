@@ -7,6 +7,8 @@ use sqlx::PgPool;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScheduledTask {
+    /// API v5's task id.
+    pub id: i32,
     /// The command's name.
     pub name: String,
     pub interval_minutes: i32,
@@ -38,7 +40,7 @@ pub async fn ensure_scheduled_task(
 pub async fn scheduled_tasks(pool: &PgPool) -> Result<Vec<ScheduledTask>, sqlx::Error> {
     sqlx::query_as!(
         ScheduledTask,
-        "SELECT name, interval_minutes, last_execution, last_start FROM scheduled_tasks ORDER BY name"
+        "SELECT id, name, interval_minutes, last_execution, last_start FROM scheduled_tasks ORDER BY name"
     )
     .fetch_all(pool)
     .await

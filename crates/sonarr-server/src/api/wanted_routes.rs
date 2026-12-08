@@ -208,7 +208,7 @@ async fn page(
 }
 
 /// The episodes in `ids`' order, with their series when asked.
-async fn resources(
+pub(crate) async fn resources(
     api: &ApiState,
     ids: &[i32],
     include_series: bool,

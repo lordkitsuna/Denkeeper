@@ -14,7 +14,10 @@ pub mod profiles;
 mod save_provider_error;
 mod secret;
 
-pub use database::{Database, DatabaseError, DatabaseOptions, MIGRATOR, MIN_SERVER_VERSION_NUM};
+pub use database::{
+    Database, DatabaseError, DatabaseOptions, MIGRATOR, MIN_SERVER_VERSION_NUM, migration_count,
+    server_version,
+};
 pub use save_provider_error::SaveProviderError;
 pub use secret::Secret;
 pub use sqlx;

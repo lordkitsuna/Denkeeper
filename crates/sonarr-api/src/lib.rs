@@ -19,6 +19,7 @@ mod root_folder_resource;
 mod series_request;
 mod series_resource;
 mod spec;
+mod system_resource;
 mod validation_failure;
 
 pub use api_info_resource::ApiInfoResource;
@@ -62,4 +63,5 @@ pub use series_resource::{
     SeriesStatisticsResource, at_midnight, poster_url, series_status, series_type,
 };
 pub use spec::OPENAPI_V5;
+pub use system_resource::{SystemResource, TaskResource};
 pub use validation_failure::{Severity, ValidationFailure};

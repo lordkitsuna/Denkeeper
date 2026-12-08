@@ -452,3 +452,13 @@ rebuilt over its schema fields, removed ones dropped, `intent=add` appends
 a fresh one and shows the form again, `intent=save` POSTs or PUTs. Field
 controls moved from `provider_pages.rs` into `field_form.rs` and
 `field_control.html` so both forms share them.
+
+## 2026-12-07: Step 8f, system and calendar (cloud session)
+API: `/api/v5/system/status` (D32: `appName` Sonarr, `version` 5.0.0.0,
+sonarr-rs in `instanceName`/`packageVersion`), `/api/v5/system/task`
+(migration 16 gives tasks an id; display names split on capitals; .NET
+`TimeSpan` durations; next run as the scheduler computes it),
+`/api/v5/calendar` (display-ordering episodes airing in the window, the
+air date standing in for a missing air time). Pages: status (about, disk
+space), tasks (run now for scheduled tasks only, the last 50 commands),
+calendar as a Monday-first week agenda in the server's time zone.
