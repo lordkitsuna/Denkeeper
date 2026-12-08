@@ -105,12 +105,26 @@ impl Default for DatabaseConfig {
 pub struct LogConfig {
     /// A `tracing` filter directive such as `info` or `sonarr_server=debug`.
     pub level: String,
+    /// Where the daily log files and `archive.log.zst` go (D33); `log` in
+    /// the working directory by default. Empty turns log files off.
+    pub directory: Option<PathBuf>,
+    /// Upstream's `LogFileRetentionDays`: days a log file stays as is
+    /// before it moves into the archive.
+    pub file_retention_days: u32,
+    /// zstd level for the archive (1 to 22).
+    pub archive_level: u32,
+    /// The `zstd` program that compresses (D33); found on `PATH` by default.
+    pub zstd_command: String,
 }
 
 impl Default for LogConfig {
     fn default() -> Self {
         Self {
             level: DEFAULT_LOG_LEVEL.to_owned(),
+            directory: Some(PathBuf::from("log")),
+            file_retention_days: 7,
+            archive_level: 19,
+            zstd_command: "zstd".to_owned(),
         }
     }
 }
@@ -220,6 +234,10 @@ struct FileServer {
 #[serde(deny_unknown_fields)]
 struct FileLog {
     level: Option<String>,
+    directory: Option<String>,
+    file_retention_days: Option<u32>,
+    archive_level: Option<u32>,
+    zstd_command: Option<String>,
 }
 
 impl Config {
@@ -329,6 +347,41 @@ impl Config {
             .or(file.log.level)
             .unwrap_or(defaults.log.level);
 
+        let directory = match env("SONARR_RS_LOG_DIRECTORY").or(file.log.directory) {
+            Some(text) if text.trim().is_empty() => None,
+            Some(text) => Some(PathBuf::from(text.trim())),
+            None => defaults.log.directory.clone(),
+        };
+        let file_retention_days = match env("SONARR_RS_LOG_FILE_RETENTION_DAYS") {
+            Some(text) => text
+                .trim()
+                .parse::<u32>()
+                .map_err(|error| invalid("log.file_retention_days", &text, error))?,
+            None => file
+                .log
+                .file_retention_days
+                .unwrap_or(defaults.log.file_retention_days),
+        };
+        let archive_level = match env("SONARR_RS_LOG_ARCHIVE_LEVEL") {
+            Some(text) => text
+                .trim()
+                .parse::<u32>()
+                .map_err(|error| invalid("log.archive_level", &text, error))?,
+            None => file.log.archive_level.unwrap_or(defaults.log.archive_level),
+        };
+        if !(1..=22).contains(&archive_level) {
+            return Err(invalid(
+                "log.archive_level",
+                &archive_level.to_string(),
+                "must be 1 to 22",
+            ));
+        }
+        let zstd_command = env("SONARR_RS_LOG_ZSTD_COMMAND")
+            .or(file.log.zstd_command)
+            .map(|command| command.trim().to_owned())
+            .filter(|command| !command.is_empty())
+            .unwrap_or(defaults.log.zstd_command);
+
         Ok(Config {
             server: ServerConfig {
                 socket_path,
@@ -347,7 +400,13 @@ impl Config {
                 initial_password,
             },
             metadata: MetadataConfig { tmdb_api_key },
-            log: LogConfig { level },
+            log: LogConfig {
+                level,
+                directory,
+                file_retention_days,
+                archive_level,
+                zstd_command,
+            },
         })
     }
 }
@@ -448,6 +507,25 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         Config::from_sources(file, |name| env.get(name).cloned())
+    }
+
+    #[test]
+    fn log_files_have_defaults_and_bounds() {
+        let config = load(None, &[]).unwrap();
+        assert_eq!(config.log.directory, Some(PathBuf::from("log")));
+        assert_eq!(
+            (config.log.file_retention_days, config.log.archive_level),
+            (7, 19)
+        );
+        assert_eq!(config.log.zstd_command, "zstd");
+        let file = "[log]\ndirectory = \"\"\nfile_retention_days = 30\n";
+        let config = load(Some(file), &[("SONARR_RS_LOG_ARCHIVE_LEVEL", "22")]).unwrap();
+        assert_eq!(config.log.directory, None, "empty turns files off");
+        assert_eq!(
+            (config.log.file_retention_days, config.log.archive_level),
+            (30, 22)
+        );
+        assert!(load(None, &[("SONARR_RS_LOG_ARCHIVE_LEVEL", "23")]).is_err());
     }
 
     #[test]

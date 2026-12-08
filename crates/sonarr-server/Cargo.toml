@@ -29,6 +29,7 @@ form_urlencoded = "1.2.3"
 getrandom = "0.4.4"
 ipnet = "2.12.3"
 rustix = { version = "1.1.6", default-features = false, features = ["std", "fs", "process"] }
+ruzstd = "0.9.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 serde_urlencoded = "0.7.1"
@@ -44,11 +45,12 @@ sonarr-profiles = { version = "0.1.0", path = "../sonarr-profiles" }
 sonarr-provider = { version = "0.1.0", path = "../sonarr-provider" }
 subtle = "2.6.1"
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "io-util", "time", "sync"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "io-util", "time", "sync", "process", "fs"] }
 tokio-stream = { version = "0.1.19", features = ["sync"] }
 toml = "1.2.3"
 tower = { version = "0.5.3", default-features = false }
 tracing = "0.1.44"
+tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 
 [dev-dependencies]

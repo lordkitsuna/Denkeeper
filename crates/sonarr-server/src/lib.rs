@@ -10,6 +10,7 @@ pub mod disk;
 pub mod downloads;
 pub mod import;
 pub mod listen;
+pub mod logs;
 pub mod naming;
 pub mod ping;
 pub mod scheduler;

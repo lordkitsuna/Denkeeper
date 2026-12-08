@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Steps 0 to 7h and 8a to 8f are done: the web UI covers every sidebar page but System > Events. `sonarr-rs` needs PostgreSQL 19 and serves, behind
+Steps 0 to 7h and 8a to 8f are done: the web UI covers every sidebar page but System > Events. Step 9: daily log files, archived after 7 days into `log/archive.log.zst` (one zstd frame per day; D33). `sonarr-rs` needs PostgreSQL 19 and serves, behind
 API key auth: `/ping`, commands, root folders, series (list, get, lookup,
 add, edit, delete, season monitoring), episodes (list, get, monitoring),
 `/api/v5/parse`, download clients, indexers, the queue, interactive release
@@ -27,7 +27,7 @@ from TMDB, the queue (live progress, remove and blocklist), history and
 blocklist, the Wanted lists (missing, cutoff unmet; with their API
 routes), settings for root folders, sign-in, the account, the API key, indexers,
 download clients, quality profiles, quality titles and custom formats; pages go through the API in process where it has a shape (D30); other pages show "not built
-yet" (D29, D30). Decisions D1 to D32, gotchas G1 to G3.
+yet" (D29, D30). Decisions D1 to D33, gotchas G1 to G3.
 
 ## Next
 To choose with the owner from PLAN.md's later steps (download folder

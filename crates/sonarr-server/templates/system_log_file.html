@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <a class="tool-button" href="{{ back }}">&#8249; Log Files</a>
+  <h1>{{ name }}</h1>
+  <span class="toolbar-gap"></span>
+  <a class="tool-button" href="{{ download }}">Download</a>
+</div>
+<div class="content">
+  <pre class="log-text">{{ text }}</pre>
+</div>
+{% endblock %}

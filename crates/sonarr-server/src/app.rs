@@ -24,6 +24,7 @@ pub fn router(config: &ServerConfig, state: AppState) -> Router {
     let trusted = Arc::new(TrustedProxies::new(config.trusted_networks.clone()));
     let api_client =
         ui::api_client::ApiClient::new(api::router(state.api.clone()), state.api.api_key.clone());
+    let log_files = state.api.log_files.clone();
     let routes = Router::new()
         .route("/ping", routing::get(ping::ping))
         .with_state(Arc::new(PingState::new(state.health)))
@@ -33,6 +34,7 @@ pub fn router(config: &ServerConfig, state: AppState) -> Router {
         .merge(ui::ui_router::router(ui::ui_state::UiState {
             url_base: config.url_base.as_str().into(),
             api: Some(api_client),
+            log_files,
             ..state.ui
         }))
         .layer(middleware::from_fn_with_state(trusted, client_info::layer));
@@ -140,6 +142,7 @@ mod tests {
                 url_base: "".into(),
                 tmdb: None,
                 releases: Arc::default(),
+                log_files: None,
             },
         }
     }

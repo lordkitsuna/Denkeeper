@@ -45,6 +45,7 @@ const BUILT: &[&str] = &[
     "/system/status",
     "/system/tasks",
     "/calendar",
+    "/system/logs/files",
 ];
 
 /// The UI router. Its fallback is the UI's 404 page; the caller keeps
@@ -197,6 +198,15 @@ pub fn router(ui: UiState) -> Router {
         .route("/system/tasks", routing::get(system_pages::tasks))
         .route("/system/tasks/run", routing::post(system_pages::run))
         .route("/calendar", routing::get(system_pages::calendar))
+        .route("/system/logs/files", routing::get(system_pages::log_files))
+        .route(
+            "/system/logs/files/{name}",
+            routing::get(system_pages::log_file),
+        )
+        .route(
+            "/logfile/{name}",
+            routing::get(system_pages::download_log_file),
+        )
         .route("/settings/general", routing::get(settings_pages::general))
         .route(
             "/settings/general/security",

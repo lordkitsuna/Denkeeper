@@ -462,3 +462,15 @@ sonarr-rs in `instanceName`/`packageVersion`), `/api/v5/system/task`
 air date standing in for a missing air time). Pages: status (about, disk
 space), tasks (run now for scheduled tasks only, the last 50 commands),
 calendar as a Monday-first week agenda in the server's time zone.
+
+## 2026-12-07: Step 9, log files and archive (cloud session)
+D33, the owner's design. `tracing-appender` writes `log/sonarr-rs.DATE.txt`
+(UTC days) beside stderr. `ArchiveLogFiles` (hourly) moves files older than
+`file_retention_days` into `log/archive.log.zst`: a skippable-frame JSON
+header per day, then the day's zstd frame from the system `zstd` (level
+19; `ruzstd` fastest as fallback, reported); synced appends, cut-short
+tails trimmed, already-archived days only deleted. Listing reads headers
+and skips frames by size; reading a day decompresses only its frame
+(`ruzstd`). `/api/v5/log/file` (+`/{filename}`), System > Log Files with a
+viewer and `/logfile/` downloads. Smoke test with the real binary: a
+2,000-line day became 314 bytes, and `zstdcat`/`zstdgrep` read the archive.

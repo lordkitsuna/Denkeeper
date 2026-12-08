@@ -10,10 +10,13 @@ use sonarr_db::{Database, DatabaseError, DatabaseOptions};
 use sonarr_server::api::ApiState;
 use sonarr_server::app_state::AppState;
 use sonarr_server::config::Config;
+use sonarr_server::logs::log_files::LogFiles;
 use sonarr_server::server::Server;
 use sonarr_server::ui::ui_state::UiState;
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 const USAGE: &str = "\
 Usage: sonarr-rs [--config <file>] [--print-api-key | --reset-password]
@@ -118,12 +121,27 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
         .or_else(|_| EnvFilter::try_new(&config.log.level))
         .context("invalid log level")?;
     // Logs go to stderr so stdout carries only requested output
-    // (`--print-api-key`), safe to capture in scripts.
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
+    // (`--print-api-key`), safe to capture in scripts. While serving they
+    // also go to a daily file in the log folder (D33).
+    let (log_files, file_layer, _file_guard) = match log_folder(&config, mode) {
+        Some((files, appender)) => {
+            let (writer, guard) = tracing_appender::non_blocking(appender);
+            let layer = tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(writer);
+            (Some(files), Some(layer), Some(guard))
+        }
+        None => (None, None, None),
+    };
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
+        .with(file_layer)
         .init();
     tracing::info!("{}", version_line());
+    if let Some(files) = &log_files {
+        tracing::info!(directory = %files.directory.display(), "log files");
+    }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -204,10 +222,9 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
                 None
             }
         };
-        let registry = Arc::new(sonarr_server::commands::registry(
-            database.pool().clone(),
-            tmdb.clone(),
-        ));
+        let mut registry = sonarr_server::commands::registry(database.pool().clone(), tmdb.clone());
+        sonarr_server::commands::register_log_archive(&mut registry, log_files.clone());
+        let registry = Arc::new(registry);
         let state = AppState {
             health: Arc::new(database.clone()),
             ui: UiState::new(database.pool().clone()),
@@ -218,6 +235,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
                 url_base: config.server.url_base.as_str().into(),
                 tmdb,
                 releases: Arc::default(),
+                log_files,
             },
         };
         let live_events = {
@@ -280,6 +298,44 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = terminate.recv() => {}
+    }
+}
+
+/// The log folder and today's file writer, when serving with a folder
+/// configured. A folder that can't be made turns file logs off, said on
+/// stderr (logging isn't up yet).
+fn log_folder(
+    config: &Config,
+    mode: Mode,
+) -> Option<(LogFiles, tracing_appender::rolling::RollingFileAppender)> {
+    use sonarr_server::logs::log_files::{FILE_PREFIX, FILE_SUFFIX};
+
+    if mode != Mode::Serve {
+        return None;
+    }
+    let directory = config.log.directory.clone()?;
+    let appender = tracing_appender::rolling::Builder::new()
+        .rotation(tracing_appender::rolling::Rotation::DAILY)
+        .filename_prefix(FILE_PREFIX)
+        .filename_suffix(FILE_SUFFIX)
+        .build(&directory);
+    match appender {
+        Ok(appender) => Some((
+            LogFiles::new(
+                directory,
+                config.log.file_retention_days,
+                config.log.archive_level,
+                config.log.zstd_command.clone(),
+            ),
+            appender,
+        )),
+        Err(error) => {
+            eprintln!(
+                "log files are off: cannot use {}: {error}",
+                directory.display()
+            );
+            None
+        }
     }
 }
 

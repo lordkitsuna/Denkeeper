@@ -26,6 +26,9 @@ pub enum ApiError {
     /// Status 500; the detail goes to the log, never to the client
     /// (FINDINGS.md: upstream sends stack traces).
     Database(sonarr_db::sqlx::Error),
+    /// Status 500 for another server-side failure (files); the detail goes
+    /// to the log only.
+    Internal(String),
 }
 
 impl From<sonarr_db::sqlx::Error> for ApiError {
@@ -59,6 +62,11 @@ impl IntoResponse for ApiError {
             ApiError::Database(error) => {
                 tracing::error!(%error, "API request failed on the database");
                 let model = ErrorModel::new("Database error; see the server log".to_owned());
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(model)).into_response()
+            }
+            ApiError::Internal(detail) => {
+                tracing::error!(%detail, "API request failed");
+                let model = ErrorModel::new("Server error; see the server log".to_owned());
                 (StatusCode::INTERNAL_SERVER_ERROR, Json(model)).into_response()
             }
         }
