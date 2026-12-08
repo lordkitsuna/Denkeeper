@@ -4559,3 +4559,233 @@ async fn wanted_lists_match_the_spec(pool: PgPool) {
     let none = send(&app, "GET", "/api/v5/wanted/cutoff/999999", None).await;
     assert_eq!(none.status, StatusCode::NOT_FOUND);
 }
+
+/// A form body from pairs, URL-encoded.
+fn form_body(pairs: &[(&str, &str)]) -> String {
+    pairs
+        .iter()
+        .map(|(key, value)| {
+            let encode = |text: &str| -> String {
+                text.bytes()
+                    .map(|byte| match byte {
+                        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                            char::from(byte).to_string()
+                        }
+                        _ => format!("%{byte:02X}"),
+                    })
+                    .collect()
+            };
+            format!("{}={}", encode(key), encode(value))
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn provider_settings_pages_add_test_edit_and_remove(pool: PgPool) {
+    let transmission = transmission_support::FakeTransmission::start().await;
+    let fake = indexer_support::FakeIndexer::start().await;
+    // Saving tests the indexer, which reads a feed.
+    fake.with(|state| {
+        state.feed = torznab_feed(&[magnet_item("one", "Some.Show.S01E01.720p.HDTV-GRP", 1)]);
+    });
+    let app = app(pool.clone());
+    sonarr_db::host_settings::api_key(&pool).await.unwrap();
+    sonarr_db::auth::set_auth_settings(
+        &pool,
+        &sonarr_db::auth::AuthSettings {
+            method: "external".to_owned(),
+            required: "enabled".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+
+    // The add form comes from the schema's field list.
+    let (_, page) = ui_page(&app, "GET", "/settings/downloadclients", None).await;
+    assert!(page.contains("new?implementation=Transmission"), "{page}");
+    let (status, page) = ui_page(
+        &app,
+        "GET",
+        "/settings/downloadclients/new?implementation=Transmission",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for text in [
+        r#"name="field.host""#,
+        r#"name="field.port""#,
+        r#"name="field.password""#,
+        r#"name="enable" value="on" checked"#,
+        "Older Priority",
+    ] {
+        assert!(page.contains(text), "{text}: {page}");
+    }
+
+    // Test, then save.
+    let port = transmission.port.to_string();
+    let client_form = |intent: &'static str, id: &'static str, name: &'static str| {
+        form_body(&[
+            ("id", id),
+            ("implementation", "Transmission"),
+            ("name", name),
+            ("enable", "on"),
+            ("removeCompletedDownloads", "on"),
+            ("field.host", "127.0.0.1"),
+            ("field.port", &port),
+            ("field.urlBase", "/transmission/"),
+            ("field.username", "admin"),
+            ("field.password", ""),
+            ("field.tvCategory", "tv-sonarr"),
+            ("field.recentTvPriority", "0"),
+            ("field.olderTvPriority", "1"),
+            ("priority", "1"),
+            ("intent", intent),
+        ])
+    };
+    let (status, page) = ui_page(
+        &app,
+        "POST",
+        "/settings/downloadclients/save",
+        Some(&client_form("test", "0", "Transmission")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Test passed."), "{page}");
+    let (status, _) = ui_page(
+        &app,
+        "POST",
+        "/settings/downloadclients/save",
+        Some(&client_form("save", "0", "Transmission")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let clients = send(&app, "GET", "/api/v5/downloadclient", None).await;
+    let client = &clients.body[0];
+    assert_eq!(
+        (
+            client["enable"].clone(),
+            client["removeFailedDownloads"].clone()
+        ),
+        (json!(true), json!(false))
+    );
+    let older = client["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "olderTvPriority")
+        .unwrap();
+    assert_eq!(older["value"], 1, "selects become numbers");
+    let id = client["id"].as_i64().unwrap().to_string();
+
+    // A refused save shows the API's messages and keeps the form.
+    let bad = form_body(&[
+        ("id", "0"),
+        ("implementation", "Transmission"),
+        ("name", "Broken"),
+        ("enable", "on"),
+        ("field.host", ""),
+        ("field.port", "0"),
+        ("intent", "save"),
+    ]);
+    let (status, page) = ui_page(&app, "POST", "/settings/downloadclients/save", Some(&bad)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{page}");
+    assert!(
+        page.contains("alert danger") && page.contains(r#"value="Broken""#),
+        "{page}"
+    );
+
+    // Indexer: categories as a list, the API key masked and kept.
+    let indexer = form_body(&[
+        ("id", "0"),
+        ("implementation", "Torznab"),
+        ("name", "Jackett tracker"),
+        ("enableRss", "on"),
+        ("enableAutomaticSearch", "on"),
+        ("field.baseUrl", &fake.base_url()),
+        ("field.apiPath", "/api"),
+        ("field.apiKey", "jackett-key"),
+        ("field.categories", "5000, 5040"),
+        ("field.minimumSeeders", "1"),
+        ("downloadClientId", &id),
+        ("priority", "25"),
+        ("intent", "save"),
+    ]);
+    let (status, page) = ui_page(&app, "POST", "/settings/indexers/save", Some(&indexer)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{page}");
+    let stored = send(&app, "GET", "/api/v5/indexer", None).await.body[0].clone();
+    let field = |name: &str| {
+        stored["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == name)
+            .unwrap()["value"]
+            .clone()
+    };
+    assert_eq!(field("categories"), json!([5000, 5040]));
+    assert_eq!(stored["enableInteractiveSearch"], false);
+    assert_eq!(stored["downloadClientId"].as_i64().unwrap().to_string(), id);
+    let indexer_id = stored["id"].as_i64().unwrap();
+    let (_, page) = ui_page(
+        &app,
+        "GET",
+        &format!("/settings/indexers/{indexer_id}"),
+        None,
+    )
+    .await;
+    assert!(
+        page.contains(r#"type="password" name="field.apiKey" value="********""#),
+        "{page}"
+    );
+    assert!(
+        !page.contains("jackett-key"),
+        "the key never reaches the page"
+    );
+    let renamed = form_body(&[
+        ("id", &indexer_id.to_string()),
+        ("implementation", "Torznab"),
+        ("name", "Renamed"),
+        ("enableRss", "on"),
+        ("field.baseUrl", &fake.base_url()),
+        ("field.apiPath", "/api"),
+        ("field.apiKey", "********"),
+        ("field.categories", "5000"),
+        ("priority", "25"),
+        ("intent", "save"),
+    ]);
+    let (status, page) = ui_page(&app, "POST", "/settings/indexers/save", Some(&renamed)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{page}");
+    let stored: (String, Value) = sqlx::query_as("SELECT name, settings FROM indexers")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored.0, "Renamed");
+    assert_eq!(stored.1["apiKey"], "jackett-key", "the masked key was kept");
+
+    // Remove both.
+    let (status, _) = ui_page(
+        &app,
+        "POST",
+        &format!("/settings/indexers/{indexer_id}/delete"),
+        Some(""),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (status, _) = ui_page(
+        &app,
+        "POST",
+        &format!("/settings/downloadclients/{id}/delete"),
+        Some(""),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        send(&app, "GET", "/api/v5/indexer", None).await.body,
+        json!([])
+    );
+    assert_eq!(
+        send(&app, "GET", "/api/v5/downloadclient", None).await.body,
+        json!([])
+    );
+}

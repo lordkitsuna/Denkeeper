@@ -496,3 +496,6 @@ a.button { line-height: 34px; }
 .inline-form .field { margin-bottom: 0; }
 .grow { flex: 1; }
 .field input[readonly] { font-family: ui-monospace, monospace; }
+.add-provider { margin-top: 32px; }
+.field-help { display: block; margin: -10px 0 16px 26px; }
+.field select[multiple] { height: auto; padding: 4px; }

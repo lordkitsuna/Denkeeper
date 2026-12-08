@@ -35,10 +35,10 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (settings 8e1): fmt clean, clippy 0 warnings, 277 tests
-passed, 0 failed. Database suites: sonarr-db 30 (commands 15, downloads
-4, library 8, profiles 3), sonarr-metadata refresh 7, api_v5 36, ui 13
-passed. No test calls TMDB,
+Baseline (settings 8e2): fmt clean, clippy 0 warnings, 279 tests
+passed (8e2 adds provider_pages 2 unit), 0 failed. Database suites:
+sonarr-db 30 (commands 15, downloads 4, library 8, profiles 3),
+sonarr-metadata refresh 7, api_v5 37, ui 13 passed. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
 a fake TMDB, in sonarr-download a fake Transmission and in sonarr-indexers a
 fake Newznab/Torznab server; `api_v5` includes all three by path.
@@ -110,7 +110,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (queue, history, blocklist), `live_events.rs` (`sonarr_ui`
     notifications to `GET /events`), `wanted_pages.rs` (missing, cutoff
     unmet), `settings_pages.rs` (settings index, media management root
-    folders, general: sign-in, account, API key), `other_pages.rs`
+    folders, general: sign-in, account, API key), `provider_pages.rs`
+    (indexers and download clients, forms from field lists),
+    `other_pages.rs`
     (home, not-built pages, 404).
   - `templates/`: askama templates (`base.html` is the layout); `static/`:
     the stylesheet (upstream's palette), script and logo.

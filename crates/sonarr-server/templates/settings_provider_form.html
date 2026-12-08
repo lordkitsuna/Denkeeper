@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <h1>{% if id > 0 %}Edit{% else %}Add{% endif %} {{ singular }} - {{ implementation_name }}</h1>
+  {% if !info_link.is_empty() %}<span class="toolbar-gap"></span><a class="tool-button" href="{{ info_link }}" rel="noreferrer" target="_blank">More info</a>{% endif %}
+</div>
+<div class="content">
+  <form class="form-page" action="{{ action }}" method="post">
+    {% if !errors.is_empty() %}
+    <div class="alert danger" role="alert">{% for error in errors %}<div>{{ error }}</div>{% endfor %}</div>
+    {% endif %}
+    {% if tested %}<div class="alert info" role="status">Test passed.</div>{% endif %}
+    <input type="hidden" name="id" value="{{ id }}">
+    <input type="hidden" name="implementation" value="{{ implementation }}">
+    <div class="field">
+      <label for="name">Name</label>
+      <input id="name" type="text" name="name" value="{{ name }}" required>
+    </div>
+    {% for (key, label, on) in switches %}
+    <label class="checkbox"><input type="checkbox" name="{{ key }}" value="on"{% if *on %} checked{% endif %}> {{ label }}</label>
+    {% endfor %}
+    {% for field in fields %}
+    {% if field.control == "checkbox" %}
+    <label class="checkbox{% if field.advanced %} advanced{% endif %}"><input type="checkbox" name="{{ field.input }}" value="on"{% if field.checked %} checked{% endif %}> {{ field.label }}</label>
+    {% if !field.help.is_empty() %}<span class="help field-help">{{ field.help }}</span>{% endif %}
+    {% else %}
+    <div class="field{% if field.advanced %} advanced{% endif %}">
+      <label>{{ field.label }}</label>
+      {% if field.control == "select" %}
+      <select name="{{ field.input }}">
+        {% for (value, label, selected) in field.options %}<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      {% else if field.control == "multiselect" %}
+      <select name="{{ field.input }}" multiple size="5">
+        {% for (value, label, selected) in field.options %}<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      {% else if field.control == "number" %}
+      <input type="number" step="{{ field.step }}" name="{{ field.input }}" value="{{ field.value }}">
+      {% else if field.control == "password" %}
+      <input type="password" name="{{ field.input }}" value="{{ field.value }}" autocomplete="off">
+      {% else %}
+      <input type="text" name="{{ field.input }}" value="{{ field.value }}">
+      {% endif %}
+      {% if field.control == "list" %}<span class="help">Comma-separated.</span>{% endif %}
+      {% if !field.help.is_empty() %}<span class="help">{{ field.help }}</span>{% endif %}
+    </div>
+    {% endif %}
+    {% endfor %}
+    {% if let Some(clients) = clients %}
+    <div class="field advanced">
+      <label for="downloadClientId">Download Client</label>
+      <select id="downloadClientId" name="downloadClientId">
+        {% for (client_id, client_name, selected) in clients %}<option value="{{ client_id }}"{% if *selected %} selected{% endif %}>{{ client_name }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    <div class="field advanced">
+      <label for="priority">Priority</label>
+      <input id="priority" type="number" name="priority" value="{{ priority }}" min="1" max="50">
+    </div>
+    <div class="form-actions">
+      <a class="button" href="{{ back }}">Cancel</a>
+      <button class="button" type="submit" name="intent" value="test">Test</button>
+      <button class="button primary" type="submit" name="intent" value="save">Save</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
