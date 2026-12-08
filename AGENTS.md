@@ -213,8 +213,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/host_settings.rs`: the API key row (D11); `src/auth.rs`: UI
     accounts, sessions and sign-in settings (D29).
   - `src/library/`: series, episodes (content without numbers; the
-    `display_*` and `episode_file_id` columns are trigger-kept copies,
-    migration 19; `season_statistics` and `ordering_statistics` are
+    `display_*`, `episode_file_id` and `episode_file_quality_id` columns
+    are trigger-kept copies, migrations 19 and 22; `season_statistics` and `ordering_statistics` are
     trigger-kept too, migration 21), orderings and their entries, episode files and coverage
     (D13, D14); `displayed_episodes`
     reads episodes through the display ordering; `library_view.rs` holds the

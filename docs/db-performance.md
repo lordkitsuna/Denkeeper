@@ -20,6 +20,18 @@ The numbers below come from a cloud session (release build, PostgreSQL
 19 with default settings, a few cores). They compare runs on the same
 machine; they aren't a promise about other machines.
 
+## 10g: cutoff unmet from episodes alone (2026-12-08)
+Migration 22 keeps the covering file's quality id on the episode row too
+(`episode_file_quality_id`, written by `episode_display_refresh`, now also
+when a file's quality changes), so cutoff unmet no longer joins every
+file.
+
+| before | after | case |
+|---:|---:|---|
+| 72.7 ms | 23.7 ms | `GET /api/v5/wanted/cutoff` page 1 |
+
+Every bench case is now within budget.
+
 ## 10f: the series list (2026-12-08)
 Migration 21 keeps `season_statistics` (per display season) and
 `ordering_statistics` (seasons and episode count per ordering), written
@@ -56,10 +68,9 @@ them for one page.
 | 85 ms | 15.9 ms | `GET /api/v5/wanted/missing` unmonitored |
 | 431 ms | 72.7 ms | `GET /api/v5/wanted/cutoff` page 1 |
 
-Cutoff stays over budget: the exact total joins every file of a
-below-cutoff quality (50,000 in the seed) to its episode and series. A
-measured option for later: the file's quality id on the episode row, kept
-by the 10d trigger, cut the count to 35 ms in a trial.
+Cutoff stayed over budget here: the exact total joined every file of a
+below-cutoff quality (50,000 in the seed) to its episode and series.
+10g fixed it.
 
 ## 10d: display numbers and file on the episode row (2026-12-07)
 Migration 19 keeps each episode's display season, episode and absolute

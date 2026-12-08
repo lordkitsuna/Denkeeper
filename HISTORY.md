@@ -539,3 +539,13 @@ tables with the whole aggregate on five dates after entries, files,
 monitoring, a file update, a display switch and removals, and checks a
 series delete leaves nothing. The bench gives the whole-library list a
 200 ms budget. `GET /api/v5/series` 925 → 150 ms.
+
+## 2026-12-08: Step 10g, cutoff unmet from episodes (cloud session)
+The owner chose to keep the file's quality on the episode row. Migration
+22: `episodes.episode_file_quality_id`, written by a replaced
+`episode_display_refresh`, plus a statement trigger on `episode_files`
+updates; index by quality, air time and id replaces `episodes_with_file`.
+`cutoff_page` joins the below-cutoff pairs to it, no files. The display
+in-step test also checks the column and a file quality change. Cutoff
+73 → 24 ms; the whole bench passes. Sessions needed nothing: expired ones
+are deleted on every sign-in check.
