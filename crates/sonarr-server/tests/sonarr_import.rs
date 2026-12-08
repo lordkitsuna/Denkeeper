@@ -187,3 +187,158 @@ async fn settings_come_over_and_a_second_run_changes_nothing(pool: PgPool) {
     assert_eq!(again.failures, 0, "{:#?}", again.lines);
     assert_eq!(counts(pool).await, first, "a second import adds nothing");
 }
+
+/// TMDB's side of the fixture's two series (fictional data shaped like
+/// TMDB's): Kim Possible (2045) with seasons 0 and 1, One Piece (37854,
+/// found from TVDB id 81797) with one episode.
+fn serve_series(fake: &FakeTmdb) {
+    let episode = |id: i64, season: i32, number: i32, date: &str| {
+        json!({"id": id, "season_number": season, "episode_number": number,
+               "name": format!("Episode {id}"), "air_date": date, "runtime": 22})
+    };
+    fake.serve(
+        "/tv/2045",
+        json!({"id": 2045, "name": "Kim Possible", "original_name": "Kim Possible",
+               "status": "Ended", "first_air_date": "2002-06-07",
+               "seasons": [{"season_number": 0}, {"season_number": 1}],
+               "external_ids": {"tvdb_id": 77808}, "episode_groups": {"results": []}}),
+    );
+    fake.serve(
+        "/tv/2045/season/0",
+        json!({"season_number": 0, "episodes": [episode(5000, 0, 1, "2003-01-01")]}),
+    );
+    fake.serve(
+        "/tv/2045/season/1",
+        json!({"season_number": 1, "episodes": [
+            episode(5101, 1, 1, "2002-06-07"), episode(5102, 1, 2, "2002-06-14"),
+            episode(5103, 1, 3, "2002-06-21")]}),
+    );
+    fake.serve(
+        "/find/81797",
+        json!({"tv_results": [{"id": 37854, "name": "One Piece", "first_air_date": "1999-10-20"}]}),
+    );
+    fake.serve(
+        "/tv/37854",
+        json!({"id": 37854, "name": "One Piece", "original_name": "One Piece",
+               "status": "Returning Series", "first_air_date": "1999-10-20",
+               "seasons": [{"season_number": 1}],
+               "external_ids": {"tvdb_id": 81797}, "episode_groups": {"results": []}}),
+    );
+    fake.serve(
+        "/tv/37854/season/1",
+        json!({"season_number": 1, "episodes": [episode(6101, 1, 1, "1999-10-20")]}),
+    );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn series_come_over_with_monitoring_and_files(pool: PgPool) {
+    use sonarr_server::sonarr_import::apply_library::apply_library;
+    use sonarr_server::sonarr_import::apply_settings::{ImportLog, apply_settings};
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(folder.path(), "") else {
+        return;
+    };
+    let fake = FakeTmdb::start().await;
+    serve_series(&fake);
+    let tmdb = tmdb_client(&fake);
+    let mut log = ImportLog::default();
+    let (data, plan) = dry_run(&pool, Some(&tmdb), &path, "sqlite3").await.unwrap();
+    let ids = apply_settings(&pool, &data, &plan, &mut log).await.unwrap();
+    apply_library(&pool, Some(&tmdb), &data, &plan, &ids, &mut log)
+        .await
+        .unwrap();
+    assert_eq!(log.failures, 0, "{:#?}", log.lines);
+    assert!(
+        log.lines.contains(
+            &"Kim Possible added: 3 of 3 episodes matched, 1 of 1 files linked".to_owned()
+        ),
+        "{:#?}",
+        log.lines
+    );
+
+    let (kim, kim_path, kim_profile): (i32, String, String) = sqlx::query_as(
+        "SELECT s.id, s.path, p.name FROM series s JOIN quality_profiles p ON p.id = s.quality_profile_id
+         WHERE s.title = 'Kim Possible'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (kim_path.as_str(), kim_profile.as_str()),
+        ("/tv/Kim Possible", "HD-1080p")
+    );
+    let tags: Vec<String> = sqlx::query_scalar(
+        "SELECT t.label FROM series_tags st JOIN tags t ON t.id = st.tag_id WHERE st.series_id = $1",
+    )
+    .bind(kim)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(tags, ["cartoons"]);
+
+    // Sonarr: season 0 unmonitored, S01E03 unmonitored, the rest monitored.
+    let monitored: Vec<(i32, i32, bool)> = sqlx::query_as(
+        "SELECT display_season_number, display_episode_number, monitored FROM episodes
+         WHERE series_id = $1 ORDER BY 1, 2",
+    )
+    .bind(kim)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        monitored,
+        [(0, 1, false), (1, 1, true), (1, 2, true), (1, 3, false)]
+    );
+
+    // One file holding S01E01 and S01E02, with Sonarr's quality.
+    let files: Vec<(String, i64, serde_json::Value, Option<String>)> = sqlx::query_as(
+        "SELECT relative_path, size, quality, release_group FROM episode_files WHERE series_id = $1",
+    )
+    .bind(kim)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].0, "Season 01/Kim Possible - S01E01-E02.mkv");
+    assert_eq!(files[0].1, 734_003_200);
+    assert_eq!(files[0].2["quality"]["name"], "WEBDL-1080p");
+    assert_eq!(files[0].2["revision"]["version"], 2);
+    assert_eq!(files[0].2["revision"]["isRepack"], true);
+    assert_eq!(files[0].3.as_deref(), Some("GRP"));
+    let with_file: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM episodes WHERE series_id = $1 AND episode_file_id IS NOT NULL",
+    )
+    .bind(kim)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(with_file, 2);
+
+    let (piece_type, piece_new): (String, String) = sqlx::query_as(
+        "SELECT series_type::text, monitor_new_items FROM series WHERE title = 'One Piece'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((piece_type.as_str(), piece_new.as_str()), ("anime", "none"));
+
+    // Again: both series are there now, so nothing is added.
+    let mut again = ImportLog::default();
+    let (data, plan) = dry_run(&pool, Some(&tmdb), &path, "sqlite3").await.unwrap();
+    assert!(
+        plan.series
+            .iter()
+            .all(|series| series.item.action == Action::Skip)
+    );
+    let ids = apply_settings(&pool, &data, &plan, &mut again)
+        .await
+        .unwrap();
+    apply_library(&pool, Some(&tmdb), &data, &plan, &ids, &mut again)
+        .await
+        .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM series")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+}
