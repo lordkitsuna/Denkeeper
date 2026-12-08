@@ -581,3 +581,15 @@ parses rows as JSON objects, and offers `columns` (via
 `pragma_table_info`) and `schema_version` (`VersionInfo`). Running a
 downloaded Sonarr release to get a real schema was blocked in the cloud
 session (third-party code); the owner was asked for `.schema` output.
+
+## 2026-12-08: Step 11a, Sonarr's tables typed (cloud session)
+The owner sent their schema (Sonarr v4): kept as
+`tests/fixtures/sonarr-v4-schema.sql` (terminal line wraps repaired,
+`sqlite_sequence` dropped). `sonarr_model::read_sonarr` reads tags, root
+folders, quality definitions, custom formats (`{type, body}` unwrapped to
+`StoredSpecification`), quality profiles (items as ours read them),
+series (seasons, tags, enums as numbers or names), episodes, episode
+files (quality id and revision, languages), indexers and download
+clients (settings flattened to the API's dotted names), and counts rows
+of tables not imported. `test_fixture` loads the schema with sample rows
+in Sonarr's encodings.
