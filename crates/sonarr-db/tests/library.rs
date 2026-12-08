@@ -504,3 +504,77 @@ async fn server_connections_plan_every_run(pool: PgPool) {
         .unwrap();
     assert_eq!(mode, "force_custom_plan", "connections plan every run");
 }
+
+/// `history_counts` follows inserts, updates, cascades and truncation
+/// (migration 18), so the history total never needs a full count.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn history_counts_stay_in_step(pool: PgPool) {
+    let mut connection = pool.acquire().await.unwrap();
+    let kept = library::insert_series(&mut connection, &new_series("Kept Show"))
+        .await
+        .unwrap();
+    let gone = library::insert_series(&mut connection, &new_series("Gone Show"))
+        .await
+        .unwrap();
+    let kept_episode = episode(&mut connection, kept, "Pilot").await;
+    let gone_episode = episode(&mut connection, gone, "Pilot").await;
+    sqlx::query(
+        "INSERT INTO history (series_id, episode_id, source_title, quality, event_type)
+         SELECT s, e, 'x', '{}', t
+         FROM (VALUES ($1, $2), ($3, $4)) AS v(s, e),
+              unnest(ARRAY['grabbed', 'grabbed', 'downloadFailed']) t",
+    )
+    .bind(kept)
+    .bind(kept_episode)
+    .bind(gone)
+    .bind(gone_episode)
+    .execute(&mut *connection)
+    .await
+    .unwrap();
+
+    let counts = |pool: PgPool| async move {
+        let kept: Vec<(String, i64)> =
+            sqlx::query_as("SELECT event_type, count FROM history_counts ORDER BY event_type")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let actual: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT event_type, count(*) FROM history GROUP BY event_type ORDER BY event_type",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        // Event types with no rows left keep a zero row.
+        let kept: Vec<_> = kept.into_iter().filter(|(_, n)| *n > 0).collect();
+        assert_eq!(kept, actual, "history_counts matches history");
+        kept
+    };
+    assert_eq!(
+        counts(pool.clone()).await,
+        [("downloadFailed".to_owned(), 2), ("grabbed".to_owned(), 4)]
+    );
+
+    sqlx::query("UPDATE history SET event_type = 'downloadIgnored' WHERE event_type = 'downloadFailed' AND series_id = $1")
+        .bind(kept)
+        .execute(&pool)
+        .await
+        .unwrap();
+    counts(pool.clone()).await;
+
+    // Deleting a series cascades to its history.
+    sqlx::query("DELETE FROM series WHERE id = $1")
+        .bind(gone)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        counts(pool.clone()).await,
+        [("downloadIgnored".to_owned(), 1), ("grabbed".to_owned(), 2)]
+    );
+
+    sqlx::query("TRUNCATE history")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(counts(pool).await.is_empty(), "truncate clears the counts");
+}
