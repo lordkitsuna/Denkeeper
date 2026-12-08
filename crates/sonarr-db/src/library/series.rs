@@ -222,6 +222,20 @@ pub async fn set_series_external_id(
     Ok(())
 }
 
+/// Every provider id of this kind in the library (the import's check for
+/// series sonarr-rs already has).
+pub async fn external_ids(
+    pool: &PgPool,
+    provider: ExternalProvider,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT external_id FROM series_external_ids WHERE provider = $1 ORDER BY external_id",
+        provider.as_str(),
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// The series that has this provider id, if any.
 pub async fn series_by_external_id(
     pool: &PgPool,

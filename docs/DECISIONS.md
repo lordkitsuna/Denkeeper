@@ -715,8 +715,12 @@ the import converts.
   `RescanSeries` to pick up from disk, and the report says so.
 - **Dry run first:** the same code plans every change and reports it
   (counts, each item's action, every warning) before anything is written;
-  the apply step runs that plan. Items already in sonarr-rs (same series
-  by TMDB id, same names) are skipped, so an import can be run again.
+  the apply step runs that plan.
+- **What's already there:** settings take Sonarr's values (quality
+  definitions, and custom formats and profiles of the same name, such as
+  sonarr-rs's defaults, are updated); tags and root folders are reused;
+  series (by TMDB id), indexers and download clients already in sonarr-rs
+  are left alone. So an import can be run again.
 - **Two ways in:** `sonarr-rs import-sonarr <sonarr.db> [--dry-run]` on the
   command line, and a page under Settings that runs the same importer as
   a queued command and shows the report. The page takes a path on the
