@@ -11,15 +11,17 @@ use sonarr_server::api::ApiState;
 use sonarr_server::app_state::AppState;
 use sonarr_server::config::Config;
 use sonarr_server::server::Server;
+use sonarr_server::ui::ui_state::UiState;
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
 const USAGE: &str = "\
-Usage: sonarr-rs [--config <file>] [--print-api-key]
+Usage: sonarr-rs [--config <file>] [--print-api-key | --reset-password]
 
 Options:
   -c, --config <file>  TOML config file (also SONARR_RS_CONFIG)
       --print-api-key  Print the API key (creating it if needed) and exit
+      --reset-password Give the web UI account a new password, print it and exit
   -h, --help           Show this help
   -V, --version        Show the version
 
@@ -43,8 +45,11 @@ enum Command {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Serve,
-    /// There is no UI yet to show the key, so this is how users find it.
+    /// How scripts and users without the UI find the key.
     PrintApiKey,
+    /// The way back in when the UI password is lost (upstream offers a reset
+    /// token flow; a shell on the host is simpler here).
+    ResetPassword,
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
@@ -57,6 +62,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "--print-api-key" => mode = Mode::PrintApiKey,
+            "--reset-password" => mode = Mode::ResetPassword,
             "-V" | "--version" => return Ok(Command::Version),
             "-c" | "--config" => {
                 let path = args.next().ok_or("--config needs a file path")?;
@@ -147,23 +153,40 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
             Err(error) => return Err(error).context("opening the database"),
         };
 
+        // Also creates the settings row the UI's settings live in.
+        let stored_key = sonarr_db::host_settings::api_key(database.pool())
+            .await
+            .context("reading the API key")?;
         let api_key = match config.auth.api_key.clone() {
             Some(key) => {
                 tracing::info!("API key: set in the configuration");
                 key
             }
             None => {
-                let key = sonarr_db::host_settings::api_key(database.pool())
-                    .await
-                    .context("reading the API key")?;
                 tracing::info!("API key: stored in the database; show it with --print-api-key");
-                key
+                stored_key
             }
         };
-        if mode == Mode::PrintApiKey {
-            println!("{}", api_key.expose());
-            return Ok(());
+        match mode {
+            Mode::PrintApiKey => {
+                println!("{}", api_key.expose());
+                return Ok(());
+            }
+            Mode::ResetPassword => {
+                match sonarr_server::ui::credentials::reset_password(database.pool())
+                    .await
+                    .context("resetting the password")?
+                {
+                    Some((username, password)) => {
+                        println!("{username}\n{}", password.expose());
+                    }
+                    None => anyhow::bail!("there is no web UI account yet"),
+                }
+                return Ok(());
+            }
+            Mode::Serve => {}
         }
+        initial_user(database.pool(), &config).await?;
 
         let tmdb = match &config.metadata.tmdb_api_key {
             Some(key) => {
@@ -186,6 +209,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
         ));
         let state = AppState {
             health: Arc::new(database.clone()),
+            ui: UiState::new(database.pool().clone()),
             api: ApiState {
                 api_key: Arc::new(api_key),
                 pool: database.pool().clone(),
@@ -249,6 +273,37 @@ async fn shutdown_signal() {
     }
 }
 
+/// Creates the UI account at first start (upstream's `InitialUserService`).
+/// A generated password is logged once, as upstream does: it is how the user
+/// gets in.
+async fn initial_user(pool: &sonarr_db::sqlx::PgPool, config: &Config) -> anyhow::Result<()> {
+    use sonarr_server::ui::credentials::InitialUser;
+
+    let created = sonarr_server::ui::credentials::ensure_initial_user(
+        pool,
+        config.auth.initial_username.as_deref(),
+        config.auth.initial_password.as_ref(),
+    )
+    .await
+    .context("creating the web UI account")?;
+    match created {
+        InitialUser::Existing => {}
+        InitialUser::Configured { username } => {
+            tracing::info!(%username, "web UI: created the account with the configured password");
+        }
+        InitialUser::Generated { username, password } => {
+            tracing::warn!(
+                "web UI: created the account '{username}' with the password: {}",
+                password.expose()
+            );
+            tracing::warn!(
+                "web UI: change it in Settings > General once signed in; `sonarr-rs --reset-password` makes a new one"
+            );
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,6 +347,13 @@ mod tests {
             args(&["--print-api-key"]),
             Ok(Command::Run {
                 mode: Mode::PrintApiKey,
+                ..
+            })
+        ));
+        assert!(matches!(
+            args(&["--reset-password"]),
+            Ok(Command::Run {
+                mode: Mode::ResetPassword,
                 ..
             })
         ));

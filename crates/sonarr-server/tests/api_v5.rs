@@ -44,6 +44,7 @@ use sonarr_server::api::ApiState;
 use sonarr_server::app_state::AppState;
 use sonarr_server::config::Config;
 use sonarr_server::ping::FixedHealth;
+use sonarr_server::ui::ui_state::UiState;
 use sqlx::PgPool;
 use support::FakeTmdb;
 use tower::ServiceExt;
@@ -225,6 +226,7 @@ fn app_with_tmdb(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
         &config.server,
         AppState {
             health: Arc::new(FixedHealth::Healthy),
+            ui: UiState::new(pool.clone()),
             api: ApiState {
                 api_key: Arc::new(Secret::new(KEY.to_owned())),
                 pool,

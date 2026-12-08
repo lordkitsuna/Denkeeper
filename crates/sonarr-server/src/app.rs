@@ -15,6 +15,7 @@ use crate::app_state::AppState;
 use crate::client_info::{self, TrustedProxies};
 use crate::config::ServerConfig;
 use crate::ping::{self, PingState};
+use crate::ui;
 
 /// Builds the application router for `config`.
 pub fn router(config: &ServerConfig, state: AppState) -> Router {
@@ -25,7 +26,12 @@ pub fn router(config: &ServerConfig, state: AppState) -> Router {
         .route("/ping", routing::get(ping::ping))
         .with_state(Arc::new(PingState::new(state.health)))
         .merge(api::router(state.api))
-        .fallback(not_found)
+        // Unknown API paths stay a bare 404; everything else is the UI's.
+        .route("/api/{*rest}", routing::any(not_found))
+        .merge(ui::ui_router::router(ui::ui_state::UiState {
+            url_base: config.url_base.as_str().into(),
+            ..state.ui
+        }))
         .layer(middleware::from_fn_with_state(trusted, client_info::layer));
 
     if config.url_base.is_empty() {
@@ -98,6 +104,7 @@ mod tests {
     use crate::client_info::{ClientInfo, Peer};
     use crate::config::Config;
     use crate::ping::FixedHealth;
+    use crate::ui::ui_state::UiState;
     use axum::body::{self, Body};
     use axum::extract::ConnectInfo;
     use axum::http::Request;
@@ -117,13 +124,15 @@ mod tests {
 
     /// State for routes that don't reach the database; the pool never connects.
     fn state(health: FixedHealth) -> AppState {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://127.0.0.1:1/unused")
+            .unwrap();
         AppState {
             health: Arc::new(health),
+            ui: UiState::new(pool.clone()),
             api: ApiState {
                 api_key: Arc::new(Secret::new("test-api-key".to_owned())),
-                pool: PgPoolOptions::new()
-                    .connect_lazy("postgres://127.0.0.1:1/unused")
-                    .unwrap(),
+                pool,
                 registry: Arc::new(Registry::new()),
                 url_base: "".into(),
                 tmdb: None,
@@ -207,7 +216,12 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_path_is_404() {
-        let Sent { status, .. } = send(app(""), "GET", "/nope").await;
+        let Sent { status, body, .. } = send(app(""), "GET", "/api/v5/nope").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body, "", "unknown API paths get a bare 404");
+        // Other paths are the UI's (its 404 page needs a signed-in viewer and
+        // the database; tests/api_v5.rs covers it). Static files need neither.
+        let Sent { status, .. } = send(app(""), "GET", "/static/nope.css").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
@@ -222,7 +236,7 @@ mod tests {
     async fn url_base_unknown_path_under_base_is_404_not_redirect() {
         let Sent {
             status, location, ..
-        } = send(app("/sonarr"), "GET", "/sonarr/nope").await;
+        } = send(app("/sonarr"), "GET", "/sonarr/api/nope").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(location, None);
     }
@@ -250,8 +264,12 @@ mod tests {
             let Sent {
                 status, location, ..
             } = send(app("/sonarr"), "GET", path).await;
-            assert_eq!(location, None, "{path} must not redirect");
-            assert_eq!(status, StatusCode::NOT_FOUND, "{path}: no root page yet");
+            assert_eq!(
+                location.as_deref(),
+                Some("/sonarr/series"),
+                "{path} is the home page, which shows the series"
+            );
+            assert_eq!(status, StatusCode::SEE_OTHER);
         }
     }
 

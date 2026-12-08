@@ -576,8 +576,56 @@ Upstream: `Download/CompletedDownloadService`,
   file, a rejected file blocking, a pack missing an episode still leaving
   the queue (D8), the disk scan adding and removing files.
 
+## Step 8: server-rendered UI
+Goal: the web UI, rendered by axum, looking like upstream's (v5 theme: the
+paper/ink palette, light and dark), with minimal JS (D5). Decision D29.
+Sub-steps, each its own PR (stacked):
+- 8a, shell and sign-in: askama templates, embedded static assets, the page
+  layout (header with series search, sidebar as upstream's), forms login
+  with a first-run account page, sessions, auth settings (required /
+  disabled for local addresses, external), the series index (table), 404.
+- 8b, series: series detail (seasons, episodes, files, monitoring, search
+  buttons), add series (lookup, root folder, profile), edit and delete;
+  posters cached from TMDB.
+- 8c, activity and wanted: queue with live progress (SSE), history,
+  blocklist, wanted missing; manual actions (remove, blocklist, grab).
+- 8d, settings: media management (root folders), profiles, quality
+  definitions, custom formats, indexers, download clients, general (auth,
+  API key).
+- 8e, system and calendar: status, tasks, queued commands, calendar.
+
+### Step 8a: shell and sign-in (done)
+Upstream: `Sonarr.Http/Authentication/*` (`AuthenticationService`: 5 failed
+attempts lock an address out for 5 minutes; cookie lifetime 7 days,
+sliding), `NzbDrone.Core/Authentication/*`, `IpAddressExtensions.IsLocalAddress`,
+`frontend/src/Styles/Themes/themes.css`, `Components/Page/*`,
+`Series/Index/*`.
+- Tables `users` (one account; argon2id hash) and `sessions` (SHA-256 of a
+  random token, expiry sliding 7 days); auth settings in `host_settings`:
+  method `forms` or `external`, required `enabled` or
+  `disabledForLocalAddresses`.
+- First start with forms auth and no user: create `sonarr` with
+  `[auth] initial_password` (or `SONARR_RS_INITIAL_PASSWORD`), else a
+  generated 20-character password logged once (upstream's
+  `InitialUserService`); no open setup page anyone could reach first.
+- `/login` (GET form, POST), `/logout` (POST). Failed attempts counted per
+  address; 5 lock it out for 5 minutes.
+- Middleware: UI pages need a session (or `external`, or a local address
+  when so configured); a missing one redirects to `/login?returnUrl=`.
+  POSTs must carry a same-origin `Origin` (or `Referer`) as CSRF guard;
+  cookies are `HttpOnly`, `SameSite=Lax`, `Secure` over https.
+- Static assets compiled in, served at `/static/<name>` with a content hash
+  query and long cache lifetime; one CSS file from upstream's theme
+  variables (GPLv3, attributed) and a small JS file (theme toggle, sidebar).
+- Layout: header (brand, series search box filtering the index), sidebar
+  with upstream's sections (links to pages not built yet show a "not yet"
+  page), the series index as a table (title, network, quality profile,
+  next airing, seasons, episodes with files / total, size, status).
+- Tests: login, lockout, initial user, session expiry, local
+  address bypass, CSRF refusal, page rendering of the index, assets.
+
 ## Later steps (order to be confirmed)
-Then: server-rendered UI; download folder cleanup (D15); more download
+Then: download folder cleanup (D15); more download
 clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr
 database; notifications; delay profiles; cutoff unmet search; language and
 indexer flag conditions.

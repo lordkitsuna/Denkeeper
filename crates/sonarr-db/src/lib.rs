@@ -1,6 +1,7 @@
 //! PostgreSQL access for sonarr-rs: connection pool, embedded migrations and the
 //! persistent command queue (docs/DECISIONS.md D3, D6).
 
+pub mod auth;
 pub mod blocklist;
 pub mod commands;
 mod database;
