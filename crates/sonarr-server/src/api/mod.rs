@@ -26,3 +26,4 @@ mod series_routes;
 
 pub use api_state::ApiState;
 pub use router::router;
+pub use series_routes::series_resources;

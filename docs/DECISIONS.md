@@ -563,3 +563,45 @@ TLS to TMDB (public metadata); sqlx's rustls/ring setup makes the same choice
 (D9). Revisit when ring gains post-quantum support or when a C dependency is
 acceptable; switching is a one-line provider change plus reqwest's `rustls`
 feature.
+
+## D29. Web UI: askama, forms sign-in, sessions in the database (2026-12-07)
+Settles what D5 left open.
+- Templates: askama (Jinja-like files under `crates/sonarr-server/templates`,
+  checked at compile time, HTML escaped by default). Pages are plain HTML
+  forms posting and redirecting; JS is a small hand-written file for what
+  needs it (theme, sidebar, later live updates). No framework, no build step.
+- Look: upstream's v5 theme variables (`themes.css`, GPLv3 like this
+  project, attributed in the CSS) in one stylesheet; light and dark, by the
+  system preference with a manual switch. Assets are compiled into the
+  binary and served with a content-hash query and a year's cache.
+- Sign-in as upstream v5: methods `forms` (default) and `external` (nginx or
+  another proxy authenticates; trusted as is); required `enabled` (default)
+  or `disabledForLocalAddresses` (upstream's `IsLocalAddress`: loopback,
+  RFC 1918, link local, IPv6 ULA). Upstream's `none`, `basic` (obsolete)
+  and OIDC are left out. One account, created at first start as upstream's
+  `InitialUserService` does; the password is hashed with argon2id (pure
+  Rust) instead of upstream's PBKDF2. Without `[auth] initial_password`, the
+  generated password is logged once at warn level, as upstream does: the
+  one exception to "no secrets in logs", since it is how the owner gets in.
+  `sonarr-rs --reset-password` prints a new one (and signs out every
+  session) for a lost password, in place of upstream's reset token flow.
+- askama stays on 0.14 while the workspace's `rust-version` is 1.85 (0.15
+  and later need 1.88; moving there would also turn on clippy's let-chain
+  lints across the workspace, a change of its own).
+- Sessions live in PostgreSQL (D6): a random 256-bit token in the cookie,
+  only its SHA-256 stored; 7 days, sliding (upstream's cookie lifetime);
+  signing out deletes the row. Upstream's lockout (5 failures, 5 minutes per
+  address) is kept in memory: losing it on restart is harmless.
+- CSRF: cookies are `SameSite=Lax`, and every UI POST must come with an
+  `Origin` (or `Referer`) matching the request's host.
+- Live updates (later, 8c): Server-Sent Events fed by PostgreSQL
+  `LISTEN/NOTIFY`, as D5 proposed.
+
+## D30. UI pages use the API in process (2026-12-07)
+UI handlers read and change data by calling the `/api/v5` router in
+process (a request with the API key, never over the network), the way
+upstream's frontend uses the API from the browser. So a page gets exactly
+the API's validation messages, side effects and history, and the API stays
+the one place where behaviour lives; the UI only maps forms to requests and
+responses to templates. Reads that need no API shape (the series index
+predates this) may keep using the database functions directly.

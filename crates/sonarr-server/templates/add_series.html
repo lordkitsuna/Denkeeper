@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Add New Series</h1></div>
+<div class="content">
+  <form class="lookup-form" action="{{ action }}" method="get" role="search">
+    <input type="search" name="term" value="{{ term }}" placeholder="eg. Breaking Bad, tmdb:1396" aria-label="Series to look up" autofocus>
+    <button class="button primary" type="submit">Search</button>
+  </form>
+  {% if let Some(message) = message %}
+  <div class="alert info" role="status">{{ message }}</div>
+  {% endif %}
+  {% if term.is_empty() %}
+  <div class="empty">
+    <p>Search TMDB by name, or by id with <code>tmdb:</code>, <code>tvdb:</code> or <code>imdb:</code>.</p>
+  </div>
+  {% endif %}
+  {% for result in results %}
+  <article class="lookup-result">
+    {% if let Some(poster) = result.poster %}
+    <img class="poster" src="{{ poster }}" alt="" width="92" height="138" loading="lazy">
+    {% else %}
+    <div class="poster placeholder"></div>
+    {% endif %}
+    <div class="lookup-body">
+      <h2>{{ result.title }}{% if result.year > 0 %} <span class="muted">({{ result.year }})</span>{% endif %}</h2>
+      {% if !result.network.is_empty() %}<div class="muted">{{ result.network }}</div>{% endif %}
+      <p class="overview">{{ result.overview }}</p>
+      {% if let Some(link) = result.existing %}
+      <a class="button" href="{{ link }}">Already in your library</a>
+      {% else %}
+      <details{% if result.error.is_some() %} open{% endif %}>
+        <summary class="button primary">Add</summary>
+        <form class="add-form" action="{{ action }}" method="post">
+          {% if let Some(error) = result.error %}
+          <div class="alert danger" role="alert">{{ error }}</div>
+          {% endif %}
+          <input type="hidden" name="term" value="{{ term }}">
+          <input type="hidden" name="tmdbId" value="{{ result.tmdb_id }}">
+          <input type="hidden" name="title" value="{{ result.title }}">
+          <div class="field">
+            <label>Root Folder</label>
+            <select name="rootFolderPath">
+              {% for choice in root_folders %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+            {% if root_folders.is_empty() %}<span class="help">No root folders yet: add one through the API (Settings &gt; Media Management comes later).</span>{% endif %}
+          </div>
+          <div class="field">
+            <label>Monitor</label>
+            <select name="monitor">
+              {% for choice in monitor_options %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label>Quality Profile</label>
+            <select name="qualityProfileId">
+              {% for choice in profiles %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label>Series Type</label>
+            <select name="seriesType">
+              {% for choice in series_types %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <label class="checkbox"><input type="checkbox" name="seasonFolder" value="on" checked> Season Folder</label>
+          <label class="checkbox"><input type="checkbox" name="search" value="on"> Start search for missing episodes</label>
+          <button class="button primary" type="submit">Add {{ result.title }}</button>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Steps 0 to 7h are done. `sonarr-rs` needs PostgreSQL 19 and serves, behind
+Steps 0 to 7h and 8a to 8c are done. `sonarr-rs` needs PostgreSQL 19 and serves, behind
 API key auth: `/ping`, commands, root folders, series (list, get, lookup,
 add, edit, delete, season monitoring), episodes (list, get, monitoring),
 `/api/v5/parse`, download clients, indexers, the queue, interactive release
@@ -20,8 +20,13 @@ resolution, size, release type) score releases per profile (D27). Finished
 downloads are imported into the series folders (hardlink for torrents),
 replacing upgraded files, with each file's outcome kept so a download leaves
 the queue once nothing needs the user; `RescanSeries` finds files already on
-disk (D28). No UI yet. Decisions D1 to D28, gotchas G1 to G3.
+disk (D28). The web UI has its shell: forms sign-in (first account at
+start, lockout, sessions in the database), the layout, the series index,
+series details (monitoring, refresh and searches), edit, delete and add
+from TMDB, the queue (live progress, remove and blocklist), history and
+blocklist, all through the API in process; other pages show "not built
+yet" (D29, D30). Decisions D1 to D30, gotchas G1 to G3.
 
 ## Next
-Next step to be confirmed with the owner from PLAN.md's later steps
-(server-rendered UI first is the current order).
+Step 8d (wanted pages with their API routes, then settings), stacked on
+8c's branch while PRs wait.

@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <form action="{{ here }}/command" method="post">
+    <input type="hidden" name="name" value="RefreshSeries">
+    <button class="tool-button" type="submit">Refresh &amp; Scan</button>
+  </form>
+  <form action="{{ here }}/command" method="post">
+    <input type="hidden" name="name" value="SeriesSearch">
+    <button class="tool-button" type="submit">Search Monitored</button>
+  </form>
+  <span class="toolbar-gap"></span>
+  <a class="tool-button" href="{{ here }}/edit">Edit</a>
+  <a class="tool-button" href="{{ here }}/delete">Delete</a>
+</div>
+<div class="content">
+  {% if let Some(notice) = notice %}
+  <div class="alert info" role="status">{{ notice }}</div>
+  {% endif %}
+  <section class="series-header">
+    {% if let Some(poster) = poster %}
+    <img class="poster" src="{{ poster }}" alt="" width="140" height="210">
+    {% endif %}
+    <div class="series-info">
+      <div class="series-title-line">
+        <form action="{{ here }}/monitor" method="post">
+          <input type="hidden" name="monitored" value="{% if series.monitored %}false{% else %}true{% endif %}">
+          <button class="monitor-toggle{% if series.monitored %} on{% endif %}" type="submit" title="{% if series.monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if series.monitored %}Unmonitor series{% else %}Monitor series{% endif %}"></button>
+        </form>
+        <h1>{{ series.title }}</h1>
+      </div>
+      <ul class="facts">
+        {% if series.year > 0 %}<li>{{ series.year }}</li>{% endif %}
+        {% if series.runtime > 0 %}<li>{{ series.runtime }} min</li>{% endif %}
+        {% if let Some(network) = series.network %}<li>{{ network }}</li>{% endif %}
+        <li>{{ status }}</li>
+        {% if !series.genres.is_empty() %}<li>{{ series.genres.join(", ") }}</li>{% endif %}
+      </ul>
+      <dl class="labels">
+        <div><dt>Path</dt><dd>{% if let Some(path) = series.path %}{{ path }}{% endif %}</dd></div>
+        <div><dt>Quality Profile</dt><dd>{{ quality_profile }}</dd></div>
+        <div><dt>Series Type</dt><dd>{{ series_type }}</dd></div>
+        <div><dt>Episodes</dt><dd>{{ series.statistics.episode_file_count }} / {{ series.statistics.episode_count }}</dd></div>
+        <div><dt>Size</dt><dd>{{ size }}</dd></div>
+      </dl>
+      {% if let Some(overview) = series.overview %}
+      <p class="overview">{{ overview }}</p>
+      {% endif %}
+    </div>
+  </section>
+
+  {% for season in seasons %}
+  <section class="season" id="season-{{ season.number }}">
+    <header class="season-header">
+      <form action="{{ here }}/season/{{ season.number }}/monitor" method="post">
+        <input type="hidden" name="monitored" value="{% if season.monitored %}false{% else %}true{% endif %}">
+        <button class="monitor-toggle{% if season.monitored %} on{% endif %}" type="submit" aria-label="{% if season.monitored %}Unmonitor{% else %}Monitor{% endif %} {{ season.title }}"></button>
+      </form>
+      <h2>{{ season.title }}</h2>
+      <span class="count">{{ season.with_files }} / {{ season.total }}</span>
+      <form class="push-right" action="{{ here }}/command" method="post">
+        <input type="hidden" name="name" value="SeasonSearch">
+        <input type="hidden" name="seasonNumber" value="{{ season.number }}">
+        <button class="tool-button" type="submit">Search Season</button>
+      </form>
+    </header>
+    {% if season.episodes.is_empty() %}
+    <p class="muted">No episodes.</p>
+    {% else %}
+    <div class="table-scroll">
+    <table class="list episodes">
+      <thead>
+        <tr><th></th><th class="numeric">#</th><th>Title</th><th>Air Date</th><th>Status</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for episode in season.episodes %}
+        <tr{% if !episode.monitored %} class="unmonitored"{% endif %}>
+          <td class="narrow">
+            <form action="{{ here }}/episode/{{ episode.id }}/monitor" method="post">
+              <input type="hidden" name="monitored" value="{% if episode.monitored %}false{% else %}true{% endif %}">
+              <button class="monitor-toggle small{% if episode.monitored %} on{% endif %}" type="submit" aria-label="{% if episode.monitored %}Unmonitor{% else %}Monitor{% endif %} episode {{ episode.number }}"></button>
+            </form>
+          </td>
+          <td class="numeric">{{ episode.number }}</td>
+          <td>{{ episode.title }}</td>
+          <td>{{ episode.air_date }}</td>
+          <td><span class="episode-state {{ episode.state }}">{{ episode.state_label }}</span></td>
+          <td class="narrow">
+            <form action="{{ here }}/command" method="post">
+              <input type="hidden" name="name" value="EpisodeSearch">
+              <input type="hidden" name="episodeId" value="{{ episode.id }}">
+              <button class="icon-button" type="submit" title="Automatic search" aria-label="Search episode {{ episode.number }}">&#8981;</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -44,6 +44,7 @@ use sonarr_server::api::ApiState;
 use sonarr_server::app_state::AppState;
 use sonarr_server::config::Config;
 use sonarr_server::ping::FixedHealth;
+use sonarr_server::ui::ui_state::UiState;
 use sqlx::PgPool;
 use support::FakeTmdb;
 use tower::ServiceExt;
@@ -225,6 +226,7 @@ fn app_with_tmdb(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
         &config.server,
         AppState {
             health: Arc::new(FixedHealth::Healthy),
+            ui: UiState::new(pool.clone()),
             api: ApiState {
                 api_key: Arc::new(Secret::new(KEY.to_owned())),
                 pool,
@@ -4288,4 +4290,124 @@ async fn a_pack_missing_an_episode_leaves_the_queue_once_nothing_needs_the_user(
     .await
     .unwrap();
     assert_eq!(imports, 1, "nothing imported twice");
+}
+
+/// A UI page with external sign-in (no session needed) and a same-origin
+/// header: the activity pages over the downloads these tests make.
+async fn ui_page(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    form: Option<&str>,
+) -> (StatusCode, String) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::HOST, "sonarr.test")
+        .header(header::ORIGIN, "http://sonarr.test");
+    let body = match form {
+        Some(form) => {
+            request = request.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+            Body::from(form.to_owned())
+        }
+        None => Body::empty(),
+    };
+    let response = app
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = body::to_bytes(response.into_body(), 1 << 22).await.unwrap();
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn the_activity_pages_show_and_act_on_downloads(pool: PgPool) {
+    let (_show, app, transmission, fake) = automatic_setup(&pool).await;
+    sonarr_db::host_settings::api_key(&pool).await.unwrap();
+    sonarr_db::auth::set_auth_settings(
+        &pool,
+        &sonarr_db::auth::AuthSettings {
+            method: "external".to_owned(),
+            required: "enabled".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+    let (status, page) = ui_page(&app, "GET", "/activity/queue", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("Queue is empty"), "{page}");
+
+    let name = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", name, 5)]));
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    transmission.with(|state| {
+        state.torrents = vec![torrent(&format!("{:040x}", 5), name, "tv-sonarr", 400)];
+    });
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+
+    let (_, page) = ui_page(&app, "GET", "/activity/queue", None).await;
+    for text in [
+        name,
+        r#"href="/series/possible-agents""#,
+        "1x03",
+        "WEBDL-1080p",
+        "Downloading",
+        "60%",
+        r#"data-live="queue""#,
+    ] {
+        assert!(page.contains(text), "{text}: {page}");
+    }
+    let (_, page) = ui_page(&app, "GET", "/activity/history", None).await;
+    assert!(page.contains("Grabbed") && page.contains(name), "{page}");
+
+    // Remove and blocklist from the queue's menu.
+    let id: i32 = sqlx::query_scalar("SELECT id FROM tracked_downloads")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let (status, _) = ui_page(
+        &app,
+        "POST",
+        &format!("/activity/queue/{id}/remove"),
+        Some("removalMethod=removeFromClient&blocklistMethod=blocklistOnly"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (status, _) = ui_page(
+        &app,
+        "POST",
+        &format!("/activity/queue/{id}/remove"),
+        Some("removalMethod=removeFromClient&blocklistMethod=sometimes"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "only upstream's choices");
+    assert_eq!(
+        transmission.calls("torrent-remove").len(),
+        1,
+        "removed from the client"
+    );
+    let (_, page) = ui_page(&app, "GET", "/activity/queue", None).await;
+    assert!(page.contains("Queue is empty"), "{page}");
+    let (_, page) = ui_page(&app, "GET", "/activity/blocklist", None).await;
+    assert!(page.contains(name) && page.contains("/clear"), "{page}");
+    let blocked: i32 = sqlx::query_scalar("SELECT id FROM blocklist")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let (status, _) = ui_page(
+        &app,
+        "POST",
+        &format!("/activity/blocklist/{blocked}/remove"),
+        Some(""),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, page) = ui_page(&app, "GET", "/activity/blocklist", None).await;
+    assert!(page.contains("Blocklist is empty"), "{page}");
 }

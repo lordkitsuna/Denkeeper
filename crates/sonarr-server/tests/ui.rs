@@ -1,0 +1,906 @@
+//! The web UI against a real PostgreSQL 19: sign-in, sessions, access
+//! rules and the pages (D29).
+//! Run: DATABASE_URL=postgres://... cargo test -p sonarr-server --features db-tests --test ui
+#![cfg(feature = "db-tests")]
+// Test code, which STYLE.md exempts from `expect` over `unwrap`.
+#![allow(clippy::unwrap_used)]
+
+// The fake TMDB lives with the metadata crate's tests.
+#[path = "../../sonarr-metadata/tests/support/mod.rs"]
+mod support;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{self, Body};
+use axum::extract::ConnectInfo;
+use axum::http::{Request, StatusCode, header};
+use serde_json::{Value, json};
+use sonarr_db::Secret;
+use sonarr_db::commands::{CommandFlags, Registry};
+use sonarr_db::sqlx::PgPool;
+use sonarr_metadata::tmdb::TmdbClient;
+use sonarr_server::api::ApiState;
+use sonarr_server::app_state::AppState;
+use sonarr_server::client_info::Peer;
+use sonarr_server::config::Config;
+use sonarr_server::ping::FixedHealth;
+use sonarr_server::ui::credentials::{self, InitialUser};
+use sonarr_server::ui::ui_state::UiState;
+use support::FakeTmdb;
+use tower::ServiceExt;
+
+const PASSWORD: &str = "correct horse battery";
+const REMOTE: &str = "203.0.113.7:50000";
+const LOCAL: &str = "192.168.1.20:50000";
+
+fn app(pool: &PgPool, url_base: &str) -> Router {
+    app_with_tmdb(pool, url_base, None)
+}
+
+fn app_with_tmdb(pool: &PgPool, url_base: &str, tmdb: Option<Arc<TmdbClient>>) -> Router {
+    app_with_ui(pool, url_base, tmdb, UiState::new(pool.clone()))
+}
+
+fn app_with_ui(
+    pool: &PgPool,
+    url_base: &str,
+    tmdb: Option<Arc<TmdbClient>>,
+    ui: UiState,
+) -> Router {
+    let mut registry = Registry::new();
+    for name in [
+        "RefreshSeries",
+        "SeriesSearch",
+        "SeasonSearch",
+        "EpisodeSearch",
+    ] {
+        registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
+    }
+    let env = [("SONARR_RS_URL_BASE", url_base.to_owned())];
+    let config = Config::from_sources(None, |name| {
+        env.iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.clone())
+    })
+    .unwrap();
+    sonarr_server::app::router(
+        &config.server,
+        AppState {
+            health: Arc::new(FixedHealth::Healthy),
+            ui,
+            api: ApiState {
+                api_key: Arc::new(Secret::new("k".repeat(32))),
+                pool: pool.clone(),
+                registry: Arc::new(registry),
+                url_base: url_base.into(),
+                tmdb,
+                releases: Arc::default(),
+            },
+        },
+    )
+}
+
+/// The settings row (made by the API key at start) and the account.
+async fn setup(pool: &PgPool) {
+    sonarr_db::host_settings::api_key(pool).await.unwrap();
+    let created =
+        credentials::ensure_initial_user(pool, None, Some(&Secret::new(PASSWORD.to_owned())))
+            .await
+            .unwrap();
+    assert_eq!(
+        created,
+        InitialUser::Configured {
+            username: "sonarr".to_owned()
+        },
+        "a fresh database gets the default account"
+    );
+}
+
+struct Reply {
+    status: StatusCode,
+    location: Option<String>,
+    set_cookie: Vec<String>,
+    body: String,
+}
+
+struct Call<'a> {
+    method: &'a str,
+    uri: &'a str,
+    peer: &'a str,
+    cookie: Option<&'a str>,
+    origin: Option<&'a str>,
+    form: Option<&'a str>,
+}
+
+impl<'a> Call<'a> {
+    fn get(uri: &'a str) -> Self {
+        Self {
+            method: "GET",
+            uri,
+            peer: REMOTE,
+            cookie: None,
+            origin: None,
+            form: None,
+        }
+    }
+
+    fn post(uri: &'a str, form: &'a str) -> Self {
+        Self {
+            method: "POST",
+            uri,
+            peer: REMOTE,
+            cookie: None,
+            origin: Some("http://sonarr.test"),
+            form: Some(form),
+        }
+    }
+}
+
+async fn send(app: &Router, call: Call<'_>) -> Reply {
+    let mut request = Request::builder()
+        .method(call.method)
+        .uri(call.uri)
+        .header(header::HOST, "sonarr.test");
+    if let Some(cookie) = call.cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    if let Some(origin) = call.origin {
+        request = request.header(header::ORIGIN, origin);
+    }
+    let body = match call.form {
+        Some(form) => {
+            request = request.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+            Body::from(form.to_owned())
+        }
+        None => Body::empty(),
+    };
+    let mut request = request.body(body).unwrap();
+    let peer: SocketAddr = call.peer.parse().unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(Peer::Tcp(peer)));
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let location = response
+        .headers()
+        .get(header::LOCATION)
+        .map(|value| value.to_str().unwrap().to_owned());
+    let set_cookie = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|value| value.to_str().unwrap().to_owned())
+        .collect();
+    let bytes = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    Reply {
+        status,
+        location,
+        set_cookie,
+        body: String::from_utf8(bytes.to_vec()).unwrap(),
+    }
+}
+
+/// Signs in and returns the `name=value` cookie.
+async fn sign_in(app: &Router, remember: bool) -> String {
+    let form = format!(
+        "username=Sonarr&password={}&returnUrl=%2Fseries{}",
+        PASSWORD.replace(' ', "+"),
+        if remember { "&rememberMe=on" } else { "" }
+    );
+    let reply = send(app, Call::post("/login", &form)).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/series"),
+        "back where it was going"
+    );
+    let cookie = &reply.set_cookie[0];
+    assert!(
+        cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax"),
+        "{cookie}"
+    );
+    assert_eq!(cookie.contains("Max-Age=604800"), remember, "{cookie}");
+    cookie.split(';').next().unwrap().to_owned()
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn pages_need_a_session_and_signing_in_returns_to_them(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let reply = send(&app, Call::get("/series?q=a")).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/login?returnUrl=/series%3Fq%3Da")
+    );
+    let login = send(&app, Call::get("/login?returnUrl=/series")).await;
+    assert_eq!(login.status, StatusCode::OK);
+    assert!(
+        login.body.contains(r#"name="returnUrl" value="/series""#),
+        "{}",
+        login.body
+    );
+
+    let cookie = sign_in(&app, true).await;
+    let mut call = Call::get("/series");
+    call.cookie = Some(&cookie);
+    let page = send(&app, call).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("No series yet"), "{}", page.body);
+    assert!(page.body.contains(">sonarr</span>"), "the account is shown");
+    assert!(
+        page.set_cookie[0].contains("Max-Age=604800"),
+        "a remembered session slides"
+    );
+
+    // Signed in, the login page moves on.
+    let mut call = Call::get("/login?returnUrl=//evil.example");
+    call.cookie = Some(&cookie);
+    let reply = send(&app, call).await;
+    assert_eq!(reply.location.as_deref(), Some("/"), "never off-site");
+
+    // Signing out ends the session for good.
+    let mut call = Call::post("/logout", "");
+    call.cookie = Some(&cookie);
+    let reply = send(&app, call).await;
+    assert_eq!(reply.location.as_deref(), Some("/login"));
+    assert!(reply.set_cookie[0].contains("Max-Age=0"));
+    let mut call = Call::get("/series");
+    call.cookie = Some(&cookie);
+    assert_eq!(send(&app, call).await.status, StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn wrong_passwords_lock_the_address_out(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    for _ in 0..5 {
+        let reply = send(&app, Call::post("/login", "username=sonarr&password=nope")).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+        assert!(reply.body.contains("Incorrect username or password."));
+        assert!(reply.body.contains(r#"value="sonarr""#), "the name is kept");
+    }
+    let form = format!("username=sonarr&password={}", PASSWORD.replace(' ', "+"));
+    let reply = send(&app, Call::post("/login", &form)).await;
+    assert_eq!(
+        reply.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "even the right password"
+    );
+    assert!(
+        reply.body.contains("Try again in 5 minute(s)"),
+        "{}",
+        reply.body
+    );
+    let mut call = Call::post("/login", &form);
+    call.peer = "198.51.100.1:4000";
+    assert_eq!(
+        send(&app, call).await.status,
+        StatusCode::SEE_OTHER,
+        "other addresses can"
+    );
+    let reply = send(&app, Call::post("/login", "username=nobody&password=nope")).await;
+    assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn posts_from_other_sites_are_refused(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let form = format!("username=sonarr&password={}", PASSWORD.replace(' ', "+"));
+    for origin in [Some("https://evil.example"), None] {
+        let mut call = Call::post("/login", &form);
+        call.origin = origin;
+        let reply = send(&app, call).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{origin:?}");
+    }
+    let mut call = Call::post("/login", &form);
+    call.origin = Some("https://sonarr.test:8443");
+    assert_eq!(
+        send(&app, call).await.status,
+        StatusCode::SEE_OTHER,
+        "the port may differ behind nginx"
+    );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn local_addresses_and_external_sign_in_skip_the_form(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "/tv");
+    let mut call = Call::get("/tv/series");
+    call.peer = LOCAL;
+    assert_eq!(
+        send(&app, call).await.status,
+        StatusCode::SEE_OTHER,
+        "enabled by default"
+    );
+
+    let mut settings = sonarr_db::auth::auth_settings(&pool).await.unwrap();
+    settings.required = "disabledForLocalAddresses".to_owned();
+    sonarr_db::auth::set_auth_settings(&pool, &settings)
+        .await
+        .unwrap();
+    let mut call = Call::get("/tv/series");
+    call.peer = LOCAL;
+    let page = send(&app, call).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.body.contains("Sign out"), "no account to sign out of");
+    assert!(
+        page.body.contains(r#"href="/tv/activity/queue""#),
+        "links carry the URL base"
+    );
+    let reply = send(&app, Call::get("/tv/series")).await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/tv/login?returnUrl=/series")
+    );
+
+    settings.method = "external".to_owned();
+    sonarr_db::auth::set_auth_settings(&pool, &settings)
+        .await
+        .unwrap();
+    assert_eq!(
+        send(&app, Call::get("/tv/series")).await.status,
+        StatusCode::OK
+    );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn the_first_account_is_made_once_and_can_be_reset(pool: PgPool) {
+    sonarr_db::host_settings::api_key(&pool).await.unwrap();
+    let InitialUser::Generated { username, password } =
+        credentials::ensure_initial_user(&pool, Some("owner"), None)
+            .await
+            .unwrap()
+    else {
+        panic!("no password configured: one is generated");
+    };
+    assert_eq!(username, "owner");
+    assert_eq!(password.expose().len(), 20);
+    assert_eq!(
+        credentials::ensure_initial_user(&pool, None, None)
+            .await
+            .unwrap(),
+        InitialUser::Existing
+    );
+
+    let app = app(&pool, "");
+    let form = format!("username=owner&password={}", password.expose());
+    let reply = send(&app, Call::post("/login", &form)).await;
+    let cookie = reply.set_cookie[0].split(';').next().unwrap().to_owned();
+    let (_, new_password) = credentials::reset_password(&pool).await.unwrap().unwrap();
+    assert_ne!(new_password, password);
+    let mut call = Call::get("/series");
+    call.cookie = Some(&cookie);
+    assert_eq!(
+        send(&app, call).await.status,
+        StatusCode::SEE_OTHER,
+        "a reset signs everyone out"
+    );
+    assert_eq!(
+        send(&app, Call::post("/login", &form)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+async fn add_series(pool: &PgPool, title: &str, monitored: bool) {
+    use sonarr_db::library::{MetadataProvider, NewSeries, SeriesType};
+
+    let mut connection = pool.acquire().await.unwrap();
+    sonarr_db::library::insert_series(
+        &mut connection,
+        &NewSeries {
+            title: title.to_owned(),
+            sort_title: title.to_lowercase(),
+            clean_title: title.to_lowercase().replace(' ', ""),
+            title_slug: title.to_lowercase().replace(' ', "-"),
+            path: format!("/tv/{title}"),
+            metadata_provider: MetadataProvider::Tmdb,
+            series_type: SeriesType::Standard,
+            quality_profile_id: 1,
+            monitored,
+            season_folder: true,
+        },
+    )
+    .await
+    .unwrap();
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn the_series_index_lists_and_searches(pool: PgPool) {
+    setup(&pool).await;
+    add_series(&pool, "Zebra <Show>", true).await;
+    add_series(&pool, "Alpha & Omega", false).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let mut call = Call::get("/series");
+    call.cookie = Some(&cookie);
+    let page = send(&app, call).await;
+    let alpha = page.body.find("Alpha &#38; Omega").expect("escaped title");
+    let zebra = page
+        .body
+        .find("Zebra &#60;Show&#62;")
+        .expect("escaped title");
+    assert!(alpha < zebra, "by sort title");
+    assert!(page.body.contains(r#"class="unmonitored""#));
+    assert!(
+        page.body.contains("<td class=\"hide-small\">Any</td>"),
+        "profile name: {}",
+        page.body
+    );
+
+    let mut call = Call::get("/series?q=ZEBRA");
+    call.cookie = Some(&cookie);
+    let page = send(&app, call).await;
+    assert!(page.body.contains("Zebra"));
+    assert!(!page.body.contains("Alpha &#38; Omega"));
+    assert!(
+        page.body.contains(r#"value="ZEBRA""#),
+        "the search box keeps the term"
+    );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn the_pages_render(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    for (path, status, text) in [
+        ("/series", StatusCode::OK, "<h1>Series</h1>"),
+        ("/wanted/missing", StatusCode::OK, "Not built yet"),
+        (
+            "/settings/general",
+            StatusCode::OK,
+            "<title>General - sonarr-rs</title>",
+        ),
+        ("/no/such/page", StatusCode::NOT_FOUND, "Page not found"),
+    ] {
+        let mut call = Call::get(path);
+        call.cookie = Some(&cookie);
+        let page = send(&app, call).await;
+        assert_eq!(page.status, status, "{path}");
+        assert!(page.body.contains(text), "{path}: {}", page.body);
+    }
+    let reply = send(&app, Call::get("/")).await;
+    assert_eq!(reply.location.as_deref(), Some("/series"));
+
+    // The stylesheet the pages link to, cached for good at that URL.
+    let mut call = Call::get("/series");
+    call.cookie = Some(&cookie);
+    let page = send(&app, call).await;
+    let css = page
+        .body
+        .split('"')
+        .find(|part| part.starts_with("/static/sonarr-rs.css?v="))
+        .unwrap()
+        .to_owned();
+    let request = Request::get(&css).body(Body::empty()).unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
+}
+
+/// A fictional show; nothing here is real TMDB data.
+const SHOW: i64 = 900_001;
+
+fn serve_show(fake: &FakeTmdb) {
+    fake.serve(
+        &format!("/tv/{SHOW}"),
+        json!({
+            "id": SHOW, "name": "Possible Agents", "original_name": "Possible Agents",
+            "overview": "Two agents, one bag of tricks.",
+            "status": "Ended", "first_air_date": "2002-06-07", "last_air_date": "2002-07-07",
+            "episode_run_time": [22], "genres": [{"id": 16, "name": "Animation"}],
+            "networks": [{"id": 1, "name": "Imaginary Channel"}], "origin_country": ["US"],
+            "original_language": "en", "poster_path": "/poster.jpg", "vote_average": 7.5, "vote_count": 100,
+            "seasons": [{"season_number": 1}],
+            "external_ids": {"tvdb_id": 70001, "imdb_id": "tt0000001"},
+            "episode_groups": {"results": []}
+        }),
+    );
+    let episode = |id: i64, number: i32| {
+        json!({"id": id, "season_number": 1, "episode_number": number,
+               "name": format!("Mission {number}"), "air_date": format!("2002-06-1{number}"),
+               "runtime": 22, "episode_type": "standard"})
+    };
+    fake.serve(
+        &format!("/tv/{SHOW}/season/1"),
+        json!({"season_number": 1, "episodes": [episode(1101, 1), episode(1102, 2)]}),
+    );
+    fake.serve(
+        "/search/tv",
+        json!({"page": 1, "total_pages": 1, "results": [
+            {"id": SHOW, "name": "Possible Agents", "first_air_date": "2002-06-07", "poster_path": "/poster.jpg"}]}),
+    );
+}
+
+fn tmdb_client(fake: &FakeTmdb) -> Arc<TmdbClient> {
+    Arc::new(
+        TmdbClient::with_base_url(
+            Secret::new("test-key".to_owned()),
+            fake.base_url.clone(),
+            Duration::ZERO,
+        )
+        .unwrap(),
+    )
+}
+
+async fn signed_in(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    cookie: &str,
+    form: Option<&str>,
+) -> Reply {
+    let mut call = match form {
+        Some(form) => Call::post(uri, form),
+        None => Call::get(uri),
+    };
+    call.method = method;
+    call.cookie = Some(cookie);
+    send(app, call).await
+}
+
+async fn api_json(app: &Router, uri: &str) -> Value {
+    let request = Request::get(uri)
+        .header("X-Api-Key", "k".repeat(32))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let bytes = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPool) {
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let tmdb = tmdb_client(&fake);
+    let app = app_with_tmdb(&pool, "", Some(tmdb.clone()));
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    sonarr_db::library::insert_root_folder(&pool, &root)
+        .await
+        .unwrap();
+    let cookie = sign_in(&app, false).await;
+
+    // Look up, then add.
+    let page = signed_in(&app, "GET", "/add/new?term=possible+agents", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("Possible Agents"), "{}", page.body);
+    assert!(
+        page.body
+            .contains(&format!(r#"<option value="{root}" selected>"#)),
+        "{}",
+        page.body
+    );
+    assert!(
+        page.body
+            .contains("https://image.tmdb.org/t/p/w185/poster.jpg"),
+        "small posters"
+    );
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/add/new",
+        &cookie,
+        Some(&format!("term=possible&tmdbId={SHOW}&title=Possible+Agents&rootFolderPath=&monitor=all&qualityProfileId=1&seriesType=standard&seasonFolder=on")),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused.body.contains("<details open>"),
+        "the failed form stays open"
+    );
+    assert!(refused.body.contains("alert danger"), "{}", refused.body);
+    let form = format!(
+        "term=possible&tmdbId={SHOW}&title=Possible+Agents&rootFolderPath={}&monitor=all&qualityProfileId=1&seriesType=standard&seasonFolder=on",
+        root.replace('/', "%2F")
+    );
+    let added = signed_in(&app, "POST", "/add/new", &cookie, Some(&form)).await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    assert_eq!(
+        added.location.as_deref(),
+        Some("/series/possible-agents?notice=added")
+    );
+    let series = api_json(&app, "/api/v5/series").await[0].clone();
+    let id = i32::try_from(series["id"].as_i64().unwrap()).unwrap();
+    sonarr_metadata::refresh_series(&pool, &tmdb, id)
+        .await
+        .unwrap();
+
+    // The details page.
+    let page = signed_in(
+        &app,
+        "GET",
+        "/series/possible-agents?notice=added",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    for text in [
+        "Series added.",
+        "Possible Agents",
+        "Imaginary Channel",
+        "Season 1",
+        "Mission 2",
+        "Missing",
+        "0 / 2",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+    let mission_two = page.body.find("Mission 2").unwrap();
+    assert!(
+        mission_two < page.body.find("Mission 1").unwrap(),
+        "newest episode first"
+    );
+    let found = signed_in(&app, "GET", "/series", &cookie, None).await;
+    assert!(
+        found.body.contains(r#"href="/series/possible-agents""#),
+        "the index links here"
+    );
+
+    // Monitoring toggles go through the API.
+    let episodes = api_json(&app, &format!("/api/v5/episode?seriesId={id}")).await;
+    let first = episodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["episodeNumber"] == 1)
+        .unwrap()["id"]
+        .clone();
+    let reply = signed_in(
+        &app,
+        "POST",
+        &format!("/series/possible-agents/episode/{first}/monitor"),
+        &cookie,
+        Some("monitored=false"),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/series/possible-agents?notice=saved")
+    );
+    let episode = api_json(&app, &format!("/api/v5/episode/{first}")).await;
+    assert_eq!(episode["monitored"], false);
+    signed_in(
+        &app,
+        "POST",
+        "/series/possible-agents/season/1/monitor",
+        &cookie,
+        Some("monitored=false"),
+    )
+    .await;
+    signed_in(
+        &app,
+        "POST",
+        "/series/possible-agents/monitor",
+        &cookie,
+        Some("monitored=false"),
+    )
+    .await;
+    let series = api_json(&app, &format!("/api/v5/series/{id}")).await;
+    assert_eq!(series["monitored"], false);
+    assert_eq!(series["seasons"][0]["monitored"], false);
+
+    // Buttons queue the API's commands.
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/series/possible-agents/command",
+        &cookie,
+        Some("name=SeasonSearch&seasonNumber=1"),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/series/possible-agents?notice=SeasonSearch")
+    );
+    let commands = api_json(&app, "/api/v5/command").await;
+    let season_search = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "SeasonSearch")
+        .unwrap();
+    assert_eq!(season_search["body"]["seriesId"], id);
+    assert_eq!(season_search["body"]["seasonNumber"], 1);
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/series/possible-agents/command",
+        &cookie,
+        Some("name=Backup"),
+    )
+    .await;
+    assert_eq!(
+        reply.status,
+        StatusCode::BAD_REQUEST,
+        "only the page's commands"
+    );
+
+    // Edit: the API's validation shows on the form, then a good save.
+    let page = signed_in(&app, "GET", "/series/possible-agents/edit", &cookie, None).await;
+    assert!(
+        page.body
+            .contains(r#"<option value="1" selected>Any</option>"#),
+        "{}",
+        page.body
+    );
+    let path = format!("{root}/Possible Agents")
+        .replace('/', "%2F")
+        .replace(' ', "+");
+    let bad = signed_in(
+        &app,
+        "POST",
+        "/series/possible-agents/edit",
+        &cookie,
+        Some(&format!(
+            "monitored=on&monitorNewItems=all&qualityProfileId=999&seriesType=standard&path={path}"
+        )),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert!(bad.body.contains("alert danger"), "{}", bad.body);
+    assert!(
+        bad.body.contains(r#"<option value="anime"#)
+            && !bad.body.contains(r#"<option value="1" selected>"#),
+        "the form keeps what was sent (profile 999), not the stored profile"
+    );
+    let good = signed_in(
+        &app,
+        "POST",
+        "/series/possible-agents/edit",
+        &cookie,
+        Some(&format!(
+            "monitored=on&monitorNewItems=all&qualityProfileId=4&seriesType=anime&path={path}"
+        )),
+    )
+    .await;
+    assert_eq!(
+        good.location.as_deref(),
+        Some("/series/possible-agents?notice=saved"),
+        "{}",
+        good.body
+    );
+    let series = api_json(&app, &format!("/api/v5/series/{id}")).await;
+    assert_eq!(
+        (
+            series["qualityProfileId"].clone(),
+            series["seriesType"].clone(),
+            series["monitored"].clone()
+        ),
+        (json!(4), json!("anime"), json!(true))
+    );
+
+    // Delete.
+    let page = signed_in(&app, "GET", "/series/possible-agents/delete", &cookie, None).await;
+    assert!(
+        page.body.contains("Its folder stays on disk"),
+        "{}",
+        page.body
+    );
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/series/possible-agents/delete",
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(reply.location.as_deref(), Some("/series"));
+    assert_eq!(api_json(&app, "/api/v5/series").await, json!([]));
+    let gone = signed_in(&app, "GET", "/series/possible-agents", &cookie, None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn lookups_without_tmdb_say_why(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/add/new?term=anything", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("alert info"), "{}", page.body);
+    assert!(page.body.to_lowercase().contains("tmdb"), "{}", page.body);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn database_changes_reach_the_events_stream(pool: PgPool) {
+    use tokio_stream::StreamExt;
+
+    setup(&pool).await;
+    let ui = UiState::new(pool.clone());
+    let live = ui.live.clone();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let listener = {
+        let live = live.clone();
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            live.listen(pool, async {
+                let _ = stopped.await;
+            })
+            .await;
+        })
+    };
+    let mut receiver = live.subscribe();
+    // The listener connects in the background: poke until it hears. A
+    // statement that touches no rows still fires the statement trigger.
+    let heard = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            sqlx::query("DELETE FROM blocklist WHERE false")
+                .execute(&pool)
+                .await
+                .unwrap();
+            if let Ok(Ok(topic)) =
+                tokio::time::timeout(Duration::from_millis(200), receiver.recv()).await
+            {
+                return topic;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(heard, "blocklist");
+    sqlx::query("UPDATE tracked_downloads SET state = state WHERE false")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let topic = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let topic = receiver.recv().await.unwrap();
+            if topic != "blocklist" {
+                return topic;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(topic, "queue");
+
+    // The browser side: /events streams topics, and shutdown ends it.
+    let app = app_with_ui(&pool, "", None, ui);
+    let cookie = sign_in(&app, false).await;
+    let mut request = Request::get("/events")
+        .header(header::HOST, "sonarr.test")
+        .header(header::COOKIE, &cookie)
+        .body(Body::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(Peer::Tcp(REMOTE.parse().unwrap())));
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "text/event-stream"
+    );
+    assert_eq!(response.headers()["x-accel-buffering"], "no");
+    let mut body = response.into_body().into_data_stream();
+    live.publish("history");
+    let chunk = tokio::time::timeout(Duration::from_secs(5), body.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&chunk),
+        "event: history\ndata: history\n\n"
+    );
+    drop(stop);
+    listener.await.unwrap();
+    let end = tokio::time::timeout(Duration::from_secs(5), body.next())
+        .await
+        .unwrap();
+    assert!(
+        end.is_none(),
+        "shutdown ends the stream, so it can't hold the server open"
+    );
+}

@@ -1,0 +1,110 @@
+//! The web UI's routes (D29): sign-in and static files open, every page
+//! behind [`ui_access::require_viewer`], every POST behind
+//! [`ui_access::same_origin`].
+
+use axum::Router;
+use axum::middleware;
+use axum::routing;
+
+use crate::ui::activity_pages;
+use crate::ui::add_series_page;
+use crate::ui::assets;
+use crate::ui::live_events;
+use crate::ui::other_pages;
+use crate::ui::page_frame;
+use crate::ui::series_details_page;
+use crate::ui::series_edit_page;
+use crate::ui::series_index_page;
+use crate::ui::sign_in_pages;
+use crate::ui::ui_access;
+use crate::ui::ui_state::UiState;
+
+/// Sidebar pages with their own handlers.
+const BUILT: &[&str] = &[
+    "/series",
+    "/add/new",
+    "/activity/queue",
+    "/activity/history",
+    "/activity/blocklist",
+];
+
+/// The UI router. Its fallback is the UI's 404 page; the caller keeps
+/// `/api` and `/ping` ahead of it.
+pub fn router(ui: UiState) -> Router {
+    let mut pages = Router::new()
+        .route("/series", routing::get(series_index_page::show))
+        .route("/series/{slug}", routing::get(series_details_page::show))
+        .route(
+            "/series/{slug}/monitor",
+            routing::post(series_details_page::monitor_series),
+        )
+        .route(
+            "/series/{slug}/season/{number}/monitor",
+            routing::post(series_details_page::monitor_season),
+        )
+        .route(
+            "/series/{slug}/episode/{id}/monitor",
+            routing::post(series_details_page::monitor_episode),
+        )
+        .route(
+            "/series/{slug}/command",
+            routing::post(series_details_page::run_command),
+        )
+        .route(
+            "/series/{slug}/edit",
+            routing::get(series_edit_page::show_edit).post(series_edit_page::save_edit),
+        )
+        .route(
+            "/series/{slug}/delete",
+            routing::get(series_edit_page::show_delete).post(series_edit_page::delete),
+        )
+        .route("/activity/queue", routing::get(activity_pages::queue))
+        .route(
+            "/activity/queue/{id}/remove",
+            routing::post(activity_pages::remove_from_queue),
+        )
+        .route("/activity/history", routing::get(activity_pages::history))
+        .route(
+            "/activity/blocklist",
+            routing::get(activity_pages::blocklist),
+        )
+        .route(
+            "/activity/blocklist/clear",
+            routing::post(activity_pages::clear_blocklist),
+        )
+        .route(
+            "/activity/blocklist/{id}/remove",
+            routing::post(activity_pages::remove_from_blocklist),
+        )
+        .route("/events", routing::get(live_events::stream))
+        .route(
+            "/add/new",
+            routing::get(add_series_page::show).post(add_series_page::add),
+        )
+        .route("/logout", routing::post(sign_in_pages::logout));
+    // Sections share their path with their first child.
+    let mut placeholders = std::collections::BTreeSet::new();
+    for (_, path) in page_frame::nav_pages() {
+        if !BUILT.contains(&path) && placeholders.insert(path) {
+            pages = pages.route(path, routing::get(other_pages::not_built));
+        }
+    }
+    let pages = pages
+        .fallback(other_pages::not_found)
+        .layer(middleware::from_fn_with_state(
+            ui.clone(),
+            ui_access::require_viewer,
+        ));
+
+    Router::new()
+        .route(
+            "/login",
+            routing::get(sign_in_pages::show).post(sign_in_pages::submit),
+        )
+        .route("/static/{name}", routing::get(assets::serve))
+        // A redirect only; the page it leads to checks the viewer.
+        .route("/", routing::get(other_pages::home))
+        .merge(pages)
+        .layer(middleware::from_fn(ui_access::same_origin))
+        .with_state(ui)
+}

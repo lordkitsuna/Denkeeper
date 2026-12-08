@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE host_settings SET authentication_method = $1, authentication_required = $2\n         WHERE id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f03436ac27dc8a322de2b666e6bc33172ef1276f7415014e71080a510a9f759d"
+}

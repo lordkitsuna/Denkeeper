@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Edit - {{ title }}</h1></div>
+<div class="content">
+  <form class="form-page" action="{{ here }}/edit" method="post">
+    {% if !errors.is_empty() %}
+    <div class="alert danger" role="alert">
+      {% for error in errors %}<div>{{ error.message }}</div>{% endfor %}
+    </div>
+    {% endif %}
+    <label class="checkbox"><input type="checkbox" name="monitored" value="on"{% if monitored %} checked{% endif %}> Monitored</label>
+    <div class="field">
+      <label for="monitorNewItems">Monitor New Seasons</label>
+      <select id="monitorNewItems" name="monitorNewItems">
+        {% for choice in new_items %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+      </select>
+    </div>
+    <label class="checkbox"><input type="checkbox" name="seasonFolder" value="on"{% if season_folder %} checked{% endif %}> Use Season Folder</label>
+    <div class="field">
+      <label for="qualityProfileId">Quality Profile</label>
+      <select id="qualityProfileId" name="qualityProfileId">
+        {% for choice in profiles %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="seriesType">Series Type</label>
+      <select id="seriesType" name="seriesType">
+        {% for choice in series_types %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="path">Path</label>
+      <input id="path" type="text" name="path" value="{{ path }}">
+    </div>
+    <div class="form-actions">
+      <a class="button" href="{{ here }}">Cancel</a>
+      <button class="button primary" type="submit">Save</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

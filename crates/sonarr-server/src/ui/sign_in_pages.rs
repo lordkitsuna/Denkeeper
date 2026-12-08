@@ -1,0 +1,185 @@
+//! `/login` and `/logout` (D29; upstream's `AuthenticationController`).
+
+use std::time::Instant;
+
+use askama::Template;
+use axum::Extension;
+use axum::Form;
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Redirect, Response};
+use chrono::Utc;
+use serde::Deserialize;
+use sonarr_db::Secret;
+
+use crate::client_info::ClientInfo;
+use crate::ui::assets;
+use crate::ui::credentials;
+use crate::ui::page_frame;
+use crate::ui::ui_access::{self, CookieLife, Viewer};
+use crate::ui::ui_state::UiState;
+
+#[derive(Template)]
+#[template(path = "login.html")]
+struct LoginPage {
+    base: String,
+    css: String,
+    js: String,
+    logo: String,
+    return_url: String,
+    username: String,
+    error: Option<String>,
+}
+
+impl LoginPage {
+    fn new(ui: &UiState, return_url: &str) -> Self {
+        Self {
+            base: ui.url_base.to_string(),
+            css: assets::asset_url(&ui.url_base, "sonarr-rs.css"),
+            js: assets::asset_url(&ui.url_base, "sonarr-rs.js"),
+            logo: assets::asset_url(&ui.url_base, "logo.svg"),
+            return_url: return_url.to_owned(),
+            username: String::new(),
+            error: None,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoginQuery {
+    #[serde(rename = "returnUrl")]
+    return_url: Option<String>,
+}
+
+/// `GET /login`. Someone already signed in, or with nothing to sign in to
+/// (external method), goes straight on.
+pub async fn show(
+    State(ui): State<UiState>,
+    Query(query): Query<LoginQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let return_path = ui_access::safe_return_path(query.return_url.as_deref());
+    match already_in(&ui, &headers).await {
+        Ok(true) => Redirect::to(&format!("{}{return_path}", ui.url_base)).into_response(),
+        Ok(false) => page_frame::render(&LoginPage::new(&ui, return_path), StatusCode::OK),
+        Err(error) => page_frame::server_error(&error),
+    }
+}
+
+async fn already_in(ui: &UiState, headers: &HeaderMap) -> Result<bool, sonarr_db::sqlx::Error> {
+    if sonarr_db::auth::auth_settings(&ui.pool).await?.method == "external" {
+        return Ok(true);
+    }
+    let Some(token) = ui_access::cookie(headers, ui_access::SESSION_COOKIE) else {
+        return Ok(false);
+    };
+    let now = Utc::now();
+    let session = sonarr_db::auth::session(
+        &ui.pool,
+        &credentials::token_hash(token),
+        now,
+        now + ui_access::SESSION_LIFETIME,
+    )
+    .await?;
+    Ok(session.is_some())
+}
+
+#[derive(Deserialize)]
+pub struct LoginForm {
+    username: String,
+    password: String,
+    #[serde(rename = "rememberMe")]
+    remember_me: Option<String>,
+    #[serde(rename = "returnUrl")]
+    return_url: Option<String>,
+}
+
+/// `POST /login`: checks the password (upstream's lockout applies per
+/// address), starts a session and goes where the user was headed.
+pub async fn submit(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Form(form): Form<LoginForm>,
+) -> Response {
+    let address = client.ip;
+    let return_path = ui_access::safe_return_path(form.return_url.as_deref()).to_owned();
+    let refuse = |message: String, status: StatusCode| {
+        let mut page = LoginPage::new(&ui, &return_path);
+        page.username = form.username.clone();
+        page.error = Some(message);
+        page_frame::render(&page, status)
+    };
+    if let Some(until) = ui.lockout.locked_until(address, Instant::now()) {
+        let minutes = until
+            .saturating_duration_since(Instant::now())
+            .as_secs()
+            .div_ceil(60);
+        return refuse(
+            format!("Too many failed sign-in attempts. Try again in {minutes} minute(s)."),
+            StatusCode::TOO_MANY_REQUESTS,
+        );
+    }
+    let user = match sonarr_db::auth::find_user(&ui.pool, form.username.trim()).await {
+        Ok(user) => user,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let stored = user.as_ref().map(|user| user.password_hash.clone());
+    let matches = credentials::verify_password(Secret::new(form.password.clone()), stored).await;
+    let Some(user) = user.filter(|_| matches) else {
+        ui.lockout.record_failure(address, Instant::now());
+        tracing::warn!(address = ?address, "sign-in failed");
+        return refuse(
+            "Incorrect username or password.".to_owned(),
+            StatusCode::UNAUTHORIZED,
+        );
+    };
+    ui.lockout.record_success(address);
+
+    let (token, hash) = match credentials::new_session_token() {
+        Ok(token) => token,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let life = if form.remember_me.is_some() {
+        CookieLife::Persistent
+    } else {
+        CookieLife::Browser
+    };
+    let expires_at = Utc::now() + ui_access::SESSION_LIFETIME;
+    if let Err(error) = sonarr_db::auth::create_session(
+        &ui.pool,
+        &hash,
+        user.id,
+        life == CookieLife::Persistent,
+        expires_at,
+    )
+    .await
+    {
+        return page_frame::server_error(&error);
+    }
+    tracing::info!(username = %user.username, "signed in");
+    let cookie = ui_access::session_cookie(&ui, Some(&client), Some(&token), life);
+    (
+        [(header::SET_COOKIE, cookie)],
+        Redirect::to(&format!("{}{return_path}", ui.url_base)),
+    )
+        .into_response()
+}
+
+/// `POST /logout`: ends the session and clears the cookie.
+pub async fn logout(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Extension(viewer): Extension<Viewer>,
+) -> Response {
+    if let Some(session) = &viewer.session {
+        if let Err(error) = sonarr_db::auth::delete_session(&ui.pool, session).await {
+            return page_frame::server_error(&error);
+        }
+    }
+    let cookie = ui_access::session_cookie(&ui, Some(&client), None, CookieLife::Browser);
+    (
+        [(header::SET_COOKIE, cookie)],
+        Redirect::to(&format!("{}/login", ui.url_base)),
+    )
+        .into_response()
+}

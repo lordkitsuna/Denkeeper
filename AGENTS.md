@@ -16,6 +16,9 @@ reasonably possible. Decisions and their reasons: `docs/DECISIONS.md`.
 - Each step's commit also updates `PROGRESS.md`, adds a `HISTORY.md` entry and
   any lasting gotcha in `docs/`.
 - Never force-push, never rewrite pushed history.
+- The owner allows stacking: while a PR waits for review, the next step may
+  branch from it and get its own PR, as long as the PRs merge cleanly one
+  after the other. Stop and ask only when something needs the owner's input.
 
 ## Build and test
 Run from the repo root:
@@ -28,10 +31,10 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (import 7h): fmt clean, clippy 0 warnings, 259 tests
-passed (7h adds media_files 2, transfer 2 unit), 0 failed. Database
-suites: sonarr-db 30 (commands 15, downloads 4, library 8, profiles 3),
-sonarr-metadata refresh 7, api_v5 34 passed. No test calls TMDB,
+Baseline (activity 8c): fmt clean, clippy 0 warnings, 276 tests
+passed (8c adds activity_pages 3, live_events 1 unit), 0 failed.
+Database suites: sonarr-db 30 (commands 15, downloads 4, library 8,
+profiles 3), sonarr-metadata refresh 7, api_v5 35, ui 10 passed. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
 a fake TMDB, in sonarr-download a fake Transmission and in sonarr-indexers a
 fake Newznab/Torznab server; `api_v5` includes all three by path.
@@ -41,6 +44,7 @@ Run them separately from the regular suite, never in parallel with it:
 ```
 DATABASE_URL=postgres://... cargo test -p sonarr-db --features db-tests --locked
 DATABASE_URL=postgres://... cargo test -p sonarr-server --features db-tests --test api_v5 --locked
+DATABASE_URL=postgres://... cargo test -p sonarr-server --features db-tests --test ui --locked
 DATABASE_URL=postgres://... cargo test -p sonarr-metadata --features db-tests --test refresh --locked
 ```
 Each `#[sqlx::test]` creates and drops its own database, so the role needs
@@ -88,7 +92,23 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `.partial~` name), `import_download.rs` (importing `importPending`
     downloads with `download_files` outcomes; D8, D28), `disk_scan.rs`
     (`RescanSeries`: files added and removed).
-  - `src/app_state.rs`: `AppState` (health check + `ApiState`).
+  - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a
+    viewer), `ui_access.rs` (sessions, local addresses, external sign-in,
+    same-origin POSTs, cookies), `credentials.rs` (argon2id, session tokens,
+    the first account, password reset), `login_lockout.rs`,
+    `sign_in_pages.rs` (`/login`, `/logout`), `page_frame.rs` (layout data,
+    sidebar, rendering with security headers), `assets.rs` (compiled-in
+    static files), `api_client.rs` (the API v5 router in process, D30),
+    `series_summary.rs` (series fields the pages read, lookup by slug),
+    `series_index_page.rs`, `series_details_page.rs` (details, monitor
+    toggles, refresh and search buttons), `series_edit_page.rs` (edit,
+    delete), `add_series_page.rs` (lookup and add), `activity_pages.rs`
+    (queue, history, blocklist), `live_events.rs` (`sonarr_ui`
+    notifications to `GET /events`), `other_pages.rs`
+    (home, not-built pages, 404).
+  - `templates/`: askama templates (`base.html` is the layout); `static/`:
+    the stylesheet (upstream's palette), script and logo.
+  - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).
   - `src/api/`: `/api` routes: `router.rs` (route table, key check),
     `api_key.rs`, `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
     query strings), `command_routes.rs`, `series_routes.rs` (incl. lookup), `series_add.rs` (add, delete; D18),
@@ -101,6 +121,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
     (formats and scores for history and queue resources).
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
+  - `tests/ui.rs`: the UI against PostgreSQL (`db-tests`): sign-in,
+    lockout, access rules, pages; series added, viewed, edited and
+    deleted through the pages with the fake TMDB.
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
     spec (`db-tests` feature); its `ROUTES` list must name every served route.
 - `crates/sonarr-api/`: API v5 resources and JSON rules.
@@ -164,7 +187,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
 - `crates/sonarr-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations).
   - `src/secret.rs`: `Secret`, a string kept out of logs.
-  - `src/host_settings.rs`: the API key row (D11).
+  - `src/host_settings.rs`: the API key row (D11); `src/auth.rs`: UI
+    accounts, sessions and sign-in settings (D29).
   - `src/library/`: series, episodes (content without numbers), orderings and
     their entries, episode files and coverage (D13, D14); `displayed_episodes`
     reads episodes through the display ordering; `library_view.rs` holds the

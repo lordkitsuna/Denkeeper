@@ -576,8 +576,99 @@ Upstream: `Download/CompletedDownloadService`,
   file, a rejected file blocking, a pack missing an episode still leaving
   the queue (D8), the disk scan adding and removing files.
 
+## Step 8: server-rendered UI
+Goal: the web UI, rendered by axum, looking like upstream's (v5 theme: the
+paper/ink palette, light and dark), with minimal JS (D5). Decision D29.
+Sub-steps, each its own PR (stacked):
+- 8a, shell and sign-in: askama templates, embedded static assets, the page
+  layout (header with series search, sidebar as upstream's), forms login
+  with a first-run account page, sessions, auth settings (required /
+  disabled for local addresses, external), the series index (table), 404.
+- 8b, series: series detail (seasons, episodes, files, monitoring, search
+  buttons), add series (lookup, root folder, profile), edit and delete;
+  posters cached from TMDB.
+- 8c, activity: queue with live progress (SSE), history, blocklist;
+  manual actions (remove, blocklist).
+- 8d, wanted (missing, cutoff unmet; with their API routes) and settings: media management (root folders), profiles, quality
+  definitions, custom formats, indexers, download clients, general (auth,
+  API key).
+- 8e, system and calendar: status, tasks, queued commands, calendar.
+
+### Step 8a: shell and sign-in (done)
+Upstream: `Sonarr.Http/Authentication/*` (`AuthenticationService`: 5 failed
+attempts lock an address out for 5 minutes; cookie lifetime 7 days,
+sliding), `NzbDrone.Core/Authentication/*`, `IpAddressExtensions.IsLocalAddress`,
+`frontend/src/Styles/Themes/themes.css`, `Components/Page/*`,
+`Series/Index/*`.
+- Tables `users` (one account; argon2id hash) and `sessions` (SHA-256 of a
+  random token, expiry sliding 7 days); auth settings in `host_settings`:
+  method `forms` or `external`, required `enabled` or
+  `disabledForLocalAddresses`.
+- First start with forms auth and no user: create `sonarr` with
+  `[auth] initial_password` (or `SONARR_RS_INITIAL_PASSWORD`), else a
+  generated 20-character password logged once (upstream's
+  `InitialUserService`); no open setup page anyone could reach first.
+- `/login` (GET form, POST), `/logout` (POST). Failed attempts counted per
+  address; 5 lock it out for 5 minutes.
+- Middleware: UI pages need a session (or `external`, or a local address
+  when so configured); a missing one redirects to `/login?returnUrl=`.
+  POSTs must carry a same-origin `Origin` (or `Referer`) as CSRF guard;
+  cookies are `HttpOnly`, `SameSite=Lax`, `Secure` over https.
+- Static assets compiled in, served at `/static/<name>` with a content hash
+  query and long cache lifetime; one CSS file from upstream's theme
+  variables (GPLv3, attributed) and a small JS file (theme toggle, sidebar).
+- Layout: header (brand, series search box filtering the index), sidebar
+  with upstream's sections (links to pages not built yet show a "not yet"
+  page), the series index as a table (title, network, quality profile,
+  next airing, seasons, episodes with files / total, size, status).
+- Tests: login, lockout, initial user, session expiry, local
+  address bypass, CSRF refusal, page rendering of the index, assets.
+
+### Step 8b: series pages (done)
+Upstream: `frontend/src/Series/Details/*`, `AddSeries/AddNewSeries/*`,
+`Series/Edit/*`, `Series/Delete/*`. Decision D30.
+- Pages read and change data through the API v5 routes in process (D30):
+  the same validation and behaviour as an API client gets.
+- Series detail (`/series/{titleSlug}`): header (poster, year, network,
+  status, path, profile, size, monitored), overview, seasons newest first
+  with their episodes (number, title, air date, file or missing or
+  unaired), monitor toggles for series, season and episode, buttons for
+  refresh and scan, series, season and episode searches; links from the
+  index.
+- Edit (`/series/{titleSlug}/edit`): monitored, new seasons, profile,
+  series type, season folders, path; validation messages on the form.
+- Delete (`/series/{titleSlug}/delete`): confirm page (files stay on disk,
+  as the API refuses `deleteFiles` for now).
+- Add new (`/add/new?term=`): TMDB lookup results with poster, year,
+  overview; series already added link to their page; an add form per result
+  (root folder, monitor, profile, series type, season folders, search on
+  add) without script (`<details>`).
+- Posters load from TMDB's image server for now (`w185`); caching them
+  locally waits for a data directory.
+- Tests: detail page content, toggles, commands queued, edit with a
+  validation error, delete, add through the fake TMDB.
+
+### Step 8c: activity pages and live updates (done)
+Upstream: `frontend/src/Activity/{Queue,History,Blocklist}/*`.
+Wanted pages move to 8d with their API routes (`/api/v5/wanted/*` isn't
+served yet).
+- Migration: statement-level triggers notify `sonarr_ui` with `queue`,
+  `history` or `blocklist`; a listener fans them out (and command changes
+  as `commands`) to `GET /events` as Server-Sent Events, with keep-alives,
+  `X-Accel-Buffering: no`, streams ended at shutdown.
+- Queue: status (tracked state for finished downloads, else the client's),
+  series, episodes or seasons, release, quality, client, progress, time
+  left, status messages; remove per row with upstream's removal and
+  blocklist choices (`DELETE /api/v5/queue/{id}`). Refreshed live.
+- History (newest first, paged by 50): event, series, episode, source
+  title with a detail line, quality, date. Blocklist: paged, remove per
+  row, Clear (`ClearBlocklist`). First pages refresh live.
+- Tests: pages over a real grab (fake indexer and Transmission), remove
+  with blocklist, blocklist removal; notifications reach `/events`; the
+  stream ends at shutdown.
+
 ## Later steps (order to be confirmed)
-Then: server-rendered UI; download folder cleanup (D15); more download
+Then: download folder cleanup (D15); more download
 clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr
 database; notifications; delay profiles; cutoff unmet search; language and
 indexer flag conditions.

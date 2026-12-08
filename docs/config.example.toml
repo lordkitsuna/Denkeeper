@@ -38,6 +38,13 @@ max_connections = 10
 # SONARR_RS_API_KEY
 # api_key = "0123456789abcdef0123456789abcdef"
 
+# The web UI account created at first start, when none exists. Without a
+# password one is generated and logged once; reset it any time with
+# `sonarr-rs --reset-password`. Change both later in Settings > General.
+# SONARR_RS_INITIAL_USERNAME, SONARR_RS_INITIAL_PASSWORD
+# initial_username = "sonarr"
+# initial_password = ""
+
 [metadata]
 # Your own TMDB key (free for non-commercial use; create one in your TMDB
 # account settings under API). Either the v3 "API Key" or the v4 "API Read

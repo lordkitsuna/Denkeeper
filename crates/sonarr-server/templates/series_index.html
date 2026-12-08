@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <h1>Series</h1>
+  <span class="count">{{ rows.len() }}</span>
+</div>
+<div class="content">
+  {% if total == 0 %}
+  <div class="empty">
+    <h2>No series yet</h2>
+    <p><a class="button primary" href="{{ frame.base }}/add/new">Add New Series</a></p>
+  </div>
+  {% else %}
+  {% if rows.is_empty() %}
+  <div class="empty"><p>No series match &ldquo;{{ frame.search }}&rdquo;.</p></div>
+  {% endif %}
+  <div class="table-scroll">
+  <table class="list" id="series-table">
+    <thead>
+      <tr>
+        <th>Series Title</th>
+        <th class="hide-small">Network</th>
+        <th class="hide-small">Quality Profile</th>
+        <th>Next Airing</th>
+        <th class="numeric">Seasons</th>
+        <th>Episodes</th>
+        <th class="numeric hide-small">Size on Disk</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr data-title="{{ row.search_text }}"{% if !row.monitored %} class="unmonitored"{% endif %}>
+        <td class="title"><span class="status-dot status-{{ row.status }}" title="{{ row.status_title }}"></span><a href="{{ frame.base }}/series/{{ row.slug }}">{{ row.title }}</a></td>
+        <td class="hide-small">{{ row.network }}</td>
+        <td class="hide-small">{{ row.quality_profile }}</td>
+        <td>{{ row.next_airing }}</td>
+        <td class="numeric">{{ row.seasons }}</td>
+        <td>
+          <div class="progress" title="{{ row.episode_files }} / {{ row.episodes }} episodes with files">
+            <span class="bar {{ row.progress_kind }}" style="width: {{ row.progress_percent }}%"></span>
+            <span class="label">{{ row.episode_files }} / {{ row.episodes }}</span>
+          </div>
+        </td>
+        <td class="numeric hide-small">{{ row.size }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
