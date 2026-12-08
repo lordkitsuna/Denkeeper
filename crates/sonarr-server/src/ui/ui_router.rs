@@ -9,6 +9,7 @@ use axum::routing;
 use crate::ui::activity_pages;
 use crate::ui::add_series_page;
 use crate::ui::assets;
+use crate::ui::cleanup_page;
 use crate::ui::custom_format_pages;
 use crate::ui::import_page;
 use crate::ui::live_events;
@@ -33,6 +34,7 @@ const BUILT: &[&str] = &[
     "/activity/queue",
     "/activity/history",
     "/activity/blocklist",
+    "/activity/cleanup",
     "/wanted/missing",
     "/wanted/cutoffunmet",
     "/settings",
@@ -97,6 +99,15 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/activity/blocklist/{id}/remove",
             routing::post(activity_pages::remove_from_blocklist),
+        )
+        .route("/activity/cleanup", routing::get(cleanup_page::show))
+        .route(
+            "/activity/cleanup/confirm",
+            routing::post(cleanup_page::confirm),
+        )
+        .route(
+            "/activity/cleanup/remove",
+            routing::post(cleanup_page::remove),
         )
         .route("/events", routing::get(live_events::stream))
         .route("/wanted/missing", routing::get(wanted_pages::missing))

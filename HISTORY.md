@@ -733,3 +733,19 @@ folder this machine can't read is reported, not an error. Tests: the
 reasons; hardlinks, owned and stray entries on a temp folder; the fake
 Transmission's folders and the new item fields; the outcomes as files
 are upgraded and the series deleted.
+
+## 2026-12-08: Step 12b, Activity > Cleanup (cloud session)
+`/activity/cleanup` (UI routes, D15; in the sidebar under Activity)
+lists `cleanup_list` with reason, size, added date, ratio, seeding time
+and client, and any client or folder it couldn't read. Ticked items post
+to `/confirm`, which shows only those still on the list with the total
+and a warning; `/remove` needs `confirm=yes`. `remove_items` re-reads
+the list and acts only on keys still on it (`d:<client>:<id>`,
+`l:<client>:<path>`), so a stale page or a forged form can't touch
+anything else: downloads go through the client with their data,
+leftovers are deleted (folders recursively, symlinks not followed).
+Back to the list with how many were removed, failed (logged) or
+skipped. `.alert.warning` added to the stylesheet. Tests: keys, form
+parsing, notices, durations, removing leftovers; the UI end to end with
+the fake Transmission and a temp folder, including a forged path that
+stays.
