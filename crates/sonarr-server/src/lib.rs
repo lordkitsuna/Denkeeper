@@ -8,6 +8,7 @@ pub mod commands;
 pub mod config;
 pub mod disk;
 pub mod downloads;
+pub mod health;
 pub mod import;
 pub mod listen;
 pub mod logs;

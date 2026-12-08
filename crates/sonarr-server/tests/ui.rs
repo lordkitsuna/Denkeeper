@@ -1494,6 +1494,16 @@ async fn system_and_calendar_pages(pool: PgPool) {
         "{}",
         page.body
     );
+    // Health comes first; a fresh setup has no download client or indexer.
+    assert!(
+        page.body.contains("<h2>Health</h2>")
+            && page.body.contains("No download client is available")
+            && page
+                .body
+                .contains("https://wiki.servarr.com/sonarr/system#no-download-client-is-available"),
+        "{}",
+        page.body
+    );
 
     let page = signed_in(&app, "GET", "/system/tasks", &cookie, None).await;
     assert!(

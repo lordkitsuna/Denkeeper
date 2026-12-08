@@ -44,6 +44,8 @@ fn local_time(value: &Value) -> String {
 #[template(path = "system_status.html")]
 struct StatusPage {
     frame: PageFrame,
+    /// Badge class, message and wiki link of each failing health check.
+    health: Vec<(&'static str, String, String)>,
     about: Vec<(&'static str, String)>,
     disks: Vec<(String, String, String)>,
 }
@@ -57,6 +59,24 @@ pub async fn status(State(ui): State<UiState>, Extension(viewer): Extension<View
         Ok(folders) => folders,
         Err(error) => return page_frame::server_error(&error),
     };
+    let checks: Vec<Value> = match ui.api().get("/api/v5/health").await {
+        Ok(checks) => checks,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let health = checks
+        .iter()
+        .map(|check| {
+            (
+                if check["type"] == "error" {
+                    "danger"
+                } else {
+                    "warning"
+                },
+                text(&check["message"]),
+                text(&check["wikiUrl"]),
+            )
+        })
+        .collect();
     let about = vec![
         (
             "Version",
@@ -108,6 +128,7 @@ pub async fn status(State(ui): State<UiState>, Extension(viewer): Extension<View
         .collect();
     let page = StatusPage {
         frame: PageFrame::new(&ui, &viewer, "Status", "/system/status"),
+        health,
         about,
         disks,
     };

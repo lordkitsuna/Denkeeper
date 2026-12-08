@@ -292,6 +292,11 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
             database.pool().clone(),
             config.history.archive_after_days,
         );
+        sonarr_server::commands::register_health_check(
+            &mut registry,
+            database.pool().clone(),
+            api_key.expose().len(),
+        );
         let registry = Arc::new(registry);
         let state = AppState {
             health: Arc::new(database.clone()),

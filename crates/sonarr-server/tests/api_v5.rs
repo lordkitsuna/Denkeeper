@@ -120,6 +120,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/log/file/{filename}"),
     ("get", "/api/v5/calendar"),
     ("get", "/api/v5/calendar/{id}"),
+    ("get", "/api/v5/health"),
     ("get", "/api/v5/system/status"),
     ("get", "/api/v5/system/task"),
     ("get", "/api/v5/system/task/{id}"),
@@ -4893,6 +4894,44 @@ async fn provider_settings_pages_add_test_edit_and_remove(pool: PgPool) {
     assert_eq!(
         send(&app, "GET", "/api/v5/downloadclient", None).await.body,
         json!([])
+    );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn health_lists_failing_checks(pool: PgPool) {
+    let spec = Spec::load();
+    // The show's folder, /tv/Possible Agents, sits in /tv, which this
+    // machine doesn't have.
+    library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let health = send(&app, "GET", "/api/v5/health", None).await;
+    assert_eq!(health.status, StatusCode::OK);
+    spec.check("get", "/api/v5/health", health.status, &health.body);
+    let reasons: Vec<&str> = health
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|check| check["reason"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            "downloadClientCheckNoneAvailable",
+            "indexerRssNoIndexersEnabled",
+            "indexerSearchNoAutomatic",
+            "rootFolderMissing"
+        ],
+        "{}",
+        health.body
+    );
+    let missing = &health.body[3];
+    assert_eq!(missing["source"], "RootFolderCheck");
+    assert_eq!(missing["type"], "error");
+    assert_eq!(missing["message"], "Missing root folder: /tv");
+    assert_eq!(
+        missing["wikiUrl"],
+        "https://wiki.servarr.com/sonarr/system#missing-root-folder"
     );
 }
 

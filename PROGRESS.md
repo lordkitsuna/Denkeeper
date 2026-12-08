@@ -27,7 +27,7 @@ from TMDB, the queue (live progress, remove and blocklist), history and
 blocklist, the Wanted lists (missing, cutoff unmet; with their API
 routes), settings for root folders, sign-in, the account, the API key, indexers,
 download clients, quality profiles, quality titles and custom formats; pages go through the API in process where it has a shape (D30); other pages show "not built
-yet" (D29, D30). Decisions D1 to D35, gotchas G1 to G4.
+yet" (D29, D30). Decisions D1 to D36, gotchas G1 to G4.
 
 ## Next
 Step 10, the database performance pass (PLAN.md, D34): 10a measured the
@@ -44,5 +44,6 @@ no longer doubles a year in the title, and only rows that do something
 are reported as not imported; episodes match by a unique title first;
 a stale TMDB id is found again by TVDB or IMDb id. Cutoff unmet search
 is done (`CutoffUnmetEpisodeSearch`, "Search All" on its page). Step 12,
-download folder cleanup (D15): 12a the read-only list. Next: 12b, the
-page and removal.
+download folder cleanup (D15): 12a the read-only list, 12b the
+Activity > Cleanup page and removal, 12c1 health checks (D36). Next:
+12c2, D15's folder checks.

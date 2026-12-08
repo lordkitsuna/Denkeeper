@@ -733,3 +733,17 @@ folder this machine can't read is reported, not an error. Tests: the
 reasons; hardlinks, owned and stray entries on a temp folder; the fake
 Transmission's folders and the new item fields; the outcomes as files
 are upgraded and the series deleted.
+
+## 2026-12-08: Step 12c1, health checks (cloud session)
+D36: `GET /api/v5/health` (`api/health_routes.rs`, `HealthResource` in
+sonarr-api) runs `health::health_checks` on each request: pure checks
+over `HealthInput` (API key length, enabled download clients and the
+last poll's error, indexers' RSS/search flags and back-off, root folders
+holding series found missing or empty on disk; series sit in their
+deepest root folder, else their parent, as upstream's
+`GetBestRootFolderPath`), upstream's messages and wiki fragments.
+`CheckHealth` registered from `main` (it needs the API key's length),
+scheduled every 360 minutes, logs the issues. System > Status shows a
+Health section first. Tests: each check's rules; the route against the
+spec on a fresh library (no client, no indexers, `/tv` missing); the
+Status page.
