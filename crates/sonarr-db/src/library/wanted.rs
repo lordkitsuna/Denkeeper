@@ -168,15 +168,15 @@ pub async fn cutoff_page(
         SELECT e.id, count(*) OVER () AS "total!"
         FROM episodes e
         JOIN series s ON s.id = e.series_id
-        JOIN episode_files f ON f.id = e.episode_file_id
         JOIN unnest($1::int4[], $2::int4[], $3::int4[]) AS below (profile_id, quality_id, rank)
-          ON below.profile_id = s.quality_profile_id AND below.quality_id = f.quality_id
-        WHERE e.episode_file_id IS NOT NULL AND e.display_season_number >= 1
+          ON below.profile_id = s.quality_profile_id
+         AND below.quality_id = e.episode_file_quality_id
+        WHERE e.episode_file_quality_id IS NOT NULL AND e.display_season_number >= 1
           AND (e.monitored AND s.monitored) = $4
           AND (cardinality($5::int4[]) = 0 OR e.series_id = ANY($5))
           AND (cardinality($6::int4[]) = 0 OR s.quality_profile_id = ANY($6))
           AND (cardinality($7::text[]) = 0 OR s.series_type = ANY($7))
-          AND (cardinality($8::int4[]) = 0 OR f.quality_id = ANY($8))
+          AND (cardinality($8::int4[]) = 0 OR e.episode_file_quality_id = ANY($8))
         ORDER BY
             CASE WHEN $9 = 'searched' AND NOT $10 THEN e.last_search_time END ASC NULLS FIRST,
             CASE WHEN $9 = 'searched' AND $10 THEN e.last_search_time END DESC NULLS LAST,

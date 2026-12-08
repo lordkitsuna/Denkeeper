@@ -779,8 +779,9 @@ Decision D34. The schema is ours, but no pass had measured it at scale.
 10d (done): display numbers, file and `aired_at` on the episode row (migration 19).
 10e (done): Wanted lists in SQL, typed `episode_files.quality_id` (migration 20).
 10f (done): trigger-kept season and ordering statistics (migration 21), the series list.
-Left over budget: cutoff unmet (73 ms); a measured option is in docs/db-performance.md.
-Not yet decided: history and session retention.
+10g (done): the file's quality id on the episode row (migration 22); every
+bench case is within budget.
+Not yet decided: activity history retention (the owner's call).
 Then one PR per fix, each re-running the bench.
 
 Method:
@@ -816,8 +817,10 @@ Known suspects from a first look (2026-12-07), to confirm by measuring:
   `indexers(download_client_id)` and the tag links (small, but cheap to fix).
 - History reads by `(event_type, date)` and `(download_id, event_type)`
   as the import and failed-download paths do; check their plans.
-- Housekeeping growth: commands are trimmed; history and sessions aren't.
-  Decide retention (or partitioning `history` by month) once measured.
+- Housekeeping growth: commands are trimmed; history isn't. Decide
+  retention (or partitioning `history` by month) once measured.
+  (Sessions were never a concern: every sign-in check deletes the expired
+  ones first, `auth::session`.)
 
 ## Later steps (order to be confirmed)
 Then: download folder cleanup (D15); more download

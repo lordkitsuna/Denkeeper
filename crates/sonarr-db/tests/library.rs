@@ -600,11 +600,12 @@ async fn assert_display_in_step(pool: &PgPool, step: &str) {
             SELECT c.episode_file_id FROM episode_file_coverage c
             WHERE c.episode_id = e.id ORDER BY c.part LIMIT 1
         ) file ON true
+        LEFT JOIN episode_files f ON f.id = file.episode_file_id
         WHERE (e.display_season_number, e.display_episode_number, e.display_absolute_number,
-               e.episode_file_id)
+               e.episode_file_id, e.episode_file_quality_id)
               IS DISTINCT FROM (shown.season_number, shown.episode_number,
                                 coalesce(absolute.absolute_number, shown.absolute_number),
-                                file.episode_file_id)
+                                file.episode_file_id, f.quality_id)
         ",
     )
     .fetch_all(pool)
@@ -684,6 +685,19 @@ async fn episode_display_columns_stay_in_step(pool: PgPool) {
             .await
             .unwrap();
     assert_display_in_step(&pool, "a file").await;
+    sqlx::query(r#"UPDATE episode_files SET quality = '{"quality": {"id": 9}}' WHERE id = $1"#)
+        .bind(file_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_display_in_step(&pool, "a file's quality").await;
+    let quality: Option<i32> =
+        sqlx::query_scalar("SELECT episode_file_quality_id FROM episodes WHERE id = $1")
+            .bind(first)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(quality, Some(9), "the episode follows its file's quality");
     assert_eq!(
         numbers(pool.clone()).await,
         [
