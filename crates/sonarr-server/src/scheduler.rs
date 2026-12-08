@@ -22,8 +22,9 @@ const TASKS: &[(&str, i32, Priority)] = &[
     ("ArchiveLogFiles", 60, Priority::Low),
     // D34: daily; moves history past `history.archive_after_days`.
     ("ArchiveHistory", 1440, Priority::Low),
-    // Upstream's six hours; it logs what `GET /api/v5/health` would say.
-    ("CheckHealth", 360, Priority::Low),
+    // Upstream checks on events and every six hours; with checks this
+    // cheap, every five minutes catches changes for notifications (D37).
+    ("CheckHealth", 5, Priority::Low),
 ];
 
 /// Registers the tasks, then pushes each when due until `stopped` resolves.

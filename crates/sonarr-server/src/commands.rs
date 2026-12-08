@@ -166,26 +166,52 @@ pub fn register_history_archive(registry: &mut Registry, pool: PgPool, archive_a
 }
 
 /// Registers `CheckHealth` (upstream's `CheckHealthCommand`). Checks run
-/// on every `GET /api/v5/health`, so this only reports what they find,
-/// for clients that send it and for the task list.
+/// on every `GET /api/v5/health`; this one also tells connections about
+/// issues that started or ended since the last run (D37).
 pub fn register_health_check(registry: &mut Registry, pool: PgPool, api_key_length: usize) {
     registry.register("CheckHealth", CommandFlags::default(), move |_| {
         let pool = pool.clone();
         async move {
+            let database = |error: sonarr_db::sqlx::Error| {
+                CommandError::new(format!("Database error: {error}"))
+            };
             let issues = crate::health::health_checks::health_report(&pool, api_key_length)
                 .await
-                .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
+                .map_err(database)?;
+            let in_grace = chrono::Utc::now() - crate::api::system_routes::started()
+                < chrono::Duration::minutes(crate::notifications::health_announce::GRACE_MINUTES);
+            let (started, ended) =
+                crate::notifications::health_announce::announce(&pool, &issues, in_grace)
+                    .await
+                    .map_err(database)?;
             for issue in &issues {
-                tracing::warn!(
+                tracing::debug!(
                     source = issue.source,
                     reason = issue.reason,
                     "{}",
                     issue.message
                 );
             }
+            if started + ended > 0 {
+                tracing::info!(started, ended, "health changed");
+            }
             Ok(Some(format!("{} health issue(s)", issues.len())))
         }
     });
+}
+
+async fn queue_series_added(pool: &PgPool, series_id: i32) -> Result<(), sonarr_db::sqlx::Error> {
+    use crate::notifications::notice_builder;
+    let mut transaction = pool.begin().await?;
+    let notice = notice_builder::series_notice(
+        &mut transaction,
+        sonarr_notifications::Event::SeriesAdd,
+        series_id,
+        &[],
+    )
+    .await?;
+    notice_builder::queue(&mut transaction, &notice).await?;
+    transaction.commit().await
 }
 
 /// `ImportSonarr`'s arguments: `path` to `sonarr.db` and `dryRun`.
@@ -284,10 +310,22 @@ async fn refresh(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) ->
     // if any did, naming them.
     let mut failures = Vec::new();
     for id in &ids {
-        if let Err(error) = sonarr_metadata::refresh_series(pool, tmdb, *id).await {
-            tracing::warn!(series_id = id, %error, "series refresh failed");
-            failures.push(format!("series {id}: {error}"));
-            continue;
+        let report = match sonarr_metadata::refresh_series(pool, tmdb, *id).await {
+            Ok(report) => report,
+            Err(error) => {
+                tracing::warn!(series_id = id, %error, "series refresh failed");
+                failures.push(format!("series {id}: {error}"));
+                continue;
+            }
+        };
+        // The first refresh completes an add (upstream's
+        // `SeriesAddCompletedEvent`): connections hear of it now, with the
+        // series' details filled in. Queued after the refresh's own
+        // transaction, so a crash between the two loses this one notice.
+        if report.applied_add.is_some()
+            && let Err(error) = queue_series_added(pool, *id).await
+        {
+            tracing::warn!(series_id = id, %error, "series add notification not queued");
         }
         // Upstream rescans the folder after every refresh (D28).
         if let Err(error) = crate::import::disk_scan::scan_series(pool, *id).await {

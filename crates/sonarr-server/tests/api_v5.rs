@@ -5334,3 +5334,118 @@ async fn connections_are_validated_tested_and_saved(pool: PgPool) {
     let gone = send(&app, "GET", &format!("/api/v5/connection/{id}"), None).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn connections_hear_about_grabs_health_and_deletes(pool: PgPool) {
+    use sonarr_server::notifications::{delivery, health_announce};
+    let (show, app, _transmission, fake) = automatic_setup(&pool).await;
+    let receiver = receiver_support::FakeReceiver::start().await;
+    let mut discord = discord_connection(&receiver.url("/hook"));
+    discord["onSeriesDelete"] = json!(true);
+    discord["onHealthRestored"] = json!(true);
+    discord["includeHealthWarnings"] = json!(false);
+    let created = send(&app, "POST", "/api/v5/connection", Some(discord)).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(receiver.received().len(), 1, "the save's test message");
+
+    // A grab queues a notice; delivery sends Discord's embed.
+    fake.with(|state| {
+        state.feed = torznab_feed(&[magnet_item(
+            "web",
+            "Possible.Agents.S01E03.1080p.WEB-DL-GRP",
+            7,
+        )]);
+    });
+    let episode = i32::try_from(episode_id(&app, show.series, 1, 3).await).unwrap();
+    sonarr_server::search::search_commands::episode_search(
+        &pool,
+        &command("EpisodeSearch", json!({"episodeIds": [episode]})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(delivery::deliver_due(&pool).await.unwrap(), 1);
+    let grab = &receiver.received()[1];
+    let embed = &grab.body["embeds"][0];
+    assert_eq!(embed["description"], "Episode Grabbed", "{}", grab.body);
+    assert!(
+        embed["title"].as_str().unwrap().contains("1x03"),
+        "{}",
+        grab.body
+    );
+    assert_eq!(grab.body["username"], "Sonarr");
+    assert_eq!(delivery::deliver_due(&pool).await.unwrap(), 0, "sent once");
+
+    // Health: an error is announced once and its end too; a warning isn't
+    // (includeHealthWarnings is off); nothing within the startup grace.
+    let issue = |kind| sonarr_server::health::health_checks::HealthIssue {
+        source: "RootFolderCheck",
+        kind,
+        reason: "rootFolderMissing",
+        message: "Missing root folder: /tv".to_owned(),
+        wiki_fragment: "#missing-root-folder",
+    };
+    use sonarr_server::health::health_checks::IssueKind;
+    health_announce::announce(&pool, &[issue(IssueKind::Error)], true)
+        .await
+        .unwrap();
+    health_announce::announce(&pool, &[], true).await.unwrap();
+    assert_eq!(delivery::deliver_due(&pool).await.unwrap(), 0, "grace");
+    assert_eq!(
+        health_announce::announce(&pool, &[issue(IssueKind::Error)], false)
+            .await
+            .unwrap(),
+        (1, 0)
+    );
+    assert_eq!(
+        health_announce::announce(&pool, &[issue(IssueKind::Error)], false)
+            .await
+            .unwrap(),
+        (0, 0),
+        "still failing: not again"
+    );
+    health_announce::announce(&pool, &[], false).await.unwrap();
+    health_announce::announce(&pool, &[issue(IssueKind::Warning)], false)
+        .await
+        .unwrap();
+    assert_eq!(delivery::deliver_due(&pool).await.unwrap(), 2);
+    let titles: Vec<String> = receiver.received()[2..]
+        .iter()
+        .map(|r| r.body["embeds"][0]["title"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        titles,
+        ["RootFolderCheck", "Health Issue Resolved: RootFolderCheck"]
+    );
+
+    // A failing service gets the notice again later.
+    receiver.answer(StatusCode::BAD_GATEWAY);
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/series/{}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert_eq!(delivery::deliver_due(&pool).await.unwrap(), 0);
+    let (attempts, error): (i32, Option<String>) = sqlx::query_as(
+        "SELECT attempts, last_error FROM notification_deliveries WHERE sent_at IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(attempts, 1);
+    assert!(error.unwrap().starts_with("HTTP 502"));
+    receiver.answer(StatusCode::NO_CONTENT);
+    sqlx::query("UPDATE notification_deliveries SET next_attempt_at = now() WHERE sent_at IS NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(delivery::deliver_due(&pool).await.unwrap(), 1);
+    let last = receiver.received().last().unwrap().body.clone();
+    assert_eq!(
+        last["embeds"][0]["description"],
+        "Series removed, files were not deleted"
+    );
+    assert_eq!(last["embeds"][0]["title"], "Possible Agents");
+}

@@ -184,8 +184,18 @@ pub async fn missing_tags(pool: &PgPool, ids: &[i32]) -> Result<Vec<i32>, sqlx::
 /// records, ids, tags) in one statement; `false` if there was none. Files on
 /// disk are untouched.
 pub async fn delete_series(pool: &PgPool, series_id: i32) -> Result<bool, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    delete_series_in(&mut connection, series_id).await
+}
+
+/// [`delete_series`] on a connection, so a caller can do it in a
+/// transaction with something else (the notification it queues).
+pub async fn delete_series_in(
+    connection: &mut PgConnection,
+    series_id: i32,
+) -> Result<bool, sqlx::Error> {
     let deleted = sqlx::query!("DELETE FROM series WHERE id = $1", series_id)
-        .execute(pool)
+        .execute(connection)
         .await?;
     Ok(deleted.rows_affected() > 0)
 }

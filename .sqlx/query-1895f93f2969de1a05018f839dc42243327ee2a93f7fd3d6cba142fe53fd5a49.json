@@ -1,0 +1,101 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH due AS (\n            SELECT event_id, connection_id FROM notification_deliveries\n            WHERE next_attempt_at <= now()\n            ORDER BY next_attempt_at\n            LIMIT $1\n            FOR UPDATE SKIP LOCKED\n        ), claimed AS (\n            UPDATE notification_deliveries d\n            SET attempts = d.attempts + 1,\n                next_attempt_at = now() + make_interval(secs => $2)\n            FROM due\n            WHERE d.event_id = due.event_id AND d.connection_id = due.connection_id\n            RETURNING d.event_id, d.connection_id, d.attempts\n        )\n        SELECT claimed.event_id, claimed.connection_id, claimed.attempts, e.notice,\n               c.name, c.implementation, c.settings\n        FROM claimed\n        JOIN notification_events e ON e.id = claimed.event_id\n        JOIN connections c ON c.id = claimed.connection_id\n        ORDER BY claimed.event_id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "event_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "notification_deliveries",
+            "name": "event_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "connection_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "notification_deliveries",
+            "name": "connection_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "notification_deliveries",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "notice",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "notification_events",
+            "name": "notice"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "connections",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "implementation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "connections",
+            "name": "implementation"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "settings",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "connections",
+            "name": "settings"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1895f93f2969de1a05018f839dc42243327ee2a93f7fd3d6cba142fe53fd5a49"
+}

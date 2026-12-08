@@ -47,6 +47,8 @@ is done (`CutoffUnmetEpisodeSearch`, "Search All" on its page). Step 12,
 download folder cleanup (D15): 12a the read-only list, 12b the
 Activity > Cleanup page and removal, 12c1 health checks (D36), 12c2
 D15's folder checks: step 12 is complete. Step 13, connections (D37):
+13a the providers, Discord and Webhook, Settings > Connect; 13b1 the
+outbox, delivery and the first events. Next: 13b2, the other events.
 13a the providers, Discord and Webhook, Settings > Connect. Next: 13b,
 delivering events.
 D15's folder checks: step 12 is complete. Next: the later steps

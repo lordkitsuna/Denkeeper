@@ -880,10 +880,11 @@ flag conditions, delay profiles, more download clients.
   v5), migration 27, crate `sonarr-notifications` with Discord and
   Webhook (fields, validators, test messages), Settings > Connect.
 - 13b, delivery: a durable outbox (`notification_events`) written in the
-  same transaction as the grab, import, upgrade, series add or delete,
-  episode file delete, health issue or restore and manual interaction;
-  a worker sends to each connection with the event on and a matching tag,
-  retrying with back-off; Discord embeds and Webhook payloads as upstream.
+  same transaction as the event; a loop sends to each connection with the
+  event on and a matching tag, retrying with back-off; Discord embeds and
+  Webhook payloads as upstream. 13b1 (done): grab, import and upgrade,
+  series add and delete, health issue and restore. 13b2: import complete,
+  episode file delete, manual interaction.
 - 13c, the Sonarr import brings Discord and Webhook connections over.
 
 ## Later steps (order to be confirmed)

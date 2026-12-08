@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE notification_deliveries\n           SET sent_at = now(), next_attempt_at = NULL, last_error = NULL\n           WHERE event_id = $1 AND connection_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "270095871d4d178e33b2dc341234a79fdfb7fa0587593d1628045aafe192e7df"
+}

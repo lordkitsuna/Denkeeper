@@ -18,7 +18,9 @@ use sonarr_parser::title_parser::parse_title;
 use crate::import::import_decision::{FileDecision, ImportContext, Outcome, decide_file};
 use crate::import::media_files::{FoundFile, list_video_files, season_folder};
 use crate::import::transfer::{self, Mode};
+use crate::notifications::notice_builder;
 use crate::search::series_judge::SeriesJudge;
+use sonarr_notifications::{Event, NoticeDownload, NoticeFile, NoticeRelease};
 
 /// Each `importPending` download of the client, imported (upstream's
 /// `CompletedDownloadService.Import` on every poll).
@@ -419,6 +421,7 @@ impl Placement<'_> {
         let client = downloads::download_client(pool, tracked.download_client_id)
             .await?
             .map(|client| client.definition.implementation);
+        let client_type = client.clone();
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
         let replaced_ids: Vec<i32> = replaced.iter().map(|file| file.id).collect();
@@ -468,7 +471,7 @@ impl Placement<'_> {
             "downloadClientName",
             Some(tracked.download_client_name.clone()),
         );
-        put("releaseGroup", release_group);
+        put("releaseGroup", release_group.clone());
         put("customFormatScore", Some(decision.format_score.to_string()));
         put("size", Some(decision.file.size.to_string()));
         put("indexerFlags", Some("0".to_owned()));
@@ -478,7 +481,7 @@ impl Placement<'_> {
             episode_ids: decision.episode_ids(),
             source_title: tracked.view.title.clone(),
             quality,
-            languages,
+            languages: languages.clone(),
             event_type: "downloadFolderImported",
             download_id: Some(tracked.view.download_id.clone()),
             data: Value::Object(data),
@@ -496,8 +499,81 @@ impl Placement<'_> {
             ),
         )
         .await?;
+        let mut notice = notice_builder::series_notice(
+            &mut transaction,
+            Event::Download,
+            self.judge.info.id,
+            &decision.episode_ids(),
+        )
+        .await?;
+        let series_path = Path::new(self.series_path);
+        notice.file = Some(NoticeFile {
+            id: file_id,
+            relative_path: relative_path.to_owned(),
+            path: series_path
+                .join(relative_path)
+                .to_string_lossy()
+                .into_owned(),
+            quality: decision.quality.quality.name.to_owned(),
+            quality_version: decision.quality.revision.version,
+            release_group: release_group.clone(),
+            scene_name: new.scene_name.clone(),
+            size: decision.file.size,
+            date_added: Some(chrono::Utc::now()),
+            languages: languages.as_array().cloned().unwrap_or_default(),
+            source_path: Some(decision.file.path.to_string_lossy().into_owned()),
+            custom_formats: Vec::new(),
+            custom_format_score: decision.format_score,
+        });
+        notice.replaced_files = replaced
+            .iter()
+            .map(|old| stored_notice_file(series_path, old))
+            .collect();
+        notice.release = Some(NoticeRelease {
+            title: tracked.view.title.clone(),
+            indexer: tracked.indexer.clone(),
+            size: tracked.view.total_size,
+            ..NoticeRelease::default()
+        });
+        notice.download = Some(NoticeDownload {
+            client: Some(tracked.download_client_name.clone()),
+            client_type: client_type.clone(),
+            download_id: Some(tracked.view.download_id.clone()),
+        });
+        notice_builder::queue(&mut transaction, &notice).await?;
         transaction.commit().await?;
         Ok(file_id)
+    }
+}
+
+/// A file being replaced, as a notification describes it.
+fn stored_notice_file(series_path: &Path, file: &StoredFile) -> NoticeFile {
+    let quality = &file.quality["quality"];
+    NoticeFile {
+        id: file.id,
+        relative_path: file.relative_path.clone(),
+        path: series_path
+            .join(&file.relative_path)
+            .to_string_lossy()
+            .into_owned(),
+        quality: quality["name"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| {
+                quality["id"]
+                    .as_i64()
+                    .and_then(|id| i32::try_from(id).ok())
+                    .and_then(sonarr_parser::quality::Quality::by_id)
+                    .map(|found| found.name.to_owned())
+            })
+            .unwrap_or_default(),
+        quality_version: file.quality["revision"]["version"]
+            .as_i64()
+            .and_then(|version| i32::try_from(version).ok())
+            .unwrap_or(1),
+        release_group: file.release_group.clone(),
+        size: file.size,
+        ..NoticeFile::default()
     }
 }
 

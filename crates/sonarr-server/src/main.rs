@@ -323,6 +323,11 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
             let stopped = stopped();
             tokio::spawn(async move { sonarr_server::scheduler::run(pool, &registry, stopped).await })
         };
+        let notifications = {
+            let pool = database.pool().clone();
+            let stopped = stopped();
+            tokio::spawn(async move { sonarr_server::notifications::delivery::run(pool, stopped).await })
+        };
         let worker = Worker::new(database.pool().clone(), registry, WorkerOptions::default());
         let worker = {
             let stop_tx = stop_tx.clone();
@@ -352,6 +357,9 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
         }
         if let Err(error) = scheduler.await {
             tracing::warn!(%error, "scheduler crashed");
+        }
+        if let Err(error) = notifications.await {
+            tracing::warn!(%error, "notification delivery crashed");
         }
         served.and(worked)
     })

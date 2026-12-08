@@ -97,6 +97,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
     (upstream's checks deciding a tracked download's state; D8, D22),
     `cleanup.rs` (the download folder cleanup list, D15).
+  - `src/notifications/`: `notice_builder.rs` (a `Notice` from the
+    library, queued with upstream's rules), `delivery.rs` (the outbox
+    loop: send, retry, trim), `health_announce.rs` (health issues that
+    start or end); D37.
   - `src/health/health_checks.rs`: upstream's health checks over stored
     state, run on each `GET /api/v5/health` (D36).
   - `src/import/`: `media_files.rs` (video files of a folder, samples,
@@ -229,7 +233,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
 - `crates/sonarr-notifications/`: connections (D37). `src/implementation.rs`
   (what `schema` lists, supported events), `src/discord.rs`,
   `src/webhook.rs` (fields, validators, payloads, sending),
-  `src/connection.rs` (test and send), `src/events.rs`; `tests/support/`
+  `src/connection.rs` (test and send), `src/events.rs`, `src/notice.rs`
+  (what a message says, stored in the outbox), `src/discord_messages.rs`
+  and `src/webhook_messages.rs` (upstream's embeds and payloads per
+  event); `tests/support/`
   is a fake webhook receiver.
 - `crates/sonarr-indexers/`: Newznab and Torznab (D23). `src/request_generator.rs`
   (search and feed URLs), `src/rss_parser.rs` (feeds), `src/newznab_capabilities.rs`,
@@ -265,7 +272,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     packed per series and year in `history_archive`, migration 24, read
     together with recent ones); `src/blocklist/`: blocklist rows;
     `src/profiles/`: quality definition, profile (with format scores) and
-    custom format rows; `src/connections/`: connection rows (D37);
+    custom format rows; `src/connections/`: connection rows, the
+    notification outbox, notice data and announced health issues (D37);
     `src/save_provider_error.rs`.
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).
   - `migrations/`: embedded SQL migrations.

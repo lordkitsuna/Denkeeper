@@ -504,10 +504,21 @@ pub async fn delete(
                 .to_owned(),
         ));
     }
-    if library::delete_series(&api.pool, id).await? {
-        tracing::info!(series_id = id, "series deleted");
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(ApiError::NotFound)
+    // The notice is taken before the series goes, and queued with the
+    // delete in one transaction.
+    let mut transaction = api.pool.begin().await?;
+    let notice = crate::notifications::notice_builder::series_notice(
+        &mut transaction,
+        sonarr_notifications::Event::SeriesDelete,
+        id,
+        &[],
+    )
+    .await?;
+    if !library::delete_series_in(&mut transaction, id).await? {
+        return Err(ApiError::NotFound);
     }
+    crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
+    transaction.commit().await?;
+    tracing::info!(series_id = id, "series deleted");
+    Ok(StatusCode::NO_CONTENT)
 }

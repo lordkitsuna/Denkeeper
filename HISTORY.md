@@ -809,6 +809,26 @@ settings index. Tests: fields, validators, payloads, sending to a fake
 receiver (POST, PUT with auth and headers, refusals, unreachable); the
 API against the spec (schema, validation, save with test, update, failing
 test, delete); the Connect page saving a webhook.
+
+## 2026-12-08: Step 13b1, notification delivery (cloud session)
+sonarr-notifications: `Notice` (series, episodes, release, file,
+replaced files, download, health; serde, stored as JSON), upstream's
+Discord embeds (`GetTitle`, `GetLinksString`, `BytesToString`, colours,
+the chosen grab/import fields in order; codecs, languages and subtitles
+wait for media info) and Webhook payloads (camelCase, nulls dropped,
+PascalCase `eventType`) for grab, import/upgrade, series add/delete and
+health issue/restore; `Connection::send_notice`. Migration 28:
+`notification_events`/`notification_deliveries`; `enqueue_notification`
+(fan-out in SQL), `claim_due_deliveries` (lease, attempt count),
+`delivery_sent`/`delivery_failed`/`trim_notifications`; notice data
+loaders; `delete_series_in`. Migration 29: `health_notified`. Server:
+`notifications::{notice_builder, delivery, health_announce}`; the loop
+spawned from `main`; producers in `grab.rs` and `import_download.rs`
+(same transaction), series delete (same transaction), series add (after
+the completing refresh), `CheckHealth` (every 5 minutes, grace 15).
+Tests: embeds and payloads; fan-out rules and lease/retry/trim in
+PostgreSQL; an API test where a grab, health changes and a series delete
+reach a fake Discord, including a retry after a 502.
 ## 2026-12-08: Step 12b, Activity > Cleanup (cloud session)
 `/activity/cleanup` (UI routes, D15; in the sidebar under Activity)
 lists `cleanup_list` with reason, size, added date, ratio, seeding time

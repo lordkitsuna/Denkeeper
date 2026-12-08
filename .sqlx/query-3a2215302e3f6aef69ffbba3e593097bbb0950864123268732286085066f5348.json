@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        DELETE FROM notification_events e\n        WHERE e.created_at < $1\n          AND NOT EXISTS (SELECT 1 FROM notification_deliveries d\n                          WHERE d.event_id = e.id AND d.next_attempt_at IS NOT NULL)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3a2215302e3f6aef69ffbba3e593097bbb0950864123268732286085066f5348"
+}

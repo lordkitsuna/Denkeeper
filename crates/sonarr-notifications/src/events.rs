@@ -1,8 +1,10 @@
 //! [`Event`]: the kinds of thing a connection can be told about (upstream's
 //! `NotificationBase` hooks), and which ones an implementation handles.
 
+use serde::{Deserialize, Serialize};
+
 /// Upstream's notification events, by the `on…` flag that turns each on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Event {
     Grab,
     Download,
