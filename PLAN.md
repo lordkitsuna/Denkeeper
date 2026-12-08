@@ -688,7 +688,8 @@ Upstream: `Sonarr.Api.V5/Wanted/{Missing,Cutoff}Controller.cs`,
   an episode file resource and media covers.
 - Pages: both lists (50 a page), monitored/unmonitored switch, a search
   per row (`EpisodeSearch`), "Search All" on missing
-  (`MissingEpisodeSearch`; cutoff unmet has no search command yet).
+  (`MissingEpisodeSearch`; on cutoff unmet `CutoffUnmetEpisodeSearch`,
+  added later).
 
 ### Step 8e1: media management and general settings (done)
 Upstream: `frontend/src/Settings/{MediaManagement/RootFolder,General}`,
@@ -849,6 +850,9 @@ blocklist).
 Step 11 is complete.
 
 ## Later steps (order to be confirmed)
-Then: cutoff unmet search; download folder cleanup (D15); more download
+Done: cutoff unmet search (`CutoffUnmetEpisodeSearch`: the Cutoff Unmet
+list's episodes for the same filters, minus the queue, searched a season
+at a time, longest-unsearched first; "Search All" on its page).
+Then: download folder cleanup (D15); more download
 clients (qBittorrent, SABnzbd, NZBGet); notifications; delay profiles; language and
 indexer flag conditions.

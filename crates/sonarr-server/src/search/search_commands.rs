@@ -9,11 +9,14 @@ use serde::Deserialize;
 use serde_json::Value;
 use sonarr_db::commands::{Command, CommandError, HandlerResult, Trigger};
 use sonarr_db::downloads::{self, TrackedDownload};
-use sonarr_db::library::{self, EpisodeFilter, EpisodeView, SeriesType};
+use sonarr_db::library::{
+    self, EpisodeFilter, EpisodeView, SeriesType, WantedFilter, WantedOrder, WantedSort,
+};
 use sonarr_db::sqlx::PgPool;
 use sonarr_indexers::SearchKind;
 use sonarr_matching::library::SeriesIdentity;
 
+use crate::api::wanted_routes::cutoff_qualities;
 use crate::search::grab::ReleaseSource;
 use crate::search::process::{Processed, process_decisions};
 use crate::search::release_search::{
@@ -232,6 +235,117 @@ pub async fn missing_episode_search(pool: &PgPool, command: &Command) -> Handler
             Ok(processed) => grabbed += processed.grabbed,
             Err(error) => {
                 tracing::warn!(series_id, error = %error.message, "missing episode search failed")
+            }
+        }
+    }
+    Ok(Some(format!("{grabbed} release(s) grabbed")))
+}
+
+/// `CutoffUnmetEpisodeSearchCommand`: episodes the Cutoff Unmet list
+/// shows for these filters (a file below its profile's quality cutoff, no
+/// specials), not in the queue; monitored by default, as upstream.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct CutoffSearchArguments {
+    series_id: Option<i32>,
+    series_ids: Vec<i32>,
+    monitored: bool,
+    quality_profile_ids: Vec<i32>,
+    series_type: Vec<String>,
+    quality: Vec<i32>,
+}
+
+impl Default for CutoffSearchArguments {
+    fn default() -> Self {
+        Self {
+            series_id: None,
+            series_ids: Vec::new(),
+            monitored: true,
+            quality_profile_ids: Vec::new(),
+            series_type: Vec::new(),
+            quality: Vec::new(),
+        }
+    }
+}
+
+pub async fn cutoff_unmet_episode_search(pool: &PgPool, command: &Command) -> HandlerResult {
+    let arguments: CutoffSearchArguments = arguments(&command.body, "CutoffUnmetEpisodeSearch")?;
+    let run = RunContext::load(pool, command).await?;
+    let mut series_ids = arguments.series_ids;
+    series_ids.extend(arguments.series_id);
+    let filter = WantedFilter {
+        monitored: arguments.monitored,
+        include_specials: false,
+        series_ids,
+        quality_profile_ids: arguments.quality_profile_ids,
+        series_types: arguments
+            .series_type
+            .iter()
+            .map(|kind| kind.trim().to_ascii_lowercase())
+            .collect(),
+        qualities: arguments.quality,
+    };
+    let profiles = sonarr_db::profiles::quality_profiles(pool)
+        .await
+        .map_err(database)?;
+    let below = cutoff_qualities(&profiles);
+    // Upstream reads one page of 100,000.
+    let order = WantedOrder {
+        sort: WantedSort::AiredAt,
+        descending: false,
+        limit: 100_000,
+        offset: 0,
+    };
+    let found = library::cutoff_page(pool, &filter, &below, order)
+        .await
+        .map_err(database)?;
+    let queued: HashSet<i32> = run
+        .queue
+        .iter()
+        .flat_map(|tracked| tracked.episode_ids.iter().copied())
+        .collect();
+    let wanted: Vec<i32> = found
+        .episode_ids
+        .into_iter()
+        .filter(|id| !queued.contains(id))
+        .collect();
+    let episodes = if wanted.is_empty() {
+        Vec::new()
+    } else {
+        library::episode_views(
+            pool,
+            &EpisodeFilter {
+                episode_ids: Some(wanted),
+                ..EpisodeFilter::default()
+            },
+        )
+        .await
+        .map_err(database)?
+    };
+    let mut seasons: BTreeMap<(i32, i32), Vec<EpisodeView>> = BTreeMap::new();
+    for episode in episodes {
+        seasons
+            .entry((episode.series_id, episode.season_number))
+            .or_default()
+            .push(episode);
+    }
+    let mut groups: Vec<(i32, Vec<EpisodeView>)> = seasons
+        .into_iter()
+        .map(|((series_id, _), episodes)| (series_id, episodes))
+        .collect();
+    // Upstream's order: the group searched longest ago first.
+    groups.sort_by_key(|(_, episodes)| {
+        episodes
+            .iter()
+            .map(|episode| episode.last_search_time.unwrap_or(DateTime::<Utc>::MIN_UTC))
+            .min()
+    });
+    let mut grabbed = 0;
+    for (series_id, episodes) in groups {
+        match search_group(pool, &run, series_id, episodes, arguments.monitored).await {
+            Ok(processed) => grabbed += processed.grabbed,
+            Err(error) => {
+                tracing::warn!(series_id, error = %error.message, "cutoff unmet search failed")
             }
         }
     }

@@ -123,7 +123,7 @@ impl WantedQuery {
 /// Every `(profile, quality)` pair whose file would be below the profile's
 /// cutoff (upstream's `QualitiesBelowCutoff`: quality only, custom formats
 /// aside), with the quality's rank in the profile for the `quality` sort.
-fn cutoff_qualities(profiles: &[QualityProfile]) -> CutoffQualities {
+pub(crate) fn cutoff_qualities(profiles: &[QualityProfile]) -> CutoffQualities {
     let mut below = CutoffQualities::default();
     for profile in profiles {
         for quality in Quality::ALL {

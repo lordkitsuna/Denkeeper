@@ -59,6 +59,7 @@ fn app_with_ui(
         "SeasonSearch",
         "EpisodeSearch",
         "MissingEpisodeSearch",
+        "CutoffUnmetEpisodeSearch",
         "RssSync",
         "ImportSonarr",
     ] {
@@ -1019,9 +1020,42 @@ async fn the_wanted_pages_list_and_search(pool: PgPool) {
         "{}",
         page.body
     );
+    assert!(!page.body.contains("Search All"), "nothing to search");
+
+    // "Search All" on the cutoff list queues upstream's command.
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/wanted/search",
+        &cookie,
+        Some("from=%2Fwanted%2Fcutoffunmet&monitored=true"),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/wanted/cutoffunmet?monitored=true&notice=CutoffUnmetEpisodeSearch"),
+        "{}",
+        reply.body
+    );
+    let commands = api_json(&app, "/api/v5/command").await;
+    let all = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "CutoffUnmetEpisodeSearch")
+        .unwrap();
+    assert_eq!(all["body"]["monitored"], true);
+    let page = signed_in(
+        &app,
+        "GET",
+        "/wanted/cutoffunmet?notice=CutoffUnmetEpisodeSearch",
+        &cookie,
+        None,
+    )
+    .await;
     assert!(
-        !page.body.contains("Search All"),
-        "no cutoff search command yet"
+        page.body
+            .contains("Search for all episodes below their cutoff queued.")
     );
 }
 
