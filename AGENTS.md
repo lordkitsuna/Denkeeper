@@ -263,8 +263,11 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `tests/commands.rs`, `tests/library.rs`, `tests/downloads.rs`,
     `tests/profiles.rs`: database suites (`db-tests` feature).
 - `tools/db-perf/`: synthetic library seed and the bench runner (D34).
+- `tools/compare/`: timing and memory scripts against upstream Sonarr
+  (`docs/upstream-comparison.md`).
 - `.sqlx/`: offline query data for the sqlx macros; regenerate, never hand-edit.
-- `docs/config.example.toml`, `docs/nginx.example.conf`: deployment examples.
+- `docs/config.example.toml`, `docs/nginx.example.conf`,
+  `docs/sonarr-rs.example.service`: deployment examples.
 - `docs/DECISIONS.md`: architecture decisions and lasting gotchas.
 - `PLAN.md`: roadmap; read only the section for the current step.
 - `FINDINGS.md`: upstream Sonarr behaviour with `file:line` evidence.

@@ -733,3 +733,14 @@ folder this machine can't read is reported, not an error. Tests: the
 reasons; hardlinks, owned and stray entries on a temp folder; the fake
 Transmission's folders and the new item fields; the outcomes as files
 are upgraded and the series deleted.
+
+## 2026-12-08: Compared with upstream Sonarr (cloud session)
+Speed and memory against Sonarr 4.0.17 on the owner's library, both in
+a Linux VM on the owner's MacBook: `docs/upstream-comparison.md`,
+scripts in `tools/compare/`. sonarr-rs is faster on every comparable
+read (full library 139 → 14 ms, calendar 41 → 0.7 ms) and uses 2.4–5×
+less memory even counting PostgreSQL. What sonarr-rs keeps after a
+burst is glibc heap fragmentation; a pool idle timeout was tried and
+does nothing (sqlx reuses idle connections FIFO, so none idles out).
+`docs/sonarr-rs.example.service` sets `GLIBC_TUNABLES` (2 arenas,
+earlier trim: 104 → 64 MiB after the burst).
