@@ -26,6 +26,7 @@ use sonarr_server::api::ApiState;
 use sonarr_server::app_state::AppState;
 use sonarr_server::client_info::Peer;
 use sonarr_server::config::Config;
+use sonarr_server::logs::log_files::LogFiles;
 use sonarr_server::ping::FixedHealth;
 use sonarr_server::ui::credentials::{self, InitialUser};
 use sonarr_server::ui::ui_state::UiState;
@@ -41,7 +42,7 @@ fn app(pool: &PgPool, url_base: &str) -> Router {
 }
 
 fn app_with_tmdb(pool: &PgPool, url_base: &str, tmdb: Option<Arc<TmdbClient>>) -> Router {
-    app_with_ui(pool, url_base, tmdb, UiState::new(pool.clone()))
+    app_with_ui(pool, url_base, tmdb, UiState::new(pool.clone()), None)
 }
 
 fn app_with_ui(
@@ -49,6 +50,7 @@ fn app_with_ui(
     url_base: &str,
     tmdb: Option<Arc<TmdbClient>>,
     ui: UiState,
+    log_files: Option<LogFiles>,
 ) -> Router {
     let mut registry = Registry::new();
     for name in [
@@ -80,6 +82,7 @@ fn app_with_ui(
                 url_base: url_base.into(),
                 tmdb,
                 releases: Arc::default(),
+                log_files,
             },
         },
     )
@@ -869,7 +872,7 @@ async fn database_changes_reach_the_events_stream(pool: PgPool) {
     assert_eq!(topic, "queue");
 
     // The browser side: /events streams topics, and shutdown ends it.
-    let app = app_with_ui(&pool, "", None, ui);
+    let app = app_with_ui(&pool, "", None, ui, None);
     let cookie = sign_in(&app, false).await;
     let mut request = Request::get("/events")
         .header(header::HOST, "sonarr.test")
@@ -1527,4 +1530,105 @@ async fn system_and_calendar_pages(pool: PgPool) {
     assert!(page.body.contains("week=2002-06-03"), "previous week link");
     let page = signed_in(&app, "GET", "/calendar?week=2002-07-01", &cookie, None).await;
     assert!(!page.body.contains("Mission"), "nothing that week");
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn log_files_list_live_and_archived_days(pool: PgPool) {
+    setup(&pool).await;
+    let folder = tempfile::tempdir().unwrap();
+    for day in ["2026-11-01", "2026-12-06"] {
+        std::fs::write(
+            folder.path().join(format!("sonarr-rs.{day}.txt")),
+            format!("{day}T08:00:00Z  INFO sonarr_server: started <ok>\n"),
+        )
+        .unwrap();
+    }
+    let files = LogFiles::new(folder.path().to_path_buf(), 7, 19, "zstd".to_owned());
+    let report = files
+        .archive_old(chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(report.archived, 1);
+    let app = app_with_ui(&pool, "", None, UiState::new(pool.clone()), Some(files));
+
+    let list = api_json(&app, "/api/v5/log/file").await;
+    let names: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["filename"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["sonarr-rs.2026-12-06.txt", "sonarr-rs.2026-11-01.txt"]
+    );
+    assert_eq!(
+        list[1]["contentsUrl"],
+        "/api/v5/log/file/sonarr-rs.2026-11-01.txt"
+    );
+    assert_eq!(list[1]["downloadUrl"], "/logfile/sonarr-rs.2026-11-01.txt");
+    let request = Request::get("/api/v5/log/file/sonarr-rs.2026-11-01.txt")
+        .header("X-Api-Key", "k".repeat(32))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "text/plain; charset=utf-8"
+    );
+    let text = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    assert_eq!(
+        &text[..],
+        b"2026-11-01T08:00:00Z  INFO sonarr_server: started <ok>\n",
+        "decompressed on request"
+    );
+    let request = Request::get("/api/v5/log/file/nope.txt")
+        .header("X-Api-Key", "k".repeat(32))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(request).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/system/logs/files", &cookie, None).await;
+    assert!(
+        page.body
+            .contains(r#"href="/system/logs/files/sonarr-rs.2026-11-01.txt""#),
+        "{}",
+        page.body
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/system/logs/files/sonarr-rs.2026-11-01.txt",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body.contains("started &#60;ok&#62;"),
+        "escaped: {}",
+        page.body
+    );
+    let download = signed_in(
+        &app,
+        "GET",
+        "/logfile/sonarr-rs.2026-11-01.txt",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(download.body.starts_with("2026-11-01T08:00:00Z"));
+    let missing = signed_in(
+        &app,
+        "GET",
+        "/system/logs/files/sonarr-rs.2020-01-01.txt",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
 }

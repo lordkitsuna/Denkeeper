@@ -116,6 +116,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("delete", "/api/v5/customformat/bulk"),
     ("get", "/api/v5/customformat/schema"),
     ("get", "/api/v5/blocklist"),
+    ("get", "/api/v5/log/file"),
+    ("get", "/api/v5/log/file/{filename}"),
     ("get", "/api/v5/calendar"),
     ("get", "/api/v5/calendar/{id}"),
     ("get", "/api/v5/system/status"),
@@ -243,6 +245,7 @@ fn app_with_tmdb(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
                 url_base: "".into(),
                 tmdb,
                 releases: Arc::default(),
+                log_files: None,
             },
         },
     )

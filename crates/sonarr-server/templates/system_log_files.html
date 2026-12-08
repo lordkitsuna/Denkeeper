@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Log Files</h1><span class="count">{{ rows.len() }}</span></div>
+<div class="content">
+  {% if rows.is_empty() %}
+  <div class="empty"><h2>No log files</h2><p>Log files are written while the server runs with a log folder (<code>[log] directory</code>).</p></div>
+  {% else %}
+  <p class="help">Older days are kept compressed in <code>archive.log.zst</code> and open here by name; <code>zstdcat</code> and <code>zstdgrep</code> read the archive directly.</p>
+  <table class="list form-page">
+    <thead><tr><th>File</th><th>Last Write</th><th></th></tr></thead>
+    <tbody>
+      {% for (name, written) in rows %}
+      <tr>
+        <td><a href="{{ here }}/{{ name }}">{{ name }}</a></td>
+        <td class="nowrap">{{ written }}</td>
+        <td class="narrow"><a class="tool-button" href="{{ download }}/{{ name }}">Download</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+{% endblock %}

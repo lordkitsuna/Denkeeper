@@ -35,10 +35,12 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (system 8f): fmt clean, clippy 0 warnings, 285 tests passed
-(8f adds system_routes 2, system_pages 1 unit), 0 failed. Database
-suites: sonarr-db 30 (commands 15, downloads 4, library 8, profiles 3),
-sonarr-metadata refresh 7, api_v5 38, ui 16 passed. No test calls TMDB,
+Baseline (log archive 9): fmt clean, clippy 0 warnings, 294 tests
+passed (9 adds zstd_frames 2, log_archive 2, log_files 4, config 1
+unit), 0 failed. Database suites: sonarr-db 30 (commands 15, downloads
+4, library 8, profiles 3), sonarr-metadata refresh 7, api_v5 38, ui 17
+passed. The `zstd` program is used where installed (the log tests check
+`zstdcat` compatibility and level-19 compression only then). No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
 a fake TMDB, in sonarr-download a fake Transmission and in sonarr-indexers a
 fake Newznab/Torznab server; `api_v5` includes all three by path.
@@ -76,7 +78,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/naming.rs`: series folder names as upstream's default format.
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
     `RefreshMonitoredDownloads`, `RssSync`, the search commands,
-    `ClearBlocklist`, `RescanSeries`).
+    `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
   - `src/search/`: `release_search.rs` (criteria, dispatch, decisions by
     mode, interactive search, upstream's ordering), `series_judge.rs` (what
@@ -116,11 +118,13 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `custom_format_pages.rs` (formats and their conditions),
     `field_form.rs` (controls from API field lists and reading them back,
     shared by provider and condition forms), `system_pages.rs` (status,
-    tasks, calendar),
+    tasks, calendar, log files),
     `other_pages.rs`
     (home, not-built pages, 404).
   - `templates/`: askama templates (`base.html` is the layout); `static/`:
     the stylesheet (upstream's palette), script and logo.
+  - `src/logs/`: log files and `archive.log.zst` (D33): `zstd_frames.rs`,
+    `log_archive.rs`, `log_files.rs` (list, read, `ArchiveLogFiles`).
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).
   - `src/api/`: `/api` routes: `router.rs` (route table, key check),
     `api_key.rs`, `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
@@ -134,7 +138,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
     (formats and scores for history and queue resources),
     `wanted_routes.rs` (missing and cutoff unmet), `system_routes.rs`
-    (status, tasks; D32), `calendar_routes.rs`.
+    (status, tasks; D32), `calendar_routes.rs`, `log_routes.rs` (log
+    files, archived days included; D33).
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
   - `tests/ui.rs`: the UI against PostgreSQL (`db-tests`): sign-in,
     lockout, access rules, pages; series added, viewed, edited and

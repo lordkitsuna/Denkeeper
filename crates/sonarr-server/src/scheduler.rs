@@ -18,6 +18,8 @@ const TASKS: &[(&str, i32, Priority)] = &[
     ("RefreshMonitoredDownloads", 1, Priority::High),
     ("MessagingCleanup", 5, Priority::Low),
     ("RssSync", 15, Priority::Low),
+    // D33: hourly is plenty; it only acts once a day passes the retention.
+    ("ArchiveLogFiles", 60, Priority::Low),
 ];
 
 /// Registers the tasks, then pushes each when due until `stopped` resolves.

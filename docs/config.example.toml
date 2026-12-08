@@ -56,3 +56,15 @@ max_connections = 10
 # tracing filter, such as "info" or "sonarr_server=debug". RUST_LOG wins.
 # SONARR_RS_LOG_LEVEL
 level = "info"
+# Daily log files (sonarr-rs.YYYY-MM-DD.txt) and archive.log.zst live here.
+# Empty turns log files off. SONARR_RS_LOG_DIRECTORY
+# directory = "log"
+# Days a log file stays as is before it is compressed into archive.log.zst
+# (one zstd frame per day; zstdcat and zstdgrep read the archive).
+# SONARR_RS_LOG_FILE_RETENTION_DAYS
+# file_retention_days = 7
+# zstd level for the archive, 1 to 22. SONARR_RS_LOG_ARCHIVE_LEVEL
+# archive_level = 19
+# The zstd program used to compress; without it sonarr-rs falls back to its
+# built-in, much weaker compressor and says so. SONARR_RS_LOG_ZSTD_COMMAND
+# zstd_command = "zstd"

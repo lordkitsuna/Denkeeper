@@ -49,6 +49,7 @@ fn state() -> AppState {
             url_base: "".into(),
             tmdb: None,
             releases: Arc::default(),
+            log_files: None,
         },
     }
 }

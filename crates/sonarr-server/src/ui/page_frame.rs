@@ -66,6 +66,7 @@ const NAV: &[NavSection] = &[
             ("Status", "/system/status"),
             ("Tasks", "/system/tasks"),
             ("Events", "/system/events"),
+            ("Log Files", "/system/logs/files"),
         ],
     },
 ];

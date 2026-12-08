@@ -11,6 +11,7 @@ use sonarr_db::sqlx::PgPool;
 use sonarr_metadata::tmdb::TmdbClient;
 
 use crate::downloads;
+use crate::logs::log_files::LogFiles;
 use crate::search::{rss_sync, search_commands};
 
 /// How long finished commands are kept (Sonarr: one day).
@@ -103,6 +104,30 @@ pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
         },
     );
     registry
+}
+
+/// Registers `ArchiveLogFiles` (D33): moves daily log files past their
+/// retention into `archive.log.zst`. Without a log folder it does nothing.
+pub fn register_log_archive(registry: &mut Registry, log_files: Option<LogFiles>) {
+    registry.register("ArchiveLogFiles", CommandFlags::default(), move |_| {
+        let log_files = log_files.clone();
+        async move {
+            let Some(files) = log_files else {
+                return Ok(Some("Log files are off".to_owned()));
+            };
+            let report = files
+                .archive_old(chrono::Utc::now().date_naive())
+                .await
+                .map_err(|error| CommandError::new(format!("Archiving log files failed: {error}")))?;
+            Ok(Some(match report.fallback {
+                0 => format!("{} log file(s) archived", report.archived),
+                fallback => format!(
+                    "{} log file(s) archived ({fallback} with the built-in compressor: install zstd for smaller archives)",
+                    report.archived
+                ),
+            }))
+        }
+    });
 }
 
 /// `RefreshSeriesCommand`'s arguments: `seriesIds`, or the older single

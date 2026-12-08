@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use sonarr_db::sqlx::PgPool;
 
+use crate::logs::log_files::LogFiles;
 use crate::ui::api_client::ApiClient;
 use crate::ui::live_events::LiveEvents;
 use crate::ui::login_lockout::LoginLockout;
@@ -19,6 +20,8 @@ pub struct UiState {
     pub live: Arc<LiveEvents>,
     /// The API v5 routes in process (D30); set by `app::router`.
     pub api: Option<ApiClient>,
+    /// The log folder (D33), from the API state; set by `app::router`.
+    pub log_files: Option<LogFiles>,
 }
 
 impl UiState {
@@ -29,6 +32,7 @@ impl UiState {
             lockout: Arc::default(),
             live: Arc::default(),
             api: None,
+            log_files: None,
         }
     }
 

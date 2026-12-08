@@ -7,6 +7,7 @@ use sonarr_db::commands::Registry;
 use sonarr_db::sqlx::PgPool;
 use sonarr_metadata::tmdb::TmdbClient;
 
+use crate::logs::log_files::LogFiles;
 use crate::search::release_cache::ReleaseCache;
 
 #[derive(Debug, Clone)]
@@ -23,4 +24,6 @@ pub struct ApiState {
     pub tmdb: Option<Arc<TmdbClient>>,
     /// Interactive search results, for grabbing.
     pub releases: Arc<ReleaseCache>,
+    /// The log folder (D33); `None` when log files are off.
+    pub log_files: Option<LogFiles>,
 }

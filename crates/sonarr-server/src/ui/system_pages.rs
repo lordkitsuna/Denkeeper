@@ -399,6 +399,116 @@ pub async fn calendar(
     page_frame::render(&page, StatusCode::OK)
 }
 
+// ---- Log files ----
+
+#[derive(Template)]
+#[template(path = "system_log_files.html")]
+struct LogFilesPage {
+    frame: PageFrame,
+    here: String,
+    download: String,
+    rows: Vec<(String, String)>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LogFileItem {
+    filename: String,
+    last_write_time: String,
+}
+
+/// `GET /system/logs/files`: the log files, archived days included under
+/// their own names (D33).
+pub async fn log_files(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+) -> Response {
+    let files: Vec<LogFileItem> = match ui.api().get("/api/v5/log/file").await {
+        Ok(files) => files,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let page = LogFilesPage {
+        frame: PageFrame::new(&ui, &viewer, "Log Files", "/system/logs/files"),
+        here: format!("{}/system/logs/files", ui.url_base),
+        download: format!("{}/logfile", ui.url_base),
+        rows: files
+            .into_iter()
+            .map(|file| {
+                (
+                    file.filename,
+                    local_time(&Value::String(file.last_write_time)),
+                )
+            })
+            .collect(),
+    };
+    page_frame::render(&page, StatusCode::OK)
+}
+
+#[derive(Template)]
+#[template(path = "system_log_file.html")]
+struct LogFilePage {
+    frame: PageFrame,
+    back: String,
+    download: String,
+    name: String,
+    text: String,
+}
+
+async fn log_text(ui: &UiState, name: &str) -> Result<Option<Vec<u8>>, String> {
+    let Some(files) = ui.log_files.as_ref() else {
+        return Ok(None);
+    };
+    files.read(name).await.map_err(|error| error.to_string())
+}
+
+/// `GET /system/logs/files/{name}`: one file, an archived day decompressed
+/// on request.
+pub async fn log_file(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Response {
+    match log_text(&ui, &name).await {
+        Ok(Some(bytes)) => {
+            let page = LogFilePage {
+                frame: PageFrame::new(&ui, &viewer, &name, "/system/logs/files"),
+                back: format!("{}/system/logs/files", ui.url_base),
+                download: format!("{}/logfile/{name}", ui.url_base),
+                text: String::from_utf8_lossy(&bytes).into_owned(),
+                name,
+            };
+            page_frame::render(&page, StatusCode::OK)
+        }
+        Ok(None) => crate::ui::other_pages::not_found_page(&ui, &viewer, "/system/logs/files"),
+        Err(error) => page_frame::server_error(&error),
+    }
+}
+
+/// `GET /logfile/{name}`: upstream's `downloadUrl`, the file as a download.
+pub async fn download_log_file(
+    State(ui): State<UiState>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Response {
+    match log_text(&ui, &name).await {
+        Ok(Some(bytes)) => (
+            [
+                (
+                    axum::http::header::CONTENT_TYPE,
+                    "text/plain; charset=utf-8".to_owned(),
+                ),
+                (
+                    axum::http::header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{name}\""),
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => page_frame::server_error(&error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

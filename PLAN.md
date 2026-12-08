@@ -761,6 +761,16 @@ Upstream: `frontend/src/Settings/CustomFormats`.
   unmonitored). System > Events (logs) waits: logs aren't kept anywhere the
   server can read them back.
 
+## Step 9: log files and archive (done)
+Decision D33 (the owner's design). Daily log files through
+`tracing-appender`; `logs/` module: `zstd_frames.rs` (frame lengths without
+decompressing, skippable frames), `log_archive.rs` (day headers, index,
+append with trimming, one-day reads), `log_files.rs` (list, read, the
+`ArchiveLogFiles` run, system `zstd` with the `ruzstd` fallback). API
+`/api/v5/log/file` (+`/{filename}`), System > Log Files and `/logfile/`.
+Config: `[log] directory`, `file_retention_days`, `archive_level`,
+`zstd_command`.
+
 ## Later steps (order to be confirmed)
 Then: download folder cleanup (D15); more download
 clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr

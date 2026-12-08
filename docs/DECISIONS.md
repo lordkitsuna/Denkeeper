@@ -625,3 +625,30 @@ implements), and names itself in `instanceName` (`sonarr-rs`),
 `packageUpdateMechanism` external); `migrationVersion` counts the applied
 migrations, since theirs are dates too large for API v5's 32-bit number;
 `buildTime` is the start time until a build step records one.
+
+## D33. Log files and `archive.log.zst` (2026-12-07)
+The owner's design. While serving, logs also go to a daily file in the log
+folder (`[log] directory`, `log` by default): `sonarr-rs.YYYY-MM-DD.txt`
+(UTC days; names fit upstream's `[-.a-zA-Z0-9]+.txt` log routes). A file
+older than `file_retention_days` (upstream's `LogFileRetentionDays`, 7 by
+default) isn't deleted: the hourly `ArchiveLogFiles` task compresses it
+into `log/archive.log.zst` and then deletes it.
+- One archive file. Each day is its own zstd frame, preceded by a
+  skippable frame (magic 0x184D2A5E) holding a small JSON header: format,
+  name, day, first and last entry times, last write, sizes. So the archive
+  stays an ordinary `.zst` (`zstdcat`, `zstdgrep` read it as with
+  journald), a day is added by appending (years aren't rewritten), and
+  reading one day decompresses only its frame (the headers carry the frame
+  sizes, so listing skips over the data).
+- Appends are synced; a cut-short tail from a crash is trimmed before the
+  next append; a day already in the archive is only deleted. One run at a
+  time.
+- Compression: the system `zstd` program at `archive_level` (19 by
+  default; `--ultra` above 19), the owner's choice over linking libzstd, so
+  the build stays pure Rust. Without the program, or if it fails, the
+  pure-Rust `ruzstd` encoder (only zstd's fastest level) steps in and the
+  task says so. Decompression is always `ruzstd`.
+- `GET /api/v5/log/file` and `/{filename}` list and serve live files and
+  archived days alike, by their original names; the UI's System > Log
+  Files does the same (`/logfile/{name}` downloads). D3's database log
+  (upstream's Events) is separate and not built yet.
