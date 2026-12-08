@@ -7,6 +7,7 @@ pub mod assets;
 pub mod credentials;
 pub mod custom_format_pages;
 pub mod field_form;
+pub mod import_page;
 pub mod live_events;
 pub mod login_lockout;
 pub mod other_pages;

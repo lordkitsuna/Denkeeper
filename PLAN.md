@@ -825,8 +825,30 @@ Known suspects from a first look (2026-12-07), to confirm by measuring:
   (Sessions were never a concern: every sign-in check deletes the expired
   ones first, `auth::session`.)
 
+## Step 11: import from Sonarr (done)
+Decision D35. The owner's Sonarr uses SQLite; the importer brings over
+the library, settings, indexers and download clients (not history or the
+blocklist).
+
+- 11a (done): reading `sonarr.db` through `sqlite3 -readonly -json`,
+  typed by column name (v4 and v5); a fixture database for tests built
+  from the owner's schema dump (Sonarr v4, migration 214 era).
+- 11b (done): the plan (dry run): what would be created, updated or
+  skipped, with TMDB ids resolved from TVDB ids, as a report.
+- 11c (done): applying settings: tags, root folders, quality definition
+  titles, custom formats, quality profiles (v4 sizes moved into them as
+  upstream's migration 207 does).
+- 11d (done): applying the library: series (added and refreshed from
+  TMDB), season and episode monitoring, episode files.
+- 11e (done): indexers and download clients, read and validated as the
+  API saves them.
+- 11f (done): `sonarr-rs --import-sonarr <sonarr.db> [--dry-run]
+  [--sqlite <program>]`.
+- 11g (done): Settings > Import: a path, a dry run shown as a report,
+  then import, as a queued command (`ImportSonarr`).
+Step 11 is complete.
+
 ## Later steps (order to be confirmed)
-Then: download folder cleanup (D15); more download
-clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr
-database; notifications; delay profiles; cutoff unmet search; language and
+Then: cutoff unmet search; download folder cleanup (D15); more download
+clients (qBittorrent, SABnzbd, NZBGet); notifications; delay profiles; language and
 indexer flag conditions.

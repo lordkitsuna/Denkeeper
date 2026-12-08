@@ -35,12 +35,13 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (db performance 10i): fmt clean, clippy 0 warnings, 296 tests
+Baseline (Sonarr import 11g): fmt clean, clippy 0 warnings, 316 tests
 passed (9 adds zstd_frames 2, log_archive 2, log_files 4, config 1
 unit), 0 failed. Database suites: sonarr-db 35 (commands 15, downloads
-4, library 13, profiles 3), sonarr-metadata refresh 7, api_v5 40, ui 17
-passed. The `zstd` program is used where installed (the log tests check
-`zstdcat` compatibility and level-19 compression only then). No test calls TMDB,
+4, library 13, profiles 3), sonarr-metadata refresh 7, api_v5 40, ui 18,
+sonarr_import 6 passed. The `zstd` program is used where installed (the log tests check
+`zstdcat` compatibility and level-19 compression only then); likewise
+`sqlite3` for the Sonarr import's reader tests. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
 a fake TMDB, in sonarr-download a fake Transmission and in sonarr-indexers a
 fake Newznab/Torznab server; `api_v5` includes all three by path.
@@ -51,6 +52,7 @@ Run them separately from the regular suite, never in parallel with it:
 DATABASE_URL=postgres://... cargo test -p sonarr-db --features db-tests --locked
 DATABASE_URL=postgres://... cargo test -p sonarr-server --features db-tests --test api_v5 --locked
 DATABASE_URL=postgres://... cargo test -p sonarr-server --features db-tests --test ui --locked
+DATABASE_URL=postgres://... cargo test -p sonarr-server --features db-tests --test sonarr_import --locked
 DATABASE_URL=postgres://... cargo test -p sonarr-metadata --features db-tests --test refresh --locked
 ```
 Each `#[sqlx::test]` creates and drops its own database, so the role needs
@@ -67,7 +69,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
 
 ## Codebase map
 - `crates/sonarr-server/`: the `sonarr-rs` binary and its library.
-  - `src/main.rs`: arguments, logging, runtime, SIGINT/SIGTERM.
+  - `src/main.rs`: arguments (`--print-api-key`, `--reset-password`,
+    `--import-sonarr`), logging, runtime, SIGINT/SIGTERM.
   - `src/config.rs`: TOML file plus `SONARR_RS_*` environment overrides.
   - `src/listen.rs`: Unix socket (stale-file handling, mode, `SocketFile` cleanup) and TCP binding.
   - `src/server.rs`: serves one router on every listener, graceful shutdown.
@@ -78,7 +81,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/naming.rs`: series folder names as upstream's default format.
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
     `RefreshMonitoredDownloads`, `RssSync`, the search commands,
-    `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`).
+    `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
+    `ImportSonarr`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
   - `src/search/`: `release_search.rs` (criteria, dispatch, decisions by
     mode, interactive search, upstream's ordering), `series_judge.rs` (what
@@ -116,6 +120,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (indexers and download clients, forms from field lists),
     `profile_pages.rs` (quality profiles, quality titles),
     `custom_format_pages.rs` (formats and their conditions),
+    `import_page.rs` (Settings > Import from Sonarr, D35),
     `field_form.rs` (controls from API field lists and reading them back,
     shared by provider and condition forms), `system_pages.rs` (status,
     tasks, calendar, log files),
@@ -125,6 +130,18 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     the stylesheet (upstream's palette), script and logo.
   - `src/logs/`: log files and `archive.log.zst` (D33): `zstd_frames.rs`,
     `log_archive.rs`, `log_files.rs` (list, read, `ArchiveLogFiles`).
+  - `src/sonarr_import/`: importing a Sonarr database (D35):
+    `sqlite_reader.rs` (the `sqlite3` program, read-only, JSON rows),
+    `sonarr_model.rs` (Sonarr's tables typed, its encodings decoded),
+    `import_plan.rs` (the plan: create, update or skip per item, and its
+    report), `dry_run.rs` (reading, TMDB ids from TVDB ids, what
+    sonarr-rs has), `apply_settings.rs` (tags, root folders, titles,
+    formats, profiles; `IdMap`, `ImportLog`), `episode_match.rs` (Sonarr's
+    episodes to ours), `apply_library.rs` (series added and refreshed,
+    monitoring, files), `apply_providers.rs` (indexers and download
+    clients, validated as the API saves them), `import_run.rs` (a whole
+    import and its report; `--import-sonarr`), `test_fixture.rs` (the owner's v4 schema,
+    `tests/fixtures/sonarr-v4-schema.sql`, with sample rows).
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).
   - `src/api/`: `/api` routes: `router.rs` (route table, key check),
     `api_key.rs`, `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
@@ -145,6 +162,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     lockout, access rules, pages; series added, viewed, edited and
     deleted through the pages with the fake TMDB; wanted and settings
     pages.
+  - `tests/sonarr_import.rs`: the Sonarr import against PostgreSQL and
+    the fake TMDB (`db-tests`; needs `sqlite3`).
   - `tests/db_bench.rs`: query budgets on a seeded database (`db-bench`
     feature, opt-in; `tools/db-perf/run.sh`, `docs/db-performance.md`).
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
@@ -212,7 +231,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/secret.rs`: `Secret`, a string kept out of logs.
   - `src/host_settings.rs`: the API key row (D11); `src/auth.rs`: UI
     accounts, sessions and sign-in settings (D29).
-  - `src/library/`: series, episodes (content without numbers; the
+  - `src/library/`: tags (`tag.rs`), series, episodes (content without numbers; the
     `display_*`, `episode_file_id` and `episode_file_quality_id` columns
     are trigger-kept copies, migrations 19 and 22; `season_statistics` and `ordering_statistics` are
     trigger-kept too, migration 21), orderings and their entries, episode files and coverage

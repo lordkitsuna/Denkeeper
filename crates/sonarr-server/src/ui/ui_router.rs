@@ -10,6 +10,7 @@ use crate::ui::activity_pages;
 use crate::ui::add_series_page;
 use crate::ui::assets;
 use crate::ui::custom_format_pages;
+use crate::ui::import_page;
 use crate::ui::live_events;
 use crate::ui::other_pages;
 use crate::ui::page_frame;
@@ -42,6 +43,7 @@ const BUILT: &[&str] = &[
     "/settings/profiles",
     "/settings/quality",
     "/settings/customformats",
+    "/settings/import",
     "/system/status",
     "/system/tasks",
     "/calendar",
@@ -208,6 +210,10 @@ pub fn router(ui: UiState) -> Router {
             routing::get(system_pages::download_log_file),
         )
         .route("/settings/general", routing::get(settings_pages::general))
+        .route(
+            "/settings/import",
+            routing::get(import_page::page).post(import_page::start),
+        )
         .route(
             "/settings/general/security",
             routing::post(settings_pages::save_security),

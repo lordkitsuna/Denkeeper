@@ -10,6 +10,7 @@ mod ordering;
 mod pending_add;
 mod root_folder;
 mod series;
+mod tag;
 mod wanted;
 
 pub use calendar::{CalendarEntry, calendar_entries};
@@ -48,11 +49,12 @@ pub use root_folder::{
 };
 pub use series::{
     ExternalProvider, MetadataProvider, NewSeries, Series, SeriesChoices, SeriesEdit,
-    SeriesMetadata, SeriesStatus, SeriesType, delete_series, get_series, insert_series,
-    missing_tags, series_by_external_id, series_external_id, series_ids_by_provider,
+    SeriesMetadata, SeriesStatus, SeriesType, delete_series, external_ids, get_series,
+    insert_series, missing_tags, series_by_external_id, series_external_id, series_ids_by_provider,
     set_series_choices, set_series_external_id, set_series_tags, update_series,
     update_series_metadata,
 };
+pub use tag::{Tag, ensure_tag, tags};
 pub use wanted::{
     CutoffQualities, WantedFilter, WantedOrder, WantedPage, WantedSort, cutoff_page, missing_page,
 };

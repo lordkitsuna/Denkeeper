@@ -578,3 +578,106 @@ Found importing the owner's library: TMDB's "Order by original author"
 group for Monogatari lists two seasons with order 2, so the ordering
 seasons upsert hit the same row twice and the refresh failed. A season
 whose order repeats is now numbered past the group's highest.
+## 2026-12-08: Step 11a (part), the sqlite3 reader (cloud session)
+`sonarr_import::sqlite_reader::SonarrDatabase`: checks the file and
+`sqlite3 -version` (3.33+ for `-json`), runs each statement as
+`sqlite3 -readonly -json -bail -batch <absolute path> <sql>` (no shell),
+parses rows as JSON objects, and offers `columns` (via
+`pragma_table_info`) and `schema_version` (`VersionInfo`). Running a
+downloaded Sonarr release to get a real schema was blocked in the cloud
+session (third-party code); the owner was asked for `.schema` output.
+
+## 2026-12-08: Step 11a, Sonarr's tables typed (cloud session)
+The owner sent their schema (Sonarr v4): kept as
+`tests/fixtures/sonarr-v4-schema.sql` (terminal line wraps repaired,
+`sqlite_sequence` dropped). `sonarr_model::read_sonarr` reads tags, root
+folders, quality definitions, custom formats (`{type, body}` unwrapped to
+`StoredSpecification`), quality profiles (items as ours read them),
+series (seasons, tags, enums as numbers or names), episodes, episode
+files (quality id and revision, languages), indexers and download
+clients (settings flattened to the API's dotted names), and counts rows
+of tables not imported. `test_fixture` loads the schema with sample rows
+in Sonarr's encodings.
+
+## 2026-12-08: Step 11b, the dry-run plan (cloud session)
+`import_plan::plan_import` (pure): per item create, update or skip with a
+reason; settings take Sonarr's values (same-named custom formats and
+profiles are updated: a fresh sonarr-rs already has a default
+"HD-1080p"), tags and root folders are reused, series by TMDB id,
+indexers and download clients already there are left alone; providers
+other than Newznab, Torznab and Transmission are skipped by name.
+`ImportPlan::report` is the text the command line will print.
+`dry_run::dry_run` reads the database, gathers `Existing` (new
+`library::tags`, `ensure_tag`, `external_ids`) and resolves TMDB ids
+(Sonarr's own, else a `tvdb:` lookup; without a TMDB key those series are
+skipped). `tests/sonarr_import.rs` (db-tests, in CI with `sqlite3`).
+
+## 2026-12-08: Step 11c, applying the settings (cloud session)
+`apply_settings::apply_settings` writes tags (`ensure_tag`, every Sonarr
+tag mapped), root folders, changed quality definition titles, custom
+formats and quality profiles (created, or replacing the same name),
+returning `IdMap` (Sonarr's tag, format and profile ids to ours) and an
+`ImportLog`; a failing item is logged and the rest go on. Our definitions
+have no sizes (v5 moved them into profile items), so the reader ports
+upstream's migration 207: v4 definition sizes go onto every profile item
+of that quality. Profiles missing qualities (older Sonarr) get them added
+as not allowed, lowest rank, logged. A db-test applies the fixture twice:
+the second run adds nothing.
+
+## 2026-12-08: Step 11d, applying the library (cloud session)
+`episode_match::match_episodes` (pure): Sonarr's TVDB-numbered episodes to
+ours by season and episode in TMDB's aired ordering when air dates agree
+within a day, then absolute number, then a unique air date; each of ours
+once. `apply_library::apply_library` adds each planned series with
+Sonarr's path, type, profile (mapped; else the first profile, logged),
+monitoring, new-season monitoring and tags, refreshes it from TMDB in
+place, sets season then episode monitoring, and inserts each file whose
+episodes all matched with Sonarr's quality model, size, scene name and
+release group; the rest are counted for a rescan. One log line per
+series. A db-test with the fake TMDB checks both fixture series,
+monitoring per episode, the two-episode file and a second run.
+
+## 2026-12-08: Step 11e, indexers and download clients (cloud session)
+`apply_providers::apply_providers` adds the planned download clients,
+then indexers (Sonarr's client link mapped to the imported or same-named
+client; otherwise none, logged). Settings go through `read_fields` and
+the implementation's validator, as an API save does; enum names Sonarr
+stores (`"last"`) become the field's option value (compared without case
+or spaces). Priorities are clamped to 1..50, tags mapped. Keys and
+passwords come over; the log never shows them (a db-test checks).
+
+## 2026-12-08: Step 11f, the import on the command line (cloud session)
+`sonarr-rs --import-sonarr <sonarr.db> [--dry-run] [--sqlite <program>]`
+(flags like the binary's other one-off modes; `Mode` lost `Copy`):
+connects, runs `import_run::run_import` (dry run; else settings,
+providers, then series), prints `ImportReport::text` and exits, non-zero
+if any item failed. The plan now lists only quality titles that differ
+(`Existing::quality_titles`). Smoke-tested with the release binary on the
+fixture database: dry run, a run without a TMDB key (settings, Jackett
+and Transmission in; series reported), and a second run (tags reused,
+providers left alone).
+
+## 2026-12-08: Step 11g, Settings > Import (cloud session)
+`ImportSonarr` command (`path`, `dryRun`; long-running) runs
+`run_import`, its report as the message. `/settings/import`
+(`import_page.rs`, `settings_import.html`): a path and Dry Run / Import
+buttons queue it through `POST /api/v5/command` (D30) and redirect to
+`?command=<id>`, which shows status and report (`log-text`), with
+`data-live="commands"` while queued or started. Migration 25 notifies
+`sonarr_ui` with `commands` on command inserts and updates; the topic
+joins `TOPICS`. Listed in the Settings index. D35 records that the
+command is open to API-key holders. Tests: the page (queue, escape,
+live block) in `tests/ui.rs`; the handler's report and a missing file
+in `tests/sonarr_import.rs`.
+
+## 2026-12-08: Step 11, tested on a real Sonarr database (cloud session)
+The owner's Sonarr v4.0.17 database (migration 217; 528 series, 18,146
+episodes, 11,624 files), redacted in a private copy and deleted after.
+`SELECT *` on EpisodeFiles ran past ten minutes (MediaInfo is 375 MB
+in all); `rows()` now selects named columns that exist, and the dry run
+takes 0.6 s. Titles that already end in "(year)" keep one year. The
+not-imported counts skip rows that do nothing: delay profiles without a
+delay, metadata writers that are off. A real run brought in root folders,
+4 formats, the profile, Transmission and the Torznab indexer; series
+need a TMDB key. The fixture gains a no-delay profile and a disabled
+metadata writer.

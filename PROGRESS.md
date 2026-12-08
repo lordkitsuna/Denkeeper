@@ -27,12 +27,19 @@ from TMDB, the queue (live progress, remove and blocklist), history and
 blocklist, the Wanted lists (missing, cutoff unmet; with their API
 routes), settings for root folders, sign-in, the account, the API key, indexers,
 download clients, quality profiles, quality titles and custom formats; pages go through the API in process where it has a shape (D30); other pages show "not built
-yet" (D29, D30). Decisions D1 to D34, gotchas G1 to G4.
+yet" (D29, D30). Decisions D1 to D35, gotchas G1 to G4.
 
 ## Next
 Step 10, the database performance pass (PLAN.md, D34): 10a measured the
 baseline (`docs/db-performance.md`), 10b fixed plans and indexes, 10c history paging, 10d display
 columns on episodes, 10e the Wanted lists in SQL, 10f the series list, 10g cutoff unmet;
 every bench case is within budget. 10h slimmer history rows,
-10i the history archive. Step 10 is complete; next, one of the later steps
-(PLAN.md) as the owner picks.
+10i the history archive. Step 10 is complete. Next: step 11, importing
+from Sonarr's SQLite database (D35): 11a reads it, 11b plans it (dry run), 11c
+applies the settings, 11d the library, 11e indexers and download
+clients, 11f `--import-sonarr` on the command line, 11g the
+Settings > Import page: step 11 is complete. Tested on the owner's real
+Sonarr v4 database (528 series): the reader names its columns, the plan
+no longer doubles a year in the title, and only rows that do something
+are reported as not imported. Next: one of the later
+steps (PLAN.md) as the owner picks; cutoff unmet search is first.

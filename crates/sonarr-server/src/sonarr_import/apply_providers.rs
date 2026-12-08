@@ -1,0 +1,237 @@
+//! Applying the plan's indexers and download clients (D35, step 11e).
+//!
+//! Sonarr's settings go through the same reading and validation as a save
+//! through the API (`read_fields`, then the implementation's validator):
+//! a setting Sonarr stored as an enum name (`"last"`) becomes the field's
+//! option value, and settings sonarr-rs rejects are reported, not saved.
+//! Keys and passwords come over as they are: never logged.
+
+use std::collections::HashMap;
+
+use serde_json::{Map, Value};
+use sonarr_db::downloads::{self, DownloadClientDefinition};
+use sonarr_db::indexers::{self, IndexerDefinition};
+use sonarr_db::sqlx::PgPool;
+use sonarr_provider::{FieldDefinition, SettingsFailure, read_fields};
+
+use super::apply_settings::{IdMap, ImportLog};
+use super::dry_run::ImportError;
+use super::import_plan::{Action, ImportPlan};
+use super::sonarr_model::{SonarrData, SonarrProvider};
+
+/// Adds the download clients, then the indexers (which may name a client).
+pub async fn apply_providers(
+    pool: &PgPool,
+    data: &SonarrData,
+    plan: &ImportPlan,
+    ids: &IdMap,
+    log: &mut ImportLog,
+) -> Result<(), ImportError> {
+    let mut clients = HashMap::new();
+    for (client, item) in data.download_clients.iter().zip(&plan.download_clients) {
+        if item.action != Action::Create {
+            continue;
+        }
+        let Some(implementation) = sonarr_download::find_implementation(&client.implementation)
+        else {
+            continue;
+        };
+        let settings = match settings(client, &implementation.fields(), |settings| {
+            implementation.validate(settings)
+        }) {
+            Ok(settings) => settings,
+            Err(reason) => {
+                log.failed(format!("download client {}: {reason}", client.name));
+                continue;
+            }
+        };
+        let definition = DownloadClientDefinition {
+            name: client.name.clone(),
+            implementation: implementation.implementation.to_owned(),
+            config_contract: implementation.config_contract.to_owned(),
+            settings,
+            enable: client.enable,
+            protocol: implementation.protocol.as_str().to_owned(),
+            priority: client.priority.clamp(1, 50),
+            remove_completed_downloads: client.remove_completed_downloads,
+            remove_failed_downloads: client.remove_failed_downloads,
+            tags: tags(client, ids),
+        };
+        match downloads::insert_download_client(pool, &definition).await {
+            Ok(id) => {
+                clients.insert(client.id, id);
+                log.done(format!("Download client {} added", client.name));
+            }
+            Err(error) => log.failed(format!("download client {}: {error}", client.name)),
+        }
+    }
+    // Indexers may name a client sonarr-rs already had under that name.
+    let existing = downloads::download_clients(pool).await?;
+    for client in &data.download_clients {
+        if !clients.contains_key(&client.id)
+            && let Some(row) = existing
+                .iter()
+                .find(|row| row.definition.name.eq_ignore_ascii_case(&client.name))
+        {
+            clients.insert(client.id, row.id);
+        }
+    }
+
+    for (indexer, item) in data.indexers.iter().zip(&plan.indexers) {
+        if item.action != Action::Create {
+            continue;
+        }
+        let Some(implementation) = sonarr_indexers::find_implementation(&indexer.implementation)
+        else {
+            continue;
+        };
+        let settings = match settings(indexer, &implementation.fields(), |settings| {
+            implementation.validate(settings)
+        }) {
+            Ok(settings) => settings,
+            Err(reason) => {
+                log.failed(format!("indexer {}: {reason}", indexer.name));
+                continue;
+            }
+        };
+        let download_client_id = match indexer.download_client_id {
+            None => None,
+            Some(sonarr_client) => match clients.get(&sonarr_client) {
+                Some(id) => Some(*id),
+                None => {
+                    log.done(format!(
+                        "Indexer {}: its download client wasn't imported; it may use any",
+                        indexer.name
+                    ));
+                    None
+                }
+            },
+        };
+        let definition = IndexerDefinition {
+            name: indexer.name.clone(),
+            implementation: implementation.implementation.to_owned(),
+            config_contract: implementation.config_contract.to_owned(),
+            settings,
+            enable_rss: indexer.enable_rss,
+            enable_automatic_search: indexer.enable_automatic_search,
+            enable_interactive_search: indexer.enable_interactive_search,
+            protocol: implementation.protocol.as_str().to_owned(),
+            priority: indexer.priority.clamp(1, 50),
+            season_search_maximum_single_episode_age: indexer
+                .season_search_maximum_single_episode_age
+                .max(0),
+            download_client_id,
+            tags: tags(indexer, ids),
+        };
+        match indexers::insert_indexer(pool, &definition).await {
+            Ok(_) => log.done(format!("Indexer {} added", indexer.name)),
+            Err(error) => log.failed(format!("indexer {}: {error}", indexer.name)),
+        }
+    }
+    Ok(())
+}
+
+fn tags(provider: &SonarrProvider, ids: &IdMap) -> Vec<i32> {
+    let mut tags: Vec<i32> = provider
+        .tags
+        .iter()
+        .filter_map(|tag| ids.tags.get(tag).copied())
+        .collect();
+    tags.sort_unstable();
+    tags.dedup();
+    tags
+}
+
+/// Sonarr's settings as the API would store them, or the first problem.
+fn settings(
+    provider: &SonarrProvider,
+    fields: &[FieldDefinition],
+    validate: impl Fn(&Map<String, Value>) -> Vec<SettingsFailure>,
+) -> Result<Map<String, Value>, String> {
+    let incoming = field_values(&provider.settings, fields);
+    let settings = read_fields(fields, &incoming, None).map_err(first_failure)?;
+    let failures = validate(&settings);
+    if failures.is_empty() {
+        Ok(settings)
+    } else {
+        Err(first_failure(failures))
+    }
+}
+
+/// The values for `fields` from Sonarr's flattened settings: an enum name
+/// (`"last"`, any letter case) becomes the option's value; a field Sonarr
+/// doesn't have is left out (its default applies).
+fn field_values(settings: &Map<String, Value>, fields: &[FieldDefinition]) -> Vec<(String, Value)> {
+    fields
+        .iter()
+        .filter_map(|field| {
+            let value = settings.get(field.name)?;
+            let value = match value {
+                Value::String(name) if !field.select_options.is_empty() => field
+                    .select_options
+                    .iter()
+                    .find(|option| same_name(&option.name, name))
+                    .map_or_else(|| value.clone(), |option| Value::from(option.value)),
+                other => other.clone(),
+            };
+            Some((field.name.to_owned(), value))
+        })
+        .collect()
+}
+
+/// Option names compared as upstream's enum converter does: letter case and
+/// spaces aside (`"Last"`, `"last"`; `"Keep Seeding"`, `"keepSeeding"`).
+fn same_name(option: &str, stored: &str) -> bool {
+    let plain = |text: &str| {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    plain(option) == plain(stored)
+}
+
+fn first_failure(failures: Vec<SettingsFailure>) -> String {
+    failures
+        .into_iter()
+        .next()
+        .map(|failure| {
+            if failure.property_name.is_empty() {
+                failure.message
+            } else {
+                format!("{}: {}", failure.property_name, failure.message)
+            }
+        })
+        .unwrap_or_else(|| "its settings aren't valid".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn enum_names_become_option_values() {
+        let fields = sonarr_download::find_implementation("Transmission")
+            .unwrap()
+            .fields();
+        let Value::Object(settings) = json!({
+            "host": "localhost", "port": 9091, "recentTvPriority": "last",
+            "olderTvPriority": "First", "notAField": 1
+        }) else {
+            unreachable!()
+        };
+        let values: HashMap<String, Value> = field_values(&settings, &fields).into_iter().collect();
+        assert_eq!(values["recentTvPriority"], 0);
+        assert_eq!(values["olderTvPriority"], 1);
+        assert_eq!(values["host"], "localhost");
+        assert!(!values.contains_key("notAField"));
+    }
+
+    #[test]
+    fn names_compare_without_case_or_spaces() {
+        assert!(same_name("Keep Seeding", "keepSeeding"));
+        assert!(same_name("Last", "last"));
+        assert!(!same_name("Last", "first"));
+    }
+}
