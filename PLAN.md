@@ -592,8 +592,8 @@ Sub-steps, each its own PR (stacked):
 - 8d, wanted: missing and cutoff unmet, with their API routes.
 - 8e, settings, in three PRs: 8e1 media management (root folders) and
   general (sign-in, account, API key); 8e2 indexers and download clients
-  (forms from the providers' field lists); 8e3 profiles, quality
-  definitions and custom formats. The original list: media management (root folders), profiles, quality
+  (forms from the providers' field lists); 8e3 profiles and quality
+  titles; 8e4 custom formats. The original list: media management (root folders), profiles, quality
   definitions, custom formats, indexers, download clients, general (auth,
   API key).
 - 8f, system and calendar: status, tasks, queued commands, calendar.
@@ -723,6 +723,20 @@ Upstream: `frontend/src/Settings/{Indexers,DownloadClients}`.
   messages on the form.
 - Tests: field conversion and controls (unit); add, test, refused save,
   indexer with categories and a masked key kept, rename, remove.
+
+### Step 8e3: profiles and quality settings (done)
+Upstream: `frontend/src/Settings/{Profiles/Quality,Quality}`.
+- `/settings/profiles`: profiles with their allowed qualities (highest
+  first) and cutoff; add from `schema`, edit, remove (the API's refusal,
+  e.g. a profile in use, is shown).
+- The form: name, upgrades, cutoff (allowed items), every item with
+  allowed, an order number (no script: numbers instead of dragging) and,
+  for single qualities, min / preferred / max size in MB a minute (empty
+  is no limit; in v5 sizes are per profile item); format score
+  thresholds and each format's score. Groups show their qualities but are
+  edited through the API for now.
+- `/settings/quality`: quality titles (v5's definitions carry only those),
+  saved with one `PUT /api/v5/qualitydefinition`.
 
 ## Later steps (order to be confirmed)
 Then: download folder cleanup (D15); more download

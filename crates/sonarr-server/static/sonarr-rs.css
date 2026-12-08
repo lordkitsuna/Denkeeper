@@ -499,3 +499,5 @@ a.button { line-height: 34px; }
 .add-provider { margin-top: 32px; }
 .field-help { display: block; margin: -10px 0 16px 26px; }
 .field select[multiple] { height: auto; padding: 4px; }
+.small-number { width: 6em; height: 30px; padding: 0 6px; border: 1px solid var(--inputBorderColor); border-radius: 4px; background: var(--inputBackgroundColor); color: var(--ink); font: inherit; text-align: right; }
+table.list td input[type=text] { width: 100%; height: 30px; padding: 0 8px; border: 1px solid var(--inputBorderColor); border-radius: 4px; background: var(--inputBackgroundColor); color: var(--ink); font: inherit; }

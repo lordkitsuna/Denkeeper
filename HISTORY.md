@@ -433,3 +433,13 @@ priority. Save and Test go through the API, which tests the provider as
 upstream; its messages show on the form. The posted body is read with
 `form_urlencoded` since multi-selects repeat their name. Also: the build
 cache had reached 58 GB across toolchains; cleared.
+
+## 2026-12-07: Step 8e3, profiles and quality settings (cloud session)
+`profile_pages.rs`: the profile list (allowed qualities highest first,
+cutoff), add from schema, edit, remove with the API's refusal shown. The
+form sets name, upgrades, cutoff, each item's allowed flag, order (number
+inputs; ties keep the old order) and sizes (single qualities; empty is no
+limit), format score thresholds and per-format scores, then PUTs or POSTs
+the whole profile. `/settings/quality` edits quality titles, all in one
+`PUT /api/v5/qualitydefinition` (v5 definitions carry only titles; sizes
+are per profile item). Custom formats moved to 8e4.

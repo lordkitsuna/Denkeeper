@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Profiles</h1><span class="count">{{ rows.len() }}</span><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/new">Add Profile</a></div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+  <div class="table-scroll">
+  <table class="list">
+    <thead><tr><th>Name</th><th>Qualities</th><th>Cutoff</th><th></th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td class="title"><a href="{{ here }}/{{ row.id }}">{{ row.name }}</a></td>
+        <td>{% for quality in row.allowed %}<span class="badge info">{{ quality }}</span> {% endfor %}</td>
+        <td>{% if row.upgrades %}{{ row.cutoff }}{% else %}<span class="muted">No upgrades</span>{% endif %}</td>
+        <td class="narrow">
+          <form action="{{ here }}/{{ row.id }}/delete" method="post">
+            <button class="icon-button" type="submit" title="Remove" aria-label="Remove {{ row.name }}">&#10005;</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}

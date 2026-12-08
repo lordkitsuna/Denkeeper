@@ -12,6 +12,7 @@ use crate::ui::assets;
 use crate::ui::live_events;
 use crate::ui::other_pages;
 use crate::ui::page_frame;
+use crate::ui::profile_pages;
 use crate::ui::provider_pages;
 use crate::ui::series_details_page;
 use crate::ui::series_edit_page;
@@ -36,6 +37,8 @@ const BUILT: &[&str] = &[
     "/settings/general",
     "/settings/indexers",
     "/settings/downloadclients",
+    "/settings/profiles",
+    "/settings/quality",
 ];
 
 /// The UI router. Its fallback is the UI's 404 page; the caller keeps
@@ -142,6 +145,27 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/downloadclients/{id}/delete",
             routing::post(provider_pages::delete_download_client),
+        )
+        .route("/settings/profiles", routing::get(profile_pages::profiles))
+        .route(
+            "/settings/profiles/new",
+            routing::get(profile_pages::new_profile),
+        )
+        .route(
+            "/settings/profiles/save",
+            routing::post(profile_pages::save_profile),
+        )
+        .route(
+            "/settings/profiles/{id}",
+            routing::get(profile_pages::edit_profile),
+        )
+        .route(
+            "/settings/profiles/{id}/delete",
+            routing::post(profile_pages::delete_profile),
+        )
+        .route(
+            "/settings/quality",
+            routing::get(profile_pages::quality).post(profile_pages::save_quality),
         )
         .route("/settings/general", routing::get(settings_pages::general))
         .route(

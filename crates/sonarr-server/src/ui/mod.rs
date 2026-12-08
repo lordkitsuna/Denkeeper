@@ -9,6 +9,7 @@ pub mod live_events;
 pub mod login_lockout;
 pub mod other_pages;
 pub mod page_frame;
+pub mod profile_pages;
 pub mod provider_pages;
 pub mod series_details_page;
 pub mod series_edit_page;

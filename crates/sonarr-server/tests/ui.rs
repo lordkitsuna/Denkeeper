@@ -1206,3 +1206,125 @@ async fn general_settings_change_sign_in_and_the_account(pool: PgPool) {
     .await;
     assert_eq!(new.status, StatusCode::SEE_OTHER);
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn profile_and_quality_settings_save_through_the_api(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings/profiles", &cookie, None).await;
+    assert!(
+        page.body.contains(">HD-720p</a>"),
+        "the default profiles: {}",
+        page.body
+    );
+
+    // A new profile from the schema: nothing allowed is refused.
+    let page = signed_in(&app, "GET", "/settings/profiles/new", &cookie, None).await;
+    assert!(page.body.contains(r#"name="q4.allowed""#), "{}", page.body);
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/profiles/save",
+        &cookie,
+        Some("id=0&name=Mine"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused.body.contains("alert danger") && refused.body.contains(r#"value="Mine""#),
+        "{}",
+        refused.body
+    );
+    let saved = signed_in(&app, "POST", "/settings/profiles/save", &cookie,
+        Some("id=0&name=Mine&upgradeAllowed=on&q4.allowed=on&q4.max=&q6.allowed=on&q6.position=1&cutoff=4&minUpgradeFormatScore=1")).await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/profiles?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let profiles = api_json(&app, "/api/v5/qualityprofile").await;
+    let mine = profiles
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "Mine")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (mine["upgradeAllowed"].clone(), mine["cutoff"].clone()),
+        (json!(true), json!(4))
+    );
+    let allowed: Vec<i64> = mine["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["allowed"] == true)
+        .map(|item| item["quality"]["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(
+        allowed,
+        [4, 6],
+        "lowest first; Bluray-720p (6) moved to the top"
+    );
+    let id = mine["id"].as_i64().unwrap();
+    let page = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/profiles/{id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body
+            .contains(r#"<option value="4" selected>HDTV-720p</option>"#),
+        "{}",
+        page.body
+    );
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/profiles/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/settings/profiles?notice=deleted")
+    );
+
+    // Quality titles.
+    let page = signed_in(&app, "GET", "/settings/quality", &cookie, None).await;
+    let definitions = api_json(&app, "/api/v5/qualitydefinition").await;
+    let first = definitions[1]["id"].as_i64().unwrap();
+    assert!(
+        page.body.contains(&format!(r#"name="title.{first}""#)),
+        "{}",
+        page.body
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/quality",
+        &cookie,
+        Some(&format!("title.{first}=Standard+TV")),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/quality?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let definitions = api_json(&app, "/api/v5/qualitydefinition").await;
+    let changed = definitions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"] == first)
+        .unwrap();
+    assert_eq!(changed["title"], "Standard TV");
+}

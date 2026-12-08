@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Steps 0 to 7h, 8a to 8d, 8e1 and 8e2 are done. `sonarr-rs` needs PostgreSQL 19 and serves, behind
+Steps 0 to 7h, 8a to 8d and 8e1 to 8e3 are done. `sonarr-rs` needs PostgreSQL 19 and serves, behind
 API key auth: `/ping`, commands, root folders, series (list, get, lookup,
 add, edit, delete, season monitoring), episodes (list, get, monitoring),
 `/api/v5/parse`, download clients, indexers, the queue, interactive release
@@ -25,10 +25,9 @@ start, lockout, sessions in the database), the layout, the series index,
 series details (monitoring, refresh and searches), edit, delete and add
 from TMDB, the queue (live progress, remove and blocklist), history and
 blocklist, the Wanted lists (missing, cutoff unmet; with their API
-routes), settings for root folders, sign-in, the account, the API key, indexers
-and download clients; pages go through the API in process where it has a shape (D30); other pages show "not built
+routes), settings for root folders, sign-in, the account, the API key, indexers,
+download clients, quality profiles and quality titles; pages go through the API in process where it has a shape (D30); other pages show "not built
 yet" (D29, D30). Decisions D1 to D30, gotchas G1 to G3.
 
 ## Next
-Step 8e3 (profiles, quality definitions, custom formats settings), as a
-PR targeting `main`.
+Step 8e4 (custom format settings), as a PR targeting `main`.
