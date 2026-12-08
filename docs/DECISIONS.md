@@ -738,3 +738,6 @@ The reader never uses `SELECT *`: it names the columns it reads
 (EpisodeFiles.MediaInfo alone made the owner's database take minutes).
 Not-imported counts leave out Sonarr's rows that do nothing (a delay
 profile with no delay, a disabled metadata writer).
+
+Sonarr's TMDB id is trusted, but if TMDB no longer has it (TMDB merges
+duplicates) the series is found again by its TVDB, then IMDb, id.

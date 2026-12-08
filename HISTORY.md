@@ -676,3 +676,10 @@ delay, metadata writers that are off. A real run brought in root folders,
 4 formats, the profile, Transmission and the Torznab indexer; series
 need a TMDB key. The fixture gains a no-delay profile and a disabled
 metadata writer.
+
+## 2026-12-08: Import, a stale TMDB id (cloud session)
+Found importing the owner's library: Sonarr kept TMDB id 301014 for
+"Debanhi: Who Killed Our Daughter?", which TMDB merged into 300957. When
+TMDB answers 404 for Sonarr's id, `add_series` finds the series again by
+its TVDB, then IMDb, id, logs the swap, and records the id it used.
+Test: `a_stale_tmdb_id_is_found_again_by_tvdb_id`.
