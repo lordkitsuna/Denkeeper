@@ -830,9 +830,9 @@ Decision D35. The owner's Sonarr uses SQLite; the importer brings over
 the library, settings, indexers and download clients (not history or the
 blocklist).
 
-- 11a: reading `sonarr.db` through `sqlite3 -readonly -json`, typed by
-  column name (v4 and v5); a fixture database for tests built from the
-  owner's schema dump.
+- 11a: reading `sonarr.db` through `sqlite3 -readonly -json` (reader
+  done), typed by column name (v4 and v5); a fixture database for tests
+  built from the owner's schema dump.
 - 11b: the plan (dry run): what would be created, matched or skipped,
   with TMDB ids resolved from TVDB ids, as a report.
 - 11c: applying settings: tags, root folders, quality definitions, custom
