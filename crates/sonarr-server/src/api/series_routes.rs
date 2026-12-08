@@ -109,8 +109,40 @@ pub async fn series_resources(
     let seasons = library::season_views(pool, ids).await?;
     let statistics = library::season_statistics(pool, ids, today).await?;
     let season_types = library::season_type_views(pool, ids).await?;
+    // Each list comes ordered by series id; hand every series its own rows
+    // (filtering the whole lists per series was quadratic: 300 ms for 3,000
+    // series, D34).
     Ok(views
         .iter()
-        .map(|view| SeriesResource::from_views(view, &seasons, &statistics, &season_types))
+        .map(|view| {
+            SeriesResource::from_views(
+                view,
+                rows_of(&seasons, view.id, |row| row.series_id),
+                rows_of(&statistics, view.id, |row| row.series_id),
+                rows_of(&season_types, view.id, |row| row.series_id),
+            )
+        })
         .collect())
+}
+
+/// The rows of `rows` (ordered by series id) that belong to `id`.
+fn rows_of<T>(rows: &[T], id: i32, series_id: impl Fn(&T) -> i32) -> &[T] {
+    let start = rows.partition_point(|row| series_id(row) < id);
+    let end = start + rows[start..].partition_point(|row| series_id(row) == id);
+    &rows[start..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_of_takes_one_series_from_an_ordered_list() {
+        let rows = [(1, 'a'), (2, 'b'), (2, 'c'), (4, 'd')];
+        let series = |row: &(i32, char)| row.0;
+        assert_eq!(rows_of(&rows, 2, series), [(2, 'b'), (2, 'c')]);
+        assert_eq!(rows_of(&rows, 3, series), []);
+        assert_eq!(rows_of(&rows, 4, series), [(4, 'd')]);
+        assert_eq!(rows_of(&rows, 9, series), []);
+    }
 }

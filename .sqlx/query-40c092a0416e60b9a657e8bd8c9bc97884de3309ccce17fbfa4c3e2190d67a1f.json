@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT o.series_id, o.name, o.kind,\n               coalesce(array_agg(DISTINCT oe.season_number ORDER BY oe.season_number)\n                        FILTER (WHERE oe.season_number IS NOT NULL), '{}') AS \"season_numbers!\",\n               count(DISTINCT oe.episode_id) AS \"episode_count!\"\n        FROM orderings o\n        LEFT JOIN ordering_entries oe ON oe.ordering_id = o.id\n        WHERE $1::int4[] IS NULL OR o.series_id = ANY($1)\n        GROUP BY o.series_id, o.id\n        ORDER BY o.series_id, o.id\n        ",
+  "query": "\n        SELECT o.series_id, o.name, o.kind,\n               coalesce(st.season_numbers, '{}') AS \"season_numbers!\",\n               coalesce(st.episode_count, 0)::int8 AS \"episode_count!\"\n        FROM orderings o\n        LEFT JOIN ordering_statistics st ON st.ordering_id = o.id\n        WHERE $1::int4[] IS NULL OR o.series_id = ANY($1)\n        ORDER BY o.series_id, o.id\n        ",
   "describe": {
     "columns": [
       {
@@ -62,5 +62,5 @@
       null
     ]
   },
-  "hash": "eff9a9482ca4288cdb7b403d13f8bb7b3042db4b30a8e0268a944305a849cdf3"
+  "hash": "40c092a0416e60b9a657e8bd8c9bc97884de3309ccce17fbfa4c3e2190d67a1f"
 }

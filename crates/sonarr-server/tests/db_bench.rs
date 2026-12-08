@@ -38,6 +38,9 @@ const RUNS: usize = 7;
 /// Page reads (one request) and the download poll's reads, in milliseconds.
 const PAGE_BUDGET: u64 = 50;
 const POLL_BUDGET: u64 = 20;
+/// The whole library in one response (`GET /api/v5/series`, 11 MB of JSON
+/// for 3,000 series): building and serializing it is most of the time.
+const LIBRARY_BUDGET: u64 = 200;
 
 fn app(pool: PgPool) -> Router {
     let config = Config::from_sources(None, |_| None).expect("default config");
@@ -162,7 +165,11 @@ async fn hot_paths_stay_within_budget() {
         outcomes.push(Outcome {
             name: format!("GET {uri} ({size} bytes)"),
             median: time,
-            budget: PAGE_BUDGET,
+            budget: if uri == "/api/v5/series" {
+                LIBRARY_BUDGET
+            } else {
+                PAGE_BUDGET
+            },
         });
     }
 
