@@ -9,6 +9,7 @@ use axum::routing;
 use crate::ui::activity_pages;
 use crate::ui::add_series_page;
 use crate::ui::assets;
+use crate::ui::custom_format_pages;
 use crate::ui::live_events;
 use crate::ui::other_pages;
 use crate::ui::page_frame;
@@ -39,6 +40,7 @@ const BUILT: &[&str] = &[
     "/settings/downloadclients",
     "/settings/profiles",
     "/settings/quality",
+    "/settings/customformats",
 ];
 
 /// The UI router. Its fallback is the UI's 404 page; the caller keeps
@@ -166,6 +168,26 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/quality",
             routing::get(profile_pages::quality).post(profile_pages::save_quality),
+        )
+        .route(
+            "/settings/customformats",
+            routing::get(custom_format_pages::list),
+        )
+        .route(
+            "/settings/customformats/new",
+            routing::get(custom_format_pages::new_format),
+        )
+        .route(
+            "/settings/customformats/save",
+            routing::post(custom_format_pages::save),
+        )
+        .route(
+            "/settings/customformats/{id}",
+            routing::get(custom_format_pages::edit_format),
+        )
+        .route(
+            "/settings/customformats/{id}/delete",
+            routing::post(custom_format_pages::delete),
         )
         .route("/settings/general", routing::get(settings_pages::general))
         .route(

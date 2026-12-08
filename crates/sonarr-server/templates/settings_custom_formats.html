@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Custom Formats</h1><span class="count">{{ rows.len() }}</span><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/new">Add Custom Format</a></div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+  {% if rows.is_empty() %}
+  <p class="muted">No custom formats yet. Scores for them are set per profile.</p>
+  {% else %}
+  <div class="table-scroll">
+  <table class="list">
+    <thead><tr><th>Name</th><th>Conditions</th><th></th></tr></thead>
+    <tbody>
+      {% for (format_id, format_name, conditions) in rows %}
+      <tr>
+        <td class="title"><a href="{{ here }}/{{ format_id }}">{{ format_name }}</a></td>
+        <td>{% for condition in conditions %}<span class="badge info">{{ condition }}</span> {% endfor %}</td>
+        <td class="narrow">
+          <form action="{{ here }}/{{ format_id }}/delete" method="post">
+            <button class="icon-button" type="submit" title="Remove" aria-label="Remove {{ format_name }}">&#10005;</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="help">! negated, * required.</p>
+  {% endif %}
+</div>
+{% endblock %}

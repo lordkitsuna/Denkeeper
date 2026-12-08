@@ -1,0 +1,26 @@
+{# One control for an API field; the caller loops with `field`. #}
+    {% if field.control == "checkbox" %}
+    <label class="checkbox{% if field.advanced %} advanced{% endif %}"><input type="checkbox" name="{{ field.input }}" value="on"{% if field.checked %} checked{% endif %}> {{ field.label }}</label>
+    {% if !field.help.is_empty() %}<span class="help field-help">{{ field.help }}</span>{% endif %}
+    {% else %}
+    <div class="field{% if field.advanced %} advanced{% endif %}">
+      <label>{{ field.label }}</label>
+      {% if field.control == "select" %}
+      <select name="{{ field.input }}">
+        {% for (value, label, selected) in field.options %}<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      {% else if field.control == "multiselect" %}
+      <select name="{{ field.input }}" multiple size="5">
+        {% for (value, label, selected) in field.options %}<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      {% else if field.control == "number" %}
+      <input type="number" step="{{ field.step }}" name="{{ field.input }}" value="{{ field.value }}">
+      {% else if field.control == "password" %}
+      <input type="password" name="{{ field.input }}" value="{{ field.value }}" autocomplete="off">
+      {% else %}
+      <input type="text" name="{{ field.input }}" value="{{ field.value }}">
+      {% endif %}
+      {% if field.control == "list" %}<span class="help">Comma-separated.</span>{% endif %}
+      {% if !field.help.is_empty() %}<span class="help">{{ field.help }}</span>{% endif %}
+    </div>
+    {% endif %}

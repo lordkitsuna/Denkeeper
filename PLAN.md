@@ -738,6 +738,17 @@ Upstream: `frontend/src/Settings/{Profiles/Quality,Quality}`.
 - `/settings/quality`: quality titles (v5's definitions carry only those),
   saved with one `PUT /api/v5/qualitydefinition`.
 
+### Step 8e4: custom format settings (done)
+Upstream: `frontend/src/Settings/CustomFormats`.
+- `/settings/customformats`: formats with their conditions as badges (`!`
+  negated, `*` required); add, edit, remove.
+- The form: name, "include when renaming", one block per condition (name,
+  its fields from the schema, negate, required, remove). Conditions are
+  added (`intent=add` with a kind) and removed (ticked, on the next submit)
+  by posting the form, which carries the whole state: no script.
+- Field controls shared with the provider forms (`field_form.rs`,
+  `field_control.html`).
+
 ## Later steps (order to be confirmed)
 Then: download folder cleanup (D15); more download
 clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr
