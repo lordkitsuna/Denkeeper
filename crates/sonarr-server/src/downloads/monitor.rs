@@ -145,6 +145,34 @@ async fn poll_client(
             }
         }
     }
+    record_folders(pool, client.id, &connection).await?;
+    Ok(())
+}
+
+/// How often the poll re-reads a client's folders for the health checks.
+const FOLDERS_EVERY_MINUTES: i32 = 15;
+
+/// Stores the client's folders (D15, D36) when they're due. A client that
+/// can't say is left as last read: health shouldn't flap on one bad call.
+async fn record_folders(
+    pool: &PgPool,
+    client_id: i32,
+    connection: &DownloadClient,
+) -> Result<(), PollError> {
+    if !downloads::folders_due(pool, client_id, FOLDERS_EVERY_MINUTES).await? {
+        return Ok(());
+    }
+    match connection.folders().await {
+        Ok(folders) => {
+            let stored = serde_json::json!({
+                "completed": folders.completed,
+                "incomplete": folders.incomplete,
+                "foreign": folders.foreign_in_completed,
+            });
+            downloads::record_folders(pool, client_id, &stored).await?;
+        }
+        Err(error) => tracing::debug!(client_id, %error, "client folders not read"),
+    }
     Ok(())
 }
 

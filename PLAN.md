@@ -849,7 +849,7 @@ blocklist).
   then import, as a queued command (`ImportSonarr`).
 Step 11 is complete.
 
-## Step 12: download folder cleanup (D15) (12a, 12b done)
+## Step 12: download folder cleanup (D15) (done)
 What in the client and its folders no longer serves the library, each
 with a reason; never removed automatically.
 - 12a, the list (read-only): items gain `added` and `seeding_time`;

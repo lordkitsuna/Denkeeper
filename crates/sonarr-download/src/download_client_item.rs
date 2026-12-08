@@ -72,4 +72,7 @@ pub struct ClientFolders {
     /// The name of every download in the client, sonarr-rs' or not: what an
     /// entry of `incomplete` may belong to.
     pub all_names: Vec<String>,
+    /// Downloads inside `completed` that aren't sonarr-rs' (another label
+    /// or category): the folder is shared (a D15 health check).
+    pub foreign_in_completed: Vec<String>,
 }

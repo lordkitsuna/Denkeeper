@@ -526,6 +526,7 @@ mod tests {
                     "Old.mkv".to_owned(),
                     "Other.Show.mkv".to_owned(),
                 ],
+                foreign_in_completed: Vec::new(),
             },
             outcomes: vec![
                 outcome("L", "imported", true, 1, 0),

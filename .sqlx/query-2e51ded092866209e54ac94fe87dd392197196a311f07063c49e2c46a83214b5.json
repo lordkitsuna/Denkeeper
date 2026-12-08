@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT folders_checked_at IS NULL\n               OR folders_checked_at < now() - make_interval(mins => $2) AS \"due!\"\n        FROM download_clients WHERE id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "due!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "2e51ded092866209e54ac94fe87dd392197196a311f07063c49e2c46a83214b5"
+}
