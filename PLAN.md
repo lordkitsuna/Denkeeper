@@ -833,8 +833,8 @@ blocklist).
 - 11a (done): reading `sonarr.db` through `sqlite3 -readonly -json`,
   typed by column name (v4 and v5); a fixture database for tests built
   from the owner's schema dump (Sonarr v4, migration 214 era).
-- 11b: the plan (dry run): what would be created, matched or skipped,
-  with TMDB ids resolved from TVDB ids, as a report.
+- 11b (done): the plan (dry run): what would be created, updated or
+  skipped, with TMDB ids resolved from TVDB ids, as a report.
 - 11c: applying settings: tags, root folders, quality definitions, custom
   formats, quality profiles.
 - 11d: applying the library: series (added and refreshed from TMDB),

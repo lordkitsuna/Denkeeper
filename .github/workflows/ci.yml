@@ -42,11 +42,12 @@ jobs:
           sudo curl -fsS -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update -q
-          sudo apt-get install -y -q postgresql-19
+          sudo apt-get install -y -q postgresql-19 sqlite3
           sudo install -d -o postgres /tmp/pg19
           sudo -u postgres /usr/lib/postgresql/19/bin/initdb -D /tmp/pg19/data -A trust -U postgres
           sudo -u postgres /usr/lib/postgresql/19/bin/pg_ctl -D /tmp/pg19/data -l /tmp/pg19/log -o "-p 54319 -k /tmp -c listen_addresses=127.0.0.1" start
       - run: cargo test -p sonarr-db --features db-tests --locked
       - run: cargo test -p sonarr-server --features db-tests --test api_v5 --locked
       - run: cargo test -p sonarr-server --features db-tests --test ui --locked
+      - run: cargo test -p sonarr-server --features db-tests --test sonarr_import --locked
       - run: cargo test -p sonarr-metadata --features db-tests --test refresh --locked

@@ -593,3 +593,16 @@ files (quality id and revision, languages), indexers and download
 clients (settings flattened to the API's dotted names), and counts rows
 of tables not imported. `test_fixture` loads the schema with sample rows
 in Sonarr's encodings.
+
+## 2026-12-08: Step 11b, the dry-run plan (cloud session)
+`import_plan::plan_import` (pure): per item create, update or skip with a
+reason; settings take Sonarr's values (same-named custom formats and
+profiles are updated: a fresh sonarr-rs already has a default
+"HD-1080p"), tags and root folders are reused, series by TMDB id,
+indexers and download clients already there are left alone; providers
+other than Newznab, Torznab and Transmission are skipped by name.
+`ImportPlan::report` is the text the command line will print.
+`dry_run::dry_run` reads the database, gathers `Existing` (new
+`library::tags`, `ensure_tag`, `external_ids`) and resolves TMDB ids
+(Sonarr's own, else a `tvdb:` lookup; without a TMDB key those series are
+skipped). `tests/sonarr_import.rs` (db-tests, in CI with `sqlite3`).

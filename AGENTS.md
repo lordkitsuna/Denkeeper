@@ -38,8 +38,8 @@ CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 Baseline (Sonarr import 11a): fmt clean, clippy 0 warnings, 307 tests
 passed (9 adds zstd_frames 2, log_archive 2, log_files 4, config 1
 unit), 0 failed. Database suites: sonarr-db 35 (commands 15, downloads
-4, library 13, profiles 3), sonarr-metadata refresh 7, api_v5 40, ui 17
-passed. The `zstd` program is used where installed (the log tests check
+4, library 13, profiles 3), sonarr-metadata refresh 7, api_v5 40, ui 17,
+sonarr_import 2 passed. The `zstd` program is used where installed (the log tests check
 `zstdcat` compatibility and level-19 compression only then); likewise
 `sqlite3` for the Sonarr import's reader tests. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
@@ -52,6 +52,7 @@ Run them separately from the regular suite, never in parallel with it:
 DATABASE_URL=postgres://... cargo test -p sonarr-db --features db-tests --locked
 DATABASE_URL=postgres://... cargo test -p sonarr-server --features db-tests --test api_v5 --locked
 DATABASE_URL=postgres://... cargo test -p sonarr-server --features db-tests --test ui --locked
+DATABASE_URL=postgres://... cargo test -p sonarr-server --features db-tests --test sonarr_import --locked
 DATABASE_URL=postgres://... cargo test -p sonarr-metadata --features db-tests --test refresh --locked
 ```
 Each `#[sqlx::test]` creates and drops its own database, so the role needs
@@ -129,7 +130,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/sonarr_import/`: importing a Sonarr database (D35):
     `sqlite_reader.rs` (the `sqlite3` program, read-only, JSON rows),
     `sonarr_model.rs` (Sonarr's tables typed, its encodings decoded),
-    `test_fixture.rs` (the owner's v4 schema,
+    `import_plan.rs` (the plan: create, update or skip per item, and its
+    report), `dry_run.rs` (reading, TMDB ids from TVDB ids, what
+    sonarr-rs has), `test_fixture.rs` (the owner's v4 schema,
     `tests/fixtures/sonarr-v4-schema.sql`, with sample rows).
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).
   - `src/api/`: `/api` routes: `router.rs` (route table, key check),
@@ -151,6 +154,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     lockout, access rules, pages; series added, viewed, edited and
     deleted through the pages with the fake TMDB; wanted and settings
     pages.
+  - `tests/sonarr_import.rs`: the Sonarr import against PostgreSQL and
+    the fake TMDB (`db-tests`; needs `sqlite3`).
   - `tests/db_bench.rs`: query budgets on a seeded database (`db-bench`
     feature, opt-in; `tools/db-perf/run.sh`, `docs/db-performance.md`).
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
@@ -218,7 +223,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/secret.rs`: `Secret`, a string kept out of logs.
   - `src/host_settings.rs`: the API key row (D11); `src/auth.rs`: UI
     accounts, sessions and sign-in settings (D29).
-  - `src/library/`: series, episodes (content without numbers; the
+  - `src/library/`: tags (`tag.rs`), series, episodes (content without numbers; the
     `display_*`, `episode_file_id` and `episode_file_quality_id` columns
     are trigger-kept copies, migrations 19 and 22; `season_statistics` and `ordering_statistics` are
     trigger-kept too, migration 21), orderings and their entries, episode files and coverage

@@ -2,7 +2,7 @@
 //! (`tests/fixtures/sonarr-v4-schema.sql`) with a few rows written the way
 //! Sonarr writes them. Needs the `sqlite3` program; `None` without it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const SCHEMA: &str = include_str!("../../tests/fixtures/sonarr-v4-schema.sql");
 
@@ -49,15 +49,13 @@ INSERT INTO DelayProfiles (Id, EnableUsenet, EnableTorrent, PreferredProtocol, U
 VALUES (1, 1, 1, 1, 0, 0, 2147483647, '[]');
 "#;
 
-/// A fresh database with `ROWS` and `extra` SQL, in a folder kept while
-/// the returned guard lives.
-pub fn sonarr_database(extra: &str) -> Option<(tempfile::TempDir, PathBuf)> {
+/// A fresh `sonarr.db` in `folder` with `ROWS` and `extra` SQL.
+pub fn sonarr_database(folder: &Path, extra: &str) -> Option<PathBuf> {
     std::process::Command::new("sqlite3")
         .arg("-version")
         .output()
         .ok()?;
-    let folder = tempfile::tempdir().ok()?;
-    let path = folder.path().join("sonarr.db");
+    let path = folder.join("sonarr.db");
     let mut child = std::process::Command::new("sqlite3")
         .arg("-bail")
         .arg(&path)
@@ -72,5 +70,5 @@ pub fn sonarr_database(extra: &str) -> Option<(tempfile::TempDir, PathBuf)> {
         stdin.write_all(extra.as_bytes()).ok()?;
     }
     assert!(child.wait().ok()?.success(), "the fixture loads");
-    Some((folder, path))
+    Some(path)
 }

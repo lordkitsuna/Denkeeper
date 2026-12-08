@@ -618,7 +618,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_sonarr_v4_database_reads_typed() {
-        let Some((_folder, path)) = crate::sonarr_import::test_fixture::sonarr_database("") else {
+        let folder = tempfile::tempdir().unwrap();
+        let Some(path) = crate::sonarr_import::test_fixture::sonarr_database(folder.path(), "")
+        else {
             return;
         };
         let database = SonarrDatabase::open(&path, "sqlite3").await.unwrap();
