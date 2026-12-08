@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT e.id AS episode_id, e.series_id, shown.season_number, e.air_date, e.air_date_utc,\n               coalesce(s.runtime, 0) AS \"series_runtime!\", e.last_search_time,\n               e.monitored AS episode_monitored, s.monitored AS series_monitored,\n               s.sort_title AS series_sort_title, s.quality_profile_id, s.series_type,\n               file.episode_file_id AS \"episode_file_id?\", file.quality AS \"file_quality?\"\n        FROM episodes e\n        JOIN series s ON s.id = e.series_id\n        JOIN LATERAL (\n            SELECT oe.season_number\n            FROM ordering_entries oe\n            JOIN orderings o ON o.id = oe.ordering_id AND o.is_display\n            WHERE oe.episode_id = e.id\n            ORDER BY oe.part LIMIT 1\n        ) shown ON true\n        LEFT JOIN LATERAL (\n            SELECT c.episode_file_id, f.quality\n            FROM episode_file_coverage c\n            JOIN episode_files f ON f.id = c.episode_file_id\n            WHERE c.episode_id = e.id\n            ORDER BY c.part LIMIT 1\n        ) file ON true\n        WHERE (file.episode_file_id IS NOT NULL) = $1\n        ",
+  "query": "\n        SELECT e.id AS episode_id, e.series_id, e.display_season_number AS \"season_number!\", e.air_date, e.air_date_utc,\n               coalesce(s.runtime, 0) AS \"series_runtime!\", e.last_search_time,\n               e.monitored AS episode_monitored, s.monitored AS series_monitored,\n               s.sort_title AS series_sort_title, s.quality_profile_id, s.series_type,\n               e.episode_file_id, file.quality AS \"file_quality?\"\n        FROM episodes e\n        JOIN series s ON s.id = e.series_id\n        LEFT JOIN episode_files file ON file.id = e.episode_file_id\n        WHERE e.display_season_number IS NOT NULL\n          AND (e.episode_file_id IS NOT NULL) = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -27,12 +27,12 @@
       },
       {
         "ordinal": 2,
-        "name": "season_number",
+        "name": "season_number!",
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "ordering_entries",
-            "name": "season_number"
+            "table": "episodes",
+            "name": "display_season_number"
           }
         }
       },
@@ -132,11 +132,11 @@
       },
       {
         "ordinal": 12,
-        "name": "episode_file_id?",
+        "name": "episode_file_id",
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "episode_file_coverage",
+            "table": "episodes",
             "name": "episode_file_id"
           }
         }
@@ -161,7 +161,7 @@
     "nullable": [
       false,
       false,
-      false,
+      true,
       true,
       true,
       null,
@@ -175,5 +175,5 @@
       true
     ]
   },
-  "hash": "2bae494504bf026e5e5f341c3cb27f425b4583564038f3172c5f8a476e0a4963"
+  "hash": "6057ecec0500441c69c6796ef3c87f6a73cced098ab73e0a310013d2360ef180"
 }

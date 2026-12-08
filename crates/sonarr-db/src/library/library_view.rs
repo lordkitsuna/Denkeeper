@@ -227,24 +227,15 @@ pub async fn season_statistics(
         SeasonStatistics,
         r#"
         WITH shown AS (
-            SELECT e.series_id, e.monitored, e.air_date, entry.season_number,
+            SELECT e.series_id, e.monitored, e.air_date,
+                   e.display_season_number AS season_number,
                    file.id AS file_id, file.size, file.release_group,
-                   row_number() OVER (PARTITION BY e.series_id, entry.season_number, file.id) = 1
+                   row_number() OVER (PARTITION BY e.series_id, e.display_season_number, file.id) = 1
                        AS first_of_file
             FROM episodes e
-            JOIN LATERAL (
-                SELECT oe.season_number FROM ordering_entries oe
-                JOIN orderings o ON o.id = oe.ordering_id AND o.is_display
-                WHERE oe.episode_id = e.id
-                ORDER BY oe.part LIMIT 1
-            ) entry ON true
-            LEFT JOIN LATERAL (
-                SELECT f.id, f.size, f.release_group FROM episode_file_coverage c
-                JOIN episode_files f ON f.id = c.episode_file_id
-                WHERE c.episode_id = e.id
-                ORDER BY c.part LIMIT 1
-            ) file ON true
-            WHERE $1::int4[] IS NULL OR e.series_id = ANY($1)
+            LEFT JOIN episode_files file ON file.id = e.episode_file_id
+            WHERE e.display_season_number IS NOT NULL
+              AND ($1::int4[] IS NULL OR e.series_id = ANY($1))
         )
         SELECT series_id AS "series_id!", season_number AS "season_number!",
                count(*) AS "total_episode_count!",
@@ -306,35 +297,19 @@ pub async fn episode_views(
         r#"
         SELECT e.id, e.series_id, e.title, e.overview, e.air_date, e.air_date_utc, e.runtime,
                e.finale_type, e.monitored, e.last_search_time,
-               shown.season_number, shown.episode_number,
-               coalesce(absolute.absolute_number, shown.absolute_number) AS absolute_number,
+               e.display_season_number AS "season_number!",
+               e.display_episode_number AS "episode_number!",
+               e.display_absolute_number AS absolute_number,
                (SELECT x.external_id FROM episode_external_ids x
                 WHERE x.episode_id = e.id AND x.provider = 'tvdb') AS tvdb_id,
-               file.episode_file_id AS "episode_file_id?"
+               e.episode_file_id
         FROM episodes e
-        JOIN LATERAL (
-            SELECT oe.season_number, oe.episode_number, oe.absolute_number
-            FROM ordering_entries oe
-            JOIN orderings o ON o.id = oe.ordering_id AND o.is_display
-            WHERE oe.episode_id = e.id
-            ORDER BY oe.part LIMIT 1
-        ) shown ON true
-        LEFT JOIN LATERAL (
-            SELECT oe.absolute_number FROM ordering_entries oe
-            JOIN orderings o ON o.id = oe.ordering_id AND o.kind = 'absolute'
-            WHERE oe.episode_id = e.id AND oe.absolute_number IS NOT NULL
-            ORDER BY o.id, oe.part LIMIT 1
-        ) absolute ON true
-        LEFT JOIN LATERAL (
-            SELECT c.episode_file_id FROM episode_file_coverage c
-            WHERE c.episode_id = e.id
-            ORDER BY c.part LIMIT 1
-        ) file ON true
-        WHERE ($1::int4[] IS NULL OR e.series_id = ANY($1))
-          AND ($2::int4 IS NULL OR shown.season_number = $2)
+        WHERE e.display_season_number IS NOT NULL
+          AND ($1::int4[] IS NULL OR e.series_id = ANY($1))
+          AND ($2::int4 IS NULL OR e.display_season_number = $2)
           AND ($3::int4[] IS NULL OR e.id = ANY($3))
-          AND ($4::int4 IS NULL OR file.episode_file_id = $4)
-        ORDER BY e.series_id, shown.season_number, shown.episode_number, e.id
+          AND ($4::int4 IS NULL OR e.episode_file_id = $4)
+        ORDER BY e.series_id, e.display_season_number, e.display_episode_number, e.id
         "#,
         filter.series_ids.as_deref() as Option<&[i32]>,
         filter.season_number,

@@ -37,8 +37,8 @@ CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
 Baseline (log archive 9): fmt clean, clippy 0 warnings, 294 tests
 passed (9 adds zstd_frames 2, log_archive 2, log_files 4, config 1
-unit), 0 failed. Database suites: sonarr-db 32 (commands 15, downloads
-4, library 10, profiles 3), sonarr-metadata refresh 7, api_v5 38, ui 17
+unit), 0 failed. Database suites: sonarr-db 33 (commands 15, downloads
+4, library 11, profiles 3), sonarr-metadata refresh 7, api_v5 38, ui 17
 passed. The `zstd` program is used where installed (the log tests check
 `zstdcat` compatibility and level-19 compression only then). No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
@@ -212,8 +212,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/secret.rs`: `Secret`, a string kept out of logs.
   - `src/host_settings.rs`: the API key row (D11); `src/auth.rs`: UI
     accounts, sessions and sign-in settings (D29).
-  - `src/library/`: series, episodes (content without numbers), orderings and
-    their entries, episode files and coverage (D13, D14); `displayed_episodes`
+  - `src/library/`: series, episodes (content without numbers; the
+    `display_*` and `episode_file_id` columns are trigger-kept copies,
+    migration 19), orderings and their entries, episode files and coverage
+    (D13, D14); `displayed_episodes`
     reads episodes through the display ordering; `library_view.rs` holds the
     batched API read views (D16); `root_folder.rs` the root folder rows (D17); `pending_add.rs` the add
     choices and upstream's monitoring rules (D18); `monitoring.rs` season and

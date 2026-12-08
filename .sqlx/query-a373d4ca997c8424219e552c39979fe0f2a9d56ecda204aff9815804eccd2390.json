@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT e.id, shown.season_number AS \"season?\", shown.episode_number AS \"episode?\", e.air_date,\n               EXISTS (SELECT 1 FROM episode_file_coverage c WHERE c.episode_id = e.id) AS \"has_file!\"\n        FROM episodes e\n        LEFT JOIN LATERAL (\n            SELECT oe.season_number, oe.episode_number FROM ordering_entries oe\n            JOIN orderings o ON o.id = oe.ordering_id AND o.is_display\n            WHERE oe.episode_id = e.id ORDER BY oe.part LIMIT 1\n        ) shown ON true\n        WHERE e.series_id = $1\n        ",
+  "query": "\n        SELECT e.id, e.display_season_number AS season, e.display_episode_number AS episode,\n               e.air_date, e.episode_file_id IS NOT NULL AS \"has_file!\"\n        FROM episodes e\n        WHERE e.series_id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -16,23 +16,23 @@
       },
       {
         "ordinal": 1,
-        "name": "season?",
+        "name": "season",
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "ordering_entries",
-            "name": "season_number"
+            "table": "episodes",
+            "name": "display_season_number"
           }
         }
       },
       {
         "ordinal": 2,
-        "name": "episode?",
+        "name": "episode",
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "ordering_entries",
-            "name": "episode_number"
+            "table": "episodes",
+            "name": "display_episode_number"
           }
         }
       },
@@ -67,5 +67,5 @@
       null
     ]
   },
-  "hash": "fc1c1178907a70052ccf3e3112d73d54af04289f2fe8b74bca1d8e2e996052e4"
+  "hash": "a373d4ca997c8424219e552c39979fe0f2a9d56ecda204aff9815804eccd2390"
 }

@@ -25,21 +25,14 @@ pub async fn calendar_entries(
     sqlx::query_as!(
         CalendarEntry,
         r#"
-        SELECT e.id AS episode_id, shown.season_number,
+        SELECT e.id AS episode_id, e.display_season_number AS "season_number!",
                (e.monitored AND s.monitored) AS "monitored!",
                coalesce((SELECT array_agg(st.tag_id ORDER BY st.tag_id) FROM series_tags st
                          WHERE st.series_id = s.id), '{}') AS "series_tags!"
         FROM episodes e
         JOIN series s ON s.id = e.series_id
-        JOIN LATERAL (
-            SELECT oe.season_number
-            FROM ordering_entries oe
-            JOIN orderings o ON o.id = oe.ordering_id AND o.is_display
-            WHERE oe.episode_id = e.id
-            ORDER BY oe.part LIMIT 1
-        ) shown ON true
-        WHERE coalesce(e.air_date_utc, e.air_date::timestamp AT TIME ZONE 'UTC') BETWEEN $1 AND $2
-        ORDER BY coalesce(e.air_date_utc, e.air_date::timestamp AT TIME ZONE 'UTC'), e.id
+        WHERE e.aired_at BETWEEN $1 AND $2 AND e.display_season_number IS NOT NULL
+        ORDER BY e.aired_at, e.id
         "#,
         start,
         end,

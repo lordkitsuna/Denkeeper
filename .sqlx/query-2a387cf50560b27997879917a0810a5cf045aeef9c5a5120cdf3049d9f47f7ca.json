@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT e.id, e.series_id, e.title, e.overview, e.air_date, e.air_date_utc, e.runtime,\n               e.finale_type, e.monitored, e.last_search_time,\n               shown.season_number, shown.episode_number,\n               coalesce(absolute.absolute_number, shown.absolute_number) AS absolute_number,\n               (SELECT x.external_id FROM episode_external_ids x\n                WHERE x.episode_id = e.id AND x.provider = 'tvdb') AS tvdb_id,\n               file.episode_file_id AS \"episode_file_id?\"\n        FROM episodes e\n        JOIN LATERAL (\n            SELECT oe.season_number, oe.episode_number, oe.absolute_number\n            FROM ordering_entries oe\n            JOIN orderings o ON o.id = oe.ordering_id AND o.is_display\n            WHERE oe.episode_id = e.id\n            ORDER BY oe.part LIMIT 1\n        ) shown ON true\n        LEFT JOIN LATERAL (\n            SELECT oe.absolute_number FROM ordering_entries oe\n            JOIN orderings o ON o.id = oe.ordering_id AND o.kind = 'absolute'\n            WHERE oe.episode_id = e.id AND oe.absolute_number IS NOT NULL\n            ORDER BY o.id, oe.part LIMIT 1\n        ) absolute ON true\n        LEFT JOIN LATERAL (\n            SELECT c.episode_file_id FROM episode_file_coverage c\n            WHERE c.episode_id = e.id\n            ORDER BY c.part LIMIT 1\n        ) file ON true\n        WHERE ($1::int4[] IS NULL OR e.series_id = ANY($1))\n          AND ($2::int4 IS NULL OR shown.season_number = $2)\n          AND ($3::int4[] IS NULL OR e.id = ANY($3))\n          AND ($4::int4 IS NULL OR file.episode_file_id = $4)\n        ORDER BY e.series_id, shown.season_number, shown.episode_number, e.id\n        ",
+  "query": "\n        SELECT e.id, e.series_id, e.title, e.overview, e.air_date, e.air_date_utc, e.runtime,\n               e.finale_type, e.monitored, e.last_search_time,\n               e.display_season_number AS \"season_number!\",\n               e.display_episode_number AS \"episode_number!\",\n               e.display_absolute_number AS absolute_number,\n               (SELECT x.external_id FROM episode_external_ids x\n                WHERE x.episode_id = e.id AND x.provider = 'tvdb') AS tvdb_id,\n               e.episode_file_id\n        FROM episodes e\n        WHERE e.display_season_number IS NOT NULL\n          AND ($1::int4[] IS NULL OR e.series_id = ANY($1))\n          AND ($2::int4 IS NULL OR e.display_season_number = $2)\n          AND ($3::int4[] IS NULL OR e.id = ANY($3))\n          AND ($4::int4 IS NULL OR e.episode_file_id = $4)\n        ORDER BY e.series_id, e.display_season_number, e.display_episode_number, e.id\n        ",
   "describe": {
     "columns": [
       {
@@ -115,23 +115,23 @@
       },
       {
         "ordinal": 10,
-        "name": "season_number",
+        "name": "season_number!",
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "ordering_entries",
-            "name": "season_number"
+            "table": "episodes",
+            "name": "display_season_number"
           }
         }
       },
       {
         "ordinal": 11,
-        "name": "episode_number",
+        "name": "episode_number!",
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "ordering_entries",
-            "name": "episode_number"
+            "table": "episodes",
+            "name": "display_episode_number"
           }
         }
       },
@@ -139,7 +139,12 @@
         "ordinal": 12,
         "name": "absolute_number",
         "type_info": "Int4",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "display_absolute_number"
+          }
+        }
       },
       {
         "ordinal": 13,
@@ -149,11 +154,11 @@
       },
       {
         "ordinal": 14,
-        "name": "episode_file_id?",
+        "name": "episode_file_id",
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "episode_file_coverage",
+            "table": "episodes",
             "name": "episode_file_id"
           }
         }
@@ -178,12 +183,12 @@
       true,
       false,
       true,
-      false,
-      false,
+      true,
+      true,
+      true,
       null,
-      null,
-      false
+      true
     ]
   },
-  "hash": "3039f4b2c3e2985190d5f7a391b969d28d262d593da20a25d1e4bac06f220fc5"
+  "hash": "2a387cf50560b27997879917a0810a5cf045aeef9c5a5120cdf3049d9f47f7ca"
 }

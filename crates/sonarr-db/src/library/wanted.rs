@@ -45,28 +45,16 @@ pub async fn wanted_candidates(
     sqlx::query_as!(
         WantedCandidate,
         r#"
-        SELECT e.id AS episode_id, e.series_id, shown.season_number, e.air_date, e.air_date_utc,
+        SELECT e.id AS episode_id, e.series_id, e.display_season_number AS "season_number!", e.air_date, e.air_date_utc,
                coalesce(s.runtime, 0) AS "series_runtime!", e.last_search_time,
                e.monitored AS episode_monitored, s.monitored AS series_monitored,
                s.sort_title AS series_sort_title, s.quality_profile_id, s.series_type,
-               file.episode_file_id AS "episode_file_id?", file.quality AS "file_quality?"
+               e.episode_file_id, file.quality AS "file_quality?"
         FROM episodes e
         JOIN series s ON s.id = e.series_id
-        JOIN LATERAL (
-            SELECT oe.season_number
-            FROM ordering_entries oe
-            JOIN orderings o ON o.id = oe.ordering_id AND o.is_display
-            WHERE oe.episode_id = e.id
-            ORDER BY oe.part LIMIT 1
-        ) shown ON true
-        LEFT JOIN LATERAL (
-            SELECT c.episode_file_id, f.quality
-            FROM episode_file_coverage c
-            JOIN episode_files f ON f.id = c.episode_file_id
-            WHERE c.episode_id = e.id
-            ORDER BY c.part LIMIT 1
-        ) file ON true
-        WHERE (file.episode_file_id IS NOT NULL) = $1
+        LEFT JOIN episode_files file ON file.id = e.episode_file_id
+        WHERE e.display_season_number IS NOT NULL
+          AND (e.episode_file_id IS NOT NULL) = $1
         "#,
         with_file,
     )
