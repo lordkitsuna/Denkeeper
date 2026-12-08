@@ -394,3 +394,12 @@ collapsible-if lint on the new let chains fixed across the workspace
 (mechanical, `clippy --fix`), and an `Infallible` router error unwrapped
 instead of mapped. `cargo update` to the newest semver-compatible versions;
 askama 0.14 → 0.16. Every suite passes unchanged.
+
+## 2026-12-07: dependencies to their latest stable versions (cloud session)
+After the move to Rust 1.100 (D31): jsonschema 0.64 → 0.65 and md-5 0.10 →
+0.11 (the only direct dependencies a major version behind; md-5 0.11 drops
+the second, older `digest` stack). Minimum requirements raised to what the
+lock already used: serde_json 1.0.157, sha2 0.11.3, uuid 1.29.3, getrandom
+0.4.4. Remaining duplicate crates in the tree (base64, getrandom 0.2,
+hashbrown) come from other crates' requirements. No code changes; every
+suite passes unchanged.
