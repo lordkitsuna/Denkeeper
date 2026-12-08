@@ -100,7 +100,7 @@ INSERT INTO episode_file_coverage (episode_file_id, episode_id, series_id)
 SELECT f.id, substring(f.relative_path FROM '/E([0-9]+)\.mkv$')::int, f.series_id
 FROM episode_files f;
 
--- History: 1,000,000 events over three years, newest last.
+-- History: 1,000,000 events over three years, about 95 s apart.
 INSERT INTO history (series_id, episode_id, source_title, quality, date, event_type, download_id, data)
 SELECT n.series_id, n.episode_id, 'Series.' || n.series_id || '.E' || n.episode_id || '.1080p-GRP',
        jsonb_build_object('quality', jsonb_build_object('id', 3),
@@ -110,7 +110,9 @@ SELECT n.series_id, n.episode_id, 'Series.' || n.series_id || '.E' || n.episode_
               'downloadFailed', 'episodeFileDeleted', 'episodeFileRenamed'])[1 + h % 7],
        'HASH' || (h / 2), '{"indexer": "Jackett"}'::jsonb
 FROM generate_series(1, 1000000) h
-JOIN numbered n ON n.episode_id = 1 + (h::bigint * 7919) % (SELECT max(episode_id) FROM numbered);
+JOIN numbered n ON n.episode_id = 1 + (h::bigint * 7919) % (SELECT max(episode_id) FROM numbered)
+-- Appended in date order, as a real history is.
+ORDER BY h;
 
 INSERT INTO blocklist (series_id, episode_ids, source_title, quality, date, protocol, torrent_info_hash)
 SELECT n.series_id, ARRAY[n.episode_id], 'Blocked.' || b, '{"quality": {"id": 3}}'::jsonb,

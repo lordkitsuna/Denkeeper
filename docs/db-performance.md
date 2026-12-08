@@ -20,6 +20,20 @@ The numbers below come from a cloud session (release build, PostgreSQL
 19 with default settings, a few cores). They compare runs on the same
 machine; they aren't a promise about other machines.
 
+## 10c: history paging (2026-12-07)
+Two fixed sort orders instead of a `CASE` expression; the page's ids come
+from an index-only walk of the new `(date, id)`, `(series_id, date, id)`
+and `(event_type, date, id)` indexes, then only those rows are read.
+Totals not filtered by series, episode or download come from
+`history_counts`, kept by statement triggers (migration 18). The seed
+now appends history in date order, as a real one is.
+
+| before | after | case |
+|---:|---:|---|
+| 48.2 ms | 1.2 ms | `GET /api/v5/history` page 1 |
+| 176 ms | 3.6 ms | `GET /api/v5/history` page 2,000 |
+| 151 ms | 1.0 ms | `GET /api/v5/history` by event type |
+
 ## 10b: custom plans, foreign key indexes (2026-12-07)
 Connections plan every run (G4), migration 17 indexes the foreign keys
 that had none plus `ordering_entries(series_id)`, and `series_identities`

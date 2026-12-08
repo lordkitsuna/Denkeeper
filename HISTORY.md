@@ -494,3 +494,12 @@ indexes the six foreign keys without one (found from the catalog) and
 `ordering_entries(series_id)`. `series_identities` joins grouped external
 ids and alternate titles. Queue 101 → 33 ms, calendar 64 → 18 ms,
 `series_identities` 873 → 14 ms.
+
+## 2026-12-07: Step 10c, history paging (cloud session)
+`history()` runs one of two fixed orders (an `ORDER BY CASE` can't walk an
+index) and fetches the page's ids first from the `(…, date, id)` indexes
+of migration 18, then only those rows. `history_counts` (statement
+triggers with transition tables on insert, delete, update and truncate)
+answers totals not filtered by series, episode or download; a db-test
+checks it through updates, a series delete cascade and truncation.
+Page 2,000: 176 → 3.6 ms; filtered by event type: 151 → 1.0 ms.

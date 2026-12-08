@@ -71,6 +71,12 @@ pub struct HistoryFilter {
 }
 
 /// A page of rows, newest first unless `oldest_first`.
+///
+/// Two fixed orders rather than one chosen in SQL: an `ORDER BY CASE ...`
+/// can't walk an index, so every page sorted the whole table. The page's
+/// ids come from an index-only walk of the `(…, date, id)` indexes, then
+/// only those rows are read: a deep page no longer reads every row it
+/// skips (D34).
 pub async fn history(
     pool: &PgPool,
     filter: &HistoryFilter,
@@ -78,32 +84,80 @@ pub async fn history(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<HistoryEntry>, sqlx::Error> {
-    sqlx::query_as!(
-        HistoryEntry,
-        r#"
-        SELECT id, series_id, episode_id, source_title, quality, languages, date, event_type,
-               download_id, data
-        FROM history
-        WHERE (cardinality($1::text[]) = 0 OR event_type = ANY($1))
-          AND ($2::int4 IS NULL OR episode_id = $2)
-          AND ($3::text IS NULL OR download_id = $3)
-          AND (cardinality($4::int4[]) = 0 OR series_id = ANY($4))
-        ORDER BY CASE WHEN $5 THEN date END ASC, CASE WHEN NOT $5 THEN date END DESC, id DESC
-        LIMIT $6 OFFSET $7
-        "#,
-        &filter.event_types,
-        filter.episode_id,
-        filter.download_id,
-        &filter.series_ids,
-        oldest_first,
-        limit,
-        offset,
-    )
-    .fetch_all(pool)
-    .await
+    if oldest_first {
+        sqlx::query_as!(
+            HistoryEntry,
+            r#"
+            SELECT h.id, h.series_id, h.episode_id, h.source_title, h.quality, h.languages,
+                   h.date, h.event_type, h.download_id, h.data
+            FROM (
+                SELECT id, date FROM history
+                WHERE (cardinality($1::text[]) = 0 OR event_type = ANY($1))
+                  AND ($2::int4 IS NULL OR episode_id = $2)
+                  AND ($3::text IS NULL OR download_id = $3)
+                  AND (cardinality($4::int4[]) = 0 OR series_id = ANY($4))
+                ORDER BY date, id
+                LIMIT $5 OFFSET $6
+            ) page
+            JOIN history h ON h.id = page.id
+            ORDER BY page.date, page.id
+            "#,
+            &filter.event_types,
+            filter.episode_id,
+            filter.download_id,
+            &filter.series_ids,
+            limit,
+            offset,
+        )
+        .fetch_all(pool)
+        .await
+    } else {
+        sqlx::query_as!(
+            HistoryEntry,
+            r#"
+            SELECT h.id, h.series_id, h.episode_id, h.source_title, h.quality, h.languages,
+                   h.date, h.event_type, h.download_id, h.data
+            FROM (
+                SELECT id, date FROM history
+                WHERE (cardinality($1::text[]) = 0 OR event_type = ANY($1))
+                  AND ($2::int4 IS NULL OR episode_id = $2)
+                  AND ($3::text IS NULL OR download_id = $3)
+                  AND (cardinality($4::int4[]) = 0 OR series_id = ANY($4))
+                ORDER BY date DESC, id DESC
+                LIMIT $5 OFFSET $6
+            ) page
+            JOIN history h ON h.id = page.id
+            ORDER BY page.date DESC, page.id DESC
+            "#,
+            &filter.event_types,
+            filter.episode_id,
+            filter.download_id,
+            &filter.series_ids,
+            limit,
+            offset,
+        )
+        .fetch_all(pool)
+        .await
+    }
 }
 
+/// How many rows `filter` matches. With no filter but event types, the
+/// counts the database keeps per event type answer it (`history_counts`,
+/// migration 18).
 pub async fn history_count(pool: &PgPool, filter: &HistoryFilter) -> Result<i64, sqlx::Error> {
+    let only_event_types =
+        filter.episode_id.is_none() && filter.download_id.is_none() && filter.series_ids.is_empty();
+    if only_event_types {
+        return sqlx::query_scalar!(
+            r#"
+            SELECT coalesce(sum(count), 0)::int8 AS "count!" FROM history_counts
+            WHERE cardinality($1::text[]) = 0 OR event_type = ANY($1)
+            "#,
+            &filter.event_types,
+        )
+        .fetch_one(pool)
+        .await;
+    }
     sqlx::query_scalar!(
         r#"
         SELECT count(*) AS "count!" FROM history
