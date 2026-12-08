@@ -146,7 +146,7 @@ pub fn plan_import(
                 PlanItem {
                     name: definition.title.clone(),
                     action: Action::Update,
-                    note: Some("title and sizes".to_owned()),
+                    note: Some("its title; v4 sizes go into the imported profiles".to_owned()),
                 }
             } else {
                 PlanItem::skip(&definition.title, "a quality sonarr-rs doesn't know")

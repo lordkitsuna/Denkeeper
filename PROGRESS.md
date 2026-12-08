@@ -35,5 +35,5 @@ baseline (`docs/db-performance.md`), 10b fixed plans and indexes, 10c history pa
 columns on episodes, 10e the Wanted lists in SQL, 10f the series list, 10g cutoff unmet;
 every bench case is within budget. 10h slimmer history rows,
 10i the history archive. Step 10 is complete. Next: step 11, importing
-from Sonarr's SQLite database (D35): 11a reads it, 11b plans it (dry run);
-next 11c, applying the settings.
+from Sonarr's SQLite database (D35): 11a reads it, 11b plans it (dry run), 11c
+applies the settings; next 11d, the library (series, monitoring, files).

@@ -606,3 +606,15 @@ other than Newznab, Torznab and Transmission are skipped by name.
 `library::tags`, `ensure_tag`, `external_ids`) and resolves TMDB ids
 (Sonarr's own, else a `tvdb:` lookup; without a TMDB key those series are
 skipped). `tests/sonarr_import.rs` (db-tests, in CI with `sqlite3`).
+
+## 2026-12-08: Step 11c, applying the settings (cloud session)
+`apply_settings::apply_settings` writes tags (`ensure_tag`, every Sonarr
+tag mapped), root folders, changed quality definition titles, custom
+formats and quality profiles (created, or replacing the same name),
+returning `IdMap` (Sonarr's tag, format and profile ids to ours) and an
+`ImportLog`; a failing item is logged and the rest go on. Our definitions
+have no sizes (v5 moved them into profile items), so the reader ports
+upstream's migration 207: v4 definition sizes go onto every profile item
+of that quality. Profiles missing qualities (older Sonarr) get them added
+as not allowed, lowest rank, logged. A db-test applies the fixture twice:
+the second run adds nothing.

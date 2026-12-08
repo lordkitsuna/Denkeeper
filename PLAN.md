@@ -835,8 +835,9 @@ blocklist).
   from the owner's schema dump (Sonarr v4, migration 214 era).
 - 11b (done): the plan (dry run): what would be created, updated or
   skipped, with TMDB ids resolved from TVDB ids, as a report.
-- 11c: applying settings: tags, root folders, quality definitions, custom
-  formats, quality profiles.
+- 11c (done): applying settings: tags, root folders, quality definition
+  titles, custom formats, quality profiles (v4 sizes moved into them as
+  upstream's migration 207 does).
 - 11d: applying the library: series (added and refreshed from TMDB),
   season and episode monitoring, episode files.
 - 11e: indexers and download clients.

@@ -199,6 +199,19 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
             preferred_size: float(&row, "PreferredSize"),
         });
     }
+    // Sonarr v4 keeps size limits on the definitions; v5 moved them into
+    // the profiles' items (upstream migration 207). Carry them the same way.
+    let definition_sizes = database
+        .columns("QualityDefinitions")
+        .await?
+        .iter()
+        .any(|column| column == "MinSize")
+        .then(|| {
+            data.quality_definitions
+                .iter()
+                .map(|definition| (definition.quality_id, definition))
+                .collect::<std::collections::HashMap<_, _>>()
+        });
     for row in rows(database, "CustomFormats").await? {
         data.custom_formats.push(SonarrCustomFormat {
             id: int(&row, "Id"),
@@ -215,7 +228,13 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
             upgrade_allowed: row.get("UpgradeAllowed").is_none_or(Value::is_null)
                 || flag(&row, "UpgradeAllowed"),
             cutoff: int(&row, "Cutoff"),
-            items: json(&row, "Items"),
+            items: {
+                let mut items = json(&row, "Items");
+                if let Some(sizes) = &definition_sizes {
+                    sizes_into_items(&mut items, sizes);
+                }
+                items
+            },
             format_items: format_items(&json(&row, "FormatItems")),
             min_format_score: int(&row, "MinFormatScore"),
             cutoff_format_score: int(&row, "CutoffFormatScore"),
@@ -381,6 +400,33 @@ fn provider(row: &Row) -> SonarrProvider {
         enable_interactive_search: flag(row, "EnableInteractiveSearch"),
         download_client_id: optional_int(row, "DownloadClientId").filter(|id| *id > 0),
         season_search_maximum_single_episode_age: int(row, "SeasonSearchMaximumSingleEpisodeAge"),
+    }
+}
+
+/// Upstream's migration 207 (`ProfileUpdater207.SetSizes`): every item,
+/// grouped ones too, takes its quality's definition sizes.
+fn sizes_into_items(
+    items: &mut Value,
+    sizes: &std::collections::HashMap<i32, &SonarrQualityDefinition>,
+) {
+    let Some(items) = items.as_array_mut() else {
+        return;
+    };
+    for item in items {
+        let quality = item
+            .get("quality")
+            .and_then(Value::as_i64)
+            .and_then(|id| i32::try_from(id).ok());
+        if let (Some(quality), Some(object)) = (quality, item.as_object_mut())
+            && let Some(definition) = sizes.get(&quality)
+        {
+            object.insert("minSize".to_owned(), definition.min_size.into());
+            object.insert("maxSize".to_owned(), definition.max_size.into());
+            object.insert("preferredSize".to_owned(), definition.preferred_size.into());
+        }
+        if let Some(grouped) = item.get_mut("items") {
+            sizes_into_items(grouped, sizes);
+        }
     }
 }
 
@@ -645,6 +691,20 @@ mod tests {
             serde_json::from_value(profile.items.clone()).unwrap();
         assert_eq!(items.len(), 3, "Sonarr's items read as ours");
         assert_eq!(items[1].name.as_deref(), Some("WEB 1080p"));
+        // v4's definition sizes moved onto the items, grouped ones too.
+        assert_eq!(
+            (
+                items[0].min_size,
+                items[0].max_size,
+                items[0].preferred_size
+            ),
+            (Some(2.0), Some(100.0), Some(95.0))
+        );
+        assert_eq!(items[1].items[0].min_size, Some(4.5));
+        assert_eq!(
+            items[2].min_size, None,
+            "Bluray-1080p has no definition here"
+        );
 
         let kim = &data.series[0];
         assert_eq!((kim.tvdb_id, kim.tmdb_id), (Some(77808), Some(2045)));
