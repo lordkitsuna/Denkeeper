@@ -825,7 +825,7 @@ Known suspects from a first look (2026-12-07), to confirm by measuring:
   (Sessions were never a concern: every sign-in check deletes the expired
   ones first, `auth::session`.)
 
-## Step 11: import from Sonarr (planned)
+## Step 11: import from Sonarr (done)
 Decision D35. The owner's Sonarr uses SQLite; the importer brings over
 the library, settings, indexers and download clients (not history or the
 blocklist).
@@ -844,8 +844,9 @@ blocklist).
   API saves them.
 - 11f (done): `sonarr-rs --import-sonarr <sonarr.db> [--dry-run]
   [--sqlite <program>]`.
-- 11g: Settings > Import: a path, a dry run shown as a report, then
-  import, as a queued command.
+- 11g (done): Settings > Import: a path, a dry run shown as a report,
+  then import, as a queued command (`ImportSonarr`).
+Step 11 is complete.
 
 ## Later steps (order to be confirmed)
 Then: cutoff unmet search; download folder cleanup (D15); more download

@@ -60,6 +60,7 @@ fn app_with_ui(
         "EpisodeSearch",
         "MissingEpisodeSearch",
         "RssSync",
+        "ImportSonarr",
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
     }
@@ -1631,4 +1632,110 @@ async fn log_files_list_live_and_archived_days(pool: PgPool) {
     )
     .await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn the_import_page_queues_an_import_and_shows_its_report(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+
+    let page = signed_in(&app, "GET", "/settings/import", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("Dry Run") && page.body.contains("/var/lib/sonarr/sonarr.db"));
+    let index = signed_in(&app, "GET", "/settings", &cookie, None).await;
+    assert!(
+        index.body.contains("Import from Sonarr"),
+        "listed in Settings"
+    );
+
+    let relative = signed_in(
+        &app,
+        "POST",
+        "/settings/import",
+        &cookie,
+        Some("path=sonarr.db&action=dryRun"),
+    )
+    .await;
+    assert_eq!(relative.status, StatusCode::BAD_REQUEST);
+    assert!(relative.body.contains("full path"), "{}", relative.body);
+
+    let queued = signed_in(
+        &app,
+        "POST",
+        "/settings/import",
+        &cookie,
+        Some("path=%2Fsrv%2Fsonarr%2Fsonarr.db&action=dryRun"),
+    )
+    .await;
+    assert_eq!(queued.status, StatusCode::SEE_OTHER, "{}", queued.body);
+    let location = queued.location.clone().unwrap();
+    let id: i32 = location
+        .strip_prefix("/settings/import?command=")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let body: Value =
+        sqlx::query_scalar("SELECT body FROM commands WHERE id = $1 AND name = 'ImportSonarr'")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(body["path"], "/srv/sonarr/sonarr.db");
+    assert_eq!(body["dryRun"], true);
+
+    let waiting = signed_in(&app, "GET", &location, &cookie, None).await;
+    assert!(
+        waiting.body.contains(r#"data-live="commands""#),
+        "{}",
+        waiting.body
+    );
+    assert!(waiting.body.contains("Dry run: queued"), "{}", waiting.body);
+    assert!(
+        waiting.body.contains(r#"value="/srv/sonarr/sonarr.db""#),
+        "the path is kept"
+    );
+
+    // What the worker leaves behind: the report as the message.
+    sqlx::query(
+        "UPDATE commands SET status = 'completed', result = 'successful',
+                started_at = now(), ended_at = now(),
+                message = 'Tags: 2 to create <b>' WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let done = signed_in(&app, "GET", &location, &cookie, None).await;
+    assert!(!done.body.contains("data-live"), "{}", done.body);
+    assert!(done.body.contains("Dry run: completed"), "{}", done.body);
+    assert!(
+        done.body.contains("Tags: 2 to create &#60;b&#62;"),
+        "the report is escaped: {}",
+        done.body
+    );
+
+    // An import, not a dry run.
+    let import = signed_in(
+        &app,
+        "POST",
+        "/settings/import",
+        &cookie,
+        Some("path=%2Fsrv%2Fsonarr.db&action=import"),
+    )
+    .await;
+    let id: i32 = import
+        .location
+        .unwrap()
+        .rsplit('=')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let dry_run: Value = sqlx::query_scalar("SELECT body -> 'dryRun' FROM commands WHERE id = $1")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(dry_run, false);
 }

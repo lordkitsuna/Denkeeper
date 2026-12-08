@@ -77,6 +77,11 @@ pub async fn index(State(ui): State<UiState>, Extension(viewer): Extension<Viewe
             "/settings/general",
             "Sign-in, account and API key",
         ),
+        (
+            "Import from Sonarr",
+            "/settings/import",
+            "Series and settings from a Sonarr database",
+        ),
     ]
     .into_iter()
     .map(|(title, path, about)| (title, format!("{}{path}", ui.url_base), about))

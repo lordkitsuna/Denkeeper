@@ -398,3 +398,55 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
         "keys never reach the log"
     );
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn the_import_command_reports_as_its_message(pool: PgPool) {
+    use sonarr_db::commands::{self, Priority, Trigger};
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(folder.path(), "") else {
+        return;
+    };
+    let registry = sonarr_server::commands::registry(pool.clone(), None);
+    let new = registry
+        .new_command(
+            "ImportSonarr",
+            json!({"path": path, "dryRun": true}),
+            Priority::Normal,
+            Trigger::Manual,
+        )
+        .unwrap();
+    let command = commands::push(&pool, &new).await.unwrap().command().clone();
+    let message = registry
+        .get("ImportSonarr")
+        .unwrap()
+        .start(command)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(message.contains("Series: 1 to create"), "{message}");
+    assert!(
+        message.ends_with("Dry run: nothing was written."),
+        "{message}"
+    );
+
+    let missing = registry
+        .new_command(
+            "ImportSonarr",
+            json!({"path": "/nowhere/sonarr.db"}),
+            Priority::Normal,
+            Trigger::Manual,
+        )
+        .unwrap();
+    let command = commands::push(&pool, &missing)
+        .await
+        .unwrap()
+        .command()
+        .clone();
+    let error = registry
+        .get("ImportSonarr")
+        .unwrap()
+        .start(command)
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("doesn't exist"), "{}", error.message);
+}

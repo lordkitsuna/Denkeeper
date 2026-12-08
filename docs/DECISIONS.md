@@ -727,3 +727,9 @@ the import converts.
   failed), and a page under Settings that runs the same importer as a
   queued command and shows the report. The page takes a path on the
   server; the database stays where it is.
+- **The `ImportSonarr` command** (`path`, `dryRun`) can be queued through
+  `POST /api/v5/command` by anyone with the API key, naming any path on
+  the server. That's accepted: the key already grants full control, and
+  the reader only opens a file read-only with `sqlite3` and reads Sonarr's
+  tables. Its report is the command's message; a `commands` live topic
+  (migration 25) refreshes the page when it finishes.
