@@ -872,10 +872,25 @@ with a reason; never removed automatically.
   with other categories, downloading and completed folders the same, the
   library on another filesystem (hardlinks fail).
 
+## Step 13: connections (notifications) (D37)
+Upstream: `NzbDrone.Core/Notifications`, `Sonarr.Api.V5/Connections`.
+Order agreed with the owner: notifications, then language and indexer
+flag conditions, delay profiles, more download clients.
+- 13a, connections as providers: `/api/v5/connection` (no bulk routes in
+  v5), migration 27, crate `sonarr-notifications` with Discord and
+  Webhook (fields, validators, test messages), Settings > Connect.
+- 13b, delivery: a durable outbox (`notification_events`) written in the
+  same transaction as the grab, import, upgrade, series add or delete,
+  episode file delete, health issue or restore and manual interaction;
+  a worker sends to each connection with the event on and a matching tag,
+  retrying with back-off; Discord embeds and Webhook payloads as upstream.
+- 13c, the Sonarr import brings Discord and Webhook connections over.
+
 ## Later steps (order to be confirmed)
 Done: cutoff unmet search (`CutoffUnmetEpisodeSearch`: the Cutoff Unmet
 list's episodes for the same filters, minus the queue, searched a season
 at a time, longest-unsearched first; "Search All" on its page).
-Then: more download
+Then: notifications (step 13); language and indexer flag conditions;
+delay profiles; more download
 clients (qBittorrent, SABnzbd, NZBGet); notifications; delay profiles; language and
 indexer flag conditions.

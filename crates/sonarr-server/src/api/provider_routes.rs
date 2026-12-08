@@ -64,6 +64,8 @@ pub(crate) trait ProviderKind: Send + Sync + 'static {
     const PATH: &'static str;
     /// For messages (`download client`).
     const NOUN: &'static str;
+    /// Whether the kind has `PUT`/`DELETE …/bulk` (v5's connections don't).
+    const BULK: bool = true;
 
     fn implementations() -> Vec<ProviderImplementation>;
 

@@ -50,6 +50,7 @@ pub fn form_fields(fields: &[Value], prefix: &str) -> Vec<FormField> {
             .collect();
         let control = match (kind, value, options.is_empty()) {
             ("checkbox", _, _) => "checkbox",
+            ("keyValueList", _, _) => "pairs",
             ("select", Value::Array(_), false) => "multiselect",
             ("select", _, false) => "select",
             ("select" | "tag", _, true) => "list",
@@ -59,6 +60,12 @@ pub fn form_fields(fields: &[Value], prefix: &str) -> Vec<FormField> {
         };
         let shown = match value {
             Value::Null => String::new(),
+            // One `key: value` per line.
+            Value::Array(items) if kind == "keyValueList" => items
+                .iter()
+                .map(|pair| format!("{}: {}", text(&pair["key"]), text(&pair["value"])))
+                .collect::<Vec<_>>()
+                .join("\n"),
             Value::String(text) => text.clone(),
             Value::Array(items) => items
                 .iter()
@@ -128,6 +135,19 @@ pub fn list_item(text: &str) -> Value {
         .map_or_else(|_| Value::String(text.to_owned()), Value::from)
 }
 
+/// `key: value` lines as `[{"key", "value"}]`; lines without a colon or
+/// a key are dropped.
+fn key_value_lines(text: &str) -> Value {
+    Value::Array(
+        text.lines()
+            .filter_map(|line| line.split_once(':'))
+            .map(|(key, value)| (key.trim(), value.trim()))
+            .filter(|(key, _)| !key.is_empty())
+            .map(|(key, value)| serde_json::json!({"key": key, "value": value}))
+            .collect(),
+    )
+}
+
 /// Writes posted values into `fields`, each as its type reads them; inputs
 /// are named `prefix` plus the field's name.
 pub fn apply_fields(fields: &mut [Value], posted: &Posted, prefix: &str) {
@@ -140,6 +160,7 @@ pub fn apply_fields(fields: &mut [Value], posted: &Posted, prefix: &str) {
         let is_list = field["value"].is_array() || (kind == "tag");
         let new_value = match kind.as_str() {
             "checkbox" => Value::Bool(posted.first(&input).is_some()),
+            "keyValueList" => key_value_lines(posted.first(&input).unwrap_or_default()),
             "select" if has_options && is_list => {
                 Value::Array(posted.all(&input).into_iter().map(list_item).collect())
             }
@@ -164,5 +185,21 @@ pub fn apply_fields(fields: &mut [Value], posted: &Posted, prefix: &str) {
             },
         };
         field["value"] = new_value;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_value_lines_read_name_colon_value() {
+        assert_eq!(
+            key_value_lines("X-Token: abc\nbad line\n: no key\nAccept: a:b"),
+            serde_json::json!([
+                {"key": "X-Token", "value": "abc"},
+                {"key": "Accept", "value": "a:b"}
+            ])
+        );
     }
 }

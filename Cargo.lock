@@ -2051,6 +2051,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "sonarr-notifications"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sonarr-provider",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "sonarr-parser"
 version = "0.1.0"
 dependencies = [
@@ -2104,6 +2120,7 @@ dependencies = [
  "sonarr-indexers",
  "sonarr-matching",
  "sonarr-metadata",
+ "sonarr-notifications",
  "sonarr-parser",
  "sonarr-profiles",
  "sonarr-provider",

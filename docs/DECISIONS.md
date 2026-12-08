@@ -770,3 +770,19 @@ it finds.
   15 minutes, so health still reads only stored state. A client whose
   last poll failed gets `DownloadClientCheck`'s error and no folder
   warnings from stale data.
+
+## D37. Connections (2026-12-08)
+Upstream calls them notifications; API v5 calls them connections
+(`/api/v5/connection`, no bulk routes), and so does sonarr-rs.
+- A provider kind like indexers and download clients (`ProviderKind`,
+  now with `BULK`), in a new crate `sonarr-notifications`: Discord and
+  Webhook first (the owner uses Discord). Both handle every event, as
+  upstream's classes override every hook.
+- The `on…` flags are stored as one `events text[]` (names without `on`,
+  checked against the 13 events), not 13 columns; `includeHealthWarnings`
+  is its own column. The resource gets `supportsOn…` and `link` from the
+  implementation.
+- Saving tests the connection (a real message), as upstream.
+- Delivery (13b) goes through an outbox table written in the same
+  transaction as the event, so a restart or an unreachable service never
+  loses a notification; a worker sends and retries.

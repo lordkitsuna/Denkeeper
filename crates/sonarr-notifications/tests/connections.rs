@@ -1,0 +1,95 @@
+//! Discord and Webhook against a fake receiver.
+#![allow(clippy::unwrap_used)]
+
+mod support;
+
+use axum::http::StatusCode;
+use serde_json::{Map, Value, json};
+use sonarr_notifications::Connection;
+use support::FakeReceiver;
+
+fn settings(value: Value) -> Map<String, Value> {
+    value.as_object().unwrap().clone()
+}
+
+#[tokio::test]
+async fn discord_test_posts_a_message_as_the_set_name() {
+    let fake = FakeReceiver::start().await;
+    let connection = Connection::new(
+        "Discord",
+        &settings(json!({"webHookUrl": fake.url("/api/webhooks/1/x"), "username": "Sonarr", "avatar": ""})),
+    )
+    .unwrap();
+    assert!(connection.test().await.is_empty());
+    let received = fake.received();
+    assert_eq!(received.len(), 1);
+    assert_eq!(received[0].method, "POST");
+    assert_eq!(received[0].path, "/api/webhooks/1/x");
+    assert_eq!(received[0].body["username"], "Sonarr");
+    assert!(
+        received[0].body.get("avatar_url").is_none(),
+        "blank avatar left out"
+    );
+    assert!(
+        received[0].body["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("Test message from sonarr-rs posted at "),
+        "{}",
+        received[0].body
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_is_a_test_failure() {
+    let fake = FakeReceiver::start().await;
+    fake.answer(StatusCode::NOT_FOUND);
+    let connection = Connection::new(
+        "Discord",
+        &settings(json!({"webHookUrl": fake.url("/gone")})),
+    )
+    .unwrap();
+    let failures = connection.test().await;
+    assert_eq!(failures.len(), 1);
+    assert!(
+        failures[0]
+            .message
+            .starts_with("Unable to send test message: HTTP 404"),
+        "{}",
+        failures[0].message
+    );
+}
+
+#[tokio::test]
+async fn webhook_puts_with_basic_auth_and_headers() {
+    let fake = FakeReceiver::start().await;
+    let connection = Connection::new(
+        "Webhook",
+        &settings(json!({
+            "url": fake.url("/hook"),
+            "method": 2,
+            "username": "user",
+            "password": "secret",
+            "headers": [{"key": "X-Token", "value": "abc"}]
+        })),
+    )
+    .unwrap();
+    assert!(connection.test().await.is_empty());
+    let received = &fake.received()[0];
+    assert_eq!(received.method, "PUT");
+    assert_eq!(received.headers["x-token"], "abc");
+    assert_eq!(received.headers["authorization"], "Basic dXNlcjpzZWNyZXQ=");
+    assert_eq!(received.body["eventType"], "Test");
+    assert_eq!(received.body["series"]["title"], "Test Title");
+}
+
+#[tokio::test]
+async fn an_unreachable_service_fails_the_webhook_test_on_its_url() {
+    let connection = Connection::new(
+        "Webhook",
+        &settings(json!({"url": "http://127.0.0.1:1/hook"})),
+    )
+    .unwrap();
+    let failures = connection.test().await;
+    assert_eq!(failures[0].property_name, "Url");
+}

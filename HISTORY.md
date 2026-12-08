@@ -790,6 +790,25 @@ whose last poll failed are skipped. Step 12 is complete. Tests: each
 check; stored folders read back; the fake Transmission's foreign
 torrents; a poll storing folders, the health warning they cause, and no
 re-read within 15 minutes.
+
+## 2026-12-08: Step 13a, connections (cloud session)
+D37. New crate `sonarr-notifications`: `Implementation` (Discord,
+Webhook: fields with upstream's labels and defaults, `IsValidUrl`
+validators, links, every event supported), `Connection::new/test/send`
+(Discord's "Test message from sonarr-rs posted at …", Webhook's test grab
+payload; POST/PUT, basic auth, extra headers; upstream's 100 s timeout;
+nulls left out of payloads as upstream's JSON settings do). sonarr-provider
+gains `FieldType::KeyValueList`/`ValueKind::KeyValueList` (webhook
+headers). Migration 27: `connections` (`events text[]`,
+`include_health_warnings`) and `connection_tags`; `sonarr_db::connections`.
+`api/connection_provider.rs` at `/api/v5/connection`; `ProviderKind::BULK`
+(false here, so no bulk routes). Settings > Connect (`provider_pages`
+gains a third kind, event checkboxes, no priority or protocol; a
+`Name: value` textarea for key/value fields), in the sidebar and the
+settings index. Tests: fields, validators, payloads, sending to a fake
+receiver (POST, PUT with auth and headers, refusals, unreachable); the
+API against the spec (schema, validation, save with test, update, failing
+test, delete); the Connect page saving a webhook.
 ## 2026-12-08: Step 12b, Activity > Cleanup (cloud session)
 `/activity/cleanup` (UI routes, D15; in the sidebar under Activity)
 lists `cleanup_list` with reason, size, added date, ratio, seeding time

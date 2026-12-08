@@ -27,6 +27,14 @@ mod transmission_support;
 )]
 mod indexer_support;
 
+// The fake webhook receiver lives with the notification crate's tests.
+#[path = "../../sonarr-notifications/tests/support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "shared with sonarr-notifications' tests, which use more of it"
+)]
+mod receiver_support;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -75,6 +83,15 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/series/lookup"),
     ("get", "/api/v5/episode"),
     ("get", "/api/v5/episode/{id}"),
+    ("get", "/api/v5/connection"),
+    ("post", "/api/v5/connection"),
+    ("get", "/api/v5/connection/schema"),
+    ("post", "/api/v5/connection/test"),
+    ("post", "/api/v5/connection/testall"),
+    ("post", "/api/v5/connection/action/{name}"),
+    ("get", "/api/v5/connection/{id}"),
+    ("put", "/api/v5/connection/{id}"),
+    ("delete", "/api/v5/connection/{id}"),
     ("get", "/api/v5/downloadclient"),
     ("post", "/api/v5/downloadclient"),
     ("put", "/api/v5/downloadclient/bulk"),
@@ -286,7 +303,12 @@ async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> Rep
     let body = if bytes.is_empty() {
         Value::Null
     } else {
-        serde_json::from_slice(&bytes).unwrap()
+        serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+            panic!(
+                "{status}: not JSON ({error}): {}",
+                String::from_utf8_lossy(&bytes)
+            )
+        })
     };
     Reply {
         status,
@@ -5182,4 +5204,133 @@ async fn the_poll_stores_client_folders_for_the_health_checks(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(checked().await, first);
+}
+
+fn discord_connection(url: &str) -> Value {
+    json!({
+        "name": "Discord",
+        "implementation": "Discord",
+        "configContract": "DiscordSettings",
+        "onGrab": true,
+        "onDownload": true,
+        "onHealthIssue": true,
+        "includeHealthWarnings": true,
+        "tags": [],
+        "fields": [
+            {"name": "webHookUrl", "value": url},
+            {"name": "username", "value": "Sonarr"}
+        ]
+    })
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn connections_are_validated_tested_and_saved(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    let receiver = receiver_support::FakeReceiver::start().await;
+
+    let schema = send(&app, "GET", "/api/v5/connection/schema", None).await;
+    assert_eq!(schema.status, StatusCode::OK);
+    spec.check(
+        "get",
+        "/api/v5/connection/schema",
+        schema.status,
+        &schema.body,
+    );
+    let names: Vec<&str> = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|template| template["implementation"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Discord", "Webhook"]);
+    assert_eq!(schema.body[0]["supportsOnGrab"], true);
+    assert_eq!(schema.body[0]["onGrab"], false, "templates start off");
+    assert!(
+        schema.body[0].get("protocol").is_none(),
+        "{}",
+        schema.body[0]
+    );
+
+    let reply = send(
+        &app,
+        "POST",
+        "/api/v5/connection",
+        Some(discord_connection("not a url")),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{}", reply.body);
+    assert_eq!(reply.body[0]["propertyName"], "WebHookUrl");
+    assert_eq!(reply.body[0]["errorMessage"], "Invalid Url: 'not a url'");
+    assert!(receiver.received().is_empty());
+
+    // Saving tests it: one message reaches the channel.
+    let url = receiver.url("/api/webhooks/1/token");
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/connection",
+        Some(discord_connection(&url)),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check("post", "/api/v5/connection", created.status, &created.body);
+    assert_eq!(receiver.received().len(), 1);
+    let id = created.body["id"].as_i64().unwrap();
+    assert_eq!(created.body["onGrab"], true);
+    assert_eq!(created.body["onRename"], false);
+    assert_eq!(created.body["includeHealthWarnings"], true);
+
+    let listed = send(&app, "GET", "/api/v5/connection", None).await;
+    spec.check("get", "/api/v5/connection", listed.status, &listed.body);
+    assert_eq!(listed.body[0]["name"], "Discord");
+
+    let mut changed = created.body.clone();
+    changed["onGrab"] = json!(false);
+    changed["onSeriesAdd"] = json!(true);
+    let updated = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/connection/{id}"),
+        Some(changed),
+    )
+    .await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED, "{}", updated.body);
+    spec.check(
+        "put",
+        "/api/v5/connection/{id}",
+        updated.status,
+        &updated.body,
+    );
+    let one = send(&app, "GET", &format!("/api/v5/connection/{id}"), None).await;
+    spec.check("get", "/api/v5/connection/{id}", one.status, &one.body);
+    assert_eq!(
+        (one.body["onGrab"].clone(), one.body["onSeriesAdd"].clone()),
+        (json!(false), json!(true))
+    );
+
+    // A failing service fails the test with upstream's message.
+    receiver.answer(StatusCode::NOT_FOUND);
+    let tested = send(
+        &app,
+        "POST",
+        "/api/v5/connection/test",
+        Some(one.body.clone()),
+    )
+    .await;
+    assert_eq!(tested.status, StatusCode::BAD_REQUEST, "{}", tested.body);
+    assert!(
+        tested.body[0]["errorMessage"]
+            .as_str()
+            .unwrap()
+            .starts_with("Unable to send test message: HTTP 404"),
+        "{}",
+        tested.body
+    );
+
+    let deleted = send(&app, "DELETE", &format!("/api/v5/connection/{id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let gone = send(&app, "GET", &format!("/api/v5/connection/{id}"), None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }
