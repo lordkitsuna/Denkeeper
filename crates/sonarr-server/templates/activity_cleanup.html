@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <h1>Cleanup</h1><span class="count">{{ rows.len() }}</span>
+</div>
+<div class="content">
+  {% if let Some(notice) = notice %}
+  <div class="alert info" role="status">{{ notice }}</div>
+  {% endif %}
+  {% for problem in problems %}
+  <div class="alert warning" role="alert">{{ problem }}</div>
+  {% endfor %}
+  <p class="muted">Downloads and files that no longer serve the library. Nothing is removed until you pick items and confirm. Anything still downloading, still being imported, or hardlinked to a file in the library isn't listed.</p>
+  {% if rows.is_empty() %}
+  <div class="empty"><h2>Nothing to clean up</h2></div>
+  {% else %}
+  <form action="{{ action }}/confirm" method="post">
+  <div class="table-scroll">
+  <table class="list">
+    <thead>
+      <tr><th class="narrow"></th><th>Title</th><th>Reason</th><th>Size</th><th class="hide-small">Added</th><th class="hide-small">Ratio</th><th class="hide-small">Seeding</th><th class="hide-small">Client</th></tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td class="narrow"><input type="checkbox" name="item" value="{{ row.key }}" aria-label="Pick {{ row.title }}"></td>
+        <td class="release-title">{{ row.title }}<div class="row-message">{{ row.path }}</div></td>
+        <td>{{ row.reason }}</td>
+        <td class="nowrap">{{ row.size }}</td>
+        <td class="nowrap hide-small">{{ row.added }}</td>
+        <td class="hide-small">{{ row.ratio }}</td>
+        <td class="nowrap hide-small">{{ row.seeding }}</td>
+        <td class="hide-small">{{ row.client }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="muted">{{ total }} in all.</p>
+  <button class="button primary" type="submit">Review the picked items</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

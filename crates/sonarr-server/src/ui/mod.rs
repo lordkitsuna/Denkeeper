@@ -4,6 +4,7 @@ pub mod activity_pages;
 pub mod add_series_page;
 pub mod api_client;
 pub mod assets;
+pub mod cleanup_page;
 pub mod credentials;
 pub mod custom_format_pages;
 pub mod field_form;
