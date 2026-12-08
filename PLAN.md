@@ -840,7 +840,8 @@ blocklist).
   upstream's migration 207 does).
 - 11d (done): applying the library: series (added and refreshed from
   TMDB), season and episode monitoring, episode files.
-- 11e: indexers and download clients.
+- 11e (done): indexers and download clients, read and validated as the
+  API saves them.
 - 11f: `sonarr-rs import-sonarr <sonarr.db> [--dry-run]`.
 - 11g: Settings > Import: a path, a dry run shown as a report, then
   import, as a queued command.

@@ -35,11 +35,11 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (Sonarr import 11d): fmt clean, clippy 0 warnings, 313 tests
+Baseline (Sonarr import 11e): fmt clean, clippy 0 warnings, 315 tests
 passed (9 adds zstd_frames 2, log_archive 2, log_files 4, config 1
 unit), 0 failed. Database suites: sonarr-db 35 (commands 15, downloads
 4, library 13, profiles 3), sonarr-metadata refresh 7, api_v5 40, ui 17,
-sonarr_import 4 passed. The `zstd` program is used where installed (the log tests check
+sonarr_import 5 passed. The `zstd` program is used where installed (the log tests check
 `zstdcat` compatibility and level-19 compression only then); likewise
 `sqlite3` for the Sonarr import's reader tests. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
@@ -135,7 +135,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     sonarr-rs has), `apply_settings.rs` (tags, root folders, titles,
     formats, profiles; `IdMap`, `ImportLog`), `episode_match.rs` (Sonarr's
     episodes to ours), `apply_library.rs` (series added and refreshed,
-    monitoring, files), `test_fixture.rs` (the owner's v4 schema,
+    monitoring, files), `apply_providers.rs` (indexers and download
+    clients, validated as the API saves them), `test_fixture.rs` (the owner's v4 schema,
     `tests/fixtures/sonarr-v4-schema.sql`, with sample rows).
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).
   - `src/api/`: `/api` routes: `router.rs` (route table, key check),

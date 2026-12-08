@@ -631,3 +631,12 @@ episodes all matched with Sonarr's quality model, size, scene name and
 release group; the rest are counted for a rescan. One log line per
 series. A db-test with the fake TMDB checks both fixture series,
 monitoring per episode, the two-episode file and a second run.
+
+## 2026-12-08: Step 11e, indexers and download clients (cloud session)
+`apply_providers::apply_providers` adds the planned download clients,
+then indexers (Sonarr's client link mapped to the imported or same-named
+client; otherwise none, logged). Settings go through `read_fields` and
+the implementation's validator, as an API save does; enum names Sonarr
+stores (`"last"`) become the field's option value (compared without case
+or spaces). Priorities are clamped to 1..50, tags mapped. Keys and
+passwords come over; the log never shows them (a db-test checks).
