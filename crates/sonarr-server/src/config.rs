@@ -43,12 +43,18 @@ pub struct MetadataConfig {
     pub tmdb_api_key: Option<Secret>,
 }
 
-/// API authentication.
+/// API and UI authentication.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AuthConfig {
     /// Overrides the API key stored in the database (D11), like Sonarr's
     /// `SONARR__AUTH__APIKEY`. `None` uses the stored, generated one.
     pub api_key: Option<Secret>,
+    /// Name of the UI account created at first start (D29); upstream's
+    /// `InitialUsername`, `sonarr` when unset.
+    pub initial_username: Option<String>,
+    /// Its password; upstream's `InitialPassword`. `None` generates one and
+    /// logs it once. Only read while no account exists.
+    pub initial_password: Option<Secret>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,6 +171,8 @@ impl fmt::Debug for FileMetadata {
 #[serde(deny_unknown_fields)]
 struct FileAuth {
     api_key: Option<String>,
+    initial_username: Option<String>,
+    initial_password: Option<String>,
 }
 
 // By hand so the key can't reach a log through `{:?}`.
@@ -172,6 +180,11 @@ impl fmt::Debug for FileAuth {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FileAuth")
             .field("api_key", &self.api_key.as_ref().map(|_| "[redacted]"))
+            .field("initial_username", &self.initial_username)
+            .field(
+                "initial_password",
+                &self.initial_password.as_ref().map(|_| "[redacted]"),
+            )
             .finish()
     }
 }
@@ -278,6 +291,15 @@ impl Config {
             None => None,
         };
 
+        let initial_username = env("SONARR_RS_INITIAL_USERNAME")
+            .or(file.auth.initial_username)
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty());
+        let initial_password = env("SONARR_RS_INITIAL_PASSWORD")
+            .or(file.auth.initial_password)
+            .filter(|password| !password.trim().is_empty())
+            .map(Secret::new);
+
         let tmdb_api_key = env("SONARR_RS_TMDB_API_KEY")
             .or(file.metadata.tmdb_api_key)
             .map(|key| Secret::new(key.trim().to_owned()));
@@ -319,7 +341,11 @@ impl Config {
                 url,
                 max_connections,
             },
-            auth: AuthConfig { api_key },
+            auth: AuthConfig {
+                api_key,
+                initial_username,
+                initial_password,
+            },
             metadata: MetadataConfig { tmdb_api_key },
             log: LogConfig { level },
         })

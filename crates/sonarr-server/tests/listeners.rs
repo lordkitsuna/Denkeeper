@@ -15,6 +15,7 @@ use sonarr_server::app_state::AppState;
 use sonarr_server::config::Config;
 use sonarr_server::ping::FixedHealth;
 use sonarr_server::server::Server;
+use sonarr_server::ui::ui_state::UiState;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::oneshot;
@@ -35,13 +36,15 @@ fn config(socket: Option<&Path>, tcp: Option<&str>, url_base: &str) -> Config {
 
 /// State without a database: these tests only touch `/ping`.
 fn state() -> AppState {
+    let pool = PgPoolOptions::new()
+        .connect_lazy("postgres://127.0.0.1:1/unused")
+        .unwrap();
     AppState {
         health: Arc::new(FixedHealth::Healthy),
+        ui: UiState::new(pool.clone()),
         api: ApiState {
             api_key: Arc::new(Secret::new("test-api-key".to_owned())),
-            pool: PgPoolOptions::new()
-                .connect_lazy("postgres://127.0.0.1:1/unused")
-                .unwrap(),
+            pool,
             registry: Arc::new(Registry::new()),
             url_base: "".into(),
             tmdb: None,

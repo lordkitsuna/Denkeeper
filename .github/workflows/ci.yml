@@ -48,4 +48,5 @@ jobs:
           sudo -u postgres /usr/lib/postgresql/19/bin/pg_ctl -D /tmp/pg19/data -l /tmp/pg19/log -o "-p 54319 -k /tmp -c listen_addresses=127.0.0.1" start
       - run: cargo test -p sonarr-db --features db-tests --locked
       - run: cargo test -p sonarr-server --features db-tests --test api_v5 --locked
+      - run: cargo test -p sonarr-server --features db-tests --test ui --locked
       - run: cargo test -p sonarr-metadata --features db-tests --test refresh --locked

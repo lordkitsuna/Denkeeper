@@ -1,0 +1,48 @@
+//! The web UI's routes (D29): sign-in and static files open, every page
+//! behind [`ui_access::require_viewer`], every POST behind
+//! [`ui_access::same_origin`].
+
+use axum::Router;
+use axum::middleware;
+use axum::routing;
+
+use crate::ui::assets;
+use crate::ui::other_pages;
+use crate::ui::page_frame;
+use crate::ui::series_index_page;
+use crate::ui::sign_in_pages;
+use crate::ui::ui_access;
+use crate::ui::ui_state::UiState;
+
+/// The UI router. Its fallback is the UI's 404 page; the caller keeps
+/// `/api` and `/ping` ahead of it.
+pub fn router(ui: UiState) -> Router {
+    let mut pages = Router::new()
+        .route("/series", routing::get(series_index_page::show))
+        .route("/logout", routing::post(sign_in_pages::logout));
+    // Sections share their path with their first child.
+    let mut placeholders = std::collections::BTreeSet::new();
+    for (_, path) in page_frame::nav_pages() {
+        if path != "/series" && placeholders.insert(path) {
+            pages = pages.route(path, routing::get(other_pages::not_built));
+        }
+    }
+    let pages = pages
+        .fallback(other_pages::not_found)
+        .layer(middleware::from_fn_with_state(
+            ui.clone(),
+            ui_access::require_viewer,
+        ));
+
+    Router::new()
+        .route(
+            "/login",
+            routing::get(sign_in_pages::show).post(sign_in_pages::submit),
+        )
+        .route("/static/{name}", routing::get(assets::serve))
+        // A redirect only; the page it leads to checks the viewer.
+        .route("/", routing::get(other_pages::home))
+        .merge(pages)
+        .layer(middleware::from_fn(ui_access::same_origin))
+        .with_state(ui)
+}

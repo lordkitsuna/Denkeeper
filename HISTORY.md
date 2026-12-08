@@ -343,3 +343,19 @@ rejected file keeps the download `importBlocked` with its reasons; a pack
 missing an episode still leaves the queue. Imported downloads are removed
 from the client when it allows. `RescanSeries` (also after a refresh) adds
 matched files without a row and removes rows whose file is gone (D28).
+
+## 2026-12-07: Step 8a, UI shell and sign-in (cloud session)
+Decision D29 (askama 0.14, forms or external sign-in, sessions in
+PostgreSQL). Migration 14: `users` (argon2id), `sessions` (SHA-256 of the
+cookie token, persistent or browser-only, 7 days sliding) and the
+`host_settings` sign-in columns. At start, with forms sign-in and no
+account, `sonarr` is created with `[auth] initial_password` or a generated
+password logged once (upstream's `InitialUserService`); `--reset-password`
+prints a new one. `/login` and `/logout`; 5 failures lock an address out for
+5 minutes; "disabled for local addresses" and external sign-in skip the
+form; every UI POST needs a same-origin `Origin`/`Referer`. Pages carry a
+CSP, `no-store`, `nosniff`. Layout with upstream's sidebar and the v5
+palette (light, dark, system), the series index table with search, "not
+built yet" pages for the rest of the sidebar, a 404 page. Static files are
+compiled in and cached by content hash. Unknown `/api` paths stay a bare
+404; `/` redirects to `/series`.
