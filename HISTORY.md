@@ -640,3 +640,14 @@ the implementation's validator, as an API save does; enum names Sonarr
 stores (`"last"`) become the field's option value (compared without case
 or spaces). Priorities are clamped to 1..50, tags mapped. Keys and
 passwords come over; the log never shows them (a db-test checks).
+
+## 2026-12-08: Step 11f, the import on the command line (cloud session)
+`sonarr-rs --import-sonarr <sonarr.db> [--dry-run] [--sqlite <program>]`
+(flags like the binary's other one-off modes; `Mode` lost `Copy`):
+connects, runs `import_run::run_import` (dry run; else settings,
+providers, then series), prints `ImportReport::text` and exits, non-zero
+if any item failed. The plan now lists only quality titles that differ
+(`Existing::quality_titles`). Smoke-tested with the release binary on the
+fixture database: dry run, a run without a TMDB key (settings, Jackett
+and Transmission in; series reported), and a second run (tags reused,
+providers left alone).

@@ -721,7 +721,9 @@ the import converts.
   sonarr-rs's defaults, are updated); tags and root folders are reused;
   series (by TMDB id), indexers and download clients already in sonarr-rs
   are left alone. So an import can be run again.
-- **Two ways in:** `sonarr-rs import-sonarr <sonarr.db> [--dry-run]` on the
-  command line, and a page under Settings that runs the same importer as
-  a queued command and shows the report. The page takes a path on the
+- **Two ways in:** `sonarr-rs --import-sonarr <sonarr.db> [--dry-run]
+  [--sqlite <program>]` on the command line (flags, as the binary's other
+  one-off modes; it prints the report and exits non-zero if an item
+  failed), and a page under Settings that runs the same importer as a
+  queued command and shows the report. The page takes a path on the
   server; the database stays where it is.
