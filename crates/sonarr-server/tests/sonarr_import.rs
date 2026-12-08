@@ -62,13 +62,10 @@ async fn the_dry_run_finds_series_on_tmdb_and_writes_nothing(pool: PgPool) {
             .iter()
             .all(|series| series.item.action == Action::Create)
     );
-    // A fresh sonarr-rs has upstream's quality definitions and default
-    // profiles: Sonarr's same-named profile replaces the default.
-    assert!(
-        plan.quality_definitions
-            .iter()
-            .all(|item| item.action == Action::Update)
-    );
+    // A fresh sonarr-rs has upstream's quality definitions (titles as
+    // Sonarr's here: nothing to rename) and default profiles: Sonarr's
+    // same-named profile replaces the default.
+    assert!(plan.quality_definitions.is_empty());
     assert_eq!(plan.quality_profiles[0].action, Action::Update);
     let seen = fake.seen();
     assert_eq!(

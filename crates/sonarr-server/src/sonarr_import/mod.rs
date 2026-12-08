@@ -7,6 +7,7 @@ pub mod apply_settings;
 pub mod dry_run;
 pub mod episode_match;
 pub mod import_plan;
+pub mod import_run;
 pub mod sonarr_model;
 pub mod sqlite_reader;
 #[cfg(any(test, feature = "db-tests"))]

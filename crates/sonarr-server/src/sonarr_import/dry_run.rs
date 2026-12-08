@@ -51,10 +51,10 @@ pub async fn existing(pool: &PgPool) -> Result<Existing, sonarr_db::sqlx::Error>
             .into_iter()
             .map(|folder| folder.path)
             .collect(),
-        quality_ids: sonarr_db::profiles::quality_definitions(pool)
+        quality_titles: sonarr_db::profiles::quality_definitions(pool)
             .await?
             .into_iter()
-            .map(|definition| definition.quality.id)
+            .map(|definition| (definition.quality.id, definition.title))
             .collect(),
         custom_formats: sonarr_db::profiles::custom_formats(pool)
             .await?

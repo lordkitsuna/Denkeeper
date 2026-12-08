@@ -20,11 +20,19 @@ use tracing_subscriber::util::SubscriberInitExt;
 
 const USAGE: &str = "\
 Usage: sonarr-rs [--config <file>] [--print-api-key | --reset-password]
+       sonarr-rs [--config <file>] --import-sonarr <sonarr.db> [--dry-run] [--sqlite <program>]
 
 Options:
   -c, --config <file>  TOML config file (also SONARR_RS_CONFIG)
       --print-api-key  Print the API key (creating it if needed) and exit
       --reset-password Give the web UI account a new password, print it and exit
+      --import-sonarr <sonarr.db>
+                       Import series, settings, indexers and download clients
+                       from a Sonarr database (read only), print what happened
+                       and exit; needs the sqlite3 program and a TMDB key
+      --dry-run        With --import-sonarr: only print what would happen
+      --sqlite <program>
+                       The sqlite3 program to read with (default: sqlite3)
   -h, --help           Show this help
   -V, --version        Show the version
 
@@ -45,7 +53,7 @@ enum Command {
 }
 
 /// What `Run` does once the database is open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Mode {
     Serve,
     /// How scripts and users without the UI find the key.
@@ -53,6 +61,12 @@ enum Mode {
     /// The way back in when the UI password is lost (upstream offers a reset
     /// token flow; a shell on the host is simpler here).
     ResetPassword,
+    /// Import a Sonarr database (D35).
+    ImportSonarr {
+        database: PathBuf,
+        dry_run: bool,
+        sqlite: String,
+    },
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
@@ -60,12 +74,23 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
     let mut mode = Mode::Serve;
+    let mut import: Option<PathBuf> = None;
+    let mut dry_run = false;
+    let mut sqlite = "sqlite3".to_owned();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "--print-api-key" => mode = Mode::PrintApiKey,
             "--reset-password" => mode = Mode::ResetPassword,
+            "--import-sonarr" => {
+                let path = args
+                    .next()
+                    .ok_or("--import-sonarr needs the sonarr.db path")?;
+                import = Some(PathBuf::from(path));
+            }
+            "--dry-run" => dry_run = true,
+            "--sqlite" => sqlite = args.next().ok_or("--sqlite needs a program")?,
             "-V" | "--version" => return Ok(Command::Version),
             "-c" | "--config" => {
                 let path = args.next().ok_or("--config needs a file path")?;
@@ -76,6 +101,20 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 None => return Err(format!("unknown argument: {other}")),
             },
         }
+    }
+    match import {
+        Some(database) => {
+            if mode != Mode::Serve {
+                return Err("--import-sonarr can't be combined with that".to_owned());
+            }
+            mode = Mode::ImportSonarr {
+                database,
+                dry_run,
+                sqlite,
+            };
+        }
+        None if dry_run => return Err("--dry-run goes with --import-sonarr".to_owned()),
+        None => {}
     }
     Ok(Command::Run { config, mode })
 }
@@ -123,7 +162,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
     // Logs go to stderr so stdout carries only requested output
     // (`--print-api-key`), safe to capture in scripts. While serving they
     // also go to a daily file in the log folder (D33).
-    let (log_files, file_layer, _file_guard) = match log_folder(&config, mode) {
+    let (log_files, file_layer, _file_guard) = match log_folder(&config, &mode) {
         Some((files, appender)) => {
             let (writer, guard) = tracing_appender::non_blocking(appender);
             let layer = tracing_subscriber::fmt::layer()
@@ -203,9 +242,8 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
                 }
                 return Ok(());
             }
-            Mode::Serve => {}
+            Mode::Serve | Mode::ImportSonarr { .. } => {}
         }
-        initial_user(database.pool(), &config).await?;
 
         let tmdb = match &config.metadata.tmdb_api_key {
             Some(key) => {
@@ -222,6 +260,31 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
                 None
             }
         };
+        if let Mode::ImportSonarr {
+            database: sonarr_db,
+            dry_run,
+            sqlite,
+        } = &mode
+        {
+            let report = sonarr_server::sonarr_import::import_run::run_import(
+                database.pool(),
+                tmdb.as_deref(),
+                sonarr_db,
+                sqlite,
+                *dry_run,
+            )
+            .await
+            .context("importing from Sonarr")?;
+            println!("{}", report.text());
+            // Scripts see a partial import as a failure.
+            let failures = report.log.as_ref().map_or(0, |log| log.failures);
+            if failures > 0 {
+                anyhow::bail!("{failures} item(s) of the Sonarr import failed");
+            }
+            return Ok(());
+        }
+        initial_user(database.pool(), &config).await?;
+
         let mut registry = sonarr_server::commands::registry(database.pool().clone(), tmdb.clone());
         sonarr_server::commands::register_log_archive(&mut registry, log_files.clone());
         sonarr_server::commands::register_history_archive(
@@ -311,11 +374,11 @@ async fn shutdown_signal() {
 /// stderr (logging isn't up yet).
 fn log_folder(
     config: &Config,
-    mode: Mode,
+    mode: &Mode,
 ) -> Option<(LogFiles, tracing_appender::rolling::RollingFileAppender)> {
     use sonarr_server::logs::log_files::{FILE_PREFIX, FILE_SUFFIX};
 
-    if mode != Mode::Serve {
+    if *mode != Mode::Serve {
         return None;
     }
     let directory = config.log.directory.clone()?;
@@ -427,6 +490,34 @@ mod tests {
                 mode: Mode::ResetPassword,
                 ..
             })
+        ));
+        assert!(args(&["--import-sonarr"]).is_err());
+        assert!(args(&["--dry-run"]).is_err(), "a dry run of nothing");
+        assert!(args(&["--import-sonarr", "/a.db", "--print-api-key"]).is_err());
+    }
+
+    #[test]
+    fn import_takes_its_options_in_any_order() {
+        match args(&["--dry-run", "--import-sonarr", "/var/lib/sonarr/sonarr.db"]) {
+            Ok(Command::Run {
+                mode:
+                    Mode::ImportSonarr {
+                        database,
+                        dry_run,
+                        sqlite,
+                    },
+                ..
+            }) => {
+                assert_eq!(database, PathBuf::from("/var/lib/sonarr/sonarr.db"));
+                assert!(dry_run);
+                assert_eq!(sqlite, "sqlite3");
+            }
+            _ => panic!("should parse"),
+        }
+        assert!(matches!(
+            args(&["--import-sonarr", "/a.db", "--sqlite", "/opt/sqlite3"]),
+            Ok(Command::Run { mode: Mode::ImportSonarr { dry_run: false, ref sqlite, .. }, .. })
+                if sqlite == "/opt/sqlite3"
         ));
     }
 }

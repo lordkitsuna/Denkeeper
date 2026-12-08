@@ -85,8 +85,8 @@ pub struct ImportPlan {
 pub struct Existing {
     pub tag_labels: BTreeSet<String>,
     pub root_folders: BTreeSet<String>,
-    /// Quality ids with a definition.
-    pub quality_ids: BTreeSet<i32>,
+    /// Each quality's definition title, by quality id.
+    pub quality_titles: std::collections::BTreeMap<i32, String>,
     pub custom_formats: BTreeSet<String>,
     pub quality_profiles: BTreeSet<String>,
     pub series_tmdb_ids: BTreeSet<i64>,
@@ -140,17 +140,20 @@ pub fn plan_import(
                 PlanItem::create(path)
             });
     }
+    // Only titles that differ: v4's sizes go into the imported profiles.
     for definition in &data.quality_definitions {
-        plan.quality_definitions
-            .push(if existing.quality_ids.contains(&definition.quality_id) {
-                PlanItem {
-                    name: definition.title.clone(),
-                    action: Action::Update,
-                    note: Some("its title; v4 sizes go into the imported profiles".to_owned()),
-                }
-            } else {
-                PlanItem::skip(&definition.title, "a quality sonarr-rs doesn't know")
-            });
+        match existing.quality_titles.get(&definition.quality_id) {
+            Some(title) if *title == definition.title => {}
+            Some(title) => plan.quality_definitions.push(PlanItem {
+                name: definition.title.clone(),
+                action: Action::Update,
+                note: Some(format!("renamed from {title}")),
+            }),
+            None => plan.quality_definitions.push(PlanItem::skip(
+                &definition.title,
+                "a quality sonarr-rs doesn't know",
+            )),
+        }
     }
     let replace = |list: &BTreeSet<String>, name: &str| {
         if list
@@ -379,7 +382,7 @@ mod tests {
             return;
         };
         let existing = Existing {
-            quality_ids: [1, 3].into(),
+            quality_titles: [(1, "SDTV".to_owned()), (3, "WEBDL-1080p (old)".to_owned())].into(),
             ..Existing::default()
         };
         let plan = plan_import(&data, &existing, &resolved());
@@ -387,7 +390,8 @@ mod tests {
         assert_eq!(actions(&plan.tags), [Action::Create, Action::Create]);
         assert_eq!(
             actions(&plan.quality_definitions),
-            [Action::Update, Action::Update]
+            [Action::Update],
+            "only the title that differs"
         );
         assert_eq!(actions(&plan.custom_formats), [Action::Create]);
         assert_eq!(actions(&plan.quality_profiles), [Action::Create]);

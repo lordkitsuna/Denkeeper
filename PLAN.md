@@ -842,7 +842,8 @@ blocklist).
   TMDB), season and episode monitoring, episode files.
 - 11e (done): indexers and download clients, read and validated as the
   API saves them.
-- 11f: `sonarr-rs import-sonarr <sonarr.db> [--dry-run]`.
+- 11f (done): `sonarr-rs --import-sonarr <sonarr.db> [--dry-run]
+  [--sqlite <program>]`.
 - 11g: Settings > Import: a path, a dry run shown as a report, then
   import, as a queued command.
 

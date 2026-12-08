@@ -35,7 +35,7 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (Sonarr import 11e): fmt clean, clippy 0 warnings, 315 tests
+Baseline (Sonarr import 11f): fmt clean, clippy 0 warnings, 316 tests
 passed (9 adds zstd_frames 2, log_archive 2, log_files 4, config 1
 unit), 0 failed. Database suites: sonarr-db 35 (commands 15, downloads
 4, library 13, profiles 3), sonarr-metadata refresh 7, api_v5 40, ui 17,
@@ -69,7 +69,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
 
 ## Codebase map
 - `crates/sonarr-server/`: the `sonarr-rs` binary and its library.
-  - `src/main.rs`: arguments, logging, runtime, SIGINT/SIGTERM.
+  - `src/main.rs`: arguments (`--print-api-key`, `--reset-password`,
+    `--import-sonarr`), logging, runtime, SIGINT/SIGTERM.
   - `src/config.rs`: TOML file plus `SONARR_RS_*` environment overrides.
   - `src/listen.rs`: Unix socket (stale-file handling, mode, `SocketFile` cleanup) and TCP binding.
   - `src/server.rs`: serves one router on every listener, graceful shutdown.
@@ -136,7 +137,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     formats, profiles; `IdMap`, `ImportLog`), `episode_match.rs` (Sonarr's
     episodes to ours), `apply_library.rs` (series added and refreshed,
     monitoring, files), `apply_providers.rs` (indexers and download
-    clients, validated as the API saves them), `test_fixture.rs` (the owner's v4 schema,
+    clients, validated as the API saves them), `import_run.rs` (a whole
+    import and its report; `--import-sonarr`), `test_fixture.rs` (the owner's v4 schema,
     `tests/fixtures/sonarr-v4-schema.sql`, with sample rows).
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).
   - `src/api/`: `/api` routes: `router.rs` (route table, key check),
