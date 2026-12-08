@@ -1,6 +1,6 @@
 //! [`Transmission`]: upstream's `TransmissionBase` and `Transmission`.
 
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::Map;
 use serde_json::Value;
@@ -9,6 +9,7 @@ use sonarr_provider::SettingsFailure;
 use tokio::sync::OnceCell;
 
 use crate::AddRequest;
+use crate::ClientFolders;
 use crate::DownloadClientError;
 use crate::DownloadClientItem;
 use crate::DownloadItemStatus;
@@ -83,6 +84,29 @@ impl Transmission {
             config: config.as_ref(),
             torrents: &torrents,
         }))
+    }
+
+    /// The category or directory folder, when one is set, and the
+    /// incomplete folder, when it's on.
+    pub(crate) async fn folders(&self) -> Result<ClientFolders, DownloadClientError> {
+        let supports_labels = self.supports_labels().await?;
+        let completed = self.download_directory(supports_labels).await?;
+        let config = self.rpc.config().await?;
+        let incomplete = config
+            .incomplete_dir
+            .filter(|dir| config.incomplete_dir_enabled && !dir.trim().is_empty());
+        let all_names = self
+            .rpc
+            .torrents()
+            .await?
+            .into_iter()
+            .map(|torrent| torrent.name)
+            .collect();
+        Ok(ClientFolders {
+            completed,
+            incomplete,
+            all_names,
+        })
     }
 
     pub(crate) async fn add(&self, request: &AddRequest) -> Result<String, DownloadClientError> {
@@ -335,6 +359,13 @@ fn client_items(context: &ItemsContext<'_>) -> Vec<DownloadClientItem> {
             remaining_size: torrent.left_until_done,
             remaining_time: remaining_time(torrent.eta),
             seed_ratio: Some(seed_ratio),
+            added: u64::try_from(torrent.added_date)
+                .ok()
+                .filter(|seconds| *seconds > 0)
+                .map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds)),
+            seeding_time: u64::try_from(torrent.seconds_seeding)
+                .ok()
+                .map(Duration::from_secs),
             status,
             message,
             can_be_removed,

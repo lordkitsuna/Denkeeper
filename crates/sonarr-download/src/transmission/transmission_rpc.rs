@@ -29,6 +29,7 @@ const TORRENT_FIELDS: &[&str] = &[
     "status",
     "secondsDownloading",
     "secondsSeeding",
+    "addedDate",
     "errorString",
     "uploadedEver",
     "downloadedEver",
@@ -55,6 +56,8 @@ pub(crate) struct TransmissionTorrent {
     pub eta: i64,
     pub status: i64,
     pub seconds_seeding: i64,
+    /// Unix seconds.
+    pub added_date: i64,
     pub error_string: Option<String>,
     pub downloaded_ever: i64,
     pub uploaded_ever: i64,
@@ -87,6 +90,11 @@ pub(crate) struct TransmissionConfig {
     pub seed_ratio_limited: bool,
     #[serde(rename = "idle-seeding-limit-enabled")]
     pub idle_seeding_limit_enabled: bool,
+    /// Where torrents sit while downloading, when it's on.
+    #[serde(rename = "incomplete-dir")]
+    pub incomplete_dir: Option<String>,
+    #[serde(rename = "incomplete-dir-enabled")]
+    pub incomplete_dir_enabled: bool,
 }
 
 #[derive(Deserialize)]

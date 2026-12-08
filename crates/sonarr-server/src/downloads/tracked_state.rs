@@ -125,6 +125,8 @@ mod tests {
             remaining_size: 0,
             remaining_time: None,
             seed_ratio: None,
+            added: None,
+            seeding_time: None,
             status,
             message: None,
             can_be_removed: false,

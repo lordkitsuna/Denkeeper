@@ -700,3 +700,23 @@ Found importing the owner's library: Sonarr kept TMDB id 301014 for
 TMDB answers 404 for Sonarr's id, `add_series` finds the series again by
 its TVDB, then IMDb, id, logs the swap, and records the id it used.
 Test: `a_stale_tmdb_id_is_found_again_by_tvdb_id`.
+
+## 2026-12-08: Step 12a, the download cleanup list (cloud session)
+D15's list, read-only. `DownloadClientItem` gains `added` (Transmission's
+`addedDate`) and `seeding_time`; `DownloadClient::folders()` returns the
+set directory or Transmission 3 category folder (`None` when only a
+label or nothing is set, since Transmission's own folder holds others'
+downloads), the incomplete folder when enabled, and every torrent's
+name. `sonarr_db::downloads::download_outcomes` counts each listed
+download's imported files and those still in the library;
+`library_file_paths` gives every episode file's path.
+`downloads/cleanup.rs`: `reason_for` (superseded, removed from the
+library, never imported, unknown; nothing while downloading or still
+the queue's), `cleanup_list` over enabled clients, and a blocking pass
+that drops anything hardlinked to a library file (device and inode) and
+lists leftovers in the folders (hidden files and names of any torrent,
+`.part` stripped, are skipped). A client that doesn't answer or a
+folder this machine can't read is reported, not an error. Tests: the
+reasons; hardlinks, owned and stray entries on a temp folder; the fake
+Transmission's folders and the new item fields; the outcomes as files
+are upgraded and the series deleted.

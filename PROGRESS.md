@@ -41,5 +41,7 @@ clients, 11f `--import-sonarr` on the command line, 11g the
 Settings > Import page: step 11 is complete. Tested on the owner's real
 Sonarr v4 database (528 series): the reader names its columns, the plan
 no longer doubles a year in the title, and only rows that do something
-are reported as not imported. Next: one of the later
-steps (PLAN.md) as the owner picks; cutoff unmet search is first.
+are reported as not imported; episodes match by a unique title first;
+a stale TMDB id is found again by TVDB or IMDb id. Step 12, download
+folder cleanup (D15): 12a the read-only list. Next: 12b, the page and
+removal.

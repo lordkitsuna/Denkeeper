@@ -1,0 +1,61 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT t.download_id, t.state,\n               t.series_id IS NOT NULL AS \"has_series!\",\n               count(*) FILTER (WHERE f.state = 'imported') AS \"imported!\",\n               count(*) FILTER (WHERE f.state = 'imported' AND f.episode_file_id IS NOT NULL)\n                   AS \"in_library!\"\n        FROM tracked_downloads t\n        LEFT JOIN download_files f ON f.tracked_download_id = t.id\n        WHERE t.download_client_id = $1 AND t.gone_at IS NULL\n        GROUP BY t.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "has_series!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "imported!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "in_library!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "3d87cae46b50d698e530b30cf3d31c4c15d5e42d9754f0faa80594a07c4bff56"
+}

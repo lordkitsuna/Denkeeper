@@ -5,8 +5,8 @@ use serde_json::Value;
 use sonarr_provider::SettingsFailure;
 
 use crate::DownloadClientError;
-use crate::DownloadClientItem;
 use crate::transmission::Transmission;
+use crate::{ClientFolders, DownloadClientItem};
 
 /// A client built from its stored definition. One variant per
 /// implementation this build has.
@@ -73,6 +73,13 @@ impl DownloadClient {
     pub async fn items(&self) -> Result<Vec<DownloadClientItem>, DownloadClientError> {
         match self {
             Self::Transmission(client) => client.items().await,
+        }
+    }
+
+    /// Where the client keeps downloads (D15's cleanup list).
+    pub async fn folders(&self) -> Result<ClientFolders, DownloadClientError> {
+        match self {
+            Self::Transmission(client) => client.folders().await,
         }
     }
 
