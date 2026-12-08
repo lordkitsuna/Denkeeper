@@ -373,3 +373,17 @@ messages on the form; delete keeps files on disk. `/add/new` looks up TMDB
 and adds with root folder, monitor option, profile, series type, season
 folders and search on add, without script (`<details>`). The index links
 to the details.
+
+## 2026-12-07: Step 8c, activity pages and live updates (cloud session)
+Migration 15: statement triggers on `tracked_downloads`, `history` and
+`blocklist` notify `sonarr_ui` with the topic. `LiveEvents` listens (with
+`sonarr_commands`, as `commands`), reconnecting after failures, and `GET
+/events` streams the topics as SSE (data repeats the topic, since browsers
+drop events without data; `X-Accel-Buffering: no`; a closing message at
+shutdown ends every stream so graceful shutdown isn't held). Pages mark a
+`data-live` block, which the script refetches (debounced, not while a menu
+is open). Queue: upstream's status cell, series and episodes (seasons for
+packs), release, quality, client, progress, time left, status messages,
+remove with removal and blocklist choices. History: event labels, a detail
+line from the data (indexer and client, imported path, reason), paged.
+Blocklist: paged, remove, Clear. Wanted pages moved to 8d.

@@ -6,8 +6,10 @@ use axum::Router;
 use axum::middleware;
 use axum::routing;
 
+use crate::ui::activity_pages;
 use crate::ui::add_series_page;
 use crate::ui::assets;
+use crate::ui::live_events;
 use crate::ui::other_pages;
 use crate::ui::page_frame;
 use crate::ui::series_details_page;
@@ -18,7 +20,13 @@ use crate::ui::ui_access;
 use crate::ui::ui_state::UiState;
 
 /// Sidebar pages with their own handlers.
-const BUILT: &[&str] = &["/series", "/add/new"];
+const BUILT: &[&str] = &[
+    "/series",
+    "/add/new",
+    "/activity/queue",
+    "/activity/history",
+    "/activity/blocklist",
+];
 
 /// The UI router. Its fallback is the UI's 404 page; the caller keeps
 /// `/api` and `/ping` ahead of it.
@@ -50,6 +58,25 @@ pub fn router(ui: UiState) -> Router {
             "/series/{slug}/delete",
             routing::get(series_edit_page::show_delete).post(series_edit_page::delete),
         )
+        .route("/activity/queue", routing::get(activity_pages::queue))
+        .route(
+            "/activity/queue/{id}/remove",
+            routing::post(activity_pages::remove_from_queue),
+        )
+        .route("/activity/history", routing::get(activity_pages::history))
+        .route(
+            "/activity/blocklist",
+            routing::get(activity_pages::blocklist),
+        )
+        .route(
+            "/activity/blocklist/clear",
+            routing::post(activity_pages::clear_blocklist),
+        )
+        .route(
+            "/activity/blocklist/{id}/remove",
+            routing::post(activity_pages::remove_from_blocklist),
+        )
+        .route("/events", routing::get(live_events::stream))
         .route(
             "/add/new",
             routing::get(add_series_page::show).post(add_series_page::add),

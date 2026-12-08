@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Queue</h1><span class="count">{{ pager.total }}</span></div>
+<div class="content" data-live="queue">
+  {% if rows.is_empty() %}
+  <div class="empty"><h2>Queue is empty</h2></div>
+  {% else %}
+  <div class="table-scroll">
+  <table class="list">
+    <thead>
+      <tr><th>Status</th><th>Series</th><th>Episode</th><th>Release</th><th>Quality</th><th class="hide-small">Client</th><th>Progress</th><th class="hide-small">Time Left</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td><span class="badge {{ row.status_kind }}">{{ row.status }}</span>
+          {% for message in row.messages %}<div class="row-message">{{ message }}</div>{% endfor %}
+        </td>
+        <td>{% if let Some(series) = row.series %}<a href="{{ series.href }}">{{ series.title }}</a>{% else %}<span class="muted">Unknown</span>{% endif %}</td>
+        <td>{{ row.episodes }}</td>
+        <td class="release-title">{{ row.title }}</td>
+        <td>{{ row.quality }}</td>
+        <td class="hide-small">{{ row.client }} <span class="muted">({{ row.protocol }})</span></td>
+        <td>
+          <div class="progress" title="{{ row.progress }}% of {{ row.size }}">
+            <span class="bar primary" style="width: {{ row.progress }}%"></span>
+            <span class="label">{{ row.progress }}%</span>
+          </div>
+        </td>
+        <td class="hide-small">{{ row.time_left }}</td>
+        <td class="narrow">
+          <details class="row-menu">
+            <summary class="icon-button" title="Remove" aria-label="Remove {{ row.title }}">&#10005;</summary>
+            <form action="{{ action }}/{{ row.id }}/remove" method="post" class="popover">
+              <div class="field">
+                <label>Removal</label>
+                <select name="removalMethod">
+                  <option value="removeFromClient" selected>Remove from download client</option>
+                  <option value="ignore">Ignore download (keep it in the client)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Blocklist release</label>
+                <select name="blocklistMethod">
+                  <option value="doNotBlocklist" selected>Do not blocklist</option>
+                  <option value="blocklistAndSearch">Blocklist and search</option>
+                  <option value="blocklistOnly">Blocklist only</option>
+                </select>
+              </div>
+              <button class="button danger" type="submit">Remove</button>
+            </form>
+          </details>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% include "pager.html" %}
+  {% endif %}
+</div>
+{% endblock %}

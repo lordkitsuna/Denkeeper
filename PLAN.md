@@ -587,9 +587,9 @@ Sub-steps, each its own PR (stacked):
 - 8b, series: series detail (seasons, episodes, files, monitoring, search
   buttons), add series (lookup, root folder, profile), edit and delete;
   posters cached from TMDB.
-- 8c, activity and wanted: queue with live progress (SSE), history,
-  blocklist, wanted missing; manual actions (remove, blocklist, grab).
-- 8d, settings: media management (root folders), profiles, quality
+- 8c, activity: queue with live progress (SSE), history, blocklist;
+  manual actions (remove, blocklist).
+- 8d, wanted (missing, cutoff unmet; with their API routes) and settings: media management (root folders), profiles, quality
   definitions, custom formats, indexers, download clients, general (auth,
   API key).
 - 8e, system and calendar: status, tasks, queued commands, calendar.
@@ -647,6 +647,25 @@ Upstream: `frontend/src/Series/Details/*`, `AddSeries/AddNewSeries/*`,
   locally waits for a data directory.
 - Tests: detail page content, toggles, commands queued, edit with a
   validation error, delete, add through the fake TMDB.
+
+### Step 8c: activity pages and live updates (done)
+Upstream: `frontend/src/Activity/{Queue,History,Blocklist}/*`.
+Wanted pages move to 8d with their API routes (`/api/v5/wanted/*` isn't
+served yet).
+- Migration: statement-level triggers notify `sonarr_ui` with `queue`,
+  `history` or `blocklist`; a listener fans them out (and command changes
+  as `commands`) to `GET /events` as Server-Sent Events, with keep-alives,
+  `X-Accel-Buffering: no`, streams ended at shutdown.
+- Queue: status (tracked state for finished downloads, else the client's),
+  series, episodes or seasons, release, quality, client, progress, time
+  left, status messages; remove per row with upstream's removal and
+  blocklist choices (`DELETE /api/v5/queue/{id}`). Refreshed live.
+- History (newest first, paged by 50): event, series, episode, source
+  title with a detail line, quality, date. Blocklist: paged, remove per
+  row, Clear (`ClearBlocklist`). First pages refresh live.
+- Tests: pages over a real grab (fake indexer and Transmission), remove
+  with blocklist, blocklist removal; notifications reach `/events`; the
+  stream ends at shutdown.
 
 ## Later steps (order to be confirmed)
 Then: download folder cleanup (D15); more download
