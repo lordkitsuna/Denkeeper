@@ -6,16 +6,18 @@ use std::collections::HashMap;
 
 use axum::Json;
 use axum::extract::{Path, RawQuery, State};
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::Utc;
 use sonarr_api::{EpisodeResource, PagingResource};
-use sonarr_db::library::{self, EpisodeFilter, WantedCandidate};
+use sonarr_db::library::{
+    self, CutoffQualities, EpisodeFilter, WantedFilter, WantedOrder, WantedSort,
+};
+use sonarr_parser::quality::{Quality, QualityModel};
 use sonarr_profiles::QualityProfile;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::query::Query;
 use crate::api::series_resources;
-use crate::search::profile_specs;
 
 /// Upstream's allowed sort keys (`quality` only for cutoff unmet).
 const MISSING_SORT_KEYS: &[&str] = &[
@@ -91,42 +93,49 @@ impl WantedQuery {
         })
     }
 
-    /// Upstream's filters other than missing/cutoff themselves.
-    fn keeps(&self, candidate: &WantedCandidate) -> bool {
-        let monitored = candidate.episode_monitored && candidate.series_monitored;
-        monitored == self.monitored
-            && (self.include_specials || candidate.season_number >= 1)
-            && (self.series_ids.is_empty() || self.series_ids.contains(&candidate.series_id))
-            && (self.quality_profile_ids.is_empty()
-                || self
-                    .quality_profile_ids
-                    .contains(&candidate.quality_profile_id))
-            && (self.series_types.is_empty()
-                || self
-                    .series_types
-                    .iter()
-                    .any(|kind| kind.eq_ignore_ascii_case(&candidate.series_type)))
+    fn filter(&self) -> WantedFilter {
+        WantedFilter {
+            monitored: self.monitored,
+            include_specials: self.include_specials,
+            series_ids: self.series_ids.clone(),
+            quality_profile_ids: self.quality_profile_ids.clone(),
+            series_types: self.series_types.clone(),
+            qualities: self.qualities.clone(),
+        }
+    }
+
+    fn order(&self) -> WantedOrder {
+        let page_size = i64::from(self.page_size);
+        WantedOrder {
+            sort: match self.sort_key {
+                "episodes.lastSearchTime" => WantedSort::LastSearchTime,
+                "series.sortTitle" => WantedSort::SeriesSortTitle,
+                "quality" => WantedSort::Quality,
+                _ => WantedSort::AiredAt,
+            },
+            descending: self.descending,
+            limit: page_size,
+            offset: (i64::from(self.page) - 1).saturating_mul(page_size),
+        }
     }
 }
 
-/// Upstream's `AirDateUtc + Series.Runtime <= now`: over by now.
-fn has_aired(candidate: &WantedCandidate, now: DateTime<Utc>) -> bool {
-    candidate
-        .aired_at()
-        .is_some_and(|aired| aired + TimeDelta::minutes(i64::from(candidate.series_runtime)) <= now)
-}
-
-/// The file's quality id when it's below its profile's cutoff (upstream's
-/// `QualitiesBelowCutoff`: quality only, custom formats aside).
-fn below_cutoff(
-    candidate: &WantedCandidate,
-    profiles: &HashMap<i32, QualityProfile>,
-) -> Option<i32> {
-    let profile = profiles.get(&candidate.quality_profile_id)?;
-    let quality = profile_specs::file_quality(candidate.file_quality.as_ref()?)?;
-    profile
-        .quality_cutoff_not_met(&quality, None)
-        .then_some(quality.quality.id)
+/// Every `(profile, quality)` pair whose file would be below the profile's
+/// cutoff (upstream's `QualitiesBelowCutoff`: quality only, custom formats
+/// aside), with the quality's rank in the profile for the `quality` sort.
+fn cutoff_qualities(profiles: &[QualityProfile]) -> CutoffQualities {
+    let mut below = CutoffQualities::default();
+    for profile in profiles {
+        for quality in Quality::ALL {
+            if profile.quality_cutoff_not_met(&QualityModel::new(quality), None) {
+                let rank = profile.index_of(quality.id, false).index;
+                below.profile_ids.push(profile.id);
+                below.quality_ids.push(quality.id);
+                below.ranks.push(i32::try_from(rank).unwrap_or(i32::MAX));
+            }
+        }
+    }
+    below
 }
 
 async fn page(
@@ -134,64 +143,17 @@ async fn page(
     list: List,
     query: WantedQuery,
 ) -> Result<PagingResource<EpisodeResource>, ApiError> {
-    let now = Utc::now();
-    let candidates = library::wanted_candidates(&api.pool, list == List::Cutoff).await?;
-    let profiles: HashMap<i32, QualityProfile> = sonarr_db::profiles::quality_profiles(&api.pool)
-        .await?
-        .into_iter()
-        .map(|profile| (profile.id, profile))
-        .collect();
-    // (candidate, quality rank for the `quality` sort)
-    let mut chosen: Vec<(&WantedCandidate, usize)> = Vec::new();
-    for candidate in &candidates {
-        if !query.keeps(candidate) {
-            continue;
-        }
-        match list {
-            List::Missing if has_aired(candidate, now) => chosen.push((candidate, 0)),
-            List::Missing => {}
-            List::Cutoff => {
-                let Some(quality) = below_cutoff(candidate, &profiles) else {
-                    continue;
-                };
-                if !query.qualities.is_empty() && !query.qualities.contains(&quality) {
-                    continue;
-                }
-                let rank = profiles
-                    .get(&candidate.quality_profile_id)
-                    .map_or(0, |profile| profile.index_of(quality, false).index);
-                chosen.push((candidate, rank));
-            }
-        }
-    }
-    chosen.sort_by(|(a, rank_a), (b, rank_b)| {
-        let order = match query.sort_key {
-            "episodes.lastSearchTime" => a.last_search_time.cmp(&b.last_search_time),
-            "series.sortTitle" => a
-                .series_sort_title
-                .cmp(&b.series_sort_title)
-                .then(a.aired_at().cmp(&b.aired_at())),
-            "quality" => rank_a.cmp(rank_b),
-            _ => a.aired_at().cmp(&b.aired_at()),
-        }
-        .then(a.episode_id.cmp(&b.episode_id));
-        if query.descending {
-            order.reverse()
-        } else {
-            order
-        }
-    });
-    let total = chosen.len();
-    let skip =
-        usize::try_from((query.page - 1).saturating_mul(query.page_size)).unwrap_or(usize::MAX);
-    let take = usize::try_from(query.page_size).unwrap_or(usize::MAX);
-    let ids: Vec<i32> = chosen
-        .iter()
-        .skip(skip)
-        .take(take)
-        .map(|(candidate, _)| candidate.episode_id)
-        .collect();
-    let records = resources(api, &ids, query.include_series).await?;
+    let filter = query.filter();
+    let order = query.order();
+    let below = match list {
+        List::Missing => CutoffQualities::default(),
+        List::Cutoff => cutoff_qualities(&sonarr_db::profiles::quality_profiles(&api.pool).await?),
+    };
+    let found = match list {
+        List::Missing => library::missing_page(&api.pool, &filter, order, Utc::now()).await?,
+        List::Cutoff => library::cutoff_page(&api.pool, &filter, &below, order).await?,
+    };
+    let records = resources(api, &found.episode_ids, query.include_series).await?;
     Ok(PagingResource {
         page: query.page,
         page_size: query.page_size,
@@ -202,7 +164,7 @@ async fn page(
             "ascending"
         }
         .to_owned(),
-        total_records: i32::try_from(total).unwrap_or(i32::MAX),
+        total_records: i32::try_from(found.total).unwrap_or(i32::MAX),
         records,
     })
 }
@@ -273,33 +235,30 @@ pub async fn episode(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn candidate(aired: &str, runtime: i32) -> WantedCandidate {
-        WantedCandidate {
-            episode_id: 1,
-            series_id: 1,
-            season_number: 1,
-            air_date: None,
-            air_date_utc: Some(aired.parse().unwrap()),
-            series_runtime: runtime,
-            last_search_time: None,
-            episode_monitored: true,
-            series_monitored: true,
-            series_sort_title: "t".to_owned(),
-            quality_profile_id: 1,
-            series_type: "standard".to_owned(),
-            episode_file_id: None,
-            file_quality: None,
-        }
-    }
+    use sonarr_profiles::default_profiles;
 
     #[test]
-    fn an_episode_is_missing_once_it_has_finished_airing() {
-        let now: DateTime<Utc> = "2026-01-01T20:30:00Z".parse().unwrap();
-        assert!(has_aired(&candidate("2026-01-01T20:00:00Z", 30), now));
-        assert!(
-            !has_aired(&candidate("2026-01-01T20:01:00Z", 30), now),
-            "still on air"
+    fn qualities_below_the_cutoff_carry_their_rank() {
+        let mut profile = default_profiles()
+            .into_iter()
+            .find(|profile| profile.name == "HD - 720p/1080p")
+            .unwrap();
+        profile.id = 7;
+        let below = cutoff_qualities(std::slice::from_ref(&profile));
+        let rank = |quality: Quality| {
+            below
+                .quality_ids
+                .iter()
+                .position(|id| *id == quality.id)
+                .map(|at| below.ranks[at])
+        };
+        assert_eq!(
+            rank(Quality::SDTV),
+            Some(i32::try_from(profile.index_of(Quality::SDTV.id, false).index).unwrap()),
+            "SDTV is below an HDTV-720p cutoff, at its place in the profile"
         );
+        assert_eq!(rank(Quality::HDTV_720P), None, "the cutoff itself is met");
+        assert_eq!(rank(Quality::BLURAY_1080P), None, "above the cutoff is met");
+        assert!(below.profile_ids.iter().all(|id| *id == 7), "one profile");
     }
 }

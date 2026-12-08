@@ -1,63 +1,228 @@
-//! What upstream's Wanted lists (`wanted/missing`, `wanted/cutoff`) choose
-//! from: every episode the display ordering numbers, with what filtering,
-//! sorting and the cutoff check need (D16; the choosing is the API's).
+//! Upstream's Wanted lists (`wanted/missing`, `wanted/cutoff`;
+//! `EpisodeRepository.EpisodesWithoutFiles`, `EpisodeCutoffService`):
+//! filtered, sorted and paged in SQL over episodes the display ordering
+//! numbers (D16, D34). Which qualities are below a profile's cutoff is the
+//! caller's to say (`CutoffQualities`).
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct WantedCandidate {
-    pub episode_id: i32,
-    pub series_id: i32,
-    pub season_number: i32,
-    pub air_date: Option<NaiveDate>,
-    pub air_date_utc: Option<DateTime<Utc>>,
-    /// The series' runtime in minutes (upstream adds it to the air time).
-    pub series_runtime: i32,
-    pub last_search_time: Option<DateTime<Utc>>,
-    pub episode_monitored: bool,
-    pub series_monitored: bool,
-    pub series_sort_title: String,
-    pub quality_profile_id: i32,
-    pub series_type: String,
-    pub episode_file_id: Option<i32>,
-    /// The file's stored `QualityModel`, when there is a file.
-    pub file_quality: Option<serde_json::Value>,
+/// Upstream's filters other than missing/cutoff themselves; empty lists
+/// don't filter.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WantedFilter {
+    /// Episode and series both monitored (`true`), or not both.
+    pub monitored: bool,
+    /// Season 0 too.
+    pub include_specials: bool,
+    pub series_ids: Vec<i32>,
+    pub quality_profile_ids: Vec<i32>,
+    /// Stored series types (`standard`, `daily`, `anime`), lower case.
+    pub series_types: Vec<String>,
+    /// File quality ids (cutoff unmet only).
+    pub qualities: Vec<i32>,
 }
 
-impl WantedCandidate {
-    /// When it aired: the UTC time, else the start of its air date (as
-    /// `EpisodeView::aired_at`).
-    pub fn aired_at(&self) -> Option<DateTime<Utc>> {
-        self.air_date_utc.or_else(|| {
-            self.air_date
-                .and_then(|date| date.and_hms_opt(0, 0, 0))
-                .map(|start| start.and_utc())
-        })
+/// Upstream's sort keys (`Quality` only for cutoff unmet). Ties go by
+/// episode id, in the same direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WantedSort {
+    /// `episodes.airDateUtc`.
+    AiredAt,
+    /// `episodes.lastSearchTime`.
+    LastSearchTime,
+    /// `series.sortTitle`, then air time.
+    SeriesSortTitle,
+    /// The file quality's rank in its profile.
+    Quality,
+}
+
+impl WantedSort {
+    fn key(self) -> &'static str {
+        match self {
+            WantedSort::AiredAt => "aired",
+            WantedSort::LastSearchTime => "searched",
+            WantedSort::SeriesSortTitle => "series",
+            WantedSort::Quality => "quality",
+        }
     }
 }
 
-/// Episodes with a file (`with_file`) or without one.
-pub async fn wanted_candidates(
+/// The `(profile, quality)` pairs below the profile's cutoff, with the
+/// quality's rank in that profile for the `Quality` sort: three columns of
+/// one table, row by row.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CutoffQualities {
+    pub profile_ids: Vec<i32>,
+    pub quality_ids: Vec<i32>,
+    pub ranks: Vec<i32>,
+}
+
+/// Which page, in which order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WantedOrder {
+    pub sort: WantedSort,
+    pub descending: bool,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+/// A page of episode ids, in order, and how many match in all.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WantedPage {
+    pub total: i64,
+    pub episode_ids: Vec<i32>,
+}
+
+/// Missing: numbered episodes no file holds that finished airing by `now`
+/// (upstream's `AirDateUtc + Series.Runtime <= now`).
+///
+/// Two statements: the count, and the page, which walks the
+/// `episodes_missing` index in air order and stops at the page's end
+/// (counting in the same statement would sort every match).
+pub async fn missing_page(
     pool: &PgPool,
-    with_file: bool,
-) -> Result<Vec<WantedCandidate>, sqlx::Error> {
-    sqlx::query_as!(
-        WantedCandidate,
+    filter: &WantedFilter,
+    order: WantedOrder,
+    now: DateTime<Utc>,
+) -> Result<WantedPage, sqlx::Error> {
+    let total = sqlx::query_scalar!(
         r#"
-        SELECT e.id AS episode_id, e.series_id, e.display_season_number AS "season_number!", e.air_date, e.air_date_utc,
-               coalesce(s.runtime, 0) AS "series_runtime!", e.last_search_time,
-               e.monitored AS episode_monitored, s.monitored AS series_monitored,
-               s.sort_title AS series_sort_title, s.quality_profile_id, s.series_type,
-               e.episode_file_id, file.quality AS "file_quality?"
+        SELECT count(*) AS "count!"
         FROM episodes e
         JOIN series s ON s.id = e.series_id
-        LEFT JOIN episode_files file ON file.id = e.episode_file_id
-        WHERE e.display_season_number IS NOT NULL
-          AND (e.episode_file_id IS NOT NULL) = $1
+        WHERE e.episode_file_id IS NULL AND e.display_season_number IS NOT NULL
+          -- The first test can use the index; the second is upstream's rule.
+          AND e.aired_at <= $1
+          AND e.aired_at + make_interval(mins => coalesce(s.runtime, 0)) <= $1
+          AND (e.monitored AND s.monitored) = $2
+          AND ($3 OR e.display_season_number >= 1)
+          AND (cardinality($4::int4[]) = 0 OR e.series_id = ANY($4))
+          AND (cardinality($5::int4[]) = 0 OR s.quality_profile_id = ANY($5))
+          AND (cardinality($6::text[]) = 0 OR s.series_type = ANY($6))
         "#,
-        with_file,
+        now,
+        filter.monitored,
+        filter.include_specials,
+        &filter.series_ids,
+        &filter.quality_profile_ids,
+        &filter.series_types,
+    )
+    .fetch_one(pool)
+    .await?;
+    let episode_ids = sqlx::query_scalar!(
+        r#"
+        SELECT e.id
+        FROM episodes e
+        JOIN series s ON s.id = e.series_id
+        WHERE e.episode_file_id IS NULL AND e.display_season_number IS NOT NULL
+          -- The first test can use the index; the second is upstream's rule.
+          AND e.aired_at <= $1
+          AND e.aired_at + make_interval(mins => coalesce(s.runtime, 0)) <= $1
+          AND (e.monitored AND s.monitored) = $2
+          AND ($3 OR e.display_season_number >= 1)
+          AND (cardinality($4::int4[]) = 0 OR e.series_id = ANY($4))
+          AND (cardinality($5::int4[]) = 0 OR s.quality_profile_id = ANY($5))
+          AND (cardinality($6::text[]) = 0 OR s.series_type = ANY($6))
+        ORDER BY
+            CASE WHEN $7 = 'searched' AND NOT $8 THEN e.last_search_time END ASC NULLS FIRST,
+            CASE WHEN $7 = 'searched' AND $8 THEN e.last_search_time END DESC NULLS LAST,
+            CASE WHEN $7 = 'series' AND NOT $8 THEN s.sort_title COLLATE "C" END ASC,
+            CASE WHEN $7 = 'series' AND $8 THEN s.sort_title COLLATE "C" END DESC,
+            CASE WHEN $7 <> 'searched' AND NOT $8 THEN e.aired_at END ASC,
+            CASE WHEN $7 <> 'searched' AND $8 THEN e.aired_at END DESC,
+            CASE WHEN NOT $8 THEN e.id END ASC,
+            CASE WHEN $8 THEN e.id END DESC
+        LIMIT $9 OFFSET $10
+        "#,
+        now,
+        filter.monitored,
+        filter.include_specials,
+        &filter.series_ids,
+        &filter.quality_profile_ids,
+        &filter.series_types,
+        order.sort.key(),
+        order.descending,
+        order.limit,
+        order.offset,
     )
     .fetch_all(pool)
-    .await
+    .await?;
+    Ok(WantedPage { total, episode_ids })
+}
+
+/// Cutoff unmet: numbered episodes whose file's quality is below its
+/// series' profile cutoff (`below`). Upstream leaves specials out.
+///
+/// One statement, the total counted over the window: as two statements,
+/// the planner multiplies rows through the `below` join and sorts them all
+/// for the page (docs/db-performance.md, 10e).
+pub async fn cutoff_page(
+    pool: &PgPool,
+    filter: &WantedFilter,
+    below: &CutoffQualities,
+    order: WantedOrder,
+) -> Result<WantedPage, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT e.id, count(*) OVER () AS "total!"
+        FROM episodes e
+        JOIN series s ON s.id = e.series_id
+        JOIN episode_files f ON f.id = e.episode_file_id
+        JOIN unnest($1::int4[], $2::int4[], $3::int4[]) AS below (profile_id, quality_id, rank)
+          ON below.profile_id = s.quality_profile_id AND below.quality_id = f.quality_id
+        WHERE e.episode_file_id IS NOT NULL AND e.display_season_number >= 1
+          AND (e.monitored AND s.monitored) = $4
+          AND (cardinality($5::int4[]) = 0 OR e.series_id = ANY($5))
+          AND (cardinality($6::int4[]) = 0 OR s.quality_profile_id = ANY($6))
+          AND (cardinality($7::text[]) = 0 OR s.series_type = ANY($7))
+          AND (cardinality($8::int4[]) = 0 OR f.quality_id = ANY($8))
+        ORDER BY
+            CASE WHEN $9 = 'searched' AND NOT $10 THEN e.last_search_time END ASC NULLS FIRST,
+            CASE WHEN $9 = 'searched' AND $10 THEN e.last_search_time END DESC NULLS LAST,
+            CASE WHEN $9 = 'series' AND NOT $10 THEN s.sort_title COLLATE "C" END ASC,
+            CASE WHEN $9 = 'series' AND $10 THEN s.sort_title COLLATE "C" END DESC,
+            CASE WHEN $9 = 'quality' AND NOT $10 THEN below.rank END ASC,
+            CASE WHEN $9 = 'quality' AND $10 THEN below.rank END DESC,
+            CASE WHEN $9 IN ('aired', 'series') AND NOT $10 THEN e.aired_at END ASC NULLS FIRST,
+            CASE WHEN $9 IN ('aired', 'series') AND $10 THEN e.aired_at END DESC NULLS LAST,
+            CASE WHEN NOT $10 THEN e.id END ASC,
+            CASE WHEN $10 THEN e.id END DESC
+        LIMIT $11 OFFSET $12
+        "#,
+        &below.profile_ids,
+        &below.quality_ids,
+        &below.ranks,
+        filter.monitored,
+        &filter.series_ids,
+        &filter.quality_profile_ids,
+        &filter.series_types,
+        &filter.qualities,
+        order.sort.key(),
+        order.descending,
+        order.limit,
+        order.offset,
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut total = rows.first().map_or(0, |row| row.total);
+    if rows.is_empty() && order.offset > 0 {
+        // Past the end: no row carries the total, so count.
+        total = Box::pin(cutoff_page(
+            pool,
+            filter,
+            below,
+            WantedOrder {
+                limit: 1,
+                offset: 0,
+                ..order
+            },
+        ))
+        .await?
+        .total;
+    }
+    Ok(WantedPage {
+        total,
+        episode_ids: rows.into_iter().map(|row| row.id).collect(),
+    })
 }

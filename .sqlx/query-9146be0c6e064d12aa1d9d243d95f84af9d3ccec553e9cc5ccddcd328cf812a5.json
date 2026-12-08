@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT e.id, count(*) OVER () AS \"total!\"\n        FROM episodes e\n        JOIN series s ON s.id = e.series_id\n        JOIN episode_files f ON f.id = e.episode_file_id\n        JOIN unnest($1::int4[], $2::int4[], $3::int4[]) AS below (profile_id, quality_id, rank)\n          ON below.profile_id = s.quality_profile_id AND below.quality_id = f.quality_id\n        WHERE e.episode_file_id IS NOT NULL AND e.display_season_number >= 1\n          AND (e.monitored AND s.monitored) = $4\n          AND (cardinality($5::int4[]) = 0 OR e.series_id = ANY($5))\n          AND (cardinality($6::int4[]) = 0 OR s.quality_profile_id = ANY($6))\n          AND (cardinality($7::text[]) = 0 OR s.series_type = ANY($7))\n          AND (cardinality($8::int4[]) = 0 OR f.quality_id = ANY($8))\n        ORDER BY\n            CASE WHEN $9 = 'searched' AND NOT $10 THEN e.last_search_time END ASC NULLS FIRST,\n            CASE WHEN $9 = 'searched' AND $10 THEN e.last_search_time END DESC NULLS LAST,\n            CASE WHEN $9 = 'series' AND NOT $10 THEN s.sort_title COLLATE \"C\" END ASC,\n            CASE WHEN $9 = 'series' AND $10 THEN s.sort_title COLLATE \"C\" END DESC,\n            CASE WHEN $9 = 'quality' AND NOT $10 THEN below.rank END ASC,\n            CASE WHEN $9 = 'quality' AND $10 THEN below.rank END DESC,\n            CASE WHEN $9 IN ('aired', 'series') AND NOT $10 THEN e.aired_at END ASC NULLS FIRST,\n            CASE WHEN $9 IN ('aired', 'series') AND $10 THEN e.aired_at END DESC NULLS LAST,\n            CASE WHEN NOT $10 THEN e.id END ASC,\n            CASE WHEN $10 THEN e.id END DESC\n        LIMIT $11 OFFSET $12\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Int4Array",
+        "Int4Array",
+        "Bool",
+        "Int4Array",
+        "Int4Array",
+        "TextArray",
+        "Int4Array",
+        "Text",
+        "Bool",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "9146be0c6e064d12aa1d9d243d95f84af9d3ccec553e9cc5ccddcd328cf812a5"
+}

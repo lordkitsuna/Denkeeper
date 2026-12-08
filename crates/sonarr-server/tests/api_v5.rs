@@ -4499,6 +4499,43 @@ async fn wanted_lists_match_the_spec(pool: PgPool) {
         "series only when asked"
     );
 
+    let past_the_end = send(
+        &app,
+        "GET",
+        "/api/v5/wanted/missing?pageSize=10&page=9",
+        None,
+    )
+    .await;
+    assert_eq!(numbers(&past_the_end.body), []);
+    assert_eq!(
+        past_the_end.body["totalRecords"], missing.body["totalRecords"],
+        "a page past the end still reports the total"
+    );
+    for key in ["episodes.lastSearchTime", "series.sortTitle"] {
+        let sorted = send(
+            &app,
+            "GET",
+            &format!("/api/v5/wanted/missing?sortKey={key}&sortDirection=descending"),
+            None,
+        )
+        .await;
+        assert_eq!(sorted.body["sortKey"], key);
+        assert_eq!(sorted.body["totalRecords"], missing.body["totalRecords"]);
+    }
+    // One series, no searches yet: both orders fall back to newest first
+    // (by air time, then id).
+    let by_title = send(
+        &app,
+        "GET",
+        "/api/v5/wanted/missing?sortKey=series.sortTitle&sortDirection=descending",
+        None,
+    )
+    .await;
+    assert_eq!(
+        numbers(&by_title.body),
+        [(2, 2), (2, 1), (1, 3), (1, 2), (0, 1)]
+    );
+
     // Unmonitoring the series moves its episodes to `monitored=false`.
     sqlx::query("UPDATE series SET monitored = false WHERE id = $1")
         .bind(show.series)
@@ -4545,6 +4582,9 @@ async fn wanted_lists_match_the_spec(pool: PgPool) {
     spec.check("get", "/api/v5/wanted/cutoff", cutoff.status, &cutoff.body);
     assert_eq!(numbers(&cutoff.body), [(1, 1)], "{}", cutoff.body);
     assert_eq!(cutoff.body["records"][0]["hasFile"], true);
+    let cutoff_past_the_end = send(&app, "GET", "/api/v5/wanted/cutoff?page=5", None).await;
+    assert_eq!(numbers(&cutoff_past_the_end.body), []);
+    assert_eq!(cutoff_past_the_end.body["totalRecords"], 1);
     let other_quality = send(&app, "GET", "/api/v5/wanted/cutoff?quality=3", None).await;
     assert_eq!(other_quality.body["totalRecords"], 0);
     sqlx::query("UPDATE quality_profiles SET cutoff = 4 WHERE id = 1")

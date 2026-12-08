@@ -20,6 +20,27 @@ The numbers below come from a cloud session (release build, PostgreSQL
 19 with default settings, a few cores). They compare runs on the same
 machine; they aren't a promise about other machines.
 
+## 10e: Wanted lists in SQL (2026-12-07)
+Missing and cutoff unmet filter, sort and page in SQL instead of loading
+every candidate into Rust. Cutoff gets the below-cutoff `(profile,
+quality)` pairs from Rust (quality only, as upstream's
+`QualitiesBelowCutoff`) and joins them to files on a typed, generated
+`episode_files.quality_id` (migration 20). Missing counts and pages in two
+statements; cutoff in one, with the total counted over a window: as two,
+the planner multiplied rows through the pairs join and sorted 480,000 of
+them for one page.
+
+| before | after | case |
+|---:|---:|---|
+| 92 ms | 16.9 ms | `GET /api/v5/wanted/missing` page 1 |
+| 85 ms | 15.9 ms | `GET /api/v5/wanted/missing` unmonitored |
+| 431 ms | 72.7 ms | `GET /api/v5/wanted/cutoff` page 1 |
+
+Cutoff stays over budget: the exact total joins every file of a
+below-cutoff quality (50,000 in the seed) to its episode and series. A
+measured option for later: the file's quality id on the episode row, kept
+by the 10d trigger, cut the count to 35 ms in a trial.
+
 ## 10d: display numbers and file on the episode row (2026-12-07)
 Migration 19 keeps each episode's display season, episode and absolute
 numbers and its covering file on its row, written only by statement
