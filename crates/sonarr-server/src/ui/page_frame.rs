@@ -35,6 +35,7 @@ const NAV: &[NavSection] = &[
             ("Queue", "/activity/queue"),
             ("History", "/activity/history"),
             ("Blocklist", "/activity/blocklist"),
+            ("Cleanup", "/activity/cleanup"),
         ],
     },
     NavSection {
