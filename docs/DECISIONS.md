@@ -652,3 +652,20 @@ into `log/archive.log.zst` and then deletes it.
   archived days alike, by their original names; the UI's System > Log
   Files does the same (`/logfile/{name}` downloads). D3's database log
   (upstream's Events) is separate and not built yet.
+
+## D34. The schema answers to our access paths, not Sonarr's (2026-12-07)
+Only API v5 is a compatibility target; the database owes nothing to
+Sonarr's (already true since D3/D6: no Sonarr table shapes, integer enums or
+JSON-in-text). From here on the layout is tuned for how sonarr-rs reads and
+writes, measured on a large library:
+- Every hot read is checked with `EXPLAIN (ANALYZE, BUFFERS)` against a
+  synthetic library well past a big real one; a query that scans the whole
+  library for one page is a bug.
+- Denormalising is allowed when it removes per-row work on hot paths, but
+  only with the database keeping it right (generated columns, triggers,
+  or columns written in the same transaction as their source), never a
+  cache the application might forget to update.
+- Typed columns beat `jsonb` wherever SQL filters, sorts or joins on a
+  value; `jsonb` stays for what is only ever returned whole.
+- The Sonarr database importer (a later step) translates into this layout;
+  it never shapes it.
