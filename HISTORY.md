@@ -618,3 +618,16 @@ upstream's migration 207: v4 definition sizes go onto every profile item
 of that quality. Profiles missing qualities (older Sonarr) get them added
 as not allowed, lowest rank, logged. A db-test applies the fixture twice:
 the second run adds nothing.
+
+## 2026-12-08: Step 11d, applying the library (cloud session)
+`episode_match::match_episodes` (pure): Sonarr's TVDB-numbered episodes to
+ours by season and episode in TMDB's aired ordering when air dates agree
+within a day, then absolute number, then a unique air date; each of ours
+once. `apply_library::apply_library` adds each planned series with
+Sonarr's path, type, profile (mapped; else the first profile, logged),
+monitoring, new-season monitoring and tags, refreshes it from TMDB in
+place, sets season then episode monitoring, and inserts each file whose
+episodes all matched with Sonarr's quality model, size, scene name and
+release group; the rest are counted for a rescan. One log line per
+series. A db-test with the fake TMDB checks both fixture series,
+monitoring per episode, the two-episode file and a second run.

@@ -838,8 +838,8 @@ blocklist).
 - 11c (done): applying settings: tags, root folders, quality definition
   titles, custom formats, quality profiles (v4 sizes moved into them as
   upstream's migration 207 does).
-- 11d: applying the library: series (added and refreshed from TMDB),
-  season and episode monitoring, episode files.
+- 11d (done): applying the library: series (added and refreshed from
+  TMDB), season and episode monitoring, episode files.
 - 11e: indexers and download clients.
 - 11f: `sonarr-rs import-sonarr <sonarr.db> [--dry-run]`.
 - 11g: Settings > Import: a path, a dry run shown as a report, then
