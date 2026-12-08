@@ -101,3 +101,89 @@ async fn without_a_tmdb_key_only_series_with_tmdb_ids_can_come(pool: PgPool) {
         Some("finding it on TMDB needs a TMDB key ([metadata] tmdb_api_key)")
     );
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn settings_come_over_and_a_second_run_changes_nothing(pool: PgPool) {
+    use sonarr_server::sonarr_import::apply_settings::{ImportLog, apply_settings};
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(
+        folder.path(),
+        "UPDATE QualityDefinitions SET Title = 'Web 1080' WHERE Quality = 3;",
+    ) else {
+        return;
+    };
+    let mut log = ImportLog::default();
+    let (data, plan) = dry_run(&pool, None, &path, "sqlite3").await.unwrap();
+    let ids = apply_settings(&pool, &data, &plan, &mut log).await.unwrap();
+    assert_eq!(log.failures, 0, "{:#?}", log.lines);
+
+    let tags: Vec<String> = sqlx::query_scalar("SELECT label FROM tags ORDER BY label")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tags, ["anime", "cartoons"]);
+    assert_eq!(ids.tags.len(), 2);
+    let folders: Vec<String> = sqlx::query_scalar("SELECT path FROM root_folders")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(folders, ["/tv"]);
+    let title: String =
+        sqlx::query_scalar("SELECT title FROM quality_definitions WHERE quality = 3")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(title, "Web 1080");
+
+    let format = sonarr_db::profiles::custom_formats(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|format| format.name == "x265")
+        .unwrap();
+    assert_eq!(format.specifications.len(), 2);
+    assert_eq!(ids.custom_formats[&1], format.id);
+    let profiles = sonarr_db::profiles::quality_profiles(&pool).await.unwrap();
+    let hd: Vec<_> = profiles.iter().filter(|p| p.name == "HD-1080p").collect();
+    assert_eq!(
+        hd.len(),
+        1,
+        "Sonarr's replaces the default of the same name"
+    );
+    let hd = hd[0];
+    assert_eq!(ids.quality_profiles[&1], hd.id);
+    assert_eq!((hd.cutoff, hd.cutoff_format_score), (1000, 50));
+    assert_eq!(hd.format_items.len(), 1);
+    assert_eq!(
+        (hd.format_items[0].format_id, hd.format_items[0].score),
+        (format.id, -100)
+    );
+    let sdtv = hd
+        .items
+        .iter()
+        .find(|item| item.quality.is_some_and(|quality| quality.id == 1))
+        .unwrap();
+    assert_eq!(
+        sdtv.max_size,
+        Some(100.0),
+        "v4's sizes came with the profile"
+    );
+
+    let counts = |pool: PgPool| async move {
+        sqlx::query_as::<_, (i64, i64, i64, i64)>(
+            "SELECT (SELECT count(*) FROM tags), (SELECT count(*) FROM root_folders),
+                    (SELECT count(*) FROM custom_formats), (SELECT count(*) FROM quality_profiles)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let first = counts(pool.clone()).await;
+    let mut again = ImportLog::default();
+    let (data, plan) = dry_run(&pool, None, &path, "sqlite3").await.unwrap();
+    apply_settings(&pool, &data, &plan, &mut again)
+        .await
+        .unwrap();
+    assert_eq!(again.failures, 0, "{:#?}", again.lines);
+    assert_eq!(counts(pool).await, first, "a second import adds nothing");
+}
