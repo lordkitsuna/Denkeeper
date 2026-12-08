@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT e.id AS episode_id, shown.season_number,\n               (e.monitored AND s.monitored) AS \"monitored!\",\n               coalesce((SELECT array_agg(st.tag_id ORDER BY st.tag_id) FROM series_tags st\n                         WHERE st.series_id = s.id), '{}') AS \"series_tags!\"\n        FROM episodes e\n        JOIN series s ON s.id = e.series_id\n        JOIN LATERAL (\n            SELECT oe.season_number\n            FROM ordering_entries oe\n            JOIN orderings o ON o.id = oe.ordering_id AND o.is_display\n            WHERE oe.episode_id = e.id\n            ORDER BY oe.part LIMIT 1\n        ) shown ON true\n        WHERE coalesce(e.air_date_utc, e.air_date::timestamp AT TIME ZONE 'UTC') BETWEEN $1 AND $2\n        ORDER BY coalesce(e.air_date_utc, e.air_date::timestamp AT TIME ZONE 'UTC'), e.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "episode_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "season_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "season_number"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "monitored!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "series_tags!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "55d450ced7962f5971b1469f95a4c7a47e53d1cc285a38305bd17b30277313f6"
+}

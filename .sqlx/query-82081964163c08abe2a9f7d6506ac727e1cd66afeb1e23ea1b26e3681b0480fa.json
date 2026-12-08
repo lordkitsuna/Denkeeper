@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT name, interval_minutes, last_execution, last_start FROM scheduled_tasks ORDER BY name",
+  "query": "SELECT id, name, interval_minutes, last_execution, last_start FROM scheduled_tasks ORDER BY name",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "scheduled_tasks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -15,7 +26,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 2,
         "name": "interval_minutes",
         "type_info": "Int4",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "last_execution",
         "type_info": "Timestamptz",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "last_start",
         "type_info": "Timestamptz",
         "origin": {
@@ -54,9 +65,10 @@
     "nullable": [
       false,
       false,
+      false,
       true,
       true
     ]
   },
-  "hash": "a1a86305b2c62b52efad87be2ee1fe3d7ef7af2de14423d08243f4dd25334841"
+  "hash": "82081964163c08abe2a9f7d6506ac727e1cd66afeb1e23ea1b26e3681b0480fa"
 }

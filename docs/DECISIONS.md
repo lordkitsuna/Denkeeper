@@ -614,3 +614,14 @@ features. `rust-version` follows the stable release the project is tested
 on (1.100 now); raising it is its own change, with clippy's new lints fixed
 and dependencies updated to what the new version allows. CI builds on
 `stable`. No `#![feature]`, no `-Z` flags, no nightly-only tools.
+
+## D32. How sonarr-rs names itself in `/api/v5/system/status` (2026-12-07)
+Clients read `appName` and `version` to decide what a server can do.
+sonarr-rs answers `appName: "Sonarr"` and `version: "5.0.0.0"` (the API it
+implements), and names itself in `instanceName` (`sonarr-rs`),
+`packageVersion` (its own version) and `packageAuthor`. Fields about the
+.NET host are answered as a Linux console app would be (`isNetCore` false,
+`mode` console, `runtimeName` rust with the workspace's `rust-version`,
+`packageUpdateMechanism` external); `migrationVersion` counts the applied
+migrations, since theirs are dates too large for API v5's 32-bit number;
+`buildTime` is the start time until a build step records one.

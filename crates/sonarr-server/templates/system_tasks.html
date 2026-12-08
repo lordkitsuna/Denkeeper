@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Tasks</h1></div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  <section class="settings-section">
+    <h2>Scheduled</h2>
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>Name</th><th>Interval</th><th>Last Execution</th><th class="hide-small">Last Duration</th><th>Next Execution</th><th></th></tr></thead>
+      <tbody>
+        {% for task in tasks %}
+        <tr>
+          <td>{{ task.name }}</td>
+          <td>{{ task.interval }}</td>
+          <td class="nowrap">{{ task.last_execution }}</td>
+          <td class="hide-small">{{ task.last_duration }}</td>
+          <td class="nowrap">{{ task.next_execution }}</td>
+          <td class="narrow">
+            <form action="{{ action }}" method="post">
+              <input type="hidden" name="taskName" value="{{ task.task_name }}">
+              <button class="icon-button" type="submit" title="Run now" aria-label="Run {{ task.name }} now">&#9654;</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+  <section class="settings-section">
+    <h2>Commands</h2>
+    {% if commands.is_empty() %}
+    <p class="muted">No commands yet.</p>
+    {% else %}
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>Command</th><th>Status</th><th class="hide-small">Trigger</th><th>Queued</th><th class="hide-small">Duration</th></tr></thead>
+      <tbody>
+        {% for command in commands %}
+        <tr>
+          <td>{{ command.name }}{% if !command.message.is_empty() %}<div class="row-message">{{ command.message }}</div>{% endif %}</td>
+          <td><span class="badge {% if command.status == "completed" %}success{% else if command.status == "failed" %}danger{% else if command.status == "started" %}info{% else %}muted{% endif %}">{{ command.status }}</span></td>
+          <td class="hide-small">{{ command.trigger }}</td>
+          <td class="nowrap">{{ command.queued }}</td>
+          <td class="hide-small">{{ command.duration }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
