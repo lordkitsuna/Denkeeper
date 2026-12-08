@@ -1328,3 +1328,105 @@ async fn profile_and_quality_settings_save_through_the_api(pool: PgPool) {
         .unwrap();
     assert_eq!(changed["title"], "Standard TV");
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn custom_formats_are_built_condition_by_condition(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings/customformats/new", &cookie, None).await;
+    assert!(
+        page.body
+            .contains(r#"<option value="ReleaseTitleSpecification">"#),
+        "{}",
+        page.body
+    );
+
+    // Adding a condition shows the form again with it, nothing saved yet.
+    let added = signed_in(&app, "POST", "/settings/customformats/save", &cookie,
+        Some("id=0&name=x265&conditionCount=0&addImplementation=ReleaseTitleSpecification&intent=add")).await;
+    assert_eq!(added.status, StatusCode::OK, "{}", added.body);
+    assert!(
+        added.body.contains(r#"name="spec.0.field.value""#),
+        "{}",
+        added.body
+    );
+    assert!(added.body.contains(r#"value="x265""#), "the name is kept");
+    assert_eq!(api_json(&app, "/api/v5/customformat").await, json!([]));
+
+    // A bad pattern is the API's to refuse.
+    let refused = signed_in(&app, "POST", "/settings/customformats/save", &cookie,
+        Some("id=0&name=x265&conditionCount=1&spec.0.implementation=ReleaseTitleSpecification&spec.0.name=x265&spec.0.field.value=%28unclosed&intent=save")).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert!(
+        refused.body.contains("alert danger") && refused.body.contains("(unclosed"),
+        "{}",
+        refused.body
+    );
+
+    let saved = signed_in(&app, "POST", "/settings/customformats/save", &cookie,
+        Some("id=0&name=x265&conditionCount=1&spec.0.implementation=ReleaseTitleSpecification&spec.0.name=x265&spec.0.required=on&spec.0.field.value=%28x%7Ch%29%5C.%3F265&intent=save")).await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/customformats?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let formats = api_json(&app, "/api/v5/customformat").await;
+    let format = &formats[0];
+    assert_eq!(format["specifications"][0]["required"], true);
+    assert_eq!(
+        format["specifications"][0]["fields"][0]["value"],
+        r"(x|h)\.?265"
+    );
+    let list = signed_in(&app, "GET", "/settings/customformats", &cookie, None).await;
+    assert!(list.body.contains("x265*"), "{}", list.body);
+
+    // Edit: add a size condition, then remove the title one and save.
+    let id = format["id"].as_i64().unwrap();
+    let page = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/customformats/{id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body.contains(r#"name="conditionCount" value="1""#),
+        "{}",
+        page.body
+    );
+    let replaced = signed_in(&app, "POST", "/settings/customformats/save", &cookie, Some(&format!(
+        "id={id}&name=Small&conditionCount=2&spec.0.implementation=ReleaseTitleSpecification&spec.0.name=x265&spec.0.remove=on&spec.0.field.value=x\
+         &spec.1.implementation=SizeSpecification&spec.1.name=Under+1+GB&spec.1.field.min=0&spec.1.field.max=1&intent=save"))).await;
+    assert_eq!(
+        replaced.location.as_deref(),
+        Some("/settings/customformats?notice=saved"),
+        "{}",
+        replaced.body
+    );
+    let format = api_json(&app, &format!("/api/v5/customformat/{id}")).await;
+    assert_eq!(format["name"], "Small");
+    let kinds: Vec<&str> = format["specifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["implementation"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["SizeSpecification"]);
+
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/customformats/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/settings/customformats?notice=deleted")
+    );
+    assert_eq!(api_json(&app, "/api/v5/customformat").await, json!([]));
+}

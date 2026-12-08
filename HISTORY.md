@@ -443,3 +443,12 @@ limit), format score thresholds and per-format scores, then PUTs or POSTs
 the whole profile. `/settings/quality` edits quality titles, all in one
 `PUT /api/v5/qualitydefinition` (v5 definitions carry only titles; sizes
 are per profile item). Custom formats moved to 8e4.
+
+## 2026-12-07: Step 8e4, custom format settings (cloud session)
+`custom_format_pages.rs`: list with condition badges, add, edit, remove.
+The form posts its whole state: `conditionCount` and `spec.N.*` inputs
+(implementation, name, negate, required, remove, fields); each condition is
+rebuilt over its schema fields, removed ones dropped, `intent=add` appends
+a fresh one and shows the form again, `intent=save` POSTs or PUTs. Field
+controls moved from `provider_pages.rs` into `field_form.rs` and
+`field_control.html` so both forms share them.
