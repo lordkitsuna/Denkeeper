@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO episode_file_coverage (episode_file_id, episode_id, series_id, part)\n        SELECT $1, episode, $2, part FROM unnest($3::int4[], $4::int2[]) AS held(episode, part)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int4Array",
+        "Int2Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e5f09fdd584a9831297228e009b8cec0f0554b224fba00b5ee5bbb75b52349cb"
+}

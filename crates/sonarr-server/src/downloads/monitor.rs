@@ -128,6 +128,22 @@ async fn poll_client(
     }
     downloads::apply_poll(pool, client.id, &definition.protocol, &updates).await?;
     crate::downloads::failed::process_failed(pool, client.id).await?;
+    crate::import::import_download::process_imports(pool, client.id).await?;
+    // Upstream's `RemoveCompletedDownloads`: an imported download goes from
+    // the client once the client allows it (seed goal reached); the next
+    // poll finds it gone.
+    if definition.remove_completed_downloads {
+        for row in downloads::tracked_downloads_of_client(pool, client.id).await? {
+            if row.state == "imported" && row.view.can_be_removed && row.gone_at.is_none() {
+                if let Err(error) = connection
+                    .remove(&row.view.download_id, sonarr_download::RemoveData::Delete)
+                    .await
+                {
+                    tracing::warn!(title = %row.view.title, %error, "imported download not removed");
+                }
+            }
+        }
+    }
     Ok(())
 }
 

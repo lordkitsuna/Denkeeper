@@ -98,3 +98,116 @@ pub async fn episode_file_qualities(
     .fetch_all(pool)
     .await
 }
+
+/// A file to add from an import or a disk scan (D28).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportedFile {
+    pub series_id: i32,
+    /// Relative to the series folder.
+    pub relative_path: String,
+    /// Bytes.
+    pub size: i64,
+    pub scene_name: Option<String>,
+    pub release_group: Option<String>,
+    /// Where the file came from (the download's path).
+    pub original_file_path: Option<String>,
+    /// `unknown`, `singleEpisode`, `multiEpisode`, `seasonPack` or
+    /// `multiSeasonPack`.
+    pub release_type: String,
+    pub indexer_flags: i32,
+    /// API v5 `QualityModel` and `Language` list.
+    pub quality: Value,
+    pub languages: Value,
+    pub coverage: Vec<Coverage>,
+}
+
+/// Adds the file in the caller's transaction, after deleting `replaced`
+/// (their coverage goes with them). Returns the new file's id.
+pub async fn replace_episode_files(
+    connection: &mut PgConnection,
+    replaced: &[i32],
+    new: &ImportedFile,
+) -> Result<i32, sqlx::Error> {
+    sqlx::query!("DELETE FROM episode_files WHERE id = ANY($1)", replaced)
+        .execute(&mut *connection)
+        .await?;
+    let id = sqlx::query_scalar!(
+        r#"
+        INSERT INTO episode_files (series_id, relative_path, size, scene_name, release_group,
+                                   original_file_path, release_type, indexer_flags, quality,
+                                   languages)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        RETURNING id
+        "#,
+        new.series_id,
+        new.relative_path,
+        new.size,
+        new.scene_name,
+        new.release_group,
+        new.original_file_path,
+        new.release_type,
+        new.indexer_flags,
+        new.quality,
+        new.languages,
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    let episodes: Vec<i32> = new.coverage.iter().map(|held| held.episode_id).collect();
+    let parts: Vec<i16> = new.coverage.iter().map(|held| held.part).collect();
+    sqlx::query!(
+        r#"
+        INSERT INTO episode_file_coverage (episode_file_id, episode_id, series_id, part)
+        SELECT $1, episode, $2, part FROM unnest($3::int4[], $4::int2[]) AS held(episode, part)
+        "#,
+        id,
+        new.series_id,
+        &episodes,
+        &parts,
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(id)
+}
+
+/// A stored file with the episodes it holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredFile {
+    pub id: i32,
+    pub relative_path: String,
+    pub size: i64,
+    pub release_group: Option<String>,
+    pub quality: Value,
+    pub episode_ids: Vec<i32>,
+}
+
+/// Every file of the series, by relative path.
+pub async fn series_files(
+    pool: &sqlx::PgPool,
+    series_id: i32,
+) -> Result<Vec<StoredFile>, sqlx::Error> {
+    sqlx::query_as!(
+        StoredFile,
+        r#"
+        SELECT f.id, f.relative_path, f.size, f.release_group, f.quality,
+               COALESCE(array_agg(DISTINCT c.episode_id) FILTER (WHERE c.episode_id IS NOT NULL),
+                        '{}') AS "episode_ids!"
+        FROM episode_files f LEFT JOIN episode_file_coverage c ON c.episode_file_id = f.id
+        WHERE f.series_id = $1
+        GROUP BY f.id
+        ORDER BY f.relative_path
+        "#,
+        series_id
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Deletes the rows (not the files on disk).
+pub async fn delete_episode_files(pool: &sqlx::PgPool, ids: &[i32]) -> Result<u64, sqlx::Error> {
+    Ok(
+        sqlx::query!("DELETE FROM episode_files WHERE id = ANY($1)", ids)
+            .execute(pool)
+            .await?
+            .rows_affected(),
+    )
+}

@@ -2122,8 +2122,17 @@ async fn the_queue_shows_what_the_client_holds(pool: PgPool) {
         json!([{"seasonNumber": 1, "episodeCount": 1, "episodesWithFilesCount": 0}])
     );
     assert_eq!(done["status"], "completed");
-    assert_eq!(done["trackedDownloadState"], "importPending");
-    assert_eq!(done["trackedDownloadStatus"], "ok");
+    // Finished, but its files aren't on this machine: the import is
+    // blocked with the reason (D28).
+    assert_eq!(done["trackedDownloadState"], "importBlocked");
+    assert_eq!(done["trackedDownloadStatus"], "warning");
+    assert!(
+        done["statusMessages"][0]["messages"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("Import failed, path does not exist"),
+        "{done}"
+    );
     assert_eq!(done["quality"]["quality"]["name"], "HDTV-720p");
     assert_eq!(done["downloadClient"], "Transmission");
     assert_eq!(
@@ -3983,4 +3992,300 @@ async fn preferred_groups_win_and_avoided_groups_are_rejected(pool: PgPool) {
         "{}",
         queue.body
     );
+}
+
+/// A library folder and a download folder for import tests, the series
+/// pointed at the first.
+struct ImportFolders {
+    _root: tempfile::TempDir,
+    series: std::path::PathBuf,
+    downloads: std::path::PathBuf,
+}
+
+async fn import_folders(pool: &PgPool, series: i32) -> ImportFolders {
+    let root = tempfile::tempdir().unwrap();
+    let series_path = root.path().join("tv/Possible Agents");
+    let downloads = root.path().join("downloads");
+    std::fs::create_dir_all(root.path().join("tv")).unwrap();
+    std::fs::create_dir_all(&downloads).unwrap();
+    sqlx::query("UPDATE series SET path = $2, season_folder = true WHERE id = $1")
+        .bind(series)
+        .bind(series_path.to_string_lossy().into_owned())
+        .execute(pool)
+        .await
+        .unwrap();
+    // The fake library's E01 file isn't on disk; start from no files.
+    sqlx::query("DELETE FROM episode_files WHERE series_id = $1")
+        .bind(series)
+        .execute(pool)
+        .await
+        .unwrap();
+    ImportFolders {
+        _root: root,
+        series: series_path,
+        downloads,
+    }
+}
+
+/// A finished torrent in `folder` (seeding).
+fn finished_torrent(hash: &str, name: &str, folder: &std::path::Path) -> Value {
+    let mut torrent = torrent(hash, name, "tv-sonarr", 0);
+    torrent["downloadDir"] = json!(folder.to_string_lossy());
+    torrent
+}
+
+fn write_file(path: &std::path::Path, bytes: usize) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, vec![7u8; bytes]).unwrap();
+}
+
+async fn episode_has_file(app: &Router, series: i32, season: i64, number: i64) -> bool {
+    let reply = send(
+        app,
+        "GET",
+        &format!("/api/v5/episode?seriesId={series}"),
+        None,
+    )
+    .await;
+    reply
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|episode| episode["seasonNumber"] == season && episode["episodeNumber"] == number)
+        .map(|episode| episode["hasFile"] == true)
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn a_finished_torrent_is_hardlinked_into_the_series_folder(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let folders = import_folders(&pool, show.series).await;
+    let name = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", name, 5)]));
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    let source = folders.downloads.join(name).join(format!("{name}.mkv"));
+    write_file(&source, 2048);
+    write_file(
+        &folders
+            .downloads
+            .join(name)
+            .join("Sample")
+            .join("sample.mkv"),
+        10,
+    );
+    transmission.with(|state| {
+        state.torrents = vec![finished_torrent(
+            &format!("{:040x}", 5),
+            name,
+            &folders.downloads,
+        )];
+    });
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    assert_eq!(queue.body["totalRecords"], 0, "{}", queue.body);
+    let destination = folders.series.join("Season 1").join(format!("{name}.mkv"));
+    assert!(destination.exists(), "{}", destination.display());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(
+            std::fs::metadata(&source).unwrap().ino(),
+            std::fs::metadata(&destination).unwrap().ino(),
+            "hardlinked: the torrent keeps seeding the same file"
+        );
+    }
+    assert!(episode_has_file(&app, show.series, 1, 3).await);
+    let history = send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v5/history/series?seriesId={}&eventType=downloadFolderImported",
+            show.series
+        ),
+        None,
+    )
+    .await;
+    let imported = &history.body[0];
+    assert_eq!(imported["sourceTitle"], name, "{}", history.body);
+    assert_eq!(
+        imported["data"]["importedPath"],
+        destination.to_string_lossy().as_ref()
+    );
+    assert_eq!(imported["quality"]["quality"]["name"], "WEBDL-1080p");
+    let states: Vec<(String, String)> =
+        sqlx::query_as("SELECT relative_path, state FROM download_files ORDER BY relative_path")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        states,
+        [(format!("{name}.mkv"), "imported".to_owned())],
+        "the sample isn't listed: its folder is skipped"
+    );
+
+    // Another poll changes nothing (D8): the download stays imported.
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let state: String = sqlx::query_scalar("SELECT state FROM tracked_downloads")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "imported");
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn the_disk_scan_finds_files_and_an_import_upgrades_them(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let folders = import_folders(&pool, show.series).await;
+    // Upgrades on, up to Bluray-1080p.
+    sqlx::query("UPDATE quality_profiles SET upgrade_allowed = true, cutoff = 7 WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let old = folders
+        .series
+        .join("Season 1/Possible.Agents.S01E03.720p.HDTV.x264-OLD.mkv");
+    write_file(&old, 1024);
+    // S01E01 and S01E02 swap places in the DVD order, so a file for either
+    // is left for review (D14); the scan test uses an episode every order
+    // agrees on.
+    write_file(
+        &folders
+            .series
+            .join("Season 2/Possible.Agents.S02E01.720p.HDTV.x264-OLD.mkv"),
+        1024,
+    );
+    write_file(&folders.series.join("Season 1/notes.mkv"), 10);
+    let scanned = sonarr_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    assert_eq!(
+        (scanned.added, scanned.removed, scanned.unmatched),
+        (2, 0, 1)
+    );
+    assert!(episode_has_file(&app, show.series, 1, 3).await);
+
+    let name = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", name, 6)]));
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        transmission.calls("torrent-add").len(),
+        1,
+        "an upgrade over HDTV"
+    );
+    write_file(&folders.downloads.join(format!("{name}.mkv")), 2048);
+    transmission.with(|state| {
+        state.torrents = vec![finished_torrent(
+            &format!("{:040x}", 6),
+            &format!("{name}.mkv"),
+            &folders.downloads,
+        )];
+    });
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    assert!(!old.exists(), "the replaced file is deleted");
+    assert!(folders.series.join(format!("Season 1/{name}.mkv")).exists());
+    let deleted = send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v5/history/series?seriesId={}&eventType=episodeFileDeleted",
+            show.series
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(
+        deleted.body[0]["data"]["reason"], "Upgrade",
+        "{}",
+        deleted.body
+    );
+
+    // A file removed by hand is found missing by the next scan.
+    std::fs::remove_file(
+        folders
+            .series
+            .join("Season 2/Possible.Agents.S02E01.720p.HDTV.x264-OLD.mkv"),
+    )
+    .unwrap();
+    let scanned = sonarr_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    assert_eq!((scanned.added, scanned.removed), (0, 1));
+    assert!(!episode_has_file(&app, show.series, 2, 1).await);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn a_pack_missing_an_episode_leaves_the_queue_once_nothing_needs_the_user(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let folders = import_folders(&pool, show.series).await;
+    let name = "Possible.Agents.S02.1080p.WEB-DL-GRP";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("pack", name, 7)]));
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        transmission.calls("torrent-add").len(),
+        1,
+        "the pack is grabbed"
+    );
+    let pack = folders.downloads.join(name);
+    write_file(
+        &pack.join("Possible.Agents.S02E01.1080p.WEB-DL-GRP.mkv"),
+        2048,
+    );
+    write_file(&pack.join("bonus.mkv"), 2048);
+    transmission.with(|state| {
+        state.torrents = vec![finished_torrent(
+            &format!("{:040x}", 7),
+            name,
+            &folders.downloads,
+        )];
+    });
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    let item = &queue.body["records"][0];
+    assert_eq!(item["trackedDownloadState"], "importBlocked", "{item}");
+    assert_eq!(item["statusMessages"][0]["title"], "bonus.mkv");
+    assert_eq!(
+        item["statusMessages"][0]["messages"][0],
+        "Single episode file contains all episodes in seasons. Review file name or manually import",
+        "an unparseable file takes the pack's title, as upstream"
+    );
+    assert!(
+        episode_has_file(&app, show.series, 2, 1).await,
+        "the good file is in"
+    );
+
+    // The user deals with the odd file; S02E02 was never in the pack, which
+    // doesn't keep the download in the queue (D8).
+    std::fs::remove_file(pack.join("bonus.mkv")).unwrap();
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    assert_eq!(queue.body["totalRecords"], 0, "{}", queue.body);
+    assert!(
+        !episode_has_file(&app, show.series, 2, 2).await,
+        "S02E02 stays missing"
+    );
+    let imports: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM history WHERE event_type = 'downloadFolderImported'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(imports, 1, "nothing imported twice");
 }

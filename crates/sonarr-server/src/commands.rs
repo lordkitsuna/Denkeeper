@@ -56,6 +56,12 @@ pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
             async move { downloads::monitor::refresh_monitored_downloads(&pool).await }
         });
     }
+    // Upstream's `RescanSeriesCommand`: one series, or all (D28).
+    let rescan_pool = pool.clone();
+    registry.register("RescanSeries", refresh_flags, move |command| {
+        let pool = rescan_pool.clone();
+        async move { rescan(&pool, &command).await }
+    });
     // Upstream's `RssSyncCommand` and the search commands (D25).
     let rss_pool = pool.clone();
     registry.register("RssSync", CommandFlags::default(), move |_| {
@@ -120,6 +126,37 @@ fn series_to_refresh(body: &Value) -> Result<Vec<i32>, CommandError> {
     Ok(ids)
 }
 
+/// Scans one series' folder (the `RescanSeries` work for one series).
+///
+/// # Errors
+/// A database error.
+pub async fn rescan_series(
+    pool: &PgPool,
+    series_id: i32,
+) -> Result<crate::import::disk_scan::ScanResult, sonarr_db::sqlx::Error> {
+    crate::import::disk_scan::scan_series(pool, series_id).await
+}
+
+async fn rescan(pool: &PgPool, command: &Command) -> HandlerResult {
+    let database =
+        |error: sonarr_db::sqlx::Error| CommandError::new(format!("Database error: {error}"));
+    let mut ids = series_to_refresh(&command.body)?;
+    if ids.is_empty() {
+        ids = library::series_ids_by_provider(pool, MetadataProvider::Tmdb)
+            .await
+            .map_err(database)?;
+    }
+    let (mut added, mut removed) = (0, 0);
+    for id in ids {
+        let result = crate::import::disk_scan::scan_series(pool, id)
+            .await
+            .map_err(database)?;
+        added += result.added;
+        removed += result.removed;
+    }
+    Ok(Some(format!("{added} file(s) found, {removed} removed")))
+}
+
 async fn refresh(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) -> HandlerResult {
     let Some(tmdb) = tmdb else {
         return Err(CommandError::new(NO_TMDB_KEY.to_owned()));
@@ -137,6 +174,11 @@ async fn refresh(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) ->
         if let Err(error) = sonarr_metadata::refresh_series(pool, tmdb, *id).await {
             tracing::warn!(series_id = id, %error, "series refresh failed");
             failures.push(format!("series {id}: {error}"));
+            continue;
+        }
+        // Upstream rescans the folder after every refresh (D28).
+        if let Err(error) = crate::import::disk_scan::scan_series(pool, *id).await {
+            tracing::warn!(series_id = id, %error, "series scan failed");
         }
     }
     if failures.is_empty() {

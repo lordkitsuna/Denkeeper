@@ -516,6 +516,26 @@ Owner's setup: Jackett, so Torznab first; Newznab shares the code.
 - A file's score uses its scene name (else its file name), release group
   and size; the queue's and history's use the grabbed title.
 
+## D28. Import and disk scan (2026-12-07)
+- No media info: sonarr-rs reads no file contents (no ffprobe; pure Rust
+  where reasonable). Upstream decides samples by runtime from media info;
+  here a file is a sample when its name or folder says "sample" (upstream's
+  own fallback words), else it is not. `mediaInfo` stays empty.
+- Upstream's naming defaults: no renaming (the file keeps its name), season
+  folders `Season {season}` and `Specials`. Naming settings come later.
+- Files move before the database knows: a file is placed under a temporary
+  name next to its destination, the transaction records it, then it takes
+  its name and replaced files are deleted. A failed transaction removes the
+  placed file; a failure after commit is logged with both paths.
+- Torrents are hardlinked when the download and the library share a
+  filesystem, else copied (upstream's default `copyUsingHardlinks`); usenet
+  downloads are moved.
+- A rejected file blocks the download (`importBlocked`) with its reason; a
+  skipped one doesn't (D8). Files already imported from the same download
+  are never rejected again.
+- The disk scan only adds files whose episodes have no file and removes rows
+  whose file is gone; it doesn't re-judge or replace existing files.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

@@ -540,8 +540,43 @@ CustomFormatAllowedByProfileSpecification`, `DownloadDecisionComparer`
 - Tests: matching rules on upstream's cases, routes against the spec, a
   preferred group winning and an avoided group rejected end to end.
 
+## Step 7h: import and disk scan (done)
+Goal: finished downloads land in the series folders as episode files, with
+D8's file tracking so a download leaves the queue once its files are
+handled; and files already in series folders are found. Decision D28.
+Upstream: `Download/CompletedDownloadService`,
+`MediaFiles/DownloadedEpisodesImportService`, `MediaFiles/EpisodeImport`
+(`ImportDecisionMaker`, `ImportApprovedEpisodes`, `Specifications/*`,
+`DetectSample`), `MediaFiles/UpgradeMediaFileService`,
+`MediaFiles/EpisodeFileMovingService`, `MediaFiles/DiskScanService`,
+`MediaFiles/MediaFileExtensions`, `History/HistoryService`.
+- Table `download_files` (D8): each video file of a download by relative
+  path, with size and mtime, and its outcome: `imported` (with its episode
+  file), `skipped` (sample, not an upgrade, nothing wanted) or `rejected`
+  (needs the user), with the reasons.
+- Import of `importPending` downloads after each poll: list the video files
+  (upstream's extensions), parse each file (folder and download title as
+  fallbacks), match it to the series' episodes, judge it (sample, full
+  season, multi-season, matches the grab, same episodes, upgrade with custom
+  formats, free space), then transfer it: hardlink for torrents (copy if
+  that fails), move for usenet; into `Season N` (`Specials`) under the
+  series folder when it uses season folders, keeping the file name
+  (upstream's default: no renaming). Replaced files are deleted.
+- One transaction per file: the old episode files go, the new one and its
+  coverage come, history (`downloadFolderImported`, `episodeFileDeleted`
+  with reason `Upgrade`), the `download_files` row. The download becomes
+  `imported` when nothing is pending or rejected; rejected files keep it
+  `importBlocked` with their reasons as status messages.
+- Removal of imported downloads from the client when the client removes
+  completed downloads and allows it (seed goal reached).
+- `RescanSeries` (also after `RefreshSeries`): files in the series folder
+  without a row are matched and added; rows whose file is gone are removed.
+- Tests: import decisions on fixtures, a torrent imported by hardlink end to
+  end (queue empties, history, episode has its file), an upgrade replacing a
+  file, a rejected file blocking, a pack missing an episode still leaving
+  the queue (D8), the disk scan adding and removing files.
+
 ## Later steps (order to be confirmed)
-7h: import (D8 file tracking) and disk scan.
 Then: server-rendered UI; download folder cleanup (D15); more download
 clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr
 database; notifications; delay profiles; cutoff unmet search; language and

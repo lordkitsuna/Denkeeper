@@ -1,7 +1,7 @@
 # Progress
 
 ## State
-Steps 0 to 7g are done. `sonarr-rs` needs PostgreSQL 19 and serves, behind
+Steps 0 to 7h are done. `sonarr-rs` needs PostgreSQL 19 and serves, behind
 API key auth: `/ping`, commands, root folders, series (list, get, lookup,
 add, edit, delete, season monitoring), episodes (list, get, monitoring),
 `/api/v5/parse`, download clients, indexers, the queue, interactive release
@@ -16,11 +16,12 @@ the queue; D24). RSS sync runs every 15 minutes and the search commands
 (episode, season, series, missing) grab on their own, anime seasons packs
 first (D10, D25). Failed downloads are blocklisted and searched again;
 failing indexers back off (D26). Custom formats (group, title, source,
-resolution, size, release type) score releases per profile (D27). Nothing is imported yet; no UI. Decisions D1 to D27, gotchas G1 to G3.
+resolution, size, release type) score releases per profile (D27). Finished
+downloads are imported into the series folders (hardlink for torrents),
+replacing upgraded files, with each file's outcome kept so a download leaves
+the queue once nothing needs the user; `RescanSeries` finds files already on
+disk (D28). No UI yet. Decisions D1 to D28, gotchas G1 to G3.
 
 ## Next
-Step 7h: import (D8 file tracking) and disk scan: completed downloads to
-the series folder, episode files and their coverage, history events, and a
-scan of existing folders. Write its PLAN.md section first; upstream:
-`MediaFiles` (`DownloadedEpisodesImportService`, `EpisodeImport`,
-`DiskScanService`), `Download/CompletedDownloadService`.
+Next step to be confirmed with the owner from PLAN.md's later steps
+(server-rendered UI first is the current order).

@@ -106,3 +106,12 @@ See D8 in `docs/DECISIONS.md`. Evidence: `Download/CompletedDownloadService.cs:1
 and `:225-296` (completion judged by episodes parsed from the title),
 `MediaFiles/EpisodeImport/Specifications/AlreadyImportedSpecification.cs:67,73`
 (rejection), `CompletedDownloadService.cs:221` (rejections block the item).
+
+## Unparseable files inside a season pack
+- **Verified (ported):** a file whose name doesn't parse takes the download's
+  episode info, so in a season pack it is rejected with "Single episode file
+  contains all episodes in seasons" rather than "Unable to parse"
+  (`EpisodeImport/Aggregation/Aggregators/AggregateEpisodes.cs`,
+  `Specifications/FullSeasonSpecification.cs`). sonarr-rs keeps this; the
+  file blocks the download until the user deals with it, while the pack's
+  good files are imported (D8, D28).
