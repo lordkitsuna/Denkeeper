@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>General</h1></div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+
+  <section class="settings-section">
+    <h2>Security</h2>
+    <form class="form-page" action="{{ here }}/security" method="post">
+      {% if let Some(error) = security_error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+      <div class="field">
+        <label for="method">Authentication</label>
+        <select id="method" name="method">
+          {% for choice in methods %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+        </select>
+        <span class="help">External trusts every request: only choose it when nginx or another proxy already asks who you are.</span>
+      </div>
+      <div class="field">
+        <label for="required">Authentication Required</label>
+        <select id="required" name="required">
+          {% for choice in required %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+        </select>
+        <span class="help">Local addresses: loopback, 10/8, 172.16/12, 192.168/16, link local and IPv6 unique local. Behind a proxy, only its forwarded address counts when the proxy is trusted.</span>
+      </div>
+      <div class="form-actions"><button class="button primary" type="submit">Save Security</button></div>
+    </form>
+  </section>
+
+  <section class="settings-section">
+    <h2>Account</h2>
+    {% if let Some(username) = username %}
+    <form class="form-page" action="{{ here }}/account" method="post">
+      {% if let Some(error) = account_error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+      <div class="field">
+        <label for="username">Username</label>
+        <input id="username" type="text" name="username" value="{{ username }}" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="newPassword">New Password</label>
+        <input id="newPassword" type="password" name="newPassword" autocomplete="new-password">
+        <span class="help">Leave empty to keep the current one.</span>
+      </div>
+      <div class="field">
+        <label for="confirmPassword">Confirm New Password</label>
+        <input id="confirmPassword" type="password" name="confirmPassword" autocomplete="new-password">
+      </div>
+      <div class="field">
+        <label for="currentPassword">Current Password</label>
+        <input id="currentPassword" type="password" name="currentPassword" autocomplete="current-password" required>
+      </div>
+      <div class="form-actions"><button class="button primary" type="submit">Save Account</button></div>
+    </form>
+    {% else %}
+    <p class="muted">There is no account yet: one is made at start while forms sign-in is chosen.</p>
+    {% endif %}
+  </section>
+
+  <section class="settings-section">
+    <h2>API Key</h2>
+    <div class="field form-page">
+      <label for="apiKey">API Key</label>
+      <input id="apiKey" type="text" value="{{ api_key }}" readonly>
+      {% if api_key_configured %}
+      <span class="help">Set in the configuration file or environment; change it there.</span>
+      {% else %}
+      <span class="help">Generated at first start and kept in the database. <code>sonarr-rs --print-api-key</code> prints it too.</span>
+      {% endif %}
+    </div>
+  </section>
+</div>
+{% endblock %}

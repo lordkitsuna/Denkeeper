@@ -1019,3 +1019,190 @@ async fn the_wanted_pages_list_and_search(pool: PgPool) {
         "no cutoff search command yet"
     );
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn media_management_adds_and_removes_root_folders(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings", &cookie, None).await;
+    assert!(
+        page.body.contains(r#"href="/settings/mediamanagement""#),
+        "{}",
+        page.body
+    );
+
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/rootfolder",
+        &cookie,
+        Some("path=%2Fno%2Fsuch%2Ffolder"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(refused.body.contains("alert danger"), "{}", refused.body);
+    assert!(
+        refused.body.contains(r#"value="/no/such/folder""#),
+        "the path stays in the box"
+    );
+
+    let disk = tempfile::tempdir().unwrap();
+    std::fs::create_dir(disk.path().join("Unmapped Show")).unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    let added = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/rootfolder",
+        &cookie,
+        Some(&format!("path={}", root.replace('/', "%2F"))),
+    )
+    .await;
+    assert_eq!(
+        added.location.as_deref(),
+        Some("/settings/mediamanagement?notice=added")
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/settings/mediamanagement?notice=added",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body.contains("Root folder added.") && page.body.contains(&root),
+        "{}",
+        page.body
+    );
+    assert!(
+        page.body.contains(r#"<td class="numeric">1</td>"#),
+        "one unmapped folder: {}",
+        page.body
+    );
+    let id = api_json(&app, "/api/v5/rootfolder").await[0]["id"].clone();
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/mediamanagement/rootfolder/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/settings/mediamanagement?notice=deleted")
+    );
+    assert_eq!(api_json(&app, "/api/v5/rootfolder").await, json!([]));
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn general_settings_change_sign_in_and_the_account(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let other_browser = sign_in(&app, true).await;
+    let page = signed_in(&app, "GET", "/settings/general", &cookie, None).await;
+    assert!(page.body.contains(&"k".repeat(32)), "the API key is shown");
+    assert!(
+        page.body.contains("configuration file"),
+        "this app's key isn't the stored one: {}",
+        page.body
+    );
+    assert!(
+        page.body.contains(r#"<option value="forms" selected>"#),
+        "{}",
+        page.body
+    );
+
+    // Security.
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/general/security",
+        &cookie,
+        Some("method=forms&required=disabledForLocalAddresses"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/general?notice=security")
+    );
+    let mut call = Call::get("/series");
+    call.peer = LOCAL;
+    assert_eq!(
+        send(&app, call).await.status,
+        StatusCode::OK,
+        "local addresses skip sign-in now"
+    );
+    let bad = signed_in(
+        &app,
+        "POST",
+        "/settings/general/security",
+        &cookie,
+        Some("method=none&required=enabled"),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        sonarr_db::auth::auth_settings(&pool).await.unwrap().method,
+        "forms",
+        "unchanged"
+    );
+
+    // Account: the current password is needed, then the change signs out
+    // the other browser but not this one.
+    let wrong = signed_in(&app, "POST", "/settings/general/account", &cookie,
+        Some("username=owner&currentPassword=nope&newPassword=new-secret-1&confirmPassword=new-secret-1")).await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
+    assert!(wrong.body.contains("The current password is wrong."));
+    let mismatch = signed_in(
+        &app,
+        "POST",
+        "/settings/general/account",
+        &cookie,
+        Some(&format!(
+            "username=owner&currentPassword={}&newPassword=a&confirmPassword=b",
+            PASSWORD.replace(' ', "+")
+        )),
+    )
+    .await;
+    assert!(mismatch.body.contains("The new passwords don&#39;t match."));
+    let changed = signed_in(&app, "POST", "/settings/general/account", &cookie,
+        Some(&format!("username=owner&currentPassword={}&newPassword=new-secret-1&confirmPassword=new-secret-1", PASSWORD.replace(' ', "+")))).await;
+    assert_eq!(
+        changed.location.as_deref(),
+        Some("/settings/general?notice=account"),
+        "{}",
+        changed.body
+    );
+    assert_eq!(
+        signed_in(&app, "GET", "/series", &cookie, None)
+            .await
+            .status,
+        StatusCode::OK,
+        "this browser stays in"
+    );
+    assert_eq!(
+        signed_in(&app, "GET", "/series", &other_browser, None)
+            .await
+            .status,
+        StatusCode::SEE_OTHER,
+        "others are out"
+    );
+    let old = send(
+        &app,
+        Call::post(
+            "/login",
+            &format!("username=owner&password={}", PASSWORD.replace(' ', "+")),
+        ),
+    )
+    .await;
+    assert_eq!(old.status, StatusCode::UNAUTHORIZED);
+    let new = send(
+        &app,
+        Call::post("/login", "username=owner&password=new-secret-1"),
+    )
+    .await;
+    assert_eq!(new.status, StatusCode::SEE_OTHER);
+}

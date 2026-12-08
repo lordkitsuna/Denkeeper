@@ -15,6 +15,7 @@ use crate::ui::page_frame;
 use crate::ui::series_details_page;
 use crate::ui::series_edit_page;
 use crate::ui::series_index_page;
+use crate::ui::settings_pages;
 use crate::ui::sign_in_pages;
 use crate::ui::ui_access;
 use crate::ui::ui_state::UiState;
@@ -29,6 +30,9 @@ const BUILT: &[&str] = &[
     "/activity/blocklist",
     "/wanted/missing",
     "/wanted/cutoffunmet",
+    "/settings",
+    "/settings/mediamanagement",
+    "/settings/general",
 ];
 
 /// The UI router. Its fallback is the UI's 404 page; the caller keeps
@@ -86,6 +90,28 @@ pub fn router(ui: UiState) -> Router {
             routing::get(wanted_pages::cutoff_unmet),
         )
         .route("/wanted/search", routing::post(wanted_pages::search))
+        .route("/settings", routing::get(settings_pages::index))
+        .route(
+            "/settings/mediamanagement",
+            routing::get(settings_pages::media_management),
+        )
+        .route(
+            "/settings/mediamanagement/rootfolder",
+            routing::post(settings_pages::add_root_folder),
+        )
+        .route(
+            "/settings/mediamanagement/rootfolder/{id}/delete",
+            routing::post(settings_pages::delete_root_folder),
+        )
+        .route("/settings/general", routing::get(settings_pages::general))
+        .route(
+            "/settings/general/security",
+            routing::post(settings_pages::save_security),
+        )
+        .route(
+            "/settings/general/account",
+            routing::post(settings_pages::save_account),
+        )
         .route(
             "/add/new",
             routing::get(add_series_page::show).post(add_series_page::add),

@@ -35,10 +35,10 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (wanted 8d): fmt clean, clippy 0 warnings, 277 tests passed
-(8d adds wanted_routes 1 unit), 0 failed. Database suites: sonarr-db 30
-(commands 15, downloads 4, library 8, profiles 3), sonarr-metadata
-refresh 7, api_v5 36, ui 11 passed. No test calls TMDB,
+Baseline (settings 8e1): fmt clean, clippy 0 warnings, 277 tests
+passed, 0 failed. Database suites: sonarr-db 30 (commands 15, downloads
+4, library 8, profiles 3), sonarr-metadata refresh 7, api_v5 36, ui 13
+passed. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
 a fake TMDB, in sonarr-download a fake Transmission and in sonarr-indexers a
 fake Newznab/Torznab server; `api_v5` includes all three by path.
@@ -109,7 +109,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     delete), `add_series_page.rs` (lookup and add), `activity_pages.rs`
     (queue, history, blocklist), `live_events.rs` (`sonarr_ui`
     notifications to `GET /events`), `wanted_pages.rs` (missing, cutoff
-    unmet), `other_pages.rs`
+    unmet), `settings_pages.rs` (settings index, media management root
+    folders, general: sign-in, account, API key), `other_pages.rs`
     (home, not-built pages, 404).
   - `templates/`: askama templates (`base.html` is the layout); `static/`:
     the stylesheet (upstream's palette), script and logo.
@@ -129,7 +130,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
   - `tests/ui.rs`: the UI against PostgreSQL (`db-tests`): sign-in,
     lockout, access rules, pages; series added, viewed, edited and
-    deleted through the pages with the fake TMDB.
+    deleted through the pages with the fake TMDB; wanted and settings
+    pages.
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
     spec (`db-tests` feature); its `ROUTES` list must name every served route.
 - `crates/sonarr-api/`: API v5 resources and JSON rules.
