@@ -573,6 +573,11 @@ boundary (the newest archived date) since kept grabs can be older than
 archived rows: the db-test found the first design paged them wrong.
 Year pruning from chunk counts. 834k old events: 240 → 39 MB.
 
+## 2026-12-08: Episode groups with a repeated season order (cloud session)
+Found importing the owner's library: TMDB's "Order by original author"
+group for Monogatari lists two seasons with order 2, so the ordering
+seasons upsert hit the same row twice and the refresh failed. A season
+whose order repeats is now numbered past the group's highest.
 ## 2026-12-08: Step 11a (part), the sqlite3 reader (cloud session)
 `sonarr_import::sqlite_reader::SonarrDatabase`: checks the file and
 `sqlite3 -version` (3.33+ for `-json`), runs each statement as

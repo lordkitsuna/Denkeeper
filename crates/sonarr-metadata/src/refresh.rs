@@ -312,6 +312,8 @@ async fn write_external_ids(
 /// Entries and seasons of an episode group ordering. Group seasons are numbered
 /// by their `order`, episodes by position; an absolute group also numbers
 /// episodes across seasons. An episode TMDB lists twice keeps its first place.
+/// A season whose `order` repeats an earlier one (TMDB allows it) is numbered
+/// past the group's highest, so season numbers stay unique.
 fn group_entries(
     ordering_id: i32,
     group: &EpisodeGroup,
@@ -324,9 +326,18 @@ fn group_entries(
     let mut seasons = Vec::new();
     let mut placed = HashSet::new();
     let mut running = 0;
+    let mut used = HashSet::new();
+    let mut highest = sorted.last().map_or(0, |season| season.order);
     for season in sorted {
+        let season_number = if used.insert(season.order) {
+            season.order
+        } else {
+            highest += 1;
+            used.insert(highest);
+            highest
+        };
         seasons.push(OrderingSeason {
-            season_number: season.order,
+            season_number,
             title: season.name.clone(),
         });
         let mut episodes: Vec<_> = season.episodes.iter().collect();
@@ -339,7 +350,7 @@ fn group_entries(
                 continue;
             }
             // Specials (season 0) don't take an absolute number.
-            let absolute_number = (absolute && season.order > 0).then(|| {
+            let absolute_number = (absolute && season_number > 0).then(|| {
                 running += 1;
                 running
             });
@@ -347,7 +358,7 @@ fn group_entries(
                 ordering_id,
                 episode_id,
                 part: 0,
-                season_number: season.order,
+                season_number,
                 episode_number: episode.order + 1,
                 absolute_number,
             });
@@ -554,5 +565,46 @@ mod tests {
             ]
         );
         assert_eq!(seasons.len(), 3);
+    }
+
+    #[test]
+    fn a_repeated_season_order_is_numbered_past_the_highest() {
+        // Monogatari's "Order by original author" lists order 2 twice.
+        let season = |name: &str, order, id| GroupSeason {
+            name: Some(name.to_owned()),
+            order,
+            episodes: vec![GroupEpisode { id, order: 0 }],
+        };
+        let group = EpisodeGroup {
+            id: "g".to_owned(),
+            name: None,
+            group_type: 6,
+            groups: vec![
+                season("One", 1, 10),
+                season("Two", 2, 20),
+                season("Three", 3, 30),
+                season("Two again", 2, 40),
+            ],
+        };
+        let ours = HashMap::from([(10, 1), (20, 2), (30, 3), (40, 4)]);
+        let (entries, seasons) = group_entries(9, &group, &ours);
+        let numbers: Vec<_> = seasons
+            .iter()
+            .map(|s| (s.season_number, s.title.clone().unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            numbers,
+            vec![
+                (1, "One".to_owned()),
+                (2, "Two".to_owned()),
+                (4, "Two again".to_owned()),
+                (3, "Three".to_owned())
+            ]
+        );
+        let shape: Vec<_> = entries
+            .iter()
+            .map(|e| (e.episode_id, e.season_number, e.episode_number))
+            .collect();
+        assert_eq!(shape, vec![(1, 1, 1), (2, 2, 1), (4, 4, 1), (3, 3, 1)]);
     }
 }
