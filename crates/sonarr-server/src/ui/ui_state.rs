@@ -5,6 +5,7 @@ use std::sync::Arc;
 use sonarr_db::sqlx::PgPool;
 
 use crate::ui::api_client::ApiClient;
+use crate::ui::live_events::LiveEvents;
 use crate::ui::login_lockout::LoginLockout;
 
 #[derive(Debug, Clone)]
@@ -14,6 +15,8 @@ pub struct UiState {
     /// `app::router`.
     pub url_base: Arc<str>,
     pub lockout: Arc<LoginLockout>,
+    /// Database notifications for `/events`; `main` runs its listener.
+    pub live: Arc<LiveEvents>,
     /// The API v5 routes in process (D30); set by `app::router`.
     pub api: Option<ApiClient>,
 }
@@ -24,6 +27,7 @@ impl UiState {
             pool,
             url_base: "".into(),
             lockout: Arc::default(),
+            live: Arc::default(),
             api: None,
         }
     }

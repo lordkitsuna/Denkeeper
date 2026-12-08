@@ -31,11 +31,10 @@ With no database around, prefix with `SQLX_OFFLINE=true` so the sqlx macros use
 the committed `.sqlx/` query data. Clippy in CI also gets `--all-features`.
 CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
-Baseline (series pages 8b): fmt clean, clippy 0 warnings, 272 tests
-passed (8b adds api_client 1, series_summary 1, series_details_page 2,
-add_series_page 1 unit), 0 failed. Database suites: sonarr-db 30
-(commands 15, downloads 4, library 8, profiles 3), sonarr-metadata
-refresh 7, api_v5 34, ui 9 passed. No test calls TMDB,
+Baseline (activity 8c): fmt clean, clippy 0 warnings, 276 tests
+passed (8c adds activity_pages 3, live_events 1 unit), 0 failed.
+Database suites: sonarr-db 30 (commands 15, downloads 4, library 8,
+profiles 3), sonarr-metadata refresh 7, api_v5 35, ui 10 passed. No test calls TMDB,
 an indexer or a real download client: `tests/support` in sonarr-metadata is
 a fake TMDB, in sonarr-download a fake Transmission and in sonarr-indexers a
 fake Newznab/Torznab server; `api_v5` includes all three by path.
@@ -103,7 +102,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `series_summary.rs` (series fields the pages read, lookup by slug),
     `series_index_page.rs`, `series_details_page.rs` (details, monitor
     toggles, refresh and search buttons), `series_edit_page.rs` (edit,
-    delete), `add_series_page.rs` (lookup and add), `other_pages.rs`
+    delete), `add_series_page.rs` (lookup and add), `activity_pages.rs`
+    (queue, history, blocklist), `live_events.rs` (`sonarr_ui`
+    notifications to `GET /events`), `other_pages.rs`
     (home, not-built pages, 404).
   - `templates/`: askama templates (`base.html` is the layout); `static/`:
     the stylesheet (upstream's palette), script and logo.

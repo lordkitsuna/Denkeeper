@@ -219,6 +219,12 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
                 releases: Arc::default(),
             },
         };
+        let live_events = {
+            let live = state.ui.live.clone();
+            let pool = database.pool().clone();
+            let stopped = stopped();
+            tokio::spawn(async move { live.listen(pool, stopped).await })
+        };
         let scheduler = {
             let pool = database.pool().clone();
             let registry = registry.clone();
@@ -249,6 +255,9 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
             .await
             .context("command worker crashed")?
             .context("command worker");
+        if let Err(error) = live_events.await {
+            tracing::warn!(%error, "live updates crashed");
+        }
         if let Err(error) = scheduler.await {
             tracing::warn!(%error, "scheduler crashed");
         }

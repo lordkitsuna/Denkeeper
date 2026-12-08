@@ -44,6 +44,7 @@ sonarr-provider = { version = "0.1.0", path = "../sonarr-provider" }
 subtle = "2.6.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "io-util", "time", "sync"] }
+tokio-stream = { version = "0.1.19", features = ["sync"] }
 toml = "1.2.3"
 tower = { version = "0.5.3", default-features = false }
 tracing = "0.1.44"

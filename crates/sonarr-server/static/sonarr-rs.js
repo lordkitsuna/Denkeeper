@@ -45,6 +45,45 @@
       });
     }
 
+    // Live sections: a `data-live` block is fetched again when the server
+    // announces its topic on /events (debounced; skipped while a menu in
+    // it is open, so a half-filled form isn't swept away).
+    const live = document.querySelector("[data-live]");
+    if (live && window.EventSource) {
+      const topic = live.dataset.live;
+      const base = document.body.dataset.base || "";
+      let timer = null;
+      const refresh = function () {
+        if (live.querySelector("details[open]")) {
+          timer = setTimeout(refresh, 2000);
+          return;
+        }
+        fetch(window.location.href, { credentials: "same-origin" })
+          .then(function (response) {
+            return response.ok ? response.text() : null;
+          })
+          .then(function (html) {
+            if (!html) {
+              return;
+            }
+            const next = new DOMParser()
+              .parseFromString(html, "text/html")
+              .querySelector('[data-live="' + topic + '"]');
+            if (next) {
+              live.innerHTML = next.innerHTML;
+            }
+          })
+          .catch(function () {});
+      };
+      const events = new EventSource(base + "/events");
+      for (const name of [topic, "all"]) {
+        events.addEventListener(name, function () {
+          clearTimeout(timer);
+          timer = setTimeout(refresh, 500);
+        });
+      }
+    }
+
     // The header search filters the series table as you type; submitting
     // still works without script.
     const search = document.querySelector(".series-search input");

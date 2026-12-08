@@ -41,6 +41,15 @@ fn app(pool: &PgPool, url_base: &str) -> Router {
 }
 
 fn app_with_tmdb(pool: &PgPool, url_base: &str, tmdb: Option<Arc<TmdbClient>>) -> Router {
+    app_with_ui(pool, url_base, tmdb, UiState::new(pool.clone()))
+}
+
+fn app_with_ui(
+    pool: &PgPool,
+    url_base: &str,
+    tmdb: Option<Arc<TmdbClient>>,
+    ui: UiState,
+) -> Router {
     let mut registry = Registry::new();
     for name in [
         "RefreshSeries",
@@ -61,7 +70,7 @@ fn app_with_tmdb(pool: &PgPool, url_base: &str, tmdb: Option<Arc<TmdbClient>>) -
         &config.server,
         AppState {
             health: Arc::new(FixedHealth::Healthy),
-            ui: UiState::new(pool.clone()),
+            ui,
             api: ApiState {
                 api_key: Arc::new(Secret::new("k".repeat(32))),
                 pool: pool.clone(),
@@ -441,7 +450,7 @@ async fn the_pages_render(pool: PgPool) {
     let cookie = sign_in(&app, false).await;
     for (path, status, text) in [
         ("/series", StatusCode::OK, "<h1>Series</h1>"),
-        ("/activity/queue", StatusCode::OK, "Not built yet"),
+        ("/wanted/missing", StatusCode::OK, "Not built yet"),
         (
             "/settings/general",
             StatusCode::OK,
@@ -802,4 +811,96 @@ async fn lookups_without_tmdb_say_why(pool: PgPool) {
     assert_eq!(page.status, StatusCode::OK);
     assert!(page.body.contains("alert info"), "{}", page.body);
     assert!(page.body.to_lowercase().contains("tmdb"), "{}", page.body);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn database_changes_reach_the_events_stream(pool: PgPool) {
+    use tokio_stream::StreamExt;
+
+    setup(&pool).await;
+    let ui = UiState::new(pool.clone());
+    let live = ui.live.clone();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let listener = {
+        let live = live.clone();
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            live.listen(pool, async {
+                let _ = stopped.await;
+            })
+            .await;
+        })
+    };
+    let mut receiver = live.subscribe();
+    // The listener connects in the background: poke until it hears. A
+    // statement that touches no rows still fires the statement trigger.
+    let heard = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            sqlx::query("DELETE FROM blocklist WHERE false")
+                .execute(&pool)
+                .await
+                .unwrap();
+            if let Ok(Ok(topic)) =
+                tokio::time::timeout(Duration::from_millis(200), receiver.recv()).await
+            {
+                return topic;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(heard, "blocklist");
+    sqlx::query("UPDATE tracked_downloads SET state = state WHERE false")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let topic = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let topic = receiver.recv().await.unwrap();
+            if topic != "blocklist" {
+                return topic;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(topic, "queue");
+
+    // The browser side: /events streams topics, and shutdown ends it.
+    let app = app_with_ui(&pool, "", None, ui);
+    let cookie = sign_in(&app, false).await;
+    let mut request = Request::get("/events")
+        .header(header::HOST, "sonarr.test")
+        .header(header::COOKIE, &cookie)
+        .body(Body::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(Peer::Tcp(REMOTE.parse().unwrap())));
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "text/event-stream"
+    );
+    assert_eq!(response.headers()["x-accel-buffering"], "no");
+    let mut body = response.into_body().into_data_stream();
+    live.publish("history");
+    let chunk = tokio::time::timeout(Duration::from_secs(5), body.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&chunk),
+        "event: history\ndata: history\n\n"
+    );
+    drop(stop);
+    listener.await.unwrap();
+    let end = tokio::time::timeout(Duration::from_secs(5), body.next())
+        .await
+        .unwrap();
+    assert!(
+        end.is_none(),
+        "shutdown ends the stream, so it can't hold the server open"
+    );
 }
