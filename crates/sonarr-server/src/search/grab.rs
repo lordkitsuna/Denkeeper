@@ -19,6 +19,9 @@ use sonarr_download::{
 use sonarr_indexers::{Indexer, NewznabSettings};
 use sonarr_parser::language::Language;
 
+use sonarr_notifications::{Event, Notice, NoticeDownload, NoticeRelease};
+
+use crate::notifications::notice_builder;
 use crate::search::release_search::ReleaseDecision;
 
 /// What to grab and what it holds.
@@ -323,8 +326,59 @@ async fn record(
     }
     .insert(&mut transaction)
     .await?;
+    let notice = grab_notice(&mut transaction, request, client, download_id).await?;
+    notice_builder::queue(&mut transaction, &notice).await?;
     transaction.commit().await?;
     Ok(())
+}
+
+/// What connections are told about the grab (upstream's `GrabMessage`).
+async fn grab_notice(
+    connection: &mut sonarr_db::sqlx::PgConnection,
+    request: &GrabRequest,
+    client: &DownloadClientRow,
+    download_id: &str,
+) -> Result<Notice, sonarr_db::sqlx::Error> {
+    let decision = &request.decision;
+    let release = &decision.release;
+    let parsed = decision.parsed.as_ref();
+    let mut notice = notice_builder::series_notice(
+        connection,
+        Event::Grab,
+        request.series_id,
+        &request.episode_ids,
+    )
+    .await?;
+    notice.release = Some(NoticeRelease {
+        title: release.title.clone(),
+        indexer: Some(decision.indexer.clone()),
+        size: release.size,
+        quality: parsed
+            .map(|p| p.quality.quality.name.to_owned())
+            .unwrap_or_default(),
+        quality_version: parsed.map_or(1, |p| p.quality.revision.version),
+        release_group: parsed.and_then(|p| p.release_group.clone()),
+        custom_formats: decision
+            .custom_formats
+            .iter()
+            .map(|(_, name)| name.clone())
+            .collect(),
+        custom_format_score: decision.custom_format_score,
+        languages: parsed
+            .map(|p| {
+                p.languages
+                    .iter()
+                    .map(|l| json!({"id": l.id, "name": l.name}))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    });
+    notice.download = Some(NoticeDownload {
+        client: Some(client.definition.name.clone()),
+        client_type: Some(client.definition.implementation.clone()),
+        download_id: Some(download_id.to_owned()),
+    });
+    Ok(notice)
 }
 
 /// Upstream's grabbed history data, camelCase as the API shows it.

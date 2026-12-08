@@ -783,6 +783,17 @@ Upstream calls them notifications; API v5 calls them connections
   is its own column. The resource gets `supportsOn…` and `link` from the
   implementation.
 - Saving tests the connection (a real message), as upstream.
-- Delivery (13b) goes through an outbox table written in the same
-  transaction as the event, so a restart or an unreachable service never
-  loses a notification; a worker sends and retries.
+- Delivery goes through an outbox (migration 28): the event and one
+  delivery per connection that wants it (upstream's rules: all required
+  events on, tags shared with the series, health ignoring tags, warnings
+  only with `includeHealthWarnings`) are written in the transaction that
+  caused it, as a `Notice` snapshot, so a message says what was true then.
+  A loop (`notifications::delivery`, every 5 s) leases due deliveries for
+  5 minutes, sends, and retries after 1 m, 5 m, 15 m, 1 h, 3 h and 6 h
+  before giving up; finished events are trimmed after 7 days.
+  Exceptions: a series add is queued after the refresh that completes it,
+  in its own transaction.
+- Health changes: `CheckHealth` runs every 5 minutes and compares with
+  the issues last announced (migration 29); as upstream, only a source
+  that starts or stops failing is announced, and nothing in the first
+  15 minutes after startup.

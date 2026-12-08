@@ -4,11 +4,17 @@
 
 mod connection;
 mod discord;
+mod discord_messages;
 mod events;
 mod http;
 mod implementation;
+mod notice;
 mod webhook;
+mod webhook_messages;
 
 pub use connection::{Connection, ConnectionError};
 pub use events::{Event, Supports};
 pub use implementation::{Implementation, find_implementation, implementations};
+pub use notice::{
+    Notice, NoticeDownload, NoticeEpisode, NoticeFile, NoticeHealth, NoticeRelease, NoticeSeries,
+};

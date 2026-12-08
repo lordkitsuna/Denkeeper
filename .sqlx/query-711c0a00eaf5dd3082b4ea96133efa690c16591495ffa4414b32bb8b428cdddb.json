@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH targets AS (\n            SELECT c.id FROM connections c\n            WHERE $1::text[] <@ c.events\n              AND (NOT $2 OR c.include_health_warnings)\n              AND ($3\n                   OR NOT EXISTS (SELECT 1 FROM connection_tags ct WHERE ct.connection_id = c.id)\n                   OR EXISTS (SELECT 1 FROM connection_tags ct\n                              JOIN series_tags st ON st.tag_id = ct.tag_id\n                              WHERE ct.connection_id = c.id AND st.series_id = $4))\n        ), event AS (\n            INSERT INTO notification_events (event, notice)\n            SELECT $5, $6 WHERE EXISTS (SELECT 1 FROM targets)\n            RETURNING id\n        ), deliveries AS (\n            INSERT INTO notification_deliveries (event_id, connection_id)\n            SELECT event.id, targets.id FROM event, targets\n        )\n        SELECT id AS \"id!\" FROM event\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "notification_events",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Bool",
+        "Bool",
+        "Int4",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "711c0a00eaf5dd3082b4ea96133efa690c16591495ffa4414b32bb8b428cdddb"
+}

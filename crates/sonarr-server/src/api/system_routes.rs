@@ -20,6 +20,11 @@ pub fn mark_started() {
     STARTED.get_or_init(Utc::now);
 }
 
+/// When the process started (see [`mark_started`]).
+pub fn started() -> DateTime<Utc> {
+    *STARTED.get_or_init(Utc::now)
+}
+
 /// The API version level sonarr-rs answers for (D32).
 const COMPATIBLE_VERSION: &str = "5.0.0.0";
 

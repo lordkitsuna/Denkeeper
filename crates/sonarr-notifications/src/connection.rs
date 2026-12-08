@@ -4,7 +4,8 @@ use chrono::Local;
 use serde_json::{Map, Value};
 use sonarr_provider::SettingsFailure;
 
-use crate::{discord, webhook};
+use crate::notice::Notice;
+use crate::{discord, discord_messages, webhook, webhook_messages};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionError {
@@ -76,6 +77,30 @@ impl Connection {
                 "PredicateValidator",
             )],
         }
+    }
+
+    /// Tells the service about `notice`. `Ok(false)` when this
+    /// implementation has no message for the event (nothing is sent).
+    ///
+    /// # Errors
+    /// The service couldn't be reached or refused it.
+    pub async fn send_notice(
+        &self,
+        notice: &Notice,
+        instance_name: &str,
+    ) -> Result<bool, ConnectionError> {
+        let (payload, connection) = match self {
+            Self::Discord(settings) => (
+                discord_messages::message(settings, notice, instance_name),
+                self,
+            ),
+            Self::Webhook(_) => (webhook_messages::message(notice, instance_name), self),
+        };
+        let Some(payload) = payload else {
+            return Ok(false);
+        };
+        connection.send(&payload).await?;
+        Ok(true)
     }
 
     /// Posts a payload already built for this implementation.

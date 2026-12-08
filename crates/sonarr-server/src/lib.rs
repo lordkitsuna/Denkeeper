@@ -13,6 +13,7 @@ pub mod import;
 pub mod listen;
 pub mod logs;
 pub mod naming;
+pub mod notifications;
 pub mod ping;
 pub mod scheduler;
 pub mod search;
