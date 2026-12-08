@@ -423,3 +423,13 @@ the API's validation message, remove, all through `/api/v5/rootfolder`.
 asked; other sessions end), the API key shown (and whether the
 configuration sets it). Sign-in settings and the account are written
 through `sonarr_db::auth` (D30's exception: no API v5 shape here).
+
+## 2026-12-07: Step 8e2, indexer and download client settings (cloud session)
+`provider_pages.rs`: one list and one form for both kinds, driven by the
+API's `schema` and field lists (text, password with upstream's mask kept,
+number, checkbox, select, multi-select, comma lists for option-less
+selects such as categories), the kind's switches, an indexer's client and
+priority. Save and Test go through the API, which tests the provider as
+upstream; its messages show on the form. The posted body is read with
+`form_urlencoded` since multi-selects repeat their name. Also: the build
+cache had reached 58 GB across toolchains; cleared.

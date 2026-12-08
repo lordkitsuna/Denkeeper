@@ -12,6 +12,7 @@ use crate::ui::assets;
 use crate::ui::live_events;
 use crate::ui::other_pages;
 use crate::ui::page_frame;
+use crate::ui::provider_pages;
 use crate::ui::series_details_page;
 use crate::ui::series_edit_page;
 use crate::ui::series_index_page;
@@ -33,6 +34,8 @@ const BUILT: &[&str] = &[
     "/settings",
     "/settings/mediamanagement",
     "/settings/general",
+    "/settings/indexers",
+    "/settings/downloadclients",
 ];
 
 /// The UI router. Its fallback is the UI's 404 page; the caller keeps
@@ -102,6 +105,43 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/mediamanagement/rootfolder/{id}/delete",
             routing::post(settings_pages::delete_root_folder),
+        )
+        .route("/settings/indexers", routing::get(provider_pages::indexers))
+        .route(
+            "/settings/indexers/new",
+            routing::get(provider_pages::new_indexer),
+        )
+        .route(
+            "/settings/indexers/save",
+            routing::post(provider_pages::save_indexer),
+        )
+        .route(
+            "/settings/indexers/{id}",
+            routing::get(provider_pages::edit_indexer),
+        )
+        .route(
+            "/settings/indexers/{id}/delete",
+            routing::post(provider_pages::delete_indexer),
+        )
+        .route(
+            "/settings/downloadclients",
+            routing::get(provider_pages::download_clients),
+        )
+        .route(
+            "/settings/downloadclients/new",
+            routing::get(provider_pages::new_download_client),
+        )
+        .route(
+            "/settings/downloadclients/save",
+            routing::post(provider_pages::save_download_client),
+        )
+        .route(
+            "/settings/downloadclients/{id}",
+            routing::get(provider_pages::edit_download_client),
+        )
+        .route(
+            "/settings/downloadclients/{id}/delete",
+            routing::post(provider_pages::delete_download_client),
         )
         .route("/settings/general", routing::get(settings_pages::general))
         .route(

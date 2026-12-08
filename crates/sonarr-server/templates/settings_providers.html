@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span></div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if rows.is_empty() %}
+  <p class="muted">None yet.</p>
+  {% else %}
+  <div class="table-scroll">
+  <table class="list">
+    <thead><tr><th>Name</th><th>Type</th><th class="hide-small">Protocol</th><th>Enabled</th><th class="numeric">Priority</th><th></th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr{% if row.enabled.is_empty() %} class="unmonitored"{% endif %}>
+        <td class="title"><a href="{{ here }}/{{ row.id }}">{{ row.name }}</a></td>
+        <td>{{ row.implementation }}</td>
+        <td class="hide-small">{{ row.protocol }}</td>
+        <td>{% if row.enabled.is_empty() %}<span class="badge muted">Disabled</span>{% else %}{% for label in row.enabled %}<span class="badge success">{{ label }}</span> {% endfor %}{% endif %}</td>
+        <td class="numeric">{{ row.priority }}</td>
+        <td class="narrow">
+          <form action="{{ here }}/{{ row.id }}/delete" method="post">
+            <button class="icon-button" type="submit" title="Remove" aria-label="Remove {{ row.name }}">&#10005;</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  <section class="settings-section add-provider">
+    <h2>Add {{ singular }}</h2>
+    <ul class="settings-index">
+      {% for (implementation, name) in implementations %}
+      <li><a href="{{ here }}/new?implementation={{ implementation }}"><strong>{{ name }}</strong></a></li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

@@ -708,6 +708,22 @@ Upstream: `frontend/src/Settings/{MediaManagement/RootFolder,General}`,
   to local-address bypass; renaming and a password change that signs out
   other browsers; wrong current password refused.
 
+### Step 8e2: indexer and download client settings (done)
+Upstream: `frontend/src/Settings/{Indexers,DownloadClients}`.
+- `/settings/indexers` and `/settings/downloadclients`: the list (name,
+  type, protocol, switches on, priority, remove) and the types to add, from
+  `schema`.
+- One form for both kinds, built from the API's field list: text,
+  password (private fields keep upstream's mask, which the API keeps),
+  number (float or whole), checkbox, select, multi-select, and lists
+  (comma-separated, for selects without options such as categories); the
+  kind's switches; an indexer's download client and priority.
+- Save posts or puts through the API (which tests the provider, as
+  upstream); Test calls `test`; refusals and test failures show the API's
+  messages on the form.
+- Tests: field conversion and controls (unit); add, test, refused save,
+  indexer with categories and a masked key kept, rename, remove.
+
 ## Later steps (order to be confirmed)
 Then: download folder cleanup (D15); more download
 clients (qBittorrent, SABnzbd, NZBGet); importer from an existing Sonarr
