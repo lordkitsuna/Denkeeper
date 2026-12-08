@@ -33,5 +33,5 @@ yet" (D29, D30). Decisions D1 to D34, gotchas G1 to G4.
 Step 10, the database performance pass (PLAN.md, D34): 10a measured the
 baseline (`docs/db-performance.md`), 10b fixed plans and indexes, 10c history paging, 10d display
 columns on episodes, 10e the Wanted lists in SQL, 10f the series list, 10g cutoff unmet;
-every bench case is within budget. Left: activity history retention
-(the owner's call).
+every bench case is within budget. 10h slimmer history rows.
+Next: 10i, packing history older than 6 months (owner's choice).

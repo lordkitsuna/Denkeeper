@@ -20,6 +20,24 @@ The numbers below come from a cloud session (release build, PostgreSQL
 19 with default settings, a few cores). They compare runs on the same
 machine; they aren't a promise about other machines.
 
+## 10h: slimmer history rows (2026-12-08)
+Migration 23 rebuilds `history`: the event type is an enum
+(`history_event_type`), the quality is its id and the revision's three
+fields, and fixed-width columns come first so they pack without padding.
+The quality JSON readers get is rebuilt from `qualities`, upstream's fixed
+quality table (`history_quality_json`); writers still pass JSON.
+
+| before | after | what |
+|---:|---:|---|
+| 489 MB | 292 MB | history, 1M rows, with indexes |
+| 512 B | 305 B | per row |
+| 81 MB | 39 MB | `history_event_date` index |
+
+The seed stores a minimal quality JSON (about 60 bytes); real rows carry
+the full model (about 160), so they shrink more. Reads stay within
+budget; a series' whole history (about 650 rows) rebuilds each JSON and
+went from 4 to 16 ms.
+
 ## 10g: cutoff unmet from episodes alone (2026-12-08)
 Migration 22 keeps the covering file's quality id on the episode row too
 (`episode_file_quality_id`, written by `episode_display_refresh`, now also

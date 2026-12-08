@@ -549,3 +549,14 @@ updates; index by quality, air time and id replaces `episodes_with_file`.
 in-step test also checks the column and a file quality change. Cutoff
 73 → 24 ms; the whole bench passes. Sessions needed nothing: expired ones
 are deleted on every sign-in check.
+
+## 2026-12-08: Step 10h, slimmer history rows (cloud session)
+The owner chose slimmer rows and a compressed archive. Migration 23
+rebuilds `history` with ids kept: `history_event_type` enum, `quality_id`
+(FK to the new `qualities`, upstream's table) plus revision version, real
+and repack, columns ordered for packing; `history_counts` and its
+triggers move to the enum. `history_quality_json` rebuilds the JSON for
+readers, `history_quality_id` and `history_revision_part` read writers'
+JSON, so the Rust types are unchanged. API tests check `qualities`
+equals `Quality::ALL` and a full quality model round-trips. 1M rows:
+489 → 292 MB.
