@@ -82,7 +82,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
     `RefreshMonitoredDownloads`, `RssSync`, the search commands,
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
-    `ImportSonarr`).
+    `ImportSonarr`, `CheckHealth`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
   - `src/search/`: `release_search.rs` (criteria, dispatch, decisions by
     mode, interactive search, upstream's ordering), `series_judge.rs` (what
@@ -97,6 +97,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
     (upstream's checks deciding a tracked download's state; D8, D22),
     `cleanup.rs` (the download folder cleanup list, D15).
+  - `src/health/health_checks.rs`: upstream's health checks over stored
+    state, run on each `GET /api/v5/health` (D36).
   - `src/import/`: `media_files.rs` (video files of a folder, samples,
     season folder names), `import_decision.rs` (upstream's import
     specifications per file), `transfer.rs` (hardlink or copy, move, via a
@@ -157,7 +159,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
     (formats and scores for history and queue resources),
     `wanted_routes.rs` (missing and cutoff unmet), `system_routes.rs`
-    (status, tasks; D32), `calendar_routes.rs`, `log_routes.rs` (log
+    (status, tasks; D32), `health_routes.rs` (D36), `calendar_routes.rs`, `log_routes.rs` (log
     files, archived days included; D33).
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
   - `tests/ui.rs`: the UI against PostgreSQL (`db-tests`): sign-in,
@@ -177,7 +179,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `api_info_resource.rs`, `series_resource.rs`, `episode_resource.rs`,
     `root_folder_resource.rs`, `parse_resource.rs`, `provider_resource.rs`
     (with field lists), `queue_resource.rs`, `paging_resource.rs`,
-    `release_resource.rs`, `history_resource.rs`, `system_resource.rs`, `quality_profile_resource.rs`, `blocklist_resource.rs`, `custom_format_resource.rs`: resources; `series_request.rs`, `episode_request.rs`:
+    `release_resource.rs`, `history_resource.rs`, `system_resource.rs`, `health_resource.rs`, `quality_profile_resource.rs`, `blocklist_resource.rs`, `custom_format_resource.rs`: resources; `series_request.rs`, `episode_request.rs`:
     request bodies.
 - `crates/sonarr-metadata/`: metadata providers (D13).
   - `src/tmdb/tmdb_client.rs`: TMDB v3 client (pacing, bounded retries,

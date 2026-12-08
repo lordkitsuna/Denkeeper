@@ -165,6 +165,29 @@ pub fn register_history_archive(registry: &mut Registry, pool: PgPool, archive_a
     });
 }
 
+/// Registers `CheckHealth` (upstream's `CheckHealthCommand`). Checks run
+/// on every `GET /api/v5/health`, so this only reports what they find,
+/// for clients that send it and for the task list.
+pub fn register_health_check(registry: &mut Registry, pool: PgPool, api_key_length: usize) {
+    registry.register("CheckHealth", CommandFlags::default(), move |_| {
+        let pool = pool.clone();
+        async move {
+            let issues = crate::health::health_checks::health_report(&pool, api_key_length)
+                .await
+                .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
+            for issue in &issues {
+                tracing::warn!(
+                    source = issue.source,
+                    reason = issue.reason,
+                    "{}",
+                    issue.message
+                );
+            }
+            Ok(Some(format!("{} health issue(s)", issues.len())))
+        }
+    });
+}
+
 /// `ImportSonarr`'s arguments: `path` to `sonarr.db` and `dryRun`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

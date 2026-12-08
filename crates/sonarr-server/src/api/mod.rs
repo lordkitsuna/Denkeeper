@@ -11,6 +11,7 @@ mod custom_format_routes;
 mod download_client_provider;
 mod episode_routes;
 mod format_scores;
+pub mod health_routes;
 mod history_routes;
 mod indexer_provider;
 mod log_routes;

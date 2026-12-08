@@ -865,9 +865,12 @@ with a reason; never removed automatically.
   list with size, age, ratio and seeding time; the user ticks items and
   confirms. Torrents go through the client's API with their data;
   leftovers are deleted as files.
-- 12c, health checks: the completed folder shared with other categories,
-  downloading and completed folders the same, the library on another
-  filesystem (hardlinks fail).
+- 12c, health checks (D36). 12c1: `GET /api/v5/health`, `CheckHealth`,
+  the Health section of System > Status, and upstream's checks whose data
+  exists (API key length, download clients, indexer RSS/search/status,
+  root folders). 12c2: D15's folder checks: the completed folder shared
+  with other categories, downloading and completed folders the same, the
+  library on another filesystem (hardlinks fail).
 
 ## Later steps (order to be confirmed)
 Done: cutoff unmet search (`CutoffUnmetEpisodeSearch`: the Cutoff Unmet

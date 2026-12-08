@@ -3,6 +3,16 @@
 <div class="toolbar"><h1>Status</h1></div>
 <div class="content">
   <section class="settings-section">
+    <h2>Health</h2>
+    {% if health.is_empty() %}
+    <p class="muted">No issues with your configuration.</p>
+    {% else %}
+    <table class="list form-page">
+      <tbody>{% for (kind, message, wiki) in health %}<tr><td class="narrow"><span class="badge {{ kind }}">{% if kind == &"danger" %}Error{% else %}Warning{% endif %}</span></td><td>{{ message }}</td><td class="narrow"><a href="{{ wiki }}" rel="noreferrer" target="_blank">Wiki</a></td></tr>{% endfor %}</tbody>
+    </table>
+    {% endif %}
+  </section>
+  <section class="settings-section">
     <h2>About</h2>
     <dl class="about">
       {% for (label, value) in about %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}

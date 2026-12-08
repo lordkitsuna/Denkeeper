@@ -8,6 +8,7 @@ mod custom_format_resource;
 mod episode_request;
 mod episode_resource;
 mod error_model;
+mod health_resource;
 mod history_resource;
 mod log_file_resource;
 mod paging_resource;
@@ -35,6 +36,7 @@ pub use custom_format_resource::{
 pub use episode_request::{EpisodesMonitoredRequest, MonitoredRequest};
 pub use episode_resource::EpisodeResource;
 pub use error_model::ErrorModel;
+pub use health_resource::HealthResource;
 pub use history_resource::{HistoryResource, history_event_type};
 pub use log_file_resource::LogFileResource;
 pub use paging_resource::PagingResource;

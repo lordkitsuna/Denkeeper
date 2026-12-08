@@ -748,3 +748,20 @@ handled; their other run's files stay unlinked.
 
 Sonarr's TMDB id is trusted, but if TMDB no longer has it (TMDB merges
 duplicates) the series is found again by its TVDB, then IMDb, id.
+
+## D36. Health checks run on request (2026-12-08)
+Upstream keeps health results in memory and reruns each check on events
+(a provider saved, an import failed) and every six hours, so a result
+can be hours old. Every check sonarr-rs has reads state it already
+stores: the last download poll's error, indexer back-off, the root
+folders on disk. So `GET /api/v5/health` runs them all each time (a few
+milliseconds) and is never stale; nothing is stored. `CheckHealth`
+exists for clients that send it and runs every six hours, logging what
+it finds.
+- Ported: `ApiKeyValidationCheck`, `DownloadClientCheck` (the last
+  poll's error instead of a live call), `IndexerRssCheck`,
+  `IndexerSearchCheck`, `IndexerStatusCheck`, `RootFolderCheck`, with
+  upstream's English messages (`{appName}` is sonarr-rs) and wiki links.
+- v5's `HealthCheckReason` is a closed enum. Checks of our own (D15's
+  folder checks) use the closest existing reason and say the specifics
+  in `message`, so clients never meet an unknown value.
