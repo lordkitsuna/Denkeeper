@@ -485,3 +485,14 @@ a.button { line-height: 34px; }
   background: var(--paper);
   box-shadow: 0 6px 24px oklch(0% 0 0 / 0.18);
 }
+
+/* Settings */
+.settings-index { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.settings-index a { display: flex; flex-direction: column; gap: 4px; padding: 16px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--paperCard); color: var(--ink); }
+.settings-index a:hover { text-decoration: none; border-color: var(--accent); }
+.settings-section { margin-bottom: 32px; }
+.settings-section h2 { font-size: 18px; font-weight: 600; color: var(--ink); margin: 0 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--hairline); }
+.inline-form { display: flex; align-items: flex-end; gap: 8px; max-width: 640px; margin-top: 16px; }
+.inline-form .field { margin-bottom: 0; }
+.grow { flex: 1; }
+.field input[readonly] { font-family: ui-monospace, monospace; }

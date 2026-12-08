@@ -72,6 +72,12 @@ impl ApiClient {
         Self { router, key }
     }
 
+    /// The key the API accepts (stored or configured), for the general
+    /// settings page.
+    pub fn api_key(&self) -> &Secret {
+        &self.key
+    }
+
     /// `GET path` read as `T`.
     ///
     /// # Errors

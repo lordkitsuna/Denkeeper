@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Settings</h1></div>
+<div class="content">
+  <ul class="settings-index">
+    {% for (title, href, about) in sections %}
+    <li><a href="{{ href }}"><strong>{{ title }}</strong><span class="muted">{{ about }}</span></a></li>
+    {% endfor %}
+  </ul>
+</div>
+{% endblock %}

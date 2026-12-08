@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Media Management</h1></div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+  <section class="settings-section">
+    <h2>Root Folders</h2>
+    {% if folders.is_empty() %}
+    <p class="muted">No root folders yet. Series are added into one.</p>
+    {% else %}
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>Path</th><th class="numeric">Free Space</th><th class="numeric">Unmapped Folders</th><th></th></tr></thead>
+      <tbody>
+        {% for folder in folders %}
+        <tr>
+          <td>{{ folder.path }}{% if !folder.accessible %} <span class="badge danger">Not accessible</span>{% endif %}</td>
+          <td class="numeric">{{ folder.free_space }}</td>
+          <td class="numeric">{{ folder.unmapped }}</td>
+          <td class="narrow">
+            <form action="{{ action }}/{{ folder.id }}/delete" method="post">
+              <button class="icon-button" type="submit" title="Remove root folder" aria-label="Remove {{ folder.path }}">&#10005;</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% endif %}
+    <form class="inline-form" action="{{ action }}" method="post">
+      <div class="field grow">
+        <label for="path">Add Root Folder</label>
+        <input id="path" type="text" name="path" value="{{ path }}" placeholder="/data/tv" required>
+      </div>
+      <button class="button primary" type="submit">Add</button>
+    </form>
+    <p class="help">Removing a root folder leaves its series and files alone. Naming and file management options come with their API.</p>
+  </section>
+</div>
+{% endblock %}

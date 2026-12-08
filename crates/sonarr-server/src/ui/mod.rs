@@ -13,6 +13,7 @@ pub mod series_details_page;
 pub mod series_edit_page;
 pub mod series_index_page;
 pub mod series_summary;
+pub mod settings_pages;
 pub mod sign_in_pages;
 pub mod ui_access;
 pub mod ui_router;

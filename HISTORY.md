@@ -413,3 +413,13 @@ file's quality with the profile's cutoff (first allowed quality when
 upgrades are off), quality only, no specials. `EpisodeResource` gains the
 optional `series` subresource. Pages: missing and cutoff unmet with a
 monitored switch, row searches and "Search All" for missing.
+
+## 2026-12-07: Step 8e1, media management and general settings (cloud session)
+`/settings` lists the sections. `/settings/mediamanagement`: root folders
+(path, free space, unmapped count, not-accessible badge), add by path with
+the API's validation message, remove, all through `/api/v5/rootfolder`.
+`/settings/general`: sign-in method and requirement (D29), the account
+(rename, new password with confirmation; the current password is always
+asked; other sessions end), the API key shown (and whether the
+configuration sets it). Sign-in settings and the account are written
+through `sonarr_db::auth` (D30's exception: no API v5 shape here).

@@ -590,7 +590,10 @@ Sub-steps, each its own PR (stacked):
 - 8c, activity: queue with live progress (SSE), history, blocklist;
   manual actions (remove, blocklist).
 - 8d, wanted: missing and cutoff unmet, with their API routes.
-- 8e, settings: media management (root folders), profiles, quality
+- 8e, settings, in three PRs: 8e1 media management (root folders) and
+  general (sign-in, account, API key); 8e2 indexers and download clients
+  (forms from the providers' field lists); 8e3 profiles, quality
+  definitions and custom formats. The original list: media management (root folders), profiles, quality
   definitions, custom formats, indexers, download clients, general (auth,
   API key).
 - 8f, system and calendar: status, tasks, queued commands, calendar.
@@ -686,6 +689,24 @@ Upstream: `Sonarr.Api.V5/Wanted/{Missing,Cutoff}Controller.cs`,
 - Pages: both lists (50 a page), monitored/unmonitored switch, a search
   per row (`EpisodeSearch`), "Search All" on missing
   (`MissingEpisodeSearch`; cutoff unmet has no search command yet).
+
+### Step 8e1: media management and general settings (done)
+Upstream: `frontend/src/Settings/{MediaManagement/RootFolder,General}`,
+`Sonarr.Http/Authentication` for the sign-in options (D29).
+- `/settings`: the sections, as upstream's settings index.
+- `/settings/mediamanagement`: root folders (path, free space, unmapped
+  folders), add by path and delete, through `/api/v5/rootfolder` (D30).
+  Naming and file management options wait for their API (no
+  `config/naming` or `config/mediamanagement` yet).
+- `/settings/general`: Security (method forms/external, required
+  enabled/disabled for local addresses), the account (username, password
+  with the current one and a confirmation; other sessions are signed out),
+  and the API key (shown; set in the configuration is said so). These are
+  UI sign-in settings (D29) with no API v5 shape here yet
+  (`config/host` is upstream's), so the page writes them directly.
+- Tests: root folder add (and its validation message) and delete; switching
+  to local-address bypass; renaming and a password change that signs out
+  other browsers; wrong current password refused.
 
 ## Later steps (order to be confirmed)
 Then: download folder cleanup (D15); more download

@@ -604,6 +604,9 @@ the API's validation messages, side effects and history, and the API stays
 the one place where behaviour lives; the UI only maps forms to requests and
 responses to templates. Reads that need no API shape (the series index
 predates this) may keep using the database functions directly.
+The UI's own sign-in settings and account (D29) are the exception: they
+have no API v5 shape here (upstream keeps them in `config/host`), so
+`/settings/general` writes them through `sonarr_db::auth`.
 
 ## D31. Latest stable Rust, never nightly (2026-12-07)
 The owner wants the latest stable toolchain and no nightly or unstable
