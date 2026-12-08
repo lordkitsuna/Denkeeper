@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use sonarr_db::sqlx::PgPool;
 
+use crate::ui::api_client::ApiClient;
 use crate::ui::login_lockout::LoginLockout;
 
 #[derive(Debug, Clone)]
@@ -13,6 +14,8 @@ pub struct UiState {
     /// `app::router`.
     pub url_base: Arc<str>,
     pub lockout: Arc<LoginLockout>,
+    /// The API v5 routes in process (D30); set by `app::router`.
+    pub api: Option<ApiClient>,
 }
 
 impl UiState {
@@ -21,6 +24,17 @@ impl UiState {
             pool,
             url_base: "".into(),
             lockout: Arc::default(),
+            api: None,
         }
+    }
+
+    /// The API client.
+    ///
+    /// # Panics
+    /// Before `app::router` has set it: a wiring bug.
+    pub fn api(&self) -> &ApiClient {
+        self.api
+            .as_ref()
+            .expect("app::router sets the UI's API client")
     }
 }

@@ -27,6 +27,7 @@ struct SeriesIndexPage {
 
 struct SeriesRow {
     title: String,
+    slug: String,
     /// Lowercase title for the script's filter.
     search_text: String,
     status: &'static str,
@@ -99,6 +100,7 @@ fn row(series: &SeriesResource, profiles: &HashMap<i32, String>, now: DateTime<U
     };
     SeriesRow {
         title: series.title.clone(),
+        slug: series.title_slug.clone(),
         search_text: series.title.to_lowercase(),
         status,
         status_title,
