@@ -53,10 +53,10 @@ pub async fn require_viewer(
     };
     request.extensions_mut().insert(viewer);
     let mut response = next.run(request).await;
-    if let Some(cookie) = refresh {
-        if let Ok(value) = cookie.parse() {
-            response.headers_mut().append(header::SET_COOKIE, value);
-        }
+    if let Some(cookie) = refresh
+        && let Ok(value) = cookie.parse()
+    {
+        response.headers_mut().append(header::SET_COOKIE, value);
     }
     response
 }
@@ -197,10 +197,11 @@ pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
             continue;
         };
         for pair in text.split(';') {
-            if let Some((key, value)) = pair.trim().split_once('=') {
-                if key == name && !value.is_empty() {
-                    return Some(value);
-                }
+            if let Some((key, value)) = pair.trim().split_once('=')
+                && key == name
+                && !value.is_empty()
+            {
+                return Some(value);
             }
         }
     }

@@ -313,10 +313,10 @@ fn client_items(context: &ItemsContext<'_>) -> Vec<DownloadClientItem> {
                 continue;
             }
         }
-        if let Some(directory) = context.download_directory {
-            if !os_path::contains(directory, &torrent.download_dir) {
-                continue;
-            }
+        if let Some(directory) = context.download_directory
+            && !os_path::contains(directory, &torrent.download_dir)
+        {
+            continue;
         }
         let seed_ratio = if torrent.downloaded_ever <= 0 {
             0.0

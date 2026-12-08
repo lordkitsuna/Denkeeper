@@ -125,10 +125,8 @@ pub fn folder_writable(path: &str) -> bool {
         .create_new(true)
         .open(&probe)
         .is_ok();
-    if written {
-        if let Err(error) = std::fs::remove_file(&probe) {
-            tracing::warn!(path = %probe.display(), %error, "couldn't remove write probe");
-        }
+    if written && let Err(error) = std::fs::remove_file(&probe) {
+        tracing::warn!(path = %probe.display(), %error, "couldn't remove write probe");
     }
     written
 }

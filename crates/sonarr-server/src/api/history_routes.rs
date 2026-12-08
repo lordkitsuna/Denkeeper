@@ -51,10 +51,10 @@ fn event_name(query: &Query) -> Result<Option<String>, ApiError> {
         return Ok(None);
     };
     for value in 1..=7 {
-        if let Some(name) = history_event_type(value) {
-            if name.eq_ignore_ascii_case(text) {
-                return Ok(Some(name.to_owned()));
-            }
+        if let Some(name) = history_event_type(value)
+            && name.eq_ignore_ascii_case(text)
+        {
+            return Ok(Some(name.to_owned()));
         }
     }
     Err(ApiError::BadRequest(format!(

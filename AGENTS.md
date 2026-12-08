@@ -19,6 +19,10 @@ reasonably possible. Decisions and their reasons: `docs/DECISIONS.md`.
 - The owner allows stacking: while a PR waits for review, the next step may
   branch from it and get its own PR, as long as the PRs merge cleanly one
   after the other. Stop and ask only when something needs the owner's input.
+  Every stacked PR targets `main` (its description names the PR to merge
+  first): a PR based on another feature branch lands there, not on `main`,
+  once that branch is merged and deleted (#21 to #23 did; #24 fixed it).
+- Rust: latest stable only, never nightly or unstable features (D31).
 
 ## Build and test
 Run from the repo root:

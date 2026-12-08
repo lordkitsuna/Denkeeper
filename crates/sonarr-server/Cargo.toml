@@ -22,7 +22,7 @@ workspace = true
 [dependencies]
 anyhow = "1.0.105"
 argon2 = "0.6.0"
-askama = "0.14.0"
+askama = "0.16.1"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query", "form", "matched-path", "original-uri", "tracing"] }
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
 getrandom = "0.4"

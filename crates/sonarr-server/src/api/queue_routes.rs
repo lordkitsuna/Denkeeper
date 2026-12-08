@@ -241,7 +241,7 @@ async fn resources(
             }),
             languages: entry.languages.clone(),
             quality: entry.quality,
-            custom_formats: custom_formats.clone(),
+            custom_formats,
             custom_format_score,
             size: row.view.total_size as f64,
             title: remove_file_extension(&row.view.title),

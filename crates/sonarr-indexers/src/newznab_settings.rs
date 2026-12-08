@@ -297,15 +297,15 @@ pub(crate) fn validate(flavor: Flavor, stored: &Map<String, Value>) -> Vec<Setti
             "NotEmptyValidator",
         ));
     }
-    if let Some(parameters) = text("additionalParameters").filter(|text| !text.trim().is_empty()) {
-        if !has_parameter_pair(parameters) {
-            failures.push(SettingsFailure::new(
-                "AdditionalParameters",
-                "'Additional Parameters' is not in the correct format.".to_owned(),
-                json!(parameters),
-                "RegularExpressionValidator",
-            ));
-        }
+    if let Some(parameters) = text("additionalParameters").filter(|text| !text.trim().is_empty())
+        && !has_parameter_pair(parameters)
+    {
+        failures.push(SettingsFailure::new(
+            "AdditionalParameters",
+            "'Additional Parameters' is not in the correct format.".to_owned(),
+            json!(parameters),
+            "RegularExpressionValidator",
+        ));
     }
     if flavor == Flavor::Torznab {
         for (name, property) in [
@@ -320,17 +320,17 @@ pub(crate) fn validate(flavor: Flavor, stored: &Map<String, Value>) -> Vec<Setti
                 "SeedCriteria.SeasonPackSeedTime",
             ),
         ] {
-            if let Some(value) = stored.get(name).and_then(Value::as_f64) {
-                if value <= 0.0 {
-                    let mut failure = SettingsFailure::new(
-                        property,
-                        "Should be greater than zero".to_owned(),
-                        json!(value),
-                        "GreaterThanValidator",
-                    );
-                    failure.is_warning = true;
-                    failures.push(failure);
-                }
+            if let Some(value) = stored.get(name).and_then(Value::as_f64)
+                && value <= 0.0
+            {
+                let mut failure = SettingsFailure::new(
+                    property,
+                    "Should be greater than zero".to_owned(),
+                    json!(value),
+                    "GreaterThanValidator",
+                );
+                failure.is_warning = true;
+                failures.push(failure);
             }
         }
     }

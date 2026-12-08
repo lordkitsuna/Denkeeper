@@ -92,18 +92,18 @@ pub fn find_series(
             by: SeriesMatchType::Title,
         };
     }
-    if let Some(titles) = &parsed.series_title_info.all_titles {
-        if let Some(found) = by_all_titles(
+    if let Some(titles) = &parsed.series_title_info.all_titles
+        && let Some(found) = by_all_titles(
             series,
             titles,
             parsed.series_title_info.year,
             &mut ambiguous,
-        ) {
-            return SeriesMatch::Found {
-                series_id: found,
-                by: SeriesMatchType::Title,
-            };
-        }
+        )
+    {
+        return SeriesMatch::Found {
+            series_id: found,
+            by: SeriesMatchType::Title,
+        };
     }
     let year = parsed.series_title_info.year;
     if year > 0 {

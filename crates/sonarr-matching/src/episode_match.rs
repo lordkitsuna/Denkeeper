@@ -104,10 +104,10 @@ pub fn match_episodes(library: &SeriesLibrary, parsed: &ParsedEpisodeInfo) -> Ep
         return EpisodeMatch::none(Decision::NoMatch);
     };
     if !parsed.full_season && !parsed.is_partial_season && !parsed.is_absolute_numbering() {
-        if parsed.is_possible_scene_season_special() {
-            if let Some(found) = special_by_title(library, &parsed.release_title) {
-                return found;
-            }
+        if parsed.is_possible_scene_season_special()
+            && let Some(found) = special_by_title(library, &parsed.release_title)
+        {
+            return found;
         }
         if parsed.special && season != 0 {
             return EpisodeMatch::none(Decision::NoMatch);

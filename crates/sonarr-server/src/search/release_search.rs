@@ -674,13 +674,13 @@ pub fn decide(
     if let Some(judge) = judge.filter(|_| decision.download_allowed) {
         judge_release(context, judge, &source, &mut decision, &parsed);
     }
-    if let (Some(minimum), Some(seeders)) = (source.minimum_seeders, decision.release.seeders) {
-        if seeders < minimum {
-            decision.rejections.push(Rejection::permanent(
-                "minimumSeeders",
-                format!("Not enough seeders: {seeders}. Minimum seeders: {minimum}"),
-            ));
-        }
+    if let (Some(minimum), Some(seeders)) = (source.minimum_seeders, decision.release.seeders)
+        && seeders < minimum
+    {
+        decision.rejections.push(Rejection::permanent(
+            "minimumSeeders",
+            format!("Not enough seeders: {seeders}. Minimum seeders: {minimum}"),
+        ));
     }
     decision.parsed = Some(parsed);
     decision
@@ -839,10 +839,10 @@ fn preferred_size(
 pub fn prioritize(decisions: &mut [ReleaseDecision]) {
     let mut series_order: Vec<i32> = Vec::new();
     for decision in decisions.iter() {
-        if let Some(id) = decision.series_id {
-            if !series_order.contains(&id) {
-                series_order.push(id);
-            }
+        if let Some(id) = decision.series_id
+            && !series_order.contains(&id)
+        {
+            series_order.push(id);
         }
     }
     let rank = |decision: &ReleaseDecision| match decision.series_id {

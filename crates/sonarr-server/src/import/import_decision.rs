@@ -88,11 +88,10 @@ pub fn decide_file(context: &ImportContext<'_>, file: FoundFile) -> FileDecision
     if matched
         .as_ref()
         .is_none_or(|found| found.episodes.is_empty())
+        && let Some(download) = fallback
     {
-        if let Some(download) = fallback {
-            matched = Some(match_episodes(library, download));
-            chosen = Some(download.clone());
-        }
+        matched = Some(match_episodes(library, download));
+        chosen = Some(download.clone());
     }
     let Some(parsed) = chosen else {
         return reject(file, None, "Unable to parse file");
@@ -110,10 +109,10 @@ pub fn decide_file(context: &ImportContext<'_>, file: FoundFile) -> FileDecision
     // Upstream's quality augmentation, simplified: the file's own, else the
     // download's.
     let mut quality = parsed.quality;
-    if quality.quality == Quality::UNKNOWN {
-        if let Some(download) = context.download {
-            quality = download.quality;
-        }
+    if quality.quality == Quality::UNKNOWN
+        && let Some(download) = context.download
+    {
+        quality = download.quality;
     }
     let file_name = file
         .path
@@ -246,10 +245,10 @@ fn judge_file(
             )]);
         }
     }
-    if let Some(free) = context.free_space {
-        if free < file.size + MINIMUM_FREE_SPACE {
-            return rejected("Not enough free space".to_owned());
-        }
+    if let Some(free) = context.free_space
+        && free < file.size + MINIMUM_FREE_SPACE
+    {
+        return rejected("Not enough free space".to_owned());
     }
     Outcome::Approved
 }

@@ -585,9 +585,8 @@ Settles what D5 left open.
   one exception to "no secrets in logs", since it is how the owner gets in.
   `sonarr-rs --reset-password` prints a new one (and signs out every
   session) for a lost password, in place of upstream's reset token flow.
-- askama stays on 0.14 while the workspace's `rust-version` is 1.85 (0.15
-  and later need 1.88; moving there would also turn on clippy's let-chain
-  lints across the workspace, a change of its own).
+- askama 0.16 since the workspace moved to Rust 1.100 (it was held at 0.14
+  while `rust-version` was 1.85).
 - Sessions live in PostgreSQL (D6): a random 256-bit token in the cookie,
   only its SHA-256 stored; 7 days, sliding (upstream's cookie lifetime);
   signing out deletes the row. Upstream's lockout (5 failures, 5 minutes per
@@ -605,3 +604,10 @@ the API's validation messages, side effects and history, and the API stays
 the one place where behaviour lives; the UI only maps forms to requests and
 responses to templates. Reads that need no API shape (the series index
 predates this) may keep using the database functions directly.
+
+## D31. Latest stable Rust, never nightly (2026-12-07)
+The owner wants the latest stable toolchain and no nightly or unstable
+features. `rust-version` follows the stable release the project is tested
+on (1.100 now); raising it is its own change, with clippy's new lints fixed
+and dependencies updated to what the new version allows. CI builds on
+`stable`. No `#![feature]`, no `-Z` flags, no nightly-only tools.

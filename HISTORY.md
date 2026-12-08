@@ -387,3 +387,10 @@ packs), release, quality, client, progress, time left, status messages,
 remove with removal and blocklist choices. History: event labels, a detail
 line from the data (indexer and client, imported path, reason), paged.
 Blocklist: paged, remove, Clear. Wanted pages moved to 8d.
+
+## 2026-12-07: Rust 1.100 (cloud session)
+D31. `rust-version` 1.85 → 1.100 (latest stable, 2026-11-25). Clippy's
+collapsible-if lint on the new let chains fixed across the workspace
+(mechanical, `clippy --fix`), and an `Infallible` router error unwrapped
+instead of mapped. `cargo update` to the newest semver-compatible versions;
+askama 0.14 → 0.16. Every suite passes unchanged.

@@ -319,10 +319,10 @@ impl Context {
         let mut types: Vec<&str> = Vec::new();
         for item in items {
             for enclosure in enclosures(*item) {
-                if let Some(kind) = enclosure.kind {
-                    if !types.contains(&kind) {
-                        types.push(kind);
-                    }
+                if let Some(kind) = enclosure.kind
+                    && !types.contains(&kind)
+                {
+                    types.push(kind);
                 }
             }
         }
@@ -406,14 +406,13 @@ impl Context {
     }
 
     fn publish_date(&self, item: Node<'_, '_>) -> Result<chrono::DateTime<Utc>, ItemError> {
-        if self.flavor == Flavor::Newznab {
-            if let Some(date) = self
+        if self.flavor == Flavor::Newznab
+            && let Some(date) = self
                 .attribute(item, "usenetdate")
                 .filter(|date| !date.trim().is_empty())
-            {
-                return parse_date(&date)
-                    .ok_or_else(|| ItemError::Skipped(format!("unreadable date {date}")));
-            }
+        {
+            return parse_date(&date)
+                .ok_or_else(|| ItemError::Skipped(format!("unreadable date {date}")));
         }
         let Some(date) = text(item, "pubDate").filter(|date| !date.trim().is_empty()) else {
             return Err(ItemError::Feed(IndexerError::Feed(
