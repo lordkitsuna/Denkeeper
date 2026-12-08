@@ -527,3 +527,15 @@ rank) from the profiles; migration 20 adds a generated
 index of numbered episodes with files by air time. API tests add a page
 past the end (total kept) and the other sort keys. Missing 92 → 17 ms,
 cutoff 431 → 73 ms (still over; see docs/db-performance.md).
+
+## 2026-12-08: Step 10f, the series list (cloud session)
+Migration 21: `season_statistics` and `ordering_statistics`, filled and
+kept by statement triggers (episodes, `episode_files` updates, ordering
+entries); date-dependent figures derived at read time from episodes
+airing today or later (`episodes_air_date` index). `series_views` uses
+grouped joins; `series_resources` slices each ordered list per series
+(`rows_of`) instead of filtering it per series. A db-test compares the
+tables with the whole aggregate on five dates after entries, files,
+monitoring, a file update, a display switch and removals, and checks a
+series delete leaves nothing. The bench gives the whole-library list a
+200 ms budget. `GET /api/v5/series` 925 → 150 ms.

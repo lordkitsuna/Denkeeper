@@ -158,19 +158,35 @@ pub async fn series_views(
                 ORDER BY length(r.path) DESC LIMIT 1) AS root_folder,
                s.series_type AS "series_type: SeriesType", s.season_folder, s.monitored,
                s.monitor_new_items, s.use_scene_numbering, s.quality_profile_id, s.added,
-               array(SELECT t.tag_id FROM series_tags t WHERE t.series_id = s.id ORDER BY t.tag_id)
-                   AS "tags!",
-               (SELECT o.kind FROM orderings o WHERE o.series_id = s.id AND o.is_display) AS season_type,
-               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tmdb') AS tmdb_id,
-               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,
-               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'imdb') AS imdb_id,
-               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvrage') AS tvrage_id,
-               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvmaze') AS tvmaze_id,
-               array(SELECT x.external_id FROM series_external_ids x
-                     WHERE x.series_id = s.id AND x.provider = 'mal' ORDER BY x.external_id) AS "mal_ids!",
-               array(SELECT x.external_id FROM series_external_ids x
-                     WHERE x.series_id = s.id AND x.provider = 'anilist' ORDER BY x.external_id) AS "anilist_ids!"
+               coalesce(t.tags, '{}') AS "tags!",
+               o.kind AS "season_type?",
+               x.tmdb_id, x.tvdb_id, x.imdb_id, x.tvrage_id, x.tvmaze_id,
+               coalesce(x.mal_ids, '{}') AS "mal_ids!",
+               coalesce(x.anilist_ids, '{}') AS "anilist_ids!"
         FROM series s
+        -- Grouped once each rather than looked up per series (D34).
+        LEFT JOIN (
+            SELECT series_id, array_agg(tag_id ORDER BY tag_id) AS tags
+            FROM series_tags
+            WHERE $1::int4[] IS NULL OR series_id = ANY($1)
+            GROUP BY series_id
+        ) t ON t.series_id = s.id
+        LEFT JOIN orderings o ON o.series_id = s.id AND o.is_display
+        LEFT JOIN (
+            SELECT series_id,
+                   min(external_id) FILTER (WHERE provider = 'tmdb') AS tmdb_id,
+                   min(external_id) FILTER (WHERE provider = 'tvdb') AS tvdb_id,
+                   min(external_id) FILTER (WHERE provider = 'imdb') AS imdb_id,
+                   min(external_id) FILTER (WHERE provider = 'tvrage') AS tvrage_id,
+                   min(external_id) FILTER (WHERE provider = 'tvmaze') AS tvmaze_id,
+                   array_agg(external_id ORDER BY external_id) FILTER (WHERE provider = 'mal')
+                       AS mal_ids,
+                   array_agg(external_id ORDER BY external_id) FILTER (WHERE provider = 'anilist')
+                       AS anilist_ids
+            FROM series_external_ids
+            WHERE $1::int4[] IS NULL OR series_id = ANY($1)
+            GROUP BY series_id
+        ) x ON x.series_id = s.id
         WHERE $1::int4[] IS NULL OR s.id = ANY($1)
         ORDER BY s.sort_title, s.id
         "#,
@@ -226,33 +242,38 @@ pub async fn season_statistics(
     sqlx::query_as!(
         SeasonStatistics,
         r#"
-        WITH shown AS (
-            SELECT e.series_id, e.monitored, e.air_date,
-                   e.display_season_number AS season_number,
-                   file.id AS file_id, file.size, file.release_group,
-                   row_number() OVER (PARTITION BY e.series_id, e.display_season_number, file.id) = 1
-                       AS first_of_file
+        SELECT st.series_id, st.season_number,
+               st.total_episode_count::int8 AS "total_episode_count!",
+               -- Monitored and aired by today, or with a file.
+               (st.episode_file_count + st.monitored_unfiled_dated
+                - coalesce(later.monitored_unfiled, 0))::int8 AS "episode_count!",
+               st.episode_file_count::int8 AS "episode_file_count!",
+               st.monitored_episode_count::int8 AS "monitored_episode_count!",
+               st.size_on_disk AS "size_on_disk!",
+               later.next_airing,
+               CASE WHEN st.last_monitored_air_date < $2 THEN st.last_monitored_air_date
+                    ELSE (SELECT max(e.air_date) FROM episodes e
+                          WHERE e.series_id = st.series_id
+                            AND e.display_season_number = st.season_number
+                            AND e.monitored AND e.air_date < $2)
+               END AS previous_airing,
+               st.last_aired,
+               st.release_groups
+        FROM season_statistics st
+        -- What depends on today comes from the episodes airing after it,
+        -- which the air date index finds (migration 21).
+        LEFT JOIN (
+            SELECT e.series_id, e.display_season_number AS season_number,
+                   count(*) FILTER (WHERE e.monitored AND e.episode_file_id IS NULL
+                                    AND e.air_date > $2) AS monitored_unfiled,
+                   min(e.air_date) FILTER (WHERE e.monitored) AS next_airing
             FROM episodes e
-            LEFT JOIN episode_files file ON file.id = e.episode_file_id
-            WHERE e.display_season_number IS NOT NULL
+            WHERE e.air_date >= $2 AND e.display_season_number IS NOT NULL
               AND ($1::int4[] IS NULL OR e.series_id = ANY($1))
-        )
-        SELECT series_id AS "series_id!", season_number AS "season_number!",
-               count(*) AS "total_episode_count!",
-               count(*) FILTER (WHERE (monitored AND air_date <= $2) OR file_id IS NOT NULL)
-                   AS "episode_count!",
-               count(*) FILTER (WHERE file_id IS NOT NULL) AS "episode_file_count!",
-               count(*) FILTER (WHERE monitored) AS "monitored_episode_count!",
-               coalesce(sum(size) FILTER (WHERE file_id IS NOT NULL AND first_of_file), 0)::int8
-                   AS "size_on_disk!",
-               min(air_date) FILTER (WHERE monitored AND air_date >= $2) AS next_airing,
-               max(air_date) FILTER (WHERE monitored AND air_date < $2) AS previous_airing,
-               max(air_date) AS last_aired,
-               coalesce(array_agg(DISTINCT release_group) FILTER (WHERE release_group IS NOT NULL),
-                        '{}') AS "release_groups!"
-        FROM shown
-        GROUP BY series_id, season_number
-        ORDER BY series_id, season_number
+            GROUP BY e.series_id, e.display_season_number
+        ) later ON later.series_id = st.series_id AND later.season_number = st.season_number
+        WHERE $1::int4[] IS NULL OR st.series_id = ANY($1)
+        ORDER BY st.series_id, st.season_number
         "#,
         series_ids as Option<&[i32]>,
         today,
@@ -270,13 +291,11 @@ pub async fn season_type_views(
         SeasonTypeView,
         r#"
         SELECT o.series_id, o.name, o.kind,
-               coalesce(array_agg(DISTINCT oe.season_number ORDER BY oe.season_number)
-                        FILTER (WHERE oe.season_number IS NOT NULL), '{}') AS "season_numbers!",
-               count(DISTINCT oe.episode_id) AS "episode_count!"
+               coalesce(st.season_numbers, '{}') AS "season_numbers!",
+               coalesce(st.episode_count, 0)::int8 AS "episode_count!"
         FROM orderings o
-        LEFT JOIN ordering_entries oe ON oe.ordering_id = o.id
+        LEFT JOIN ordering_statistics st ON st.ordering_id = o.id
         WHERE $1::int4[] IS NULL OR o.series_id = ANY($1)
-        GROUP BY o.series_id, o.id
         ORDER BY o.series_id, o.id
         "#,
         series_ids as Option<&[i32]>,

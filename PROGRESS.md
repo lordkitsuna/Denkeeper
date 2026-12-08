@@ -32,4 +32,5 @@ yet" (D29, D30). Decisions D1 to D34, gotchas G1 to G4.
 ## Next
 Step 10, the database performance pass (PLAN.md, D34): 10a measured the
 baseline (`docs/db-performance.md`), 10b fixed plans and indexes, 10c history paging, 10d display
-columns on episodes, 10e the Wanted lists in SQL; next, the series list.
+columns on episodes, 10e the Wanted lists in SQL, 10f the series list. Left: cutoff unmet
+over budget (an option for the owner), history and session retention.

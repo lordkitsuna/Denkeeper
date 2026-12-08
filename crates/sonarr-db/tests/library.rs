@@ -711,3 +711,186 @@ async fn episode_display_columns_stay_in_step(pool: PgPool) {
         .unwrap();
     assert_display_in_step(&pool, "an ordering changing kind").await;
 }
+
+/// Fails unless `season_statistics` (read from the tables of migration 21)
+/// equals the whole aggregate over the episodes, for `today`.
+async fn assert_statistics_in_step(pool: &PgPool, today: chrono::NaiveDate, step: &str) {
+    type Row = (
+        i32,
+        i32,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        Option<chrono::NaiveDate>,
+        Option<chrono::NaiveDate>,
+        Option<chrono::NaiveDate>,
+        Vec<String>,
+    );
+    let expected: Vec<Row> = sqlx::query_as(
+        r"
+        WITH shown AS (
+            SELECT e.series_id, e.monitored, e.air_date, e.display_season_number AS season_number,
+                   f.id AS file_id, f.size, f.release_group,
+                   row_number() OVER (PARTITION BY e.series_id, e.display_season_number, f.id) = 1
+                       AS first_of_file
+            FROM episodes e LEFT JOIN episode_files f ON f.id = e.episode_file_id
+            WHERE e.display_season_number IS NOT NULL
+        )
+        SELECT series_id, season_number, count(*),
+               count(*) FILTER (WHERE (monitored AND air_date <= $1) OR file_id IS NOT NULL),
+               count(*) FILTER (WHERE file_id IS NOT NULL),
+               count(*) FILTER (WHERE monitored),
+               coalesce(sum(size) FILTER (WHERE file_id IS NOT NULL AND first_of_file), 0)::int8,
+               min(air_date) FILTER (WHERE monitored AND air_date >= $1),
+               max(air_date) FILTER (WHERE monitored AND air_date < $1),
+               max(air_date),
+               coalesce(array_agg(DISTINCT release_group ORDER BY release_group)
+                        FILTER (WHERE release_group IS NOT NULL), '{}')
+        FROM shown GROUP BY series_id, season_number ORDER BY series_id, season_number
+        ",
+    )
+    .bind(today)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let actual: Vec<Row> = library::season_statistics(pool, None, today)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|s| {
+            (
+                s.series_id,
+                s.season_number,
+                s.total_episode_count,
+                s.episode_count,
+                s.episode_file_count,
+                s.monitored_episode_count,
+                s.size_on_disk,
+                s.next_airing,
+                s.previous_airing,
+                s.last_aired,
+                s.release_groups,
+            )
+        })
+        .collect();
+    assert_eq!(actual, expected, "after {step}, today {today}");
+}
+
+/// The statistics tables follow episodes, files, monitoring and display
+/// switches, and the date-dependent figures follow `today`.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn library_statistics_stay_in_step(pool: PgPool) {
+    use chrono::NaiveDate;
+    let date = |day: u32| NaiveDate::from_ymd_opt(2026, 3, day).unwrap();
+    let todays = [date(1), date(10), date(12), date(20), date(31)];
+    let check = |pool: PgPool, step: &'static str| async move {
+        for today in todays {
+            assert_statistics_in_step(&pool, today, step).await;
+        }
+    };
+
+    let mut connection = pool.acquire().await.unwrap();
+    let series = library::insert_series(&mut connection, &new_series("Kim Possible"))
+        .await
+        .unwrap();
+    let mut episodes = Vec::new();
+    for day in [5, 10, 12, 15, 25] {
+        let new = NewEpisode {
+            title: Some(format!("Day {day}")),
+            air_date: Some(date(day)),
+            ..NewEpisode::default()
+        };
+        episodes.push(
+            library::insert_episode(&mut connection, series, &new)
+                .await
+                .unwrap(),
+        );
+    }
+    let undated = episode(&mut connection, series, "Undated").await;
+    let aired = ordering(&mut connection, series, "official").await;
+    let dvd = ordering(&mut connection, series, "dvd").await;
+    library::set_display_ordering(&mut connection, series, aired)
+        .await
+        .unwrap();
+    for (index, id) in episodes.iter().enumerate() {
+        let index = i32::try_from(index).unwrap();
+        entry(
+            &mut connection,
+            aired,
+            *id,
+            0,
+            (1 + index / 3, 1 + index % 3),
+        )
+        .await;
+        entry(&mut connection, dvd, *id, 0, (1, 1 + index)).await;
+    }
+    entry(&mut connection, aired, undated, 0, (0, 1)).await;
+    check(pool.clone(), "entries").await;
+
+    // One file holding two episodes, and one holding a single one.
+    let mut two = file(series, "two");
+    two.release_group = Some("GRP".to_owned());
+    let two = library::insert_episode_file(
+        &mut connection,
+        &two,
+        &[whole(episodes[0]), whole(episodes[1])],
+    )
+    .await
+    .unwrap();
+    let mut one = file(series, "one");
+    one.size = 5_000;
+    library::insert_episode_file(&mut connection, &one, &[whole(episodes[3])])
+        .await
+        .unwrap();
+    check(pool.clone(), "files").await;
+
+    library::set_episodes_monitored(&pool, &[episodes[2], episodes[4]], false)
+        .await
+        .unwrap();
+    check(pool.clone(), "unmonitoring").await;
+
+    sqlx::query("UPDATE episode_files SET release_group = 'OTHER', size = 7 WHERE id = $1")
+        .bind(two)
+        .execute(&pool)
+        .await
+        .unwrap();
+    check(pool.clone(), "a file's group and size").await;
+
+    library::set_display_ordering(&mut connection, series, dvd)
+        .await
+        .unwrap();
+    check(pool.clone(), "switching to DVD").await;
+
+    library::delete_episode_files(&pool, &[two]).await.unwrap();
+    library::delete_episodes_without_files(&mut connection, &[episodes[4]])
+        .await
+        .unwrap();
+    check(pool.clone(), "removing a file and an episode").await;
+
+    let kinds: Vec<(i32, Vec<i32>, i32)> = sqlx::query_as(
+        "SELECT ordering_id, season_numbers, episode_count FROM ordering_statistics ORDER BY 1",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        kinds,
+        [(aired, vec![0, 1, 2], 5), (dvd, vec![1], 4)],
+        "orderings keep their seasons and episode counts"
+    );
+
+    sqlx::query("DELETE FROM series WHERE id = $1")
+        .bind(series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM season_statistics) + (SELECT count(*) FROM ordering_statistics)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0, "a deleted series leaves no statistics");
+}

@@ -1,0 +1,119 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT st.series_id, st.season_number,\n               st.total_episode_count::int8 AS \"total_episode_count!\",\n               -- Monitored and aired by today, or with a file.\n               (st.episode_file_count + st.monitored_unfiled_dated\n                - coalesce(later.monitored_unfiled, 0))::int8 AS \"episode_count!\",\n               st.episode_file_count::int8 AS \"episode_file_count!\",\n               st.monitored_episode_count::int8 AS \"monitored_episode_count!\",\n               st.size_on_disk AS \"size_on_disk!\",\n               later.next_airing,\n               CASE WHEN st.last_monitored_air_date < $2 THEN st.last_monitored_air_date\n                    ELSE (SELECT max(e.air_date) FROM episodes e\n                          WHERE e.series_id = st.series_id\n                            AND e.display_season_number = st.season_number\n                            AND e.monitored AND e.air_date < $2)\n               END AS previous_airing,\n               st.last_aired,\n               st.release_groups\n        FROM season_statistics st\n        -- What depends on today comes from the episodes airing after it,\n        -- which the air date index finds (migration 21).\n        LEFT JOIN (\n            SELECT e.series_id, e.display_season_number AS season_number,\n                   count(*) FILTER (WHERE e.monitored AND e.episode_file_id IS NULL\n                                    AND e.air_date > $2) AS monitored_unfiled,\n                   min(e.air_date) FILTER (WHERE e.monitored) AS next_airing\n            FROM episodes e\n            WHERE e.air_date >= $2 AND e.display_season_number IS NOT NULL\n              AND ($1::int4[] IS NULL OR e.series_id = ANY($1))\n            GROUP BY e.series_id, e.display_season_number\n        ) later ON later.series_id = st.series_id AND later.season_number = st.season_number\n        WHERE $1::int4[] IS NULL OR st.series_id = ANY($1)\n        ORDER BY st.series_id, st.season_number\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "series_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "season_statistics",
+            "name": "series_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "season_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "season_statistics",
+            "name": "season_number"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "total_episode_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "episode_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "episode_file_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "monitored_episode_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "size_on_disk!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "season_statistics",
+            "name": "size_on_disk"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "next_airing",
+        "type_info": "Date",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "previous_airing",
+        "type_info": "Date",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "last_aired",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "season_statistics",
+            "name": "last_aired"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "release_groups",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "season_statistics",
+            "name": "release_groups"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Date"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      false,
+      null,
+      null,
+      true,
+      false
+    ]
+  },
+  "hash": "e6aeef61c981a4b3964b2090b05c436fa861db10812b4b03f09427467fb60bbd"
+}

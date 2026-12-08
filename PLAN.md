@@ -778,6 +778,9 @@ Decision D34. The schema is ours, but no pass had measured it at scale.
 10c (done): history paging by index, totals from `history_counts` (migration 18).
 10d (done): display numbers, file and `aired_at` on the episode row (migration 19).
 10e (done): Wanted lists in SQL, typed `episode_files.quality_id` (migration 20).
+10f (done): trigger-kept season and ordering statistics (migration 21), the series list.
+Left over budget: cutoff unmet (73 ms); a measured option is in docs/db-performance.md.
+Not yet decided: history and session retention.
 Then one PR per fix, each re-running the bench.
 
 Method:

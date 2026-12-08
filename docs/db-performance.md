@@ -20,6 +20,26 @@ The numbers below come from a cloud session (release build, PostgreSQL
 19 with default settings, a few cores). They compare runs on the same
 machine; they aren't a promise about other machines.
 
+## 10f: the series list (2026-12-08)
+Migration 21 keeps `season_statistics` (per display season) and
+`ordering_statistics` (seasons and episode count per ordering), written
+only by statement triggers on episodes, file updates and ordering
+entries. Figures that depend on today aren't stored: the episode count
+subtracts the monitored, unfiled episodes airing after today, next airing
+comes from those episodes (new `air_date` index), and previous airing is
+the stored latest monitored air date unless that is today or later.
+`series_views` joins grouped tags and external ids instead of nine
+lookups per series, and the API hands each series its own rows of the
+season lists (filtering whole lists per series was quadratic: about 230
+ms of the 379).
+
+| before | after | case |
+|---:|---:|---|
+| 925 ms | 150 ms | `GET /api/v5/series` (3,000 series, 11 MB) |
+
+The whole-library list gets its own 200 ms budget in the bench: the SQL
+is about 60 ms, and building and serializing 11 MB of JSON is the rest.
+
 ## 10e: Wanted lists in SQL (2026-12-07)
 Missing and cutoff unmet filter, sort and page in SQL instead of loading
 every candidate into Rust. Cutoff gets the below-cutoff `(profile,
