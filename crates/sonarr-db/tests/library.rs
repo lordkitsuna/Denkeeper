@@ -519,8 +519,8 @@ async fn history_counts_stay_in_step(pool: PgPool) {
     let kept_episode = episode(&mut connection, kept, "Pilot").await;
     let gone_episode = episode(&mut connection, gone, "Pilot").await;
     sqlx::query(
-        "INSERT INTO history (series_id, episode_id, source_title, quality, event_type)
-         SELECT s, e, 'x', '{}', t
+        "INSERT INTO history (series_id, episode_id, source_title, quality_id, event_type)
+         SELECT s, e, 'x', 0, t::history_event_type
          FROM (VALUES ($1, $2), ($3, $4)) AS v(s, e),
               unnest(ARRAY['grabbed', 'grabbed', 'downloadFailed']) t",
     )
@@ -533,17 +533,17 @@ async fn history_counts_stay_in_step(pool: PgPool) {
     .unwrap();
 
     let counts = |pool: PgPool| async move {
-        let kept: Vec<(String, i64)> =
-            sqlx::query_as("SELECT event_type, count FROM history_counts ORDER BY event_type")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-        let actual: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT event_type, count(*) FROM history GROUP BY event_type ORDER BY event_type",
+        let kept: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT event_type::text, count FROM history_counts ORDER BY event_type::text",
         )
         .fetch_all(&pool)
         .await
         .unwrap();
+        let actual: Vec<(String, i64)> =
+            sqlx::query_as("SELECT event_type::text, count(*) FROM history GROUP BY 1 ORDER BY 1")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
         // Event types with no rows left keep a zero row.
         let kept: Vec<_> = kept.into_iter().filter(|(_, n)| *n > 0).collect();
         assert_eq!(kept, actual, "history_counts matches history");

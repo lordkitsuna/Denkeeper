@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT h.id, h.series_id, h.episode_id, h.source_title, h.quality, h.languages,\n                   h.date, h.event_type, h.download_id, h.data\n            FROM (\n                SELECT id, date FROM history\n                WHERE (cardinality($1::text[]) = 0 OR event_type = ANY($1))\n                  AND ($2::int4 IS NULL OR episode_id = $2)\n                  AND ($3::text IS NULL OR download_id = $3)\n                  AND (cardinality($4::int4[]) = 0 OR series_id = ANY($4))\n                ORDER BY date DESC, id DESC\n                LIMIT $5 OFFSET $6\n            ) page\n            JOIN history h ON h.id = page.id\n            ORDER BY page.date DESC, page.id DESC\n            ",
+  "query": "\n        SELECT id, series_id, episode_id, source_title,\n               history_quality_json(quality_id, revision_version, revision_real,\n                                    revision_is_repack) AS \"quality!\",\n               languages, date, event_type::text AS \"event_type!\", download_id, data\n        FROM history WHERE download_id = $1 AND event_type = 'grabbed'\n        ORDER BY date DESC, id DESC\n        ",
   "describe": {
     "columns": [
       {
@@ -49,14 +49,9 @@
       },
       {
         "ordinal": 4,
-        "name": "quality",
+        "name": "quality!",
         "type_info": "Jsonb",
-        "origin": {
-          "Table": {
-            "table": "history",
-            "name": "quality"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 5,
@@ -82,14 +77,9 @@
       },
       {
         "ordinal": 7,
-        "name": "event_type",
+        "name": "event_type!",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "history",
-            "name": "event_type"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 8,
@@ -116,12 +106,7 @@
     ],
     "parameters": {
       "Left": [
-        "TextArray",
-        "Int4",
-        "Text",
-        "Int4Array",
-        "Int8",
-        "Int8"
+        "Text"
       ]
     },
     "nullable": [
@@ -129,13 +114,13 @@
       false,
       false,
       false,
+      null,
       false,
       false,
-      false,
-      false,
+      null,
       true,
       false
     ]
   },
-  "hash": "45722a9a1ac459736eef2b18ba5da2b4394b4ab96aadde08166d220d9336cb0c"
+  "hash": "4fc4a35b18487d5a3a9066c5d28557829342c5d15820bf0c8d5145e0c88ae1ec"
 }

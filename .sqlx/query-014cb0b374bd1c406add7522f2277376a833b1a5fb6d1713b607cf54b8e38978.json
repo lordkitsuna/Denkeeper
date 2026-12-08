@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT coalesce(sum(count), 0)::int8 AS \"count!\" FROM history_counts\n            WHERE cardinality($1::text[]) = 0 OR event_type = ANY($1)\n            ",
+  "query": "\n            SELECT coalesce(sum(count), 0)::int8 AS \"count!\" FROM history_counts\n            WHERE cardinality($1::text[]) = 0 OR event_type = ANY($1::text[]::history_event_type[])\n            ",
   "describe": {
     "columns": [
       {
@@ -19,5 +19,5 @@
       null
     ]
   },
-  "hash": "454f7a2d1968776138ac485cc5d5da0c7deb3fc37d9f73fd471f33b8d644127a"
+  "hash": "014cb0b374bd1c406add7522f2277376a833b1a5fb6d1713b607cf54b8e38978"
 }

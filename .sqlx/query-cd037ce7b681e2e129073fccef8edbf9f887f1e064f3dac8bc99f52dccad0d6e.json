@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT DISTINCT ON (episode_id) episode_id, event_type, date, quality, source_title, data\n        FROM history\n        WHERE series_id = $1\n        ORDER BY episode_id, date DESC, id DESC\n        ",
+  "query": "\n        SELECT DISTINCT ON (episode_id) episode_id, event_type::text AS \"event_type!\", date,\n               history_quality_json(quality_id, revision_version, revision_real,\n                                    revision_is_repack) AS \"quality!\",\n               source_title, data\n        FROM history\n        WHERE series_id = $1\n        ORDER BY episode_id, date DESC, id DESC\n        ",
   "describe": {
     "columns": [
       {
@@ -16,14 +16,9 @@
       },
       {
         "ordinal": 1,
-        "name": "event_type",
+        "name": "event_type!",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "history",
-            "name": "event_type"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 2,
@@ -38,14 +33,9 @@
       },
       {
         "ordinal": 3,
-        "name": "quality",
+        "name": "quality!",
         "type_info": "Jsonb",
-        "origin": {
-          "Table": {
-            "table": "history",
-            "name": "quality"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 4,
@@ -77,12 +67,12 @@
     },
     "nullable": [
       false,
+      null,
       false,
-      false,
-      false,
+      null,
       false,
       false
     ]
   },
-  "hash": "447da0b8138d6c07997ffa8702e82c4c727b05cb3b87aef1e59417641fa2cc72"
+  "hash": "cd037ce7b681e2e129073fccef8edbf9f887f1e064f3dac8bc99f52dccad0d6e"
 }

@@ -4964,3 +4964,58 @@ async fn system_and_calendar_reads_match_the_spec(pool: PgPool) {
     .await;
     spec.check("get", "/api/v5/calendar/{id}", one.status, &one.body);
 }
+
+/// History stores a quality as its id and revision and rebuilds the JSON
+/// from the `qualities` table (migration 23): that table must be upstream's
+/// quality list exactly as `sonarr_parser` serializes it.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn the_qualities_table_is_upstreams(pool: PgPool) {
+    let stored: Vec<Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('id', id, 'name', name, 'source', source,
+                                   'resolution', resolution)
+         FROM qualities ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let mut expected: Vec<Value> = sonarr_parser::quality::Quality::ALL
+        .iter()
+        .map(|quality| serde_json::to_value(quality).unwrap())
+        .collect();
+    expected.sort_by_key(|quality| quality["id"].as_i64());
+    assert_eq!(stored, expected);
+}
+
+/// A quality model written to history reads back as the same JSON.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn history_keeps_a_quality_model_whole(pool: PgPool) {
+    use sonarr_parser::quality::{Quality, QualityModel, Revision};
+    let show = library_with_show(&pool).await;
+    let mut connection = pool.acquire().await.unwrap();
+    let mut model = QualityModel::new(Quality::BLURAY_1080P_REMUX);
+    model.revision = Revision {
+        version: 2,
+        real: 1,
+        is_repack: true,
+    };
+    let quality = serde_json::to_value(model).unwrap();
+    sonarr_db::history::NewHistory {
+        series_id: show.series,
+        episode_ids: vec![show.first],
+        source_title: "Kim.Possible.S01E01.REPACK.PROPER.1080p.Remux".to_owned(),
+        quality: quality.clone(),
+        languages: json!([]),
+        event_type: "grabbed",
+        download_id: Some("HASH".to_owned()),
+        data: json!({}),
+    }
+    .insert(&mut connection)
+    .await
+    .unwrap();
+    let read = sonarr_db::history::grabbed_history(&pool, "HASH")
+        .await
+        .unwrap();
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].quality, quality);
+    assert_eq!(read[0].event_type, "grabbed");
+}

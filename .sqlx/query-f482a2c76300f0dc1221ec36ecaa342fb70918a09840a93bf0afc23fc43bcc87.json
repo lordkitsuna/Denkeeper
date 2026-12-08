@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, series_id, episode_id, source_title, quality, languages, date, event_type,\n               download_id, data\n        FROM history WHERE download_id = $1 AND event_type = 'grabbed'\n        ORDER BY date DESC, id DESC\n        ",
+  "query": "\n            SELECT h.id, h.series_id, h.episode_id, h.source_title,\n                   history_quality_json(h.quality_id, h.revision_version, h.revision_real,\n                                        h.revision_is_repack) AS \"quality!\",\n                   h.languages, h.date, h.event_type::text AS \"event_type!\", h.download_id, h.data\n            FROM (\n                SELECT id, date FROM history\n                WHERE (cardinality($1::text[]) = 0 OR event_type = ANY($1::text[]::history_event_type[]))\n                  AND ($2::int4 IS NULL OR episode_id = $2)\n                  AND ($3::text IS NULL OR download_id = $3)\n                  AND (cardinality($4::int4[]) = 0 OR series_id = ANY($4))\n                ORDER BY date DESC, id DESC\n                LIMIT $5 OFFSET $6\n            ) page\n            JOIN history h ON h.id = page.id\n            ORDER BY page.date DESC, page.id DESC\n            ",
   "describe": {
     "columns": [
       {
@@ -49,14 +49,9 @@
       },
       {
         "ordinal": 4,
-        "name": "quality",
+        "name": "quality!",
         "type_info": "Jsonb",
-        "origin": {
-          "Table": {
-            "table": "history",
-            "name": "quality"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 5,
@@ -82,14 +77,9 @@
       },
       {
         "ordinal": 7,
-        "name": "event_type",
+        "name": "event_type!",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "history",
-            "name": "event_type"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 8,
@@ -116,7 +106,12 @@
     ],
     "parameters": {
       "Left": [
-        "Text"
+        "TextArray",
+        "Int4",
+        "Text",
+        "Int4Array",
+        "Int8",
+        "Int8"
       ]
     },
     "nullable": [
@@ -124,13 +119,13 @@
       false,
       false,
       false,
+      null,
       false,
       false,
-      false,
-      false,
+      null,
       true,
       false
     ]
   },
-  "hash": "40f6fb7eac2c95d2dd35aedcc5562182f49081e45fe041eaa997367301cbd0d2"
+  "hash": "f482a2c76300f0dc1221ec36ecaa342fb70918a09840a93bf0afc23fc43bcc87"
 }

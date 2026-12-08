@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO history (series_id, episode_id, source_title, quality_id, revision_version,\n                                 revision_real, revision_is_repack, languages, event_type,\n                                 download_id, data)\n            SELECT $1, episode, $3,\n                   coalesce((SELECT q.id FROM qualities q WHERE q.id = history_quality_id($4)), 0),\n                   history_revision_part($4, 'version', 1::int2),\n                   history_revision_part($4, 'real', 0::int2),\n                   coalesce(($4::jsonb -> 'revision' ->> 'isRepack')::boolean, false),\n                   $5, $6::text::history_event_type, $7, $8\n            FROM unnest($2::int4[]) AS episode\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array",
+        "Text",
+        "Jsonb",
+        "Jsonb",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b7153034b85e2539508cb7ffac5c73a8785a05e8ea40a0b42ff7b928c5de8395"
+}

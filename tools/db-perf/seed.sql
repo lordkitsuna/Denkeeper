@@ -101,13 +101,11 @@ SELECT f.id, substring(f.relative_path FROM '/E([0-9]+)\.mkv$')::int, f.series_i
 FROM episode_files f;
 
 -- History: 1,000,000 events over three years, about 95 s apart.
-INSERT INTO history (series_id, episode_id, source_title, quality, date, event_type, download_id, data)
+INSERT INTO history (series_id, episode_id, source_title, quality_id, date, event_type, download_id, data)
 SELECT n.series_id, n.episode_id, 'Series.' || n.series_id || '.E' || n.episode_id || '.1080p-GRP',
-       jsonb_build_object('quality', jsonb_build_object('id', 3),
-                          'revision', jsonb_build_object('version', 1, 'real', 0)),
-       now() - (1000000 - h) * interval '95 seconds',
-       (ARRAY['grabbed', 'downloadFolderImported', 'grabbed', 'downloadFolderImported',
-              'downloadFailed', 'episodeFileDeleted', 'episodeFileRenamed'])[1 + h % 7],
+       3, now() - (1000000 - h) * interval '95 seconds',
+       ((ARRAY['grabbed', 'downloadFolderImported', 'grabbed', 'downloadFolderImported',
+              'downloadFailed', 'episodeFileDeleted', 'episodeFileRenamed'])[1 + h % 7])::history_event_type,
        'HASH' || (h / 2), '{"indexer": "Jackett"}'::jsonb
 FROM generate_series(1, 1000000) h
 JOIN numbered n ON n.episode_id = 1 + (h::bigint * 7919) % (SELECT max(episode_id) FROM numbered)

@@ -781,7 +781,9 @@ Decision D34. The schema is ours, but no pass had measured it at scale.
 10f (done): trigger-kept season and ordering statistics (migration 21), the series list.
 10g (done): the file's quality id on the episode row (migration 22); every
 bench case is within budget.
-Not yet decided: activity history retention (the owner's call).
+10h (done): slimmer history rows (migration 23).
+10i (planned, owner's choice): history older than 6 months packed per month
+and compressed (lz4 through TOAST), readable on demand.
 Then one PR per fix, each re-running the bench.
 
 Method:
