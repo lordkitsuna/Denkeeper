@@ -687,3 +687,37 @@ writes, measured on a large library:
   numbers and covering file (migration 19). D14 still holds: the copies
   say what the display ordering and coverage say, and nothing but
   `episode_display_refresh` writes them.
+
+## D35. Importing an existing Sonarr database (2026-12-08)
+The owner runs Sonarr v4 or v5 on its default SQLite database and wants to
+move to sonarr-rs. Only the API is compatible, not the database (D34), so
+the import converts.
+
+- **Reading SQLite:** the system `sqlite3` program, opened read-only, with
+  JSON output (`-readonly -json`), as `zstd` is for logs (D33). Nothing C
+  is linked into sonarr-rs; `sqlite3` (3.33 or later) is needed only on
+  the machine and at the time of an import. Columns are read by name and
+  missing ones tolerated, so v4 and v5 databases both work.
+- **What comes over:** tags, root folders, quality definitions, custom
+  formats, quality profiles (with format scores), series with their
+  settings and season and episode monitoring, episode files with
+  Sonarr's quality, release group and languages, indexers and download
+  clients we support (Newznab, Torznab, Transmission), with their keys and
+  passwords. Not now: history, blocklist (owner's choice), and what
+  sonarr-rs doesn't have yet (delay and release profiles, notifications,
+  import lists, other clients): the report lists each skipped item.
+- **Series and episodes:** sonarr-rs takes metadata from TMDB (D13). A
+  series comes over by Sonarr's TMDB id, or found from its TVDB id
+  (`tvdb:` lookup), then refreshed as an added series is. Sonarr's episodes
+  are TVDB-numbered; they're matched to ours by season and episode in the
+  aired ordering, with the air date as a check. Monitoring and files follow
+  the matches; a file whose episodes don't all match is left for
+  `RescanSeries` to pick up from disk, and the report says so.
+- **Dry run first:** the same code plans every change and reports it
+  (counts, each item's action, every warning) before anything is written;
+  the apply step runs that plan. Items already in sonarr-rs (same series
+  by TMDB id, same names) are skipped, so an import can be run again.
+- **Two ways in:** `sonarr-rs import-sonarr <sonarr.db> [--dry-run]` on the
+  command line, and a page under Settings that runs the same importer as
+  a queued command and shows the report. The page takes a path on the
+  server; the database stays where it is.
