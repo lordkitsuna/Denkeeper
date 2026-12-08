@@ -829,3 +829,18 @@ the completing refresh), `CheckHealth` (every 5 minutes, grace 15).
 Tests: embeds and payloads; fan-out rules and lease/retry/trim in
 PostgreSQL; an API test where a grab, health changes and a series delete
 reach a fake Discord, including a retry after a 502.
+## 2026-12-08: Step 12b, Activity > Cleanup (cloud session)
+`/activity/cleanup` (UI routes, D15; in the sidebar under Activity)
+lists `cleanup_list` with reason, size, added date, ratio, seeding time
+and client, and any client or folder it couldn't read. Ticked items post
+to `/confirm`, which shows only those still on the list with the total
+and a warning; `/remove` needs `confirm=yes`. `remove_items` re-reads
+the list and acts only on keys still on it (`d:<client>:<id>`,
+`l:<client>:<path>`), so a stale page or a forged form can't touch
+anything else: downloads go through the client with their data,
+leftovers are deleted (folders recursively, symlinks not followed).
+Back to the list with how many were removed, failed (logged) or
+skipped. `.alert.warning` added to the stylesheet. Tests: keys, form
+parsing, notices, durations, removing leftovers; the UI end to end with
+the fake Transmission and a temp folder, including a forged path that
+stays.
