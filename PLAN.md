@@ -771,9 +771,10 @@ append with trimming, one-day reads), `log_files.rs` (list, read, the
 Config: `[log] directory`, `file_retention_days`, `archive_level`,
 `zstd_command`.
 
-## Step 10: database performance pass (planned)
-Decision D34. Proposed as the next step: the schema is ours, but no pass has
-measured it at scale yet.
+## Step 10: database performance pass (in progress)
+Decision D34. The schema is ours, but no pass had measured it at scale.
+10a (done): the seed, the bench and the baseline (`docs/db-performance.md`).
+Then one PR per fix, each re-running the bench.
 
 Method:
 - A seed tool (`tools/`, not shipped) building a synthetic library well

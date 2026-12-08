@@ -11,6 +11,8 @@ repository.workspace = true
 # API tests that need a PostgreSQL 19 server in DATABASE_URL; kept out of the
 # regular suite. Run: cargo test -p sonarr-server --features db-tests --test api_v5
 db-tests = []
+# Query budgets on a seeded database (PERF_DATABASE_URL); see tests/db_bench.rs.
+db-bench = []
 
 [[bin]]
 name = "sonarr-rs"

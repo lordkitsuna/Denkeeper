@@ -1,0 +1,67 @@
+# Database performance (D34, PLAN.md step 10)
+
+How the schema is measured, and what each measurement found. Newest
+results first in each table; the baseline stays for comparison.
+
+## How to measure
+`tools/db-perf/run.sh` seeds a throwaway database with a synthetic library
+(`tools/db-perf/seed.sql`: 3,000 series, 197,986 episodes numbered by two
+orderings each, 145,205 files, 1,000,000 history rows, 20,000 blocklist
+rows, 50,000 commands, 300 tracked downloads) and runs
+`crates/sonarr-server/tests/db_bench.rs` (`db-bench` feature). The bench
+sends each request through the real API router, or calls the `sonarr-db`
+function the server calls, once to warm up and then seven times; the
+median counts. Budgets: 50 ms for a page read, 20 ms for what the download
+poll and RSS sync read every run. `PERF_EXPLAIN=1` turns on
+`auto_explain` for the seeded database, so the server log holds the plan
+of every statement over 15 ms.
+
+The numbers below come from a cloud session (release build, PostgreSQL
+19 with default settings, a few cores). They compare runs on the same
+machine; they aren't a promise about other machines.
+
+## Baseline (2026-12-07, main at bcdbcc4)
+
+| median | case |
+|---:|---|
+| 1709 ms | `GET /api/v5/series` (11.3 MB) |
+| 12.0 ms | `GET /api/v5/series/{id}` |
+| 2.1 ms | `GET /api/v5/episode?seriesId=` |
+| 9.5 ms | `GET /api/v5/episode?seriesId=&seasonNumber=1` |
+| 10.3 ms | `GET /api/v5/episode/{id}` |
+| 1071 ms | `GET /api/v5/wanted/missing` page 1 |
+| 1027 ms | `GET /api/v5/wanted/missing` unmonitored |
+| 1411 ms | `GET /api/v5/wanted/cutoff` page 1 |
+| 64.3 ms | `GET /api/v5/calendar` one week |
+| 29.0 ms | `GET /api/v5/history` page 1 |
+| 159 ms | `GET /api/v5/history` page 2,000 |
+| 143 ms | `GET /api/v5/history` filtered by event type |
+| 3.8 ms | `GET /api/v5/history/series` |
+| 20.5 ms | `GET /api/v5/blocklist` page 1 |
+| 22.6 ms | `GET /api/v5/blocklist` by series title |
+| 101 ms | `GET /api/v5/queue` |
+| 873 ms | `series_identities` (RSS sync, poll matching) |
+| 11.1 ms | `series_library` (episode matching) |
+| 4.4 ms | `tracked_downloads_of_client` (poll) |
+
+What the plans showed:
+- **Generic plans and optional filters.** Most reads take optional filters
+  as `($1 IS NULL OR column = ANY($1))`. sqlx prepares statements, and
+  after five runs PostgreSQL may switch to a generic plan, which can't use
+  an index for such a filter: `episode_views` for the queue's 150 episodes
+  scans all 198,000 (67 ms of the queue's 101). Same shape in history,
+  blocklist and the library views.
+- **Missing indexes on foreign keys.** `alternate_titles(series_id)`:
+  `series_identities` scans the table once per series (890 ms).
+  `ordering_entries(series_id)`: `series_library` scans 400,000 entries
+  (17 ms) for one series.
+- **Statistics on every series list.** `season_statistics` for the whole
+  library takes 1.5 s: a `LATERAL` lookup of each episode's display number
+  and file, then a window function and grouping over 198,000 rows.
+  `season_type_views` adds 213 ms (grouping all ordering entries).
+- **Wanted lists in Rust.** `wanted_candidates` loads every episode with or
+  without a file (1.47 s for 145,000 with files) for the API to filter,
+  sort and page.
+- **History paging.** The sort is a `CASE` expression (ascending or
+  descending chosen by a parameter), so no index serves it: page 2,000
+  sorts a million rows. The event-type filter has no index either.

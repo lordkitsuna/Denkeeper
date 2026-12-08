@@ -30,5 +30,5 @@ download clients, quality profiles, quality titles and custom formats; pages go 
 yet" (D29, D30). Decisions D1 to D34, gotchas G1 to G3.
 
 ## Next
-Step 10, the database performance pass (PLAN.md, D34), unless the owner
-picks another of the later steps first.
+Step 10, the database performance pass (PLAN.md, D34): 10a measured the
+baseline (`docs/db-performance.md`); next, the fixes it found, one PR each.

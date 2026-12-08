@@ -145,6 +145,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     lockout, access rules, pages; series added, viewed, edited and
     deleted through the pages with the fake TMDB; wanted and settings
     pages.
+  - `tests/db_bench.rs`: query budgets on a seeded database (`db-bench`
+    feature, opt-in; `tools/db-perf/run.sh`, `docs/db-performance.md`).
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
     spec (`db-tests` feature); its `ROUTES` list must name every served route.
 - `crates/sonarr-api/`: API v5 resources and JSON rules.
@@ -234,6 +236,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `migrations/`: embedded SQL migrations.
   - `tests/commands.rs`, `tests/library.rs`, `tests/downloads.rs`,
     `tests/profiles.rs`: database suites (`db-tests` feature).
+- `tools/db-perf/`: synthetic library seed and the bench runner (D34).
 - `.sqlx/`: offline query data for the sqlx macros; regenerate, never hand-edit.
 - `docs/config.example.toml`, `docs/nginx.example.conf`: deployment examples.
 - `docs/DECISIONS.md`: architecture decisions and lasting gotchas.
