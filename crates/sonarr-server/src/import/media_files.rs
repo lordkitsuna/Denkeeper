@@ -1,6 +1,6 @@
 //! Video files on disk: which files count (upstream's
 //! `MediaFileExtensions` and `DiskScanService` exclusions), samples by name
-//! (D28) and season folder names (upstream's naming defaults).
+//! (D28).
 
 use std::fs;
 use std::io;
@@ -138,16 +138,6 @@ pub fn is_sample(relative_path: &str, special: bool) -> bool {
         .any(|word| word.eq_ignore_ascii_case("sample"))
 }
 
-/// Upstream's default season folder formats: `Season {season}`, `Specials`.
-#[must_use]
-pub fn season_folder(season_number: i32) -> String {
-    if season_number == 0 {
-        "Specials".to_owned()
-    } else {
-        format!("Season {season_number}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,7 +177,5 @@ mod tests {
             "a word, not a part"
         );
         assert!(!is_sample("Show.S00E01.Sample.mkv", true), "specials never");
-        assert_eq!(season_folder(3), "Season 3");
-        assert_eq!(season_folder(0), "Specials");
     }
 }

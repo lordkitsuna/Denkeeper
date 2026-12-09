@@ -1270,6 +1270,18 @@ mod tests {
             ..NamingSeries::default()
         };
         assert_eq!(series_folder(&config, &series), "The Show - Name");
+        for (title, folder) in [
+            ("Star Trek: Picard", "Star Trek - Picard"),
+            ("Who? What/Why *Now*", "Who! What+Why -Now-"),
+            ("  ...Dots  and  spaces.  ", "Dots and spaces"),
+            ("A -- B", "A - B"),
+        ] {
+            let named = NamingSeries {
+                title: title.to_owned(),
+                ..NamingSeries::default()
+            };
+            assert_eq!(series_folder(&config, &named), folder, "{title}");
+        }
         assert_eq!(season_folder(&config, &series, 3), "Season 3");
         assert_eq!(season_folder(&config, &series, 0), "Specials");
         let custom = NamingConfig {

@@ -36,6 +36,8 @@ pub struct FileDecision {
     pub episodes: Vec<MatchedEpisode>,
     pub quality: QualityModel,
     pub format_score: i32,
+    /// The custom formats it matches, by id and name (for naming; D43).
+    pub custom_formats: Vec<(i32, String)>,
     pub outcome: Outcome,
     /// Upstream's `LocalEpisode.Languages` (aggregated).
     pub languages: Vec<Language>,
@@ -77,6 +79,7 @@ fn reject(file: FoundFile, parsed: Option<ParsedEpisodeInfo>, reason: &str) -> F
         episodes: Vec::new(),
         quality: QualityModel::new(Quality::UNKNOWN),
         format_score: 0,
+        custom_formats: Vec::new(),
         outcome: Outcome::Rejected(vec![reason.to_owned()]),
         languages: Vec::new(),
         indexer_flags: 0,
@@ -146,7 +149,7 @@ pub fn decide_file(context: &ImportContext<'_>, file: FoundFile) -> FileDecision
     input.source = Some(quality.quality.source);
     input.resolution = quality.quality.resolution;
     input.filename = file_name.as_deref();
-    let (_, format_score) = formats_of(&judge.profile, &judge.formats, &input);
+    let (custom_formats, format_score) = formats_of(&judge.profile, &judge.formats, &input);
     let episodes = matched.episodes;
     let episode_ids: Vec<i32> = episodes.iter().map(|held| held.episode_id).collect();
     let special = episode_ids.iter().any(|id| {
@@ -170,6 +173,7 @@ pub fn decide_file(context: &ImportContext<'_>, file: FoundFile) -> FileDecision
         episodes,
         quality,
         format_score,
+        custom_formats,
         outcome,
         languages,
         indexer_flags: context.indexer_flags,

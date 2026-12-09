@@ -4,7 +4,7 @@
 //! each, every outcome kept in `download_files`, and the download `imported`
 //! once nothing is left that needs the user.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
@@ -12,12 +12,17 @@ use sonarr_db::downloads::{self, DownloadFile, StatusMessage, TrackedDownload};
 use sonarr_db::history::{self, NewHistory};
 use sonarr_db::library::{self, Coverage, ImportedFile, StoredFile};
 use sonarr_db::sqlx::{self, Connection, PgPool};
+use sonarr_organizer::file_name_builder::{self, NameInput};
+use sonarr_organizer::{NamingConfig, NamingEpisode, NamingFile, NamingFormat, NamingFormatError};
 use sonarr_parser::language::Language;
+use sonarr_parser::parsed_episode_info::ParsedEpisodeInfo;
 use sonarr_parser::title_parser::parse_title;
 
 use crate::import::import_decision::{FileDecision, ImportContext, Outcome, decide_file};
-use crate::import::media_files::{FoundFile, list_video_files, season_folder};
+use crate::import::media_files::{FoundFile, list_video_files};
+use crate::import::scene_name;
 use crate::import::transfer::{self, Mode};
+use crate::naming_inputs;
 use crate::notifications::notice_builder;
 use crate::search::series_judge::SeriesJudge;
 use sonarr_notifications::{Event, NoticeDownload, NoticeFile, NoticeRelease};
@@ -85,6 +90,8 @@ pub async fn import_download(
     let Some(judge) = SeriesJudge::load(pool, series_id, &[]).await? else {
         return Ok(false);
     };
+    let naming = sonarr_db::naming_settings::naming_config(pool).await?;
+    let quality_titles = naming_inputs::quality_titles(pool).await?;
     let root = PathBuf::from(&tracked.view.output_path);
     let listed = {
         let root = root.clone();
@@ -197,6 +204,10 @@ pub async fn import_download(
                     judge: &judge,
                     series_path: &series_path,
                     season_folders,
+                    naming: &naming,
+                    quality_titles: &quality_titles,
+                    download: download.as_ref(),
+                    single_file,
                 };
                 match place.import(pool, &decision, &stored).await? {
                     Ok(file_id) => {
@@ -353,6 +364,12 @@ struct Placement<'a> {
     judge: &'a SeriesJudge,
     series_path: &'a str,
     season_folders: bool,
+    naming: &'a NamingConfig,
+    quality_titles: &'a HashMap<i32, String>,
+    /// The download's title, parsed, and whether it holds one video file
+    /// (for the scene name).
+    download: Option<&'a ParsedEpisodeInfo>,
+    single_file: bool,
 }
 
 impl Placement<'_> {
@@ -365,17 +382,9 @@ impl Placement<'_> {
         stored: &[StoredFile],
     ) -> Result<Result<i32, String>, sqlx::Error> {
         let episode_ids = decision.episode_ids();
-        let season = episode_ids
-            .iter()
-            .filter_map(|id| self.judge.episodes.get(id))
-            .map(|episode| episode.season_number)
-            .min()
-            .unwrap_or(1);
-        let name = display_name(&decision.file);
-        let relative_path = if self.season_folders {
-            format!("{}/{name}", season_folder(season))
-        } else {
-            name.clone()
+        let relative_path = match self.relative_path(decision, &episode_ids) {
+            Ok(path) => path,
+            Err(error) => return Ok(Err(error.to_string())),
         };
         let destination = Path::new(self.series_path).join(&relative_path);
         let replaced: Vec<&StoredFile> = stored
@@ -448,6 +457,74 @@ impl Placement<'_> {
         Ok(Ok(file_id))
     }
 
+    fn scene_name(&self, decision: &FileDecision) -> Option<String> {
+        scene_name::scene_name(&decision.file.path, self.download, self.single_file)
+    }
+
+    /// Upstream's `BuildFilePath` under the series folder: the naming
+    /// settings' name and season folder (D43).
+    fn relative_path(
+        &self,
+        decision: &FileDecision,
+        episode_ids: &[i32],
+    ) -> Result<String, NamingFormatError> {
+        let series = naming_inputs::naming_series(&self.judge.info);
+        let episodes: Vec<NamingEpisode> = episode_ids
+            .iter()
+            .filter_map(|id| self.judge.episodes.get(id))
+            .map(naming_inputs::naming_episode)
+            .collect();
+        let parsed = decision.parsed.as_ref();
+        let file = NamingFile {
+            id: 0,
+            scene_name: self.scene_name(decision),
+            relative_path: None,
+            path: Some(decision.file.path.to_string_lossy().into_owned()),
+            release_group: parsed.and_then(|parsed| parsed.release_group.clone()),
+            release_hash: parsed.and_then(|parsed| parsed.release_hash.clone()),
+            quality_title: self
+                .quality_titles
+                .get(&decision.quality.quality.id)
+                .cloned()
+                .unwrap_or_else(|| decision.quality.quality.name.to_owned()),
+            revision_version: decision.quality.revision.version,
+            revision_real: decision.quality.revision.real,
+        };
+        let formats: Vec<NamingFormat> = decision
+            .custom_formats
+            .iter()
+            .map(|(id, name)| NamingFormat {
+                name: name.clone(),
+                include_when_renaming: self
+                    .judge
+                    .formats
+                    .iter()
+                    .any(|format| format.id == *id && format.include_when_renaming),
+            })
+            .collect();
+        let extension = decision
+            .file
+            .path
+            .extension()
+            .map(|extension| format!(".{}", extension.to_string_lossy()))
+            .unwrap_or_default();
+        let input = NameInput {
+            config: self.naming,
+            series: &series,
+            episodes: &episodes,
+            file: &file,
+            formats: &formats,
+        };
+        let root = self.series_path.trim_end_matches('/');
+        let path =
+            file_name_builder::build_file_path(&input, root, self.season_folders, &extension)?;
+        Ok(path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .trim_start_matches('/')
+            .to_owned())
+    }
+
     /// One transaction: replaced files out, the new one in with its
     /// coverage, history and the download file row.
     async fn record(
@@ -468,11 +545,7 @@ impl Placement<'_> {
         let release_group = parsed.and_then(|parsed| parsed.release_group.clone());
         let release_type =
             parsed.map_or("unknown", |parsed| release_type_name(parsed.release_type()));
-        let scene_name = parse_title(&tracked.view.title)
-            .filter(|parsed| {
-                !parsed.full_season && parsed.episode_numbers.len() <= decision.episodes.len()
-            })
-            .map(|_| tracked.view.title.clone());
+        let scene_name = self.scene_name(decision);
         let new = ImportedFile {
             series_id: self.judge.info.id,
             relative_path: relative_path.to_owned(),

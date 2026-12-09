@@ -11,6 +11,8 @@ pub struct SeriesRequest {
     pub title: Option<String>,
     pub tvdb_id: i32,
     pub tmdb_id: i32,
+    /// 0 when absent; the series folder format may name it (D43).
+    pub year: i32,
     pub path: Option<String>,
     pub root_folder_path: Option<String>,
     pub quality_profile_id: i32,

@@ -1,6 +1,6 @@
-//! Series folder names, as upstream's `FileNameBuilder.GetSeriesFolder` makes
-//! them with its default settings: format `{Series Title}`, illegal characters
-//! replaced, smart colon replacement.
+//! Name helpers outside the naming settings (D42): upstream's static
+//! `CleanFileName` with its defaults (torrent and NZB file names) and the
+//! series-folder-as-root-folder check.
 
 /// Upstream's `BadCharacters` and their `GoodCharacters`.
 const REPLACEMENTS: &[(char, &str)] = &[
@@ -13,12 +13,6 @@ const REPLACEMENTS: &[(char, &str)] = &[
     ('|', ""),
     ('"', ""),
 ];
-
-/// The folder a series gets inside a root folder.
-#[must_use]
-pub fn series_folder_name(title: &str) -> String {
-    clean_folder_name(&clean_file_name(title))
-}
 
 /// `CleanFileName` with upstream's defaults.
 #[must_use]
@@ -35,22 +29,6 @@ pub fn clean_file_name(name: &str) -> String {
         .trim_start_matches([' ', '.'])
         .trim_end_matches(' ')
         .to_owned()
-}
-
-/// `CleanFolderName`: runs of the same separator (`-`, ` `, `.`, `_`) become one,
-/// then leading and trailing spaces and dots go.
-fn clean_folder_name(name: &str) -> String {
-    let mut result = String::with_capacity(name.len());
-    let mut previous = None;
-    for character in name.chars() {
-        let separator = matches!(character, '-' | ' ' | '.' | '_');
-        if separator && previous == Some(character) {
-            continue;
-        }
-        result.push(character);
-        previous = Some(character);
-    }
-    result.trim_matches([' ', '.']).to_owned()
 }
 
 /// Edits between two strings, by characters.
@@ -89,24 +67,6 @@ pub fn root_folder_is_series_folder(root_folder_name: &str, series_folder: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn folder_names_follow_upstream_defaults() {
-        assert_eq!(
-            series_folder_name("Star Trek: Picard"),
-            "Star Trek - Picard"
-        );
-        assert_eq!(series_folder_name("CSI: NY"), "CSI - NY");
-        assert_eq!(
-            series_folder_name("Who? What/Why *Now*"),
-            "Who! What+Why -Now-"
-        );
-        assert_eq!(
-            series_folder_name("  ...Dots  and  spaces.  "),
-            "Dots and spaces"
-        );
-        assert_eq!(series_folder_name("A -- B"), "A - B");
-    }
 
     #[test]
     fn root_folder_named_like_the_series() {

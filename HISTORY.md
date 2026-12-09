@@ -1005,3 +1005,13 @@ tokens and separators, numbers, quality, escapes and affixes, anime and
 daily, original names, release groups, multi-episode styles, colons,
 truncation, `CleanTitleFixture`), folders, samples and validation, the
 settings round trip, the API, the UI and the import.
+
+## 2026-12-09: Step 16c2, naming on import (cloud session)
+Imports place files where the naming settings say: the season folder
+format and the episode format (or, with renaming off, the scene name),
+built by `sonarr-organizer` from the series, the episodes, the file's
+scene name, group, quality title and matched custom formats. The scene
+name now follows upstream's `SceneNameCalculator`. New series folders,
+the lookup's folder and the series-folder-as-root-folder check use the
+series folder format. Tests: scene names, a renamed import into a custom
+season folder, a new series folder from a custom format.

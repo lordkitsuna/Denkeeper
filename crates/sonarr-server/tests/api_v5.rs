@@ -1233,6 +1233,36 @@ async fn root_folder(app: &Router) -> (tempfile::TempDir, String) {
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn new_series_folders_follow_the_series_folder_format(pool: PgPool) {
+    sqlx::query(
+        "UPDATE naming_config SET series_folder_format = '{Series Title} [tmdbid-{TmdbId}]'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let app = app_with_tmdb(pool.clone(), Some(tmdb_client(&fake)));
+    let (_disk, root) = root_folder(&app).await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v5/series",
+        Some(json!({
+            "title": "Possible Agents", "tmdbId": SHOW, "rootFolderPath": root,
+            "qualityProfileId": 1, "seasonType": "official", "monitored": true,
+            "seasonFolder": true, "addOptions": {"monitor": "none"}
+        })),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    assert_eq!(
+        added.body["path"],
+        format!("{root}/Possible Agents [tmdbid-{SHOW}]")
+    );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
 async fn add_refresh_and_delete_a_series(pool: PgPool) {
     let spec = Spec::load();
     let fake = FakeTmdb::start().await;
@@ -4365,6 +4395,57 @@ async fn a_finished_torrent_is_hardlinked_into_the_series_folder(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn imports_are_named_by_the_naming_settings(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let folders = import_folders(&pool, show.series).await;
+    let mut naming = send(&app, "GET", "/api/v5/settings/naming", None)
+        .await
+        .body;
+    naming["renameEpisodes"] = json!(true);
+    naming["standardEpisodeFormat"] = json!(
+        "{Series Title} - S{season:00}E{episode:00} - {Episode Title} [{Quality Full}]{-Release Group}"
+    );
+    naming["seasonFolderFormat"] = json!("S{season:00}");
+    let saved = send(&app, "PUT", "/api/v5/settings/naming/1", Some(naming)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let name = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", name, 7)]));
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    write_file(&folders.downloads.join(name).join("abc.mkv"), 2048);
+    transmission.with(|state| {
+        state.torrents = vec![finished_torrent(
+            &format!("{:040x}", 7),
+            name,
+            &folders.downloads,
+        )];
+    });
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let placed: Vec<String> = std::fs::read_dir(folders.series.join("S01"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(placed.len(), 1, "{placed:?}");
+    assert!(
+        placed[0].starts_with("Possible Agents - S01E03 - ")
+            && placed[0].ends_with(" [WEBDL-1080p]-GRP.mkv"),
+        "{placed:?}"
+    );
+    assert!(episode_has_file(&app, show.series, 1, 3).await);
+    let (relative, scene): (String, Option<String>) =
+        sqlx::query_as("SELECT relative_path, scene_name FROM episode_files WHERE series_id = $1")
+            .bind(show.series)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(relative, format!("S01/{}", placed[0]));
+    assert_eq!(scene.as_deref(), Some(name), "the download's title");
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
 async fn the_disk_scan_finds_files_and_an_import_upgrades_them(pool: PgPool) {
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let _receiver = hear_everything(&app).await;
@@ -4419,7 +4500,14 @@ async fn the_disk_scan_finds_files_and_an_import_upgrades_them(pool: PgPool) {
         .await
         .unwrap();
     assert!(!old.exists(), "the replaced file is deleted");
-    assert!(folders.series.join(format!("Season 1/{name}.mkv")).exists());
+    assert!(
+        folders.series.join(format!("Season 1/{name}.mkv")).exists(),
+        "{:?}",
+        std::fs::read_dir(folders.series.join("Season 1"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect::<Vec<_>>()
+    );
     let deleted = send(
         &app,
         "GET",

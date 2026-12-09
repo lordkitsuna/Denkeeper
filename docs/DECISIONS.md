@@ -1042,3 +1042,32 @@ series folders, 16c3 the rename preview and the rename commands.
 - The Sonarr import replaces our naming settings with Sonarr's when they
   pass the same validation (otherwise the report says why they were
   skipped).
+
+## D43. Naming on import and for new series (2026-12-09)
+Step 16c2: the naming settings (D42) name what sonarr-rs writes.
+- Imports follow upstream's `EpisodeFileMovingService`: the file goes to
+  `BuildFilePath` under the series folder: the season folder format (when
+  the series uses season folders) and the episode format, with the
+  file's extension. The name is built from the series (title, year, ids,
+  type), the file's episodes in the display numbering, the file's scene
+  name, release group and hash, the quality definition's title and
+  revision, and the custom formats the file matched (`{Custom Formats}`
+  takes those marked "include when renaming").
+- Renaming off is upstream's too: the file is named after its scene name,
+  else its own name. This replaces D28's "the file keeps its name": a
+  single-file download now takes the download's title.
+- The scene name follows upstream's `SceneNameCalculator` and
+  `SceneChecker`: the download's title (without a video extension) when
+  the file is its only video and it isn't a season pack; else the file's
+  name, or its folder's, when that looks like a scene release (dots, no
+  spaces, a series title, a group and a known quality). It's stored as
+  before.
+- An empty format for the series' type (upstream's
+  `NamingFormatException`) blocks the file with that message.
+- New series: the folder in the root folder comes from the series folder
+  format (title, year, TMDB and TVDB ids), as does the lookup's `folder`
+  and the series-folder-as-root-folder check. `POST /series` reads
+  `year` for that check, as upstream's resource has it.
+- The fixed `Season {season}` helper and the default-only series folder
+  name are gone; `CleanFileName` with defaults stays for torrent and NZB
+  file names.

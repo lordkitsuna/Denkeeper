@@ -31,6 +31,7 @@ use crate::api::query::Query;
 use crate::api::series_routes::series_resources;
 use crate::disk;
 use crate::naming;
+use crate::naming_inputs;
 
 const ALREADY_ADDED: &str = "This series has already been added";
 
@@ -148,7 +149,14 @@ pub async fn create(
         Some(path) => disk::clean_path(path),
         None => {
             let root = disk::clean_path(request.root_folder_path.as_deref().unwrap_or_default());
-            let folder = naming::series_folder_name(&metadata.title);
+            let series = naming_inputs::new_series(
+                &metadata.title,
+                metadata.year,
+                series_type,
+                request.tvdb_id.into(),
+                details.id,
+            );
+            let folder = naming_inputs::series_folder(&api.pool, &series).await?;
             if root == "/" {
                 format!("/{folder}")
             } else {
@@ -312,7 +320,19 @@ async fn validate_request(api: &ApiState, request: &SeriesRequest) -> Result<(),
                 .as_deref()
                 .filter(|title| !title.trim().is_empty())
             {
-                let series_folder = naming::series_folder_name(title);
+                let series_type = request
+                    .series_type
+                    .as_deref()
+                    .and_then(parse_series_type)
+                    .unwrap_or(SeriesType::Standard);
+                let series = naming_inputs::new_series(
+                    title,
+                    (request.year > 0).then_some(request.year),
+                    series_type,
+                    request.tvdb_id.into(),
+                    request.tmdb_id.into(),
+                );
+                let series_folder = naming_inputs::series_folder(&api.pool, &series).await?;
                 let root_name = clean.rsplit('/').next().unwrap_or_default();
                 if naming::root_folder_is_series_folder(root_name, &series_folder) {
                     failures.add(
