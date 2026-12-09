@@ -34,8 +34,11 @@ fn schema_of(stored: &StoredSpecification) -> CustomFormatSpecificationSchema {
         .zip(0..)
         .map(|(shape, order)| {
             let release_type = stored.implementation == "ReleaseTypeSpecification";
+            // Upstream's `LanguageFieldConverter` options carry no order.
+            let converter = stored.implementation == "LanguageSpecification";
             let default = match shape.kind {
                 "textbox" => Value::Null,
+                "checkbox" => json!(false),
                 _ => json!(0),
             };
             FieldResource {
@@ -58,7 +61,7 @@ fn schema_of(stored: &StoredSpecification) -> CustomFormatSpecificationSchema {
                             name: name.clone(),
                             // Upstream: enum members with a label order 0
                             // and hint their value; the rest order by value.
-                            order: if release_type { 0 } else { *value },
+                            order: if release_type || converter { 0 } else { *value },
                             hint: (release_type && *value > 0).then(|| format!("({value})")),
                         })
                         .collect()

@@ -13,6 +13,7 @@ use sonarr_parser::title_parser::parse_path;
 
 use crate::import::media_files::list_video_files;
 use crate::notifications::notice_builder;
+use crate::search::languages::{file_languages, original_language};
 use sonarr_notifications::Event;
 
 /// What a scan changed.
@@ -102,6 +103,13 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
     let Some(series_library) = library::series_library(pool, series_id).await? else {
         return Ok(result);
     };
+    // Upstream's `AggregateLanguage`: the series' language unless the
+    // file name says otherwise.
+    let original = library::series_search_info(pool, series_id)
+        .await?
+        .map_or(Language::UNKNOWN, |info| {
+            original_language(info.original_language.as_deref())
+        });
     let mut held: Vec<i32> = stored
         .iter()
         .filter(|file| !gone.contains(&file.id))
@@ -134,11 +142,7 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
             release_type: "unknown".to_owned(),
             indexer_flags: 0,
             quality: json!(parsed.quality),
-            languages: if parsed.languages.is_empty() {
-                json!([Language::UNKNOWN])
-            } else {
-                json!(parsed.languages)
-            },
+            languages: json!(file_languages(original, &[&parsed.languages], &[])),
             coverage: matched
                 .episodes
                 .iter()

@@ -3,6 +3,9 @@
 //! indexer at once, each release matched (D21) and judged: matching and
 //! seeders first, then the specifications of the mode (D24, D25).
 
+use crate::search::languages::{original_language, release_languages, unmatched_release_languages};
+use crate::search::series_judge::episode_titles;
+use sonarr_parser::language::Language;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -87,6 +90,9 @@ pub struct ReleaseDecision {
     /// the series' profile (D27).
     pub custom_formats: Vec<(i32, String)>,
     pub custom_format_score: i32,
+    /// Upstream's `RemoteEpisode.Languages` (aggregated; empty before the
+    /// title is parsed).
+    pub languages: Vec<Language>,
     ranking: Ranking,
 }
 
@@ -599,6 +605,7 @@ pub fn decide(
         quality_weight: 0,
         custom_formats: Vec::new(),
         custom_format_score: 0,
+        languages: Vec::new(),
         ranking: Ranking::default(),
         release,
     };
@@ -645,6 +652,15 @@ pub fn decide(
             "Unknown Series".to_owned(),
         )),
     }
+    decision.languages = match judge {
+        Some(judge) => release_languages(
+            &parsed,
+            &decision.release.languages,
+            original_language(judge.info.original_language.as_deref()),
+            &episode_titles(&judge.episodes, &decision.episode_ids),
+        ),
+        None => unmatched_release_languages(&parsed, &decision.release.languages),
+    };
     if decision.series_id.is_some() && decision.rejections.is_empty() {
         if decision.episode_ids.is_empty() {
             decision.rejections.push(Rejection::permanent(
@@ -756,11 +772,13 @@ fn judge_release(
         searched: &searched,
         now: context.now,
     };
-    let (custom_formats, custom_format_score) = crate::search::series_judge::formats_of(
-        &judge.profile,
-        &judge.formats,
-        &sonarr_profiles::custom_format::FormatInput::from_parsed(parsed, decision.release.size),
-    );
+    let mut input =
+        sonarr_profiles::custom_format::FormatInput::from_parsed(parsed, decision.release.size);
+    input.languages = &decision.languages;
+    input.original_language = Some(original_language(judge.info.original_language.as_deref()));
+    input.indexer_flags = decision.release.indexer_flags.0;
+    let (custom_formats, custom_format_score) =
+        crate::search::series_judge::formats_of(&judge.profile, &judge.formats, &input);
     let format_names: Vec<String> = custom_formats
         .iter()
         .map(|(_, name)| name.clone())

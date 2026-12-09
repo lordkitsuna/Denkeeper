@@ -30,9 +30,11 @@ fn series(row: SeriesForNotice) -> NoticeSeries {
         rating: row.ratings["value"].as_f64().unwrap_or(0.0),
         images: row.images.as_array().cloned().unwrap_or_default(),
         tags: row.tags,
-        original_language: row
-            .original_language
-            .map(|name| serde_json::json!({"name": name})),
+        // TMDB's ISO code (`ja`) as upstream's `Language`.
+        original_language: row.original_language.as_deref().map(|code| {
+            let language = crate::search::languages::original_language(Some(code));
+            serde_json::json!({"id": language.id, "name": language.name})
+        }),
         original_country: row.original_country,
     }
 }
@@ -262,7 +264,7 @@ mod tests {
             genres: vec!["Crime".to_owned()],
             images: serde_json::json!([{"coverType": "poster", "remoteUrl": "https://p"}]),
             ratings: serde_json::json!({"value": 8.3, "votes": 10}),
-            original_language: Some("English".to_owned()),
+            original_language: Some("en".to_owned()),
             original_country: None,
             tvdb_id: Some("269613".to_owned()),
             tmdb_id: Some("60622".to_owned()),
@@ -276,6 +278,10 @@ mod tests {
             (269_613, 60_622, 0)
         );
         assert!((series.rating - 8.3).abs() < f64::EPSILON);
+        assert_eq!(
+            series.original_language,
+            Some(serde_json::json!({"id": 1, "name": "English"}))
+        );
         assert_eq!(series.image("poster"), Some("https://p"));
     }
 }

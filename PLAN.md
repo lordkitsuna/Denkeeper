@@ -891,7 +891,6 @@ flag conditions, delay profiles, more download clients.
 Done: cutoff unmet search (`CutoffUnmetEpisodeSearch`: the Cutoff Unmet
 list's episodes for the same filters, minus the queue, searched a season
 at a time, longest-unsearched first; "Search All" on its page).
-Then: notifications (step 13); language and indexer flag conditions;
-delay profiles; more download
-clients (qBittorrent, SABnzbd, NZBGet); notifications; delay profiles; language and
-indexer flag conditions.
+Then: notifications (step 13, done); language and indexer flag
+conditions (done, D27); delay profiles; more download clients
+(qBittorrent, SABnzbd, NZBGet).

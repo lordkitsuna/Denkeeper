@@ -1,10 +1,11 @@
 //! Custom formats (upstream's `CustomFormat`, `CustomFormatInput`,
-//! `SpecificationMatchesGroup` and six of its `Specifications`; D27).
+//! `SpecificationMatchesGroup` and its eight `Specifications`; D27).
 
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use sonarr_parser::language::Language;
 use sonarr_parser::parsed_episode_info::{ParsedEpisodeInfo, ReleaseType};
 use sonarr_parser::quality::QualitySource;
 use sonarr_parser::upstream_regex::{Options, UpstreamRegex};
@@ -63,11 +64,21 @@ pub enum Condition {
     },
     /// `ReleaseType`: 0 unknown to 4 multi-season pack.
     ReleaseType(i32),
+    /// A language id (`-2` is the series' original language); with
+    /// `except`, any other language matches.
+    Language {
+        value: i32,
+        except: bool,
+    },
+    /// One `IndexerFlags` bit.
+    IndexerFlag(i32),
 }
 
 /// Upstream's implementations in `schema` order (`Order`).
-pub const IMPLEMENTATIONS: [(&str, &str); 6] = [
+pub const IMPLEMENTATIONS: [(&str, &str); 8] = [
     ("ReleaseTitleSpecification", "Release Title"),
+    ("LanguageSpecification", "Language"),
+    ("IndexerFlagSpecification", "Indexer Flag"),
     ("SourceSpecification", "Source"),
     ("ResolutionSpecification", "Resolution"),
     ("SizeSpecification", "Size"),
@@ -95,6 +106,19 @@ const RESOLUTIONS: [(i32, &str); 8] = [
     (1080, "R1080p"),
     (2160, "R2160p"),
 ];
+/// Upstream's `IndexerFlags` members, by value.
+const INDEXER_FLAGS: [(i32, &str); 9] = [
+    (1, "Freeleech"),
+    (2, "Halfleech"),
+    (4, "DoubleUpload"),
+    (8, "Internal"),
+    (16, "Scene"),
+    (32, "Freeleech75"),
+    (64, "Freeleech25"),
+    (128, "Nuked"),
+    (256, "Subtitles"),
+];
+
 const RELEASE_TYPES: [&str; 5] = [
     "Unknown",
     "Single Episode",
@@ -133,6 +157,13 @@ pub struct FormatInput<'a> {
     /// Bytes.
     pub size: i64,
     pub release_type: Option<ReleaseType>,
+    /// The release's or file's languages, as aggregated.
+    pub languages: &'a [Language],
+    /// The series' original language, when the series is known (upstream
+    /// resolves the `Original` condition only then).
+    pub original_language: Option<Language>,
+    /// `IndexerFlags` bits.
+    pub indexer_flags: i32,
 }
 
 impl<'a> FormatInput<'a> {
@@ -148,6 +179,9 @@ impl<'a> FormatInput<'a> {
             resolution: parsed.quality.quality.resolution,
             size,
             release_type: Some(parsed.release_type()),
+            languages: &parsed.languages,
+            original_language: None,
+            indexer_flags: 0,
         }
     }
 }
@@ -185,11 +219,13 @@ impl Specification {
     fn kind(&self) -> usize {
         match self.condition {
             Condition::ReleaseTitle(_) => 0,
-            Condition::Source(_) => 1,
-            Condition::Resolution(_) => 2,
-            Condition::Size { .. } => 3,
-            Condition::ReleaseGroup(_) => 4,
-            Condition::ReleaseType(_) => 5,
+            Condition::Language { .. } => 1,
+            Condition::IndexerFlag(_) => 2,
+            Condition::Source(_) => 3,
+            Condition::Resolution(_) => 4,
+            Condition::Size { .. } => 5,
+            Condition::ReleaseGroup(_) => 6,
+            Condition::ReleaseType(_) => 7,
         }
     }
 
@@ -209,6 +245,29 @@ impl Specification {
             Condition::ReleaseType(value) => {
                 input.release_type.map_or(0, release_type_number) == *value
             }
+            Condition::Language { value, except } => {
+                // `Original` is the series' language when that is known.
+                let compared = match input.original_language {
+                    Some(original)
+                        if *value == Language::ORIGINAL.id && original != Language::UNKNOWN =>
+                    {
+                        original.id
+                    }
+                    _ => *value,
+                };
+                if *except {
+                    input
+                        .languages
+                        .iter()
+                        .any(|language| language.id != compared)
+                } else {
+                    input
+                        .languages
+                        .iter()
+                        .any(|language| language.id == compared)
+                }
+            }
+            Condition::IndexerFlag(flag) => input.indexer_flags & flag == *flag,
         };
         matched != self.negate
     }
@@ -348,6 +407,31 @@ impl StoredSpecification {
                 }
                 Condition::ReleaseType(value)
             }
+            "LanguageSpecification" => {
+                let value = int_field(fields, "value")?;
+                if Language::by_id(value).is_none() {
+                    return Err(format!("Invalid Language condition value: {value}"));
+                }
+                let except = match fields.get("exceptLanguage") {
+                    None | Some(Value::Null) => false,
+                    Some(Value::Bool(except)) => *except,
+                    Some(Value::String(text)) => text.trim().eq_ignore_ascii_case("true"),
+                    Some(other) => {
+                        return Err(format!("Invalid value for exceptLanguage: {other}"));
+                    }
+                };
+                Condition::Language { value, except }
+            }
+            "IndexerFlagSpecification" => {
+                let value = int_field(fields, "value")?;
+                if value == 0 {
+                    return Err("'Value' must not be empty.".to_owned());
+                }
+                if !INDEXER_FLAGS.iter().any(|(flag, _)| *flag == value) {
+                    return Err(format!("Invalid indexer flag condition value: {value}"));
+                }
+                Condition::IndexerFlag(value)
+            }
             other => {
                 return Err(format!(
                     "{other} is not a valid specification implementation"
@@ -371,7 +455,11 @@ impl From<&Specification> for StoredSpecification {
             }
             Condition::Source(value)
             | Condition::Resolution(value)
-            | Condition::ReleaseType(value) => json!({ "value": value }),
+            | Condition::ReleaseType(value)
+            | Condition::IndexerFlag(value) => json!({ "value": value }),
+            Condition::Language { value, except } => {
+                json!({ "value": value, "exceptLanguage": except })
+            }
             Condition::Size { min, max } => json!({ "min": min, "max": max }),
         };
         Self {
@@ -433,6 +521,38 @@ pub fn fields_of(implementation: &str) -> Vec<FieldShape> {
             "Release Type",
             (0..)
                 .zip(RELEASE_TYPES.iter().map(|name| (*name).to_owned()))
+                .collect(),
+        )],
+        "LanguageSpecification" => {
+            // Upstream's `LanguageFieldConverter`: Original and Unknown
+            // first, then by name.
+            let mut languages: Vec<Language> = Language::ALL.to_vec();
+            languages.sort_by(|a, b| (a.id > 0).cmp(&(b.id > 0)).then(a.name.cmp(b.name)));
+            vec![
+                select(
+                    "Language",
+                    languages
+                        .iter()
+                        .map(|language| (language.id, language.name.to_owned()))
+                        .collect(),
+                ),
+                FieldShape {
+                    name: "exceptLanguage",
+                    label: "Except Language",
+                    kind: "checkbox",
+                    unit: None,
+                    help_text: Some(
+                        "Matches if any language other than the selected language is present",
+                    ),
+                    options: Vec::new(),
+                },
+            ]
+        }
+        "IndexerFlagSpecification" => vec![select(
+            "Flag",
+            INDEXER_FLAGS
+                .iter()
+                .map(|(value, name)| (*value, (*name).to_owned()))
                 .collect(),
         )],
         "SizeSpecification" => vec![
@@ -513,6 +633,100 @@ mod tests {
             release_type: Some(ReleaseType::SingleEpisode),
             ..FormatInput::default()
         }
+    }
+
+    fn stored(implementation: &str, fields: Value) -> Result<Specification, String> {
+        StoredSpecification {
+            name: "c".to_owned(),
+            implementation: implementation.to_owned(),
+            negate: false,
+            required: false,
+            fields: fields.as_object().cloned().unwrap_or_default(),
+        }
+        .to_specification()
+    }
+
+    #[test]
+    fn language_conditions_follow_upstream() {
+        let japanese = [Language::JAPANESE];
+        let both = [Language::JAPANESE, Language::ENGLISH];
+        let with = |languages: &'static [Language], original: Option<Language>| FormatInput {
+            languages,
+            original_language: original,
+            ..FormatInput::default()
+        };
+        let language = |value: i32, except: bool| Condition::Language { value, except };
+        let check = |condition: Condition, negate: bool, input: &FormatInput<'_>| {
+            spec("Lang", condition, negate, false).is_satisfied_by(input)
+        };
+        let japanese: &'static [Language] = Box::leak(Box::new(japanese));
+        let both: &'static [Language] = Box::leak(Box::new(both));
+        assert!(check(language(8, false), false, &with(japanese, None)));
+        assert!(!check(language(1, false), false, &with(japanese, None)));
+        assert!(
+            check(language(1, false), true, &with(japanese, None)),
+            "negated"
+        );
+        // Except: any other language present.
+        assert!(!check(language(8, true), false, &with(japanese, None)));
+        assert!(check(language(8, true), false, &with(both, None)));
+        // Original resolves to the series' language, only when known.
+        assert!(check(
+            language(-2, false),
+            false,
+            &with(japanese, Some(Language::JAPANESE))
+        ));
+        assert!(!check(language(-2, false), false, &with(japanese, None)));
+        assert!(!check(
+            language(-2, false),
+            false,
+            &with(japanese, Some(Language::UNKNOWN))
+        ));
+    }
+
+    #[test]
+    fn indexer_flags_test_one_bit() {
+        let input = FormatInput {
+            indexer_flags: 1 | 8,
+            ..FormatInput::default()
+        };
+        assert!(spec("FL", Condition::IndexerFlag(1), false, false).is_satisfied_by(&input));
+        assert!(spec("Int", Condition::IndexerFlag(8), false, false).is_satisfied_by(&input));
+        assert!(!spec("Scene", Condition::IndexerFlag(16), false, false).is_satisfied_by(&input));
+    }
+
+    #[test]
+    fn new_conditions_validate_as_upstream() {
+        assert_eq!(
+            stored("LanguageSpecification", json!({"value": 999})).unwrap_err(),
+            "Invalid Language condition value: 999"
+        );
+        assert_eq!(
+            stored(
+                "LanguageSpecification",
+                json!({"value": -2, "exceptLanguage": true})
+            )
+            .unwrap()
+            .condition,
+            Condition::Language {
+                value: -2,
+                except: true
+            }
+        );
+        assert_eq!(
+            stored("IndexerFlagSpecification", json!({"value": 0})).unwrap_err(),
+            "'Value' must not be empty."
+        );
+        assert_eq!(
+            stored("IndexerFlagSpecification", json!({"value": 3})).unwrap_err(),
+            "Invalid indexer flag condition value: 3"
+        );
+        let flag = stored("IndexerFlagSpecification", json!({"value": 256})).unwrap();
+        assert_eq!(StoredSpecification::from(&flag).fields["value"], 256);
+        let options = &fields_of("LanguageSpecification")[0].options;
+        assert_eq!(options[0], (-2, "Original".to_owned()));
+        assert_eq!(options[1], (0, "Unknown".to_owned()));
+        assert_eq!(options[2].1, "Arabic");
     }
 
     #[test]
@@ -604,12 +818,12 @@ mod tests {
         };
         assert!(broken.to_specification().is_err());
         let unknown = StoredSpecification {
-            implementation: "LanguageSpecification".to_owned(),
+            implementation: "MediaInfoSpecification".to_owned(),
             ..empty
         };
         assert_eq!(
             unknown.to_specification(),
-            Err("LanguageSpecification is not a valid specification implementation".to_owned())
+            Err("MediaInfoSpecification is not a valid specification implementation".to_owned())
         );
         for (_, pattern) in PRESETS {
             assert!(Pattern::new(pattern).is_ok(), "{pattern}");

@@ -83,6 +83,9 @@ pub struct FileQuality {
     pub relative_path: String,
     /// Bytes.
     pub size: i64,
+    /// API v5 `Language` list.
+    pub languages: Value,
+    pub indexer_flags: i32,
 }
 
 /// Every file of a series with what decisions read of it.
@@ -92,7 +95,7 @@ pub async fn episode_file_qualities(
 ) -> Result<Vec<FileQuality>, sqlx::Error> {
     sqlx::query_as!(
         FileQuality,
-        "SELECT id, quality, release_group, scene_name, original_file_path, relative_path, size FROM episode_files WHERE series_id = $1",
+        "SELECT id, quality, release_group, scene_name, original_file_path, relative_path, size, languages, indexer_flags FROM episode_files WHERE series_id = $1",
         series_id
     )
     .fetch_all(pool)

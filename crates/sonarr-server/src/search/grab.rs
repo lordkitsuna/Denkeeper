@@ -310,9 +310,10 @@ async fn record(
     .await?;
     let parsed = decision.parsed.as_ref();
     let quality = parsed.map_or_else(|| json!({}), |parsed| json!(parsed.quality));
-    let languages = match parsed.map(|parsed| parsed.languages.clone()) {
-        Some(languages) if !languages.is_empty() => json!(languages),
-        _ => json!([Language::UNKNOWN]),
+    let languages = if decision.languages.is_empty() {
+        json!([Language::UNKNOWN])
+    } else {
+        json!(decision.languages)
     };
     NewHistory {
         series_id: request.series_id,

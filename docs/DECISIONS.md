@@ -504,9 +504,21 @@ Owner's setup: Jackett, so Torznab first; Newznab shares the code.
 - Indexers (Jackett included) don't send a release group: the group comes
   from the title, through upstream's release group parser. If a feed ever
   carries one, it can take precedence then.
-- Six of upstream's eight condition kinds: release title, release group,
-  source, resolution, size, release type. Language and indexer flag wait:
-  languages aren't part of decisions yet, and flags come from few indexers.
+- All eight of upstream's condition kinds: release title, language,
+  indexer flag, source, resolution, size, release group, release type
+  (language and indexer flag added after step 13).
+- Languages are aggregated as upstream: a release takes the indexer's
+  languages, else its title's minus those only from an episode title in
+  it, else the series' original language (TMDB's ISO code mapped to
+  upstream's `Language`), with `Original` replaced by it; a file takes the
+  series' language unless its name or the download's title says
+  otherwise. The `Original` condition resolves to the series' language
+  when that is known. Not ported: the per-indexer multi-language setting
+  and languages from media info; queue items and history events are
+  scored from their titles (upstream reads their stored languages and,
+  for the queue, the grab's flags).
+- Indexer flags come from the release (Torznab attributes), are recorded
+  with the grab, carried to the import and stored on the file.
 - Patterns are .NET regular expressions, as upstream, run by the parser's
   `UpstreamRegex`, case ignored; an invalid pattern is a validation error.
 - Conditions are stored as jsonb in our own shape (name, implementation,

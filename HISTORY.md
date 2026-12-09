@@ -858,3 +858,21 @@ tags map through the imported tags. No test message is sent. The table
 left the "not imported" list. Tests: the fixture gained a Discord
 connection (tagged, some events on) and a Plex one; the model reads both,
 and the API-level import test checks what comes over.
+
+## 2026-12-08: Language and indexer flag conditions (cloud session)
+Custom formats gained upstream's `LanguageSpecification` (value, `Except
+Language`; `Original` resolved to the series' language) and
+`IndexerFlagSpecification` (one flag bit), in upstream's schema order
+with its validation messages and option lists. New
+`search/languages.rs`: upstream's `AggregateLanguages` for releases
+(indexer languages, else the title's minus episode-title ones, else the
+series' original language) and `AggregateLanguage` for files (file name,
+then the download's title). Release decisions carry their languages (the
+release resource and the grab's history use them); release, queue,
+history, file and import scoring pass languages, the original language
+and indexer flags; imports store the aggregated languages and the grab's
+flags on the file and in history. Notices now give the series' original
+language as upstream's `{id, name}` rather than TMDB's ISO code. Tests:
+condition and aggregation unit tests; the schema; an interactive search
+where a freeleech release and one in the series' language score, and a
+French one doesn't.

@@ -3819,6 +3819,8 @@ async fn custom_formats_are_validated_and_scored_in_profiles(pool: PgPool) {
         implementations,
         [
             "ReleaseTitleSpecification",
+            "LanguageSpecification",
+            "IndexerFlagSpecification",
             "SourceSpecification",
             "ResolutionSpecification",
             "SizeSpecification",
@@ -3828,8 +3830,25 @@ async fn custom_formats_are_validated_and_scored_in_profiles(pool: PgPool) {
     );
     assert_eq!(schema.body[0]["presets"][0]["name"], "x264");
     assert_eq!(
-        schema.body[1]["fields"][0]["selectOptions"][3]["name"],
+        schema.body[3]["fields"][0]["selectOptions"][3]["name"],
         "Web"
+    );
+    let language = &schema.body[1]["fields"];
+    assert_eq!(
+        language[0]["selectOptions"][0],
+        json!({"value": -2, "name": "Original", "order": 0})
+    );
+    assert_eq!(
+        (
+            language[1]["name"].clone(),
+            language[1]["type"].clone(),
+            language[1]["value"].clone()
+        ),
+        (json!("exceptLanguage"), json!("checkbox"), json!(false))
+    );
+    assert_eq!(
+        schema.body[2]["fields"][0]["selectOptions"][2],
+        json!({"value": 4, "name": "DoubleUpload", "order": 4})
     );
 
     let created = send(
@@ -5569,4 +5588,110 @@ async fn connections_hear_about_grabs_health_and_deletes(pool: PgPool) {
         "Series removed, files were not deleted"
     );
     assert_eq!(last["embeds"][0]["title"], "Possible Agents");
+}
+
+/// A format of one condition.
+fn one_condition_format(name: &str, implementation: &str, fields: Value) -> Value {
+    json!({
+        "name": name,
+        "includeCustomFormatWhenRenaming": false,
+        "specifications": [{
+            "name": name,
+            "implementation": implementation,
+            "negate": false,
+            "required": false,
+            "fields": fields
+        }]
+    })
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn language_and_indexer_flag_conditions_score_releases(pool: PgPool) {
+    let (show, app, _transmission, fake) = automatic_setup(&pool).await;
+    sqlx::query("UPDATE series SET original_language = 'en' WHERE id = $1")
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for format in [
+        one_condition_format(
+            "Freeleech",
+            "IndexerFlagSpecification",
+            json!([{"name": "value", "value": 1}]),
+        ),
+        one_condition_format(
+            "Original",
+            "LanguageSpecification",
+            json!([{"name": "value", "value": -2}, {"name": "exceptLanguage", "value": false}]),
+        ),
+    ] {
+        let created = send(&app, "POST", "/api/v5/customformat", Some(format)).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    }
+    let broken = send(
+        &app,
+        "POST",
+        "/api/v5/customformat",
+        Some(one_condition_format(
+            "Broken",
+            "LanguageSpecification",
+            json!([{"name": "value", "value": 999}]),
+        )),
+    )
+    .await;
+    assert_eq!(broken.status, StatusCode::BAD_REQUEST, "{}", broken.body);
+
+    let freeleech = magnet_item("free", "Possible.Agents.S01E03.1080p.WEB-DL-GRP", 1).replace(
+        "</item>",
+        r#"<torznab:attr name="downloadvolumefactor" value="0"/></item>"#,
+    );
+    let french = magnet_item(
+        "french",
+        "Possible.Agents.S01E03.FRENCH.1080p.WEB-DL-GRP",
+        2,
+    );
+    fake.with(|state| state.feed = torznab_feed(&[freeleech, french]));
+    let episode = episode_id(&app, show.series, 1, 3).await;
+    let reply = send(
+        &app,
+        "GET",
+        &format!("/api/v5/release?episodeId={episode}"),
+        None,
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let summary: Vec<(String, Vec<String>, Vec<String>)> = reply
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|release| {
+            let names = |list: &Value| -> Vec<String> {
+                list.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|item| item["name"].as_str().unwrap().to_owned())
+                    .collect()
+            };
+            (
+                release["release"]["guid"].as_str().unwrap().to_owned(),
+                names(&release["languages"]),
+                names(&release["customFormats"]),
+            )
+        })
+        .collect();
+    let find = |guid: &str| summary.iter().find(|(g, _, _)| g == guid).unwrap().clone();
+    assert_eq!(
+        find("free"),
+        (
+            "free".to_owned(),
+            vec!["English".to_owned()],
+            vec!["Freeleech".to_owned(), "Original".to_owned()]
+        ),
+        "no language in the title: the series' own; flagged freeleech"
+    );
+    assert_eq!(
+        find("french"),
+        ("french".to_owned(), vec!["French".to_owned()], Vec::new())
+    );
 }
