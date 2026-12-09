@@ -1074,3 +1074,9 @@ built a new HTTP client per call, so qBittorrent signed in every minute.
 its definition changes (D48). Tests: the cache keeps a client until its
 definition changes and keeps nothing for a failed build; a cloned
 qBittorrent client shares its login.
+
+## 2026-12-09: Series pages look up one series (cloud session)
+From the owner's review: series details, edit, delete, organize and their
+form posts (11 places) loaded every series from `/api/v5/series` to find
+one by its slug. They now read the id by the unique slug and fetch
+`/api/v5/series/{id}`. Tests: the existing series page tests.

@@ -144,7 +144,7 @@ pub async fn show_edit(
     Extension(viewer): Extension<Viewer>,
     Path(slug): Path<String>,
 ) -> Response {
-    match series_summary::series_by_slug(ui.api(), &slug).await {
+    match series_summary::series_by_slug(&ui, &slug).await {
         Ok(Some((series, _))) => edit_page(&ui, &viewer, &series, None, Vec::new()).await,
         Ok(None) => other_pages::not_found_page(&ui, &viewer, &format!("/series/{slug}/edit")),
         Err(error) => page_frame::server_error(&error),
@@ -161,7 +161,7 @@ pub async fn save_edit(
     Form(form): Form<EditForm>,
 ) -> Response {
     let api = ui.api();
-    let (series, mut raw) = match series_summary::series_by_slug(api, &slug).await {
+    let (series, mut raw) = match series_summary::series_by_slug(&ui, &slug).await {
         Ok(Some(found)) => found,
         Ok(None) => {
             return other_pages::not_found_page(&ui, &viewer, &format!("/series/{slug}/edit"));
@@ -220,7 +220,7 @@ pub async fn show_delete(
     Extension(viewer): Extension<Viewer>,
     Path(slug): Path<String>,
 ) -> Response {
-    match series_summary::series_by_slug(ui.api(), &slug).await {
+    match series_summary::series_by_slug(&ui, &slug).await {
         Ok(Some((series, _))) => delete_page(&ui, &viewer, &series, None),
         Ok(None) => other_pages::not_found_page(&ui, &viewer, &format!("/series/{slug}/delete")),
         Err(error) => page_frame::server_error(&error),
@@ -246,7 +246,7 @@ pub async fn delete(
     Form(form): Form<DeleteForm>,
 ) -> Response {
     let api = ui.api();
-    let series = match series_summary::series_by_slug(api, &slug).await {
+    let series = match series_summary::series_by_slug(&ui, &slug).await {
         Ok(Some((series, _))) => series,
         Ok(None) => {
             return other_pages::not_found_page(&ui, &viewer, &format!("/series/{slug}/delete"));
