@@ -1141,3 +1141,7 @@ name, application URL, proxy and certificate validation, and refuses an
 API key change (D56). The owner's list from the review is complete. Tests:
 the TOML rewrite keeping comments, a whole-file save, the API's rules,
 the no-config-file answer, a saved password.
+
+## 2026-12-09: v5 only, recorded (cloud session)
+The owner confirmed there will be no `/api/v3` layer: v5 only is a
+deliberate scope limit (D2 updated; PROGRESS no longer lists it).

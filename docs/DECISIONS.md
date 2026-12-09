@@ -13,7 +13,9 @@ reference commit in `AGENTS.md`. This is a rewrite, not a drop-in clone, so v5 i
 the compromise. `/api/v3` is not served.
 Known gap: clients that still speak only v3 (Prowlarr app sync,
 Overseerr/Jellyseerr, Recyclarr and others at the time of writing) won't work
-until they support v5. Revisit if a v3 shim becomes worth it.
+until they support v5. No v3 layer will be built (owner, 2026-12-09): v5 only
+is a deliberate scope limit, accepted with the clients it rules out. Don't
+propose one.
 Compatibility means same paths, methods, field names, casing, enum strings,
 status codes and auth (`X-Api-Key` header or `apikey` query). Behaviour behind
 the contract may differ where Sonarr's behaviour is a known bug.
