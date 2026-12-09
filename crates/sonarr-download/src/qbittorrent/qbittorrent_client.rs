@@ -285,6 +285,11 @@ impl QBittorrent {
                 file_name: &request.file_name,
                 data,
             },
+            DownloadSource::Nzb(_) => {
+                return Err(DownloadClientError::Failed(
+                    "qBittorrent takes torrents only".to_owned(),
+                ));
+            }
         };
         if let Err(failure) = self.api.add(body).await {
             if failure.status == Some(StatusCode::CONFLICT) {

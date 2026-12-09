@@ -1941,10 +1941,11 @@ async fn download_clients_are_validated_tested_and_masked(pool: PgPool) {
         .iter()
         .map(|template| template["implementation"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["QBittorrent", "Transmission"]);
+    assert_eq!(names, ["QBittorrent", "Sabnzbd", "Transmission"]);
     assert_eq!(schema.body[0]["implementationName"], "qBittorrent");
     assert_eq!(field(&schema.body[0], "port"), &json!(8080));
-    let template = &schema.body[1];
+    assert_eq!(schema.body[1]["protocol"], "usenet");
+    let template = &schema.body[2];
     assert_eq!(template["implementation"], "Transmission");
     assert_eq!(template["protocol"], "torrent");
     assert_eq!(field(template, "port"), &json!(9091), "{template}");
@@ -6248,4 +6249,120 @@ async fn tags_are_lower_case_reused_and_kept_while_used(pool: PgPool) {
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
     let missing = send(&app, "GET", &format!("/api/v5/tag/{id}"), None).await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}
+
+/// A minimal SABnzbd: the version, empty queue and history, and `addfile`
+/// keeping each upload's file name.
+async fn fake_sabnzbd() -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
+    let uploads = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = uploads.clone();
+    let router = Router::new().route(
+        "/api",
+        axum::routing::any(
+            move |axum::extract::RawQuery(query): axum::extract::RawQuery,
+                  body: axum::body::Bytes| {
+                let kept = kept.clone();
+                async move {
+                    let query = query.unwrap_or_default();
+                    let answer = if query.contains("mode=addfile") {
+                        let text = String::from_utf8_lossy(&body).to_string();
+                        let name = text
+                            .split("filename=\"")
+                            .nth(1)
+                            .and_then(|rest| rest.split('"').next())
+                            .unwrap_or_default()
+                            .to_owned();
+                        kept.lock().unwrap().push(name);
+                        json!({"status": true, "nzo_ids": ["SABnzbd_nzo_1"]})
+                    } else if query.contains("mode=version") {
+                        json!({"version": "4.3.2"})
+                    } else if query.contains("mode=queue") {
+                        json!({"queue": {"paused": false, "slots": []}})
+                    } else {
+                        json!({"history": {"slots": []}})
+                    };
+                    answer.to_string()
+                }
+            },
+        ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (port, uploads)
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn a_usenet_release_goes_to_sabnzbd_as_an_nzb(pool: PgPool) {
+    let show = library_with_show(&pool).await;
+    sqlx::query("UPDATE episodes SET monitored = true WHERE series_id = $1")
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = app(pool.clone());
+    let (port, uploads) = fake_sabnzbd().await;
+    let client = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient?skipTesting=true",
+        Some(json!({
+            "name": "SABnzbd", "implementation": "Sabnzbd", "configContract": "SabnzbdSettings",
+            "enable": true, "protocol": "usenet", "priority": 1, "tags": [],
+            "removeCompletedDownloads": true, "removeFailedDownloads": true,
+            "fields": [
+                {"name": "host", "value": "127.0.0.1"}, {"name": "port", "value": port},
+                {"name": "apiKey", "value": "key"}, {"name": "tvCategory", "value": "tv"}
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(client.status, StatusCode::CREATED, "{}", client.body);
+    let fake = indexer_support::FakeIndexer::start().await;
+    let mut newznab = torznab_indexer(&fake.base_url());
+    newznab["name"] = json!("Usenet indexer");
+    newznab["implementation"] = json!("Newznab");
+    newznab["configContract"] = json!("NewznabSettings");
+    let indexer = send(
+        &app,
+        "POST",
+        "/api/v5/indexer?skipTesting=true",
+        Some(newznab),
+    )
+    .await;
+    assert_eq!(indexer.status, StatusCode::CREATED, "{}", indexer.body);
+    let nzb_url = format!("{}/download/show.nzb", fake.base_url());
+    fake.with(|state| {
+        state.files.push((
+            "show.nzb".to_owned(),
+            br#"<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file subject="a"/></nzb>"#.to_vec(),
+        ));
+        state.feed = format!(
+            r#"<rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel>
+<item><title>Possible.Agents.S01E03.1080p.WEB-DL-GRP</title><guid>nzb-1</guid>
+<pubDate>Sat, 14 Mar 2015 17:10:42 -0400</pubDate>
+<enclosure url="{nzb_url}" length="1073741824" type="application/x-nzb"/>
+<newznab:attr name="size" value="1073741824"/></item></channel></rss>"#
+        );
+    });
+    let message = sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        message.as_deref(),
+        Some("RSS Sync Completed. Reports found: 1, Reports grabbed: 1")
+    );
+    assert_eq!(
+        *uploads.lock().unwrap(),
+        ["Possible.Agents.S01E03.1080p.WEB-DL-GRP.nzb"]
+    );
+    let (download_id, protocol): (String, String) =
+        sqlx::query_as("SELECT download_id, protocol FROM tracked_downloads")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        (download_id.as_str(), protocol.as_str()),
+        ("SABnzbd_nzo_1", "usenet")
+    );
 }

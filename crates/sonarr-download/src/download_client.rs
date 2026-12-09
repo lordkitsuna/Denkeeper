@@ -6,6 +6,7 @@ use sonarr_provider::SettingsFailure;
 
 use crate::DownloadClientError;
 use crate::qbittorrent::QBittorrent;
+use crate::sabnzbd::Sabnzbd;
 use crate::transmission::Transmission;
 use crate::{ClientFolders, DownloadClientItem};
 
@@ -14,12 +15,14 @@ use crate::{ClientFolders, DownloadClientItem};
 pub enum DownloadClient {
     Transmission(Transmission),
     QBittorrent(QBittorrent),
+    Sabnzbd(Sabnzbd),
 }
 
 /// What to add and how.
 #[derive(Debug, Clone)]
 pub struct AddRequest {
-    /// The torrent's info hash; the download id the client will report.
+    /// The torrent's info hash, the download id a torrent client will
+    /// report; empty for an NZB (the usenet client gives the id).
     pub hash: String,
     pub source: DownloadSource,
     /// The episodes aired in the last 14 days, which picks the client's
@@ -27,7 +30,7 @@ pub struct AddRequest {
     pub recent: bool,
     /// The indexer's seed goals (upstream's `TorrentSeedConfiguration`).
     pub seed: SeedGoal,
-    /// A torrent file's name (`{title}.torrent`).
+    /// The torrent or NZB file's name (`{title}.torrent`, `{title}.nzb`).
     pub file_name: String,
     /// The series' tag labels, for clients that can tag downloads.
     pub series_tag_labels: Vec<String>,
@@ -47,6 +50,8 @@ pub struct SeedGoal {
 pub enum DownloadSource {
     Magnet(String),
     TorrentFile(Vec<u8>),
+    /// A validated NZB.
+    Nzb(Vec<u8>),
 }
 
 /// Whether removing a download also deletes its files.
@@ -70,6 +75,9 @@ impl DownloadClient {
                 remove_completed_downloads,
             )?));
         }
+        if implementation.eq_ignore_ascii_case("Sabnzbd") {
+            return Ok(Self::Sabnzbd(Sabnzbd::new(settings)?));
+        }
         if implementation.eq_ignore_ascii_case("QBittorrent") {
             return Ok(Self::QBittorrent(QBittorrent::new(
                 settings,
@@ -87,6 +95,7 @@ impl DownloadClient {
         match self {
             Self::Transmission(client) => client.items().await,
             Self::QBittorrent(client) => client.items().await,
+            Self::Sabnzbd(client) => client.items().await,
         }
     }
 
@@ -95,6 +104,7 @@ impl DownloadClient {
         match self {
             Self::Transmission(client) => client.folders().await,
             Self::QBittorrent(client) => client.folders().await,
+            Self::Sabnzbd(client) => client.folders().await,
         }
     }
 
@@ -103,6 +113,7 @@ impl DownloadClient {
         match self {
             Self::Transmission(client) => client.add(request).await,
             Self::QBittorrent(client) => client.add(request).await,
+            Self::Sabnzbd(client) => client.add(request).await,
         }
     }
 
@@ -118,6 +129,7 @@ impl DownloadClient {
             Self::QBittorrent(client) => {
                 client.remove(download_id, data == RemoveData::Delete).await
             }
+            Self::Sabnzbd(client) => client.remove(download_id, data == RemoveData::Delete).await,
         }
     }
 
@@ -126,6 +138,8 @@ impl DownloadClient {
         match self {
             Self::Transmission(client) => client.mark_imported(download_id).await,
             Self::QBittorrent(client) => client.mark_imported(download_id).await,
+            // No post-import category: never asked.
+            Self::Sabnzbd(_) => Ok(()),
         }
     }
 
@@ -135,6 +149,7 @@ impl DownloadClient {
         match self {
             Self::Transmission(client) => client.test().await,
             Self::QBittorrent(client) => client.test().await,
+            Self::Sabnzbd(client) => client.test().await,
         }
     }
 }

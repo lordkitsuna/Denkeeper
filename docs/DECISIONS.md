@@ -902,3 +902,19 @@ SABnzbd; 15c NZBGet.
   torrent, the global settings and the cached seeding time.
 - The indexer's seed time (`SeedGoal::idle_minutes`) is qBittorrent's
   seeding or inactive seeding time limit, as upstream's `SeedTime`.
+- Usenet grabs (15b), as upstream's `UsenetClientBase`: the NZB is
+  fetched from the release's download URL, checked as upstream's
+  `NzbValidationService` (an `nzb` root with files; an indexer's `error`
+  document reported), and uploaded as `{title}.nzb`; the client's id is
+  the download id. A bad NZB is a release failure.
+- SABnzbd follows upstream's `Sabnzbd` and `SabnzbdProxy`: API key or
+  `ma_username`/`ma_password`; queue and history (the last 60, upstream's
+  `DownloadClientHistoryLimit` default, not a setting here) by category;
+  upstream's status rules (a paused queue pauses all but Force; the disk
+  full message is a warning); the history output path is the outermost
+  folder named as the download; removal from the queue or the history (a
+  failed one for good); the test's version, API key, check-before-
+  download, missing category, job folder and sorting failures, with the
+  page to fix it after the detail. An encrypted download (`ENCRYPTED /`)
+  is reported failed with "Encrypted download detected" rather than
+  through a separate flag. SABnzbd has no post-import category.

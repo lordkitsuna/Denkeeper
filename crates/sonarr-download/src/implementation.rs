@@ -6,6 +6,7 @@ use sonarr_provider::FieldDefinition;
 use sonarr_provider::SettingsFailure;
 
 use crate::qbittorrent;
+use crate::sabnzbd;
 use crate::transmission;
 
 /// Upstream's `DownloadProtocol`.
@@ -68,6 +69,14 @@ const IMPLEMENTATIONS: &[Implementation] = &[
         protocol: DownloadProtocol::Torrent,
         fields: qbittorrent::fields,
         validate: qbittorrent::validate,
+    },
+    Implementation {
+        implementation: "Sabnzbd",
+        implementation_name: "SABnzbd",
+        config_contract: "SabnzbdSettings",
+        protocol: DownloadProtocol::Usenet,
+        fields: sabnzbd::fields,
+        validate: sabnzbd::validate,
     },
     Implementation {
         implementation: "Transmission",

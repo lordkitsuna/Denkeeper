@@ -105,7 +105,7 @@ pub type Resolved = Result<i64, String>;
 /// Indexer implementations sonarr-rs has (D23).
 pub const INDEXERS: &[&str] = &["Newznab", "Torznab"];
 /// Download client implementations sonarr-rs has (D22).
-pub const DOWNLOAD_CLIENTS: &[&str] = &["QBittorrent", "Transmission"];
+pub const DOWNLOAD_CLIENTS: &[&str] = &["QBittorrent", "Sabnzbd", "Transmission"];
 /// Connection implementations sonarr-rs has (D37).
 pub const CONNECTIONS: &[&str] = &["Discord", "Webhook"];
 
@@ -432,7 +432,7 @@ mod tests {
     async fn an_empty_sonarr_rs_gets_everything_supported() {
         let Some(data) = fixture(
             "INSERT INTO DownloadClients (Id, Enable, Name, Implementation, Settings, ConfigContract)
-             VALUES (2, 1, 'SAB', 'Sabnzbd', '{}', 'SabnzbdSettings');",
+             VALUES (2, 1, 'Deluge', 'Deluge', '{}', 'DelugeSettings');",
         )
         .await
         else {
@@ -474,7 +474,7 @@ mod tests {
         );
         assert_eq!(
             plan.download_clients[1].note.as_deref(),
-            Some("sonarr-rs has no Sabnzbd download client yet")
+            Some("sonarr-rs has no Deluge download client yet")
         );
         assert!(plan.not_imported.is_empty());
         assert_eq!(

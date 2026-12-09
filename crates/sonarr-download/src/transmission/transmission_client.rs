@@ -139,6 +139,11 @@ impl Transmission {
             DownloadSource::TorrentFile(data) => {
                 source.insert("metainfo".to_owned(), json!(base64(data)));
             }
+            DownloadSource::Nzb(_) => {
+                return Err(DownloadClientError::Failed(
+                    "Transmission takes torrents only".to_owned(),
+                ));
+            }
         }
         self.rpc
             .add(source, directory.as_deref(), &self.settings)
