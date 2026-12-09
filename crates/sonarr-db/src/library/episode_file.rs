@@ -203,10 +203,13 @@ pub async fn series_files(
 }
 
 /// Deletes the rows (not the files on disk).
-pub async fn delete_episode_files(pool: &sqlx::PgPool, ids: &[i32]) -> Result<u64, sqlx::Error> {
+pub async fn delete_episode_files(
+    executor: impl sqlx::PgExecutor<'_>,
+    ids: &[i32],
+) -> Result<u64, sqlx::Error> {
     Ok(
         sqlx::query!("DELETE FROM episode_files WHERE id = ANY($1)", ids)
-            .execute(pool)
+            .execute(executor)
             .await?
             .rows_affected(),
     )

@@ -100,7 +100,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/notifications/`: `notice_builder.rs` (a `Notice` from the
     library, queued with upstream's rules), `delivery.rs` (the outbox
     loop: send, retry, trim), `health_announce.rs` (health issues that
-    start or end); D37.
+    start or end), `manual_interaction.rs` (blocked downloads, announced
+    once); D37.
   - `src/health/health_checks.rs`: upstream's health checks over stored
     state, run on each `GET /api/v5/health` (D36).
   - `src/import/`: `media_files.rs` (video files of a folder, samples,

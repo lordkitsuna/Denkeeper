@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tracked_downloads SET manual_interaction_notified = true\n         WHERE id = $1 AND NOT manual_interaction_notified",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "45ebfe689ceb38a2b7ce1097ff3e344553f928337df5db08b686efb1d0324be7"
+}

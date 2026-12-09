@@ -883,8 +883,8 @@ flag conditions, delay profiles, more download clients.
   same transaction as the event; a loop sends to each connection with the
   event on and a matching tag, retrying with back-off; Discord embeds and
   Webhook payloads as upstream. 13b1 (done): grab, import and upgrade,
-  series add and delete, health issue and restore. 13b2: import complete,
-  episode file delete, manual interaction.
+  series add and delete, health issue and restore. 13b2 (done): import
+  complete, episode file delete, manual interaction.
 - 13c, the Sonarr import brings Discord and Webhook connections over.
 
 ## Later steps (order to be confirmed)

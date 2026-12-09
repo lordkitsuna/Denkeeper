@@ -88,6 +88,14 @@ fn custom_format_info(formats: &[String], score: i32) -> Value {
     })
 }
 
+/// `MissingFromDisk` → `missingFromDisk`.
+fn camel_case(name: &str) -> String {
+    let mut chars = name.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(chars).collect()
+    })
+}
+
 /// The payload for `notice`, or `None` for an event this port doesn't send
 /// yet.
 pub(crate) fn message(notice: &Notice, instance_name: &str) -> Option<Value> {
@@ -142,6 +150,55 @@ pub(crate) fn message(notice: &Notice, instance_name: &str) -> Option<Value> {
                 payload["deletedFiles"] =
                     json!(notice.replaced_files.iter().map(file).collect::<Vec<_>>());
             }
+        }
+        Event::ImportComplete => {
+            let release = notice.release.clone().unwrap_or_default();
+            // Upstream sends import complete with the import's event type.
+            payload["eventType"] = json!("Download");
+            payload["series"] = series(notice.series.as_ref()?);
+            payload["episodes"] = json!(notice.episodes.iter().map(episode).collect::<Vec<_>>());
+            payload["episodeFiles"] = json!(notice.files.iter().map(file).collect::<Vec<_>>());
+            payload["release"] = json!({
+                "quality": release.quality,
+                "qualityVersion": release.quality_version,
+                "releaseGroup": release.release_group,
+                "releaseTitle": release.title,
+                "indexer": release.indexer,
+                "size": release.size,
+            });
+            payload["downloadClient"] = json!(download.client);
+            payload["downloadClientType"] = json!(download.client_type);
+            payload["downloadId"] = json!(download.download_id);
+            payload["sourcePath"] = json!(notice.source_path);
+            payload["destinationPath"] = json!(notice.destination_path);
+        }
+        Event::EpisodeFileDelete | Event::EpisodeFileDeleteForUpgrade => {
+            payload["eventType"] = json!("EpisodeFileDelete");
+            payload["series"] = series(notice.series.as_ref()?);
+            payload["episodes"] = json!(notice.episodes.iter().map(episode).collect::<Vec<_>>());
+            payload["episodeFile"] = file(&notice.file.clone().unwrap_or_default());
+            // Upstream's enum, camelCase as its other enums.
+            payload["deleteReason"] = json!(notice.delete_reason.as_deref().map(camel_case));
+        }
+        Event::ManualInteractionRequired => {
+            let release = notice.release.clone().unwrap_or_default();
+            payload["eventType"] = json!("ManualInteractionRequired");
+            if let Some(found) = &notice.series {
+                payload["series"] = series(found);
+            }
+            payload["episodes"] = json!(notice.episodes.iter().map(episode).collect::<Vec<_>>());
+            payload["downloadInfo"] = json!({
+                "quality": release.quality,
+                "qualityVersion": release.quality_version,
+                "title": notice.download_title,
+                "indexer": release.indexer,
+                "size": notice.download_size.unwrap_or(0),
+            });
+            payload["downloadClient"] = json!(download.client);
+            payload["downloadClientType"] = json!(download.client_type);
+            payload["downloadId"] = json!(download.download_id);
+            payload["downloadStatus"] = json!(notice.download_status);
+            payload["downloadStatusMessages"] = json!(notice.status_messages);
         }
         Event::SeriesAdd => {
             payload["eventType"] = json!("SeriesAdd");
@@ -223,6 +280,16 @@ mod tests {
         assert_eq!(payload["level"], "error");
         assert_eq!(payload["type"], "IndexerStatusCheck");
         assert!(payload.get("applicationUrl").is_none());
+    }
+
+    #[test]
+    fn delete_reasons_are_camel_case() {
+        let mut notice = Notice::new(Event::EpisodeFileDelete);
+        notice.series = Some(NoticeSeries::default());
+        notice.delete_reason = Some("MissingFromDisk".to_owned());
+        let payload = message(&notice, "x").unwrap();
+        assert_eq!(payload["eventType"], "EpisodeFileDelete");
+        assert_eq!(payload["deleteReason"], "missingFromDisk");
     }
 
     #[test]

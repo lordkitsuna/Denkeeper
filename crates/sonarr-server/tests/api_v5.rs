@@ -4152,9 +4152,55 @@ async fn episode_has_file(app: &Router, series: i32, season: i64, number: i64) -
         .unwrap()
 }
 
+/// A Webhook connection on every event; the receiver keeps it alive for
+/// the save's test message.
+async fn hear_everything(app: &Router) -> receiver_support::FakeReceiver {
+    let receiver = receiver_support::FakeReceiver::start().await;
+    let mut webhook = json!({
+        "name": "Everything",
+        "implementation": "Webhook",
+        "configContract": "WebhookSettings",
+        "includeHealthWarnings": true,
+        "tags": [],
+        "fields": [
+            {"name": "url", "value": receiver.url("/hook")},
+            {"name": "method", "value": 1}
+        ]
+    });
+    for event in [
+        "onGrab",
+        "onDownload",
+        "onUpgrade",
+        "onImportComplete",
+        "onRename",
+        "onSeriesAdd",
+        "onSeriesDelete",
+        "onEpisodeFileDelete",
+        "onEpisodeFileDeleteForUpgrade",
+        "onHealthIssue",
+        "onHealthRestored",
+        "onApplicationUpdate",
+        "onManualInteractionRequired",
+    ] {
+        webhook[event] = json!(true);
+    }
+    let created = send(app, "POST", "/api/v5/connection", Some(webhook)).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    receiver
+}
+
+/// The queued notices, oldest first: (event, notice).
+async fn queued_notices(pool: &PgPool) -> Vec<(String, Value)> {
+    sqlx::query_as("SELECT event, notice FROM notification_events ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
 async fn a_finished_torrent_is_hardlinked_into_the_series_folder(pool: PgPool) {
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let receiver = hear_everything(&app).await;
     let folders = import_folders(&pool, show.series).await;
     let name = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
     fake.with(|state| state.feed = torznab_feed(&[magnet_item("web", name, 5)]));
@@ -4223,6 +4269,31 @@ async fn a_finished_torrent_is_hardlinked_into_the_series_folder(pool: PgPool) {
         [(format!("{name}.mkv"), "imported".to_owned())],
         "the sample isn't listed: its folder is skipped"
     );
+    let events: Vec<String> = queued_notices(&pool)
+        .await
+        .into_iter()
+        .map(|(e, _)| e)
+        .collect();
+    assert_eq!(events, ["Grab", "Download", "ImportComplete"]);
+    let complete = queued_notices(&pool).await[2].1.clone();
+    assert_eq!(
+        complete["destinationPath"],
+        folders.series.join("Season 1").to_string_lossy().as_ref()
+    );
+    assert_eq!(complete["release"]["quality"], "WEBDL-1080p", "{complete}");
+    sonarr_server::notifications::delivery::deliver_due(&pool)
+        .await
+        .unwrap();
+    let payload = receiver.received().last().unwrap().body.clone();
+    assert_eq!(
+        payload["eventType"], "Download",
+        "import complete, as upstream"
+    );
+    assert_eq!(
+        payload["episodeFiles"][0]["relativePath"],
+        format!("Season 1/{name}.mkv")
+    );
+    assert_eq!(payload["downloadClientType"], "Transmission", "{payload}");
 
     // Another poll changes nothing (D8): the download stays imported.
     sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
@@ -4238,6 +4309,7 @@ async fn a_finished_torrent_is_hardlinked_into_the_series_folder(pool: PgPool) {
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
 async fn the_disk_scan_finds_files_and_an_import_upgrades_them(pool: PgPool) {
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let _receiver = hear_everything(&app).await;
     let folders = import_folders(&pool, show.series).await;
     // Upgrades on, up to Bluray-1080p.
     sqlx::query("UPDATE quality_profiles SET upgrade_allowed = true, cutoff = 7 WHERE id = 1")
@@ -4318,11 +4390,45 @@ async fn the_disk_scan_finds_files_and_an_import_upgrades_them(pool: PgPool) {
         .unwrap();
     assert_eq!((scanned.added, scanned.removed), (0, 1));
     assert!(!episode_has_file(&app, show.series, 2, 1).await);
+
+    let notices = queued_notices(&pool).await;
+    let deletes: Vec<(String, Value, Value)> = notices
+        .iter()
+        .filter(|(event, _)| event.starts_with("EpisodeFileDelete"))
+        .map(|(event, notice)| {
+            (
+                event.clone(),
+                notice["deleteReason"].clone(),
+                notice["file"]["relativePath"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        deletes,
+        [
+            (
+                "EpisodeFileDeleteForUpgrade".to_owned(),
+                json!("Upgrade"),
+                json!("Season 1/Possible.Agents.S01E03.720p.HDTV.x264-OLD.mkv")
+            ),
+            (
+                "EpisodeFileDelete".to_owned(),
+                json!("MissingFromDisk"),
+                json!("Season 2/Possible.Agents.S02E01.720p.HDTV.x264-OLD.mkv")
+            ),
+        ]
+    );
+    let upgrade = notices
+        .iter()
+        .find(|(event, _)| event == "Download")
+        .unwrap();
+    assert_eq!(upgrade.1["replacedFiles"].as_array().unwrap().len(), 1);
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
 async fn a_pack_missing_an_episode_leaves_the_queue_once_nothing_needs_the_user(pool: PgPool) {
     let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let _receiver = hear_everything(&app).await;
     let folders = import_folders(&pool, show.series).await;
     let name = "Possible.Agents.S02.1080p.WEB-DL-GRP";
     fake.with(|state| state.feed = torznab_feed(&[magnet_item("pack", name, 7)]));
@@ -4363,6 +4469,21 @@ async fn a_pack_missing_an_episode_leaves_the_queue_once_nothing_needs_the_user(
         episode_has_file(&app, show.series, 2, 1).await,
         "the good file is in"
     );
+    // Blocked: connections hear it once, however many polls follow.
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let manual: Vec<Value> = queued_notices(&pool)
+        .await
+        .into_iter()
+        .filter(|(event, _)| event == "ManualInteractionRequired")
+        .map(|(_, notice)| notice)
+        .collect();
+    assert_eq!(manual.len(), 1);
+    assert_eq!(manual[0]["downloadTitle"], name);
+    assert_eq!(manual[0]["downloadStatus"], "Warning");
+    assert_eq!(manual[0]["statusMessages"][0]["title"], "bonus.mkv");
+    assert_eq!(manual[0]["series"]["title"], "Possible Agents");
 
     // The user deals with the odd file; S02E02 was never in the pack, which
     // doesn't keep the download in the queue (D8).

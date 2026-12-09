@@ -3,4 +3,5 @@
 
 pub mod delivery;
 pub mod health_announce;
+pub mod manual_interaction;
 pub mod notice_builder;
