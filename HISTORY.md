@@ -1024,3 +1024,13 @@ the `Rename` event (webhook and Discord, as upstream's). The series page
 gained Organize. Step 16c is complete. Tests: the webhook and Discord
 rename messages, previews (renaming off, a season, bulk, errors), a
 rename with its history, notice and folder cleanup, the Organize page.
+
+## 2026-12-09: Step 16d1, import lists (cloud session)
+New crate `sonarr-importlists` with upstream's Sonarr, Custom and Plex
+RSS lists (settings, validators, tests, fetching, the Sonarr list's
+actions). Lists are stored in `import_lists` with tags, served at
+`/api/v5/importlist` with their series options, counted in tag details,
+edited in Settings > Import Lists and brought over by the Sonarr import.
+Syncing comes in 16d2. Tests: fetching and parsing each list, the API,
+the UI and the import.
+

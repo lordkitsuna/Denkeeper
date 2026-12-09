@@ -56,6 +56,7 @@ const NAV: &[NavSection] = &[
             ("Custom Formats", "/settings/customformats"),
             ("Indexers", "/settings/indexers"),
             ("Download Clients", "/settings/downloadclients"),
+            ("Import Lists", "/settings/importlists"),
             ("Connect", "/settings/connect"),
             ("General", "/settings/general"),
             ("UI", "/settings/ui"),

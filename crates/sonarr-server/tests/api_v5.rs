@@ -103,6 +103,17 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/downloadclient/{id}"),
     ("put", "/api/v5/downloadclient/{id}"),
     ("delete", "/api/v5/downloadclient/{id}"),
+    ("get", "/api/v5/importlist"),
+    ("post", "/api/v5/importlist"),
+    ("put", "/api/v5/importlist/bulk"),
+    ("delete", "/api/v5/importlist/bulk"),
+    ("get", "/api/v5/importlist/schema"),
+    ("post", "/api/v5/importlist/test"),
+    ("post", "/api/v5/importlist/testall"),
+    ("post", "/api/v5/importlist/action/{name}"),
+    ("get", "/api/v5/importlist/{id}"),
+    ("put", "/api/v5/importlist/{id}"),
+    ("delete", "/api/v5/importlist/{id}"),
     ("get", "/api/v5/indexer"),
     ("post", "/api/v5/indexer"),
     ("put", "/api/v5/indexer/bulk"),
@@ -6618,6 +6629,87 @@ async fn release_profiles_are_validated_and_show_in_tag_details(pool: PgPool) {
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
     let gone = send(&app, "GET", &format!("/api/v5/releaseprofile/{id}"), None).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn import_lists_are_providers_with_series_options(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    let (_disk, root) = root_folder(&app).await;
+    let schema = send(&app, "GET", "/api/v5/importlist/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v5/importlist/schema",
+        schema.status,
+        &schema.body,
+    );
+    let names: Vec<&str> = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|template| template["implementation"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["CustomImport", "PlexRssImport", "SonarrImport"]);
+    let sonarr = &schema.body[2];
+    assert_eq!(sonarr["listType"], "program");
+    assert_eq!(sonarr["minRefreshInterval"], "00:05:00");
+    assert_eq!(sonarr["language"]["name"], "English");
+
+    let tag: i32 = sqlx::query_scalar("INSERT INTO tags (label) VALUES ('lists') RETURNING id")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut list = json!({
+        "name": "Plex", "implementation": "PlexRssImport", "configContract": "PlexRssImportSettings",
+        "enableAutomaticAdd": true, "searchForMissingEpisodes": true, "shouldMonitor": "firstSeason",
+        "monitorNewItems": "none", "rootFolderPath": "/nowhere", "qualityProfileId": 0,
+        "seriesType": "anime", "seasonFolder": true, "tagExisting": "sync", "tags": [tag],
+        "fields": [{"name": "url", "value": "https://rss.plex.tv/feed"}]
+    });
+    let invalid = send(
+        &app,
+        "POST",
+        "/api/v5/importlist?skipTesting=true",
+        Some(list.clone()),
+    )
+    .await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    let messages: Vec<&str> = invalid
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorMessage"].as_str().unwrap())
+        .collect();
+    assert!(
+        messages.contains(&"Root folder '/nowhere' does not exist")
+            && messages.contains(&"'Quality Profile Id' must be greater than '0'."),
+        "{messages:?}"
+    );
+    list["rootFolderPath"] = json!(root);
+    list["qualityProfileId"] = json!(1);
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/importlist?skipTesting=true",
+        Some(list),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check("post", "/api/v5/importlist", created.status, &created.body);
+    assert_eq!(created.body["shouldMonitor"], "firstSeason");
+    assert_eq!(created.body["seriesType"], "anime");
+    assert_eq!(created.body["tagExisting"], "sync");
+    assert_eq!(created.body["listType"], "plex");
+    let id = created.body["id"].as_i64().unwrap();
+    let detail = send(&app, "GET", &format!("/api/v5/tag/detail/{tag}"), None).await;
+    assert_eq!(detail.body["importListIds"], json!([id]));
+    let listed = send(&app, "GET", "/api/v5/importlist", None).await;
+    spec.check("get", "/api/v5/importlist", listed.status, &listed.body);
+    assert_eq!(listed.body.as_array().unwrap().len(), 1);
+    let deleted = send(&app, "DELETE", &format!("/api/v5/importlist/{id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]

@@ -35,6 +35,7 @@ pub struct SonarrData {
     pub delay_profiles: Vec<SonarrDelayProfile>,
     pub release_profiles: Vec<SonarrReleaseProfile>,
     pub remote_path_mappings: Vec<SonarrRemotePathMapping>,
+    pub import_lists: Vec<SonarrImportList>,
     /// The naming settings (D42), when Sonarr has its row.
     pub naming: Option<NamingConfig>,
     /// Tables sonarr-rs has no counterpart for yet, with their row counts.
@@ -55,6 +56,40 @@ pub struct SonarrDelayProfile {
     pub minimum_custom_format_score: i32,
     pub tags: Vec<i32>,
 }
+
+/// An import list (D45): the provider part and its series options, as
+/// the API names them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SonarrImportList {
+    pub provider: SonarrProvider,
+    pub enable_automatic_add: bool,
+    pub search_for_missing_episodes: bool,
+    pub should_monitor: &'static str,
+    pub monitor_new_items: &'static str,
+    /// Sonarr's id.
+    pub quality_profile_id: i32,
+    pub series_type: &'static str,
+    pub season_folder: bool,
+    pub root_folder_path: String,
+}
+
+/// Upstream's `MonitorTypes` numbers.
+const MONITOR_TYPES: [&str; 14] = [
+    "unknown",
+    "all",
+    "future",
+    "missing",
+    "existing",
+    "firstSeason",
+    "lastSeason",
+    "latestSeason",
+    "pilot",
+    "recent",
+    "monitorSpecials",
+    "unmonitorSpecials",
+    "none",
+    "skip",
+];
 
 /// A remote path mapping (D41), as Sonarr saved it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,7 +252,6 @@ pub struct SonarrProvider {
 /// nothing (the default delay profile without delays, metadata writers
 /// that are off) aren't counted.
 const NOT_IMPORTED: &[(&str, &str)] = &[
-    ("ImportLists", "true"),
     ("ImportListExclusions", "true"),
     ("AutoTagging", "true"),
     ("Metadata", "\"Enable\" = 1"),
@@ -296,6 +330,53 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
     .await?
     {
         data.release_profiles.push(release_profile(&row));
+    }
+    for row in rows(
+        database,
+        "ImportLists",
+        &[
+            "Id",
+            "Name",
+            "Implementation",
+            "Settings",
+            "ConfigContract",
+            "EnableAutomaticAdd",
+            "RootFolderPath",
+            "ShouldMonitor",
+            "QualityProfileId",
+            "Tags",
+            "SeriesType",
+            "SeasonFolder",
+            "SearchForMissingEpisodes",
+            "MonitorNewItems",
+        ],
+    )
+    .await?
+    {
+        let number = |column: &str| optional_i64(&row, column).unwrap_or(0);
+        data.import_lists.push(SonarrImportList {
+            provider: provider(&row),
+            enable_automatic_add: flag(&row, "EnableAutomaticAdd"),
+            search_for_missing_episodes: optional_i64(&row, "SearchForMissingEpisodes")
+                .is_none_or(|value| value != 0),
+            should_monitor: usize::try_from(number("ShouldMonitor"))
+                .ok()
+                .and_then(|index| MONITOR_TYPES.get(index).copied())
+                .unwrap_or("all"),
+            monitor_new_items: if number("MonitorNewItems") == 1 {
+                "none"
+            } else {
+                "all"
+            },
+            quality_profile_id: int(&row, "QualityProfileId"),
+            series_type: match number("SeriesType") {
+                1 => "daily",
+                2 => "anime",
+                _ => "standard",
+            },
+            season_folder: flag(&row, "SeasonFolder"),
+            root_folder_path: text(&row, "RootFolderPath").unwrap_or_default(),
+        });
     }
     for row in rows(
         database,

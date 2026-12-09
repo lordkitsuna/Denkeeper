@@ -48,6 +48,7 @@ const BUILT: &[&str] = &[
     "/settings/indexers",
     "/settings/downloadclients",
     "/settings/connect",
+    "/settings/importlists",
     "/settings/profiles",
     "/settings/quality",
     "/settings/customformats",
@@ -215,6 +216,26 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/connect/{id}/delete",
             routing::post(provider_pages::delete_connection),
+        )
+        .route(
+            "/settings/importlists",
+            routing::get(provider_pages::import_lists),
+        )
+        .route(
+            "/settings/importlists/new",
+            routing::get(provider_pages::new_import_list),
+        )
+        .route(
+            "/settings/importlists/save",
+            routing::post(provider_pages::save_import_list),
+        )
+        .route(
+            "/settings/importlists/{id}",
+            routing::get(provider_pages::edit_import_list),
+        )
+        .route(
+            "/settings/importlists/{id}/delete",
+            routing::post(provider_pages::delete_import_list),
         )
         .route("/settings/profiles", routing::get(profile_pages::profiles))
         .route(

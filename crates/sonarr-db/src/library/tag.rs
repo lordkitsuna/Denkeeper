@@ -81,6 +81,7 @@ pub struct TagUsage {
     /// Release profiles that exclude it.
     pub excluded_release_profile_ids: Vec<i32>,
     pub connection_ids: Vec<i32>,
+    pub import_list_ids: Vec<i32>,
     pub indexer_ids: Vec<i32>,
     pub download_client_ids: Vec<i32>,
     pub series_ids: Vec<i32>,
@@ -93,6 +94,7 @@ impl TagUsage {
             && self.release_profile_ids.is_empty()
             && self.excluded_release_profile_ids.is_empty()
             && self.connection_ids.is_empty()
+            && self.import_list_ids.is_empty()
             && self.indexer_ids.is_empty()
             && self.download_client_ids.is_empty()
             && self.series_ids.is_empty())
@@ -115,6 +117,8 @@ pub async fn tag_usage(pool: &PgPool) -> Result<Vec<TagUsage>, sqlx::Error> {
                  AS "excluded_release_profile_ids!",
                array(SELECT connection_id FROM connection_tags x WHERE x.tag_id = t.id
                      ORDER BY 1) AS "connection_ids!",
+               array(SELECT import_list_id FROM import_list_tags x WHERE x.tag_id = t.id
+                     ORDER BY 1) AS "import_list_ids!",
                array(SELECT indexer_id FROM indexer_tags x WHERE x.tag_id = t.id
                      ORDER BY 1) AS "indexer_ids!",
                array(SELECT download_client_id FROM download_client_tags x WHERE x.tag_id = t.id

@@ -178,7 +178,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `delay_profile_routes.rs` (D38), `release_profile_routes.rs` (D40),
     `remote_path_mapping_routes.rs` (D41), `naming_routes.rs` (naming
     settings and examples; D42), `rename_routes.rs` (rename previews;
-    D44),
+    D44), `import_list_provider.rs` (import lists as providers; D45),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
@@ -249,6 +249,11 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   cleaning), `src/token_match.rs` (the token table),
   `src/file_name_sample.rs` and `src/file_name_validation.rs` (samples and
   validation), `src/naming_input.rs` (what names are built from).
+- `crates/sonarr-importlists/`: import lists (D45):
+  `src/implementation.rs` (what `schema` lists), `src/import_list.rs`
+  (the list enum: fetch, test, actions), `src/sonarr_list.rs`,
+  `src/custom_list.rs`, `src/plex_rss_list.rs`, `src/list_http.rs`,
+  `src/import_list_item.rs` (what a list gives).
 - `crates/sonarr-provider/`: provider settings as upstream's field lists
   (`FieldDefinition`, masking, `read_fields`), shared by download clients and
   indexers.
@@ -308,7 +313,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     packed per series and year in `history_archive`, migration 24, read
     together with recent ones); `src/blocklist/`: blocklist rows;
     `src/profiles/`: quality definition, profile (with format scores),
-    custom format, delay profile (D38) and release profile (D40) rows; `src/connections/`: connection rows, the
+    custom format, delay profile (D38) and release profile (D40) rows; `src/import_lists/`: import list rows (D45); `src/connections/`: connection rows, the
     notification outbox, notice data and announced health issues (D37);
     `src/save_provider_error.rs`.
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).

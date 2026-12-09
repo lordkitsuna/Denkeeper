@@ -83,6 +83,7 @@ pub struct ImportPlan {
     pub delay_profiles: Vec<PlanItem>,
     pub release_profiles: Vec<PlanItem>,
     pub remote_path_mappings: Vec<PlanItem>,
+    pub import_lists: Vec<PlanItem>,
     /// Sonarr's naming settings replacing ours (D42), when it has them.
     pub naming: Vec<PlanItem>,
     /// Sonarr tables with no counterpart yet, and their row counts.
@@ -102,6 +103,7 @@ pub struct Existing {
     pub indexers: BTreeSet<String>,
     pub download_clients: BTreeSet<String>,
     pub connections: BTreeSet<String>,
+    pub import_lists: BTreeSet<String>,
     /// Tag labels (lowercase) a delay profile here already uses.
     pub delay_profile_tags: BTreeSet<String>,
     /// Each release profile's [`release_profile_key`].
@@ -129,6 +131,8 @@ pub type Resolved = Result<i64, String>;
 pub const INDEXERS: &[&str] = &["Newznab", "Torznab"];
 /// Download client implementations sonarr-rs has (D22).
 pub const DOWNLOAD_CLIENTS: &[&str] = &["Nzbget", "QBittorrent", "Sabnzbd", "Transmission"];
+/// Import list implementations sonarr-rs has (D45).
+pub const IMPORT_LISTS: &[&str] = &["CustomImport", "PlexRssImport", "SonarrImport"];
 /// Connection implementations sonarr-rs has (D37).
 pub const CONNECTIONS: &[&str] = &["Discord", "Webhook"];
 
@@ -252,6 +256,27 @@ pub fn plan_import(
             &existing.connections,
             "connection",
         ));
+    }
+    for list in &data.import_lists {
+        let mut item = provider_plan(
+            &list.provider,
+            IMPORT_LISTS,
+            &existing.import_lists,
+            "import list",
+        );
+        let root = list.root_folder_path.trim_end_matches('/');
+        let root_known = data
+            .root_folders
+            .iter()
+            .chain(existing.root_folders.iter())
+            .any(|folder| folder.trim_end_matches('/') == root);
+        if item.action == Action::Create && !root_known {
+            item = PlanItem::skip(
+                &list.provider.name,
+                format!("its root folder {} isn't one here", list.root_folder_path),
+            );
+        }
+        plan.import_lists.push(item);
     }
     for profile in &data.delay_profiles {
         plan.delay_profiles
@@ -448,7 +473,7 @@ impl ImportPlan {
         if let Some(version) = self.schema_version {
             lines.push(format!("Sonarr database at migration {version}"));
         }
-        let sections: [(&str, Vec<&PlanItem>); 13] = [
+        let sections: [(&str, Vec<&PlanItem>); 14] = [
             ("Tags", self.tags.iter().collect()),
             ("Root folders", self.root_folders.iter().collect()),
             (
@@ -471,6 +496,7 @@ impl ImportPlan {
                 self.remote_path_mappings.iter().collect(),
             ),
             ("Naming settings", self.naming.iter().collect()),
+            ("Import lists", self.import_lists.iter().collect()),
         ];
         for (title, items) in sections {
             let count = |action| items.iter().filter(|item| item.action == action).count();

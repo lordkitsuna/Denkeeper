@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE import_lists\n        SET name = $2, implementation = $3, config_contract = $4, settings = $5,\n            enable_automatic_add = $6, search_for_missing_episodes = $7, should_monitor = $8,\n            monitor_new_items = $9, quality_profile_id = $10, series_type = $11,\n            season_folder = $12, root_folder_path = $13, tag_existing = $14, language_id = $15\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Bool",
+        "Bool",
+        "Text",
+        "Text",
+        "Int4",
+        "Text",
+        "Bool",
+        "Text",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "73f239f70722833d639ef7bd4bc6a37a70d294235c12789cc8788ad1d21acaf3"
+}

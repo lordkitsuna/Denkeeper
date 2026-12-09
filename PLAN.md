@@ -931,4 +931,13 @@ In the owner's order:
   - 16c3 (done, D44): `/api/v5/rename` (the preview), `RenameFiles` and
     `RenameSeries`, the Rename connection event, the series page's
     Organize.
-- 16d: import lists.
+- 16d: import lists, in three parts:
+  - 16d1 (done, D45): the lists: the `sonarr-importlists` crate
+    (Sonarr, Custom, Plex RSS), `/api/v5/importlist`, Settings > Import
+    Lists, the Sonarr import.
+  - 16d2: the sync: `ImportListSync` on its schedule, items matched to
+    TMDB, series added and existing ones tagged, exclusions
+    (`/api/v5/importlistexclusion`, the UI, on series delete),
+    `/api/v5/settings/importlist` with the clean library levels, list
+    status and backoff, the Sonarr import of exclusions.
+  - 16d3: AniList and MyAnimeList (OAuth, id mapping).

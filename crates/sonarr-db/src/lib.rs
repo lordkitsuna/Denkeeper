@@ -9,6 +9,7 @@ mod database;
 pub mod downloads;
 pub mod history;
 pub mod host_settings;
+pub mod import_lists;
 pub mod indexers;
 pub mod library;
 pub mod naming_settings;

@@ -2009,6 +2009,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "sonarr-importlists"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "reqwest",
+ "roxmltree",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sonarr-provider",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "sonarr-indexers"
 version = "0.1.0"
 dependencies = [
@@ -2126,6 +2142,7 @@ dependencies = [
  "sonarr-api",
  "sonarr-db",
  "sonarr-download",
+ "sonarr-importlists",
  "sonarr-indexers",
  "sonarr-matching",
  "sonarr-metadata",
