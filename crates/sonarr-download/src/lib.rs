@@ -6,10 +6,13 @@ mod download_client_error;
 mod download_client_item;
 mod implementation;
 mod os_path;
+mod qbittorrent;
+mod settings_rules;
 mod torrent_fetch;
 mod torrent_info;
 mod transmission;
 
+pub use qbittorrent::QBittorrent;
 pub use transmission::Transmission;
 
 pub use download_client::{AddRequest, DownloadClient, DownloadSource, RemoveData, SeedGoal};

@@ -490,6 +490,8 @@ fn add_request() -> AddRequest {
         source: DownloadSource::TorrentFile(vec![1, 2, 3]),
         recent: true,
         seed: SeedGoal::default(),
+        file_name: "release.torrent".to_owned(),
+        series_tag_labels: Vec::new(),
     }
 }
 

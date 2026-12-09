@@ -35,6 +35,13 @@ impl SettingsFailure {
         }
     }
 
+    /// Marks it as upstream's `IsWarning`.
+    #[must_use]
+    pub fn warning(mut self) -> Self {
+        self.is_warning = true;
+        self
+    }
+
     #[must_use]
     pub fn with_detail(mut self, detail: String) -> Self {
         self.detailed_description = Some(detail);

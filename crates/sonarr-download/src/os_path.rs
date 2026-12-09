@@ -26,6 +26,18 @@ pub(crate) fn join(parent: &str, name: &str) -> String {
     format!("{trimmed}{separator}{name}")
 }
 
+/// Whether the path is absolute on its own system: `/…`, `\\server`, or
+/// a drive (`C:\`, `C:/`).
+pub(crate) fn is_rooted(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    path.starts_with('/')
+        || path.starts_with("\\\\")
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

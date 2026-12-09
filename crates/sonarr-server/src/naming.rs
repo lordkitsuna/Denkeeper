@@ -21,7 +21,8 @@ pub fn series_folder_name(title: &str) -> String {
 }
 
 /// `CleanFileName` with upstream's defaults.
-fn clean_file_name(name: &str) -> String {
+#[must_use]
+pub fn clean_file_name(name: &str) -> String {
     let smart = name.replace(": ", " - ").replace(':', "-");
     let mut result = String::with_capacity(smart.len());
     for character in smart.chars() {

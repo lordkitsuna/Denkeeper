@@ -98,11 +98,23 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
         DownloadSource::TorrentFile(data) => info_hash_from_torrent(data),
     }
     .map_err(|error| GrabError::Release(error.to_string()))?;
+    let series_tag_labels = sonarr_db::library::tags(pool)
+        .await?
+        .into_iter()
+        .filter(|tag| request.series_tags.contains(&tag.id))
+        .map(|tag| tag.label)
+        .collect();
     let add = AddRequest {
         hash,
         source,
         recent: request.recent,
         seed: seed_goal(pool, &request.decision).await?,
+        // Upstream's `{CleanFileName(title)}.torrent`.
+        file_name: format!(
+            "{}.torrent",
+            crate::naming::clean_file_name(&request.decision.release.title)
+        ),
+        series_tag_labels,
     };
 
     let mut failures = Vec::new();
