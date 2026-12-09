@@ -13,8 +13,8 @@ use crate::api::{
     api_info, api_key, blocklist_routes, calendar_routes, command_routes, custom_format_routes,
     delay_profile_routes, episode_routes, health_routes, history_routes, log_routes, parse_routes,
     provider_routes, quality_routes, queue_routes, release_profile_routes, release_routes,
-    root_folder_routes, series_add, series_edit, series_routes, system_routes, tag_routes,
-    wanted_routes,
+    remote_path_mapping_routes, root_folder_routes, series_add, series_edit, series_routes,
+    system_routes, tag_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -177,6 +177,16 @@ pub fn router(state: ApiState) -> Router {
             routing::get(delay_profile_routes::get)
                 .put(delay_profile_routes::update)
                 .delete(delay_profile_routes::delete),
+        )
+        .route(
+            "/api/v5/remotepathmapping",
+            routing::get(remote_path_mapping_routes::list).post(remote_path_mapping_routes::create),
+        )
+        .route(
+            "/api/v5/remotepathmapping/{id}",
+            routing::get(remote_path_mapping_routes::get)
+                .put(remote_path_mapping_routes::update)
+                .delete(remote_path_mapping_routes::delete),
         )
         .route(
             "/api/v5/releaseprofile",

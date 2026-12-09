@@ -9,6 +9,7 @@ mod nzb_fetch;
 mod nzbget;
 mod os_path;
 mod qbittorrent;
+mod remote_path;
 mod sabnzbd;
 mod settings_rules;
 mod torrent_fetch;
@@ -25,5 +26,6 @@ pub use download_client::{AddRequest, DownloadClient, DownloadSource, RemoveData
 pub use download_client_error::DownloadClientError;
 pub use download_client_item::{ClientFolders, DownloadClientItem, DownloadItemStatus};
 pub use implementation::{DownloadProtocol, Implementation, find_implementation, implementations};
+pub use remote_path::{RemotePathMapping, as_directory, remap_remote_to_local};
 pub use torrent_fetch::fetch_torrent;
 pub use torrent_info::{TorrentInfoError, info_hash_from_magnet, info_hash_from_torrent};

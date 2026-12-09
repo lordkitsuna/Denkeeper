@@ -917,6 +917,8 @@ In the owner's order:
   (substrings or `/regex/`), the air date restriction, season packs
   before every episode aired, per indexer and tag; `/api/v5/releaseprofile`,
   tag usage, Settings > Profiles and the Sonarr import.
-- 16b: remote path mappings.
+- 16b (done, D41): remote path mappings: client item and folder paths
+  remapped per host; `/api/v5/remotepathmapping`, Settings > Download
+  Clients and the Sonarr import.
 - 16c: renaming and organizing files.
 - 16d: import lists.

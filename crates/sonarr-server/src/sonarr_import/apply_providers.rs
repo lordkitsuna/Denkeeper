@@ -1,6 +1,6 @@
 //! Applying the plan's indexers, download clients (D35, step 11e) and
 //! connections (D37, step 13c), then the release profiles that name
-//! indexers (D40).
+//! indexers (D40) and the remote path mappings (D41).
 //!
 //! Sonarr's settings go through the same reading and validation as a save
 //! through the API (`read_fields`, then the implementation's validator):
@@ -147,6 +147,26 @@ pub async fn apply_providers(
     }
     apply_connections(pool, data, plan, ids, log).await;
     apply_release_profiles(pool, data, plan, ids, &indexer_ids, log).await;
+    for (mapping, item) in data
+        .remote_path_mappings
+        .iter()
+        .zip(&plan.remote_path_mappings)
+    {
+        if item.action != Action::Create {
+            continue;
+        }
+        match downloads::insert_remote_path_mapping(
+            pool,
+            mapping.host.trim(),
+            &sonarr_download::as_directory(&mapping.remote_path),
+            &sonarr_download::as_directory(&crate::disk::clean_path(&mapping.local_path)),
+        )
+        .await
+        {
+            Ok(_) => log.done(format!("Remote path mapping {} added", item.name)),
+            Err(error) => log.failed(format!("remote path mapping {}: {error}", item.name)),
+        }
+    }
     Ok(())
 }
 

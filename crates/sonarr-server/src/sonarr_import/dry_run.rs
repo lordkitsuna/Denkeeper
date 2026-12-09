@@ -32,7 +32,23 @@ pub async fn dry_run(
 ) -> Result<(SonarrData, ImportPlan), ImportError> {
     let database = SonarrDatabase::open(sonarr_db, sqlite_command).await?;
     let data = read_sonarr(&database).await?;
-    let existing = existing(pool).await?;
+    let mut existing = existing(pool).await?;
+    let local_paths: Vec<String> = data
+        .remote_path_mappings
+        .iter()
+        .map(|mapping| mapping.local_path.clone())
+        .collect();
+    existing.mapped_local_folders = tokio::task::spawn_blocking(move || {
+        local_paths
+            .into_iter()
+            .filter(|path| {
+                crate::disk::is_valid_path(path)
+                    && crate::disk::folder_exists(&crate::disk::clean_path(path))
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
     let resolved = resolve_series(tmdb, &data.series).await;
     let plan = plan_import(&data, &existing, &resolved);
     Ok((data, plan))
@@ -99,6 +115,12 @@ pub async fn existing(pool: &PgPool) -> Result<Existing, sonarr_db::sqlx::Error>
                 .map(|tag| tag.label.to_lowercase())
                 .collect()
         },
+        remote_path_mappings: sonarr_db::downloads::remote_path_mappings(pool)
+            .await?
+            .iter()
+            .map(|row| super::import_plan::remote_path_key(&row.host, &row.remote_path))
+            .collect(),
+        mapped_local_folders: std::collections::BTreeSet::new(),
         release_profiles: sonarr_db::profiles::release_profiles(pool)
             .await?
             .iter()

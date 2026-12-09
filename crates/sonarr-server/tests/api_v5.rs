@@ -164,6 +164,11 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v5/delayprofile/{id}"),
     ("delete", "/api/v5/delayprofile/{id}"),
     ("put", "/api/v5/delayprofile/reorder/{id}"),
+    ("get", "/api/v5/remotepathmapping"),
+    ("post", "/api/v5/remotepathmapping"),
+    ("get", "/api/v5/remotepathmapping/{id}"),
+    ("put", "/api/v5/remotepathmapping/{id}"),
+    ("delete", "/api/v5/remotepathmapping/{id}"),
     ("get", "/api/v5/releaseprofile"),
     ("post", "/api/v5/releaseprofile"),
     ("get", "/api/v5/releaseprofile/{id}"),
@@ -6395,6 +6400,126 @@ async fn release_profiles_are_validated_and_show_in_tag_details(pool: PgPool) {
     .await;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
     let gone = send(&app, "GET", &format!("/api/v5/releaseprofile/{id}"), None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn remote_path_mappings_are_validated_and_kept_as_directories(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool);
+    let folder = tempfile::tempdir().unwrap();
+    let local = folder.path().to_str().unwrap().to_owned();
+
+    let invalid = send(
+        &app,
+        "POST",
+        "/api/v5/remotepathmapping",
+        Some(json!({"host": "", "remotePath": " /downloads ", "localPath": "/no/such/folder"})),
+    )
+    .await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    first_validation_failure(&spec, &invalid.body);
+    let messages: Vec<&str> = invalid
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorMessage"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "'Host' must not be empty.",
+            "Remote Path ' /downloads ' must not start with a space",
+            "Remote Path ' /downloads ' must not end with a space",
+            "Path '/no/such/folder' does not exist",
+        ]
+    );
+    let root = send(
+        &app,
+        "POST",
+        "/api/v5/remotepathmapping",
+        Some(json!({"host": "seedbox", "remotePath": "/downloads", "localPath": "/"})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::BAD_REQUEST);
+
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/remotepathmapping",
+        Some(json!({"host": "seedbox", "remotePath": "/downloads", "localPath": local})),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v5/remotepathmapping",
+        created.status,
+        &created.body,
+    );
+    let id = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        created.body,
+        json!({"id": id, "host": "seedbox", "remotePath": "/downloads/",
+               "localPath": format!("{local}/")})
+    );
+    let again = send(
+        &app,
+        "POST",
+        "/api/v5/remotepathmapping",
+        Some(json!({"host": "seedbox", "remotePath": "/downloads/", "localPath": local})),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST);
+    assert_eq!(again.body["message"], "RemotePath already configured.");
+
+    let updated = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/remotepathmapping/{id}"),
+        Some(json!({"id": id, "host": "nas", "remotePath": r"D:\Downloads", "localPath": local})),
+    )
+    .await;
+    assert_eq!(updated.status, StatusCode::OK, "{}", updated.body);
+    spec.check(
+        "put",
+        "/api/v5/remotepathmapping/{id}",
+        updated.status,
+        &updated.body,
+    );
+    assert_eq!(updated.body["remotePath"], r"D:\Downloads\");
+    let listed = send(&app, "GET", "/api/v5/remotepathmapping", None).await;
+    spec.check(
+        "get",
+        "/api/v5/remotepathmapping",
+        listed.status,
+        &listed.body,
+    );
+    assert_eq!(listed.body.as_array().unwrap().len(), 1);
+    let missing = send(
+        &app,
+        "PUT",
+        "/api/v5/remotepathmapping/999",
+        Some(json!({"host": "x", "remotePath": "/y", "localPath": local})),
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/remotepathmapping/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let gone = send(
+        &app,
+        "GET",
+        &format!("/api/v5/remotepathmapping/{id}"),
+        None,
+    )
+    .await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }
 

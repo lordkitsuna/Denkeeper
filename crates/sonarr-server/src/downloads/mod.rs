@@ -4,5 +4,6 @@
 pub mod cleanup;
 pub mod failed;
 pub mod monitor;
+pub mod path_mappings;
 pub mod release_match;
 pub mod tracked_state;

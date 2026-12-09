@@ -345,9 +345,11 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
     use sonarr_server::sonarr_import::apply_providers::apply_providers;
     use sonarr_server::sonarr_import::apply_settings::{ImportLog, apply_settings};
     let folder = tempfile::tempdir().unwrap();
+    let mapped = tempfile::tempdir().unwrap();
+    let local = mapped.path().to_str().unwrap().to_owned();
     let Some(path) = sonarr_database(
         folder.path(),
-        r#"INSERT INTO Indexers (Id, Name, Implementation, Settings, ConfigContract, EnableRss,
+        &r#"INSERT INTO Indexers (Id, Name, Implementation, Settings, ConfigContract, EnableRss,
                                  EnableAutomaticSearch, EnableInteractiveSearch, Priority, Tags,
                                  DownloadClientId)
            VALUES (2, 'Jackett anime', 'Torznab',
@@ -361,7 +363,10 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
            INSERT INTO ReleaseProfiles (Id, Required, Ignored, Tags, Enabled, IndexerId, Name)
            VALUES (1, '["720p","/\\b1080p\\b/i"]', '["CAM"]', '[2]', 1, 2, 'HD only'),
                   (2, '[]', '[]', '[]', 1, 0, NULL),
-                  (3, '[]', '["HDTV"]', '[]', 1, 9, 'Gone indexer');"#,
+                  (3, '[]', '["HDTV"]', '[]', 1, 9, 'Gone indexer');
+           INSERT INTO RemotePathMappings (Id, Host, RemotePath, LocalPath)
+           VALUES (1, 'transmission', '/downloads/', 'LOCAL'),
+                  (2, 'transmission', '/other/', '/no/such/folder/');"#.replace("LOCAL", &local),
     ) else {
         return;
     };
@@ -477,6 +482,26 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
     assert!(hd.enabled);
     let gone = &releases[1];
     assert!(!gone.enabled && gone.indexer_ids.is_empty());
+
+    // Remote path mappings (D41): a local folder missing here is skipped.
+    assert_eq!(
+        plan.remote_path_mappings
+            .iter()
+            .map(|item| item.action)
+            .collect::<Vec<_>>(),
+        [Action::Create, Action::Skip]
+    );
+    let mappings = sonarr_db::downloads::remote_path_mappings(&pool)
+        .await
+        .unwrap();
+    assert_eq!(mappings.len(), 1);
+    assert_eq!(
+        (
+            mappings[0].remote_path.as_str(),
+            mappings[0].local_path.clone()
+        ),
+        ("/downloads/", format!("{local}/"))
+    );
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]

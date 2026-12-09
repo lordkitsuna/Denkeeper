@@ -36,5 +36,28 @@
       {% endfor %}
     </ul>
   </section>
+  {% if let Some(mappings) = mappings %}
+  <section class="settings-section">
+    <div class="toolbar"><h2>Remote Path Mappings</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/remotepath/new">Add Mapping</a></div>
+    <p class="help">For a download client on another machine or in a container: where its folders are here.</p>
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>Host</th><th>Remote Path</th><th>Local Path</th><th></th></tr></thead>
+      <tbody>
+        {% for mapping in mappings %}
+        <tr>
+          <td class="title"><a href="{{ here }}/remotepath/{{ mapping.id }}">{{ mapping.host }}</a></td>
+          <td>{{ mapping.remote_path }}</td>
+          <td>{{ mapping.local_path }}</td>
+          <td class="narrow"><form class="inline" action="{{ here }}/remotepath/{{ mapping.id }}/delete" method="post"><button class="icon-button" type="submit" title="Remove" aria-label="Remove mapping for {{ mapping.host }}">&#10005;</button></form></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="muted">No mappings.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}

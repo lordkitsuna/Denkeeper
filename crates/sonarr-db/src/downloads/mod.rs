@@ -1,9 +1,11 @@
-//! Download clients and tracked downloads (docs/DECISIONS.md D8, D22).
+//! Download clients, tracked downloads and remote path mappings
+//! (docs/DECISIONS.md D8, D22, D41).
 
 mod cleanup;
 mod download_client;
 mod download_file;
 mod pending_release;
+mod remote_path_mapping;
 mod tracked_download;
 
 pub use cleanup::{DownloadOutcome, download_outcomes, library_file_paths};
@@ -16,6 +18,10 @@ pub use download_file::{DownloadFile, download_files, set_download_file};
 pub use pending_release::{
     NewPendingRelease, PendingRelease, delete_pending_releases, hold_release, pending_releases,
     series_pending_releases,
+};
+pub use remote_path_mapping::{
+    RemotePathMappingRow, SaveMappingError, delete_remote_path_mapping, insert_remote_path_mapping,
+    remote_path_mapping, remote_path_mappings, update_remote_path_mapping,
 };
 pub use tracked_download::{
     ClientView, Grab, MatchUpdate, StatusMessage, TrackedDownload, TrackedUpdate, apply_poll,

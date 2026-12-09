@@ -17,6 +17,7 @@ pub mod page_frame;
 pub mod profile_pages;
 pub mod provider_pages;
 pub mod release_profile_pages;
+pub mod remote_path_pages;
 pub mod series_details_page;
 pub mod series_edit_page;
 pub mod series_index_page;

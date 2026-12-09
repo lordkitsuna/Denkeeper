@@ -74,7 +74,8 @@ async fn poll_client(
         &definition.settings,
         definition.remove_completed_downloads,
     )
-    .map_err(PollError::Client)?;
+    .map_err(PollError::Client)?
+    .with_path_mappings(crate::downloads::path_mappings::path_mappings(pool).await?);
     let items = connection.items().await.map_err(PollError::Client)?;
     let existing = downloads::tracked_downloads_of_client(pool, client.id).await?;
 
