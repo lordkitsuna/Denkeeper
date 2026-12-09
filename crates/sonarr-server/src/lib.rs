@@ -14,6 +14,7 @@ pub mod import;
 pub mod import_lists;
 pub mod listen;
 pub mod logs;
+pub mod media_settings;
 pub mod naming;
 pub mod naming_inputs;
 pub mod notifications;

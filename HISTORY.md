@@ -1119,3 +1119,11 @@ where upstream uses it; the minimum age, retention and maximum size
 specifications are new (D53). Tests: the settings API, a release over the
 maximum size kept from an RSS grab, the RSS interval scheduled and turned
 off, the specifications and the unpacking check.
+
+## 2026-12-09: Media management settings and the recycle bin (cloud session)
+From the owner's review: `/api/v5/settings/mediamanagement` with
+upstream's validation. The recycle bin takes deleted series folders,
+deleted episode files and files replaced by upgrades, and is cleaned up
+daily; propers, hardlinks, minimum free space and auto-unmonitor follow
+the settings (D54). Tests: validation, a file and a series folder
+recycled with the episode unmonitored, recycling and cleanup on disk.

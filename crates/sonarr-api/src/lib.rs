@@ -16,6 +16,7 @@ mod history_resource;
 mod import_list_exclusion_resource;
 mod import_list_settings_resource;
 mod log_file_resource;
+mod media_management_settings_resource;
 mod naming_settings_resource;
 mod paging_resource;
 mod parse_resource;
@@ -56,6 +57,7 @@ pub use import_list_exclusion_resource::{
 };
 pub use import_list_settings_resource::ImportListSettingsResource;
 pub use log_file_resource::LogFileResource;
+pub use media_management_settings_resource::MediaManagementSettingsResource;
 pub use naming_settings_resource::{NamingExampleResource, NamingSettingsResource};
 pub use paging_resource::PagingResource;
 pub use parse_resource::{ParseResource, ParsedEpisodeInfoResource, SeriesTitleInfoResource};

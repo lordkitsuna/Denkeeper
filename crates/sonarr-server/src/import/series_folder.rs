@@ -202,9 +202,9 @@ pub fn kept_because(
 }
 
 /// Deletes a deleted series' folder (`deleteFiles=true`) unless
-/// [`kept_because`] says not to. Permanent: there is no recycle bin yet,
-/// which is upstream's behaviour when none is set. Run after the delete is
-/// committed; failures are logged.
+/// [`kept_because`] says not to: into the recycle bin when the settings
+/// name one, else permanently (D54). Run after the delete is committed;
+/// failures are logged.
 pub async fn delete_series_folder(pool: &PgPool, path: String) {
     let others = match library::series_paths(pool).await {
         Ok(paths) => paths,
@@ -224,11 +224,18 @@ pub async fn delete_series_folder(pool: &PgPool, path: String) {
         tracing::error!(%path, reason, "series folder not deleted");
         return;
     }
+    let bin = match crate::media_settings::media_management(pool).await {
+        Ok(settings) => settings.recycle_bin,
+        Err(error) => {
+            tracing::error!(%path, %error, "series folder not deleted: can't read the settings");
+            return;
+        }
+    };
     let target = path.clone();
     let deleted = tokio::task::spawn_blocking(move || {
         let target = Path::new(&target);
         if target.is_dir() {
-            fs::remove_dir_all(target).map(|()| true)
+            crate::import::recycle_bin::recycle_folder(&bin, target).map(|()| true)
         } else {
             Ok(false)
         }

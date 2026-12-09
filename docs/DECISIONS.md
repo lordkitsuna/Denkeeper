@@ -1344,3 +1344,33 @@ upstream's defaults.
 - `GET /{id}` answers with the id asked, as upstream. No UI yet: the
   options are API-only until Settings > Indexers and Download Clients get
   their options sections.
+
+## D54. Media management settings and the recycle bin (2026-12-09)
+From the owner's review: `/api/v5/settings/mediamanagement` was missing.
+Upstream's v5 `MediaManagementSettingsController` (its validators) and
+`RecycleBinProvider`.
+- Stored as the API's JSON in one row (migration 41) and read over
+  upstream's defaults, so a later field needs no migration. Enums are
+  checked and stored by their API names.
+- Used now: `recycleBin` (deleted series folders, episode files and files
+  replaced by upgrades go there, under `<series folder>/<season folder>`,
+  numbered `_2`, `_3`… on a clash; empty deletes permanently, as D49 and
+  D50 did), `recycleBinCleanupDays` (`CleanUpRecycleBin`, daily as
+  upstream: files recycled longer ago go, then emptied folders; 0 keeps
+  them), `downloadPropersAndRepacks` (was always `preferAndUpgrade`),
+  `copyUsingHardlinks` (off: torrents are copied),
+  `minimumFreeSpaceWhenImporting` and `skipFreeSpaceCheckWhenImporting`
+  (were a fixed 100 MB), `autoUnmonitorPreviouslyDownloadedEpisodes`
+  (a file deleted by hand or missing from disk unmonitors its episodes).
+- Stored for clients but not acted on yet: `createEmptySeriesFolders`,
+  `deleteEmptyFolders`, `fileDate`, `rescanAfterRefresh`,
+  `setPermissionsLinux`, `chmodFolder`, `chownGroup`,
+  `episodeTitleRequired`, `skipFreeSpaceCheckWhenGrabbing`,
+  `useScriptImport`, `scriptImportPath`, `importExtraFiles`,
+  `extraFileExtensions`, `enableMediaInfo`, `userRejectedExtensions`,
+  `seasonPackUpgrade`, `seasonPackUpgradeThreshold`.
+- Validation as upstream: cleanup days ≥ 0; the recycle bin a valid,
+  writable, existing folder that is not a root folder, above one, a system
+  folder or a series' folder; a script path when script import is on;
+  minimum free space ≥ 100; no archive or media extension among the
+  rejected ones; a threshold of 0 to 100.

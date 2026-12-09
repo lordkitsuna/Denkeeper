@@ -28,6 +28,8 @@ pub struct SeriesJudge {
     /// Every episode of the series by id.
     pub episodes: HashMap<i32, EpisodeView>,
     file_qualities: HashMap<i32, QualityModel>,
+    /// The media management settings' propers and repacks (D54).
+    propers: ProperDownloadTypes,
     file_release_groups: HashMap<i32, String>,
     queued: Vec<Queued>,
     history: HashMap<i32, LatestEvent>,
@@ -151,7 +153,10 @@ impl SeriesJudge {
             .ok_or(sonarr_db::sqlx::Error::RowNotFound)?;
         let pending = sonarr_db::downloads::series_pending_releases(pool, series_id).await?;
         let release_profiles = profiles::release_profiles(pool).await?;
+        let propers =
+            crate::media_settings::propers(&crate::media_settings::media_management(pool).await?);
         Ok(Some(Self {
+            propers,
             pending,
             release_profiles,
             delay_profile,
@@ -180,7 +185,7 @@ impl SeriesJudge {
             file_scores: &self.file_scores,
             queued: &self.queued,
             history: &self.history,
-            propers: ProperDownloadTypes::default(),
+            propers: self.propers,
         }
     }
 

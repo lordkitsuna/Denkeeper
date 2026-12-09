@@ -16,9 +16,6 @@ use crate::search::languages::{file_languages, original_language};
 use crate::search::series_judge::{SeriesJudge, episode_titles, formats_of};
 use sonarr_parser::language::Language;
 
-/// Upstream's `MinimumFreeSpaceWhenImporting` default: 100 MB.
-const MINIMUM_FREE_SPACE: i64 = 100 * 1024 * 1024;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Approved,
@@ -68,6 +65,9 @@ pub struct ImportContext<'a> {
     pub single_file: bool,
     /// Bytes free where the series lives; `None` when unknown.
     pub free_space: Option<i64>,
+    /// Bytes that must stay free after the import; `None` skips the check
+    /// (the media management settings; D54).
+    pub minimum_free_space: Option<i64>,
     /// The grab's `IndexerFlags` (0 when not grabbed here).
     pub indexer_flags: i32,
     /// Folder name prefixes a client is still writing in (the download
@@ -295,7 +295,8 @@ fn judge_file(
         }
     }
     if let Some(free) = context.free_space
-        && free < file.size + MINIMUM_FREE_SPACE
+        && let Some(minimum) = context.minimum_free_space
+        && free < file.size + minimum
     {
         return rejected("Not enough free space".to_owned());
     }

@@ -98,6 +98,18 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
             notice_builder::queue(&mut transaction, &notice).await?;
         }
         transaction.commit().await?;
+        // Upstream's `AutoUnmonitorPreviouslyDownloadedEpisodes` (D54).
+        if crate::media_settings::media_management(pool)
+            .await?
+            .auto_unmonitor_previously_downloaded_episodes
+        {
+            let episodes: Vec<i32> = stored
+                .iter()
+                .filter(|file| gone.contains(&file.id))
+                .flat_map(|file| file.episode_ids.iter().copied())
+                .collect();
+            library::set_episodes_monitored(pool, &episodes, false).await?;
+        }
     }
 
     let Some(series_library) = library::series_library(pool, series_id).await? else {

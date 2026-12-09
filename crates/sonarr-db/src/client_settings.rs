@@ -1,6 +1,7 @@
 //! The indexer and download client options (upstream's `ConfigService`
 //! values behind `/api/v5/settings/indexer` and `/settings/downloadclient`;
-//! D53), one row each.
+//! D53), one row each; and the media management options (D54), kept as
+//! the API's JSON.
 
 use sqlx::PgPool;
 
@@ -97,6 +98,27 @@ pub async fn save_download_client_settings(
         settings.enable_completed_download_handling,
         settings.auto_redownload_failed,
         settings.auto_redownload_failed_from_interactive_search,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// The stored media management options (camelCase JSON; missing keys are
+/// upstream's defaults, filled by the caller).
+pub async fn media_management_settings(pool: &PgPool) -> Result<serde_json::Value, sqlx::Error> {
+    sqlx::query_scalar!("SELECT settings FROM media_management_config WHERE id = 1")
+        .fetch_one(pool)
+        .await
+}
+
+pub async fn save_media_management_settings(
+    pool: &PgPool,
+    settings: &serde_json::Value,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE media_management_config SET settings = $1 WHERE id = 1",
+        settings
     )
     .execute(pool)
     .await?;
