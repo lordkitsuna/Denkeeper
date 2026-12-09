@@ -921,3 +921,14 @@ download id, output path, client) became optional. `DELETE
 siblings for the same episodes, blocklisting it when asked. The queue
 page already showed the `delay` status. Test: a held release in the
 queue, its estimate and count, removed with a blocklist entry.
+
+## 2026-12-08: Step 14d, tags and the delay profile UI (cloud session)
+`sonarr-db`: `tag`, `add_tag`, `rename_tag`, `delete_tag` (refused while
+in use), `tag_usage`. `/api/v5/tag` (list by label, get, create, update,
+delete) and `/api/v5/tag/detail` with upstream's validation.
+Settings > Profiles gained a Delay Profiles section (protocol, delays,
+bypasses, tags; move up/down; remove) and a form
+(`ui/delay_profile_pages.rs`, `settings_delay_profile_form.html`) where
+tags are typed as labels. Tests: the tag API (case, reuse, validation,
+details, in-use refusal) and the UI (list, add, validation, move, edit,
+remove).

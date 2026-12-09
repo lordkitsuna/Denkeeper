@@ -23,6 +23,7 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
     Some(match key? {
         "saved" => "Saved.",
         "deleted" => "Profile removed.",
+        "notdeleted" => "The profile couldn't be removed.",
         _ => return None,
     })
 }
@@ -75,6 +76,7 @@ struct ProfilesPage {
     notice: Option<&'static str>,
     error: Option<String>,
     rows: Vec<ProfileRow>,
+    delay_rows: Vec<crate::ui::delay_profile_pages::DelayRow>,
 }
 
 struct ProfileRow {
@@ -139,7 +141,12 @@ async fn profiles_page(
     } else {
         StatusCode::OK
     };
+    let delay_rows = match crate::ui::delay_profile_pages::delay_rows(ui).await {
+        Ok(rows) => rows,
+        Err(error) => return page_frame::server_error(&error),
+    };
     let page = ProfilesPage {
+        delay_rows,
         frame: PageFrame::new(ui, viewer, "Profiles", "/settings/profiles"),
         here: format!("{}/settings/profiles", ui.url_base),
         notice,

@@ -29,6 +29,7 @@ mod series_add;
 mod series_edit;
 mod series_routes;
 pub mod system_routes;
+mod tag_routes;
 pub(crate) mod wanted_routes;
 
 pub use api_state::ApiState;

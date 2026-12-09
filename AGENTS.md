@@ -129,6 +129,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     folders, general: sign-in, account, API key), `provider_pages.rs`
     (indexers, download clients and connections, forms from field lists),
     `profile_pages.rs` (quality profiles, quality titles),
+    `delay_profile_pages.rs` (delay profiles with tags; D38),
     `custom_format_pages.rs` (formats and their conditions),
     `import_page.rs` (Settings > Import from Sonarr, D35),
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
@@ -164,7 +165,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `connection_provider.rs` (D37), `queue_routes.rs`,
     `release_routes.rs` (search and grab), `history_routes.rs`,
     `quality_routes.rs` (quality definitions and profiles),
-    `delay_profile_routes.rs` (D38),
+    `delay_profile_routes.rs` (D38), `tag_routes.rs` (tags and their
+    usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
     (formats and scores for history and queue resources),
     `wanted_routes.rs` (missing and cutoff unmet), `system_routes.rs`

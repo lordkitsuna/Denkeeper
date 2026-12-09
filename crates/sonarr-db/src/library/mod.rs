@@ -54,7 +54,10 @@ pub use series::{
     series_ids_by_provider, set_series_choices, set_series_external_id, set_series_tags,
     update_series, update_series_metadata,
 };
-pub use tag::{Tag, ensure_tag, tags};
+pub use tag::{
+    Tag, TagChangeError, TagUsage, add_tag, delete_tag, ensure_tag, rename_tag, tag, tag_usage,
+    tags,
+};
 pub use wanted::{
     CutoffQualities, WantedFilter, WantedOrder, WantedPage, WantedSort, cutoff_page, missing_page,
 };

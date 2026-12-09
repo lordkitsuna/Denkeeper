@@ -382,6 +382,7 @@ table.list .title a { color: var(--ink); font-weight: 500; }
 .tool-button:hover { background: var(--paperCard); text-decoration: none; color: var(--ink); }
 .icon-button { border: 0; background: transparent; color: var(--inkMuted); cursor: pointer; font-size: 16px; }
 .icon-button:hover { color: var(--ink); }
+form.inline { display: inline; }
 .muted { color: var(--inkMuted); }
 .push-right { margin-left: auto; }
 

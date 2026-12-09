@@ -11,6 +11,7 @@ use crate::ui::add_series_page;
 use crate::ui::assets;
 use crate::ui::cleanup_page;
 use crate::ui::custom_format_pages;
+use crate::ui::delay_profile_pages;
 use crate::ui::import_page;
 use crate::ui::live_events;
 use crate::ui::other_pages;
@@ -188,6 +189,26 @@ pub fn router(ui: UiState) -> Router {
             routing::post(provider_pages::delete_connection),
         )
         .route("/settings/profiles", routing::get(profile_pages::profiles))
+        .route(
+            "/settings/profiles/delay/new",
+            routing::get(delay_profile_pages::new_delay_profile),
+        )
+        .route(
+            "/settings/profiles/delay/save",
+            routing::post(delay_profile_pages::save_delay_profile),
+        )
+        .route(
+            "/settings/profiles/delay/{id}",
+            routing::get(delay_profile_pages::edit_delay_profile),
+        )
+        .route(
+            "/settings/profiles/delay/{id}/delete",
+            routing::post(delay_profile_pages::delete_delay_profile),
+        )
+        .route(
+            "/settings/profiles/delay/{id}/{direction}",
+            routing::post(delay_profile_pages::move_delay_profile),
+        )
         .route(
             "/settings/profiles/new",
             routing::get(profile_pages::new_profile),

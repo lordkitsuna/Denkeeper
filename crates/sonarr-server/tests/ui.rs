@@ -2026,3 +2026,109 @@ async fn connections_are_added_through_the_connect_page(pool: PgPool) {
         page.body
     );
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn delay_profiles_are_listed_added_moved_and_removed(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings/profiles", &cookie, None).await;
+    assert!(
+        page.body.contains("Prefer Usenet") && page.body.contains("No Delay"),
+        "{}",
+        page.body
+    );
+
+    let form = signed_in(&app, "GET", "/settings/profiles/delay/new", &cookie, None).await;
+    assert!(form.body.contains(r#"name="tags""#), "{}", form.body);
+    // No tags: refused with the API's message.
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/profiles/delay/save",
+        &cookie,
+        Some("id=0&enableTorrent=on&preferredProtocol=torrent&torrentDelay=60"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused.body.contains("&#39;Tags&#39; must not be empty.")
+            || refused.body.contains("'Tags' must not be empty."),
+        "{}",
+        refused.body
+    );
+    for tags in ["anime", "kids, docs"] {
+        let saved = signed_in(
+            &app,
+            "POST",
+            "/settings/profiles/delay/save",
+            &cookie,
+            Some(&format!(
+                "id=0&enableTorrent=on&preferredProtocol=torrent&torrentDelay=120&tags={tags}"
+            )),
+        )
+        .await;
+        assert_eq!(
+            saved.location.as_deref(),
+            Some("/settings/profiles?notice=saved"),
+            "{}",
+            saved.body
+        );
+    }
+    let ids: Vec<i32> =
+        sqlx::query_scalar("SELECT id FROM delay_profiles WHERE id <> 1 ORDER BY sort_order")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let page = signed_in(&app, "GET", "/settings/profiles", &cookie, None).await;
+    assert!(
+        page.body.contains("Only Torrent") && page.body.contains("2 hours"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains(">kids</span>"), "{}", page.body);
+
+    // The second moves up.
+    let moved = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/profiles/delay/{}/up", ids[1]),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(moved.location.as_deref(), Some("/settings/profiles"));
+    let order: Vec<i32> =
+        sqlx::query_scalar("SELECT id FROM delay_profiles WHERE id <> 1 ORDER BY sort_order")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(order, [ids[1], ids[0]]);
+
+    let edit = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/profiles/delay/{}", ids[1]),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(edit.body.contains(r#"value="kids, docs""#), "{}", edit.body);
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/profiles/delay/{}/delete", ids[0]),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/settings/profiles?notice=deleted")
+    );
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM delay_profiles")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 2);
+}

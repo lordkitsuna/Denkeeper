@@ -23,5 +23,31 @@
     </tbody>
   </table>
   </div>
+
+  <section class="settings-section">
+    <div class="toolbar"><h2>Delay Profiles</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/delay/new">Add Delay Profile</a></div>
+    <p class="help">The first profile whose tags a series has applies; the default applies to the rest.</p>
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>Protocol</th><th>Usenet Delay</th><th>Torrent Delay</th><th>Bypass</th><th>Tags</th><th></th></tr></thead>
+      <tbody>
+        {% for row in delay_rows %}
+        <tr>
+          <td class="title"><a href="{{ here }}/delay/{{ row.id }}">{{ row.protocol }}</a></td>
+          <td>{{ row.usenet_delay }}</td>
+          <td>{{ row.torrent_delay }}</td>
+          <td>{% if row.bypass.is_empty() %}<span class="muted">None</span>{% else %}{{ row.bypass }}{% endif %}</td>
+          <td>{% if row.is_default %}<span class="muted">Default</span>{% else %}{% for tag in row.tags %}<span class="badge info">{{ tag }}</span> {% endfor %}{% endif %}</td>
+          <td class="narrow">
+            {% if row.can_move_up %}<form class="inline" action="{{ here }}/delay/{{ row.id }}/up" method="post"><button class="icon-button" type="submit" title="Move up" aria-label="Move up">&#9650;</button></form>{% endif %}
+            {% if row.can_move_down %}<form class="inline" action="{{ here }}/delay/{{ row.id }}/down" method="post"><button class="icon-button" type="submit" title="Move down" aria-label="Move down">&#9660;</button></form>{% endif %}
+            {% if !row.is_default %}<form class="inline" action="{{ here }}/delay/{{ row.id }}/delete" method="post"><button class="icon-button" type="submit" title="Remove" aria-label="Remove delay profile">&#10005;</button></form>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
 </div>
 {% endblock %}

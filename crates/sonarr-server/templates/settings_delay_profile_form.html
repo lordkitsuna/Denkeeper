@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>{{ frame.title }}</h1></div>
+<div class="content">
+  <form action="{{ action }}" method="post">
+    {% if !errors.is_empty() %}
+    <div class="alert danger" role="alert">{% for error in errors %}<div>{{ error }}</div>{% endfor %}</div>
+    {% endif %}
+    <input type="hidden" name="id" value="{{ id }}">
+    <div class="form-page">
+      <label class="checkbox"><input type="checkbox" name="enableUsenet" value="on"{% if enable_usenet %} checked{% endif %}> Usenet</label>
+      <label class="checkbox"><input type="checkbox" name="enableTorrent" value="on"{% if enable_torrent %} checked{% endif %}> Torrent</label>
+      <div class="field">
+        <label for="preferredProtocol">Preferred Protocol</label>
+        <select id="preferredProtocol" name="preferredProtocol">
+          <option value="usenet"{% if !prefer_torrent %} selected{% endif %}>Usenet</option>
+          <option value="torrent"{% if prefer_torrent %} selected{% endif %}>Torrent</option>
+        </select>
+        <span class="help">Releases of this protocol rank higher; the bypasses apply to it only.</span>
+      </div>
+      <div class="field">
+        <label for="usenetDelay">Usenet Delay</label>
+        <input id="usenetDelay" class="small-number" type="number" min="0" name="usenetDelay" value="{{ usenet_delay }}">
+        <span class="help">Minutes to wait before grabbing a usenet release.</span>
+      </div>
+      <div class="field">
+        <label for="torrentDelay">Torrent Delay</label>
+        <input id="torrentDelay" class="small-number" type="number" min="0" name="torrentDelay" value="{{ torrent_delay }}">
+        <span class="help">Minutes to wait before grabbing a torrent.</span>
+      </div>
+      <label class="checkbox"><input type="checkbox" name="bypassIfHighestQuality" value="on"{% if bypass_if_highest_quality %} checked{% endif %}> Bypass if Highest Quality</label>
+      <label class="checkbox"><input type="checkbox" name="bypassIfAboveCustomFormatScore" value="on"{% if bypass_if_above_custom_format_score %} checked{% endif %}> Bypass if Above Custom Format Score</label>
+      <div class="field">
+        <label for="minimumCustomFormatScore">Minimum Custom Format Score</label>
+        <input id="minimumCustomFormatScore" class="small-number" type="number" name="minimumCustomFormatScore" value="{{ minimum_custom_format_score }}">
+      </div>
+      {% if is_default %}
+      <p class="help">This is the default profile: it applies to every series no tagged profile matches, and takes no tags.</p>
+      {% else %}
+      <div class="field">
+        <label for="tags">Tags</label>
+        <input id="tags" type="text" name="tags" value="{{ tags }}" placeholder="anime, kids">
+        <span class="help">Comma separated; applies to series with any of these tags. New labels become tags.</span>
+      </div>
+      {% endif %}
+    </div>
+    <div class="form-actions form-page">
+      <a class="button" href="{{ back }}">Cancel</a>
+      <button class="button primary" type="submit">Save</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

@@ -874,3 +874,11 @@ and the UI with tags (14c).
   upstream, drops every held release of the series for the same season
   and episode numbers, blocklisting it first when asked; the status
   counts include them.
+- 14d: `/api/v5/tag` as upstream (labels `a-z`, `0-9`, `-`, stored lower
+  case; adding a label that exists gives that tag; a tag in use can't be
+  deleted, 409) and `/tag/detail` (delay profiles, connections, indexers,
+  download clients and series; the lists for things sonarr-rs lacks are
+  empty). A rename to a label another tag has is a 409 (upstream's unique
+  index fails with a 500). Settings > Profiles lists delay profiles in
+  order with move up/down, and a form where tags are typed as labels; new
+  labels become tags on save.
