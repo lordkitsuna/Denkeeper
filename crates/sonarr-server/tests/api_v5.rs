@@ -196,6 +196,9 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/settings/mediamanagement"),
     ("get", "/api/v5/settings/mediamanagement/{id}"),
     ("put", "/api/v5/settings/mediamanagement/{id}"),
+    ("get", "/api/v5/settings/general"),
+    ("get", "/api/v5/settings/general/{id}"),
+    ("put", "/api/v5/settings/general/{id}"),
     ("get", "/api/v5/settings/ui"),
     ("get", "/api/v5/settings/ui/{id}"),
     ("put", "/api/v5/settings/ui/{id}"),
@@ -7938,6 +7941,118 @@ async fn ui_settings_are_validated_and_kept(pool: PgPool) {
             again.body["theme"].clone()
         ),
         (json!(2), json!(1), json!("HH:mm"), json!("dark"))
+    );
+}
+
+/// D56: the general settings (option B): sign-in and the account change
+/// at once, the stored-only fields are kept, the API key can't change and
+/// config file fields need a config file.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn general_settings_follow_option_b(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    // The settings row the server creates at start with the API key (D11).
+    sonarr_db::host_settings::api_key(&pool).await.unwrap();
+    sonarr_db::auth::create_user(&pool, "owner", "old-hash")
+        .await
+        .unwrap();
+    let current = send(&app, "GET", "/api/v5/settings/general", None).await;
+    spec.check(
+        "get",
+        "/api/v5/settings/general",
+        current.status,
+        &current.body,
+    );
+    assert_eq!(current.body["port"], 0, "no TCP listener recorded");
+    assert_eq!(current.body["urlBase"], "");
+    assert_eq!(current.body["authenticationMethod"], "forms");
+    assert_eq!(current.body["username"], "owner");
+    assert_eq!(current.body["password"], "");
+    assert_eq!(current.body["apiKey"], KEY);
+    assert_eq!(current.body["instanceName"], "Sonarr");
+
+    let mut bad = current.body.clone();
+    bad["apiKey"] = json!("another-key");
+    bad["authenticationMethod"] = json!("none");
+    bad["password"] = json!("new secret");
+    bad["passwordConfirmation"] = json!("typo");
+    bad["logLevel"] = json!("loud");
+    let refused = send(&app, "PUT", "/api/v5/settings/general/1", Some(bad)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let properties: Vec<&str> = refused
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["propertyName"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        properties,
+        [
+            "ApiKey",
+            "AuthenticationMethod",
+            "PasswordConfirmation",
+            "LogLevel"
+        ]
+    );
+
+    let mut moved = current.body.clone();
+    moved["urlBase"] = json!("/tv");
+    let no_file = send(&app, "PUT", "/api/v5/settings/general/1", Some(moved)).await;
+    assert_eq!(no_file.status, StatusCode::BAD_REQUEST);
+    assert!(
+        no_file.body["message"]
+            .as_str()
+            .unwrap()
+            .contains("--config"),
+        "{}",
+        no_file.body
+    );
+
+    let mut chosen = current.body.clone();
+    chosen["authenticationRequired"] = json!("disabledForLocalAddresses");
+    chosen["instanceName"] = json!("Home");
+    chosen["proxyEnabled"] = json!(true);
+    chosen["proxyHostname"] = json!("proxy.local");
+    chosen["password"] = json!("new secret");
+    chosen["passwordConfirmation"] = json!("new secret");
+    chosen["updateAutomatically"] = json!(true);
+    let saved = send(&app, "PUT", "/api/v5/settings/general/1", Some(chosen)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v5/settings/general/{id}",
+        saved.status,
+        &saved.body,
+    );
+    assert_eq!(
+        saved.body["authenticationRequired"],
+        "disabledForLocalAddresses"
+    );
+    assert_eq!(saved.body["password"], "", "never sent back");
+    let again = send(&app, "GET", "/api/v5/settings/general/3", None).await;
+    spec.check(
+        "get",
+        "/api/v5/settings/general/{id}",
+        again.status,
+        &again.body,
+    );
+    assert_eq!(
+        (
+            again.body["id"].clone(),
+            again.body["instanceName"].clone(),
+            again.body["proxyHostname"].clone()
+        ),
+        (json!(3), json!("Home"), json!("proxy.local"))
+    );
+    let hash: String =
+        sqlx::query_scalar("SELECT password_hash FROM users WHERE username = 'owner'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        hash.starts_with("$argon2id$"),
+        "the password changed: {hash}"
     );
 }
 

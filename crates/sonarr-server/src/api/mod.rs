@@ -15,6 +15,7 @@ mod download_client_provider;
 mod episode_file_routes;
 mod episode_routes;
 mod format_scores;
+mod general_settings_routes;
 pub mod health_routes;
 mod history_routes;
 mod import_list_exclusion_routes;

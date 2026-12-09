@@ -11,6 +11,7 @@ mod episode_file_resource;
 mod episode_request;
 mod episode_resource;
 mod error_model;
+mod general_settings_resource;
 mod health_resource;
 mod history_resource;
 mod import_list_exclusion_resource;
@@ -51,6 +52,7 @@ pub use episode_file_resource::{EpisodeFileListResource, EpisodeFileRequest, Epi
 pub use episode_request::{EpisodesMonitoredRequest, MonitoredRequest};
 pub use episode_resource::EpisodeResource;
 pub use error_model::ErrorModel;
+pub use general_settings_resource::GeneralSettingsResource;
 pub use health_resource::HealthResource;
 pub use history_resource::{HistoryResource, history_event_type};
 pub use import_list_exclusion_resource::{

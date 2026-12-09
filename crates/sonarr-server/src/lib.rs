@@ -7,6 +7,7 @@ pub mod client_cache;
 pub mod client_info;
 pub mod commands;
 pub mod config;
+pub mod config_file;
 pub mod disk;
 pub mod downloads;
 pub mod health;
