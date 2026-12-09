@@ -992,3 +992,16 @@ Settings > Download Clients lists, adds, edits and removes them; the
 Sonarr import brings them over when the local folder exists. Tests:
 remapping, a fake SABnzbd read through a mapping, the API's validation,
 duplicates and round trip, the UI form, the import.
+
+## 2026-12-09: Step 16c1, naming settings (cloud session)
+A new crate, `sonarr-organizer`, ports upstream's `FileNameBuilder` (all
+tokens except media info), the naming defaults, the sample names and the
+format validation. Migration 35 stores the settings (one row with
+upstream's defaults). `/api/v5/settings/naming`, by id and `/examples`,
+with upstream's validators and sample checks. Settings > Media Management
+gained the Episode Naming section with examples. The Sonarr import brings
+the naming settings over. Tests: upstream's builder fixtures (title
+tokens and separators, numbers, quality, escapes and affixes, anime and
+daily, original names, release groups, multi-episode styles, colons,
+truncation, `CleanTitleFixture`), folders, samples and validation, the
+settings round trip, the API, the UI and the import.

@@ -1,0 +1,14 @@
+[package]
+name = "sonarr-organizer"
+description = "Episode file and folder naming for sonarr-rs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+sonarr-parser = { version = "0.1.0", path = "../sonarr-parser" }

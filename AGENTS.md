@@ -132,7 +132,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `profile_pages.rs` (quality profiles, quality titles),
     `delay_profile_pages.rs` (delay profiles with tags; D38),
     `release_profile_pages.rs` (release profiles; D40),
-    `remote_path_pages.rs` (remote path mappings; D41),
+    `remote_path_pages.rs` (remote path mappings; D41), `naming_form.rs`
+    (the Episode Naming section; D42),
     `custom_format_pages.rs` (formats and their conditions),
     `import_page.rs` (Settings > Import from Sonarr, D35),
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
@@ -169,7 +170,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `release_routes.rs` (search and grab), `history_routes.rs`,
     `quality_routes.rs` (quality definitions and profiles),
     `delay_profile_routes.rs` (D38), `release_profile_routes.rs` (D40),
-    `remote_path_mapping_routes.rs` (D41),
+    `remote_path_mapping_routes.rs` (D41), `naming_routes.rs` (naming
+    settings and examples; D42),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
@@ -234,6 +236,12 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   (`UpgradableSpecification`), `src/custom_format.rs` (conditions,
   matching, stored shape, presets; D27), `src/release_profile.rs` (term
   matching and the release profile rules; D40).
+- `crates/sonarr-organizer/`: naming (D42): `src/naming_config.rs`
+  (settings and their enums), `src/file_name_builder.rs` (upstream's
+  `FileNameBuilder`), `src/title_forms.rs` (title forms and name
+  cleaning), `src/token_match.rs` (the token table),
+  `src/file_name_sample.rs` and `src/file_name_validation.rs` (samples and
+  validation), `src/naming_input.rs` (what names are built from).
 - `crates/sonarr-provider/`: provider settings as upstream's field lists
   (`FieldDefinition`, masking, `read_fields`), shared by download clients and
   indexers.
@@ -265,7 +273,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
 - `crates/sonarr-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations).
   - `src/secret.rs`: `Secret`, a string kept out of logs.
-  - `src/host_settings.rs`: the API key row (D11); `src/auth.rs`: UI
+  - `src/host_settings.rs`: the API key row (D11); `src/naming_settings.rs`:
+    the naming settings row (D42); `src/auth.rs`: UI
     accounts, sessions and sign-in settings (D29).
   - `src/library/`: tags (`tag.rs`), series, episodes (content without numbers; the
     `display_*`, `episode_file_id` and `episode_file_quality_id` columns

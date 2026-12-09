@@ -164,6 +164,10 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v5/delayprofile/{id}"),
     ("delete", "/api/v5/delayprofile/{id}"),
     ("put", "/api/v5/delayprofile/reorder/{id}"),
+    ("get", "/api/v5/settings/naming"),
+    ("get", "/api/v5/settings/naming/{id}"),
+    ("put", "/api/v5/settings/naming/{id}"),
+    ("get", "/api/v5/settings/naming/examples"),
     ("get", "/api/v5/remotepathmapping"),
     ("post", "/api/v5/remotepathmapping"),
     ("get", "/api/v5/remotepathmapping/{id}"),
@@ -6401,6 +6405,137 @@ async fn release_profiles_are_validated_and_show_in_tag_details(pool: PgPool) {
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
     let gone = send(&app, "GET", &format!("/api/v5/releaseprofile/{id}"), None).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn naming_settings_are_validated_and_give_examples(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool);
+    let naming = send(&app, "GET", "/api/v5/settings/naming", None).await;
+    spec.check(
+        "get",
+        "/api/v5/settings/naming",
+        naming.status,
+        &naming.body,
+    );
+    assert_eq!(naming.body["renameEpisodes"], false);
+    assert_eq!(naming.body["multiEpisodeStyle"], 5);
+    assert_eq!(naming.body["seasonFolderFormat"], "Season {season}");
+
+    let examples = send(&app, "GET", "/api/v5/settings/naming/examples", None).await;
+    spec.check(
+        "get",
+        "/api/v5/settings/naming/examples",
+        examples.status,
+        &examples.body,
+    );
+    assert_eq!(
+        examples.body["singleEpisodeExample"], "The.Series.Title's!.S01E01.1080p.WEBDL.x264-EVOLVE",
+        "renaming off keeps the scene name"
+    );
+    let asked = send(
+        &app,
+        "GET",
+        "/api/v5/settings/naming/examples?id=1&renameEpisodes=true&multiEpisodeStyle=2&standardEpisodeFormat=%7BSeries.Title%7D.S%7Bseason%3A00%7DE%7Bepisode%3A00%7D&seriesFolderFormat=%7BSeries%20TitleYear%7D&seasonFolderFormat=S%7Bseason%3A00%7D&specialsFolderFormat=",
+        None,
+    )
+    .await;
+    assert_eq!(
+        asked.body["singleEpisodeExample"],
+        "The.Series.Title's!.S01E01"
+    );
+    assert_eq!(
+        asked.body["multiEpisodeExample"],
+        "The.Series.Title's!.S01E01E02E03"
+    );
+    assert_eq!(
+        asked.body["dailyEpisodeExample"],
+        Value::Null,
+        "no daily format given"
+    );
+    assert_eq!(
+        asked.body["seriesFolderExample"],
+        "The Series Title's! (2010)"
+    );
+    assert_eq!(asked.body["seasonFolderExample"], "S01");
+    assert_eq!(asked.body["specialsFolderExample"], Value::Null);
+
+    let mut changed = naming.body.clone();
+    changed["renameEpisodes"] = json!(true);
+    changed["multiEpisodeStyle"] = json!(9);
+    changed["standardEpisodeFormat"] = json!("{Series Title}");
+    changed["seasonFolderFormat"] = json!("Season");
+    let invalid = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/naming/1",
+        Some(changed.clone()),
+    )
+    .await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    first_validation_failure(&spec, &invalid.body);
+    let messages: Vec<&str> = invalid
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorMessage"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "'Multi Episode Style' must be between 0 and 5. You entered 9.",
+            "Must contain season and episode numbers OR Original Title",
+            "Must contain season number",
+        ]
+    );
+    // Every token there, but the names don't parse back.
+    changed["multiEpisodeStyle"] = json!(5);
+    changed["seasonFolderFormat"] = json!("Season {season}");
+    changed["standardEpisodeFormat"] = json!("{season}{episode}");
+    let unparsable = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/naming/1",
+        Some(changed.clone()),
+    )
+    .await;
+    assert_eq!(
+        unparsable.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        unparsable.body
+    );
+    assert_eq!(unparsable.body[0]["propertyName"], "StandardEpisodeFormat");
+    assert_eq!(
+        unparsable.body[0]["errorMessage"],
+        "Produces invalid file names"
+    );
+
+    changed["standardEpisodeFormat"] =
+        json!("{Series Title} - S{season:00}E{episode:00} - {Episode Title}");
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/naming/1",
+        Some(changed.clone()),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v5/settings/naming/{id}",
+        saved.status,
+        &saved.body,
+    );
+    let again = send(&app, "GET", "/api/v5/settings/naming/1", None).await;
+    spec.check(
+        "get",
+        "/api/v5/settings/naming/{id}",
+        again.status,
+        &again.body,
+    );
+    assert_eq!(again.body, changed);
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]

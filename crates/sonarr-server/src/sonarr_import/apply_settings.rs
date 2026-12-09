@@ -163,6 +163,16 @@ pub async fn apply_settings(
         }
     }
 
+    // Naming settings (D42): Sonarr's replace ours.
+    if let (Some(naming), Some(item)) = (&data.naming, plan.naming.first())
+        && item.action == Action::Update
+    {
+        match sonarr_db::naming_settings::save_naming_config(pool, naming).await {
+            Ok(()) => log.done("Naming settings updated".to_owned()),
+            Err(error) => log.failed(format!("naming settings: {error}")),
+        }
+    }
+
     // Delay profiles, in Sonarr's order: added ones go after ours (D38).
     for (profile, item) in data.delay_profiles.iter().zip(&plan.delay_profiles) {
         if item.action == Action::Skip {

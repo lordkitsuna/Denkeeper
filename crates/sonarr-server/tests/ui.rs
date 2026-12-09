@@ -2028,6 +2028,68 @@ async fn connections_are_added_through_the_connect_page(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn naming_settings_are_shown_with_examples_and_saved(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings/mediamanagement", &cookie, None).await;
+    assert!(
+        page.body.contains("Episode Naming") && page.body.contains("Season 1</code>"),
+        "{}",
+        page.body
+    );
+    let fields = "colonReplacementFormat=4&multiEpisodeStyle=5&dailyEpisodeFormat=%7BAir-Date%7D&animeEpisodeFormat=%7BSeries+Title%7D+-+S%7Bseason%3A00%7DE%7Bepisode%3A00%7D&seriesFolderFormat=%7BSeries+Title%7D&seasonFolderFormat=Season+%7Bseason%7D&specialsFolderFormat=Specials";
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/naming",
+        &cookie,
+        Some(&format!(
+            "renameEpisodes=on&standardEpisodeFormat=%7BSeries+Title%7D&{fields}"
+        )),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused
+            .body
+            .contains("Must contain season and episode numbers OR Original Title"),
+        "{}",
+        refused.body
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/naming",
+        &cookie,
+        Some(&format!(
+            "renameEpisodes=on&replaceIllegalCharacters=on&standardEpisodeFormat=%7BSeries.Title%7D.S%7Bseason%3A00%7DE%7Bepisode%3A00%7D&{fields}"
+        )),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/mediamanagement?notice=naming"),
+        "{}",
+        saved.body
+    );
+    let (rename, format): (bool, String) =
+        sqlx::query_as("SELECT rename_episodes, standard_episode_format FROM naming_config")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(rename);
+    assert_eq!(format, "{Series.Title}.S{season:00}E{episode:00}");
+    let page = signed_in(&app, "GET", "/settings/mediamanagement", &cookie, None).await;
+    assert!(
+        page.body.contains("The.Series.Title&#39;s!.S01E01")
+            || page.body.contains("The.Series.Title's!.S01E01"),
+        "{}",
+        page.body
+    );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
 async fn remote_path_mappings_are_added_and_removed(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");

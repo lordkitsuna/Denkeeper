@@ -1,4 +1,5 @@
-//! `/settings`, `/settings/mediamanagement` (root folders) and
+//! `/settings`, `/settings/mediamanagement` (root folders, episode naming)
+//! and
 //! `/settings/general` (sign-in, account, API key): upstream's settings
 //! pages of the same names (step 8e1).
 
@@ -16,6 +17,7 @@ use sonarr_db::auth::AuthSettings;
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::credentials;
+use crate::ui::naming_form::{self, NamingForm};
 use crate::ui::page_frame::{self, PageFrame};
 use crate::ui::series_edit_page::{Choice, choices};
 use crate::ui::series_index_page::format_bytes;
@@ -27,6 +29,7 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
     Some(match key? {
         "added" => "Root folder added.",
         "deleted" => "Root folder removed.",
+        "naming" => "Naming settings saved.",
         "security" => "Security settings saved.",
         "account" => "Account saved. Other browsers were signed out.",
         _ => return None,
@@ -105,6 +108,7 @@ struct MediaManagementPage {
     error: Option<String>,
     path: String,
     folders: Vec<FolderRow>,
+    naming: NamingForm,
 }
 
 struct FolderRow {
@@ -133,16 +137,41 @@ async fn media_management_page(
     error: Option<String>,
     path: String,
 ) -> Response {
+    let naming = match naming_form::saved_form(ui).await {
+        Ok(naming) => naming,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    media_management_render(ui, viewer, notice, error, path, naming).await
+}
+
+/// The page with the naming section as posted, its errors shown.
+pub async fn media_management_with_naming(
+    ui: &UiState,
+    viewer: &Viewer,
+    naming: NamingForm,
+) -> Response {
+    media_management_render(ui, viewer, None, None, String::new(), naming).await
+}
+
+async fn media_management_render(
+    ui: &UiState,
+    viewer: &Viewer,
+    notice: Option<&'static str>,
+    error: Option<String>,
+    path: String,
+    naming: NamingForm,
+) -> Response {
     let folders: Vec<RootFolder> = match ui.api().get("/api/v5/rootfolder").await {
         Ok(folders) => folders,
         Err(error) => return page_frame::server_error(&error),
     };
-    let status = if error.is_some() {
+    let status = if error.is_some() || !naming.errors.is_empty() {
         StatusCode::BAD_REQUEST
     } else {
         StatusCode::OK
     };
     let page = MediaManagementPage {
+        naming,
         frame: PageFrame::new(ui, viewer, "Media Management", "/settings/mediamanagement"),
         action: format!("{}/settings/mediamanagement/rootfolder", ui.url_base),
         notice,

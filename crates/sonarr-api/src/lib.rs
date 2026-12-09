@@ -12,6 +12,7 @@ mod error_model;
 mod health_resource;
 mod history_resource;
 mod log_file_resource;
+mod naming_settings_resource;
 mod paging_resource;
 mod parse_resource;
 mod provider_resource;
@@ -44,6 +45,7 @@ pub use error_model::ErrorModel;
 pub use health_resource::HealthResource;
 pub use history_resource::{HistoryResource, history_event_type};
 pub use log_file_resource::LogFileResource;
+pub use naming_settings_resource::{NamingExampleResource, NamingSettingsResource};
 pub use paging_resource::PagingResource;
 pub use parse_resource::{ParseResource, ParsedEpisodeInfoResource, SeriesTitleInfoResource};
 pub use provider_resource::{

@@ -14,6 +14,7 @@ use crate::ui::custom_format_pages;
 use crate::ui::delay_profile_pages;
 use crate::ui::import_page;
 use crate::ui::live_events;
+use crate::ui::naming_form;
 use crate::ui::other_pages;
 use crate::ui::page_frame;
 use crate::ui::profile_pages;
@@ -124,6 +125,10 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/mediamanagement",
             routing::get(settings_pages::media_management),
+        )
+        .route(
+            "/settings/mediamanagement/naming",
+            routing::post(naming_form::save_naming),
         )
         .route(
             "/settings/mediamanagement/rootfolder",

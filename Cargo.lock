@@ -1981,6 +1981,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sonarr-matching",
+ "sonarr-organizer",
  "sonarr-parser",
  "sonarr-profiles",
  "sqlx",
@@ -2068,6 +2069,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sonarr-organizer"
+version = "0.1.0"
+dependencies = [
+ "sonarr-parser",
+]
+
+[[package]]
 name = "sonarr-parser"
 version = "0.1.0"
 dependencies = [
@@ -2122,6 +2130,7 @@ dependencies = [
  "sonarr-matching",
  "sonarr-metadata",
  "sonarr-notifications",
+ "sonarr-organizer",
  "sonarr-parser",
  "sonarr-profiles",
  "sonarr-provider",

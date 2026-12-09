@@ -366,7 +366,15 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
                   (3, '[]', '["HDTV"]', '[]', 1, 9, 'Gone indexer');
            INSERT INTO RemotePathMappings (Id, Host, RemotePath, LocalPath)
            VALUES (1, 'transmission', '/downloads/', 'LOCAL'),
-                  (2, 'transmission', '/other/', '/no/such/folder/');"#.replace("LOCAL", &local),
+                  (2, 'transmission', '/other/', '/no/such/folder/');
+           INSERT INTO NamingConfig (Id, MultiEpisodeStyle, RenameEpisodes, StandardEpisodeFormat,
+                                     DailyEpisodeFormat, SeasonFolderFormat, SeriesFolderFormat,
+                                     AnimeEpisodeFormat, ReplaceIllegalCharacters,
+                                     SpecialsFolderFormat, ColonReplacementFormat,
+                                     CustomColonReplacementFormat)
+           VALUES (1, 2, 1, '{Series.Title}.S{season:00}E{episode:00}.{Episode.Title}',
+                   '{Series Title} - {Air-Date}', 'S{season:00}', '{Series TitleYear}',
+                   '{Series Title} - {absolute:000}', 1, 'Specials', 0, '');"#.replace("LOCAL", &local),
     ) else {
         return;
     };
@@ -482,6 +490,25 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
     assert!(hd.enabled);
     let gone = &releases[1];
     assert!(!gone.enabled && gone.indexer_ids.is_empty());
+
+    // Naming settings (D42): Sonarr's replace ours.
+    let naming = sonarr_db::naming_settings::naming_config(&pool)
+        .await
+        .unwrap();
+    assert!(naming.rename_episodes);
+    assert_eq!(
+        naming.standard_episode_format,
+        "{Series.Title}.S{season:00}E{episode:00}.{Episode.Title}"
+    );
+    assert_eq!(naming.season_folder_format, "S{season:00}");
+    assert_eq!(
+        naming.multi_episode_style,
+        sonarr_organizer::MultiEpisodeStyle::Repeat
+    );
+    assert_eq!(
+        naming.colon_replacement,
+        sonarr_organizer::ColonReplacement::Delete
+    );
 
     // Remote path mappings (D41): a local folder missing here is skipped.
     assert_eq!(

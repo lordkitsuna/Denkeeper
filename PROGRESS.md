@@ -27,7 +27,7 @@ from TMDB, the queue (live progress, remove and blocklist), history and
 blocklist, the Wanted lists (missing, cutoff unmet; with their API
 routes), settings for root folders, sign-in, the account, the API key, indexers,
 download clients, quality profiles, quality titles and custom formats; pages go through the API in process where it has a shape (D30); other pages show "not built
-yet" (D29, D30). Decisions D1 to D41, gotchas G1 to G4.
+yet" (D29, D30). Decisions D1 to D42, gotchas G1 to G4.
 
 ## Next
 Steps 10 (database performance, D34), 11 (import from Sonarr, D35; tested
@@ -46,5 +46,8 @@ grab, NZBGet). Next, in the order the owner chose: release profiles
 (step 16a, D40, done: matching, the decision specifications, the API,
 tag usage, Settings > Profiles and the Sonarr import), remote path
 mappings (step 16b, D41, done: remapping client paths, the API, Settings
-> Download Clients and the Sonarr import), renaming and organizing files,
-import lists.
+> Download Clients and the Sonarr import), renaming and organizing files
+(step 16c: 16c1 naming settings done, D42: the `sonarr-organizer` name
+builder, `/api/v5/settings/naming` with examples, Settings > Media
+Management, the Sonarr import; next 16c2 naming on import, 16c3 the
+rename preview and commands), import lists.

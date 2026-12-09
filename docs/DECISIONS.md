@@ -1006,3 +1006,39 @@ or in a container.
 - The Sonarr import brings mappings over. A mapping whose local path
   doesn't exist here is skipped (the API would refuse it), as is one
   already mapped.
+
+## D42. Naming settings (2026-12-09)
+Step 16c, renaming and organizing files, comes in parts: 16c1 the naming
+settings and the name builder (this), 16c2 naming on import and for new
+series folders, 16c3 the rename preview and the rename commands.
+- A new crate, `sonarr-organizer`, ports upstream's `Organizer`:
+  `FileNameBuilder` (every token but media info), `NamingConfig` with
+  upstream's defaults (renaming off), `FileNameSampleService` and the
+  validation rules and services. It's pure: callers pass the series,
+  episodes, file and matched custom formats. Patterns go through our
+  .NET-dialect regex, so tokens, separators, prefixes and suffixes,
+  escapes, case rules, truncation (`{Series Title:30}`), multi-episode
+  styles and the episode title ellipsis behave as upstream's. Names are
+  limited as upstream on Linux (255 bytes a name, 4096 a path), and
+  components are joined with `/`.
+- Media info tokens (`{MediaInfo ...}`) are always empty: sonarr-rs reads
+  no media info (D28). Upstream's samples carry media info; ours don't.
+- Season titles: the builder takes them, but sonarr-rs stores none yet, so
+  `{Season Title}` is empty.
+- `naming_config` is one row (id 1), seeded with upstream's defaults. The
+  two enums keep upstream's numbers.
+- `/api/v5/settings/naming` (GET, GET and PUT by id: any id is the row,
+  as upstream), and `/examples`, which takes the settings in the query
+  (the saved ones without an id). Validation follows upstream: the
+  multi-episode style in range, each format's rules (not empty, no
+  illegal characters, the tokens it needs; the specials folder not a
+  folder the disk scan skips), the custom colon replacement's characters
+  when used, then that each sample parses back ("Produces invalid file
+  names"). Upstream doesn't check the colon replacement number; here it
+  must be 0 to 5, as the table holds.
+- UI: Settings > Media Management has the Episode Naming section, with
+  the examples for the saved settings (or for what was posted when a save
+  fails).
+- The Sonarr import replaces our naming settings with Sonarr's when they
+  pass the same validation (otherwise the report says why they were
+  skipped).

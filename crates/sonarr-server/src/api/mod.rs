@@ -17,6 +17,7 @@ pub mod health_routes;
 mod history_routes;
 mod indexer_provider;
 mod log_routes;
+mod naming_routes;
 mod parse_routes;
 mod provider_routes;
 mod quality_routes;
