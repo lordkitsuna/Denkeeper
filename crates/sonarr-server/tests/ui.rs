@@ -80,6 +80,7 @@ fn app_with_ui(
         "ImportSonarr",
         "RenameFiles",
         "ImportListSync",
+        "MoveSeries",
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
     }
@@ -1020,6 +1021,7 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
         "{}",
         page.body
     );
+    assert!(page.body.contains(r#"name="moveFiles""#), "{}", page.body);
     let path = format!("{root}/Possible Agents")
         .replace('/', "%2F")
         .replace(' ', "+");
@@ -1069,7 +1071,9 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
     // Delete.
     let page = signed_in(&app, "GET", "/series/possible-agents/delete", &cookie, None).await;
     assert!(
-        page.body.contains("Its folder stays on disk"),
+        page.body.contains(
+            r#"<input type="checkbox" name="deleteFiles" value="on"> Delete Series Folder"#
+        ),
         "{}",
         page.body
     );
@@ -1078,7 +1082,7 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
         "POST",
         "/series/possible-agents/delete",
         &cookie,
-        Some("addImportListExclusion=on"),
+        Some("addImportListExclusion=on&deleteFiles=on"),
     )
     .await;
     assert_eq!(reply.location.as_deref(), Some("/series"));

@@ -388,8 +388,9 @@ async fn resolve(tmdb: &TmdbClient, request: &SeriesRequest) -> Result<TvDetails
 }
 
 /// 204; 404 for an unknown series (upstream fails with a 500 there).
-/// `deleteFiles=true` is refused until the disk layer can delete files, rather
-/// than ignored. `addImportListExclusion=true` excludes the series from
+/// `deleteFiles=true` deletes the series folder once the delete is
+/// committed, in the background, as upstream's `SeriesDeletedEvent`
+/// handler (D49). `addImportListExclusion=true` excludes the series from
 /// import lists (D46).
 pub async fn delete(
     State(api): State<ApiState>,
@@ -397,19 +398,14 @@ pub async fn delete(
     RawQuery(raw): RawQuery,
 ) -> Result<StatusCode, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    if query
-        .text("deleteFiles")
-        .is_some_and(|text| text.trim().eq_ignore_ascii_case("true"))
-    {
-        return Err(ApiError::BadRequest(
-            "Deleting series files isn't supported yet: delete without deleteFiles and remove the folder yourself"
-                .to_owned(),
-        ));
-    }
+    let delete_files = query.bool("deleteFiles", false)?;
     let exclude = query.bool("addImportListExclusion", false)?;
     // The notice is taken before the series goes, and queued with the
     // delete in one transaction.
     let mut transaction = api.pool.begin().await?;
+    let path = library::series_path_for_move(&mut transaction, id)
+        .await?
+        .map(|(path, _)| path);
     let notice = crate::notifications::notice_builder::series_notice(
         &mut transaction,
         sonarr_notifications::Event::SeriesDelete,
@@ -425,6 +421,12 @@ pub async fn delete(
     }
     crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
     transaction.commit().await?;
-    tracing::info!(series_id = id, "series deleted");
+    tracing::info!(series_id = id, delete_files, "series deleted");
+    if delete_files && let Some(path) = path {
+        let pool = api.pool.clone();
+        tokio::spawn(async move {
+            crate::import::series_folder::delete_series_folder(&pool, path).await;
+        });
+    }
     Ok(StatusCode::NO_CONTENT)
 }

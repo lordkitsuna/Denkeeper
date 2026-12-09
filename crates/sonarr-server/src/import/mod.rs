@@ -6,4 +6,5 @@ pub mod import_download;
 pub mod media_files;
 pub mod rename;
 pub mod scene_name;
+pub mod series_folder;
 pub mod transfer;

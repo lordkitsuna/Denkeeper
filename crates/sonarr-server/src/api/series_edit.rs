@@ -13,6 +13,7 @@ use sonarr_api::{
     EpisodeResource, EpisodesMonitoredRequest, MonitoredRequest, SeasonRequest, SeasonResource,
     SeriesRequest, parse_new_item_monitor, parse_series_type,
 };
+use sonarr_db::commands::{self, Priority, Trigger};
 use sonarr_db::library::{self, EpisodeFilter, SeasonEdit, SeriesEdit};
 use sonarr_db::profiles;
 
@@ -143,17 +144,32 @@ pub async fn update(
     failures.into_result()?;
 
     let new_path = disk::clean_path(path.unwrap_or_default());
-    if move_files && new_path != disk::clean_path(&current_path) {
-        return Err(ApiError::BadRequest(
-            "Moving series files isn't supported yet: change the path without moveFiles and move the folder yourself"
-                .to_owned(),
-        ));
-    }
+    // Upstream's `UpdateSeries(series, sourcePath, destinationPath,
+    // moveFiles)`: a move keeps the old path, records the new one as
+    // pending and queues `MoveSeries`, which sets the path when the folder
+    // has moved (D49). While a move runs, the path isn't changed.
+    let (stored_path, pending) = library::series_path_for_move(&mut transaction, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let changed = new_path != disk::clean_path(&stored_path);
+    let mut queue_move = false;
+    let saved_path = if pending.is_some() && changed {
+        tracing::warn!(
+            series_id = id,
+            "series is already being moved; path not changed"
+        );
+        stored_path.clone()
+    } else if move_files && changed {
+        queue_move = true;
+        stored_path.clone()
+    } else {
+        new_path.clone()
+    };
     library::update_series(
         &mut transaction,
         id,
         &SeriesEdit {
-            path: new_path,
+            path: saved_path,
             quality_profile_id: request.quality_profile_id,
             season_folder: request.season_folder,
             monitored: request.monitored,
@@ -170,6 +186,19 @@ pub async fn update(
     }
     if !season_type.is_empty() {
         library::display_ordering_kind(&mut transaction, id, season_type).await?;
+    }
+    if queue_move {
+        library::set_series_pending_path(&mut transaction, id, &new_path).await?;
+        let command = api
+            .registry
+            .new_command(
+                "MoveSeries",
+                json!({"seriesId": id, "sourcePath": stored_path, "destinationPath": new_path}),
+                Priority::Normal,
+                Trigger::Manual,
+            )
+            .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
+        commands::push_in(&mut transaction, &command).await?;
     }
     transaction.commit().await?;
     tracing::info!(series_id = id, "series updated");

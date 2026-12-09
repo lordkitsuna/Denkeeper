@@ -87,7 +87,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
     `RefreshMonitoredDownloads`, `RssSync`, the search commands,
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
-    `ImportSonarr`, `CheckHealth`, `ImportListSync`).
+    `ImportSonarr`, `CheckHealth`, `ImportListSync`, `MoveSeries`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
   - `src/series_adding.rs`: adding a series from TMDB details with the
     add choices, shared by `POST /api/v5/series` and the list sync.
@@ -120,7 +120,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/health/health_checks.rs`: upstream's health checks over stored
     state, run on each `GET /api/v5/health` (D36).
   - `src/import/`: `media_files.rs` (video files of a folder, samples),
-    `scene_name.rs` (upstream's scene name; D43), `rename.rs` (rename
+    `scene_name.rs` (upstream's scene name; D43), `series_folder.rs`
+    (`MoveSeries`, deleting a deleted series' folder; D49), `rename.rs` (rename
     previews and the rename commands; D44), `import_decision.rs` (upstream's import
     specifications per file), `transfer.rs` (hardlink or copy, move, via a
     `.partial~` name), `import_download.rs` (importing `importPending`

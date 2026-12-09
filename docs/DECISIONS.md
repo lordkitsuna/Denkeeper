@@ -310,9 +310,9 @@ How the library (D13, D14) shows through `SeriesResource`, `SeasonResource` and
   tags are a validation failure (upstream doesn't check). Searches after add
   are recorded and logged; nothing searches yet.
 - `DELETE /api/v5/series/{id}` removes the series and everything under it in
-  one statement. `deleteFiles=true` answers 400 until the disk layer can
-  delete files, instead of being ignored; `addImportListExclusion` waits for
-  import lists. An unknown id answers 404 (upstream fails with a 500).
+  one statement. `deleteFiles=true` deletes the folder afterwards (D49;
+  it answered 400 until then); `addImportListExclusion` excludes the
+  series (D46). An unknown id answers 404 (upstream fails with a 500).
 
 ## D19. Editing series and monitoring (2026-12-06)
 - `PUT /api/v5/series/{id}` applies upstream's `ApplyChanges` fields in one
@@ -332,8 +332,8 @@ How the library (D13, D14) shows through `SeriesResource`, `SeasonResource` and
   validation failure listing the ones it has). Season flags in the same
   request apply to the seasons the client saw, before the switch. Changing
   series type or season type needs no refresh here (upstream refreshes).
-- `moveFiles=true` with a changed path answers 400 until files can be moved;
-  upstream would queue a move. Without it the path just changes, as upstream.
+- `moveFiles=true` with a changed path queues `MoveSeries` (D49; it
+  answered 400 until then). Without it the path just changes, as upstream.
 - `PUT /api/v5/series/{id}/season`, `PUT /api/v5/episode/{id}` and
   `PUT /api/v5/episode/monitor` as upstream; unknown series, seasons and
   episodes answer 404 where upstream fails with a 500 for some of them.
@@ -1237,3 +1237,32 @@ minute (Transmission asked for a new session id too).
 - The providers' `test` routes and import lists still build fresh: they
   test settings that may not be saved, and lists are fetched at most every
   5 minutes.
+
+## D49. Moving and deleting series folders (2026-12-09)
+From the owner's review: series delete with `deleteFiles=true` and a path
+change with `moveFiles=true` answered 400. Upstream's `MoveSeriesService`,
+`DiskTransferService.TransferFolder`, `SeriesService.UpdateSeries` and
+`MediaFileDeletionService` (`SeriesDeletedEvent`).
+- Moves: `PUT /api/v5/series/{id}?moveFiles=true` with a new path keeps
+  the old `path`, stores the new one in `series.pending_path` (served as
+  `pendingPath`, migration 39) and queues `MoveSeries {seriesId,
+  sourcePath, destinationPath}` in the same transaction. While a move is
+  pending, a path change is ignored (logged), as upstream.
+- `MoveSeries` (disk access): a rename when the destination doesn't exist
+  and both are on one filesystem; otherwise every file is moved into place
+  (copied across filesystems, through the `.partial~` name) and emptied
+  folders removed, refusing to remove a source folder with more than
+  100 MiB left (upstream's check). Upstream's ignored names (`.nfs*`,
+  `debug.log`, `*.socket`) are left. The path becomes the new folder when
+  done, the old one when the move fails (the command fails with why); a
+  missing source folder only updates the path. Episode files are stored
+  relative to the series folder, so they follow. A restart mid-move reruns
+  the command (queued commands survive), and a source that is gone with
+  the destination there counts as done.
+- Deletes: the folder is removed after the delete commits, in the
+  background, as upstream's async handler. Upstream's guards: not when it
+  is or holds another series' folder. Added here: not when it is or holds
+  a root folder, nor a system folder. It is permanent: upstream moves to
+  the recycle bin when one is set, and the recycle bin comes with
+  `/settings/mediamanagement` (until then, as upstream without one).
+- UI: Delete Series Folder on the delete page, Move Files on the edit page.

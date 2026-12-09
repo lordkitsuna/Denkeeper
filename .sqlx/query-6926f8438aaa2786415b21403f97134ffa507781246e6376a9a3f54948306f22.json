@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT s.id, s.title, s.sort_title, s.clean_title, s.original_title, s.title_slug,\n               s.status AS \"status: SeriesStatus\", s.overview, s.network, s.air_time, s.year, s.runtime,\n               s.first_aired, s.last_aired, s.certification, s.genres, s.original_country,\n               s.original_language, s.images, s.ratings, s.path,\n               (SELECT r.path FROM root_folders r WHERE starts_with(s.path, r.path || '/')\n                ORDER BY length(r.path) DESC LIMIT 1) AS root_folder,\n               s.series_type AS \"series_type: SeriesType\", s.season_folder, s.monitored,\n               s.monitor_new_items, s.use_scene_numbering, s.quality_profile_id, s.added,\n               coalesce(t.tags, '{}') AS \"tags!\",\n               o.kind AS \"season_type?\",\n               x.tmdb_id, x.tvdb_id, x.imdb_id, x.tvrage_id, x.tvmaze_id,\n               coalesce(x.mal_ids, '{}') AS \"mal_ids!\",\n               coalesce(x.anilist_ids, '{}') AS \"anilist_ids!\"\n        FROM series s\n        -- Grouped once each rather than looked up per series (D34).\n        LEFT JOIN (\n            SELECT series_id, array_agg(tag_id ORDER BY tag_id) AS tags\n            FROM series_tags\n            WHERE $1::int4[] IS NULL OR series_id = ANY($1)\n            GROUP BY series_id\n        ) t ON t.series_id = s.id\n        LEFT JOIN orderings o ON o.series_id = s.id AND o.is_display\n        LEFT JOIN (\n            SELECT series_id,\n                   min(external_id) FILTER (WHERE provider = 'tmdb') AS tmdb_id,\n                   min(external_id) FILTER (WHERE provider = 'tvdb') AS tvdb_id,\n                   min(external_id) FILTER (WHERE provider = 'imdb') AS imdb_id,\n                   min(external_id) FILTER (WHERE provider = 'tvrage') AS tvrage_id,\n                   min(external_id) FILTER (WHERE provider = 'tvmaze') AS tvmaze_id,\n                   array_agg(external_id ORDER BY external_id) FILTER (WHERE provider = 'mal')\n                       AS mal_ids,\n                   array_agg(external_id ORDER BY external_id) FILTER (WHERE provider = 'anilist')\n                       AS anilist_ids\n            FROM series_external_ids\n            WHERE $1::int4[] IS NULL OR series_id = ANY($1)\n            GROUP BY series_id\n        ) x ON x.series_id = s.id\n        WHERE $1::int4[] IS NULL OR s.id = ANY($1)\n        ORDER BY s.sort_title, s.id\n        ",
+  "query": "\n        SELECT s.id, s.title, s.sort_title, s.clean_title, s.original_title, s.title_slug,\n               s.status AS \"status: SeriesStatus\", s.overview, s.network, s.air_time, s.year, s.runtime,\n               s.first_aired, s.last_aired, s.certification, s.genres, s.original_country,\n               s.original_language, s.images, s.ratings, s.path, s.pending_path,\n               (SELECT r.path FROM root_folders r WHERE starts_with(s.path, r.path || '/')\n                ORDER BY length(r.path) DESC LIMIT 1) AS root_folder,\n               s.series_type AS \"series_type: SeriesType\", s.season_folder, s.monitored,\n               s.monitor_new_items, s.use_scene_numbering, s.quality_profile_id, s.added,\n               coalesce(t.tags, '{}') AS \"tags!\",\n               o.kind AS \"season_type?\",\n               x.tmdb_id, x.tvdb_id, x.imdb_id, x.tvrage_id, x.tvmaze_id,\n               coalesce(x.mal_ids, '{}') AS \"mal_ids!\",\n               coalesce(x.anilist_ids, '{}') AS \"anilist_ids!\"\n        FROM series s\n        -- Grouped once each rather than looked up per series (D34).\n        LEFT JOIN (\n            SELECT series_id, array_agg(tag_id ORDER BY tag_id) AS tags\n            FROM series_tags\n            WHERE $1::int4[] IS NULL OR series_id = ANY($1)\n            GROUP BY series_id\n        ) t ON t.series_id = s.id\n        LEFT JOIN orderings o ON o.series_id = s.id AND o.is_display\n        LEFT JOIN (\n            SELECT series_id,\n                   min(external_id) FILTER (WHERE provider = 'tmdb') AS tmdb_id,\n                   min(external_id) FILTER (WHERE provider = 'tvdb') AS tvdb_id,\n                   min(external_id) FILTER (WHERE provider = 'imdb') AS imdb_id,\n                   min(external_id) FILTER (WHERE provider = 'tvrage') AS tvrage_id,\n                   min(external_id) FILTER (WHERE provider = 'tvmaze') AS tvmaze_id,\n                   array_agg(external_id ORDER BY external_id) FILTER (WHERE provider = 'mal')\n                       AS mal_ids,\n                   array_agg(external_id ORDER BY external_id) FILTER (WHERE provider = 'anilist')\n                       AS anilist_ids\n            FROM series_external_ids\n            WHERE $1::int4[] IS NULL OR series_id = ANY($1)\n            GROUP BY series_id\n        ) x ON x.series_id = s.id\n        WHERE $1::int4[] IS NULL OR s.id = ANY($1)\n        ORDER BY s.sort_title, s.id\n        ",
   "describe": {
     "columns": [
       {
@@ -236,12 +236,23 @@
       },
       {
         "ordinal": 21,
+        "name": "pending_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "pending_path"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
         "name": "root_folder",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 22,
+        "ordinal": 23,
         "name": "series_type: SeriesType",
         "type_info": "Text",
         "origin": {
@@ -252,7 +263,7 @@
         }
       },
       {
-        "ordinal": 23,
+        "ordinal": 24,
         "name": "season_folder",
         "type_info": "Bool",
         "origin": {
@@ -263,7 +274,7 @@
         }
       },
       {
-        "ordinal": 24,
+        "ordinal": 25,
         "name": "monitored",
         "type_info": "Bool",
         "origin": {
@@ -274,7 +285,7 @@
         }
       },
       {
-        "ordinal": 25,
+        "ordinal": 26,
         "name": "monitor_new_items",
         "type_info": "Text",
         "origin": {
@@ -285,7 +296,7 @@
         }
       },
       {
-        "ordinal": 26,
+        "ordinal": 27,
         "name": "use_scene_numbering",
         "type_info": "Bool",
         "origin": {
@@ -296,7 +307,7 @@
         }
       },
       {
-        "ordinal": 27,
+        "ordinal": 28,
         "name": "quality_profile_id",
         "type_info": "Int4",
         "origin": {
@@ -307,7 +318,7 @@
         }
       },
       {
-        "ordinal": 28,
+        "ordinal": 29,
         "name": "added",
         "type_info": "Timestamptz",
         "origin": {
@@ -318,13 +329,13 @@
         }
       },
       {
-        "ordinal": 29,
+        "ordinal": 30,
         "name": "tags!",
         "type_info": "Int4Array",
         "origin": "Expression"
       },
       {
-        "ordinal": 30,
+        "ordinal": 31,
         "name": "season_type?",
         "type_info": "Text",
         "origin": {
@@ -335,43 +346,43 @@
         }
       },
       {
-        "ordinal": 31,
+        "ordinal": 32,
         "name": "tmdb_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 32,
+        "ordinal": 33,
         "name": "tvdb_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 33,
+        "ordinal": 34,
         "name": "imdb_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 34,
+        "ordinal": 35,
         "name": "tvrage_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 35,
+        "ordinal": 36,
         "name": "tvmaze_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 36,
+        "ordinal": 37,
         "name": "mal_ids!",
         "type_info": "TextArray",
         "origin": "Expression"
       },
       {
-        "ordinal": 37,
+        "ordinal": 38,
         "name": "anilist_ids!",
         "type_info": "TextArray",
         "origin": "Expression"
@@ -404,6 +415,7 @@
       false,
       true,
       false,
+      true,
       null,
       false,
       false,
@@ -423,5 +435,5 @@
       null
     ]
   },
-  "hash": "4dfc443693d5255ffce274c523ecc68f3dc4fc29ea004a421242b4d480acf958"
+  "hash": "6926f8438aaa2786415b21403f97134ffa507781246e6376a9a3f54948306f22"
 }
