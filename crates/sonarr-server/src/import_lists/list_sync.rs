@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 use serde_json::Value;
 use sonarr_db::commands::{Command, CommandError, HandlerResult, Trigger};
 use sonarr_db::import_lists::{self, ExclusionRow, ImportListRow, LibrarySeries};
-use sonarr_db::library::{MonitorType, PendingAdd, SeasonChoice};
+use sonarr_db::library::{MonitorType, PendingAdd, SeasonChoice, SeriesType};
 use sonarr_db::sqlx::PgPool;
 use sonarr_metadata::tmdb::{TmdbClient, TmdbError};
 
@@ -42,7 +42,7 @@ pub async fn import_list_sync(
     tmdb: Option<&TmdbClient>,
     command: &Command,
 ) -> HandlerResult {
-    let tmdb = tmdb.ok_or_else(|| CommandError::new(NO_TMDB_KEY))?;
+    let tmdb = tmdb.ok_or_else(|| CommandError::new(NO_TMDB_KEY.to_owned()))?;
     let lists = import_lists::import_lists(pool).await.map_err(database)?;
     let (chosen, due): (Vec<ImportListRow>, Due) = match definition_id(&command.body) {
         Some(id) => (
@@ -249,7 +249,7 @@ fn choices(series: &Pending) -> AddChoices {
         path: String::new(),
         root_folder_path: options.root_folder_path.clone(),
         tvdb_id: series.tvdb_id.max(0).into(),
-        series_type: sonarr_api::parse_series_type(&options.series_type).unwrap_or_default(),
+        series_type: sonarr_api::parse_series_type(&options.series_type).unwrap_or(SeriesType::Standard),
         quality_profile_id: options.quality_profile_id,
         monitored: options.should_monitor != "none",
         season_folder: options.season_folder,

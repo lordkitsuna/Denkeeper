@@ -11,6 +11,7 @@ use sonarr_db::sqlx::PgPool;
 use sonarr_metadata::tmdb::TmdbClient;
 
 use crate::downloads;
+use crate::import_lists;
 use crate::logs::log_files::LogFiles;
 use crate::search::{rss_sync, search_commands};
 
@@ -50,6 +51,17 @@ pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
         async move { refresh(&pool, tmdb.as_deref(), &command).await }
     });
     // D35: importing a Sonarr database; the report is the message.
+    // Upstream's `ImportListSyncCommand` (D47): every list due, or the
+    // one named by `definitionId`.
+    let list_pool = pool.clone();
+    let list_tmdb = tmdb.clone();
+    registry.register("ImportListSync", CommandFlags::default(), move |command| {
+        let pool = list_pool.clone();
+        let tmdb = list_tmdb.clone();
+        async move {
+            import_lists::list_sync::import_list_sync(&pool, tmdb.as_deref(), &command).await
+        }
+    });
     let import_pool = pool.clone();
     registry.register("ImportSonarr", refresh_flags, move |command| {
         let pool = import_pool.clone();

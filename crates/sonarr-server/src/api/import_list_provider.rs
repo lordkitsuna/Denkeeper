@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sonarr_api::{parse_monitor, parse_new_item_monitor, parse_series_type};
 use sonarr_db::SaveProviderError;
+use sonarr_db::commands::{self, Priority, Trigger};
 use sonarr_db::import_lists::{self, ImportListDefinition};
 use sonarr_db::library;
 use sonarr_db::profiles;
@@ -19,6 +20,7 @@ use crate::api::api_state::ApiState;
 use crate::api::provider_routes::{Definition, ProviderImplementation, ProviderKind};
 use crate::api::series_add::Failures;
 use crate::disk;
+use crate::import_lists::library_clean;
 
 pub(crate) struct ImportLists;
 
@@ -376,6 +378,28 @@ impl ProviderKind for ImportLists {
 
     async fn delete(pool: &PgPool, ids: &[i32]) -> Result<(), ApiError> {
         import_lists::delete_import_lists(pool, ids).await?;
+        // Upstream's `ProviderDeletedEvent` handler: the lists left may
+        // now all have synced, so the clean library may be due (D47).
+        let lists = import_lists::import_lists(pool).await?;
+        library_clean::try_clean_library(pool, &lists).await?;
+        Ok(())
+    }
+
+    /// Upstream's `ImportListUpdatedHandler`: a changed list syncs now.
+    async fn updated(api: &ApiState, id: i32) -> Result<(), ApiError> {
+        let mut command = api
+            .registry
+            .new_command(
+                "ImportListSync",
+                json!({"definitionId": id}),
+                Priority::Normal,
+                Trigger::Unspecified,
+            )
+            .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
+        command.send_updates_to_client = true;
+        // Upstream's `UpdateScheduledTask => !DefinitionId.HasValue`.
+        command.update_scheduled_task = false;
+        commands::push(&api.pool, &command).await?;
         Ok(())
     }
 

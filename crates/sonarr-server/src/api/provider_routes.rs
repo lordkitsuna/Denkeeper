@@ -130,6 +130,12 @@ pub(crate) trait ProviderKind: Send + Sync + 'static {
         name: &str,
         definition: &Definition<Self::Options>,
     ) -> impl Future<Output = Value> + Send;
+
+    /// After a `PUT` changed a provider (upstream's
+    /// `ProviderUpdatedEvent`); nothing by default.
+    fn updated(_api: &ApiState, _id: i32) -> impl Future<Output = Result<(), ApiError>> + Send {
+        async { Ok(()) }
+    }
 }
 
 /// Upstream's `SkipValidation`.
@@ -286,6 +292,7 @@ pub async fn update<K: ProviderKind>(
         if !updated {
             return Err(ApiError::NotFound);
         }
+        K::updated(&api, id).await?;
     }
     let stored = K::get(&api.pool, id).await?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::ACCEPTED, Json(resource::<K>(id, &stored))).into_response())

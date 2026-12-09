@@ -25,6 +25,9 @@ const TASKS: &[(&str, i32, Priority)] = &[
     // Upstream checks on events and every six hours; with checks this
     // cheap, every five minutes catches changes for notifications (D37).
     ("CheckHealth", 5, Priority::Low),
+    // Upstream's `ImportListSyncCommand` every 5 minutes; each list is
+    // only fetched once its own minimum refresh interval passed (D47).
+    ("ImportListSync", 5, Priority::Low),
 ];
 
 /// Registers the tasks, then pushes each when due until `stopped` resolves.
