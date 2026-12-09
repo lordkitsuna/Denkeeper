@@ -129,6 +129,12 @@ async fn poll_client(
     downloads::apply_poll(pool, client.id, &definition.protocol, &updates).await?;
     crate::downloads::failed::process_failed(pool, client.id).await?;
     crate::import::import_download::process_imports(pool, client.id).await?;
+    crate::notifications::manual_interaction::announce_blocked(
+        pool,
+        client.id,
+        &definition.implementation,
+    )
+    .await?;
     // Upstream's `RemoveCompletedDownloads`: an imported download goes from
     // the client once the client allows it (seed goal reached); the next
     // poll finds it gone.

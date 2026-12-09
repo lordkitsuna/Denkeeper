@@ -248,12 +248,81 @@ pub async fn import_download(
         }
     }
     if messages.is_empty() {
-        downloads::set_import_outcome(pool, tracked.id, "imported", "ok", &[]).await?;
+        let imported_ids: HashSet<i32> = rows
+            .iter()
+            .filter(|row| row.state == "imported")
+            .filter_map(|row| row.episode_file_id)
+            .collect();
+        let files: Vec<&StoredFile> = stored
+            .iter()
+            .filter(|file| imported_ids.contains(&file.id))
+            .collect();
+        let client_type = downloads::download_client(pool, tracked.download_client_id)
+            .await?
+            .map(|client| client.definition.implementation);
+        let mut connection = pool.acquire().await?;
+        let mut transaction = connection.begin().await?;
+        downloads::set_import_outcome(&mut *transaction, tracked.id, "imported", "ok", &[]).await?;
+        if !files.is_empty() {
+            let notice = import_complete_notice(
+                &mut transaction,
+                tracked,
+                series_id,
+                Path::new(&series_path),
+                &files,
+                &grabbed,
+                client_type,
+            )
+            .await?;
+            notice_builder::queue(&mut transaction, &notice).await?;
+        }
+        transaction.commit().await?;
         tracing::info!(title = %tracked.view.title, "download imported");
         Ok(true)
     } else {
         block(pool, tracked, messages).await
     }
+}
+
+/// Upstream's `DownloadCompletedEvent` notice: every file the download
+/// gave, where it came from and where it went.
+async fn import_complete_notice(
+    connection: &mut sqlx::PgConnection,
+    tracked: &TrackedDownload,
+    series_id: i32,
+    series_path: &Path,
+    files: &[&StoredFile],
+    grabbed: &[sonarr_db::history::HistoryEntry],
+    client_type: Option<String>,
+) -> Result<sonarr_notifications::Notice, sqlx::Error> {
+    let mut episode_ids: Vec<i32> = files
+        .iter()
+        .flat_map(|file| file.episode_ids.iter().copied())
+        .collect();
+    episode_ids.sort_unstable();
+    episode_ids.dedup();
+    let mut notice =
+        notice_builder::series_notice(connection, Event::ImportComplete, series_id, &episode_ids)
+            .await?;
+    notice.files = files
+        .iter()
+        .map(|file| notice_builder::stored_notice_file(series_path, file))
+        .collect();
+    let paths: Vec<String> = notice.files.iter().map(|file| file.path.clone()).collect();
+    notice.destination_path = notice_builder::common_folder(&paths);
+    notice.source_path = Some(tracked.view.output_path.clone());
+    notice.release = Some(notice_builder::download_release(
+        &tracked.view.title,
+        tracked.indexer.as_deref(),
+        tracked.view.total_size,
+        grabbed,
+    ));
+    notice.download = Some(NoticeDownload {
+        client: Some(tracked.download_client_name.clone()),
+        client_type,
+        download_id: Some(tracked.view.download_id.clone()),
+    });
+    Ok(notice)
 }
 
 fn display_name(file: &FoundFile) -> String {
@@ -527,7 +596,7 @@ impl Placement<'_> {
         });
         notice.replaced_files = replaced
             .iter()
-            .map(|old| stored_notice_file(series_path, old))
+            .map(|old| notice_builder::stored_notice_file(series_path, old))
             .collect();
         notice.release = Some(NoticeRelease {
             title: tracked.view.title.clone(),
@@ -541,39 +610,22 @@ impl Placement<'_> {
             download_id: Some(tracked.view.download_id.clone()),
         });
         notice_builder::queue(&mut transaction, &notice).await?;
+        // Upstream's `EpisodeFileDeletedEvent` with reason `Upgrade`, one per
+        // replaced file that still covered an episode.
+        for old in replaced.iter().filter(|old| !old.episode_ids.is_empty()) {
+            let mut deleted = notice_builder::series_notice(
+                &mut transaction,
+                Event::EpisodeFileDeleteForUpgrade,
+                self.judge.info.id,
+                &old.episode_ids,
+            )
+            .await?;
+            deleted.file = Some(notice_builder::stored_notice_file(series_path, old));
+            deleted.delete_reason = Some("Upgrade".to_owned());
+            notice_builder::queue(&mut transaction, &deleted).await?;
+        }
         transaction.commit().await?;
         Ok(file_id)
-    }
-}
-
-/// A file being replaced, as a notification describes it.
-fn stored_notice_file(series_path: &Path, file: &StoredFile) -> NoticeFile {
-    let quality = &file.quality["quality"];
-    NoticeFile {
-        id: file.id,
-        relative_path: file.relative_path.clone(),
-        path: series_path
-            .join(&file.relative_path)
-            .to_string_lossy()
-            .into_owned(),
-        quality: quality["name"]
-            .as_str()
-            .map(str::to_owned)
-            .or_else(|| {
-                quality["id"]
-                    .as_i64()
-                    .and_then(|id| i32::try_from(id).ok())
-                    .and_then(sonarr_parser::quality::Quality::by_id)
-                    .map(|found| found.name.to_owned())
-            })
-            .unwrap_or_default(),
-        quality_version: file.quality["revision"]["version"]
-            .as_i64()
-            .and_then(|version| i32::try_from(version).ok())
-            .unwrap_or(1),
-        release_group: file.release_group.clone(),
-        size: file.size,
-        ..NoticeFile::default()
     }
 }
 

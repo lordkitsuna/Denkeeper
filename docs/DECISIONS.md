@@ -797,3 +797,13 @@ Upstream calls them notifications; API v5 calls them connections
   the issues last announced (migration 29); as upstream, only a source
   that starts or stops failing is announced, and nothing in the first
   15 minutes after startup.
+- Import complete, file delete, manual interaction (13b2), as upstream:
+  import complete is queued with the `imported` state, listing every file
+  the download gave, the common folder they went to, and the release from
+  the grab's history (else the client's title). A file replaced by an
+  upgrade is `EpisodeFileDeleteForUpgrade` (needs both delete events on),
+  one missing at a disk scan `EpisodeFileDelete` with `MissingFromDisk`;
+  files with no episodes are not announced. A blocked download is
+  announced once: upstream keeps `HasNotifiedManualInteractionRequired`
+  in memory, here it is a column (migration 30) so a restart doesn't
+  announce it again.

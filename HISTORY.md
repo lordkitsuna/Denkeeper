@@ -829,3 +829,21 @@ the completing refresh), `CheckHealth` (every 5 minutes, grace 15).
 Tests: embeds and payloads; fan-out rules and lease/retry/trim in
 PostgreSQL; an API test where a grab, health changes and a series delete
 reach a fake Discord, including a retry after a 502.
+
+## 2026-12-08: Step 13b2, the other notification events (cloud session)
+`Notice` gained files, source and destination paths, a delete reason and
+the blocked download's title, size, status and messages. Discord embeds
+(`Import Complete`, `Episode Deleted`, `Manual interaction needed`, with
+upstream's import and manual-interaction field choices) and Webhook
+payloads (`Download` for import complete, as upstream;
+`EpisodeFileDelete` with a camelCase `deleteReason`;
+`ManualInteractionRequired` with `downloadInfo` and status messages).
+Producers: import complete in the transaction that marks the download
+imported; upgrade deletes in the import's transaction; missing files in
+the disk scan's (now transactional) delete; blocked downloads after each
+poll, claimed once through migration 30's
+`manual_interaction_notified`. `notice_builder` gained
+`stored_notice_file`, `download_release` (grab history, else the title)
+and `common_folder`. Tests: the new embeds and payloads; API tests where
+an import, an upgrade, a disk scan and a blocked pack queue the right
+notices, and one import complete reaches a fake Webhook.

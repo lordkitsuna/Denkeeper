@@ -178,6 +178,11 @@ pub(crate) fn message(
         Event::Download | Event::Upgrade => import(settings, notice, instance_name)?,
         Event::SeriesAdd | Event::SeriesDelete => series_change(settings, notice, instance_name)?,
         Event::HealthIssue | Event::HealthRestored => health(settings, notice, instance_name)?,
+        Event::ImportComplete => import_complete(settings, notice, instance_name)?,
+        Event::EpisodeFileDelete | Event::EpisodeFileDeleteForUpgrade => {
+            file_delete(settings, notice, instance_name)?
+        }
+        Event::ManualInteractionRequired => manual_interaction(settings, notice, instance_name),
         _ => return None,
     };
     Some(payload(settings, None, vec![embed]))
@@ -329,6 +334,152 @@ fn series_change(
     });
     images(&mut embed, series, &chosen, 11, 12);
     Some(embed)
+}
+
+/// Upstream's `OnImportComplete`.
+fn import_complete(
+    settings: &Map<String, Value>,
+    notice: &Notice,
+    instance_name: &str,
+) -> Option<Value> {
+    let series = notice.series.as_ref()?;
+    let chosen = selected(settings, "importFields");
+    let release = notice.release.clone().unwrap_or_default();
+    let mut embed = base_embed(settings, instance_name, notice);
+    embed["url"] = json!(format!(
+        "http://thetvdb.com/?tab=series&id={}",
+        series.tvdb_id
+    ));
+    embed["description"] = json!("Import Complete");
+    embed["title"] = json!(title(series, &notice.episodes));
+    embed["color"] = json!(colors::SUCCESS);
+    images(&mut embed, series, &chosen, 11, 12);
+    let size = if release.size > 0 {
+        release.size
+    } else {
+        notice.files.iter().map(|file| file.size).sum()
+    };
+    let fields: Vec<Value> = chosen
+        .iter()
+        .filter_map(|choice| match choice {
+            0 => field("Overview", overview(&notice.episodes), false),
+            1 => field("Rating", series.rating.to_string(), false),
+            2 => field(
+                "Genres",
+                series
+                    .genres
+                    .iter()
+                    .take(5)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                false,
+            ),
+            3 => field("Quality", release.quality.clone(), true),
+            5 => field(
+                "Group",
+                release.release_group.clone().unwrap_or_default(),
+                false,
+            ),
+            6 => field("Size", bytes(size), true),
+            9 => field("Links", links(series), false),
+            10 => field("Release", format!("```{}```", release.title), false),
+            _ => None,
+        })
+        .collect();
+    embed["fields"] = Value::Array(fields);
+    Some(embed)
+}
+
+/// Upstream's `OnEpisodeFileDelete`.
+fn file_delete(
+    settings: &Map<String, Value>,
+    notice: &Notice,
+    instance_name: &str,
+) -> Option<Value> {
+    let series = notice.series.as_ref()?;
+    let file = notice.file.clone().unwrap_or_default();
+    let mut embed = base_embed(settings, instance_name, notice);
+    embed["url"] = json!(format!(
+        "http://thetvdb.com/?tab=series&id={}",
+        series.tvdb_id
+    ));
+    embed["title"] = json!(title(series, &notice.episodes));
+    embed["description"] = json!("Episode Deleted");
+    embed["color"] = json!(colors::DANGER);
+    embed["fields"] = json!([
+        {"name": "Reason", "value": notice.delete_reason.clone().unwrap_or_default()},
+        {"name": "File name", "value": format!("```{}```", file.path)},
+    ]);
+    Some(embed)
+}
+
+/// Upstream's `OnManualInteractionRequired`: the series may be unknown.
+fn manual_interaction(
+    settings: &Map<String, Value>,
+    notice: &Notice,
+    instance_name: &str,
+) -> Value {
+    let series = notice.series.as_ref();
+    let release = notice.release.clone().unwrap_or_default();
+    let chosen = selected(settings, "manualInteractionFields");
+    let mut embed = base_embed(settings, instance_name, notice);
+    if let Some(series) = series.filter(|series| series.tvdb_id > 0) {
+        embed["url"] = json!(format!(
+            "http://thetvdb.com/?tab=series&id={}",
+            series.tvdb_id
+        ));
+    }
+    embed["description"] = json!("Manual interaction needed");
+    if let Some(series) = series {
+        embed["title"] = json!(title(series, &notice.episodes));
+        images(&mut embed, series, &chosen, 8, 9);
+    }
+    embed["color"] = json!(colors::STANDARD);
+    let fields: Vec<Value> = chosen
+        .iter()
+        .filter_map(|choice| match choice {
+            0 => field("Overview", overview(&notice.episodes), false),
+            1 => field(
+                "Rating",
+                series.map(|s| s.rating.to_string()).unwrap_or_default(),
+                false,
+            ),
+            2 => field(
+                "Genres",
+                series
+                    .map(|s| {
+                        s.genres
+                            .iter()
+                            .take(5)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default(),
+                false,
+            ),
+            3 => field("Quality", release.quality.clone(), true),
+            4 => field(
+                "Group",
+                release.release_group.clone().unwrap_or_default(),
+                false,
+            ),
+            5 => field("Size", bytes(notice.download_size.unwrap_or(0)), true),
+            6 => field("Links", series.map(links).unwrap_or_default(), false),
+            7 => field(
+                "Download",
+                format!(
+                    "```{}```",
+                    notice.download_title.clone().unwrap_or_default()
+                ),
+                false,
+            ),
+            _ => None,
+        })
+        .collect();
+    embed["fields"] = Value::Array(fields);
+    embed
 }
 
 fn health(settings: &Map<String, Value>, notice: &Notice, instance_name: &str) -> Option<Value> {
@@ -502,6 +653,70 @@ mod tests {
             embed["description"],
             "The following issue is now resolved: Empty root folder: /tv"
         );
+    }
+
+    #[test]
+    fn deletes_name_the_reason_and_file() {
+        let mut notice = Notice::new(Event::EpisodeFileDelete);
+        notice.series = Some(series());
+        notice.episodes = vec![episode(1, 1, "Crush")];
+        notice.delete_reason = Some("Upgrade".to_owned());
+        notice.file = Some(NoticeFile {
+            path: "/tv/Kim Possible/Season 01/e01.mkv".to_owned(),
+            ..NoticeFile::default()
+        });
+        let embed = message(&Map::new(), &notice, "x").unwrap()["embeds"][0].clone();
+        assert_eq!(embed["description"], "Episode Deleted");
+        assert_eq!(embed["fields"][0]["value"], "Upgrade");
+        assert_eq!(
+            embed["fields"][1]["value"],
+            "```/tv/Kim Possible/Season 01/e01.mkv```"
+        );
+    }
+
+    #[test]
+    fn manual_interaction_works_without_a_series() {
+        let mut notice = Notice::new(Event::ManualInteractionRequired);
+        notice.download_title = Some("Unknown.Show.S01E01".to_owned());
+        notice.download_size = Some(1_073_741_824);
+        let embed = message(
+            &settings("manualInteractionFields", &[5, 7, 6]),
+            &notice,
+            "x",
+        )
+        .unwrap()["embeds"][0]
+            .clone();
+        assert_eq!(embed["description"], "Manual interaction needed");
+        assert!(embed.get("url").is_none());
+        let names: Vec<&str> = embed["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["Size", "Download"]);
+        assert_eq!(embed["fields"][0]["value"], "1 GB");
+    }
+
+    #[test]
+    fn import_complete_sums_the_files_without_a_release_size() {
+        let mut notice = Notice::new(Event::ImportComplete);
+        notice.series = Some(series());
+        notice.episodes = vec![episode(1, 1, "Crush")];
+        notice.files = vec![
+            NoticeFile {
+                size: 524_288_000,
+                ..NoticeFile::default()
+            },
+            NoticeFile {
+                size: 524_288_000,
+                ..NoticeFile::default()
+            },
+        ];
+        let embed =
+            message(&settings("importFields", &[6]), &notice, "x").unwrap()["embeds"][0].clone();
+        assert_eq!(embed["description"], "Import Complete");
+        assert_eq!(embed["fields"][0]["value"], "1000 MB");
     }
 
     #[test]

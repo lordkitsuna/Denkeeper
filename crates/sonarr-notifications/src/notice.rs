@@ -34,6 +34,28 @@ pub struct Notice {
     pub deleted_files: bool,
     #[serde(default)]
     pub health: Option<NoticeHealth>,
+    /// Import complete: every file the download gave.
+    #[serde(default)]
+    pub files: Vec<NoticeFile>,
+    /// Import complete: where the download was, and the series folder.
+    #[serde(default)]
+    pub source_path: Option<String>,
+    #[serde(default)]
+    pub destination_path: Option<String>,
+    /// Episode file delete: upstream's `DeleteMediaFileReason` name
+    /// (`Upgrade`, `MissingFromDisk`, `Manual`).
+    #[serde(default)]
+    pub delete_reason: Option<String>,
+    /// Manual interaction: the download as the client shows it, and why it
+    /// is blocked (`[{title, messages}]`).
+    #[serde(default)]
+    pub download_title: Option<String>,
+    #[serde(default)]
+    pub download_size: Option<i64>,
+    #[serde(default)]
+    pub download_status: Option<String>,
+    #[serde(default)]
+    pub status_messages: Vec<Value>,
 }
 
 impl Notice {
@@ -51,6 +73,14 @@ impl Notice {
             download: None,
             deleted_files: false,
             health: None,
+            files: Vec::new(),
+            source_path: None,
+            destination_path: None,
+            delete_reason: None,
+            download_title: None,
+            download_size: None,
+            download_status: None,
+            status_messages: Vec::new(),
         }
     }
 

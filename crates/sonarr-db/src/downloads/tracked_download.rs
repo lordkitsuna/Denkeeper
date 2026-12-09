@@ -444,6 +444,26 @@ pub async fn record_grab(
     Ok(id)
 }
 
+/// Marks the download's manual-interaction notice as sent. False when it
+/// already was: upstream announces a blocked download once.
+///
+/// # Errors
+/// A database error.
+pub async fn claim_manual_interaction_notice(
+    executor: impl sqlx::PgExecutor<'_>,
+    id: i32,
+) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query!(
+        "UPDATE tracked_downloads SET manual_interaction_notified = true
+         WHERE id = $1 AND NOT manual_interaction_notified",
+        id
+    )
+    .execute(executor)
+    .await?
+    .rows_affected()
+        == 1)
+}
+
 /// An import's outcome: the state, status and the messages the queue shows
 /// (upstream's `TrackedDownloadStatusMessage` list).
 pub async fn set_import_outcome(

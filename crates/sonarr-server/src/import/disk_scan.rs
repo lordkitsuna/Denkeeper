@@ -12,6 +12,8 @@ use sonarr_parser::language::Language;
 use sonarr_parser::title_parser::parse_path;
 
 use crate::import::media_files::list_video_files;
+use crate::notifications::notice_builder;
+use sonarr_notifications::Event;
 
 /// What a scan changed.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -72,8 +74,29 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         .map(|file| file.id)
         .collect();
     if !gone.is_empty() {
+        // Upstream's `MediaFileTableCleanupService`: each file goes with
+        // reason `MissingFromDisk`, and connections hear of it.
+        let mut connection = pool.acquire().await?;
+        let mut transaction = connection.begin().await?;
         result.removed =
-            usize::try_from(library::delete_episode_files(pool, &gone).await?).unwrap_or(0);
+            usize::try_from(library::delete_episode_files(&mut *transaction, &gone).await?)
+                .unwrap_or(0);
+        for file in stored
+            .iter()
+            .filter(|file| gone.contains(&file.id) && !file.episode_ids.is_empty())
+        {
+            let mut notice = notice_builder::series_notice(
+                &mut transaction,
+                Event::EpisodeFileDelete,
+                series_id,
+                &file.episode_ids,
+            )
+            .await?;
+            notice.file = Some(notice_builder::stored_notice_file(Path::new(&path), file));
+            notice.delete_reason = Some("MissingFromDisk".to_owned());
+            notice_builder::queue(&mut transaction, &notice).await?;
+        }
+        transaction.commit().await?;
     }
 
     let Some(series_library) = library::series_library(pool, series_id).await? else {

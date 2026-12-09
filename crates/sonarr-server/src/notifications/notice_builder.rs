@@ -3,8 +3,12 @@
 
 use serde_json::Value;
 use sonarr_db::connections::{self, EpisodeForNotice, NewNotification, SeriesForNotice};
+use sonarr_db::history::HistoryEntry;
+use sonarr_db::library::StoredFile;
 use sonarr_db::sqlx::{self, PgConnection};
-use sonarr_notifications::{Event, Notice, NoticeEpisode, NoticeSeries};
+use sonarr_notifications::{Event, Notice, NoticeEpisode, NoticeFile, NoticeRelease, NoticeSeries};
+use sonarr_parser::title_parser::parse_title;
+use std::path::Path;
 
 fn number(id: Option<&str>) -> i64 {
     id.and_then(|id| id.parse().ok()).unwrap_or(0)
@@ -46,6 +50,104 @@ fn episode(row: EpisodeForNotice) -> NoticeEpisode {
         tvdb_id: number(row.tvdb_id.as_deref()),
         finale_type: row.finale_type,
     }
+}
+
+/// A quality's name from an API v5 `QualityModel`, by id when the name
+/// isn't stored.
+fn quality_name(model: &Value) -> String {
+    let quality = &model["quality"];
+    quality["name"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| {
+            quality["id"]
+                .as_i64()
+                .and_then(|id| i32::try_from(id).ok())
+                .and_then(sonarr_parser::quality::Quality::by_id)
+                .map(|found| found.name.to_owned())
+        })
+        .unwrap_or_default()
+}
+
+fn quality_version(model: &Value) -> i32 {
+    model["revision"]["version"]
+        .as_i64()
+        .and_then(|version| i32::try_from(version).ok())
+        .unwrap_or(1)
+}
+
+/// A library file as a notification describes it.
+pub fn stored_notice_file(series_path: &Path, file: &StoredFile) -> NoticeFile {
+    NoticeFile {
+        id: file.id,
+        relative_path: file.relative_path.clone(),
+        path: series_path
+            .join(&file.relative_path)
+            .to_string_lossy()
+            .into_owned(),
+        quality: quality_name(&file.quality),
+        quality_version: quality_version(&file.quality),
+        release_group: file.release_group.clone(),
+        size: file.size,
+        ..NoticeFile::default()
+    }
+}
+
+/// The release behind a download: upstream's `GrabbedReleaseInfo` from the
+/// grab's history when there is one, else what the client shows, with the
+/// quality and group read from the title.
+pub fn download_release(
+    title: &str,
+    indexer: Option<&str>,
+    size: i64,
+    grabs: &[HistoryEntry],
+) -> NoticeRelease {
+    let mut release = grabs.first().map_or_else(
+        || NoticeRelease {
+            title: title.to_owned(),
+            indexer: indexer.map(str::to_owned),
+            size,
+            ..NoticeRelease::default()
+        },
+        |grab| {
+            let text = |key: &str| grab.data[key].as_str().map(str::to_owned);
+            NoticeRelease {
+                title: grab.source_title.clone(),
+                indexer: text("indexer"),
+                size: text("size")
+                    .and_then(|size| size.parse().ok())
+                    .unwrap_or(size),
+                quality: quality_name(&grab.quality),
+                quality_version: quality_version(&grab.quality),
+                release_group: text("releaseGroup"),
+                ..NoticeRelease::default()
+            }
+        },
+    );
+    if let Some(parsed) = parse_title(title) {
+        if release.quality.is_empty() {
+            release.quality = parsed.quality.quality.name.to_owned();
+            release.quality_version = parsed.quality.revision.version;
+        }
+        if release.release_group.is_none() {
+            release.release_group = parsed.release_group;
+        }
+    }
+    release
+}
+
+/// The longest folder every path is under (upstream's
+/// `GetLongestCommonPath`).
+pub fn common_folder(paths: &[String]) -> Option<String> {
+    let mut parts: Vec<&str> = paths.first()?.split('/').collect();
+    parts.pop();
+    for path in &paths[1..] {
+        let other: Vec<&str> = path.split('/').collect();
+        let same = parts.iter().zip(&other).take_while(|(a, b)| a == b).count();
+        parts.truncate(same);
+    }
+    let joined = parts.join("/");
+    (!joined.is_empty()).then_some(joined)
 }
 
 /// A notice of `event` about a series and some of its episodes, as they
@@ -116,6 +218,37 @@ pub async fn queue(connection: &mut PgConnection, notice: &Notice) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn common_folders() {
+        let paths = |list: &[&str]| list.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            common_folder(&paths(&[
+                "/tv/Fargo/Season 01/a.mkv",
+                "/tv/Fargo/Season 02/b.mkv"
+            ]))
+            .as_deref(),
+            Some("/tv/Fargo")
+        );
+        assert_eq!(
+            common_folder(&paths(&["/tv/Fargo/Season 01/a.mkv"])).as_deref(),
+            Some("/tv/Fargo/Season 01")
+        );
+        assert_eq!(common_folder(&[]), None);
+    }
+
+    #[test]
+    fn a_release_without_a_grab_reads_the_title() {
+        let release = download_release(
+            "Fargo.S01E01.1080p.WEB-DL.x264-GRP",
+            Some("Jackett"),
+            7,
+            &[],
+        );
+        assert_eq!(release.quality, "WEBDL-1080p");
+        assert_eq!(release.release_group.as_deref(), Some("GRP"));
+        assert_eq!(release.size, 7);
+    }
 
     #[test]
     fn series_rows_become_notice_series() {
