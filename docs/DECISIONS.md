@@ -1071,3 +1071,34 @@ Step 16c2: the naming settings (D42) name what sonarr-rs writes.
 - The fixed `Season {season}` helper and the default-only series folder
   name are gone; `CleanFileName` with defaults stays for torrent and NZB
   file names.
+
+## D44. Renaming files (2026-12-09)
+Step 16c3, the end of step 16c. Upstream's `RenameEpisodeFileService`,
+the rename half of `EpisodeFileMovingService`, the v5
+`RenameEpisodeController` and the Organize modal.
+- The preview (`/api/v5/rename?seriesId=&seasonNumber=`, `/rename/bulk?
+  seriesIds=`) lists each stored file whose path under the series folder
+  would change, with upstream's order and resource (the id is the file's).
+  Names come from the naming settings as an import's would (D43), with the
+  file's stored scene name, group and quality and the custom formats it
+  matches now. A series that doesn't exist is a 404 on the single route
+  (upstream's lookup throws); the bulk route needs positive ids (400) and
+  leaves out ids that don't exist. A file's season is its first episode's
+  in the display ordering. No release hash is stored, so `{Release Hash}`
+  is empty for stored files.
+- `RenameFiles` (`seriesId`, `files`) and `RenameSeries` (`seriesIds`)
+  run as upstream's: a file already in place is left; one whose
+  destination is taken (other than by itself in another letter case) is
+  skipped with a warning; folders are made as needed and folders left
+  empty under the series folder are removed. Each move is renamed on disk
+  first, then recorded in one transaction (the new path and
+  `episodeFileRenamed` history per episode, with upstream's data); a
+  failed record puts the file back. The command's message is upstream's
+  last progress line.
+- The `Rename` connection event is sent: the webhook's `renamedEpisodeFiles`
+  (each file with `previousRelativePath` and `previousPath`) and Discord's
+  "Renamed" message with the series title, as upstream's.
+- UI: the series page has Organize, which lists the renames with
+  checkboxes and queues `RenameFiles`; it says when renaming is off.
+- Download imports now report the custom formats they matched in their
+  notices.

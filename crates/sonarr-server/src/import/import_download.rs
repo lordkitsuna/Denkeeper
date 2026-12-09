@@ -670,8 +670,13 @@ impl Placement<'_> {
             date_added: Some(chrono::Utc::now()),
             languages: languages.as_array().cloned().unwrap_or_default(),
             source_path: Some(decision.file.path.to_string_lossy().into_owned()),
-            custom_formats: Vec::new(),
+            custom_formats: decision
+                .custom_formats
+                .iter()
+                .map(|(_, name)| name.clone())
+                .collect(),
             custom_format_score: decision.format_score,
+            ..NoticeFile::default()
         });
         notice.replaced_files = replaced
             .iter()

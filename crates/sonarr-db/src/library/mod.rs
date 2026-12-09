@@ -22,6 +22,7 @@ pub use episode::{
 pub use episode_file::{
     Coverage, FileQuality, ImportedFile, NewEpisodeFile, StoredFile, delete_episode_files,
     episode_file_qualities, insert_episode_file, replace_episode_files, series_files,
+    set_episode_file_path,
 };
 pub use library_view::{
     EpisodeFilter, EpisodeView, SeasonStatistics, SeasonTypeView, SeasonView, SeriesView,

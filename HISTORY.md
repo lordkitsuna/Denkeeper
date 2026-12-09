@@ -1015,3 +1015,12 @@ name now follows upstream's `SceneNameCalculator`. New series folders,
 the lookup's folder and the series-folder-as-root-folder check use the
 series folder format. Tests: scene names, a renamed import into a custom
 season folder, a new series folder from a custom format.
+
+## 2026-12-09: Step 16c3, renaming files (cloud session)
+`/api/v5/rename` and `/rename/bulk` preview what the naming settings would
+change; `RenameFiles` and `RenameSeries` move the files, record the new
+paths with `episodeFileRenamed` history, remove emptied folders and send
+the `Rename` event (webhook and Discord, as upstream's). The series page
+gained Organize. Step 16c is complete. Tests: the webhook and Discord
+rename messages, previews (renaming off, a season, bulk, errors), a
+rename with its history, notice and folder cleanup, the Organize page.

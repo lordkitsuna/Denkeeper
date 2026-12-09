@@ -217,3 +217,21 @@ pub async fn delete_episode_files(
             .rows_affected(),
     )
 }
+
+/// A renamed file's new path, relative to the series folder (D44). False
+/// when the file is gone.
+pub async fn set_episode_file_path(
+    connection: &mut sqlx::PgConnection,
+    file_id: i32,
+    relative_path: &str,
+) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query!(
+        "UPDATE episode_files SET relative_path = $2 WHERE id = $1",
+        file_id,
+        relative_path
+    )
+    .execute(connection)
+    .await?
+    .rows_affected()
+        > 0)
+}

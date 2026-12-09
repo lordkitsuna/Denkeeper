@@ -111,7 +111,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/health/health_checks.rs`: upstream's health checks over stored
     state, run on each `GET /api/v5/health` (D36).
   - `src/import/`: `media_files.rs` (video files of a folder, samples),
-    `scene_name.rs` (upstream's scene name; D43), `import_decision.rs` (upstream's import
+    `scene_name.rs` (upstream's scene name; D43), `rename.rs` (rename
+    previews and the rename commands; D44), `import_decision.rs` (upstream's import
     specifications per file), `transfer.rs` (hardlink or copy, move, via a
     `.partial~` name), `import_download.rs` (importing `importPending`
     downloads with `download_files` outcomes, named by the naming
@@ -137,7 +138,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `delay_profile_pages.rs` (delay profiles with tags; D38),
     `release_profile_pages.rs` (release profiles; D40),
     `remote_path_pages.rs` (remote path mappings; D41), `naming_form.rs`
-    (the Episode Naming section; D42),
+    (the Episode Naming section; D42), `series_organize_page.rs` (Organize;
+    D44),
     `custom_format_pages.rs` (formats and their conditions),
     `import_page.rs` (Settings > Import from Sonarr, D35),
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
@@ -175,7 +177,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `quality_routes.rs` (quality definitions and profiles),
     `delay_profile_routes.rs` (D38), `release_profile_routes.rs` (D40),
     `remote_path_mapping_routes.rs` (D41), `naming_routes.rs` (naming
-    settings and examples; D42),
+    settings and examples; D42), `rename_routes.rs` (rename previews;
+    D44),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`

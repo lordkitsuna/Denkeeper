@@ -21,6 +21,7 @@ mod queue_resource;
 mod release_profile_resource;
 mod release_resource;
 mod remote_path_mapping_resource;
+mod rename_episode_resource;
 mod root_folder_resource;
 mod series_request;
 mod series_resource;
@@ -66,6 +67,7 @@ pub use release_resource::{
     ReleaseParsedInfoResource, ReleaseResource, SearchInfoResource,
 };
 pub use remote_path_mapping_resource::RemotePathMappingResource;
+pub use rename_episode_resource::RenameEpisodeResource;
 pub use root_folder_resource::{RootFolderRequest, RootFolderResource, UnmappedFolder};
 pub use series_request::{
     AddOptionsRequest, SeasonRequest, SeriesRequest, parse_monitor, parse_new_item_monitor,

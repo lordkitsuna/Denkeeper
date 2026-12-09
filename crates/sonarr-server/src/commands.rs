@@ -71,6 +71,21 @@ pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
         let pool = rescan_pool.clone();
         async move { rescan(&pool, &command).await }
     });
+    // Upstream's `RenameFilesCommand` and `RenameSeriesCommand` (D44).
+    let disk = CommandFlags {
+        requires_disk_access: true,
+        ..CommandFlags::default()
+    };
+    let rename_pool = pool.clone();
+    registry.register("RenameFiles", disk, move |command| {
+        let pool = rename_pool.clone();
+        async move { rename_files(&pool, &command).await }
+    });
+    let rename_series_pool = pool.clone();
+    registry.register("RenameSeries", disk, move |command| {
+        let pool = rename_series_pool.clone();
+        async move { rename_series(&pool, &command).await }
+    });
     // Upstream's `RssSyncCommand` and the search commands (D25).
     let rss_pool = pool.clone();
     registry.register("RssSync", CommandFlags::default(), move |_| {
@@ -263,6 +278,54 @@ fn series_to_refresh(body: &Value) -> Result<Vec<i32>, CommandError> {
         ids.extend(arguments.series_id.filter(|id| *id > 0));
     }
     Ok(ids)
+}
+
+/// `RenameFilesCommand`'s arguments.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenameFilesArguments {
+    #[serde(default)]
+    series_id: i32,
+    #[serde(default)]
+    files: Vec<i32>,
+}
+
+async fn rename_files(pool: &PgPool, command: &Command) -> HandlerResult {
+    let arguments =
+        sonarr_api::case_insensitive::from_value::<RenameFilesArguments>(command.body.clone())
+            .map_err(|error| {
+                CommandError::new(format!("Invalid RenameFiles arguments: {error}"))
+            })?;
+    let result = crate::import::rename::rename_series_files(
+        pool,
+        arguments.series_id,
+        Some(&arguments.files),
+    )
+    .await
+    .map_err(|error| CommandError::new(format!("Database error: {error}")))?
+    .ok_or_else(|| CommandError::new(format!("Series {} doesn't exist", arguments.series_id)))?;
+    Ok(Some(format!(
+        "{} selected episode files renamed for {}",
+        result.renamed, result.title
+    )))
+}
+
+/// Upstream's message is the last series' count.
+async fn rename_series(pool: &PgPool, command: &Command) -> HandlerResult {
+    let ids = series_to_refresh(&command.body)?;
+    let mut message = None;
+    for id in ids {
+        let result = crate::import::rename::rename_series_files(pool, id, None)
+            .await
+            .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
+        if let Some(result) = result {
+            message = Some(format!(
+                "{} episode files renamed for {}",
+                result.renamed, result.title
+            ));
+        }
+    }
+    Ok(message)
 }
 
 /// Scans one series' folder (the `RescanSeries` work for one series).

@@ -22,6 +22,7 @@ pub mod remote_path_pages;
 pub mod series_details_page;
 pub mod series_edit_page;
 pub mod series_index_page;
+pub mod series_organize_page;
 pub mod series_summary;
 pub mod settings_pages;
 pub mod sign_in_pages;

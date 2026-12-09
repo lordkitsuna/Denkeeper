@@ -928,6 +928,7 @@ In the owner's order:
   - 16c2 (done, D43): imports named by the settings (file names, season
     folders, upstream's scene name), new series folders from the series
     folder format.
-  - 16c3: `/api/v5/rename` (the preview), `RenameFiles` and
-    `RenameSeries`, the series page's Organize.
+  - 16c3 (done, D44): `/api/v5/rename` (the preview), `RenameFiles` and
+    `RenameSeries`, the Rename connection event, the series page's
+    Organize.
 - 16d: import lists.
