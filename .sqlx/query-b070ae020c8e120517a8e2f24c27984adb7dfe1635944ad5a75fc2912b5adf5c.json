@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM delay_profile_tags WHERE delay_profile_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b070ae020c8e120517a8e2f24c27984adb7dfe1635944ad5a75fc2912b5adf5c"
+}

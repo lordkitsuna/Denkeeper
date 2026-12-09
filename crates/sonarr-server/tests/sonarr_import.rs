@@ -352,7 +352,12 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
                                  DownloadClientId)
            VALUES (2, 'Jackett anime', 'Torznab',
              '{"baseUrl":"http://jackett:9117/api/v2.0/indexers/nyaa/results/torznab/","apiPath":"/api","apiKey":"not-a-real-key","categories":[],"animeCategories":[5070]}',
-             'TorznabSettings', 1, 0, 1, 10, '[1]', 1);"#,
+             'TorznabSettings', 1, 0, 1, 10, '[1]', 1);
+           INSERT INTO DelayProfiles (Id, EnableUsenet, EnableTorrent, PreferredProtocol,
+                                      UsenetDelay, TorrentDelay, "Order", Tags,
+                                      BypassIfHighestQuality, BypassIfAboveCustomFormatScore,
+                                      MinimumCustomFormatScore)
+           VALUES (3, 0, 1, 2, 0, 60, 0, '[1]', 1, 1, 25);"#,
     ) else {
         return;
     };
@@ -393,6 +398,38 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
     assert_eq!(anime.tags, [ids.tags[&1]]);
     assert!(!anime.enable_automatic_search);
     assert_eq!(anime.priority, 10);
+
+    // Delay profiles: Sonarr's default updates ours, a tagged one is added
+    // after it in Sonarr's order; the untagged extra is skipped.
+    let delays = sonarr_db::profiles::delay_profiles(&pool).await.unwrap();
+    #[expect(clippy::type_complexity, reason = "a test's summary")]
+    let summary: Vec<(i32, bool, &str, i32, i32, Vec<i32>)> = delays
+        .iter()
+        .map(|p| {
+            (
+                p.id,
+                p.enable_usenet,
+                p.preferred_protocol.as_str(),
+                p.torrent_delay,
+                p.minimum_custom_format_score,
+                p.tags.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (1, true, "usenet", 120, 0, vec![]),
+            (2, false, "torrent", 60, 25, vec![ids.tags[&1]]),
+        ]
+    );
+    assert_eq!(
+        plan.delay_profiles
+            .iter()
+            .map(|item| item.action)
+            .collect::<Vec<_>>(),
+        [Action::Create, Action::Skip, Action::Update]
+    );
 
     // Discord comes over with its events and tag; Plex isn't ported.
     assert_eq!(plan.connections[1].action, Action::Skip);

@@ -35,6 +35,8 @@ pub struct SeriesJudge {
     /// Every custom format (D27).
     pub formats: Vec<CustomFormat>,
     file_scores: HashMap<i32, i32>,
+    /// The delay profile for the series' tags (D38).
+    pub delay_profile: profiles::DelayProfile,
 }
 
 impl SeriesJudge {
@@ -125,7 +127,13 @@ impl SeriesJudge {
             })
             .collect();
         let blocklist = sonarr_db::blocklist::series_blocklist(pool, series_id).await?;
+        let delay_profiles = profiles::delay_profiles(pool).await?;
+        // Profile 1 always applies when no other does.
+        let delay_profile = profiles::DelayProfile::best_for(&delay_profiles, &info.tags)
+            .cloned()
+            .ok_or(sonarr_db::sqlx::Error::RowNotFound)?;
         Ok(Some(Self {
+            delay_profile,
             formats,
             file_scores,
             blocklist,

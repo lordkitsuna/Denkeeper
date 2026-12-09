@@ -86,6 +86,19 @@ pub async fn existing(pool: &PgPool) -> Result<Existing, sonarr_db::sqlx::Error>
             .into_iter()
             .map(|row| row.definition.name)
             .collect(),
+        delay_profile_tags: {
+            let used: Vec<i32> = sonarr_db::profiles::delay_profiles(pool)
+                .await?
+                .into_iter()
+                .flat_map(|profile| profile.tags)
+                .collect();
+            library::tags(pool)
+                .await?
+                .into_iter()
+                .filter(|tag| used.contains(&tag.id))
+                .map(|tag| tag.label.to_lowercase())
+                .collect()
+        },
     })
 }
 

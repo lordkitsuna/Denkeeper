@@ -9,6 +9,7 @@ mod calendar_routes;
 mod command_routes;
 mod connection_provider;
 mod custom_format_routes;
+mod delay_profile_routes;
 mod download_client_provider;
 mod episode_routes;
 mod format_scores;

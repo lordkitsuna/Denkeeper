@@ -105,6 +105,8 @@ struct Ranking {
     first_episode_number: i32,
     /// Bytes for the runtime at the quality's preferred size, when known.
     preferred_size: Option<i64>,
+    /// The release's protocol is the delay profile's preferred one.
+    preferred_protocol: bool,
 }
 
 impl ReleaseDecision {
@@ -796,8 +798,22 @@ fn judge_release(
         rss: context.mode == Mode::Rss,
         now: context.now,
     };
-    for (reason, message) in release_specs::release_rejections(&release_facts)
+    // Upstream's `ProtocolSpecification` (D38).
+    let protocol = decision.release.protocol.as_str();
+    let protocol_rejection = (!judge.delay_profile.allows(protocol)).then(|| {
+        let name = if protocol == "torrent" {
+            "Torrent"
+        } else {
+            "Usenet"
+        };
+        (
+            "protocolDisabled",
+            format!("{name} is not enabled for this series"),
+        )
+    });
+    for (reason, message) in protocol_rejection
         .into_iter()
+        .chain(release_specs::release_rejections(&release_facts))
         .chain(profile_specs::profile_rejections(&facts, &subject))
     {
         decision
@@ -833,6 +849,7 @@ fn judge_release(
             .min()
             .unwrap_or(0),
         preferred_size: preferred_size(facts.profile, &quality, runtime),
+        preferred_protocol: protocol == judge.delay_profile.preferred_protocol,
     };
 }
 
@@ -882,7 +899,7 @@ pub fn prioritize(decisions: &mut [ReleaseDecision]) {
 }
 
 /// Upstream's `DownloadDecisionComparer` (greater is better): quality and
-/// revision, custom format score (always 0), protocol (D24: one), season
+/// revision, custom format score, the delay profile's protocol (D38), season
 /// packs, episode count, first episode number, indexer priority, seeders
 /// and peers for torrents, age for usenet, size near the preferred one.
 fn compare_decisions(a: &ReleaseDecision, b: &ReleaseDecision) -> Ordering {
@@ -940,6 +957,7 @@ fn compare_decisions(a: &ReleaseDecision, b: &ReleaseDecision) -> Ordering {
     };
     quality()
         .then_with(|| a.custom_format_score.cmp(&b.custom_format_score))
+        .then_with(|| x.preferred_protocol.cmp(&y.preferred_protocol))
         .then_with(episode_count)
         .then_with(|| y.first_episode_number.cmp(&x.first_episode_number))
         .then_with(|| b.indexer_priority.cmp(&a.indexer_priority))
