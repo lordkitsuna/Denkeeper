@@ -527,6 +527,11 @@ Owner's setup: Jackett, so Torznab first; Newznab shares the code.
   scores along without a cleanup job.
 - A file's score uses its scene name (else its file name), release group
   and size; the queue's and history's use the grabbed title.
+- `/api/v5/parse` lists the formats a title matches and scores them by
+  the series' profile, with size 0 and the aggregated languages, as
+  upstream's `ParseController`; without a series the score is 0 (it
+  answered no formats and 0 until 2026-12-09). Its `languages` are the
+  aggregated ones too, as upstream's.
 
 ## D28. Import and disk scan (2026-12-07)
 - No media info: sonarr-rs reads no file contents (no ffprobe; pure Rust

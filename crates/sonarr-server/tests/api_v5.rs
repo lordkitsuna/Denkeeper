@@ -1958,6 +1958,39 @@ async fn parse_matches_releases_to_the_library(pool: PgPool) {
     );
     let empty = parse(String::new()).await;
     assert_eq!(empty, json!({"id": 0, "customFormatScore": 0}));
+
+    // Custom formats are matched and scored by the series' profile; a
+    // release of no series lists its formats with a score of 0.
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/customformat",
+        Some(group_format("Good groups", "^GRP$")),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let good = created.body["id"].as_i64().unwrap();
+    let mut profile = send(&app, "GET", "/api/v5/qualityprofile/1", None)
+        .await
+        .body;
+    profile["formatItems"][0]["score"] = json!(25);
+    let saved = send(&app, "PUT", "/api/v5/qualityprofile/1", Some(profile)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let scored = parse("title=Possible.Agents.S01E03.720p.HDTV.x264-GRP".to_owned()).await;
+    assert_eq!(
+        scored["customFormats"],
+        json!([{"id": good, "name": "Good groups"}])
+    );
+    assert_eq!(scored["customFormatScore"], 25);
+    let other = parse("title=Possible.Agents.S01E03.720p.HDTV.x264-OTHER".to_owned()).await;
+    assert_eq!(other["customFormats"], json!([]));
+    assert_eq!(other["customFormatScore"], 0);
+    let no_series = parse("title=Unknown.Show.S01E01.720p.HDTV-GRP".to_owned()).await;
+    assert_eq!(
+        no_series["customFormats"],
+        json!([{"id": good, "name": "Good groups"}])
+    );
+    assert_eq!(no_series["customFormatScore"], 0);
 }
 
 /// A Transmission client resource for the fake, as the UI sends it.

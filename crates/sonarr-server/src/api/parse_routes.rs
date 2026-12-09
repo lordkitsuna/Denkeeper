@@ -1,18 +1,67 @@
 //! `GET /api/v5/parse` (upstream's `Sonarr.Api.V5/Parse/ParseController.cs`):
-//! parses a title or path, finds the series and its episodes (D21).
+//! parses a title or path, finds the series and its episodes (D21), and
+//! scores the release's custom formats by the series' profile (D27).
 
 use axum::Json;
 use axum::extract::{RawQuery, State};
+use serde_json::{Value, json};
 use sonarr_api::{EpisodeResource, ParseResource, ParsedEpisodeInfoResource};
 use sonarr_db::library::{self, EpisodeFilter};
+use sonarr_db::profiles;
+use sonarr_db::sqlx::PgPool;
 use sonarr_matching::episode_match::match_episodes;
 use sonarr_matching::find_series::{IndexerIds, SeriesMatch, find_series};
+use sonarr_parser::language::Language;
+use sonarr_parser::parsed_episode_info::ParsedEpisodeInfo;
 use sonarr_parser::title_parser::{parse_path, parse_season_title, parse_title};
+use sonarr_profiles::custom_format::{FormatInput, matching_formats};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::query::Query;
 use crate::api::series_routes::series_resources;
+use crate::search::languages::{original_language, release_languages};
+
+/// What scoring reads: the release's languages (upstream's aggregation,
+/// with the series' original language when there is a series), its custom
+/// formats (`{id, name}`, as upstream's `ToResource(false)`) and their score
+/// by the series' quality profile (0 without a series). The size is 0, as
+/// upstream's `ParseCustomFormat(remoteEpisode, 0)`.
+async fn formats(
+    pool: &PgPool,
+    parsed: &ParsedEpisodeInfo,
+    series_id: Option<i32>,
+    episode_titles: &[&str],
+) -> Result<(Vec<Language>, Vec<Value>, i32), ApiError> {
+    let info = match series_id {
+        Some(id) => library::series_search_info(pool, id).await?,
+        None => None,
+    };
+    let original = info
+        .as_ref()
+        .map(|info| original_language(info.original_language.as_deref()));
+    let languages = match original {
+        Some(original) => release_languages(parsed, &[], original, episode_titles),
+        None => parsed.languages.clone(),
+    };
+    let all = profiles::custom_formats(pool).await?;
+    let mut input = FormatInput::from_parsed(parsed, 0);
+    input.languages = &languages;
+    input.original_language = original;
+    let matched = matching_formats(&all, &input);
+    let ids: Vec<i32> = matched.iter().map(|format| format.id).collect();
+    let score = match &info {
+        Some(info) => profiles::quality_profile(pool, info.quality_profile_id)
+            .await?
+            .map_or(0, |profile| profile.format_score(&ids)),
+        None => 0,
+    };
+    let resources = matched
+        .iter()
+        .map(|format| json!({"id": format.id, "name": format.name}))
+        .collect();
+    Ok((languages, resources, score))
+}
 
 /// Upstream's order: the path when given, else the title, else the title as
 /// a season title. Unparsable titles answer with the title alone.
@@ -71,15 +120,25 @@ pub async fn parse(
     } else if let SeriesMatch::Ambiguous { series_ids } = &found {
         tracing::debug!(?series_ids, title = %parsed.series_title, "release matches several series");
     }
+    let series_id = match found {
+        SeriesMatch::Found { series_id, .. } => Some(series_id),
+        _ => None,
+    };
+    let titles: Vec<&str> = episodes
+        .iter()
+        .filter_map(|episode| episode.title.as_deref())
+        .collect();
+    let (languages, custom_formats, custom_format_score) =
+        formats(&api.pool, &parsed, series_id, &titles).await?;
 
     Ok(Json(ParseResource {
         id: 0,
         title,
-        languages: Some(parsed.languages.clone()),
+        languages: Some(languages),
         parsed_episode_info: Some(ParsedEpisodeInfoResource::from_parsed(&parsed)),
         series,
         episodes: Some(episodes),
-        custom_formats: Some(Vec::new()),
-        custom_format_score: 0,
+        custom_formats: Some(custom_formats),
+        custom_format_score,
     }))
 }
