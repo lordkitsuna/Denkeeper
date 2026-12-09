@@ -945,3 +945,15 @@ versions and form encoding; a fake qBittorrent for states, output paths,
 seed limits, adding by magnet and file (new and old APIs), the 409,
 login cookies, the test's checks, removal, post-import category and
 folders; the schema lists both clients.
+
+## 2026-12-09: Step 15b, usenet grabs and SABnzbd (cloud session)
+`sonarr-download`: `DownloadSource::Nzb`, `fetch_nzb` and `validate_nzb`
+(upstream's NZB checks, with roxmltree), and `sabnzbd/` (settings and
+validator, the JSON API with its error forms and SABnzbd's string
+numbers and lists, the client: items from queue and history, folders,
+add, remove, test). The grab fetches and checks the NZB for a usenet
+release and uploads it as `{title}.nzb`; the Sonarr import brings SABnzbd
+clients over. Tests: settings, version and time parsing, errors, history
+paths; a fake SABnzbd for items, a paused queue, the upload, removal, the
+test's failures and folders; an RSS sync that sends a Newznab release to
+SABnzbd as an NZB and tracks the id SABnzbd gave.

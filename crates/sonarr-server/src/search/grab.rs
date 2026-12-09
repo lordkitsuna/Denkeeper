@@ -13,8 +13,8 @@ use sonarr_db::history::NewHistory;
 use sonarr_db::indexers;
 use sonarr_db::sqlx::PgPool;
 use sonarr_download::{
-    AddRequest, DownloadClient, DownloadSource, SeedGoal, fetch_torrent, info_hash_from_magnet,
-    info_hash_from_torrent,
+    AddRequest, DownloadClient, DownloadSource, SeedGoal, fetch_nzb, fetch_torrent,
+    info_hash_from_magnet, info_hash_from_torrent, validate_nzb,
 };
 use sonarr_indexers::{Indexer, NewznabSettings};
 use sonarr_parser::language::Language;
@@ -92,12 +92,29 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
             "No {protocol} download client available"
         )));
     }
-    let source = fetch_source(&request.decision).await?;
-    let hash = match &source {
-        DownloadSource::Magnet(url) => info_hash_from_magnet(url),
-        DownloadSource::TorrentFile(data) => info_hash_from_torrent(data),
-    }
-    .map_err(|error| GrabError::Release(error.to_string()))?;
+    let title = crate::naming::clean_file_name(&release.title);
+    let (source, hash, file_name) = if release.protocol == sonarr_indexers::DownloadProtocol::Usenet
+    {
+        // Upstream's `UsenetClientBase.Download`: the NZB, checked.
+        let file_name = format!("{title}.nzb");
+        let url = release
+            .download_url
+            .as_deref()
+            .filter(|url| !url.trim().is_empty())
+            .ok_or_else(|| GrabError::Release("the release has no download URL".to_owned()))?;
+        let data = fetch_nzb(url).await.map_err(GrabError::Release)?;
+        validate_nzb(&file_name, &data).map_err(GrabError::Release)?;
+        (DownloadSource::Nzb(data), String::new(), file_name)
+    } else {
+        let source = fetch_source(&request.decision).await?;
+        let hash = match &source {
+            DownloadSource::Magnet(url) => info_hash_from_magnet(url),
+            DownloadSource::TorrentFile(data) => info_hash_from_torrent(data),
+            DownloadSource::Nzb(_) => unreachable!("torrents only here"),
+        }
+        .map_err(|error| GrabError::Release(error.to_string()))?;
+        (source, hash, format!("{title}.torrent"))
+    };
     let series_tag_labels = sonarr_db::library::tags(pool)
         .await?
         .into_iter()
@@ -109,11 +126,8 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
         source,
         recent: request.recent,
         seed: seed_goal(pool, &request.decision).await?,
-        // Upstream's `{CleanFileName(title)}.torrent`.
-        file_name: format!(
-            "{}.torrent",
-            crate::naming::clean_file_name(&request.decision.release.title)
-        ),
+        // Upstream's `{CleanFileName(title)}.torrent` or `.nzb`.
+        file_name,
         series_tag_labels,
     };
 

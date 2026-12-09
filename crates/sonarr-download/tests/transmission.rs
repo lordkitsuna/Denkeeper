@@ -593,7 +593,7 @@ async fn add_moves_to_top_for_first_priority() {
 fn request_magnet(request: &AddRequest) -> String {
     match &request.source {
         DownloadSource::Magnet(url) => url.clone(),
-        DownloadSource::TorrentFile(_) => String::new(),
+        DownloadSource::TorrentFile(_) | DownloadSource::Nzb(_) => String::new(),
     }
 }
 

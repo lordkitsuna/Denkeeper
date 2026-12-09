@@ -5,14 +5,18 @@ mod download_client;
 mod download_client_error;
 mod download_client_item;
 mod implementation;
+mod nzb_fetch;
 mod os_path;
 mod qbittorrent;
+mod sabnzbd;
 mod settings_rules;
 mod torrent_fetch;
 mod torrent_info;
 mod transmission;
 
+pub use nzb_fetch::{fetch_nzb, validate_nzb};
 pub use qbittorrent::QBittorrent;
+pub use sabnzbd::Sabnzbd;
 pub use transmission::Transmission;
 
 pub use download_client::{AddRequest, DownloadClient, DownloadSource, RemoveData, SeedGoal};
