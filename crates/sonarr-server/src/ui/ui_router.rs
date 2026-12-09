@@ -19,6 +19,7 @@ use crate::ui::page_frame;
 use crate::ui::profile_pages;
 use crate::ui::provider_pages;
 use crate::ui::release_profile_pages;
+use crate::ui::remote_path_pages;
 use crate::ui::series_details_page;
 use crate::ui::series_edit_page;
 use crate::ui::series_index_page;
@@ -164,6 +165,22 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/downloadclients/{id}",
             routing::get(provider_pages::edit_download_client),
+        )
+        .route(
+            "/settings/downloadclients/remotepath/new",
+            routing::get(remote_path_pages::new_mapping),
+        )
+        .route(
+            "/settings/downloadclients/remotepath/save",
+            routing::post(remote_path_pages::save_mapping),
+        )
+        .route(
+            "/settings/downloadclients/remotepath/{id}",
+            routing::get(remote_path_pages::edit_mapping),
+        )
+        .route(
+            "/settings/downloadclients/remotepath/{id}/delete",
+            routing::post(remote_path_pages::delete_mapping),
         )
         .route(
             "/settings/downloadclients/{id}/delete",

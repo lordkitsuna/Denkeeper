@@ -33,6 +33,7 @@ pub struct SonarrData {
     /// In Sonarr's order (`Order`); its id 1 is the default.
     pub delay_profiles: Vec<SonarrDelayProfile>,
     pub release_profiles: Vec<SonarrReleaseProfile>,
+    pub remote_path_mappings: Vec<SonarrRemotePathMapping>,
     /// Tables sonarr-rs has no counterpart for yet, with their row counts.
     pub not_imported: Vec<(&'static str, i64)>,
 }
@@ -50,6 +51,14 @@ pub struct SonarrDelayProfile {
     pub bypass_if_above_custom_format_score: bool,
     pub minimum_custom_format_score: i32,
     pub tags: Vec<i32>,
+}
+
+/// A remote path mapping (D41), as Sonarr saved it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SonarrRemotePathMapping {
+    pub host: String,
+    pub remote_path: String,
+    pub local_path: String,
 }
 
 /// A release profile (D40). Sonarr ids for tags and indexers.
@@ -208,7 +217,6 @@ const NOT_IMPORTED: &[(&str, &str)] = &[
     ("ImportLists", "true"),
     ("ImportListExclusions", "true"),
     ("AutoTagging", "true"),
-    ("RemotePathMappings", "true"),
     ("Metadata", "\"Enable\" = 1"),
     ("History", "true"),
     ("Blocklist", "true"),
@@ -285,6 +293,19 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
     .await?
     {
         data.release_profiles.push(release_profile(&row));
+    }
+    for row in rows(
+        database,
+        "RemotePathMappings",
+        &["Id", "Host", "RemotePath", "LocalPath"],
+    )
+    .await?
+    {
+        data.remote_path_mappings.push(SonarrRemotePathMapping {
+            host: text(&row, "Host").unwrap_or_default(),
+            remote_path: text(&row, "RemotePath").unwrap_or_default(),
+            local_path: text(&row, "LocalPath").unwrap_or_default(),
+        });
     }
     for row in rows(database, "RootFolders", &["Id", "Path"]).await? {
         if let Some(path) = text(&row, "Path") {

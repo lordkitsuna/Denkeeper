@@ -120,6 +120,7 @@ pub fn reason_for(
 pub async fn cleanup_list(pool: &PgPool) -> Result<CleanupList, sonarr_db::sqlx::Error> {
     let mut list = CleanupList::default();
     let mut found = Vec::new();
+    let mappings = crate::downloads::path_mappings::path_mappings(pool).await?;
     for client in downloads::download_clients(pool).await? {
         let definition = &client.definition;
         if !definition.enable {
@@ -131,7 +132,7 @@ pub async fn cleanup_list(pool: &PgPool) -> Result<CleanupList, sonarr_db::sqlx:
             &definition.settings,
             definition.remove_completed_downloads,
         ) {
-            Ok(connection) => connection,
+            Ok(connection) => connection.with_path_mappings(mappings.clone()),
             Err(error) => {
                 list.problems.push(problem(&error));
                 continue;

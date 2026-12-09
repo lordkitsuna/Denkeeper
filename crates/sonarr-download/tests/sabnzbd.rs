@@ -292,3 +292,23 @@ async fn folders_are_the_category_under_the_complete_folder() {
     assert_eq!(folders.completed.as_deref(), Some("/data/complete/tv"));
     assert_eq!(folders.incomplete.as_deref(), Some("/data/incomplete"));
 }
+
+#[tokio::test]
+async fn remote_path_mappings_turn_paths_into_local_ones() {
+    let setup = Setup::new().await;
+    setup.with(|fake| {
+        fake.history = json!({"slots": [history_slot("Completed", "")]});
+    });
+    let mapped = setup
+        .client()
+        .with_path_mappings(vec![sonarr_download::RemotePathMapping {
+            host: "127.0.0.1".to_owned(),
+            remote_path: "/data/".to_owned(),
+            local_path: "/mnt/sab/".to_owned(),
+        }]);
+    let items = mapped.items().await.unwrap();
+    assert_eq!(items[0].output_path, "/mnt/sab/complete/tv/Droned.S01E01");
+    let folders = mapped.folders().await.unwrap();
+    assert_eq!(folders.completed.as_deref(), Some("/mnt/sab/complete/tv"));
+    assert_eq!(folders.incomplete.as_deref(), Some("/mnt/sab/incomplete"));
+}

@@ -98,7 +98,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `failed.rs` (failing a download: blocklist, history, redownload; D26),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
     (upstream's checks deciding a tracked download's state; D8, D22),
-    `cleanup.rs` (the download folder cleanup list, D15).
+    `cleanup.rs` (the download folder cleanup list, D15), `path_mappings.rs`
+    (the stored remote path mappings for the clients; D41).
   - `src/notifications/`: `notice_builder.rs` (a `Notice` from the
     library, queued with upstream's rules), `delivery.rs` (the outbox
     loop: send, retry, trim), `health_announce.rs` (health issues that
@@ -131,6 +132,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `profile_pages.rs` (quality profiles, quality titles),
     `delay_profile_pages.rs` (delay profiles with tags; D38),
     `release_profile_pages.rs` (release profiles; D40),
+    `remote_path_pages.rs` (remote path mappings; D41),
     `custom_format_pages.rs` (formats and their conditions),
     `import_page.rs` (Settings > Import from Sonarr, D35),
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
@@ -167,6 +169,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `release_routes.rs` (search and grab), `history_routes.rs`,
     `quality_routes.rs` (quality definitions and profiles),
     `delay_profile_routes.rs` (D38), `release_profile_routes.rs` (D40),
+    `remote_path_mapping_routes.rs` (D41),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
@@ -241,6 +244,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   D39), `src/sabnzbd/` (JSON API, settings and validator, item mapping;
   D39), `src/nzbget/` (JSON-RPC, settings and validator, item mapping;
   D39), `src/nzb_fetch.rs` (fetching and checking NZBs),
+  `src/remote_path.rs` (remote path mappings; D41),
   `src/settings_rules.rs` (shared host and URL base rules),
   `src/torrent_info.rs` (info hashes), `src/torrent_fetch.rs`;
   `tests/support/` is the fake Transmission, `tests/qbittorrent.rs`,
@@ -280,7 +284,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/commands/worker.rs`: the `Worker` loop.
   - `src/commands/scheduled_task.rs`: scheduled task rows and claiming due ones.
   - `src/downloads/`: download client rows and tracked downloads (one poll per
-    transaction, the queue read, state changes, grabs).
+    transaction, the queue read, state changes, grabs), remote path
+    mappings (D41).
   - `src/indexers/`: indexer rows and back-off status; `src/history/`:
     history rows (event type an enum, quality as id and
     revision, JSON rebuilt from `qualities`, migration 23; older rows

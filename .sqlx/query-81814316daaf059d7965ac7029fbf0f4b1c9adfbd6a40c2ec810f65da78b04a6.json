@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE remote_path_mappings SET host = $2, remote_path = $3, local_path = $4\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "81814316daaf059d7965ac7029fbf0f4b1c9adfbd6a40c2ec810f65da78b04a6"
+}

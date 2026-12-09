@@ -981,3 +981,14 @@ lists, adds, edits and removes them. The Sonarr import brings them over
 with tags and indexers mapped. Tests: matching, which profiles apply,
 the rules, the API's validation and round trip, tag details, the UI form,
 the import of both Sonarr schemas' shapes.
+
+## 2026-12-09: Step 16b, remote path mappings (cloud session)
+`sonarr-download` gained `remote_path` (upstream's remote to local
+remapping, directory paths) and `DownloadClient::with_path_mappings`,
+which maps item output paths and the client's folders. Migration 34
+stores the mappings. `/api/v5/remotepathmapping` with upstream's
+validators; the download monitor and the cleanup list use the mappings.
+Settings > Download Clients lists, adds, edits and removes them; the
+Sonarr import brings them over when the local folder exists. Tests:
+remapping, a fake SABnzbd read through a mapping, the API's validation,
+duplicates and round trip, the UI form, the import.

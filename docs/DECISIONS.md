@@ -972,3 +972,37 @@ follow upstream's `ReleaseProfile`, `ReleaseProfileService`,
   already here (same name, or same terms when unnamed). A profile limited
   to indexers none of which came is added disabled rather than applying
   to every indexer.
+
+## D41. Remote path mappings (2026-12-09)
+Step 16b. Upstream's `RemotePathMappingService` and v5
+`RemotePathMappingController`, for a download client on another machine
+or in a container.
+- `sonarr-download::remote_path`: upstream's `RemapRemoteToLocal`. The
+  first mapping for the client's host (any case) whose remote path holds
+  the path swaps that prefix for its local path, comparing whole
+  components with `/` or `\` (a Windows client's paths map to ours).
+  `DownloadClient::with_path_mappings` applies it to every item's output
+  path and to the client's folders, where upstream maps in each client
+  (the same places: item output paths and output root folders). The
+  client's host is its `host` setting, which every client here has.
+- Upstream also has `RemapLocalToRemote`, but no client of ours uses it
+  (upstream's uses are in clients not ported), so it isn't ported.
+- The download monitor and the cleanup list (D15) read clients with the
+  mappings; the folders the health checks use are stored already mapped.
+- Paths are saved as directories (one trailing separator), as upstream's
+  `Add`. Upstream's `Update` doesn't do that; here both do. A host and
+  remote path already mapped is a 400 with upstream's message
+  ("RemotePath already configured.", its `InvalidOperationException`);
+  the table's unique key holds it. `PUT` answers 200, as upstream.
+- Validation as upstream: host and remote path not empty, the remote path
+  without a leading or trailing space; the local path valid, existing,
+  not a system folder and not `/` (stopping at the first). Upstream's
+  mapped network drive rule is Windows only.
+- Not ported: upstream's `RemotePathMappingCheck` health check (it
+  watches failed imports and guesses the missing mapping per client
+  OS); a missing folder still shows in the import failure.
+- UI: Settings > Download Clients has the mapping list and a form (the
+  clients' hosts offered as suggestions).
+- The Sonarr import brings mappings over. A mapping whose local path
+  doesn't exist here is skipped (the API would refuse it), as is one
+  already mapped.

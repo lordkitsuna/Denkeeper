@@ -2028,6 +2028,80 @@ async fn connections_are_added_through_the_connect_page(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn remote_path_mappings_are_added_and_removed(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings/downloadclients", &cookie, None).await;
+    assert!(page.body.contains("No mappings."), "{}", page.body);
+    let form = signed_in(
+        &app,
+        "GET",
+        "/settings/downloadclients/remotepath/new",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(form.body.contains(r#"name="remotePath""#), "{}", form.body);
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/downloadclients/remotepath/save",
+        &cookie,
+        Some("id=0&host=seedbox&remotePath=%2Fdownloads&localPath=%2Fno%2Fsuch"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(refused.body.contains("does not exist"), "{}", refused.body);
+    let folder = tempfile::tempdir().unwrap();
+    let local = folder.path().to_str().unwrap();
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/downloadclients/remotepath/save",
+        &cookie,
+        Some(&format!(
+            "id=0&host=seedbox&remotePath=%2Fdownloads&localPath={}",
+            local.replace('/', "%2F")
+        )),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/downloadclients?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let page = signed_in(&app, "GET", "/settings/downloadclients", &cookie, None).await;
+    assert!(page.body.contains("/downloads/"), "{}", page.body);
+    let id: i32 = sqlx::query_scalar("SELECT id FROM remote_path_mappings")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let edit = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/downloadclients/remotepath/{id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(edit.body.contains(r#"value="seedbox""#), "{}", edit.body);
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/downloadclients/remotepath/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/settings/downloadclients?notice=deleted")
+    );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
 async fn release_profiles_are_added_edited_and_removed(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");

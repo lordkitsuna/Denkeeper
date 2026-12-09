@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, host, remote_path, local_path FROM remote_path_mappings ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "remote_path_mappings",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "host",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "remote_path_mappings",
+            "name": "host"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "remote_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "remote_path_mappings",
+            "name": "remote_path"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "local_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "remote_path_mappings",
+            "name": "local_path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d81cd3d77d8443af4946a83d06e0b7d5e9d358e9cf50812a0f26decc209c3a56"
+}

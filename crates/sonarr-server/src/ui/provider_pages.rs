@@ -134,6 +134,8 @@ struct ProvidersPage {
     notice: Option<&'static str>,
     rows: Vec<ProviderRow>,
     implementations: Vec<(String, String)>,
+    /// Download clients only (D41).
+    mappings: Option<Vec<crate::ui::remote_path_pages::MappingRow>>,
 }
 
 struct ProviderRow {
@@ -181,7 +183,16 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
             )
         })
         .collect();
+    let mappings = if matches!(kind, ProviderKind::DownloadClients) {
+        match crate::ui::remote_path_pages::mapping_rows(ui).await {
+            Ok(rows) => Some(rows),
+            Err(error) => return page_frame::server_error(&error),
+        }
+    } else {
+        None
+    };
     let page = ProvidersPage {
+        mappings,
         frame: PageFrame::new(ui, viewer, kind.title(), kind.page()),
         has_priority: kind.has_priority(),
         here: format!("{}{}", ui.url_base, kind.page()),

@@ -13,7 +13,8 @@ use serde::Serialize;
 use sonarr_profiles::ProfileItem;
 
 use super::sonarr_model::{
-    SonarrData, SonarrDelayProfile, SonarrProvider, SonarrReleaseProfile, SonarrSeries,
+    SonarrData, SonarrDelayProfile, SonarrProvider, SonarrReleaseProfile, SonarrRemotePathMapping,
+    SonarrSeries,
 };
 
 /// What happens to one item.
@@ -81,6 +82,7 @@ pub struct ImportPlan {
     pub connections: Vec<PlanItem>,
     pub delay_profiles: Vec<PlanItem>,
     pub release_profiles: Vec<PlanItem>,
+    pub remote_path_mappings: Vec<PlanItem>,
     /// Sonarr tables with no counterpart yet, and their row counts.
     pub not_imported: Vec<(String, i64)>,
 }
@@ -102,6 +104,10 @@ pub struct Existing {
     pub delay_profile_tags: BTreeSet<String>,
     /// Each release profile's [`release_profile_key`].
     pub release_profiles: BTreeSet<String>,
+    /// Each remote path mapping's host (lower case) and remote path.
+    pub remote_path_mappings: BTreeSet<(String, String)>,
+    /// The Sonarr mappings' local paths that exist here.
+    pub mapped_local_folders: BTreeSet<String>,
 }
 
 /// What makes two release profiles the same for the import: the name,
@@ -253,6 +259,10 @@ pub fn plan_import(
         plan.release_profiles
             .push(release_profile_plan(existing, profile));
     }
+    for mapping in &data.remote_path_mappings {
+        plan.remote_path_mappings
+            .push(remote_path_plan(existing, mapping));
+    }
     plan.not_imported = data
         .not_imported
         .iter()
@@ -339,6 +349,36 @@ fn delay_profile_plan(
     PlanItem::create(name)
 }
 
+/// The key [`Existing::remote_path_mappings`] holds.
+#[must_use]
+pub fn remote_path_key(host: &str, remote_path: &str) -> (String, String) {
+    (
+        host.trim().to_lowercase(),
+        sonarr_download::as_directory(remote_path),
+    )
+}
+
+/// The local folder must exist here, as the API requires.
+fn remote_path_plan(existing: &Existing, mapping: &SonarrRemotePathMapping) -> PlanItem {
+    let name = format!("{} {}", mapping.host, mapping.remote_path);
+    if mapping.host.trim().is_empty() || mapping.remote_path.trim().is_empty() {
+        return PlanItem::skip(name, "it has no host or remote path");
+    }
+    if existing
+        .remote_path_mappings
+        .contains(&remote_path_key(&mapping.host, &mapping.remote_path))
+    {
+        return PlanItem::skip(name, "sonarr-rs already maps it");
+    }
+    if !existing.mapped_local_folders.contains(&mapping.local_path) {
+        return PlanItem::skip(
+            name,
+            format!("its local path {} doesn't exist here", mapping.local_path),
+        );
+    }
+    PlanItem::create(name)
+}
+
 /// Upstream's own validation, and no twin here.
 fn release_profile_plan(existing: &Existing, profile: &SonarrReleaseProfile) -> PlanItem {
     let name = profile
@@ -392,7 +432,7 @@ impl ImportPlan {
         if let Some(version) = self.schema_version {
             lines.push(format!("Sonarr database at migration {version}"));
         }
-        let sections: [(&str, Vec<&PlanItem>); 11] = [
+        let sections: [(&str, Vec<&PlanItem>); 12] = [
             ("Tags", self.tags.iter().collect()),
             ("Root folders", self.root_folders.iter().collect()),
             (
@@ -410,6 +450,10 @@ impl ImportPlan {
             ("Connections", self.connections.iter().collect()),
             ("Delay profiles", self.delay_profiles.iter().collect()),
             ("Release profiles", self.release_profiles.iter().collect()),
+            (
+                "Remote path mappings",
+                self.remote_path_mappings.iter().collect(),
+            ),
         ];
         for (title, items) in sections {
             let count = |action| items.iter().filter(|item| item.action == action).count();
