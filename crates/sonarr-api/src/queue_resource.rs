@@ -42,18 +42,24 @@ pub struct QueueResource {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub added: Option<DateTime<Utc>>,
     pub status: String,
-    pub tracked_download_status: String,
-    pub tracked_download_state: String,
+    /// `None` for a pending release (D38), as the next three.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracked_download_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracked_download_state: Option<String>,
     pub status_messages: Vec<StatusMessageResource>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_message: Option<String>,
-    pub download_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download_id: Option<String>,
     pub protocol: String,
-    pub download_client: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub download_client: Option<String>,
     pub download_client_has_post_import_category: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indexer: Option<String>,
-    pub output_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_path: Option<String>,
     pub episodes_with_files_count: i32,
     pub is_full_season: bool,
 }

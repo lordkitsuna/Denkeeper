@@ -1,6 +1,6 @@
 //! `/api/v5/queue` (upstream's `QueueController`, `QueueStatusController`,
 //! `QueueDetailsController`): the tracked downloads still in a client and
-//! not finished with (D8).
+//! not finished with (D8), and the pending releases (D38).
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -61,6 +61,177 @@ struct Entry {
     full_season: bool,
     episodes: Vec<EpisodeView>,
     series_sort_title: Option<String>,
+    /// Set for a pending release: its row and when it may go.
+    pending: Option<PendingItem>,
+}
+
+struct PendingItem {
+    id: i32,
+    estimated: chrono::DateTime<Utc>,
+}
+
+/// A pending release's queue id (upstream hashes `pending-{id}` into 31
+/// bits; FNV-1a here: the id only has to be stable and unlike a download's).
+#[must_use]
+fn pending_queue_id(pending_id: i32) -> i32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in format!("pending-{pending_id}").bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    i32::try_from(hash & 0x7fff_ffff).unwrap_or(i32::MAX)
+}
+
+/// Upstream's `GetPendingQueue`: the held releases but fallbacks, the best
+/// per group of episodes (quality, then the preferred protocol), each as
+/// a queue row that waits until its delay is over and the next RSS sync.
+async fn pending_rows(api: &ApiState) -> Result<Vec<(TrackedDownload, PendingItem)>, ApiError> {
+    let held: Vec<downloads::PendingRelease> = downloads::pending_releases(&api.pool)
+        .await?
+        .into_iter()
+        .filter(|pending| pending.reason != "fallback" && !pending.episode_ids.is_empty())
+        .collect();
+    if held.is_empty() {
+        return Ok(Vec::new());
+    }
+    let now = Utc::now();
+    let delay_profiles = sonarr_db::profiles::delay_profiles(&api.pool).await?;
+    let indexers = sonarr_db::indexers::indexers(&api.pool).await?;
+    let clients = downloads::download_clients(&api.pool).await?;
+    let next_rss = sonarr_db::commands::scheduled_tasks(&api.pool)
+        .await?
+        .into_iter()
+        .find(|task| task.name == "RssSync")
+        .map_or(now, |task| {
+            task.last_execution
+                .max(task.last_start)
+                .map_or(now, |last| {
+                    last + chrono::Duration::minutes(i64::from(task.interval_minutes))
+                })
+        });
+    let interval = chrono::Duration::minutes(15);
+    let mut infos: HashMap<
+        i32,
+        Option<(library::SeriesSearchInfo, sonarr_profiles::QualityProfile)>,
+    > = HashMap::new();
+    let mut rows: Vec<(TrackedDownload, PendingItem, QualityModel, bool)> = Vec::new();
+    for pending in held {
+        if let std::collections::hash_map::Entry::Vacant(entry) = infos.entry(pending.series_id) {
+            let info = library::series_search_info(&api.pool, pending.series_id).await?;
+            let loaded = match info {
+                Some(info) => {
+                    sonarr_db::profiles::quality_profile(&api.pool, info.quality_profile_id)
+                        .await?
+                        .map(|profile| (info, profile))
+                }
+                None => None,
+            };
+            entry.insert(loaded);
+        }
+        let Some(Some((info, _))) = infos.get(&pending.series_id) else {
+            continue;
+        };
+        let Some(release) = crate::search::pending::release_from_json(&pending.release) else {
+            continue;
+        };
+        let profile = sonarr_db::profiles::DelayProfile::best_for(&delay_profiles, &info.tags);
+        let protocol = release.protocol.as_str();
+        let delay = profile.map_or(0, |profile| profile.delay_for(protocol));
+        let preferred = profile.is_some_and(|profile| profile.preferred_protocol == protocol);
+        let mut estimated = release.publish_date + chrono::Duration::minutes(i64::from(delay));
+        estimated = if estimated < next_rss {
+            next_rss
+        } else {
+            estimated + interval
+        };
+        let remaining_ms = (estimated - now).num_milliseconds().max(0);
+        let indexer = indexers.iter().find(|row| row.id == pending.indexer_id);
+        let client_name = indexer
+            .and_then(|row| row.definition.download_client_id)
+            .and_then(|id| clients.iter().find(|client| client.id == id))
+            .map(|client| client.definition.name.clone())
+            .unwrap_or_default();
+        let quality = parse_title(&pending.title)
+            .map(|parsed| parsed.quality)
+            .unwrap_or_default();
+        let row = TrackedDownload {
+            id: pending_queue_id(pending.id),
+            download_client_id: 0,
+            download_client_name: client_name,
+            protocol: protocol.to_owned(),
+            view: downloads::ClientView {
+                download_id: String::new(),
+                title: pending.title.clone(),
+                category: None,
+                output_path: String::new(),
+                total_size: release.size,
+                remaining_size: release.size,
+                remaining_ms: Some(remaining_ms),
+                seed_ratio: None,
+                client_status: pending.reason.clone(),
+                client_message: None,
+                can_be_removed: false,
+                can_move_files: false,
+                has_post_import_category: false,
+            },
+            state: String::new(),
+            status: String::new(),
+            status_messages: Vec::new(),
+            series_id: Some(pending.series_id),
+            episode_ids: pending.episode_ids.clone(),
+            matched_title: None,
+            match_ambiguous: false,
+            added: Some(pending.added),
+            indexer: indexer.map(|row| row.definition.name.clone()),
+            first_seen: pending.added,
+            last_seen: pending.added,
+            gone_at: None,
+        };
+        rows.push((
+            row,
+            PendingItem {
+                id: pending.id,
+                estimated,
+            },
+            quality,
+            preferred,
+        ));
+    }
+    // The best per series and episode group.
+    let mut best: Vec<(TrackedDownload, PendingItem, QualityModel, bool)> = Vec::new();
+    for candidate in rows {
+        let profile = infos
+            .get(&candidate.0.series_id.unwrap_or_default())
+            .and_then(Option::as_ref)
+            .map(|(_, profile)| profile);
+        let same = best.iter().position(|kept| {
+            kept.0.series_id == candidate.0.series_id && {
+                let mut a = kept.0.episode_ids.clone();
+                let mut b = candidate.0.episode_ids.clone();
+                a.sort_unstable();
+                b.sort_unstable();
+                a == b
+            }
+        });
+        match same {
+            None => best.push(candidate),
+            Some(at) => {
+                let better = profile.is_some_and(|profile| {
+                    profile
+                        .compare_models(&candidate.2, &best[at].2)
+                        .then(candidate.3.cmp(&best[at].3))
+                        == Ordering::Greater
+                });
+                if better {
+                    best[at] = candidate;
+                }
+            }
+        }
+    }
+    Ok(best
+        .into_iter()
+        .map(|(row, item, _, _)| (row, item))
+        .collect())
 }
 
 impl Entry {
@@ -85,10 +256,21 @@ impl Entry {
 
 /// The queue with everything its resources need, in no particular order.
 async fn entries(api: &ApiState) -> Result<Vec<Entry>, ApiError> {
-    let rows = downloads::queue_downloads(&api.pool).await?;
+    let mut rows: Vec<(TrackedDownload, Option<PendingItem>)> =
+        downloads::queue_downloads(&api.pool)
+            .await?
+            .into_iter()
+            .map(|row| (row, None))
+            .collect();
+    rows.extend(
+        pending_rows(api)
+            .await?
+            .into_iter()
+            .map(|(row, item)| (row, Some(item))),
+    );
     let mut episode_ids = Vec::new();
     let mut series_ids = Vec::new();
-    for row in &rows {
+    for (row, _) in &rows {
         episode_ids.extend_from_slice(&row.episode_ids);
         series_ids.extend(row.series_id);
     }
@@ -107,7 +289,7 @@ async fn entries(api: &ApiState) -> Result<Vec<Entry>, ApiError> {
         library::series_views(&api.pool, Some(&series_ids)).await?
     };
     let mut entries = Vec::with_capacity(rows.len());
-    for row in rows {
+    for (row, pending) in rows {
         let parsed = parse_title(&row.view.title);
         let (quality, languages, full_season) = match &parsed {
             Some(parsed) => (parsed.quality, parsed.languages.clone(), parsed.full_season),
@@ -132,6 +314,7 @@ async fn entries(api: &ApiState) -> Result<Vec<Entry>, ApiError> {
             full_season,
             episodes,
             series_sort_title,
+            pending,
         });
     }
     Ok(entries)
@@ -213,6 +396,8 @@ async fn resources(
         }
         seasons.sort_by_key(|season| season.season_number);
         let time_left = entry.time_left();
+        let pending = entry.pending.is_some();
+        let tracked = |value: &String| (!pending).then(|| value.clone());
         let mut messages = Vec::with_capacity(row.status_messages.len());
         for message in &row.status_messages {
             messages.push(StatusMessageResource {
@@ -247,21 +432,24 @@ async fn resources(
             title: remove_file_extension(&row.view.title),
             size_left: row.view.remaining_size as f64,
             time_left: time_left.map(time_span),
-            estimated_completion_time: time_left
-                .and_then(|left| chrono::Duration::from_std(left).ok())
-                .and_then(|left| now.checked_add_signed(left)),
+            estimated_completion_time: match &entry.pending {
+                Some(item) => Some(item.estimated),
+                None => time_left
+                    .and_then(|left| chrono::Duration::from_std(left).ok())
+                    .and_then(|left| now.checked_add_signed(left)),
+            },
             added: row.added,
             status: row.view.client_status.clone(),
-            tracked_download_status: row.status.clone(),
-            tracked_download_state: row.state.clone(),
+            tracked_download_status: tracked(&row.status),
+            tracked_download_state: tracked(&row.state),
             status_messages: messages,
             error_message: row.view.client_message.clone(),
-            download_id: row.view.download_id.clone(),
+            download_id: tracked(&row.view.download_id),
             protocol: row.protocol.clone(),
-            download_client: row.download_client_name.clone(),
+            download_client: Some(row.download_client_name.clone()).filter(|name| !name.is_empty()),
             download_client_has_post_import_category: row.view.has_post_import_category,
             indexer: row.indexer.clone(),
-            output_path: row.view.output_path.clone(),
+            output_path: tracked(&row.view.output_path),
             episodes_with_files_count: entry
                 .episodes
                 .iter()
@@ -415,7 +603,9 @@ fn compare(key: &str, a: &Entry, b: &Entry) -> Ordering {
 
 /// Counts for the UI's badge, as upstream's `QueueStatusResource`.
 pub async fn status(State(api): State<ApiState>) -> Result<Json<QueueStatusResource>, ApiError> {
-    let rows = downloads::queue_downloads(&api.pool).await?;
+    let mut rows = downloads::queue_downloads(&api.pool).await?;
+    // Upstream counts pending releases too (D38).
+    rows.extend(pending_rows(&api).await?.into_iter().map(|(row, _)| row));
     let known = |row: &&TrackedDownload| row.series_id.is_some();
     let unknown = |row: &&TrackedDownload| row.series_id.is_none();
     let count = |filter: &dyn Fn(&&TrackedDownload) -> bool| {
@@ -557,6 +747,11 @@ pub async fn delete(
 ) -> Result<StatusCode, ApiError> {
     let query = Query::parse(raw.as_deref())?;
     let removal = removal(&query, &headers)?;
+    let pending = pending_rows(&api).await?;
+    if let Some((_, item)) = pending.iter().find(|(row, _)| row.id == id) {
+        remove_pending(&api, item.id, &removal).await?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let in_queue = downloads::queue_downloads(&api.pool).await?;
     let row = in_queue
         .iter()
@@ -564,6 +759,76 @@ pub async fn delete(
         .ok_or(ApiError::NotFound)?;
     remove(&api, row, &removal).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Upstream's pending `Remove`: blocklisted when asked, then every held
+/// release of the series for the same season and episode numbers goes.
+async fn remove_pending(
+    api: &ApiState,
+    pending_id: i32,
+    request: &RemovalRequest,
+) -> Result<(), ApiError> {
+    let held = downloads::pending_releases(&api.pool).await?;
+    let Some(target) = held.iter().find(|pending| pending.id == pending_id) else {
+        return Ok(());
+    };
+    if request.blocklist != Blocklist::No
+        && let Some(release) = crate::search::pending::release_from_json(&target.release)
+    {
+        let parsed = parse_title(&release.title);
+        let blocked = sonarr_db::blocklist::NewBlocklist {
+            series_id: target.series_id,
+            episode_ids: target.episode_ids.clone(),
+            source_title: release.title.clone(),
+            quality: serde_json::json!(
+                parsed
+                    .as_ref()
+                    .map(|parsed| parsed.quality)
+                    .unwrap_or_default()
+            ),
+            languages: serde_json::json!(
+                parsed
+                    .as_ref()
+                    .map(|parsed| parsed.languages.clone())
+                    .filter(|languages| !languages.is_empty())
+                    .unwrap_or_else(|| vec![Language::UNKNOWN])
+            ),
+            published_date: Some(release.publish_date),
+            size: Some(release.size),
+            protocol: release.protocol.as_str().to_owned(),
+            indexer: sonarr_db::indexers::indexers(&api.pool)
+                .await?
+                .into_iter()
+                .find(|row| row.id == target.indexer_id)
+                .map(|row| row.definition.name),
+            indexer_flags: release.indexer_flags.0,
+            release_type: parsed.as_ref().map(|parsed| {
+                crate::import::import_download::release_type_name(parsed.release_type()).to_owned()
+            }),
+            message: Some(
+                request
+                    .message
+                    .clone()
+                    .unwrap_or_else(|| "Pending release manually blocklisted".to_owned()),
+            ),
+            source: request.source.clone(),
+            torrent_info_hash: release.info_hash.clone(),
+        };
+        let mut connection = api.pool.acquire().await?;
+        blocked.insert(&mut connection).await?;
+    }
+    let numbers = |title: &str| {
+        parse_title(title).map(|parsed| (parsed.season_numbers, parsed.episode_numbers))
+    };
+    let wanted = numbers(&target.title);
+    let ids: Vec<i32> = held
+        .iter()
+        .filter(|pending| pending.series_id == target.series_id)
+        .filter(|pending| pending.id == target.id || numbers(&pending.title) == wanted)
+        .map(|pending| pending.id)
+        .collect();
+    downloads::delete_pending_releases(&api.pool, &ids).await?;
+    Ok(())
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -582,6 +847,13 @@ pub async fn bulk_delete(
     let query = Query::parse(raw.as_deref())?;
     let removal = removal(&query, &headers)?;
     let request: BulkRequest = crate::api::series_edit::read_body(&headers, &body, "queue items")?;
+    let pending = pending_rows(&api).await?;
+    for (_, item) in pending
+        .iter()
+        .filter(|(row, _)| request.ids.contains(&row.id))
+    {
+        remove_pending(&api, item.id, &removal).await?;
+    }
     let in_queue = downloads::queue_downloads(&api.pool).await?;
     for row in in_queue.iter().filter(|row| request.ids.contains(&row.id)) {
         remove(&api, row, &removal).await?;
