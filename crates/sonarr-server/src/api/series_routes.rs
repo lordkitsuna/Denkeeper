@@ -5,12 +5,14 @@ use axum::Json;
 use axum::extract::{Path, RawQuery, State};
 use chrono::Utc;
 use sonarr_api::SeriesResource;
-use sonarr_db::library::{self, ExternalProvider};
+use sonarr_db::library::{self, ExternalProvider, SeriesType};
 use sonarr_db::sqlx::PgPool;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::query::Query;
+use crate::naming_inputs;
+use sonarr_organizer::file_name_builder;
 
 /// Every series, or with `tvdbId` the one with that TVDB id (an empty list when
 /// none has it). `includeSubresources` (season images) is accepted and ignored:
@@ -77,6 +79,7 @@ pub async fn lookup(
     } else {
         series_resources(&api.pool, Some(&library_ids)).await?
     };
+    let naming = sonarr_db::naming_settings::naming_config(&api.pool).await?;
     let mut resources = Vec::with_capacity(candidates.len());
     for (candidate, id) in candidates.iter().zip(in_library) {
         let known = id.and_then(|id| {
@@ -92,7 +95,16 @@ pub async fn lookup(
                 &candidate.metadata,
             );
             // The folder it would get, as upstream's lookup shows it.
-            resource.folder = Some(crate::naming::series_folder_name(&candidate.metadata.title));
+            resource.folder = Some(file_name_builder::series_folder(
+                &naming,
+                &naming_inputs::new_series(
+                    &candidate.metadata.title,
+                    candidate.metadata.year,
+                    SeriesType::Standard,
+                    0,
+                    candidate.tmdb_id,
+                ),
+            ));
             resource
         }));
     }

@@ -925,8 +925,9 @@ In the owner's order:
     (upstream's `FileNameBuilder`, samples and validation),
     `/api/v5/settings/naming` and its examples, Settings > Media
     Management > Episode Naming, the Sonarr import.
-  - 16c2: imports named by the settings (file names, season folders), new
-    series folders from the series folder format.
+  - 16c2 (done, D43): imports named by the settings (file names, season
+    folders, upstream's scene name), new series folders from the series
+    folder format.
   - 16c3: `/api/v5/rename` (the preview), `RenameFiles` and
     `RenameSeries`, the series page's Organize.
 - 16d: import lists.

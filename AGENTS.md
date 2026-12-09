@@ -78,7 +78,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/client_info.rs`: connection peer and trusted `X-Forwarded-*` → `ClientInfo`.
   - `src/ping.rs`: `GET`/`HEAD /ping`, database health cached 5 s.
   - `src/disk.rs`: path rules and root folder disk details (D17).
-  - `src/naming.rs`: series folder names as upstream's default format.
+  - `src/naming.rs`: `CleanFileName` with upstream's defaults and the
+    series-folder-as-root-folder check; `src/naming_inputs.rs`: stored
+    series, episodes and quality titles as `sonarr-organizer` inputs, and
+    the series folder by the settings (D43).
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
     `RefreshMonitoredDownloads`, `RssSync`, the search commands,
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
@@ -107,11 +110,12 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     once); D37.
   - `src/health/health_checks.rs`: upstream's health checks over stored
     state, run on each `GET /api/v5/health` (D36).
-  - `src/import/`: `media_files.rs` (video files of a folder, samples,
-    season folder names), `import_decision.rs` (upstream's import
+  - `src/import/`: `media_files.rs` (video files of a folder, samples),
+    `scene_name.rs` (upstream's scene name; D43), `import_decision.rs` (upstream's import
     specifications per file), `transfer.rs` (hardlink or copy, move, via a
     `.partial~` name), `import_download.rs` (importing `importPending`
-    downloads with `download_files` outcomes; D8, D28), `disk_scan.rs`
+    downloads with `download_files` outcomes, named by the naming
+    settings; D8, D28, D43), `disk_scan.rs`
     (`RescanSeries`: files added and removed).
   - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a
     viewer), `ui_access.rs` (sessions, local addresses, external sign-in,
