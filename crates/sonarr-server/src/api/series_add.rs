@@ -15,10 +15,9 @@ use serde_json::{Value, json};
 use sonarr_api::{
     SeriesRequest, ValidationFailure, parse_monitor, parse_new_item_monitor, parse_series_type,
 };
-use sonarr_db::commands::{self, Priority, Trigger};
+use sonarr_db::commands::Trigger;
 use sonarr_db::library::{
-    self, ExternalProvider, MetadataProvider, MonitorType, NewSeries, PendingAdd, SeasonChoice,
-    SeriesChoices, SeriesType,
+    self, ExternalProvider, MonitorType, PendingAdd, SeasonChoice, SeriesType,
 };
 use sonarr_db::profiles;
 use sonarr_metadata::tmdb::models::TvDetails;
@@ -32,6 +31,8 @@ use crate::api::series_routes::series_resources;
 use crate::disk;
 use crate::naming;
 use crate::naming_inputs;
+pub(crate) use crate::series_adding::path_failure;
+use crate::series_adding::{self, AddChoices, AddError};
 
 const ALREADY_ADDED: &str = "This series has already been added";
 
@@ -140,91 +141,19 @@ pub async fn create(
         failures.into_result()?;
     }
 
-    let metadata = sonarr_metadata::metadata_from_details(&details);
-    let path = match request
-        .path
-        .as_deref()
-        .filter(|path| !path.trim().is_empty())
-    {
-        Some(path) => disk::clean_path(path),
-        None => {
-            let root = disk::clean_path(request.root_folder_path.as_deref().unwrap_or_default());
-            let series = naming_inputs::new_series(
-                &metadata.title,
-                metadata.year,
-                series_type,
-                request.tvdb_id.into(),
-                details.id,
-            );
-            let folder = naming_inputs::series_folder(&api.pool, &series).await?;
-            if root == "/" {
-                format!("/{folder}")
-            } else {
-                format!("{root}/{folder}")
-            }
-        }
-    };
-    validate_final_path(&api, &path).await?;
-
-    let mut transaction = api.pool.begin().await?;
-    let series_id = library::insert_series(
-        &mut transaction,
-        &NewSeries {
-            title: metadata.title.clone(),
-            sort_title: metadata.sort_title.clone(),
-            clean_title: metadata.clean_title.clone(),
-            title_slug: sonarr_metadata::title_slug(&metadata.title),
-            path: path.clone(),
-            metadata_provider: MetadataProvider::Tmdb,
-            series_type,
-            quality_profile_id: request.quality_profile_id,
-            // Upstream: monitoring "none" leaves the series unmonitored.
-            monitored: request.monitored && monitor != MonitorType::None,
-            season_folder: request.season_folder,
-        },
-    )
-    .await?;
-    match library::set_series_external_id(
-        &mut transaction,
-        series_id,
-        ExternalProvider::Tmdb,
-        &tmdb_id,
-    )
-    .await
-    {
-        Ok(()) => {}
-        // Another add of the same series won the race.
-        Err(error)
-            if error
-                .as_database_error()
-                .is_some_and(|db| db.is_unique_violation()) =>
-        {
-            let mut failures = Failures::default();
-            failures.add(
-                "TmdbId",
-                "SeriesExistsValidator",
-                ALREADY_ADDED.to_owned(),
-                json!(details.id),
-            );
-            failures.into_result()?;
-        }
-        Err(error) => return Err(error.into()),
-    }
-    library::update_series_metadata(&mut transaction, series_id, &metadata).await?;
-    library::set_series_choices(
-        &mut transaction,
-        series_id,
-        &SeriesChoices {
-            monitor_new_items: monitor_new_items.to_owned(),
-            use_scene_numbering: request.use_scene_numbering,
-            tags: request.tags.clone(),
-        },
-    )
-    .await?;
-    library::set_pending_add(
-        &mut transaction,
-        series_id,
-        &PendingAdd {
+    let choices = AddChoices {
+        path: request.path.clone().unwrap_or_default(),
+        root_folder_path: request.root_folder_path.clone().unwrap_or_default(),
+        tvdb_id: request.tvdb_id.into(),
+        series_type,
+        quality_profile_id: request.quality_profile_id,
+        // Upstream: monitoring "none" leaves the series unmonitored.
+        monitored: request.monitored && monitor != MonitorType::None,
+        season_folder: request.season_folder,
+        monitor_new_items: monitor_new_items.to_owned(),
+        use_scene_numbering: request.use_scene_numbering,
+        tags: request.tags.clone(),
+        pending: PendingAdd {
             monitor,
             ignore_episodes_with_files: options.ignore_episodes_with_files,
             ignore_episodes_without_files: options.ignore_episodes_without_files,
@@ -245,21 +174,28 @@ pub async fn create(
                 .trim()
                 .to_owned(),
         },
-    )
-    .await?;
-    // Upstream's SeriesAddedHandler: refresh the new series.
-    let refresh = api
-        .registry
-        .new_command(
-            "RefreshSeries",
-            json!({"seriesIds": [series_id], "isNewSeries": true}),
-            Priority::Normal,
-            Trigger::Unspecified,
-        )
-        .map_err(|unknown| ApiError::BadRequest(format!("Unknown command: {}", unknown.0)))?;
-    commands::push_in(&mut transaction, &refresh).await?;
-    transaction.commit().await?;
-    tracing::info!(series_id, title = %metadata.title, %path, "series added");
+        trigger: Trigger::Unspecified,
+    };
+    let series_id = match series_adding::add_series(&api.pool, &details, &choices).await {
+        Ok(added) => added.series_id,
+        Err(AddError::Exists) => {
+            return Err(ApiError::Validation(vec![ValidationFailure::rule(
+                "TmdbId",
+                "SeriesExistsValidator",
+                ALREADY_ADDED.to_owned(),
+                json!(details.id),
+            )]));
+        }
+        Err(AddError::Path(code, message, path)) => {
+            return Err(ApiError::Validation(vec![ValidationFailure::rule(
+                "Path",
+                code,
+                message,
+                Value::String(path),
+            )]));
+        }
+        Err(AddError::Database(error)) => return Err(error.into()),
+    };
 
     let resource = series_resources(&api.pool, Some(&[series_id]))
         .await?
@@ -407,61 +343,6 @@ async fn validate_request(api: &ApiState, request: &SeriesRequest) -> Result<(),
             format!("Tag {} does not exist", list.join(", ")),
             json!(request.tags),
         );
-    }
-    failures.into_result()
-}
-
-/// Upstream's path rules for a series path, first failure only.
-pub(crate) fn path_failure(
-    raw: &str,
-    roots: &[library::RootFolder],
-    series_paths: &[String],
-) -> Option<(&'static str, String)> {
-    if !disk::is_valid_path(raw) {
-        return Some(("PathValidator", format!("Invalid Path: '{raw}'")));
-    }
-    let path = disk::clean_path(raw);
-    if roots.iter().any(|folder| folder.path == path) {
-        return Some((
-            "RootFolderValidator",
-            format!("Path '{path}' is already configured as a root folder"),
-        ));
-    }
-    if series_paths.contains(&path) {
-        return Some((
-            "SeriesPathValidator",
-            format!("Path '{path}' is already configured for another series"),
-        ));
-    }
-    if series_paths
-        .iter()
-        .any(|existing| disk::is_parent_path(&path, existing))
-    {
-        return Some((
-            "SeriesAncestorValidator",
-            format!("Path '{path}' is an ancestor of an existing series"),
-        ));
-    }
-    if let Some((relation, folder)) = disk::system_folder(&path) {
-        return Some((
-            "SystemFolderValidator",
-            format!("Path '{path}' is {relation} system folder {folder}"),
-        ));
-    }
-    None
-}
-
-/// Upstream's `AddSeriesValidator`, on the path the series will get.
-async fn validate_final_path(api: &ApiState, path: &str) -> Result<(), ApiError> {
-    let roots = library::root_folders(&api.pool).await?;
-    let series_paths: Vec<String> = library::series_paths(&api.pool)
-        .await?
-        .iter()
-        .map(|path| disk::clean_path(path))
-        .collect();
-    let mut failures = Failures::default();
-    if let Some((code, message)) = path_failure(path, &roots, &series_paths) {
-        failures.add("Path", code, message, Value::String(path.to_owned()));
     }
     failures.into_result()
 }
