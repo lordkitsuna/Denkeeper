@@ -17,6 +17,7 @@ pub mod health_routes;
 mod history_routes;
 mod import_list_exclusion_routes;
 mod import_list_provider;
+mod import_list_settings_routes;
 mod indexer_provider;
 mod log_routes;
 mod naming_routes;

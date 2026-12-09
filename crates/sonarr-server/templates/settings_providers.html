@@ -59,6 +59,33 @@
     </div>
   </section>
   {% endif %}
+  {% if let Some(sync) = list_sync %}
+  <section class="settings-section">
+    <div class="toolbar"><h2>Options</h2><span class="toolbar-gap"></span>
+      <form class="inline" action="{{ here }}/sync/run" method="post"><button class="tool-button" type="submit">Sync Now</button></form>
+    </div>
+    <form action="{{ here }}/sync/save" method="post">
+      <div class="form-page">
+        <div class="field">
+          <label for="listSyncLevel">Clean Library Level</label>
+          <select id="listSyncLevel" name="listSyncLevel">
+            {% for (value, label, chosen) in sync.levels %}<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+          <span class="help">What happens to series that are on no list any more, once every list has synced: logged, unmonitored or tagged. Nothing is deleted.</span>
+        </div>
+        <div class="field">
+          <label for="listSyncTag">Tag</label>
+          <select id="listSyncTag" name="listSyncTag">
+            <option value="0"{% if sync.no_tag %} selected{% endif %}>None</option>
+            {% for (id, label, chosen) in sync.tags %}<option value="{{ id }}"{% if chosen %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+          <span class="help">For Keep and Tag: the tag those series get.</span>
+        </div>
+      </div>
+      <div class="form-actions form-page"><button class="button primary" type="submit">Save Options</button></div>
+    </form>
+  </section>
+  {% endif %}
   {% if let Some(exclusions) = exclusions %}
   <section class="settings-section">
     <div class="toolbar"><h2>Import List Exclusions</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/exclusion/new">Add Exclusion</a></div>

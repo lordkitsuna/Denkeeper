@@ -11,6 +11,7 @@ pub mod delay_profile_pages;
 pub mod exclusion_pages;
 pub mod field_form;
 pub mod import_page;
+pub mod list_sync_pages;
 pub mod live_events;
 pub mod login_lockout;
 pub mod naming_form;

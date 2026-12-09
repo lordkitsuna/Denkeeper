@@ -31,10 +31,7 @@ fn stored(list_id: i32, item: &ImportListItem) -> StoredItem {
         year: item.year,
         tvdb_id: item.tvdb_id.max(0),
         tmdb_id: item.tmdb_id.max(0),
-        imdb_id: item
-            .imdb_id
-            .clone()
-            .filter(|id| !id.trim().is_empty()),
+        imdb_id: item.imdb_id.clone().filter(|id| !id.trim().is_empty()),
     }
 }
 
@@ -94,11 +91,11 @@ pub async fn fetch(
             continue;
         }
         let name = &row.definition.name;
-        let fetched = match ImportList::new(&row.definition.implementation, &row.definition.settings)
-        {
-            Ok(list) => list.fetch().await,
-            Err(error) => Err(error),
-        };
+        let fetched =
+            match ImportList::new(&row.definition.implementation, &row.definition.settings) {
+                Ok(list) => list.fetch().await,
+                Err(error) => Err(error),
+            };
         match fetched {
             Ok(items) => {
                 tracing::debug!(list = %name, count = items.len(), "import list fetched");

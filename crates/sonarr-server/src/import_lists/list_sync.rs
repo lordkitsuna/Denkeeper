@@ -44,21 +44,29 @@ pub async fn import_list_sync(
 ) -> HandlerResult {
     let tmdb = tmdb.ok_or_else(|| CommandError::new(NO_TMDB_KEY.to_owned()))?;
     let lists = import_lists::import_lists(pool).await.map_err(database)?;
+    // Upstream's `SyncList` fetches the one list whatever its automatic
+    // add; `SyncAll` only lists with it on (`ProcessListItems` skips the
+    // other items either way).
     let (chosen, due): (Vec<ImportListRow>, Due) = match definition_id(&command.body) {
         Some(id) => (
             lists.iter().filter(|row| row.id == id).cloned().collect(),
             Due::Now,
         ),
-        None => (lists.clone(), Due::ByInterval),
+        None => (
+            lists
+                .iter()
+                .filter(|row| row.definition.enable_automatic_add)
+                .cloned()
+                .collect(),
+            Due::ByInterval,
+        ),
     };
-    let enabled: Vec<ImportListRow> = chosen
-        .into_iter()
-        .filter(|row| row.definition.enable_automatic_add)
-        .collect();
-    if enabled.is_empty() {
-        return Ok(Some("No import lists with automatic add enabled".to_owned()));
+    if chosen.is_empty() {
+        return Ok(Some(
+            "No import lists with automatic add enabled".to_owned(),
+        ));
     }
-    let items = list_fetch::fetch(pool, &enabled, due)
+    let items = list_fetch::fetch(pool, &chosen, due)
         .await
         .map_err(database)?;
     let added = process(pool, tmdb, &lists, &items).await?;
@@ -160,7 +168,12 @@ async fn process(
         }
         let item = &listed.item;
         let title = &item.title;
-        let known = in_library(&library, item.tvdb_id, item.tmdb_id.into(), item.imdb_id.as_deref());
+        let known = in_library(
+            &library,
+            item.tvdb_id,
+            item.tmdb_id.into(),
+            item.imdb_id.as_deref(),
+        );
         if let Some(series) = known {
             queue_tags(list, series.id, &mut tags_for_existing);
             tracing::debug!(%title, "Rejected, series exists in database");
@@ -218,11 +231,7 @@ async fn process(
     list_tags::tag_existing(pool, &library, &tags_for_existing)
         .await
         .map_err(database)?;
-    tracing::info!(
-        items = items.len(),
-        added,
-        "Import List Sync Completed"
-    );
+    tracing::info!(items = items.len(), added, "Import List Sync Completed");
     Ok(added)
 }
 
@@ -249,7 +258,8 @@ fn choices(series: &Pending) -> AddChoices {
         path: String::new(),
         root_folder_path: options.root_folder_path.clone(),
         tvdb_id: series.tvdb_id.max(0).into(),
-        series_type: sonarr_api::parse_series_type(&options.series_type).unwrap_or(SeriesType::Standard),
+        series_type: sonarr_api::parse_series_type(&options.series_type)
+            .unwrap_or(SeriesType::Standard),
         quality_profile_id: options.quality_profile_id,
         monitored: options.should_monitor != "none",
         season_folder: options.season_folder,

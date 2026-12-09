@@ -14,6 +14,7 @@ use crate::ui::custom_format_pages;
 use crate::ui::delay_profile_pages;
 use crate::ui::exclusion_pages;
 use crate::ui::import_page;
+use crate::ui::list_sync_pages;
 use crate::ui::live_events;
 use crate::ui::naming_form;
 use crate::ui::other_pages;
@@ -177,6 +178,14 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/downloadclients/{id}",
             routing::get(provider_pages::edit_download_client),
+        )
+        .route(
+            "/settings/importlists/sync/save",
+            routing::post(list_sync_pages::save_list_sync),
+        )
+        .route(
+            "/settings/importlists/sync/run",
+            routing::post(list_sync_pages::run_list_sync),
         )
         .route(
             "/settings/importlists/exclusion/new",
