@@ -1,6 +1,6 @@
 //! Upstream's `ProcessDownloadDecisions`: grab the approved releases, best
-//! first, one per episode. No pending releases (D25): a release no client
-//! took is found again next run.
+//! first, one per episode; hold the ones a delay profile keeps back, and
+//! those no client took, as pending releases (D38).
 
 use std::collections::{HashMap, HashSet};
 
@@ -9,6 +9,7 @@ use sonarr_db::sqlx::PgPool;
 use sonarr_indexers::DownloadProtocol;
 
 use crate::search::grab::{GrabError, GrabRequest, ReleaseSource, grab};
+use crate::search::pending;
 use crate::search::release_search::{ReleaseDecision, prioritize};
 use crate::search::series_judge::SeriesJudge;
 
@@ -20,15 +21,28 @@ pub struct Processed {
     pub grabbed: usize,
     /// Approved but not grabbed: a client failed or the release was gone.
     pub failed: usize,
+    /// Held as pending releases (delayed, or no client took them).
+    pub pending: usize,
+}
+
+fn overlaps(taken: &[&ReleaseDecision], decision: &ReleaseDecision) -> bool {
+    taken.iter().any(|other| {
+        other
+            .episode_ids
+            .iter()
+            .any(|id| decision.episode_ids.contains(id))
+    })
 }
 
 /// Grabs the approved decisions in upstream's order, skipping a release
 /// whose episodes an earlier one in this run (or `already_grabbed`, from
-/// an earlier step of the same search) took, and the rest of a protocol
-/// once a client of it failed.
+/// an earlier step of the same search) took, and holding the rest of a
+/// protocol once a client of it failed. Temporarily rejected releases
+/// (the delay) are held; the first for its episodes as `delay`, later ones
+/// as `fallback`. After an RSS sync, held releases now rejected go.
 ///
 /// # Errors
-/// A database error while recording a grab.
+/// A database error while recording a grab or holding a release.
 pub async fn process_decisions(
     pool: &PgPool,
     decisions: Vec<ReleaseDecision>,
@@ -36,13 +50,22 @@ pub async fn process_decisions(
     source: ReleaseSource,
     already_grabbed: &HashSet<i32>,
 ) -> Result<Processed, sonarr_db::sqlx::Error> {
-    let mut qualified: Vec<ReleaseDecision> = decisions
-        .into_iter()
-        .filter(|decision| decision.approved() && !decision.episode_ids.is_empty())
-        .collect();
+    let mut rejected: Vec<ReleaseDecision> = Vec::new();
+    let mut qualified: Vec<ReleaseDecision> = Vec::new();
+    for decision in decisions {
+        if (decision.approved() || decision.temporarily_rejected())
+            && !decision.episode_ids.is_empty()
+        {
+            qualified.push(decision);
+        } else if !decision.approved() && !decision.temporarily_rejected() {
+            rejected.push(decision);
+        }
+    }
     prioritize(&mut qualified);
     let mut processed = Processed::default();
     let mut failed_protocols: Vec<DownloadProtocol> = Vec::new();
+    let mut grabbed: Vec<ReleaseDecision> = Vec::new();
+    let mut held: Vec<(ReleaseDecision, &'static str)> = Vec::new();
     for decision in qualified {
         let (Some(series_id), Some(judge)) = (
             decision.series_id,
@@ -57,9 +80,29 @@ pub async fn process_decisions(
         {
             continue;
         }
+        // Upstream's `PreparePending`: a release whose episodes something
+        // in this run already took or holds is kept as a fallback.
+        let hold_as = |reason: &'static str,
+                       grabbed: &[ReleaseDecision],
+                       held: &[(ReleaseDecision, &str)]| {
+            let earlier: Vec<&ReleaseDecision> =
+                grabbed.iter().chain(held.iter().map(|(d, _)| d)).collect();
+            if overlaps(&earlier, &decision) {
+                "fallback"
+            } else {
+                reason
+            }
+        };
+        if decision.temporarily_rejected() {
+            let reason = hold_as("delay", &grabbed, &held);
+            held.push((decision, reason));
+            continue;
+        }
         let protocol = decision.release.protocol;
         if failed_protocols.contains(&protocol) {
             processed.failed += 1;
+            let reason = hold_as("downloadClientUnavailable", &grabbed, &held);
+            held.push((decision, reason));
             continue;
         }
         let two_weeks_ago = Utc::now() - Duration::days(14);
@@ -72,8 +115,9 @@ pub async fn process_decisions(
         });
         let episode_ids = decision.episode_ids.clone();
         let title = decision.release.title.clone();
+        let quality = decision.parsed.as_ref().map(|parsed| parsed.quality);
         let request = GrabRequest {
-            decision,
+            decision: decision.clone(),
             series_id,
             episode_ids: episode_ids.clone(),
             declared: false,
@@ -85,19 +129,36 @@ pub async fn process_decisions(
         match grab(pool, &request).await {
             Ok(_) => {
                 processed.grabbed += 1;
-                processed.grabbed_episodes.extend(episode_ids);
+                processed
+                    .grabbed_episodes
+                    .extend(episode_ids.iter().copied());
+                if let Some(quality) = quality {
+                    pending::drop_grabbed(pool, judge, &episode_ids, &quality).await?;
+                }
+                grabbed.push(decision);
             }
             Err(GrabError::Release(message)) => {
                 tracing::warn!(%title, %message, "release not available");
                 processed.failed += 1;
+                rejected.push(decision);
             }
             Err(GrabError::Client(message)) => {
                 tracing::warn!(%title, %message, "no download client took the release");
                 failed_protocols.push(protocol);
                 processed.failed += 1;
+                let reason = hold_as("downloadClientUnavailable", &grabbed, &held);
+                held.push((decision, reason));
             }
             Err(GrabError::Database(error)) => return Err(error),
         }
+    }
+    for (decision, reason) in &held {
+        pending::hold(pool, decision, reason).await?;
+    }
+    processed.pending = held.len();
+    if source == ReleaseSource::Rss {
+        let rejected: Vec<&ReleaseDecision> = rejected.iter().collect();
+        pending::drop_rejected(pool, &rejected).await?;
     }
     Ok(processed)
 }

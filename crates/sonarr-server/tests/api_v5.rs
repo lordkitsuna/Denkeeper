@@ -5920,3 +5920,158 @@ async fn a_delay_profile_can_turn_a_protocol_off(pool: PgPool) {
         "Torrent is not enabled for this series"
     );
 }
+
+/// `magnet_item` published `minutes_ago`.
+fn fresh_magnet_item(guid: &str, title: &str, n: u8, minutes_ago: i64) -> String {
+    let published = (chrono::Utc::now() - chrono::Duration::minutes(minutes_ago)).to_rfc2822();
+    magnet_item(guid, title, n).replace("Sat, 14 Mar 2015 17:10:42 -0400", &published)
+}
+
+async fn pending_rows(pool: &PgPool) -> Vec<(String, String)> {
+    sqlx::query_as("SELECT title, reason FROM pending_releases ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn a_delay_holds_new_releases_until_they_are_old_enough(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let mut delayed = delay_profile(&[], 0);
+    delayed["torrentDelay"] = json!(60);
+    let saved = send(&app, "PUT", "/api/v5/delayprofile/1", Some(delayed.clone())).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let title = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    let lower = "Possible.Agents.S01E03.720p.HDTV.x264-GRP";
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            fresh_magnet_item("web", title, 1, 5),
+            fresh_magnet_item("hdtv", lower, 2, 5),
+        ]);
+    });
+    let message = sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert!(
+        transmission.calls("torrent-add").is_empty(),
+        "nothing goes yet"
+    );
+    assert_eq!(
+        message.as_deref(),
+        Some("RSS Sync Completed. Reports found: 2, Reports grabbed: 0, Reports pending: 2")
+    );
+    assert_eq!(
+        pending_rows(&pool).await,
+        [
+            (title.to_owned(), "delay".to_owned()),
+            (lower.to_owned(), "fallback".to_owned())
+        ],
+        "the best is held for the delay, the other as a fallback"
+    );
+
+    // The next sync judges the held ones again (the feed moved on): still
+    // too young, still held once each.
+    fake.with(|state| state.feed = torznab_feed(&[]));
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(pending_rows(&pool).await.len(), 2);
+    assert!(transmission.calls("torrent-add").is_empty());
+
+    // A user's search doesn't wait.
+    let episode = episode_id(&app, show.series, 1, 3).await;
+    fake.with(|state| state.feed = torznab_feed(&[fresh_magnet_item("web", title, 1, 5)]));
+    let reply = send(
+        &app,
+        "GET",
+        &format!("/api/v5/release?episodeId={episode}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        reply.body[0]["decision"]["rejections"],
+        json!([]),
+        "{}",
+        reply.body
+    );
+
+    // Once old enough, the best goes and both held ones are dropped.
+    sqlx::query("UPDATE pending_releases SET publish_date = publish_date - interval '2 hours',
+                 release = jsonb_set(release, '{publishDate}', to_jsonb(publish_date - interval '2 hours'))")
+        .execute(&pool)
+        .await
+        .unwrap();
+    fake.with(|state| state.feed = torznab_feed(&[]));
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(transmission.calls("torrent-add").len(), 1);
+    assert!(pending_rows(&pool).await.is_empty());
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn the_best_quality_on_the_preferred_protocol_skips_the_delay(pool: PgPool) {
+    let (_show, app, transmission, fake) = automatic_setup(&pool).await;
+    let mut delayed = delayed_profile_preferring("usenet");
+    delayed["bypassIfHighestQuality"] = json!(true);
+    let saved = send(&app, "PUT", "/api/v5/delayprofile/1", Some(delayed)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    // HDTV-720p becomes the profile's best allowed quality.
+    let mut profile = send(&app, "GET", "/api/v5/qualityprofile/1", None)
+        .await
+        .body;
+    let items = profile["items"].as_array_mut().unwrap();
+    let holds = |item: &Value| {
+        item["quality"]["name"] == "HDTV-720p"
+            || item["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|inner| inner["quality"]["name"] == "HDTV-720p")
+    };
+    let at = items.iter().position(holds).unwrap();
+    items[at]["allowed"] = json!(true);
+    let cutoff = items[at]["quality"]["id"]
+        .as_i64()
+        .or_else(|| items[at]["id"].as_i64())
+        .unwrap();
+    for item in items.iter_mut().skip(at + 1) {
+        item["allowed"] = json!(false);
+    }
+    profile["cutoff"] = json!(cutoff);
+    let saved = send(&app, "PUT", "/api/v5/qualityprofile/1", Some(profile)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    fake.with(|state| {
+        state.feed = torznab_feed(&[fresh_magnet_item(
+            "best",
+            "Possible.Agents.S01E03.720p.HDTV.x264-GRP",
+            1,
+            5,
+        )]);
+    });
+    // Usenet is preferred: the torrent waits.
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert!(transmission.calls("torrent-add").is_empty());
+    let mut torrent_first = delayed_profile_preferring("torrent");
+    torrent_first["bypassIfHighestQuality"] = json!(true);
+    let saved = send(&app, "PUT", "/api/v5/delayprofile/1", Some(torrent_first)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        transmission.calls("torrent-add").len(),
+        1,
+        "the best goes at once"
+    );
+    assert!(pending_rows(&pool).await.is_empty());
+}
+
+fn delayed_profile_preferring(protocol: &str) -> Value {
+    let mut profile = delay_profile(&[], 0);
+    profile["torrentDelay"] = json!(60);
+    profile["preferredProtocol"] = json!(protocol);
+    profile
+}

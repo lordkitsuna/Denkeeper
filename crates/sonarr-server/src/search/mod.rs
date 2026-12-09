@@ -4,6 +4,7 @@
 pub mod grab;
 pub mod indexer_health;
 pub mod languages;
+pub mod pending;
 pub mod process;
 pub mod profile_specs;
 pub mod release_cache;

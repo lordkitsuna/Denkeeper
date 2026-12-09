@@ -893,7 +893,7 @@ Upstream: `NzbDrone.Core/Profiles/Delay`, `Download/Pending`,
 - 14a (done): the profiles: migration 31, `/api/v5/delayprofile` with
   reorder, the protocol specification and preferred-protocol ranking,
   the Sonarr import.
-- 14b: the delay: upstream's `DelaySpecification` (temporary rejection,
+- 14b (done): the delay: upstream's `DelaySpecification` (temporary rejection,
   bypasses, the oldest pending release) and pending releases kept in the
   database, re-judged at each RSS sync, dropped when something as good is
   grabbed or they're rejected.

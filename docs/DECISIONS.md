@@ -845,3 +845,22 @@ and the UI with tags (14c).
 - The Sonarr import brings them over in Sonarr's order: its default
   updates ours, tagged ones are added unless a profile here already has
   one of their tags; untagged extras can't exist here and are skipped.
+- The delay (14b) is upstream's `DelaySpecification`, a temporary
+  rejection (`minimumAgeDelay`, "Waiting for better quality release")
+  for RSS and automatic searches, never for a search the user started
+  (interactive, or a command with the manual trigger). It lets a release
+  through when its protocol has no delay, it is a better revision of a
+  file's quality (preferred protocol, propers preferred), it is the
+  profile's best quality or meets the format score (when those bypasses
+  are on, preferred protocol only), the oldest release held for its
+  episodes is older than the delay, or it is itself old enough.
+- Pending releases are rows (migration 32: the release as the indexer
+  gave it, its indexer, the matched episodes, the reason), unlike
+  upstream's in-memory list backed by a table: each use reads them.
+  `process_decisions` holds temporarily rejected releases (`delay`, or
+  `fallback` when something in the run already took or holds its
+  episodes) and releases no client took (`downloadClientUnavailable`).
+  Each RSS sync judges them again with the feeds (indexers gone or
+  backing off left out); one now rejected for good goes, and a grab drops
+  held releases for its episodes at its quality or lower. Series and
+  indexer deletes take theirs with them.

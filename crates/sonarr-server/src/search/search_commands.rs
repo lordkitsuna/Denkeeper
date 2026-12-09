@@ -400,7 +400,10 @@ async fn search_group(
         .await
         .map_err(database)?;
     let memos = memos_for(&indexers);
-    let mode = Mode::Search { monitored_only };
+    let mode = Mode::Search {
+        monitored_only,
+        user_invoked: run.source == ReleaseSource::UserInvokedSearch,
+    };
     let judges = HashMap::from([(series_id, &judge)]);
     let searched: Vec<i32> = episodes.iter().map(|episode| episode.id).collect();
     let processed = if episodes.len() == 1 {
@@ -502,7 +505,10 @@ async fn anime_season(
         .collect();
     let aired = |episode: &EpisodeView| counts_as_aired(episode, &season_episodes, now);
     let airing = season_episodes.iter().any(|episode| !aired(episode));
-    let mode = Mode::Search { monitored_only };
+    let mode = Mode::Search {
+        monitored_only,
+        user_invoked: run.source == ReleaseSource::UserInvokedSearch,
+    };
     let judges = HashMap::from([(judge.info.id, judge)]);
     let ids: Vec<i32> = episodes.iter().map(|episode| episode.id).collect();
     let mut processed = Processed::default();

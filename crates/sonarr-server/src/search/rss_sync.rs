@@ -1,5 +1,6 @@
 //! `RssSync` (upstream's `RssSyncService` and `FetchAndParseRssService`):
-//! every RSS-enabled indexer's feed, judged and grabbed (D25).
+//! every RSS-enabled indexer's feed and the pending releases, judged and
+//! grabbed or held (D25, D38).
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,7 +23,18 @@ use crate::search::series_judge::SeriesJudge;
 pub async fn rss_sync(pool: &PgPool) -> HandlerResult {
     let database =
         |error: sonarr_db::sqlx::Error| CommandError::new(format!("Database error: {error}"));
-    let releases = fetch_feeds(pool).await.map_err(database)?;
+    let mut releases = fetch_feeds(pool).await.map_err(database)?;
+    // Upstream: the held releases are judged again with the feeds (D38).
+    let available = crate::search::indexer_health::available(
+        pool,
+        indexers::indexers(pool).await.map_err(database)?,
+    )
+    .await;
+    releases.extend(
+        crate::search::pending::pending_sources(pool, &available)
+            .await
+            .map_err(database)?,
+    );
     let identities = library::series_identities(pool).await.map_err(database)?;
     let queue = downloads::queue_downloads(pool).await.map_err(database)?;
     let series_ids: HashSet<i32> = releases
@@ -62,11 +74,23 @@ pub async fn rss_sync(pool: &PgPool) -> HandlerResult {
     )
     .await
     .map_err(database)?;
-    tracing::info!(found, grabbed = processed.grabbed, "RSS sync finished");
-    Ok(Some(format!(
-        "RSS Sync Completed. Reports found: {found}, Reports grabbed: {}",
-        processed.grabbed
-    )))
+    tracing::info!(
+        found,
+        grabbed = processed.grabbed,
+        pending = processed.pending,
+        "RSS sync finished"
+    );
+    Ok(Some(if processed.pending > 0 {
+        format!(
+            "RSS Sync Completed. Reports found: {found}, Reports grabbed: {}, Reports pending: {}",
+            processed.grabbed, processed.pending
+        )
+    } else {
+        format!(
+            "RSS Sync Completed. Reports found: {found}, Reports grabbed: {}",
+            processed.grabbed
+        )
+    }))
 }
 
 /// Every RSS-enabled indexer at once; one failing is logged and skipped.
