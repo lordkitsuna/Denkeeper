@@ -1,9 +1,11 @@
 //! The decision engine's specifications that need no quality profile
 //! (upstream's `FullSeason`, `NotSample`, `MultiSeason`, `SeasonPackOnly`,
-//! `RssSync/MonitoredEpisode` and `RssSync/IndexerTag`; D25).
+//! `RssSync/MonitoredEpisode` and `RssSync/IndexerTag`; D25), and the
+//! release profiles' `ReleaseRestrictions` and `AirDate` (D40).
 
 use chrono::{DateTime, Duration, Utc};
 use sonarr_db::library::{EpisodeView, SeriesType};
+use sonarr_profiles::release_profile::{self, ReleaseProfile};
 
 use crate::search::profile_specs::Failure;
 
@@ -51,6 +53,9 @@ pub struct ReleaseFacts<'a> {
     /// The episodes the search asked for; empty for RSS.
     pub searched: &'a [&'a EpisodeView],
     pub now: DateTime<Utc>,
+    pub publish_date: DateTime<Utc>,
+    /// The release profiles for the series and the release's indexer.
+    pub release_profiles: &'a [&'a ReleaseProfile],
 }
 
 /// Every rejection, in upstream's order.
@@ -58,21 +63,25 @@ pub struct ReleaseFacts<'a> {
 pub fn release_rejections(facts: &ReleaseFacts<'_>) -> Vec<Failure> {
     [
         full_season(facts),
+        release_profile::restriction_rejection(facts.release_profiles, facts.title),
         not_sample(facts),
         multi_season(facts),
         season_pack_only(facts),
         monitored_episode(facts),
         indexer_tag(facts),
+        air_date(facts),
     ]
     .into_iter()
     .flatten()
     .collect()
 }
 
-/// Release profiles don't exist (D25): a pack needs every episode aired.
+/// A pack needs every episode aired, unless every release profile that
+/// applies allows it (D40).
 fn full_season(facts: &ReleaseFacts<'_>) -> Option<Failure> {
     let soon = facts.now + Duration::hours(24);
     (facts.full_season
+        && !release_profile::allows_early_season_pack(facts.release_profiles)
         && facts
             .episodes
             .iter()
@@ -83,6 +92,29 @@ fn full_season(facts: &ReleaseFacts<'_>) -> Option<Failure> {
             "Full season release rejected. All episodes haven't aired yet.".to_owned(),
         )
     })
+}
+
+/// Upstream's `AirDateSpecification`: with a profile's air date
+/// restriction, every episode must have aired, plus the grace period, by
+/// the release's publish date.
+fn air_date(facts: &ReleaseFacts<'_>) -> Option<Failure> {
+    let grace = release_profile::air_date_grace_hours(facts.release_profiles)?;
+    for episode in facts.episodes {
+        let Some(aired) = episode.aired_at() else {
+            return Some(("beforeAirDate", "No air date available".to_owned()));
+        };
+        let adjusted = aired + Duration::hours(i64::from(grace));
+        if facts.publish_date < adjusted {
+            return Some((
+                "beforeAirDate",
+                format!(
+                    "Release date {} is before adjusted air date of {} (Air Date: {}. Grace period {grace} hours)",
+                    facts.publish_date, adjusted, aired
+                ),
+            ));
+        }
+    }
+    None
 }
 
 fn not_sample(facts: &ReleaseFacts<'_>) -> Option<Failure> {
@@ -214,6 +246,8 @@ mod tests {
             episodes,
             searched,
             now: Utc::now(),
+            publish_date: Utc::now(),
+            release_profiles: &[],
         }
     }
 
@@ -282,6 +316,45 @@ mod tests {
         assert!(reasons(&tagged).is_empty());
         tagged.multi_season = true;
         assert_eq!(reasons(&tagged), ["multiSeason"]);
+    }
+
+    #[test]
+    fn release_profiles_restrict_terms_air_dates_and_packs() {
+        let aired = episode(1, true, Some(3));
+        let coming = episode(2, true, Some(-3));
+        let season = [&aired, &coming];
+        let early_packs = ReleaseProfile {
+            enabled: true,
+            allow_season_pack_without_all_episodes_aired: true,
+            ..ReleaseProfile::default()
+        };
+        let both = [&early_packs];
+        let mut pack = facts(Mode::Interactive, &season, &[]);
+        pack.full_season = true;
+        pack.release_profiles = &both;
+        assert!(reasons(&pack).is_empty());
+
+        let only_aired = [&aired];
+        let restricted = ReleaseProfile {
+            enabled: true,
+            required: vec!["720p".to_owned()],
+            ignored: vec!["HDTV".to_owned()],
+            air_date_restriction: true,
+            air_date_grace_period: 24 * 4,
+            ..ReleaseProfile::default()
+        };
+        let profiles = [&restricted];
+        let mut release = facts(Mode::Rss, &only_aired, &[]);
+        release.release_profiles = &profiles;
+        assert_eq!(
+            reasons(&release),
+            ["mustNotContainPresent", "beforeAirDate"]
+        );
+        release.title = "Show.S01E01.1080p.WEB-GRP";
+        release.publish_date = Utc::now() + Duration::days(2);
+        assert_eq!(reasons(&release), ["mustContainMissing"]);
+        release.title = "Show.S01E01.720p.WEB-GRP";
+        assert!(reasons(&release).is_empty());
     }
 
     #[test]

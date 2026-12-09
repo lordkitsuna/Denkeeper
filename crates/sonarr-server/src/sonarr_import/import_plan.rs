@@ -12,7 +12,9 @@ use std::collections::{BTreeSet, HashMap};
 use serde::Serialize;
 use sonarr_profiles::ProfileItem;
 
-use super::sonarr_model::{SonarrData, SonarrDelayProfile, SonarrProvider, SonarrSeries};
+use super::sonarr_model::{
+    SonarrData, SonarrDelayProfile, SonarrProvider, SonarrReleaseProfile, SonarrSeries,
+};
 
 /// What happens to one item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -78,6 +80,7 @@ pub struct ImportPlan {
     pub download_clients: Vec<PlanItem>,
     pub connections: Vec<PlanItem>,
     pub delay_profiles: Vec<PlanItem>,
+    pub release_profiles: Vec<PlanItem>,
     /// Sonarr tables with no counterpart yet, and their row counts.
     pub not_imported: Vec<(String, i64)>,
 }
@@ -97,6 +100,18 @@ pub struct Existing {
     pub connections: BTreeSet<String>,
     /// Tag labels (lowercase) a delay profile here already uses.
     pub delay_profile_tags: BTreeSet<String>,
+    /// Each release profile's [`release_profile_key`].
+    pub release_profiles: BTreeSet<String>,
+}
+
+/// What makes two release profiles the same for the import: the name,
+/// any case; an unnamed one by its terms.
+#[must_use]
+pub fn release_profile_key(name: Option<&str>, required: &[String], ignored: &[String]) -> String {
+    match name.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => format!("name:{}", name.to_lowercase()),
+        None => format!("terms:{required:?}{ignored:?}"),
+    }
 }
 
 /// A Sonarr series' TMDB id, or why there is none.
@@ -234,6 +249,10 @@ pub fn plan_import(
         plan.delay_profiles
             .push(delay_profile_plan(data, existing, profile));
     }
+    for profile in &data.release_profiles {
+        plan.release_profiles
+            .push(release_profile_plan(existing, profile));
+    }
     plan.not_imported = data
         .not_imported
         .iter()
@@ -320,6 +339,26 @@ fn delay_profile_plan(
     PlanItem::create(name)
 }
 
+/// Upstream's own validation, and no twin here.
+fn release_profile_plan(existing: &Existing, profile: &SonarrReleaseProfile) -> PlanItem {
+    let name = profile
+        .name
+        .clone()
+        .unwrap_or_else(|| format!("Release profile {}", profile.id));
+    if profile.required.is_empty()
+        && profile.ignored.is_empty()
+        && !profile.air_date_restriction
+        && !profile.allow_season_pack_without_all_episodes_aired
+    {
+        return PlanItem::skip(name, "it restricts nothing");
+    }
+    let key = release_profile_key(profile.name.as_deref(), &profile.required, &profile.ignored);
+    if existing.release_profiles.contains(&key) {
+        return PlanItem::skip(name, "sonarr-rs already has it");
+    }
+    PlanItem::create(name)
+}
+
 fn provider_plan(
     provider: &SonarrProvider,
     supported: &[&str],
@@ -353,7 +392,7 @@ impl ImportPlan {
         if let Some(version) = self.schema_version {
             lines.push(format!("Sonarr database at migration {version}"));
         }
-        let sections: [(&str, Vec<&PlanItem>); 10] = [
+        let sections: [(&str, Vec<&PlanItem>); 11] = [
             ("Tags", self.tags.iter().collect()),
             ("Root folders", self.root_folders.iter().collect()),
             (
@@ -370,6 +409,7 @@ impl ImportPlan {
             ("Download clients", self.download_clients.iter().collect()),
             ("Connections", self.connections.iter().collect()),
             ("Delay profiles", self.delay_profiles.iter().collect()),
+            ("Release profiles", self.release_profiles.iter().collect()),
         ];
         for (title, items) in sections {
             let count = |action| items.iter().filter(|item| item.action == action).count();

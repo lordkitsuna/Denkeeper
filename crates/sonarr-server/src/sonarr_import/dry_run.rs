@@ -99,6 +99,17 @@ pub async fn existing(pool: &PgPool) -> Result<Existing, sonarr_db::sqlx::Error>
                 .map(|tag| tag.label.to_lowercase())
                 .collect()
         },
+        release_profiles: sonarr_db::profiles::release_profiles(pool)
+            .await?
+            .iter()
+            .map(|profile| {
+                super::import_plan::release_profile_key(
+                    profile.name.as_deref(),
+                    &profile.required,
+                    &profile.ignored,
+                )
+            })
+            .collect(),
     })
 }
 

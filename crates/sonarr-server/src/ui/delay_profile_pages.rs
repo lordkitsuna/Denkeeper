@@ -66,7 +66,7 @@ fn protocol_text(profile: &Value) -> &'static str {
     }
 }
 
-async fn tag_labels(ui: &UiState) -> Result<HashMap<i64, String>, ApiCallError> {
+pub(crate) async fn tag_labels(ui: &UiState) -> Result<HashMap<i64, String>, ApiCallError> {
     let tags: Vec<Value> = ui.api().get("/api/v5/tag").await?;
     Ok(tags
         .iter()
@@ -258,21 +258,57 @@ pub async fn edit_delay_profile(
     form(&ui, &viewer, &profile, tags, Vec::new()).await
 }
 
-fn posted(body: &Bytes) -> Vec<(String, String)> {
+pub(crate) fn posted(body: &Bytes) -> Vec<(String, String)> {
     form_urlencoded::parse(body).into_owned().collect()
 }
 
-fn field<'a>(posted: &'a [(String, String)], name: &str) -> Option<&'a str> {
+pub(crate) fn field<'a>(posted: &'a [(String, String)], name: &str) -> Option<&'a str> {
     posted
         .iter()
         .find(|(key, _)| key == name)
         .map(|(_, value)| value.as_str())
 }
 
-fn number(posted: &[(String, String)], name: &str) -> i64 {
+pub(crate) fn number(posted: &[(String, String)], name: &str) -> i64 {
     field(posted, name)
         .and_then(|text| text.trim().parse().ok())
         .unwrap_or_default()
+}
+
+/// The ids of comma-separated tag labels, new ones created; the errors to
+/// show otherwise.
+pub(crate) async fn tag_ids_for(
+    ui: &UiState,
+    client: &ClientInfo,
+    text: &str,
+) -> Result<Vec<Value>, Vec<String>> {
+    let mut tag_ids = Vec::new();
+    for label in text
+        .split(',')
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+    {
+        match ui
+            .api()
+            .send(
+                Method::POST,
+                "/api/v5/tag",
+                Some(&json!({"label": label})),
+                Some(client),
+            )
+            .await
+        {
+            Ok(tag) => tag_ids.push(tag["id"].clone()),
+            Err(ApiCallError::Validation(errors)) => {
+                return Err(errors
+                    .into_iter()
+                    .map(|error| format!("Tag '{label}': {}", error.message))
+                    .collect());
+            }
+            Err(error) => return Err(vec![error.summary()]),
+        }
+    }
+    Ok(tag_ids)
 }
 
 /// `POST /settings/profiles/delay/save`: tags typed as labels become tags.
@@ -297,35 +333,10 @@ pub async fn save_delay_profile(
         "minimumCustomFormatScore": number(&posted, "minimumCustomFormatScore"),
         "tags": []
     });
-    let mut tag_ids = Vec::new();
-    for label in tag_text
-        .split(',')
-        .map(str::trim)
-        .filter(|label| !label.is_empty())
-    {
-        match ui
-            .api()
-            .send(
-                Method::POST,
-                "/api/v5/tag",
-                Some(&json!({"label": label})),
-                Some(&client),
-            )
-            .await
-        {
-            Ok(tag) => tag_ids.push(tag["id"].clone()),
-            Err(ApiCallError::Validation(errors)) => {
-                let messages = errors
-                    .into_iter()
-                    .map(|error| format!("Tag '{label}': {}", error.message))
-                    .collect();
-                return form(&ui, &viewer, &profile, tag_text, messages).await;
-            }
-            Err(error) => {
-                return form(&ui, &viewer, &profile, tag_text, vec![error.summary()]).await;
-            }
-        }
-    }
+    let tag_ids = match tag_ids_for(&ui, &client, &tag_text).await {
+        Ok(ids) => ids,
+        Err(messages) => return form(&ui, &viewer, &profile, tag_text, messages).await,
+    };
     profile["tags"] = Value::Array(tag_ids);
     let (method, path) = if id > 0 {
         (Method::PUT, format!("/api/v5/delayprofile/{id}"))

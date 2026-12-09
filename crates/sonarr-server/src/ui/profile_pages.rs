@@ -77,6 +77,7 @@ struct ProfilesPage {
     error: Option<String>,
     rows: Vec<ProfileRow>,
     delay_rows: Vec<crate::ui::delay_profile_pages::DelayRow>,
+    release_rows: Vec<crate::ui::release_profile_pages::ReleaseRow>,
 }
 
 struct ProfileRow {
@@ -145,8 +146,13 @@ async fn profiles_page(
         Ok(rows) => rows,
         Err(error) => return page_frame::server_error(&error),
     };
+    let release_rows = match crate::ui::release_profile_pages::release_rows(ui).await {
+        Ok(rows) => rows,
+        Err(error) => return page_frame::server_error(&error),
+    };
     let page = ProfilesPage {
         delay_rows,
+        release_rows,
         frame: PageFrame::new(ui, viewer, "Profiles", "/settings/profiles"),
         here: format!("{}/settings/profiles", ui.url_base),
         notice,

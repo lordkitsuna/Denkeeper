@@ -76,6 +76,10 @@ pub struct TagUsage {
     pub id: i32,
     pub label: String,
     pub delay_profile_ids: Vec<i32>,
+    /// Release profiles for the tag (upstream's `RestrictionIds`).
+    pub release_profile_ids: Vec<i32>,
+    /// Release profiles that exclude it.
+    pub excluded_release_profile_ids: Vec<i32>,
     pub connection_ids: Vec<i32>,
     pub indexer_ids: Vec<i32>,
     pub download_client_ids: Vec<i32>,
@@ -86,6 +90,8 @@ impl TagUsage {
     #[must_use]
     pub fn in_use(&self) -> bool {
         !(self.delay_profile_ids.is_empty()
+            && self.release_profile_ids.is_empty()
+            && self.excluded_release_profile_ids.is_empty()
             && self.connection_ids.is_empty()
             && self.indexer_ids.is_empty()
             && self.download_client_ids.is_empty()
@@ -101,6 +107,12 @@ pub async fn tag_usage(pool: &PgPool) -> Result<Vec<TagUsage>, sqlx::Error> {
         SELECT t.id, t.label,
                array(SELECT delay_profile_id FROM delay_profile_tags x WHERE x.tag_id = t.id
                      ORDER BY 1) AS "delay_profile_ids!",
+               array(SELECT release_profile_id FROM release_profile_tags x
+                     WHERE x.tag_id = t.id AND NOT x.excluded ORDER BY 1)
+                 AS "release_profile_ids!",
+               array(SELECT release_profile_id FROM release_profile_tags x
+                     WHERE x.tag_id = t.id AND x.excluded ORDER BY 1)
+                 AS "excluded_release_profile_ids!",
                array(SELECT connection_id FROM connection_tags x WHERE x.tag_id = t.id
                      ORDER BY 1) AS "connection_ids!",
                array(SELECT indexer_id FROM indexer_tags x WHERE x.tag_id = t.id

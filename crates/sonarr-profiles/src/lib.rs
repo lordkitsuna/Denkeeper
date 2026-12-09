@@ -7,6 +7,7 @@ pub mod custom_format;
 pub mod profile_validation;
 pub mod quality_definition;
 pub mod quality_profile;
+pub mod release_profile;
 pub mod upgradable;
 
 pub use quality_definition::{

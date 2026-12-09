@@ -910,3 +910,13 @@ Then: notifications (step 13, done); language and indexer flag
 conditions (done, D27); delay profiles (step 14, done); more download
 clients (step 15, D39, done: qBittorrent, SABnzbd with the usenet grab,
 NZBGet).
+
+## Step 16: the owner's next four features
+In the owner's order:
+- 16a (done, D40): release profiles: required and ignored terms
+  (substrings or `/regex/`), the air date restriction, season packs
+  before every episode aired, per indexer and tag; `/api/v5/releaseprofile`,
+  tag usage, Settings > Profiles and the Sonarr import.
+- 16b: remote path mappings.
+- 16c: renaming and organizing files.
+- 16d: import lists.

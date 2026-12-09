@@ -929,3 +929,46 @@ SABnzbd; 15c NZBGet.
   disk itself; here `GroupFinalDelete` and the cleanup (D15) cover it.
   The test checks the version, credentials, the category and
   `KeepHistory`.
+
+## D40. Release profiles (2026-12-09)
+Step 16a, the first of the four next features the owner chose (release
+profiles, remote path mappings, renaming, import lists). Release profiles
+follow upstream's `ReleaseProfile`, `ReleaseProfileService`,
+`TermMatcherService` and v5 `ReleaseProfileController`; this lifts the
+"not ported" notes of D24, D25 and D35.
+- Storage: `release_profiles` keeps the terms and indexer ids as arrays;
+  tags go in `release_profile_tags` with an `excluded` flag, so a tag can't
+  be both and the tag API sees what uses it (`restrictionIds`,
+  `excludedReleaseProfileIds`; a used tag can't be deleted). Indexer ids
+  aren't foreign keys: as upstream, one that's gone never matches.
+- Terms (`sonarr-profiles::release_profile`): `/pattern/modifiers` is a
+  .NET-dialect regex (our `UpstreamRegex`; modifiers `i`, `x`, `m`, `s`
+  and `n`), anything else a case-insensitive substring. A pattern that
+  doesn't compile, or an unknown modifier, is matched as plain text where
+  upstream's factory throws (rejecting the release with an error).
+- A profile applies when enabled, the series has one of its tags (or it
+  has none) and none of its excluded tags, and the indexer is one of its
+  indexers (or it has none): upstream's `EnabledForTags`.
+- The specifications: `ReleaseRestrictions` (must contain one of each
+  profile's required terms, none of its ignored ones), `AirDate` (the
+  restricting profile with the longest grace period; each episode must
+  have aired that many hours before the release's publish date; an
+  episode with no air date fails) and the season pack rule of
+  `FullSeason` (a pack before every episode aired only if every applying
+  profile allows it). They run in every mode, as upstream. The air date
+  falls back to the episode's date at midnight UTC where TMDB gave no
+  time (as elsewhere, D25); dates in the message are written as RFC 3339
+  rather than .NET's default.
+- API: `/api/v5/releaseprofile` with upstream's validators in its order
+  (something to restrict; no blank terms; the indexers must exist when
+  enabled; a grace period given; no tag in both lists). Unknown tags are
+  a 400.
+- UI: Settings > Profiles lists them below the delay profiles; the form
+  takes terms one per line, indexers as checkboxes, tags and excluded tags
+  as labels (new labels become tags).
+- The Sonarr import brings them over (both Sonarr schemas: `IndexerId`
+  before its migration 224, `IndexerIds` after), mapping tags and
+  indexers to ours. A profile that restricts nothing is skipped, as one
+  already here (same name, or same terms when unnamed). A profile limited
+  to indexers none of which came is added disabled rather than applying
+  to every indexer.

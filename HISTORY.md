@@ -967,3 +967,17 @@ NZBGet clients over. Tests: size halves, history statuses, category
 folders, drone ids; a fake NZBGet for items, the time left, appending,
 removal by drone or NZBGet id, the test and folders; the schema lists
 four clients. Step 15 is complete.
+
+## 2026-12-09: Step 16a, release profiles (cloud session)
+`sonarr-profiles` gained `release_profile` (the model, upstream's term
+matcher with `/regex/` terms, which profiles apply, the restriction, air
+date and season pack rules). Migration 33 stores them with their tags
+(applied or excluded). `/api/v5/releaseprofile` with upstream's
+validators; tag details list them and a tag they use can't be deleted.
+The decision engine rejects releases missing required terms, holding
+ignored ones or published too soon after the air date, and lets season
+packs through early where every profile allows it. Settings > Profiles
+lists, adds, edits and removes them. The Sonarr import brings them over
+with tags and indexers mapped. Tests: matching, which profiles apply,
+the rules, the API's validation and round trip, tag details, the UI form,
+the import of both Sonarr schemas' shapes.
