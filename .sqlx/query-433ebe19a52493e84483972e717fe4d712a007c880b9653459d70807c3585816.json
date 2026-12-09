@@ -1,0 +1,146 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT rename_episodes, replace_illegal_characters, colon_replacement_format,\n               custom_colon_replacement_format, multi_episode_style, standard_episode_format,\n               daily_episode_format, anime_episode_format, series_folder_format,\n               season_folder_format, specials_folder_format\n        FROM naming_config WHERE id = 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rename_episodes",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "naming_config",
+            "name": "rename_episodes"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "replace_illegal_characters",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "naming_config",
+            "name": "replace_illegal_characters"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "colon_replacement_format",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "naming_config",
+            "name": "colon_replacement_format"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "custom_colon_replacement_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "naming_config",
+            "name": "custom_colon_replacement_format"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "multi_episode_style",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "naming_config",
+            "name": "multi_episode_style"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "standard_episode_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "naming_config",
+            "name": "standard_episode_format"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "daily_episode_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "naming_config",
+            "name": "daily_episode_format"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "anime_episode_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "naming_config",
+            "name": "anime_episode_format"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "series_folder_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "naming_config",
+            "name": "series_folder_format"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "season_folder_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "naming_config",
+            "name": "season_folder_format"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "specials_folder_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "naming_config",
+            "name": "specials_folder_format"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "433ebe19a52493e84483972e717fe4d712a007c880b9653459d70807c3585816"
+}

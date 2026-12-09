@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE naming_config\n        SET rename_episodes = $1, replace_illegal_characters = $2, colon_replacement_format = $3,\n            custom_colon_replacement_format = $4, multi_episode_style = $5,\n            standard_episode_format = $6, daily_episode_format = $7, anime_episode_format = $8,\n            series_folder_format = $9, season_folder_format = $10, specials_folder_format = $11\n        WHERE id = 1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bool",
+        "Bool",
+        "Int4",
+        "Text",
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "98cadca0c5b9b255c6417fdb70841da4376817dfed0ef342e80db7bc5cf64e47"
+}

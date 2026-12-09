@@ -9,6 +9,7 @@
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde_json::{Map, Value};
 use sonarr_notifications::Event;
+use sonarr_organizer::{ColonReplacement, MultiEpisodeStyle, NamingConfig};
 use sonarr_profiles::custom_format::StoredSpecification;
 
 use super::sqlite_reader::{ReadError, Row, SonarrDatabase};
@@ -34,6 +35,8 @@ pub struct SonarrData {
     pub delay_profiles: Vec<SonarrDelayProfile>,
     pub release_profiles: Vec<SonarrReleaseProfile>,
     pub remote_path_mappings: Vec<SonarrRemotePathMapping>,
+    /// The naming settings (D42), when Sonarr has its row.
+    pub naming: Option<NamingConfig>,
     /// Tables sonarr-rs has no counterpart for yet, with their row counts.
     pub not_imported: Vec<(&'static str, i64)>,
 }
@@ -307,6 +310,27 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
             local_path: text(&row, "LocalPath").unwrap_or_default(),
         });
     }
+    data.naming = rows(
+        database,
+        "NamingConfig",
+        &[
+            "Id",
+            "MultiEpisodeStyle",
+            "RenameEpisodes",
+            "StandardEpisodeFormat",
+            "DailyEpisodeFormat",
+            "SeasonFolderFormat",
+            "SeriesFolderFormat",
+            "AnimeEpisodeFormat",
+            "ReplaceIllegalCharacters",
+            "SpecialsFolderFormat",
+            "ColonReplacementFormat",
+            "CustomColonReplacementFormat",
+        ],
+    )
+    .await?
+    .first()
+    .map(naming);
     for row in rows(database, "RootFolders", &["Id", "Path"]).await? {
         if let Some(path) = text(&row, "Path") {
             data.root_folders.push(path);
@@ -771,6 +795,31 @@ fn format_items(stored: &Value) -> Vec<(i32, i32)> {
 }
 
 /// A JSON list of ids (`[1, 2]`), or `[{"id": 1}]`.
+/// Sonarr's naming row; a missing column takes upstream's default.
+fn naming(row: &Row) -> NamingConfig {
+    let defaults = NamingConfig::default();
+    let format =
+        |column: &str, default: &str| text(row, column).unwrap_or_else(|| default.to_owned());
+    NamingConfig {
+        rename_episodes: flag(row, "RenameEpisodes"),
+        replace_illegal_characters: optional_i64(row, "ReplaceIllegalCharacters")
+            .is_none_or(|value| value != 0),
+        colon_replacement: optional_i64(row, "ColonReplacementFormat")
+            .and_then(ColonReplacement::from_number)
+            .unwrap_or_default(),
+        custom_colon_replacement: text(row, "CustomColonReplacementFormat").unwrap_or_default(),
+        multi_episode_style: optional_i64(row, "MultiEpisodeStyle")
+            .and_then(MultiEpisodeStyle::from_number)
+            .unwrap_or_default(),
+        standard_episode_format: format("StandardEpisodeFormat", &defaults.standard_episode_format),
+        daily_episode_format: format("DailyEpisodeFormat", &defaults.daily_episode_format),
+        anime_episode_format: format("AnimeEpisodeFormat", &defaults.anime_episode_format),
+        series_folder_format: format("SeriesFolderFormat", &defaults.series_folder_format),
+        season_folder_format: format("SeasonFolderFormat", &defaults.season_folder_format),
+        specials_folder_format: format("SpecialsFolderFormat", &defaults.specials_folder_format),
+    }
+}
+
 fn release_profile(row: &Row) -> SonarrReleaseProfile {
     // Before Sonarr's migration 224 a profile had one indexer (0: any).
     let indexer_ids = if row.contains_key("IndexerIds") {

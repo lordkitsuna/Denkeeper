@@ -83,6 +83,8 @@ pub struct ImportPlan {
     pub delay_profiles: Vec<PlanItem>,
     pub release_profiles: Vec<PlanItem>,
     pub remote_path_mappings: Vec<PlanItem>,
+    /// Sonarr's naming settings replacing ours (D42), when it has them.
+    pub naming: Vec<PlanItem>,
     /// Sonarr tables with no counterpart yet, and their row counts.
     pub not_imported: Vec<(String, i64)>,
 }
@@ -259,6 +261,20 @@ pub fn plan_import(
         plan.release_profiles
             .push(release_profile_plan(existing, profile));
     }
+    if let Some(naming) = &data.naming {
+        let failures = sonarr_organizer::file_name_validation::config_failures(naming);
+        plan.naming.push(match failures.first() {
+            Some(found) => PlanItem::skip(
+                "Naming settings",
+                format!("{}: {}", found.property, found.failure.message),
+            ),
+            None => PlanItem {
+                name: "Naming settings".to_owned(),
+                action: Action::Update,
+                note: None,
+            },
+        });
+    }
     for mapping in &data.remote_path_mappings {
         plan.remote_path_mappings
             .push(remote_path_plan(existing, mapping));
@@ -432,7 +448,7 @@ impl ImportPlan {
         if let Some(version) = self.schema_version {
             lines.push(format!("Sonarr database at migration {version}"));
         }
-        let sections: [(&str, Vec<&PlanItem>); 12] = [
+        let sections: [(&str, Vec<&PlanItem>); 13] = [
             ("Tags", self.tags.iter().collect()),
             ("Root folders", self.root_folders.iter().collect()),
             (
@@ -454,6 +470,7 @@ impl ImportPlan {
                 "Remote path mappings",
                 self.remote_path_mappings.iter().collect(),
             ),
+            ("Naming settings", self.naming.iter().collect()),
         ];
         for (title, items) in sections {
             let count = |action| items.iter().filter(|item| item.action == action).count();

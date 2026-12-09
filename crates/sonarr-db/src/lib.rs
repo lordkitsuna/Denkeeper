@@ -11,6 +11,7 @@ pub mod history;
 pub mod host_settings;
 pub mod indexers;
 pub mod library;
+pub mod naming_settings;
 pub mod profiles;
 mod save_provider_error;
 mod secret;

@@ -12,6 +12,7 @@ pub mod field_form;
 pub mod import_page;
 pub mod live_events;
 pub mod login_lockout;
+pub mod naming_form;
 pub mod other_pages;
 pub mod page_frame;
 pub mod profile_pages;

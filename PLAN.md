@@ -920,5 +920,13 @@ In the owner's order:
 - 16b (done, D41): remote path mappings: client item and folder paths
   remapped per host; `/api/v5/remotepathmapping`, Settings > Download
   Clients and the Sonarr import.
-- 16c: renaming and organizing files.
+- 16c: renaming and organizing files, in three parts:
+  - 16c1 (done, D42): naming settings: the `sonarr-organizer` crate
+    (upstream's `FileNameBuilder`, samples and validation),
+    `/api/v5/settings/naming` and its examples, Settings > Media
+    Management > Episode Naming, the Sonarr import.
+  - 16c2: imports named by the settings (file names, season folders), new
+    series folders from the series folder format.
+  - 16c3: `/api/v5/rename` (the preview), `RenameFiles` and
+    `RenameSeries`, the series page's Organize.
 - 16d: import lists.

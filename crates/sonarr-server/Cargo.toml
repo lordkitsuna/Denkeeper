@@ -44,6 +44,7 @@ sonarr-indexers = { version = "0.1.0", path = "../sonarr-indexers" }
 sonarr-matching = { version = "0.1.0", path = "../sonarr-matching" }
 sonarr-metadata = { version = "0.1.0", path = "../sonarr-metadata" }
 sonarr-parser = { version = "0.1.0", path = "../sonarr-parser" }
+sonarr-organizer = { version = "0.1.0", path = "../sonarr-organizer" }
 sonarr-profiles = { version = "0.1.0", path = "../sonarr-profiles" }
 sonarr-provider = { version = "0.1.0", path = "../sonarr-provider" }
 subtle = "2.6.1"
