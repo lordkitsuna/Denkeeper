@@ -27,14 +27,17 @@ from TMDB, the queue (live progress, remove and blocklist), history and
 blocklist, the Wanted lists (missing, cutoff unmet; with their API
 routes), settings for root folders, sign-in, the account, the API key, indexers,
 download clients, quality profiles, quality titles and custom formats; pages go through the API in process where it has a shape (D30); other pages show "not built
-yet" (D29, D30). Decisions D1 to D52, gotchas G1 to G4.
+yet" (D29, D30). Decisions D1 to D53, gotchas G1 to G4.
 
 ## Next
 The owner's review (2026-12-09) set the order of work, one PR each; done
 so far: the import list sync fixes, `/api/v5/parse` scoring, kept client
 connections (D48), series pages by slug, moving and deleting series
-folders (D49), `/api/v5/episodefile` (D50), `/queue/grab` (D51), `/series/editor` (D52). Next: the missing `/settings/*` (general,
-mediamanagement with the recycle bin, indexer, downloadclient, ui).
+folders (D49), `/api/v5/episodefile` (D50), `/queue/grab` (D51), `/series/editor` (D52), indexer and download client settings (D53,
+API only). Next: `/settings/mediamanagement` with the recycle bin, then
+`/settings/ui`, then `/settings/general` (owner chose option B: `PUT`
+also rewrites the TOML file for config-owned fields, applied after a
+restart; meaningless fields accepted and ignored).
 Later: `/diskspace`, `/filesystem`, `/language`, `/history/episode`,
 `/manualimport`, `/system/backup`, restart and shutdown; a v3 layer (D2)
 for Prowlarr, Overseerr and the rest. TMDB lists with our own key stay an

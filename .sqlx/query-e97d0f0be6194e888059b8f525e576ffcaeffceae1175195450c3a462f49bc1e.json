@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE indexer_config\n        SET minimum_age = $1, retention = $2, maximum_size = $3, rss_sync_interval = $4\n        WHERE id = 1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e97d0f0be6194e888059b8f525e576ffcaeffceae1175195450c3a462f49bc1e"
+}

@@ -225,8 +225,18 @@ pub async fn mark_failed(pool: &PgPool, failed: &FailedDownload<'_>) -> Result<(
     if let Some(tracked) = failed.tracked {
         downloads::set_tracked_state(&mut *transaction, tracked.id, "failed").await?;
     }
-    // Upstream's defaults: redownload on, also after interactive grabs (D26).
-    if !failed.skip_redownload {
+    // Upstream's `RedownloadFailedDownloadService`: as the download client
+    // settings say (D53; on by default, also after interactive grabs).
+    let settings = sonarr_db::client_settings::download_client_settings(pool).await?;
+    let interactive = failed.grabbed.iter().any(|grab| {
+        grab.data
+            .get("releaseSource")
+            .and_then(serde_json::Value::as_str)
+            == Some("InteractiveSearch")
+    });
+    let redownload = settings.auto_redownload_failed
+        && (!interactive || settings.auto_redownload_failed_from_interactive_search);
+    if !failed.skip_redownload && redownload {
         for (name, body) in redownload_commands(first.series_id, &with_seasons, &season_sizes) {
             let command = NewCommand {
                 name: name.to_owned(),

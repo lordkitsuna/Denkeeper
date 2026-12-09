@@ -161,7 +161,15 @@ pub async fn import_download(
     }
 
     let mut decisions: Vec<FileDecision> = {
+        let working_folders: Vec<String> =
+            sonarr_db::client_settings::download_client_settings(pool)
+                .await?
+                .download_client_working_folders
+                .split('|')
+                .map(str::to_owned)
+                .collect();
         let context = ImportContext {
+            working_folders: &working_folders,
             judge: &judge,
             files: &stored,
             grabbed_episode_ids: &grabbed_episode_ids,

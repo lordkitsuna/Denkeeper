@@ -11,12 +11,13 @@ use crate::api::import_list_provider::ImportLists;
 use crate::api::indexer_provider::Indexers;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
-    api_info, api_key, blocklist_routes, calendar_routes, command_routes, custom_format_routes,
-    delay_profile_routes, episode_file_routes, episode_routes, health_routes, history_routes,
-    import_list_exclusion_routes, import_list_settings_routes, log_routes, naming_routes,
-    parse_routes, provider_routes, quality_routes, queue_routes, release_profile_routes,
-    release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes, series_add,
-    series_edit, series_editor_routes, series_routes, system_routes, tag_routes, wanted_routes,
+    api_info, api_key, blocklist_routes, calendar_routes, client_settings_routes, command_routes,
+    custom_format_routes, delay_profile_routes, episode_file_routes, episode_routes, health_routes,
+    history_routes, import_list_exclusion_routes, import_list_settings_routes, log_routes,
+    naming_routes, parse_routes, provider_routes, quality_routes, queue_routes,
+    release_profile_routes, release_routes, remote_path_mapping_routes, rename_routes,
+    root_folder_routes, series_add, series_edit, series_editor_routes, series_routes,
+    system_routes, tag_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -205,6 +206,24 @@ pub fn router(state: ApiState) -> Router {
         .route(
             "/api/v5/settings/naming/{id}",
             routing::get(naming_routes::get_by_id).put(naming_routes::update),
+        )
+        .route(
+            "/api/v5/settings/indexer",
+            routing::get(client_settings_routes::get_indexer),
+        )
+        .route(
+            "/api/v5/settings/indexer/{id}",
+            routing::get(client_settings_routes::get_indexer_by_id)
+                .put(client_settings_routes::update_indexer),
+        )
+        .route(
+            "/api/v5/settings/downloadclient",
+            routing::get(client_settings_routes::get_download_client),
+        )
+        .route(
+            "/api/v5/settings/downloadclient/{id}",
+            routing::get(client_settings_routes::get_download_client_by_id)
+                .put(client_settings_routes::update_download_client),
         )
         .route(
             "/api/v5/settings/importlist",

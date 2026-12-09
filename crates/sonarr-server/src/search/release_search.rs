@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::Datelike;
+use sonarr_db::client_settings::{self, IndexerSettings};
 use sonarr_db::downloads;
 use sonarr_db::indexers::{self, IndexerRow};
 use sonarr_db::library::{self, EpisodeFilter, EpisodeView, SeriesSearchInfo, SeriesType};
@@ -267,7 +268,15 @@ pub async fn run_search(
 ) -> Vec<ReleaseDecision> {
     let releases = dispatch(pool, indexers, &search.criteria, memos).await;
     let judges = HashMap::from([(judge.info.id, judge)]);
+    let indexer_settings = match client_settings::indexer_settings(pool).await {
+        Ok(settings) => settings,
+        Err(error) => {
+            tracing::warn!(%error, "indexer settings unreadable; upstream's defaults used");
+            IndexerSettings::default()
+        }
+    };
     let context = DecisionContext {
+        indexer_settings,
         identities,
         target: identities
             .iter()
@@ -568,6 +577,8 @@ pub struct DecisionContext<'a> {
     pub search: Option<&'a Search>,
     pub mode: Mode,
     pub now: chrono::DateTime<chrono::Utc>,
+    /// Minimum age, retention and maximum size (D53).
+    pub indexer_settings: IndexerSettings,
 }
 
 /// The series a release names, before any judge is loaded (RSS loads
@@ -782,6 +793,8 @@ fn judge_release(
         now: context.now,
         publish_date: decision.release.publish_date,
         release_profiles: &release_profiles,
+        usenet: decision.release.protocol == sonarr_indexers::DownloadProtocol::Usenet,
+        indexer_settings: context.indexer_settings,
     };
     let mut input =
         sonarr_profiles::custom_format::FormatInput::from_parsed(parsed, decision.release.size);
@@ -848,6 +861,14 @@ fn judge_release(
     };
     decision.custom_formats = custom_formats;
     decision.custom_format_score = custom_format_score;
+    // Upstream's `MinimumAgeSpecification` (D53): usenet, temporary.
+    if let Some(message) = release_specs::minimum_age(&release_facts) {
+        decision.rejections.push(Rejection {
+            reason: "minimumAge",
+            message,
+            temporary: true,
+        });
+    }
     // Upstream's `DelaySpecification` (D38): not for searches the user
     // started.
     let user_invoked = matches!(

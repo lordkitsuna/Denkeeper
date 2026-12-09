@@ -3,6 +3,7 @@
 
 pub mod auth;
 pub mod blocklist;
+pub mod client_settings;
 pub mod commands;
 pub mod connections;
 mod database;

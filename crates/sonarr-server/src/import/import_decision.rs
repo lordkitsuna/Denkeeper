@@ -70,6 +70,22 @@ pub struct ImportContext<'a> {
     pub free_space: Option<i64>,
     /// The grab's `IndexerFlags` (0 when not grabbed here).
     pub indexer_flags: i32,
+    /// Folder name prefixes a client is still writing in (the download
+    /// client settings' working folders; D53).
+    pub working_folders: &'a [String],
+}
+
+/// Upstream's `NotUnpackingSpecification`: a folder holding the file
+/// starts with a working folder's name.
+fn unpacking(path: &std::path::Path, working_folders: &[String]) -> bool {
+    path.ancestors().skip(1).any(|folder| {
+        folder.file_name().is_some_and(|name| {
+            let name = name.to_string_lossy();
+            working_folders
+                .iter()
+                .any(|working| !working.is_empty() && name.starts_with(working.as_str()))
+        })
+    })
 }
 
 fn reject(file: FoundFile, parsed: Option<ParsedEpisodeInfo>, reason: &str) -> FileDecision {
@@ -90,6 +106,9 @@ fn reject(file: FoundFile, parsed: Option<ParsedEpisodeInfo>, reason: &str) -> F
 #[must_use]
 pub fn decide_file(context: &ImportContext<'_>, file: FoundFile) -> FileDecision {
     let judge = context.judge;
+    if unpacking(&file.path, context.working_folders) {
+        return reject(file, None, "File is still being unpacked");
+    }
     let path = file.path.to_string_lossy().into_owned();
     let own = parse_path(&path);
     let fallback = context.single_file.then_some(context.download).flatten();
@@ -281,4 +300,35 @@ fn judge_file(
         return rejected("Not enough free space".to_owned());
     }
     Outcome::Approved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_in_working_folders_are_still_unpacking() {
+        let working = vec!["_UNPACK_".to_owned(), "_FAILED_".to_owned()];
+        let path = |text: &str| std::path::PathBuf::from(text);
+        assert!(unpacking(
+            &path("/downloads/_UNPACK_Show.S01E01/show.mkv"),
+            &working
+        ));
+        assert!(unpacking(
+            &path("/downloads/Show/_FAILED_x/show.mkv"),
+            &working
+        ));
+        assert!(!unpacking(
+            &path("/downloads/Show.S01E01/show.mkv"),
+            &working
+        ));
+        assert!(
+            !unpacking(&path("/downloads/_UNPACK_.mkv"), &working),
+            "the file's own name doesn't count"
+        );
+        assert!(!unpacking(
+            &path("/downloads/_UNPACK_x/show.mkv"),
+            &[String::new()]
+        ));
+    }
 }

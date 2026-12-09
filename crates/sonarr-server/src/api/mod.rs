@@ -6,6 +6,7 @@ mod api_key;
 mod api_state;
 mod blocklist_routes;
 mod calendar_routes;
+mod client_settings_routes;
 mod command_routes;
 mod connection_provider;
 mod custom_format_routes;

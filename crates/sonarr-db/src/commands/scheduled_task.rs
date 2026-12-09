@@ -37,6 +37,15 @@ pub async fn ensure_scheduled_task(
     Ok(())
 }
 
+/// Unregisters a task (a schedule turned off, as an RSS sync interval of
+/// 0); its command can still be run by hand.
+pub async fn remove_scheduled_task(pool: &PgPool, name: &str) -> Result<(), sqlx::Error> {
+    sqlx::query!("DELETE FROM scheduled_tasks WHERE name = $1", name)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn scheduled_tasks(pool: &PgPool) -> Result<Vec<ScheduledTask>, sqlx::Error> {
     sqlx::query_as!(
         ScheduledTask,

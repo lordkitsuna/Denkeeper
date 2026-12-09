@@ -19,5 +19,7 @@ pub use queue::{
     push, push_in, recover_expired, release_owned, trim,
 };
 pub use registry::{CommandError, Definition, HandlerResult, Registry, UnknownCommand};
-pub use scheduled_task::{ScheduledTask, claim_due_tasks, ensure_scheduled_task, scheduled_tasks};
+pub use scheduled_task::{
+    ScheduledTask, claim_due_tasks, ensure_scheduled_task, remove_scheduled_task, scheduled_tasks,
+};
 pub use worker::{Worker, WorkerOptions};

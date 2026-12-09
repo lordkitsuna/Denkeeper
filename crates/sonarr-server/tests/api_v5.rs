@@ -193,6 +193,12 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/episodefile/{id}"),
     ("put", "/api/v5/episodefile/{id}"),
     ("delete", "/api/v5/episodefile/{id}"),
+    ("get", "/api/v5/settings/indexer"),
+    ("get", "/api/v5/settings/indexer/{id}"),
+    ("put", "/api/v5/settings/indexer/{id}"),
+    ("get", "/api/v5/settings/downloadclient"),
+    ("get", "/api/v5/settings/downloadclient/{id}"),
+    ("put", "/api/v5/settings/downloadclient/{id}"),
     ("get", "/api/v5/settings/importlist"),
     ("get", "/api/v5/settings/importlist/{id}"),
     ("put", "/api/v5/settings/importlist/{id}"),
@@ -6556,6 +6562,135 @@ async fn held_releases_are_grabbed_now_from_the_queue(pool: PgPool) {
     assert_eq!((event.as_str(), source.as_str()), ("grabbed", title));
     let again = send(&app, "POST", &format!("/api/v5/queue/grab/{id}"), None).await;
     assert_eq!(again.status, StatusCode::NOT_FOUND, "no longer held");
+}
+
+/// D53: the indexer and download client settings, and the maximum size
+/// keeping a release from an RSS grab.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn indexer_and_download_client_settings_are_kept_and_used(pool: PgPool) {
+    let spec = Spec::load();
+    let (_show, app, transmission, fake) = automatic_setup(&pool).await;
+    let indexer = send(&app, "GET", "/api/v5/settings/indexer", None).await;
+    spec.check(
+        "get",
+        "/api/v5/settings/indexer",
+        indexer.status,
+        &indexer.body,
+    );
+    assert_eq!(
+        indexer.body,
+        json!({"id": 1, "minimumAge": 0, "retention": 0, "maximumSize": 0, "rssSyncInterval": 15})
+    );
+    let bad = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/indexer/1",
+        Some(json!({"id": 1, "minimumAge": -1, "retention": 0, "maximumSize": 0, "rssSyncInterval": 5})),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    let messages: Vec<&str> = bad
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorMessage"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "'Minimum Age' must be greater than or equal to '0'.",
+            "Must be between 10 and 120 or 0 to disable"
+        ]
+    );
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/indexer/1",
+        Some(json!({"id": 1, "minimumAge": 0, "retention": 0, "maximumSize": 512, "rssSyncInterval": 30})),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v5/settings/indexer/{id}",
+        saved.status,
+        &saved.body,
+    );
+    let interval: i32 =
+        sqlx::query_scalar("SELECT interval_minutes FROM scheduled_tasks WHERE name = 'RssSync'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(interval, 30);
+
+    // The 1 GiB release is over the 512 MB maximum.
+    fake.with(|state| {
+        state.feed = torznab_feed(&[magnet_item(
+            "big",
+            "Possible.Agents.S01E03.720p.HDTV.x264-GRP",
+            1,
+        )]);
+    });
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert!(transmission.calls("torrent-add").is_empty(), "too big");
+
+    let off = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/indexer/1",
+        Some(json!({"id": 1, "minimumAge": 0, "retention": 0, "maximumSize": 0, "rssSyncInterval": 0})),
+    )
+    .await;
+    assert_eq!(off.status, StatusCode::ACCEPTED);
+    let scheduled: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scheduled_tasks WHERE name = 'RssSync'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(scheduled, 0, "0 turns the RSS sync off");
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(transmission.calls("torrent-add").len(), 1, "no limit now");
+
+    let clients = send(&app, "GET", "/api/v5/settings/downloadclient/2", None).await;
+    spec.check(
+        "get",
+        "/api/v5/settings/downloadclient/{id}",
+        clients.status,
+        &clients.body,
+    );
+    assert_eq!(
+        clients.body,
+        json!({"id": 2, "downloadClientWorkingFolders": "_UNPACK_|_FAILED_",
+               "enableCompletedDownloadHandling": true, "autoRedownloadFailed": true,
+               "autoRedownloadFailedFromInteractiveSearch": true})
+    );
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/downloadclient/1",
+        Some(
+            json!({"id": 1, "enableCompletedDownloadHandling": false, "autoRedownloadFailed": false,
+                    "autoRedownloadFailedFromInteractiveSearch": false}),
+        ),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v5/settings/downloadclient/{id}",
+        saved.status,
+        &saved.body,
+    );
+    assert_eq!(
+        saved.body["downloadClientWorkingFolders"], "_UNPACK_|_FAILED_",
+        "kept"
+    );
+    assert_eq!(saved.body["enableCompletedDownloadHandling"], false);
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]

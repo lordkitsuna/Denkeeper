@@ -352,6 +352,7 @@ pub async fn grab_now(pool: &PgPool, pending: &PendingRelease) -> Result<(), Gra
         search: None,
         mode: Mode::Rss,
         now: Utc::now(),
+        indexer_settings: sonarr_db::client_settings::indexer_settings(pool).await?,
     };
     let decision = decide(&context, Source::of(&row), release);
     let two_weeks_ago = Utc::now() - chrono::Duration::days(14);
