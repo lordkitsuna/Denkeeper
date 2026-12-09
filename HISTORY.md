@@ -1080,3 +1080,13 @@ From the owner's review: series details, edit, delete, organize and their
 form posts (11 places) loaded every series from `/api/v5/series` to find
 one by its slug. They now read the id by the unique slug and fetch
 `/api/v5/series/{id}`. Tests: the existing series page tests.
+
+## 2026-12-09: Moving and deleting series folders (cloud session)
+From the owner's review: `deleteFiles=true` and `moveFiles=true` answered
+400. A path change with `moveFiles` now queues `MoveSeries` (pending path
+served, the path set when the folder has moved, the old one kept on
+failure); a delete with `deleteFiles` removes the folder afterwards,
+keeping folders of other series, root folders and system folders (D49).
+The series pages gained Delete Series Folder and Move Files. Tests: the
+folder move (rename and file by file), the guards, the API move,
+the pending path, a failed move, the delete, the UI checkboxes.

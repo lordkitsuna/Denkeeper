@@ -42,6 +42,9 @@ pub struct SeriesResource {
     pub year: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// Where the series is being moved to (`moveFiles`), until the move ends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_path: Option<String>,
     pub quality_profile_id: i32,
     pub season_folder: bool,
     pub monitored: bool,
@@ -349,6 +352,7 @@ impl SeriesResource {
             translations: Vec::new(),
             year: view.year.unwrap_or(0),
             path: Some(view.path.clone()),
+            pending_path: view.pending_path.clone(),
             quality_profile_id: view.quality_profile_id,
             season_folder: view.season_folder,
             monitored: view.monitored,
@@ -417,6 +421,7 @@ impl SeriesResource {
             translations: Vec::new(),
             year: metadata.year.unwrap_or(0),
             path: None,
+            pending_path: None,
             quality_profile_id: 0,
             season_folder: true,
             monitored: true,

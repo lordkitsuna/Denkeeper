@@ -340,6 +340,55 @@ pub async fn series_external_id(
     .await
 }
 
+/// The series' path and the move in progress (`pending_path`), read under
+/// a lock on the row, so a second move waits for the first's decision.
+pub async fn series_path_for_move(
+    connection: &mut PgConnection,
+    series_id: i32,
+) -> Result<Option<(String, Option<String>)>, sqlx::Error> {
+    let row = sqlx::query!(
+        "SELECT path, pending_path FROM series WHERE id = $1 FOR UPDATE",
+        series_id
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    Ok(row.map(|row| (row.path, row.pending_path)))
+}
+
+/// Records where the series is being moved (upstream's `PendingPath`).
+pub async fn set_series_pending_path(
+    connection: &mut PgConnection,
+    series_id: i32,
+    pending_path: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE series SET pending_path = $2 WHERE id = $1",
+        series_id,
+        pending_path
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
+/// Ends a move: the series' path becomes `path` (the new folder, or the old
+/// one when the move failed) and nothing is pending (upstream's
+/// `UpdatePath`). `false` when the series is gone.
+pub async fn finish_series_move(
+    pool: &PgPool,
+    series_id: i32,
+    path: &str,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "UPDATE series SET path = $2, pending_path = NULL WHERE id = $1",
+        series_id,
+        path
+    )
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
 /// The series whose `title_slug` is `slug` (unique), for the UI's series
 /// pages, which are addressed by slug.
 pub async fn series_id_by_slug(pool: &PgPool, slug: &str) -> Result<Option<i32>, sqlx::Error> {

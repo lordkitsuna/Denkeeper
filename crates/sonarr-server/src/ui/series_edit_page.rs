@@ -93,6 +93,9 @@ pub struct EditForm {
     #[serde(rename = "seriesType")]
     series_type: String,
     path: String,
+    /// A checkbox: move the folder to a changed path (D49).
+    #[serde(default, rename = "moveFiles")]
+    move_files: Option<String>,
 }
 
 async fn edit_page(
@@ -174,7 +177,10 @@ pub async fn save_edit(
     raw["qualityProfileId"] = Value::from(form.quality_profile_id);
     raw["seriesType"] = Value::String(form.series_type.clone());
     raw["path"] = Value::String(form.path.trim().to_owned());
-    let path = format!("/api/v5/series/{}", series.id);
+    let mut path = format!("/api/v5/series/{}", series.id);
+    if form.move_files.is_some() {
+        path.push_str("?moveFiles=true");
+    }
     match api
         .send(Method::PUT, &path, Some(&raw), Some(&client))
         .await
@@ -233,11 +239,13 @@ pub struct DeleteForm {
     /// A checkbox: present when ticked.
     #[serde(default, rename = "addImportListExclusion")]
     add_import_list_exclusion: Option<String>,
+    /// A checkbox: delete the series folder too (D49).
+    #[serde(default, rename = "deleteFiles")]
+    delete_files: Option<String>,
 }
 
 /// `POST /series/{slug}/delete`: removes the series, excluding it from
-/// import lists when asked (D46); its files stay (the API refuses
-/// `deleteFiles` for now).
+/// import lists (D46) and deleting its folder (D49) when asked.
 pub async fn delete(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
@@ -253,10 +261,12 @@ pub async fn delete(
         }
         Err(error) => return page_frame::server_error(&error),
     };
-    let mut path = format!("/api/v5/series/{}", series.id);
-    if form.add_import_list_exclusion.is_some() {
-        path.push_str("?addImportListExclusion=true");
-    }
+    let path = format!(
+        "/api/v5/series/{}?addImportListExclusion={}&deleteFiles={}",
+        series.id,
+        form.add_import_list_exclusion.is_some(),
+        form.delete_files.is_some()
+    );
     match api.send(Method::DELETE, &path, None, Some(&client)).await {
         Ok(_) => Redirect::to(&format!("{}/series", ui.url_base)).into_response(),
         Err(error) => delete_page(&ui, &viewer, &series, Some(error.summary())),

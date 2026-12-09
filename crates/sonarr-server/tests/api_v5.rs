@@ -305,6 +305,9 @@ fn app_with_tmdb(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
     registry.register("ImportListSync", CommandFlags::default(), |_| async {
         Ok(None)
     });
+    registry.register("MoveSeries", CommandFlags::default(), |_| async {
+        Ok(None)
+    });
     let config = Config::from_sources(None, |_| None).unwrap();
     sonarr_server::app::router(
         &config.server,
@@ -1384,11 +1387,12 @@ async fn add_refresh_and_delete_a_series(pool: PgPool) {
         "TvdbId"
     );
 
-    // Delete: files are refused until the disk layer exists, never ignored.
+    // Delete: an unreadable deleteFiles is refused, never guessed (the
+    // folder delete itself is in `series_folders_move_and_are_deleted_on_request`).
     let refused = send(
         &app,
         "DELETE",
-        &format!("/api/v5/series/{id}?deleteFiles=true"),
+        &format!("/api/v5/series/{id}?deleteFiles=maybe"),
         None,
     )
     .await;
@@ -1696,16 +1700,33 @@ async fn editing_a_series_applies_upstream_fields_seasons_and_season_type(pool: 
     assert_eq!(same.status, StatusCode::ACCEPTED);
     let mut moved = updated.body.clone();
     moved["path"] = json!("/tv/Elsewhere/");
-    let refused = send(
+    // A move is queued (D49): the path waits for it.
+    let queued = send(
         &app,
         "PUT",
         &format!("{uri}?moveFiles=true"),
         Some(moved.clone()),
     )
     .await;
-    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(queued.status, StatusCode::ACCEPTED, "{}", queued.body);
+    assert_eq!(queued.body["pendingPath"], "/tv/Elsewhere");
+    assert_ne!(queued.body["path"], "/tv/Elsewhere");
+    // The old folder doesn't exist here, so the move only sets the path.
+    let command: i32 = sqlx::query_scalar("SELECT id FROM commands WHERE name = 'MoveSeries'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let command = commands::get(&pool, command).await.unwrap().unwrap();
+    sonarr_server::import::series_folder::move_series(&pool, &command)
+        .await
+        .unwrap();
     let changed = send(&app, "PUT", &uri, Some(moved)).await;
     assert_eq!(changed.body["path"], "/tv/Elsewhere");
+    assert!(
+        changed.body.get("pendingPath").is_none(),
+        "{}",
+        changed.body
+    );
 
     // Validation, every failing property at once.
     let mut bad = updated.body.clone();
@@ -7111,6 +7132,110 @@ async fn import_lists_holding_the_same_series_each_tag_it(pool: PgPool) {
         .filter(|seen| seen.path == "/find/70002")
         .count();
     assert_eq!(asked, 1, "one TMDB lookup for the item both lists hold");
+}
+
+/// D49: `moveFiles=true` keeps the path, records the new one as pending and
+/// queues `MoveSeries`, which moves the folder and sets the path;
+/// `deleteFiles=true` deletes the folder after the series.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn series_folders_move_and_are_deleted_on_request(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let (_disk, root) = root_folder(&app).await;
+    let old = format!("{root}/Possible Agents");
+    let new = format!("{root}/Moved/Possible Agents");
+    std::fs::create_dir_all(format!("{old}/Season 1")).unwrap();
+    std::fs::write(format!("{old}/Season 1/s01e01.mkv"), b"video").unwrap();
+    sqlx::query("UPDATE series SET path = $1 WHERE id = $2")
+        .bind(&old)
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let path = format!("/api/v5/series/{}", show.series);
+    let mut series = send(&app, "GET", &path, None).await.body;
+    series["path"] = json!(new);
+    let moved = send(
+        &app,
+        "PUT",
+        &format!("{path}?moveFiles=true"),
+        Some(series.clone()),
+    )
+    .await;
+    assert_eq!(moved.status, StatusCode::ACCEPTED, "{}", moved.body);
+    spec.check("put", "/api/v5/series/{id}", moved.status, &moved.body);
+    assert_eq!(
+        moved.body["path"],
+        json!(old),
+        "the path changes once moved"
+    );
+    assert_eq!(moved.body["pendingPath"], json!(new));
+    let (command, body): (i32, Value) =
+        sqlx::query_as("SELECT id, body FROM commands WHERE name = 'MoveSeries'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        body,
+        json!({"seriesId": show.series, "sourcePath": old, "destinationPath": new})
+    );
+
+    // A second path change while the move is pending changes nothing.
+    series["path"] = json!(format!("{root}/Elsewhere"));
+    let waiting = send(&app, "PUT", &path, Some(series.clone())).await;
+    assert_eq!(waiting.body["path"], json!(old));
+
+    let command = commands::get(&pool, command).await.unwrap().unwrap();
+    let message = sonarr_server::import::series_folder::move_series(&pool, &command)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(message, format!("Moved to {new}"));
+    assert!(
+        !std::path::Path::new(&old).exists(),
+        "the old folder is gone"
+    );
+    assert_eq!(
+        std::fs::read(format!("{new}/Season 1/s01e01.mkv")).unwrap(),
+        b"video"
+    );
+    let after = send(&app, "GET", &path, None).await.body;
+    assert_eq!(after["path"], json!(new));
+    assert!(after.get("pendingPath").is_none(), "{after}");
+
+    // A move whose folder is gone fails back to the old path.
+    sqlx::query("UPDATE series SET pending_path = $1 WHERE id = $2")
+        .bind(format!("{root}/Third"))
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    std::fs::write(format!("{root}/Third"), b"a file, not a folder").unwrap();
+    let mut failing = command.clone();
+    failing.body = json!({"seriesId": show.series, "sourcePath": new, "destinationPath": format!("{root}/Third/x")});
+    let failed = sonarr_server::import::series_folder::move_series(&pool, &failing).await;
+    assert!(failed.is_err(), "the move can't make its folder");
+    let after = send(&app, "GET", &path, None).await.body;
+    assert_eq!(after["path"], json!(new), "back to where the files are");
+    assert!(after.get("pendingPath").is_none(), "{after}");
+
+    // Deleting with deleteFiles removes the folder after the series.
+    let deleted = send(&app, "DELETE", &format!("{path}?deleteFiles=true"), None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let mut gone = false;
+    for _ in 0..50 {
+        if !std::path::Path::new(&new).exists() {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(gone, "the series folder is deleted");
+    assert!(
+        std::path::Path::new(&root).is_dir(),
+        "its root folder stays"
+    );
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]

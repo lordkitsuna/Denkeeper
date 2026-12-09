@@ -93,6 +93,13 @@ pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
         let pool = rename_pool.clone();
         async move { rename_files(&pool, &command).await }
     });
+    // Upstream's `MoveSeriesCommand`, queued by a series PUT with
+    // `moveFiles=true` (D49).
+    let move_pool = pool.clone();
+    registry.register("MoveSeries", disk, move |command| {
+        let pool = move_pool.clone();
+        async move { crate::import::series_folder::move_series(&pool, &command).await }
+    });
     let rename_series_pool = pool.clone();
     registry.register("RenameSeries", disk, move |command| {
         let pool = rename_series_pool.clone();
