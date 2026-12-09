@@ -1159,3 +1159,58 @@ exclusions table under Settings > Import Lists and the delete modal's
 - The sync (16d3) will skip a list item when its TVDB or TMDB id is
   excluded.
 
+
+## D47. The import list sync (2026-12-09)
+Step 16d3. Upstream's `ImportListSyncService`,
+`FetchAndParseImportListService`, `ImportListItemService`,
+`ImportListStatusService`, `ImportListUpdatedHandler` and the v5
+`ImportListSettingsController`.
+- `ImportListSync` runs every 5 minutes, as upstream's. Without a
+  `definitionId` it fetches the automatic-add lists whose minimum refresh
+  interval passed since their last good fetch (Custom and Plex: 6 hours,
+  Sonarr: 5 minutes) and that aren't backing off; with one it fetches that
+  list now, whatever its automatic add, as upstream's `SyncList`. A
+  changed list (`PUT /api/v5/importlist/{id}`) queues the one-list sync,
+  as upstream; a new one (`POST`) does too, where upstream waits for the
+  schedule. The provider routes gained a `saved` hook for both. Without a TMDB key
+  the command fails as `RefreshSeries` does.
+- What a good fetch returned replaces the list's `import_list_items`;
+  items that match none of the new ones by TVDB, TMDB or IMDb id mark the
+  list `has_removed_item_since_last_clean`. A failed fetch backs off with
+  the indexers' arithmetic (D26) in `import_list_status`, keeping the
+  items.
+- Matching: an item's TMDB id, else TMDB's `/find` for its TVDB id, then
+  its IMDb id (D9). Items already in the library (by any id) are not
+  added; excluded ones (D46) are skipped by TVDB or TMDB id, also after
+  matching. The rest are added through the same code as `POST
+  /api/v5/series` (`series_adding.rs`, shared since this step) with the
+  list's root folder, quality profile, series type, season folder,
+  monitoring and tags; a list that gives seasons monitors those.
+- The same series on two lists is processed once per list, so each
+  list's tags reach it (added or already in the library); upstream keeps
+  only the first list's item and loses the other's tags. TMDB is asked
+  once per run for the same ids.
+- The TMDB id an item was matched to is written back to the stored items
+  (every list holding it) and carried over when the list is fetched
+  again, so it isn't looked up again. A miss is stored too
+  (`tmdb_lookup_failed_at`) and not asked again for a day: Sonarr lists
+  are fetched every 5 minutes, and upstream asks again each time. A TMDB
+  error stores nothing. Series here know only their TMDB id until
+  their refresh stores the others, and the tag sync and the clean library
+  run in the same command as the add; without this they would treat a
+  series just added as on no list (and unmonitor or untag it).
+- Tags: a list with "tag existing" `add` or `sync` gives its tags to
+  series it lists that are in the library already; a `sync` list's tags
+  leave series that no list carrying the tag holds, unless one of those
+  lists hasn't synced successfully.
+- Clean library (`/api/v5/settings/importlist`, one row in
+  `import_list_config`): `disabled`, `logOnly`, `keepAndUnmonitor` or
+  `keepAndTag`, run once every automatic-add list has synced successfully
+  and one of them lost an item since the last clean; also tried when a
+  list is deleted. Nothing is ever deleted, as in v5. `keepAndTag` needs
+  a tag ("Tag must be specified"); a tag that doesn't exist is stored as
+  none (the column refers to `tags`). `GET /{id}` answers with the id
+  asked for, as upstream's `GetResourceById`.
+- UI: Settings > Import Lists has Options (clean library level and tag)
+  and Sync Now, which queues the scheduled sync (lists within their
+  interval wait, as upstream's button).

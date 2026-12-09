@@ -79,6 +79,7 @@ fn app_with_ui(
         "RssSync",
         "ImportSonarr",
         "RenameFiles",
+        "ImportListSync",
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
     }
@@ -483,6 +484,88 @@ async fn import_lists_are_added_with_their_series_options(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!((monitor.as_str(), kind.as_str()), ("pilot", "daily"));
+}
+
+/// D47: the clean library options and Sync Now.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn import_list_sync_options_are_saved_and_sync_now_queues(pool: PgPool) {
+    setup(&pool).await;
+    let tag: i32 = sqlx::query_scalar("INSERT INTO tags (label) VALUES ('gone') RETURNING id")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings/importlists", &cookie, None).await;
+    assert!(
+        page.body.contains("Clean Library Level")
+            && page
+                .body
+                .contains(r#"<option value="disabled" selected>Disabled</option>"#)
+            && page
+                .body
+                .contains(&format!(r#"<option value="{tag}">gone</option>"#)),
+        "{}",
+        page.body
+    );
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/importlists/sync/save",
+        &cookie,
+        Some("listSyncLevel=keepAndTag&listSyncTag=0"),
+    )
+    .await;
+    assert_eq!(
+        refused.location.as_deref(),
+        Some("/settings/importlists?notice=synctag")
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/importlists/sync/save",
+        &cookie,
+        Some(&format!("listSyncLevel=keepAndTag&listSyncTag={tag}")),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/importlists?notice=saved")
+    );
+    let stored: (String, Option<i32>) =
+        sqlx::query_as("SELECT list_sync_level, list_sync_tag FROM import_list_config")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, ("keepAndTag".to_owned(), Some(tag)));
+    let page = signed_in(&app, "GET", "/settings/importlists", &cookie, None).await;
+    assert!(
+        page.body
+            .contains(r#"<option value="keepAndTag" selected>Keep and Tag</option>"#)
+            && page
+                .body
+                .contains(&format!(r#"<option value="{tag}" selected>gone</option>"#)),
+        "{}",
+        page.body
+    );
+    let synced = signed_in(
+        &app,
+        "POST",
+        "/settings/importlists/sync/run",
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        synced.location.as_deref(),
+        Some("/settings/importlists?notice=syncing")
+    );
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM commands WHERE name = 'ImportListSync'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(queued, 1);
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]

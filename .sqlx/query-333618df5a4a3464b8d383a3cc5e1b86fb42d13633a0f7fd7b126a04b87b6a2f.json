@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE import_list_status SET has_removed_item_since_last_clean = false",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "333618df5a4a3464b8d383a3cc5e1b86fb42d13633a0f7fd7b126a04b87b6a2f"
+}

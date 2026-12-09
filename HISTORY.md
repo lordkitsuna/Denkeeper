@@ -1042,3 +1042,20 @@ added) and listed on Settings > Import Lists. Deleting a series with
 Sonarr import brings exclusions over. Tests: the API, the UI, series
 delete and the import.
 
+
+## 2026-12-09: Step 16d3, the import list sync (cloud session)
+`ImportListSync` runs every 5 minutes and after a list is changed:
+lists due by their minimum refresh interval are fetched (failures back
+off), their items stored, matched to TMDB (TMDB id, `/find` by TVDB, then
+IMDb) and added with the list's options; excluded items are skipped,
+series already in the library get the list's tags, and `sync` lists'
+tags leave series no list holds. The clean library (log, unmonitor or
+tag) runs once every list synced and one lost an item, set at
+`/api/v5/settings/importlist` and on Settings > Import Lists with Sync
+Now. Adding a series is shared with `POST /api/v5/series`
+(`series_adding.rs`). After review: a series on two lists gets both
+lists' tags, TMDB matches and misses are kept with the list items (a miss
+is asked again after a day), and a new list syncs at once. Step 16d is complete. Tests: a full sync against a
+custom list on the fake TMDB (add, tags, exclusion, interval, one-list
+sync after an edit, clean library, back-off), the settings API, the UI,
+the stored items and statuses.

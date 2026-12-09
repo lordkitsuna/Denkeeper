@@ -122,6 +122,10 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
     Some(match key? {
         "saved" => "Saved.",
         "deleted" => "Removed.",
+        "synctag" => "Not saved: Keep and Tag needs a tag.",
+        "syncing" => {
+            "Import list sync queued. Lists synced within their minimum refresh interval wait for it."
+        }
         _ => return None,
     })
 }
@@ -148,6 +152,8 @@ struct ProvidersPage {
     mappings: Option<Vec<crate::ui::remote_path_pages::MappingRow>>,
     /// Import lists only (D46).
     exclusions: Option<Vec<crate::ui::exclusion_pages::ExclusionRow>>,
+    /// Import lists only (D47).
+    list_sync: Option<crate::ui::list_sync_pages::ListSyncSection>,
 }
 
 struct ProviderRow {
@@ -211,7 +217,16 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
     } else {
         None
     };
+    let list_sync = if matches!(kind, ProviderKind::ImportLists) {
+        match crate::ui::list_sync_pages::list_sync_section(ui).await {
+            Ok(section) => Some(section),
+            Err(error) => return page_frame::server_error(&error),
+        }
+    } else {
+        None
+    };
     let page = ProvidersPage {
+        list_sync,
         mappings,
         exclusions,
         frame: PageFrame::new(ui, viewer, kind.title(), kind.page()),

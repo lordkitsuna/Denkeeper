@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT import_list_id, title, year, tvdb_id, tmdb_id, imdb_id, tmdb_lookup_failed_at\n        FROM import_list_items\n        WHERE $1::int4[] IS NULL OR import_list_id = ANY($1)\n        ORDER BY id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "import_list_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "import_list_items",
+            "name": "import_list_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_list_items",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "year",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "import_list_items",
+            "name": "year"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "tvdb_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "import_list_items",
+            "name": "tvdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "tmdb_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "import_list_items",
+            "name": "tmdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "imdb_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_list_items",
+            "name": "imdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "tmdb_lookup_failed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "import_list_items",
+            "name": "tmdb_lookup_failed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "f407f9e03d749ddb9c765ff3c121ba4a4cd6558a85b8b0048a100791d57d6e96"
+}

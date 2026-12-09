@@ -21,7 +21,7 @@ pub fn mark_started() {
     let _ = started().set(Utc::now());
 }
 
-fn in_startup_grace(now: DateTime<Utc>) -> bool {
+pub(crate) fn in_startup_grace(now: DateTime<Utc>) -> bool {
     started()
         .get()
         .is_some_and(|started| *started + Duration::minutes(STARTUP_GRACE_MINUTES) > now)

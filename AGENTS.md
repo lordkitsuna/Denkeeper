@@ -85,8 +85,15 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
     `RefreshMonitoredDownloads`, `RssSync`, the search commands,
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
-    `ImportSonarr`, `CheckHealth`).
+    `ImportSonarr`, `CheckHealth`, `ImportListSync`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
+  - `src/series_adding.rs`: adding a series from TMDB details with the
+    add choices, shared by `POST /api/v5/series` and the list sync.
+  - `src/import_lists/`: the import list sync (D47): `list_fetch.rs`
+    (lists due, items stored, back-off), `list_sync.rs` (the
+    `ImportListSync` handler: TMDB matching, exclusions, adds),
+    `list_tags.rs` (tags on existing series, `sync` tag removal),
+    `library_clean.rs` (the clean library levels).
   - `src/search/`: `release_search.rs` (criteria, dispatch, decisions by
     mode, interactive search, upstream's ordering), `series_judge.rs` (what
     a series brings to decisions), `profile_specs.rs` and `release_specs.rs`
@@ -138,7 +145,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `delay_profile_pages.rs` (delay profiles with tags; D38),
     `release_profile_pages.rs` (release profiles; D40),
     `remote_path_pages.rs` (remote path mappings; D41), `exclusion_pages.rs`
-    (import list exclusions; D46), `naming_form.rs`
+    (import list exclusions; D46), `list_sync_pages.rs` (the list sync
+    options and Sync Now; D47), `naming_form.rs`
     (the Episode Naming section; D42), `series_organize_page.rs` (Organize;
     D44),
     `custom_format_pages.rs` (formats and their conditions),
@@ -181,6 +189,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     settings and examples; D42), `rename_routes.rs` (rename previews;
     D44), `import_list_provider.rs` (import lists as providers; D45),
     `import_list_exclusion_routes.rs` (D46),
+    `import_list_settings_routes.rs` (`/api/v5/settings/importlist`; D47),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
@@ -315,13 +324,15 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     packed per series and year in `history_archive`, migration 24, read
     together with recent ones); `src/blocklist/`: blocklist rows;
     `src/profiles/`: quality definition, profile (with format scores),
-    custom format, delay profile (D38) and release profile (D40) rows; `src/import_lists/`: import list rows (D45) and exclusions (D46); `src/connections/`: connection rows, the
+    custom format, delay profile (D38) and release profile (D40) rows; `src/import_lists/`: import list rows (D45), exclusions (D46) and what
+    the sync keeps: items, statuses, the clean library settings (D47); `src/connections/`: connection rows, the
     notification outbox, notice data and announced health issues (D37);
     `src/save_provider_error.rs`.
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).
   - `migrations/`: embedded SQL migrations.
   - `tests/commands.rs`, `tests/library.rs`, `tests/downloads.rs`,
-    `tests/profiles.rs`: database suites (`db-tests` feature).
+    `tests/profiles.rs`, `tests/import_lists.rs`: database suites
+    (`db-tests` feature).
 - `tools/db-perf/`: synthetic library seed and the bench runner (D34).
 - `tools/compare/`: timing and memory scripts against upstream Sonarr
   (`docs/upstream-comparison.md`).

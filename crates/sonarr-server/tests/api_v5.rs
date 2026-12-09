@@ -183,6 +183,9 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v5/delayprofile/reorder/{id}"),
     ("get", "/api/v5/rename"),
     ("get", "/api/v5/rename/bulk"),
+    ("get", "/api/v5/settings/importlist"),
+    ("get", "/api/v5/settings/importlist/{id}"),
+    ("put", "/api/v5/settings/importlist/{id}"),
     ("get", "/api/v5/settings/naming"),
     ("get", "/api/v5/settings/naming/{id}"),
     ("put", "/api/v5/settings/naming/{id}"),
@@ -297,6 +300,9 @@ fn app_with_tmdb(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
     let mut registry = Registry::new();
     registry.register("RssSync", CommandFlags::default(), |_| async { Ok(None) });
     registry.register("RefreshSeries", CommandFlags::default(), |_| async {
+        Ok(None)
+    });
+    registry.register("ImportListSync", CommandFlags::default(), |_| async {
         Ok(None)
     });
     let config = Config::from_sources(None, |_| None).unwrap();
@@ -6719,6 +6725,359 @@ async fn import_lists_are_providers_with_series_options(pool: PgPool) {
     assert_eq!(listed.body.as_array().unwrap().len(), 1);
     let deleted = send(&app, "DELETE", &format!("/api/v5/importlist/{id}"), None).await;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+}
+
+/// Runs the `ImportListSync` command `id` as the worker would.
+async fn run_list_sync(pool: &PgPool, fake: &FakeTmdb, id: i64) -> String {
+    let command = commands::get(pool, i32::try_from(id).unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    sonarr_server::import_lists::list_sync::import_list_sync(
+        pool,
+        Some(&tmdb_client(fake)),
+        &command,
+    )
+    .await
+    .unwrap()
+    .unwrap()
+}
+
+async fn series_tags(pool: &PgPool, series: i32) -> Vec<i32> {
+    sqlx::query_scalar("SELECT tag_id FROM series_tags WHERE series_id = $1 ORDER BY tag_id")
+        .bind(series)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+/// D47: a custom list (served by the fake TMDB's server) with a series in
+/// the library, a new one, an excluded one and one TMDB doesn't know; then
+/// the list loses the library's series and the clean library tags it.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn import_list_sync_adds_tags_excludes_and_cleans(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let fake = show.fake;
+    let app = app_with_tmdb(pool.clone(), Some(tmdb_client(&fake)));
+    let (_disk, root) = root_folder(&app).await;
+    let new_show = 900_002;
+    fake.serve(
+        &format!("/tv/{new_show}"),
+        json!({
+            "id": new_show, "name": "Listed Agents", "original_name": "Listed Agents",
+            "status": "Continuing", "first_air_date": "2010-01-01", "original_language": "en",
+            "seasons": [{"season_number": 1}],
+            "external_ids": {"tvdb_id": 70002, "imdb_id": "tt0000002"}
+        }),
+    );
+    fake.serve(
+        "/find/70002",
+        json!({"tv_results": [{"id": new_show, "name": "Listed Agents"}]}),
+    );
+    fake.serve("/find/79999", json!({"tv_results": []}));
+    let excluded = send(
+        &app,
+        "POST",
+        "/api/v5/importlistexclusion",
+        Some(json!({"title": "Excluded Agents", "tmdbId": 900_003})),
+    )
+    .await;
+    assert_eq!(excluded.status, StatusCode::CREATED, "{}", excluded.body);
+    let all_items = json!([
+        {"title": "Possible Agents", "tvdbId": 70001},
+        {"title": "Listed Agents", "tvdbId": 70002},
+        {"title": "Excluded Agents", "tmdbId": 900_003},
+        {"title": "Unknown Agents", "tvdbId": 79999}
+    ]);
+    fake.serve("/mylist", all_items);
+    let tag: i32 = sqlx::query_scalar("INSERT INTO tags (label) VALUES ('listed') RETURNING id")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let gone: i32 = sqlx::query_scalar("INSERT INTO tags (label) VALUES ('gone') RETURNING id")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut list = json!({
+        "name": "Mine", "implementation": "CustomImport", "configContract": "CustomSettings",
+        "enableAutomaticAdd": true, "searchForMissingEpisodes": false, "shouldMonitor": "all",
+        "monitorNewItems": "all", "rootFolderPath": root, "qualityProfileId": 1,
+        "seriesType": "standard", "seasonFolder": true, "tagExisting": "sync", "tags": [tag],
+        "fields": [{"name": "baseUrl", "value": format!("{}/mylist", fake.base_url)}]
+    });
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/importlist?skipTesting=true",
+        Some(list.clone()),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let list_id = created.body["id"].as_i64().unwrap();
+    list["id"] = json!(list_id);
+    let on_add: Value = sqlx::query_scalar(
+        "SELECT body FROM commands WHERE name = 'ImportListSync' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        on_add,
+        json!({"definitionId": list_id}),
+        "a new list syncs now"
+    );
+
+    // The settings: disabled by default; keepAndTag needs a tag.
+    let settings = send(&app, "GET", "/api/v5/settings/importlist", None).await;
+    spec.check(
+        "get",
+        "/api/v5/settings/importlist",
+        settings.status,
+        &settings.body,
+    );
+    assert_eq!(
+        settings.body,
+        json!({"id": 1, "listSyncLevel": "disabled", "listSyncTag": 0})
+    );
+    let by_id = send(&app, "GET", "/api/v5/settings/importlist/3", None).await;
+    spec.check(
+        "get",
+        "/api/v5/settings/importlist/{id}",
+        by_id.status,
+        &by_id.body,
+    );
+    assert_eq!(by_id.body["id"], 3, "upstream answers with the id asked");
+    let no_tag = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/importlist/1",
+        Some(json!({"id": 1, "listSyncLevel": "keepAndTag", "listSyncTag": 0})),
+    )
+    .await;
+    assert_eq!(no_tag.status, StatusCode::BAD_REQUEST);
+    assert_eq!(no_tag.body[0]["propertyName"], "ListSyncTag");
+    assert_eq!(no_tag.body[0]["errorMessage"], "Tag must be specified");
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/importlist/1",
+        Some(json!({"id": 1, "listSyncLevel": "KEEPANDTAG", "listSyncTag": gone})),
+    )
+    .await;
+    spec.check(
+        "put",
+        "/api/v5/settings/importlist/{id}",
+        saved.status,
+        &saved.body,
+    );
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    assert_eq!(saved.body["listSyncLevel"], "keepAndTag");
+    assert_eq!(saved.body["listSyncTag"], gone);
+
+    // First sync: one series added with the list's options, the library's
+    // series tagged, the excluded and unknown ones left.
+    let queued = send(
+        &app,
+        "POST",
+        "/api/v5/command",
+        Some(json!({"name": "ImportListSync"})),
+    )
+    .await;
+    assert_eq!(queued.status, StatusCode::CREATED, "{}", queued.body);
+    let message = run_list_sync(&pool, &fake, queued.body["id"].as_i64().unwrap()).await;
+    assert_eq!(
+        message,
+        "Import List Sync Completed. Items found: 4, Series added: 1"
+    );
+    let added: (i32, String, bool) =
+        sqlx::query_as("SELECT id, path, monitored FROM series WHERE title = 'Listed Agents'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        added.1.starts_with(&root),
+        "added under the list's root folder: {}",
+        added.1
+    );
+    assert!(added.2, "monitored as the list says");
+    assert_eq!(series_tags(&pool, added.0).await, [tag]);
+    assert_eq!(series_tags(&pool, show.series).await, [tag]);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM series")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 2, "the excluded and unknown items were not added");
+    let refresh: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM commands WHERE name = 'RefreshSeries' AND body->'seriesIds' = $1",
+    )
+    .bind(json!([added.0]))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(refresh, 1, "the added series is refreshed");
+
+    // Within the custom list's six hours, a scheduled sync doesn't fetch it.
+    let again = send(
+        &app,
+        "POST",
+        "/api/v5/command",
+        Some(json!({"name": "ImportListSync"})),
+    )
+    .await;
+    let message = run_list_sync(&pool, &fake, again.body["id"].as_i64().unwrap()).await;
+    assert_eq!(
+        message,
+        "Import List Sync Completed. Items found: 0, Series added: 0"
+    );
+
+    // The list drops the library's series; changing the list queues a sync
+    // of it alone, now.
+    fake.serve(
+        "/mylist",
+        json!([
+            {"title": "Listed Agents", "tvdbId": 70002},
+            {"title": "Unknown Agents", "tvdbId": 79999}
+        ]),
+    );
+    list["name"] = json!("Mine, renamed");
+    let updated = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/importlist/{list_id}?skipTesting=true"),
+        Some(list.clone()),
+    )
+    .await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED, "{}", updated.body);
+    // The change's sync is the one queued when the list was added, still
+    // waiting: an identical queued command is reused.
+    let queued_id: i32 = sqlx::query_scalar(
+        "SELECT id FROM commands WHERE name = 'ImportListSync' AND body = $1 AND status = 'queued'",
+    )
+    .bind(json!({"definitionId": list_id}))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let message = run_list_sync(&pool, &fake, queued_id.into()).await;
+    assert_eq!(
+        message,
+        "Import List Sync Completed. Items found: 2, Series added: 0"
+    );
+    let unknown_asked = fake
+        .seen()
+        .iter()
+        .filter(|seen| seen.path == "/find/79999")
+        .count();
+    assert_eq!(unknown_asked, 1, "TMDB's miss is kept with the items");
+    assert_eq!(
+        series_tags(&pool, show.series).await,
+        [gone],
+        "the sync tag left and the clean library tagged it"
+    );
+    assert_eq!(series_tags(&pool, added.0).await, [tag]);
+    let pending: bool = sqlx::query_scalar(
+        "SELECT has_removed_item_since_last_clean FROM import_list_status WHERE import_list_id = $1",
+    )
+    .bind(list_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!pending, "the clean marks the lists cleaned");
+
+    // A failing list backs off and keeps its items.
+    fake.fail_next(&[StatusCode::INTERNAL_SERVER_ERROR]);
+    let message = run_list_sync(&pool, &fake, queued_id.into()).await;
+    assert_eq!(
+        message,
+        "Import List Sync Completed. Items found: 0, Series added: 0"
+    );
+    let (level, kept): (i32, i64) = sqlx::query_as(
+        "SELECT escalation_level, (SELECT count(*) FROM import_list_items WHERE import_list_id = $1)
+         FROM import_list_status WHERE import_list_id = $1",
+    )
+    .bind(list_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((level, kept), (1, 2));
+}
+
+/// D47: two lists holding the same series each give their tags, to a
+/// series added by the sync and to one already in the library; TMDB is
+/// asked once for an item both lists hold.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn import_lists_holding_the_same_series_each_tag_it(pool: PgPool) {
+    let show = library_with_show(&pool).await;
+    let fake = show.fake;
+    let app = app_with_tmdb(pool.clone(), Some(tmdb_client(&fake)));
+    let (_disk, root) = root_folder(&app).await;
+    let new_show = 900_002;
+    fake.serve(
+        &format!("/tv/{new_show}"),
+        json!({
+            "id": new_show, "name": "Listed Agents", "original_name": "Listed Agents",
+            "status": "Continuing", "first_air_date": "2010-01-01", "original_language": "en",
+            "seasons": [{"season_number": 1}],
+            "external_ids": {"tvdb_id": 70002}
+        }),
+    );
+    fake.serve(
+        "/find/70002",
+        json!({"tv_results": [{"id": new_show, "name": "Listed Agents"}]}),
+    );
+    let both = json!([
+        {"title": "Possible Agents", "tvdbId": 70001},
+        {"title": "Listed Agents", "tvdbId": 70002}
+    ]);
+    fake.serve("/one", both.clone());
+    fake.serve("/two", both);
+    let mut tags = Vec::new();
+    for (label, path) in [("one", "/one"), ("two", "/two")] {
+        let tag: i32 = sqlx::query_scalar("INSERT INTO tags (label) VALUES ($1) RETURNING id")
+            .bind(label)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        tags.push(tag);
+        let created = send(
+            &app,
+            "POST",
+            "/api/v5/importlist?skipTesting=true",
+            Some(json!({
+                "name": label, "implementation": "CustomImport", "configContract": "CustomSettings",
+                "enableAutomaticAdd": true, "shouldMonitor": "all", "monitorNewItems": "all",
+                "rootFolderPath": root, "qualityProfileId": 1, "seriesType": "standard",
+                "seasonFolder": true, "tagExisting": "add", "tags": [tag],
+                "fields": [{"name": "baseUrl", "value": format!("{}{path}", fake.base_url)}]
+            })),
+        )
+        .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    }
+    let queued = send(
+        &app,
+        "POST",
+        "/api/v5/command",
+        Some(json!({"name": "ImportListSync"})),
+    )
+    .await;
+    let message = run_list_sync(&pool, &fake, queued.body["id"].as_i64().unwrap()).await;
+    assert_eq!(
+        message,
+        "Import List Sync Completed. Items found: 4, Series added: 1"
+    );
+    let added: i32 = sqlx::query_scalar("SELECT id FROM series WHERE title = 'Listed Agents'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(series_tags(&pool, added).await, tags);
+    assert_eq!(series_tags(&pool, show.series).await, tags);
+    let asked = fake
+        .seen()
+        .iter()
+        .filter(|seen| seen.path == "/find/70002")
+        .count();
+    assert_eq!(asked, 1, "one TMDB lookup for the item both lists hold");
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
