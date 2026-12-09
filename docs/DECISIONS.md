@@ -822,3 +822,26 @@ Upstream calls them notifications; API v5 calls them connections
   announced once: upstream keeps `HasNotifiedManualInteractionRequired`
   in memory, here it is a column (migration 30) so a restart doesn't
   announce it again.
+
+## D38. Delay profiles (2026-12-08)
+Upstream's delay profiles, in three parts: the profiles (14a), the delay
+itself with pending releases (14b), and pending releases in the queue
+and the UI with tags (14c).
+- Stored in `delay_profiles` and `delay_profile_tags` (migration 31).
+  Profile 1 is the default: no tags, order `int.MaxValue`, created with
+  upstream's values (both protocols, Usenet preferred, no delay, bypass if
+  highest quality on). A tag belongs to one profile at most (a unique
+  key, as upstream's `DelayProfileTagInUseValidator`).
+- `/api/v5/delayprofile` as upstream: its validators and messages, 405
+  for deleting the default, `reorder/{id}?after=` with upstream's
+  renumbering, deletes renumbering from 1. Unlike upstream, a `PUT` keeps
+  the stored order (only `reorder` moves a profile), so a client can't
+  move the default off the end.
+- The profile for a series is the first by order whose tags meet the
+  series' or that has none. It turns a protocol off (upstream's
+  `ProtocolSpecification`, permanent `protocolDisabled`) and its
+  preferred protocol ranks releases right after the custom format score,
+  as upstream's `DownloadDecisionComparer`.
+- The Sonarr import brings them over in Sonarr's order: its default
+  updates ours, tagged ones are added unless a profile here already has
+  one of their tags; untagged extras can't exist here and are skipped.

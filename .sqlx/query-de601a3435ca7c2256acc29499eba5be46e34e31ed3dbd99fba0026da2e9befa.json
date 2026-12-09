@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO delay_profiles (enable_usenet, enable_torrent, preferred_protocol, usenet_delay,\n                                    torrent_delay, sort_order, bypass_if_highest_quality,\n                                    bypass_if_above_custom_format_score,\n                                    minimum_custom_format_score)\n        VALUES ($1, $2, $3, $4, $5, (SELECT count(*)::int4 FROM delay_profiles), $6, $7, $8)\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "delay_profiles",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bool",
+        "Bool",
+        "Text",
+        "Int4",
+        "Int4",
+        "Bool",
+        "Bool",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "de601a3435ca7c2256acc29499eba5be46e34e31ed3dbd99fba0026da2e9befa"
+}

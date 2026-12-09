@@ -887,10 +887,23 @@ flag conditions, delay profiles, more download clients.
   complete, episode file delete, manual interaction.
 - 13c (done), the Sonarr import brings Discord and Webhook connections over.
 
+## Step 14: delay profiles (D38)
+Upstream: `NzbDrone.Core/Profiles/Delay`, `Download/Pending`,
+`DecisionEngine/Specifications/RssSync/DelaySpecification.cs`.
+- 14a (done): the profiles: migration 31, `/api/v5/delayprofile` with
+  reorder, the protocol specification and preferred-protocol ranking,
+  the Sonarr import.
+- 14b: the delay: upstream's `DelaySpecification` (temporary rejection,
+  bypasses, the oldest pending release) and pending releases kept in the
+  database, re-judged at each RSS sync, dropped when something as good is
+  grabbed or they're rejected.
+- 14c: pending releases in the queue (status `delay`, removable),
+  `/api/v5/tag`, and Settings > Profiles for delay profiles with tags.
+
 ## Later steps (order to be confirmed)
 Done: cutoff unmet search (`CutoffUnmetEpisodeSearch`: the Cutoff Unmet
 list's episodes for the same filters, minus the queue, searched a season
 at a time, longest-unsearched first; "Search All" on its page).
 Then: notifications (step 13, done); language and indexer flag
-conditions (done, D27); delay profiles; more download clients
+conditions (done, D27); delay profiles (step 14); more download clients
 (qBittorrent, SABnzbd, NZBGet).

@@ -30,8 +30,25 @@ pub struct SonarrData {
     pub download_clients: Vec<SonarrProvider>,
     /// Connections (Sonarr's `Notifications` table).
     pub connections: Vec<SonarrProvider>,
+    /// In Sonarr's order (`Order`); its id 1 is the default.
+    pub delay_profiles: Vec<SonarrDelayProfile>,
     /// Tables sonarr-rs has no counterpart for yet, with their row counts.
     pub not_imported: Vec<(&'static str, i64)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SonarrDelayProfile {
+    pub id: i32,
+    pub enable_usenet: bool,
+    pub enable_torrent: bool,
+    /// `usenet` or `torrent` (Sonarr stores 1 or 2).
+    pub preferred_protocol: &'static str,
+    pub usenet_delay: i32,
+    pub torrent_delay: i32,
+    pub bypass_if_highest_quality: bool,
+    pub bypass_if_above_custom_format_score: bool,
+    pub minimum_custom_format_score: i32,
+    pub tags: Vec<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,10 +188,6 @@ pub struct SonarrProvider {
 /// nothing (the default delay profile without delays, metadata writers
 /// that are off) aren't counted.
 const NOT_IMPORTED: &[(&str, &str)] = &[
-    (
-        "DelayProfiles",
-        "\"UsenetDelay\" > 0 OR \"TorrentDelay\" > 0",
-    ),
     ("ReleaseProfiles", "true"),
     ("ImportLists", "true"),
     ("ImportListExclusions", "true"),
@@ -195,6 +208,44 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
         data.tags.push(SonarrTag {
             id: int(&row, "Id"),
             label: text(&row, "Label").unwrap_or_default(),
+        });
+    }
+    let mut delay_rows = rows(
+        database,
+        "DelayProfiles",
+        &[
+            "Id",
+            "EnableUsenet",
+            "EnableTorrent",
+            "PreferredProtocol",
+            "UsenetDelay",
+            "TorrentDelay",
+            "Order",
+            "BypassIfHighestQuality",
+            "BypassIfAboveCustomFormatScore",
+            "MinimumCustomFormatScore",
+            "Tags",
+        ],
+    )
+    .await?;
+    delay_rows.sort_by_key(|row| optional_int(row, "Order").unwrap_or(i32::MAX));
+    for row in delay_rows {
+        data.delay_profiles.push(SonarrDelayProfile {
+            id: int(&row, "Id"),
+            enable_usenet: flag(&row, "EnableUsenet"),
+            enable_torrent: flag(&row, "EnableTorrent"),
+            preferred_protocol: if int(&row, "PreferredProtocol") == 2 {
+                "torrent"
+            } else {
+                "usenet"
+            },
+            usenet_delay: int(&row, "UsenetDelay").max(0),
+            torrent_delay: int(&row, "TorrentDelay").max(0),
+            bypass_if_highest_quality: flag(&row, "BypassIfHighestQuality"),
+            bypass_if_above_custom_format_score: flag(&row, "BypassIfAboveCustomFormatScore"),
+            minimum_custom_format_score: optional_int(&row, "MinimumCustomFormatScore")
+                .unwrap_or(0),
+            tags: ids(&json(&row, "Tags")),
         });
     }
     for row in rows(database, "RootFolders", &["Id", "Path"]).await? {
@@ -920,7 +971,17 @@ mod tests {
         assert!(!discord.include_health_warnings);
         assert_eq!(discord.settings["grabFields"], js!([0, 1, 2]));
 
-        assert_eq!(data.not_imported, [("DelayProfiles", 1)]);
+        let delays: Vec<(i32, i32, &str, Vec<i32>)> = data
+            .delay_profiles
+            .iter()
+            .map(|p| (p.id, p.torrent_delay, p.preferred_protocol, p.tags.clone()))
+            .collect();
+        assert_eq!(
+            delays,
+            [(2, 0, "usenet", vec![]), (1, 120, "usenet", vec![])]
+        );
+
+        assert!(data.not_imported.is_empty(), "{:?}", data.not_imported);
     }
 
     #[test]

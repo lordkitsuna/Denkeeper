@@ -876,3 +876,18 @@ language as upstream's `{id, name}` rather than TMDB's ISO code. Tests:
 condition and aggregation unit tests; the schema; an interactive search
 where a freeleech release and one in the series' language score, and a
 French one doesn't.
+
+## 2026-12-08: Step 14a, delay profiles (cloud session)
+Migration 31: `delay_profiles` (the default as id 1) and
+`delay_profile_tags` (a tag in one profile). `sonarr-db`:
+`DelayProfile` (`best_for`, `allows`, `delay_for`), CRUD, delete with
+renumbering and upstream's `Reorder`. `/api/v5/delayprofile` (list, get,
+create, update, delete, `reorder/{id}`) with upstream's validators; a new
+`ApiError::MethodNotAllowed` for deleting the default. `SeriesJudge`
+carries the series' delay profile: releases of a turned-off protocol are
+rejected (`protocolDisabled`) and the preferred protocol ranks right
+after the custom format score. The Sonarr import brings delay profiles
+over (the default updated, tagged ones added in Sonarr's order) and no
+longer lists them as not imported. Tests: reorder and choice unit tests;
+an API test of validation, ordering, update, delete and the default; a
+release rejected for a turned-off protocol; the import.

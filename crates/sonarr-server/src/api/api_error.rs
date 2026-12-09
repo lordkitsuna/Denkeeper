@@ -16,6 +16,8 @@ pub enum ApiError {
     BadRequest(String),
     /// 400 with a `ValidationFailure` array (upstream's `ValidationException`).
     Validation(Vec<ValidationFailure>),
+    /// 405 with an `ErrorModel` (upstream's `MethodNotAllowedException`).
+    MethodNotAllowed(String),
     /// 409 with an `ErrorModel`.
     Conflict(String),
     /// 415: the body isn't JSON (upstream's `[Consumes("application/json")]`).
@@ -50,6 +52,11 @@ impl IntoResponse for ApiError {
             ApiError::Validation(failures) => {
                 (StatusCode::BAD_REQUEST, Json(failures)).into_response()
             }
+            ApiError::MethodNotAllowed(message) => (
+                StatusCode::METHOD_NOT_ALLOWED,
+                Json(ErrorModel::new(message)),
+            )
+                .into_response(),
             ApiError::Conflict(message) => {
                 (StatusCode::CONFLICT, Json(ErrorModel::new(message))).into_response()
             }

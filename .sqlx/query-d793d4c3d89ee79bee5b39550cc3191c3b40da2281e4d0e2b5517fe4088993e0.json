@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE delay_profiles p SET sort_order = o.sort_order\n           FROM unnest($1::int4[], $2::int4[]) AS o (id, sort_order) WHERE p.id = o.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d793d4c3d89ee79bee5b39550cc3191c3b40da2281e4d0e2b5517fe4088993e0"
+}

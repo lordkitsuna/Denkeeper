@@ -162,6 +162,59 @@ pub async fn apply_settings(
             Err(reason) => log.failed(format!("quality profile {}: {reason}", profile.name)),
         }
     }
+
+    // Delay profiles, in Sonarr's order: added ones go after ours (D38).
+    for (profile, item) in data.delay_profiles.iter().zip(&plan.delay_profiles) {
+        if item.action == Action::Skip {
+            continue;
+        }
+        let mut tags: Vec<i32> = profile
+            .tags
+            .iter()
+            .filter_map(|tag| ids.tags.get(tag).copied())
+            .collect();
+        tags.sort_unstable();
+        tags.dedup();
+        let ours = profiles::DelayProfile {
+            id: if profile.id == 1 {
+                profiles::DEFAULT_DELAY_PROFILE
+            } else {
+                0
+            },
+            // Sonarr requires one; a row with neither keeps usenet on.
+            enable_usenet: profile.enable_usenet || !profile.enable_torrent,
+            enable_torrent: profile.enable_torrent,
+            preferred_protocol: profile.preferred_protocol.to_owned(),
+            usenet_delay: profile.usenet_delay,
+            torrent_delay: profile.torrent_delay,
+            order: 0,
+            bypass_if_highest_quality: profile.bypass_if_highest_quality,
+            bypass_if_above_custom_format_score: profile.bypass_if_above_custom_format_score,
+            minimum_custom_format_score: profile.minimum_custom_format_score,
+            tags: if profile.id == 1 { Vec::new() } else { tags },
+        };
+        let saved = if profile.id == 1 {
+            profiles::update_delay_profile(pool, &ours)
+                .await
+                .map(|_| ())
+        } else {
+            profiles::insert_delay_profile(pool, &ours)
+                .await
+                .map(|_| ())
+        };
+        match saved {
+            Ok(()) => log.done(format!(
+                "Delay profile {} {}",
+                item.name,
+                if profile.id == 1 {
+                    "updated"
+                } else {
+                    "created"
+                }
+            )),
+            Err(error) => log.failed(format!("delay profile {}: {error}", item.name)),
+        }
+    }
     Ok(ids)
 }
 

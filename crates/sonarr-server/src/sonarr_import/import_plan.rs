@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap};
 use serde::Serialize;
 use sonarr_profiles::ProfileItem;
 
-use super::sonarr_model::{SonarrData, SonarrProvider, SonarrSeries};
+use super::sonarr_model::{SonarrData, SonarrDelayProfile, SonarrProvider, SonarrSeries};
 
 /// What happens to one item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -77,6 +77,7 @@ pub struct ImportPlan {
     pub indexers: Vec<PlanItem>,
     pub download_clients: Vec<PlanItem>,
     pub connections: Vec<PlanItem>,
+    pub delay_profiles: Vec<PlanItem>,
     /// Sonarr tables with no counterpart yet, and their row counts.
     pub not_imported: Vec<(String, i64)>,
 }
@@ -94,6 +95,8 @@ pub struct Existing {
     pub indexers: BTreeSet<String>,
     pub download_clients: BTreeSet<String>,
     pub connections: BTreeSet<String>,
+    /// Tag labels (lowercase) a delay profile here already uses.
+    pub delay_profile_tags: BTreeSet<String>,
 }
 
 /// A Sonarr series' TMDB id, or why there is none.
@@ -227,6 +230,10 @@ pub fn plan_import(
             "connection",
         ));
     }
+    for profile in &data.delay_profiles {
+        plan.delay_profiles
+            .push(delay_profile_plan(data, existing, profile));
+    }
     plan.not_imported = data
         .not_imported
         .iter()
@@ -280,6 +287,39 @@ fn series_plan(
     }
 }
 
+/// Sonarr's default updates ours; a tagged one is added unless a delay
+/// profile here already has one of its tags (a tag belongs to one).
+fn delay_profile_plan(
+    data: &SonarrData,
+    existing: &Existing,
+    profile: &SonarrDelayProfile,
+) -> PlanItem {
+    if profile.id == 1 {
+        return PlanItem {
+            name: "Default".to_owned(),
+            action: Action::Update,
+            note: None,
+        };
+    }
+    let labels: Vec<String> = profile
+        .tags
+        .iter()
+        .filter_map(|id| data.tags.iter().find(|tag| tag.id == *id))
+        .map(|tag| tag.label.clone())
+        .collect();
+    let name = format!("Tags: {}", labels.join(", "));
+    if labels.is_empty() {
+        return PlanItem::skip(name, "it has no tags");
+    }
+    if labels
+        .iter()
+        .any(|label| existing.delay_profile_tags.contains(&label.to_lowercase()))
+    {
+        return PlanItem::skip(name, "a delay profile here already uses one of its tags");
+    }
+    PlanItem::create(name)
+}
+
 fn provider_plan(
     provider: &SonarrProvider,
     supported: &[&str],
@@ -313,7 +353,7 @@ impl ImportPlan {
         if let Some(version) = self.schema_version {
             lines.push(format!("Sonarr database at migration {version}"));
         }
-        let sections: [(&str, Vec<&PlanItem>); 9] = [
+        let sections: [(&str, Vec<&PlanItem>); 10] = [
             ("Tags", self.tags.iter().collect()),
             ("Root folders", self.root_folders.iter().collect()),
             (
@@ -329,6 +369,7 @@ impl ImportPlan {
             ("Indexers", self.indexers.iter().collect()),
             ("Download clients", self.download_clients.iter().collect()),
             ("Connections", self.connections.iter().collect()),
+            ("Delay profiles", self.delay_profiles.iter().collect()),
         ];
         for (title, items) in sections {
             let count = |action| items.iter().filter(|item| item.action == action).count();
@@ -435,7 +476,12 @@ mod tests {
             plan.download_clients[1].note.as_deref(),
             Some("sonarr-rs has no Sabnzbd download client yet")
         );
-        assert_eq!(plan.not_imported, [("DelayProfiles".to_owned(), 1)]);
+        assert!(plan.not_imported.is_empty());
+        assert_eq!(
+            actions(&plan.delay_profiles),
+            [Action::Skip, Action::Update],
+            "an untagged extra can't come; the default updates ours"
+        );
 
         let report = plan.report();
         assert!(
@@ -451,7 +497,7 @@ mod tests {
             "{report}"
         );
         assert!(
-            report.contains("Not imported: DelayProfiles (1)"),
+            report.contains("Delay profiles: 0 to create, 1 to update, 1 skipped"),
             "{report}"
         );
     }

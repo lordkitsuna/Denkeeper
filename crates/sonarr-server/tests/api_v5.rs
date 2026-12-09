@@ -158,6 +158,12 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/qualityprofile/{id}"),
     ("put", "/api/v5/qualityprofile/{id}"),
     ("delete", "/api/v5/qualityprofile/{id}"),
+    ("get", "/api/v5/delayprofile"),
+    ("post", "/api/v5/delayprofile"),
+    ("get", "/api/v5/delayprofile/{id}"),
+    ("put", "/api/v5/delayprofile/{id}"),
+    ("delete", "/api/v5/delayprofile/{id}"),
+    ("put", "/api/v5/delayprofile/reorder/{id}"),
 ];
 
 /// Sonarr's spec, with response schemas turned into JSON Schema validators.
@@ -5693,5 +5699,224 @@ async fn language_and_indexer_flag_conditions_score_releases(pool: PgPool) {
     assert_eq!(
         find("french"),
         ("french".to_owned(), vec!["French".to_owned()], Vec::new())
+    );
+}
+
+fn delay_profile(tags: &[i32], torrent_delay: i32) -> Value {
+    json!({
+        "enableUsenet": true,
+        "enableTorrent": true,
+        "preferredProtocol": "torrent",
+        "usenetDelay": 0,
+        "torrentDelay": torrent_delay,
+        "bypassIfHighestQuality": false,
+        "bypassIfAboveCustomFormatScore": false,
+        "minimumCustomFormatScore": 0,
+        "tags": tags
+    })
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn delay_profiles_are_validated_ordered_and_kept(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    let mut tags = Vec::new();
+    for label in ["anime", "kids", "docs"] {
+        let id: i32 = sqlx::query_scalar("INSERT INTO tags (label) VALUES ($1) RETURNING id")
+            .bind(label)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        tags.push(id);
+    }
+    let listed = send(&app, "GET", "/api/v5/delayprofile", None).await;
+    spec.check("get", "/api/v5/delayprofile", listed.status, &listed.body);
+    assert_eq!(
+        listed.body,
+        json!([{"id": 1, "enableUsenet": true, "enableTorrent": true,
+                "preferredProtocol": "usenet", "usenetDelay": 0, "torrentDelay": 0,
+                "bypassIfHighestQuality": true, "bypassIfAboveCustomFormatScore": false,
+                "minimumCustomFormatScore": 0, "order": 2147483647, "tags": []}])
+    );
+
+    // Upstream's rules: tags needed (not on the default), a tag in one
+    // profile only, delays not negative, a protocol on.
+    let untagged = send(
+        &app,
+        "POST",
+        "/api/v5/delayprofile",
+        Some(delay_profile(&[], 60)),
+    )
+    .await;
+    assert_eq!(untagged.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        first_validation_failure(&spec, &untagged.body)["errorMessage"],
+        "'Tags' must not be empty."
+    );
+    let mut neither = delay_profile(&[tags[0]], -5);
+    neither["enableUsenet"] = json!(false);
+    neither["enableTorrent"] = json!(false);
+    let invalid = send(&app, "POST", "/api/v5/delayprofile", Some(neither)).await;
+    let messages: Vec<&str> = invalid
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorMessage"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "'Torrent Delay' must be greater than or equal to '0'. You entered -5.",
+            "Either Usenet or Torrent should be enabled"
+        ]
+    );
+
+    let mut ids = Vec::new();
+    for tag in &tags {
+        let created = send(
+            &app,
+            "POST",
+            "/api/v5/delayprofile",
+            Some(delay_profile(&[*tag], 60)),
+        )
+        .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+        spec.check(
+            "post",
+            "/api/v5/delayprofile",
+            created.status,
+            &created.body,
+        );
+        ids.push(created.body["id"].as_i64().unwrap());
+    }
+    let orders = |body: &Value| -> Vec<(i64, i64)> {
+        let mut pairs: Vec<(i64, i64)> = body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["id"].as_i64().unwrap(), p["order"].as_i64().unwrap()))
+            .collect();
+        pairs.sort_by_key(|(_, order)| *order);
+        pairs
+    };
+    let listed = send(&app, "GET", "/api/v5/delayprofile", None).await;
+    assert_eq!(
+        orders(&listed.body),
+        [(ids[0], 1), (ids[1], 2), (ids[2], 3), (1, 2147483647)]
+    );
+    let taken = send(
+        &app,
+        "POST",
+        "/api/v5/delayprofile",
+        Some(delay_profile(&[tags[1]], 0)),
+    )
+    .await;
+    assert_eq!(
+        first_validation_failure(&spec, &taken.body)["errorMessage"],
+        "One or more tags is used in another profile"
+    );
+
+    // The last moves to the top; the default stays last.
+    let moved = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/delayprofile/reorder/{}", ids[2]),
+        None,
+    )
+    .await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
+    spec.check(
+        "put",
+        "/api/v5/delayprofile/reorder/{id}",
+        moved.status,
+        &moved.body,
+    );
+    assert_eq!(
+        orders(&moved.body),
+        [(ids[2], 1), (ids[0], 2), (ids[1], 3), (1, 2147483647)]
+    );
+
+    // An update keeps the order; the default takes no tags and can't go.
+    let path = format!("/api/v5/delayprofile/{}", ids[0]);
+    let mut changed = delay_profile(&[tags[0]], 120);
+    changed["order"] = json!(99);
+    let updated = send(&app, "PUT", &path, Some(changed)).await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED, "{}", updated.body);
+    spec.check(
+        "put",
+        "/api/v5/delayprofile/{id}",
+        updated.status,
+        &updated.body,
+    );
+    assert_eq!(
+        (
+            updated.body["torrentDelay"].clone(),
+            updated.body["order"].clone()
+        ),
+        (json!(120), json!(2))
+    );
+    let tagged_default = send(
+        &app,
+        "PUT",
+        "/api/v5/delayprofile/1",
+        Some(delay_profile(&[tags[0]], 0)),
+    )
+    .await;
+    assert_eq!(
+        first_validation_failure(&spec, &tagged_default.body)["errorMessage"],
+        "Collection Must Be Empty"
+    );
+    let undeletable = send(&app, "DELETE", "/api/v5/delayprofile/1", None).await;
+    assert_eq!(undeletable.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(
+        undeletable.body["message"],
+        "Cannot delete global delay profile"
+    );
+
+    // Deleting renumbers the rest from 1.
+    let deleted = send(&app, "DELETE", &path, None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let gone = send(&app, "GET", &path, None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    let listed = send(&app, "GET", "/api/v5/delayprofile", None).await;
+    assert_eq!(
+        orders(&listed.body),
+        [(ids[2], 1), (ids[1], 2), (1, 2147483647)]
+    );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn a_delay_profile_can_turn_a_protocol_off(pool: PgPool) {
+    let (show, app, _transmission, fake) = automatic_setup(&pool).await;
+    let mut usenet_only = delay_profile(&[], 0);
+    usenet_only["enableTorrent"] = json!(false);
+    usenet_only["preferredProtocol"] = json!("usenet");
+    let saved = send(&app, "PUT", "/api/v5/delayprofile/1", Some(usenet_only)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    fake.with(|state| {
+        state.feed = torznab_feed(&[magnet_item(
+            "web",
+            "Possible.Agents.S01E03.1080p.WEB-DL-GRP",
+            1,
+        )]);
+    });
+    let episode = episode_id(&app, show.series, 1, 3).await;
+    let reply = send(
+        &app,
+        "GET",
+        &format!("/api/v5/release?episodeId={episode}"),
+        None,
+    )
+    .await;
+    let rejections = &reply.body[0]["decision"]["rejections"];
+    assert_eq!(
+        rejections[0]["reason"], "protocolDisabled",
+        "{}",
+        reply.body
+    );
+    assert_eq!(
+        rejections[0]["message"],
+        "Torrent is not enabled for this series"
     );
 }
