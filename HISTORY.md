@@ -1059,3 +1059,10 @@ is asked again after a day), and a new list syncs at once. Step 16d is complete.
 custom list on the fake TMDB (add, tags, exclusion, interval, one-list
 sync after an edit, clean library, back-off), the settings API, the UI,
 the stored items and statuses.
+
+## 2026-12-09: `/api/v5/parse` scores custom formats (cloud session)
+From the owner's review: parse always answered no custom formats and a
+score of 0. It now matches the formats with the series' profile (size 0,
+aggregated languages, as upstream) and answers the aggregated languages.
+Tests: formats and score for a series release, none for another group,
+formats with score 0 without a series.

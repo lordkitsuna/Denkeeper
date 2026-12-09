@@ -30,36 +30,18 @@ download clients, quality profiles, quality titles and custom formats; pages go 
 yet" (D29, D30). Decisions D1 to D47, gotchas G1 to G4.
 
 ## Next
-Steps 10 (database performance, D34), 11 (import from Sonarr, D35; tested
-on the owner's real Sonarr v4 database) and 12 (download folder cleanup,
-D15; health checks, D36) are complete, with cutoff unmet search. Step 13,
-connections (D37): 13a the providers, Discord and Webhook, Settings >
-Connect; 13b1 the outbox, delivery and the first events (grab, import and
-upgrade, series add and delete, health); 13b2 the other events (import
-complete, episode file delete, manual interaction); 13c the Sonarr import
-bringing connections over. Step 13 is complete. Next, in the order
-agreed with the owner: language and indexer flag conditions (done, D27),
-then delay profiles (step 14, D38, complete: the profiles, the delay with
-pending releases, the queue, the tag API and the UI), then more download
-clients (step 15, D39, complete: qBittorrent, SABnzbd with the usenet
-grab, NZBGet). Next, in the order the owner chose: release profiles
-(step 16a, D40, done: matching, the decision specifications, the API,
-tag usage, Settings > Profiles and the Sonarr import), remote path
-mappings (step 16b, D41, done: remapping client paths, the API, Settings
-> Download Clients and the Sonarr import), renaming and organizing files
-(step 16c: 16c1 naming settings done, D42: the `sonarr-organizer` name
-builder, `/api/v5/settings/naming` with examples, Settings > Media
-Management, the Sonarr import; 16c2 done, D43: imports and new series
-folders named by the settings; 16c3 done, D44: the rename preview,
-`RenameFiles` and `RenameSeries`, the Rename event, Organize), then
-import lists (step 16d: 16d1 done, D45: the `sonarr-importlists` crate
-with Sonarr, Custom and Plex RSS lists, `/api/v5/importlist`, Settings >
-Import Lists, the Sonarr import; 16d2 done, D46: exclusions, their API
-and UI, exclusion on series delete, the Sonarr import; 16d3 done, D47:
-`ImportListSync` on its schedule and after a list changes, items
-matched to TMDB and added with the list's options, tags on existing
-series, the clean library and `/api/v5/settings/importlist`). Step 16d
-is complete, and with it the owner's feature list (release profiles,
-remote path mappings, renaming, import lists). Next: ask the owner what
-comes next; a possible easy addition is TMDB lists with our own key
-(a deviation from upstream's OAuth lists, so the owner decides first).
+The owner's review (2026-12-09) set the order of work, one stacked PR
+each on top of #83 (import list sync, which includes the review's three
+sync fixes): `/api/v5/parse` scoring custom formats (done, this PR);
+next, keep one HTTP client per download client and indexer until its
+settings change (now rebuilt on every poll, grab, search and cleanup, so
+qBittorrent signs in every minute); then series pages looking up the one
+series by its slug instead of loading the library (11 places in
+`src/ui/`); then series delete with `deleteFiles=true` and path change
+with `moveFiles=true` (both answer 400 now); then `/episodefile`,
+`/queue/grab/{id}`, `/series/editor`; then the missing `/settings/*`
+(general, mediamanagement, indexer, downloadclient, ui). Later:
+`/diskspace`, `/filesystem`, `/language`, `/history/episode`,
+`/manualimport`, `/system/backup`, restart and shutdown; a v3 layer (D2)
+for Prowlarr, Overseerr and the rest. TMDB lists with our own key stay an
+owner decision.
