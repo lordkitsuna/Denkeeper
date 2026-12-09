@@ -22,6 +22,7 @@ mod provider_routes;
 mod quality_routes;
 mod query;
 mod queue_routes;
+mod release_profile_routes;
 mod release_routes;
 mod root_folder_routes;
 mod router;

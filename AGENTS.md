@@ -130,6 +130,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (indexers, download clients and connections, forms from field lists),
     `profile_pages.rs` (quality profiles, quality titles),
     `delay_profile_pages.rs` (delay profiles with tags; D38),
+    `release_profile_pages.rs` (release profiles; D40),
     `custom_format_pages.rs` (formats and their conditions),
     `import_page.rs` (Settings > Import from Sonarr, D35),
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
@@ -165,7 +166,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `connection_provider.rs` (D37), `queue_routes.rs`,
     `release_routes.rs` (search and grab), `history_routes.rs`,
     `quality_routes.rs` (quality definitions and profiles),
-    `delay_profile_routes.rs` (D38), `tag_routes.rs` (tags and their
+    `delay_profile_routes.rs` (D38), `release_profile_routes.rs` (D40),
+    `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
     (formats and scores for history and queue resources),
@@ -227,7 +229,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   (model, index, comparer, default profiles; jsonb shape),
   `src/profile_validation.rs`, `src/upgradable.rs`
   (`UpgradableSpecification`), `src/custom_format.rs` (conditions,
-  matching, stored shape, presets; D27).
+  matching, stored shape, presets; D27), `src/release_profile.rs` (term
+  matching and the release profile rules; D40).
 - `crates/sonarr-provider/`: provider settings as upstream's field lists
   (`FieldDefinition`, masking, `read_fields`), shared by download clients and
   indexers.
@@ -284,7 +287,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     packed per series and year in `history_archive`, migration 24, read
     together with recent ones); `src/blocklist/`: blocklist rows;
     `src/profiles/`: quality definition, profile (with format scores),
-    custom format and delay profile (D38) rows; `src/connections/`: connection rows, the
+    custom format, delay profile (D38) and release profile (D40) rows; `src/connections/`: connection rows, the
     notification outbox, notice data and announced health issues (D37);
     `src/save_provider_error.rs`.
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).

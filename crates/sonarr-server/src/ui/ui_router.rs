@@ -18,6 +18,7 @@ use crate::ui::other_pages;
 use crate::ui::page_frame;
 use crate::ui::profile_pages;
 use crate::ui::provider_pages;
+use crate::ui::release_profile_pages;
 use crate::ui::series_details_page;
 use crate::ui::series_edit_page;
 use crate::ui::series_index_page;
@@ -204,6 +205,22 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/profiles/delay/{id}/delete",
             routing::post(delay_profile_pages::delete_delay_profile),
+        )
+        .route(
+            "/settings/profiles/release/new",
+            routing::get(release_profile_pages::new_release_profile),
+        )
+        .route(
+            "/settings/profiles/release/save",
+            routing::post(release_profile_pages::save_release_profile),
+        )
+        .route(
+            "/settings/profiles/release/{id}",
+            routing::get(release_profile_pages::edit_release_profile),
+        )
+        .route(
+            "/settings/profiles/release/{id}/delete",
+            routing::post(release_profile_pages::delete_release_profile),
         )
         .route(
             "/settings/profiles/delay/{id}/{direction}",

@@ -2028,6 +2028,90 @@ async fn connections_are_added_through_the_connect_page(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn release_profiles_are_added_edited_and_removed(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings/profiles", &cookie, None).await;
+    assert!(page.body.contains("No release profiles."), "{}", page.body);
+    let form = signed_in(&app, "GET", "/settings/profiles/release/new", &cookie, None).await;
+    assert!(form.body.contains(r#"name="required""#), "{}", form.body);
+
+    // Nothing to restrict: the API's message.
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/profiles/release/save",
+        &cookie,
+        Some("id=0&name=Empty&enabled=on&airDateGracePeriod=0"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(refused.body.contains("is required"), "{}", refused.body);
+
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/profiles/release/save",
+        &cookie,
+        Some("id=0&name=HD&enabled=on&required=1080p%0D%0A%0D%0A720p&ignored=CAM&airDateGracePeriod=0&tags=hd&excludedTags=kids"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/profiles?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let (id, required): (i32, Vec<String>) =
+        sqlx::query_as("SELECT id, required FROM release_profiles")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(required, ["1080p", "720p"]);
+    let page = signed_in(&app, "GET", "/settings/profiles", &cookie, None).await;
+    assert!(
+        page.body.contains(">720p</span>") && page.body.contains("not kids"),
+        "{}",
+        page.body
+    );
+    let edit = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/profiles/release/{id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        edit.body.contains(r#"value="kids""#) && edit.body.contains("1080p\n720p</textarea>"),
+        "{}",
+        edit.body
+    );
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/profiles/release/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/settings/profiles?notice=deleted")
+    );
+    let missing = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/profiles/release/{id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
 async fn delay_profiles_are_listed_added_moved_and_removed(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");

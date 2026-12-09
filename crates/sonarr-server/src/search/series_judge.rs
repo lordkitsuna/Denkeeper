@@ -39,9 +39,24 @@ pub struct SeriesJudge {
     pub delay_profile: profiles::DelayProfile,
     /// The series' pending releases (D38).
     pub pending: Vec<sonarr_db::downloads::PendingRelease>,
+    /// Every release profile (D40); which apply depends on the indexer.
+    pub release_profiles: Vec<sonarr_profiles::release_profile::ReleaseProfile>,
 }
 
 impl SeriesJudge {
+    /// The release profiles for the series and `indexer_id` (upstream's
+    /// `EnabledForTags`).
+    #[must_use]
+    pub fn release_profiles_for(
+        &self,
+        indexer_id: i32,
+    ) -> Vec<&sonarr_profiles::release_profile::ReleaseProfile> {
+        self.release_profiles
+            .iter()
+            .filter(|profile| profile.applies(&self.info.tags, indexer_id))
+            .collect()
+    }
+
     /// The series' judge; `None` when there is no such series. `queue` is
     /// the whole queue (read once per run).
     ///
@@ -135,8 +150,10 @@ impl SeriesJudge {
             .cloned()
             .ok_or(sonarr_db::sqlx::Error::RowNotFound)?;
         let pending = sonarr_db::downloads::series_pending_releases(pool, series_id).await?;
+        let release_profiles = profiles::release_profiles(pool).await?;
         Ok(Some(Self {
             pending,
+            release_profiles,
             delay_profile,
             formats,
             file_scores,

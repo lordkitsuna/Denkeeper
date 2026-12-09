@@ -32,6 +32,7 @@ pub struct SonarrData {
     pub connections: Vec<SonarrProvider>,
     /// In Sonarr's order (`Order`); its id 1 is the default.
     pub delay_profiles: Vec<SonarrDelayProfile>,
+    pub release_profiles: Vec<SonarrReleaseProfile>,
     /// Tables sonarr-rs has no counterpart for yet, with their row counts.
     pub not_imported: Vec<(&'static str, i64)>,
 }
@@ -49,6 +50,22 @@ pub struct SonarrDelayProfile {
     pub bypass_if_above_custom_format_score: bool,
     pub minimum_custom_format_score: i32,
     pub tags: Vec<i32>,
+}
+
+/// A release profile (D40). Sonarr ids for tags and indexers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SonarrReleaseProfile {
+    pub id: i32,
+    pub name: Option<String>,
+    pub enabled: bool,
+    pub required: Vec<String>,
+    pub ignored: Vec<String>,
+    pub air_date_restriction: bool,
+    pub air_date_grace_period: i32,
+    pub allow_season_pack_without_all_episodes_aired: bool,
+    pub indexer_ids: Vec<i32>,
+    pub tags: Vec<i32>,
+    pub excluded_tags: Vec<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,7 +205,6 @@ pub struct SonarrProvider {
 /// nothing (the default delay profile without delays, metadata writers
 /// that are off) aren't counted.
 const NOT_IMPORTED: &[(&str, &str)] = &[
-    ("ReleaseProfiles", "true"),
     ("ImportLists", "true"),
     ("ImportListExclusions", "true"),
     ("AutoTagging", "true"),
@@ -247,6 +263,28 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
                 .unwrap_or(0),
             tags: ids(&json(&row, "Tags")),
         });
+    }
+    for row in rows(
+        database,
+        "ReleaseProfiles",
+        &[
+            "Id",
+            "Name",
+            "Enabled",
+            "Required",
+            "Ignored",
+            "AirDateRestriction",
+            "AirDateGracePeriod",
+            "AllowSeasonPackWithoutAllEpisodesAired",
+            "IndexerId",
+            "IndexerIds",
+            "Tags",
+            "ExcludedTags",
+        ],
+    )
+    .await?
+    {
+        data.release_profiles.push(release_profile(&row));
     }
     for row in rows(database, "RootFolders", &["Id", "Path"]).await? {
         if let Some(path) = text(&row, "Path") {
@@ -712,6 +750,46 @@ fn format_items(stored: &Value) -> Vec<(i32, i32)> {
 }
 
 /// A JSON list of ids (`[1, 2]`), or `[{"id": 1}]`.
+fn release_profile(row: &Row) -> SonarrReleaseProfile {
+    // Before Sonarr's migration 224 a profile had one indexer (0: any).
+    let indexer_ids = if row.contains_key("IndexerIds") {
+        ids(&json(row, "IndexerIds"))
+    } else {
+        optional_int(row, "IndexerId")
+            .filter(|id| *id > 0)
+            .into_iter()
+            .collect()
+    };
+    SonarrReleaseProfile {
+        id: int(row, "Id"),
+        name: text(row, "Name").filter(|name| !name.trim().is_empty()),
+        enabled: flag(row, "Enabled"),
+        required: terms(&json(row, "Required")),
+        ignored: terms(&json(row, "Ignored")),
+        air_date_restriction: flag(row, "AirDateRestriction"),
+        air_date_grace_period: int(row, "AirDateGracePeriod"),
+        allow_season_pack_without_all_episodes_aired: flag(
+            row,
+            "AllowSeasonPackWithoutAllEpisodesAired",
+        ),
+        indexer_ids,
+        tags: ids(&json(row, "Tags")),
+        excluded_tags: ids(&json(row, "ExcludedTags")),
+    }
+}
+
+/// A JSON array of terms, blanks dropped.
+fn terms(stored: &Value) -> Vec<String> {
+    stored
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|term| !term.trim().is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 fn ids(stored: &Value) -> Vec<i32> {
     stored
         .as_array()

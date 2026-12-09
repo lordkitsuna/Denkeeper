@@ -324,7 +324,19 @@ table.list .title a { color: var(--ink); font-weight: 500; }
   color: var(--ink);
   font: inherit;
 }
-.field input:focus, .field select:focus {
+.field textarea {
+  padding: 8px 10px;
+  border: 1px solid var(--inputBorderColor);
+  border-radius: 6px;
+  background: var(--inputBackgroundColor);
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+fieldset.field { border: 0; padding: 0; margin: 0 0 16px; min-width: 0; }
+fieldset.field legend { padding: 0; margin-bottom: 6px; font-weight: 600; color: var(--ink); }
+fieldset.field .checkbox { margin-bottom: 4px; font-weight: normal; }
+.field input:focus, .field select:focus, .field textarea:focus {
   outline: none;
   border-color: var(--inputFocusBorderColor);
   box-shadow: 0 0 0 3px var(--inputFocusBoxShadowColor);

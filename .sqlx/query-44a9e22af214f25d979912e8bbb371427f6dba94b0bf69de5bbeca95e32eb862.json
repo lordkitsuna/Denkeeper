@@ -1,0 +1,136 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT p.id, p.name, p.enabled, p.required, p.ignored, p.air_date_restriction,\n               p.air_date_grace_period, p.allow_season_pack_without_all_episodes_aired,\n               p.indexer_ids,\n               array(SELECT t.tag_id FROM release_profile_tags t\n                     WHERE t.release_profile_id = p.id AND NOT t.excluded\n                     ORDER BY t.tag_id) AS \"tags!\",\n               array(SELECT t.tag_id FROM release_profile_tags t\n                     WHERE t.release_profile_id = p.id AND t.excluded\n                     ORDER BY t.tag_id) AS \"excluded_tags!\"\n        FROM release_profiles p ORDER BY p.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "release_profiles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "release_profiles",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "release_profiles",
+            "name": "enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "required",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "release_profiles",
+            "name": "required"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "ignored",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "release_profiles",
+            "name": "ignored"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "air_date_restriction",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "release_profiles",
+            "name": "air_date_restriction"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "air_date_grace_period",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "release_profiles",
+            "name": "air_date_grace_period"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "allow_season_pack_without_all_episodes_aired",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "release_profiles",
+            "name": "allow_season_pack_without_all_episodes_aired"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "indexer_ids",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "release_profiles",
+            "name": "indexer_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "tags!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "excluded_tags!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "44a9e22af214f25d979912e8bbb371427f6dba94b0bf69de5bbeca95e32eb862"
+}

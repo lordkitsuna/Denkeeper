@@ -27,7 +27,7 @@ from TMDB, the queue (live progress, remove and blocklist), history and
 blocklist, the Wanted lists (missing, cutoff unmet; with their API
 routes), settings for root folders, sign-in, the account, the API key, indexers,
 download clients, quality profiles, quality titles and custom formats; pages go through the API in process where it has a shape (D30); other pages show "not built
-yet" (D29, D30). Decisions D1 to D39, gotchas G1 to G4.
+yet" (D29, D30). Decisions D1 to D40, gotchas G1 to G4.
 
 ## Next
 Steps 10 (database performance, D34), 11 (import from Sonarr, D35; tested
@@ -42,5 +42,7 @@ agreed with the owner: language and indexer flag conditions (done, D27),
 then delay profiles (step 14, D38, complete: the profiles, the delay with
 pending releases, the queue, the tag API and the UI), then more download
 clients (step 15, D39, complete: qBittorrent, SABnzbd with the usenet
-grab, NZBGet). The order agreed with the owner is done; next steps need
-the owner's choice.
+grab, NZBGet). Next, in the order the owner chose: release profiles
+(step 16a, D40, done: matching, the decision specifications, the API,
+tag usage, Settings > Profiles and the Sonarr import), remote path
+mappings, renaming and organizing files, import lists.

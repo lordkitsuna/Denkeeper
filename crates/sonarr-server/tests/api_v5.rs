@@ -164,6 +164,11 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v5/delayprofile/{id}"),
     ("delete", "/api/v5/delayprofile/{id}"),
     ("put", "/api/v5/delayprofile/reorder/{id}"),
+    ("get", "/api/v5/releaseprofile"),
+    ("post", "/api/v5/releaseprofile"),
+    ("get", "/api/v5/releaseprofile/{id}"),
+    ("put", "/api/v5/releaseprofile/{id}"),
+    ("delete", "/api/v5/releaseprofile/{id}"),
     ("get", "/api/v5/tag"),
     ("post", "/api/v5/tag"),
     ("get", "/api/v5/tag/{id}"),
@@ -6250,6 +6255,147 @@ async fn tags_are_lower_case_reused_and_kept_while_used(pool: PgPool) {
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
     let missing = send(&app, "GET", &format!("/api/v5/tag/{id}"), None).await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn release_profiles_are_validated_and_show_in_tag_details(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    let mut tags = Vec::new();
+    for label in ["hd", "kids"] {
+        let id: i32 = sqlx::query_scalar("INSERT INTO tags (label) VALUES ($1) RETURNING id")
+            .bind(label)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        tags.push(id);
+    }
+    let listed = send(&app, "GET", "/api/v5/releaseprofile", None).await;
+    spec.check("get", "/api/v5/releaseprofile", listed.status, &listed.body);
+    assert_eq!(listed.body, json!([]));
+
+    // Upstream's rules, in its order.
+    let invalid = send(
+        &app,
+        "POST",
+        "/api/v5/releaseprofile",
+        Some(
+            json!({"enabled": true, "required": [" "], "indexerIds": [42],
+                    "tags": [tags[0]], "excludedTags": [tags[0]]}),
+        ),
+    )
+    .await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    first_validation_failure(&spec, &invalid.body);
+    let messages: Vec<&str> = invalid
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorMessage"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "'Must contain' should not contain whitespaces or an empty string",
+            "Indexer does not exist: 42",
+            "'Air Date Grace Period' must not be empty.",
+            "'hd' cannot be in both 'Tags' and 'Excluded Tags'",
+        ]
+    );
+    let nothing = send(
+        &app,
+        "POST",
+        "/api/v5/releaseprofile",
+        Some(json!({"enabled": true, "airDateGracePeriod": 0})),
+    )
+    .await;
+    assert_eq!(
+        first_validation_failure(&spec, &nothing.body)["errorMessage"],
+        "'Must contain' or 'Must not contain' is required"
+    );
+
+    let profile = json!({"name": "HD", "enabled": true, "required": ["1080p", "/x26[45]/i"],
+                         "ignored": ["CAM"], "airDateRestriction": true,
+                         "airDateGracePeriod": 6, "allowSeasonPackWithoutAllEpisodesAired": false,
+                         "indexerIds": [], "tags": [tags[0]], "excludedTags": [tags[1]]});
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/releaseprofile",
+        Some(profile.clone()),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v5/releaseprofile",
+        created.status,
+        &created.body,
+    );
+    let id = created.body["id"].as_i64().unwrap();
+    let mut expected = profile.clone();
+    expected["id"] = json!(id);
+    assert_eq!(created.body, expected);
+    let fetched = send(&app, "GET", &format!("/api/v5/releaseprofile/{id}"), None).await;
+    spec.check(
+        "get",
+        "/api/v5/releaseprofile/{id}",
+        fetched.status,
+        &fetched.body,
+    );
+    assert_eq!(fetched.body, expected);
+
+    let detail = send(
+        &app,
+        "GET",
+        &format!("/api/v5/tag/detail/{}", tags[1]),
+        None,
+    )
+    .await;
+    assert_eq!(detail.body["excludedReleaseProfileIds"], json!([id]));
+    let detail = send(
+        &app,
+        "GET",
+        &format!("/api/v5/tag/detail/{}", tags[0]),
+        None,
+    )
+    .await;
+    assert_eq!(detail.body["restrictionIds"], json!([id]));
+    let refused = send(&app, "DELETE", &format!("/api/v5/tag/{}", tags[1]), None).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+
+    let mut changed = expected.clone();
+    changed["excludedTags"] = json!([]);
+    changed["enabled"] = json!(false);
+    let updated = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/releaseprofile/{id}"),
+        Some(changed.clone()),
+    )
+    .await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED, "{}", updated.body);
+    spec.check(
+        "put",
+        "/api/v5/releaseprofile/{id}",
+        updated.status,
+        &updated.body,
+    );
+    assert_eq!(updated.body, changed);
+    let missing = send(&app, "PUT", "/api/v5/releaseprofile/999", Some(changed)).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/releaseprofile/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let gone = send(&app, "GET", &format!("/api/v5/releaseprofile/{id}"), None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }
 
 /// A minimal SABnzbd: the version, empty queue and history, and `addfile`

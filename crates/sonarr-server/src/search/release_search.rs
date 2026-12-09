@@ -759,6 +759,7 @@ fn judge_release(
                 .collect()
         })
         .unwrap_or_default();
+    let release_profiles = judge.release_profiles_for(source.id);
     let release_facts = ReleaseFacts {
         mode: context.mode,
         title: &decision.release.title,
@@ -773,6 +774,8 @@ fn judge_release(
         episodes: &episodes,
         searched: &searched,
         now: context.now,
+        publish_date: decision.release.publish_date,
+        release_profiles: &release_profiles,
     };
     let mut input =
         sonarr_profiles::custom_format::FormatInput::from_parsed(parsed, decision.release.size);

@@ -49,5 +49,29 @@
     </table>
     </div>
   </section>
+
+  <section class="settings-section">
+    <div class="toolbar"><h2>Release Profiles</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/release/new">Add Release Profile</a></div>
+    <p class="help">Terms a release must or must not contain, for the series with their tags.</p>
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>Name</th><th>Must Contain</th><th>Must Not Contain</th><th>Indexers</th><th>Tags</th><th></th></tr></thead>
+      <tbody>
+        {% for row in release_rows %}
+        <tr>
+          <td class="title"><a href="{{ here }}/release/{{ row.id }}">{% if row.name.is_empty() %}Unnamed{% else %}{{ row.name }}{% endif %}</a>{% if !row.enabled %} <span class="badge muted">Disabled</span>{% endif %}</td>
+          <td>{% for term in row.required %}<span class="badge success">{{ term }}</span> {% endfor %}</td>
+          <td>{% for term in row.ignored %}<span class="badge danger">{{ term }}</span> {% endfor %}</td>
+          <td>{% if row.indexers.is_empty() %}<span class="muted">All</span>{% else %}{{ row.indexers }}{% endif %}</td>
+          <td>{% for tag in row.tags %}<span class="badge info">{{ tag }}</span> {% endfor %}{% for tag in row.excluded_tags %}<span class="badge muted">not {{ tag }}</span> {% endfor %}</td>
+          <td class="narrow"><form class="inline" action="{{ here }}/release/{{ row.id }}/delete" method="post"><button class="icon-button" type="submit" title="Remove" aria-label="Remove release profile">&#10005;</button></form></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="muted">No release profiles.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
 </div>
 {% endblock %}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO release_profile_tags (release_profile_id, tag_id, excluded)\n           SELECT $1, tag, false FROM unnest($2::int4[]) AS tag ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "43f75552b9ef8d6d9bcf8f2ca27a1d1ecf306ae2db23a1b959ebc79b0e45d7d2"
+}

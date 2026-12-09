@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO release_profiles (name, enabled, required, ignored, air_date_restriction,\n                                      air_date_grace_period,\n                                      allow_season_pack_without_all_episodes_aired, indexer_ids)\n        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "release_profiles",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool",
+        "TextArray",
+        "TextArray",
+        "Bool",
+        "Int4",
+        "Bool",
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4b12b3b1f98a8924ce9c3eb363fbf663d5722cf3579babd9bcdb5914ede2476c"
+}

@@ -1,5 +1,6 @@
 //! Applying the plan's indexers, download clients (D35, step 11e) and
-//! connections (D37, step 13c).
+//! connections (D37, step 13c), then the release profiles that name
+//! indexers (D40).
 //!
 //! Sonarr's settings go through the same reading and validation as a save
 //! through the API (`read_fields`, then the implementation's validator):
@@ -19,7 +20,7 @@ use sonarr_provider::{FieldDefinition, SettingsFailure, read_fields};
 use super::apply_settings::{IdMap, ImportLog};
 use super::dry_run::ImportError;
 use super::import_plan::{Action, ImportPlan};
-use super::sonarr_model::{SonarrData, SonarrProvider};
+use super::sonarr_model::{SonarrData, SonarrProvider, SonarrReleaseProfile};
 
 /// Adds the download clients, then the indexers (which may name a client).
 pub async fn apply_providers(
@@ -30,6 +31,7 @@ pub async fn apply_providers(
     log: &mut ImportLog,
 ) -> Result<(), ImportError> {
     let mut clients = HashMap::new();
+    let mut indexer_ids = HashMap::new();
     for (client, item) in data.download_clients.iter().zip(&plan.download_clients) {
         if item.action != Action::Create {
             continue;
@@ -126,12 +128,89 @@ pub async fn apply_providers(
             tags: tags(indexer, ids),
         };
         match indexers::insert_indexer(pool, &definition).await {
-            Ok(_) => log.done(format!("Indexer {} added", indexer.name)),
+            Ok(id) => {
+                indexer_ids.insert(indexer.id, id);
+                log.done(format!("Indexer {} added", indexer.name));
+            }
             Err(error) => log.failed(format!("indexer {}: {error}", indexer.name)),
         }
     }
+    // Release profiles may name an indexer sonarr-rs already had.
+    for row in indexers::indexers(pool).await? {
+        if let Some(indexer) = data
+            .indexers
+            .iter()
+            .find(|indexer| indexer.name.eq_ignore_ascii_case(&row.definition.name))
+        {
+            indexer_ids.entry(indexer.id).or_insert(row.id);
+        }
+    }
     apply_connections(pool, data, plan, ids, log).await;
+    apply_release_profiles(pool, data, plan, ids, &indexer_ids, log).await;
     Ok(())
+}
+
+/// A profile limited to indexers that didn't come keeps the ones that did;
+/// with none of them left it comes disabled, rather than applying to every
+/// indexer.
+async fn apply_release_profiles(
+    pool: &PgPool,
+    data: &SonarrData,
+    plan: &ImportPlan,
+    ids: &IdMap,
+    indexer_ids: &HashMap<i32, i32>,
+    log: &mut ImportLog,
+) {
+    for (profile, item) in data.release_profiles.iter().zip(&plan.release_profiles) {
+        if item.action != Action::Create {
+            continue;
+        }
+        let ours = release_profile(profile, ids, indexer_ids);
+        if profile.enabled && !ours.enabled {
+            log.done(format!(
+                "Release profile {}: none of its indexers came; added disabled",
+                item.name
+            ));
+        }
+        match sonarr_db::profiles::insert_release_profile(pool, &ours).await {
+            Ok(_) => log.done(format!("Release profile {} added", item.name)),
+            Err(error) => log.failed(format!("release profile {}: {error}", item.name)),
+        }
+    }
+}
+
+fn release_profile(
+    profile: &SonarrReleaseProfile,
+    ids: &IdMap,
+    indexer_ids: &HashMap<i32, i32>,
+) -> sonarr_profiles::release_profile::ReleaseProfile {
+    let map = |sonarr: &[i32], to: &HashMap<i32, i32>| {
+        let mut ours: Vec<i32> = sonarr.iter().filter_map(|id| to.get(id).copied()).collect();
+        ours.sort_unstable();
+        ours.dedup();
+        ours
+    };
+    let indexers = map(&profile.indexer_ids, indexer_ids);
+    let tags = map(&profile.tags, &ids.tags);
+    let excluded_tags: Vec<i32> = map(&profile.excluded_tags, &ids.tags)
+        .into_iter()
+        .filter(|tag| !tags.contains(tag))
+        .collect();
+    sonarr_profiles::release_profile::ReleaseProfile {
+        id: 0,
+        name: profile.name.clone(),
+        enabled: profile.enabled && (profile.indexer_ids.is_empty() || !indexers.is_empty()),
+        required: profile.required.clone(),
+        ignored: profile.ignored.clone(),
+        air_date_restriction: profile.air_date_restriction,
+        air_date_grace_period: profile.air_date_grace_period,
+        allow_season_pack_without_all_episodes_aired: profile
+            .allow_season_pack_without_all_episodes_aired,
+        // Disabled, it keeps Sonarr's ids out: they mean nothing here.
+        indexer_ids: indexers,
+        tags,
+        excluded_tags,
+    }
 }
 
 /// Connections come over without the test message a save through the API

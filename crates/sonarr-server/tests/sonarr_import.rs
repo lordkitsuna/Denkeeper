@@ -357,7 +357,11 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
                                       UsenetDelay, TorrentDelay, "Order", Tags,
                                       BypassIfHighestQuality, BypassIfAboveCustomFormatScore,
                                       MinimumCustomFormatScore)
-           VALUES (3, 0, 1, 2, 0, 60, 0, '[1]', 1, 1, 25);"#,
+           VALUES (3, 0, 1, 2, 0, 60, 0, '[1]', 1, 1, 25);
+           INSERT INTO ReleaseProfiles (Id, Required, Ignored, Tags, Enabled, IndexerId, Name)
+           VALUES (1, '["720p","/\\b1080p\\b/i"]', '["CAM"]', '[2]', 1, 2, 'HD only'),
+                  (2, '[]', '[]', '[]', 1, 0, NULL),
+                  (3, '[]', '["HDTV"]', '[]', 1, 9, 'Gone indexer');"#,
     ) else {
         return;
     };
@@ -452,6 +456,27 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
         log.lines.iter().all(|line| !line.contains("not-a-real")),
         "keys never reach the log"
     );
+
+    // Release profiles (D40): Sonarr's indexer 2 is ours; an empty one
+    // restricts nothing; one for an indexer that didn't come is disabled.
+    assert_eq!(
+        plan.release_profiles
+            .iter()
+            .map(|item| item.action)
+            .collect::<Vec<_>>(),
+        [Action::Create, Action::Skip, Action::Create]
+    );
+    let releases = sonarr_db::profiles::release_profiles(&pool).await.unwrap();
+    assert_eq!(releases.len(), 2);
+    let hd = &releases[0];
+    assert_eq!(hd.name.as_deref(), Some("HD only"));
+    assert_eq!(hd.required, ["720p", "/\\b1080p\\b/i"]);
+    assert_eq!(hd.ignored, ["CAM"]);
+    assert_eq!(hd.tags, [ids.tags[&2]]);
+    assert_eq!(hd.indexer_ids, [indexers[1].id]);
+    assert!(hd.enabled);
+    let gone = &releases[1];
+    assert!(!gone.enabled && gone.indexer_ids.is_empty());
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]

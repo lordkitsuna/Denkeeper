@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE release_profiles\n        SET name = $2, enabled = $3, required = $4, ignored = $5, air_date_restriction = $6,\n            air_date_grace_period = $7, allow_season_pack_without_all_episodes_aired = $8,\n            indexer_ids = $9\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Bool",
+        "TextArray",
+        "TextArray",
+        "Bool",
+        "Int4",
+        "Bool",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b6acdada41f791a7fb9b4413b7507afe6e651a47ad61797c02b293dc887e46d3"
+}
