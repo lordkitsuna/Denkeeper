@@ -3,6 +3,7 @@
 //! indexer at once, each release matched (D21) and judged: matching and
 //! seeders first, then the specifications of the mode (D24, D25).
 
+use crate::client_cache;
 use crate::search::languages::{original_language, release_languages, unmatched_release_languages};
 use crate::search::series_judge::episode_titles;
 use sonarr_parser::language::Language;
@@ -16,7 +17,7 @@ use sonarr_db::indexers::{self, IndexerRow};
 use sonarr_db::library::{self, EpisodeFilter, EpisodeView, SeriesSearchInfo, SeriesType};
 use sonarr_db::sqlx::PgPool;
 use sonarr_indexers::{
-    Indexer, ReleaseInfo, SearchCriteria, SearchKind, SearchMemo, SeriesIds, clean_scene_title,
+    ReleaseInfo, SearchCriteria, SearchKind, SearchMemo, SeriesIds, clean_scene_title,
 };
 use sonarr_matching::episode_match::match_episodes;
 use sonarr_matching::find_series::{IndexerIds, SeriesMatch, find_series};
@@ -507,12 +508,17 @@ async fn dispatch(
     let mut tasks = JoinSet::new();
     for row in indexers {
         let definition = row.definition.clone();
+        let indexer_id = row.id;
         let criteria = criteria.clone();
         let source = Source::of(row);
         let memos = Arc::clone(memos);
         let pool = pool.clone();
         tasks.spawn(async move {
-            let indexer = match Indexer::new(&definition.implementation, &definition.settings) {
+            let indexer = match client_cache::indexer(
+                indexer_id,
+                &definition.implementation,
+                &definition.settings,
+            ) {
                 Ok(indexer) => indexer,
                 Err(error) => {
                     tracing::warn!(indexer = %definition.name, %error, "indexer can't be built");

@@ -15,7 +15,9 @@ use std::time::{Duration, SystemTime};
 
 use sonarr_db::downloads::{self, DownloadOutcome};
 use sonarr_db::sqlx::PgPool;
-use sonarr_download::{ClientFolders, DownloadClient, DownloadClientItem, RemoveData};
+use sonarr_download::{ClientFolders, DownloadClientItem, RemoveData};
+
+use crate::client_cache;
 
 /// Why an item is on the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,7 +129,8 @@ pub async fn cleanup_list(pool: &PgPool) -> Result<CleanupList, sonarr_db::sqlx:
             continue;
         }
         let problem = |error: &dyn std::fmt::Display| format!("{}: {error}", definition.name);
-        let connection = match DownloadClient::new(
+        let connection = match client_cache::download_client(
+            client.id,
             &definition.implementation,
             &definition.settings,
             definition.remove_completed_downloads,
@@ -229,7 +232,8 @@ async fn remove_download(
         .find(|client| client.id == client_id)
         .ok_or("its download client is gone")?;
     let definition = &client.definition;
-    DownloadClient::new(
+    client_cache::download_client(
+        client.id,
         &definition.implementation,
         &definition.settings,
         definition.remove_completed_downloads,

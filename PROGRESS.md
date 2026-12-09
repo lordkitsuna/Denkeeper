@@ -27,15 +27,14 @@ from TMDB, the queue (live progress, remove and blocklist), history and
 blocklist, the Wanted lists (missing, cutoff unmet; with their API
 routes), settings for root folders, sign-in, the account, the API key, indexers,
 download clients, quality profiles, quality titles and custom formats; pages go through the API in process where it has a shape (D30); other pages show "not built
-yet" (D29, D30). Decisions D1 to D47, gotchas G1 to G4.
+yet" (D29, D30). Decisions D1 to D48, gotchas G1 to G4.
 
 ## Next
 The owner's review (2026-12-09) set the order of work, one stacked PR
 each on top of #83 (import list sync, which includes the review's three
-sync fixes): `/api/v5/parse` scoring custom formats (done, this PR);
-next, keep one HTTP client per download client and indexer until its
-settings change (now rebuilt on every poll, grab, search and cleanup, so
-qBittorrent signs in every minute); then series pages looking up the one
+sync fixes): `/api/v5/parse` scoring custom formats (done, #84); one
+HTTP client per download client and indexer, kept until its settings
+change (done, D48); next, series pages looking up the one
 series by its slug instead of loading the library (11 places in
 `src/ui/`); then series delete with `deleteFiles=true` and path change
 with `moveFiles=true` (both answer 400 now); then `/episodefile`,

@@ -1219,3 +1219,21 @@ Step 16d3. Upstream's `ImportListSyncService`,
 - UI: Settings > Import Lists has Options (clean library level and tag)
   and Sync Now, which queues the scheduled sync (lists within their
   interval wait, as upstream's button).
+
+## D48. Download client and indexer connections are kept (2026-12-09)
+From the owner's review. Every poll, grab, search, RSS sync, cleanup and
+removal built a new `DownloadClient` or `Indexer`, each with its own HTTP
+client: no connection was reused, and qBittorrent signed in again every
+minute (Transmission asked for a new session id too).
+- `client_cache.rs` keeps one built client per download client id and
+  one indexer per indexer id, with the implementation and settings (and
+  the remove-completed flag) it was built from; a change of any of them
+  builds a new one on next use. `DownloadClient` clones share one
+  connection (`Arc` inside); remote path mappings are still added per use.
+- Memory only, as a cache that is rebuilt after a restart; a deleted
+  provider's entry stays until the process ends (ids aren't reused).
+- Sessions still renew as before (qBittorrent on 403, Transmission on
+  409), so a long-lived client survives the client's restart.
+- The providers' `test` routes and import lists still build fresh: they
+  test settings that may not be saved, and lists are fetched at most every
+  5 minutes.

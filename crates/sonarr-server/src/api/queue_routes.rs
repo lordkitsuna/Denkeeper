@@ -18,7 +18,7 @@ use sonarr_api::{
 use sonarr_db::downloads::{self, TrackedDownload};
 use sonarr_db::history;
 use sonarr_db::library::{self, EpisodeFilter, EpisodeView};
-use sonarr_download::{DownloadClient, RemoveData};
+use sonarr_download::RemoveData;
 use sonarr_parser::language::Language;
 use sonarr_parser::quality::QualityModel;
 use sonarr_parser::release_group_parser::remove_file_extension;
@@ -28,6 +28,7 @@ use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::query::Query;
 use crate::api::series_routes::series_resources;
+use crate::client_cache;
 use crate::downloads::failed::{FailedDownload, mark_failed};
 
 /// The sort keys upstream accepts; others fall back to `timeleft`.
@@ -894,7 +895,8 @@ async fn remove(
                 ApiError::BadRequest("The download's client no longer exists".to_owned())
             })?;
         let definition = &client_row.definition;
-        let client = DownloadClient::new(
+        let client = client_cache::download_client(
+            client_row.id,
             &definition.implementation,
             &definition.settings,
             definition.remove_completed_downloads,

@@ -1066,3 +1066,11 @@ score of 0. It now matches the formats with the series' profile (size 0,
 aggregated languages, as upstream) and answers the aggregated languages.
 Tests: formats and score for a series release, none for another group,
 formats with score 0 without a series.
+
+## 2026-12-09: Download client and indexer connections kept (cloud session)
+From the owner's review: polls, grabs, searches, RSS sync and cleanup
+built a new HTTP client per call, so qBittorrent signed in every minute.
+`client_cache.rs` keeps one client per download client and indexer until
+its definition changes (D48). Tests: the cache keeps a client until its
+definition changes and keeps nothing for a failed build; a cloned
+qBittorrent client shares its login.

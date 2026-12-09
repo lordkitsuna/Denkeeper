@@ -75,6 +75,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/listen.rs`: Unix socket (stale-file handling, mode, `SocketFile` cleanup) and TCP binding.
   - `src/server.rs`: serves one router on every listener, graceful shutdown.
   - `src/app.rs`: the router, URL base handling.
+  - `src/client_cache.rs`: download clients and indexers kept per id until
+    their settings change (D48).
   - `src/client_info.rs`: connection peer and trusted `X-Forwarded-*` → `ClientInfo`.
   - `src/ping.rs`: `GET`/`HEAD /ping`, database health cached 5 s.
   - `src/disk.rs`: path rules and root folder disk details (D17).

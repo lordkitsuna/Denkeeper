@@ -11,6 +11,7 @@ use sonarr_db::sqlx::PgPool;
 use sonarr_download::{DownloadClient, DownloadClientError, DownloadClientItem};
 use sonarr_matching::library::SeriesIdentity;
 
+use crate::client_cache;
 use crate::downloads::release_match::{ReleaseMatch, SeriesFound, match_release};
 use crate::downloads::tracked_state::{Known, evaluate};
 
@@ -69,7 +70,8 @@ async fn poll_client(
     identities: &mut Option<Vec<SeriesIdentity>>,
 ) -> Result<(), PollError> {
     let definition = &client.definition;
-    let connection = DownloadClient::new(
+    let connection = client_cache::download_client(
+        client.id,
         &definition.implementation,
         &definition.settings,
         definition.remove_completed_downloads,
