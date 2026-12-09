@@ -200,6 +200,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `import_list_settings_routes.rs` (`/api/v5/settings/importlist`; D47),
     `client_settings_routes.rs` (`/settings/indexer`, `/settings/downloadclient`; D53),
     `media_management_routes.rs` (`/settings/mediamanagement`; D54),
+    `ui_settings_routes.rs` (`/settings/ui`; D55),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`

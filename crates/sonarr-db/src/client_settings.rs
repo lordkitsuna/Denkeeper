@@ -124,3 +124,20 @@ pub async fn save_media_management_settings(
     .await?;
     Ok(())
 }
+
+/// The stored UI options (camelCase JSON over upstream's defaults; D55).
+pub async fn ui_settings(pool: &PgPool) -> Result<serde_json::Value, sqlx::Error> {
+    sqlx::query_scalar!("SELECT settings FROM ui_config WHERE id = 1")
+        .fetch_one(pool)
+        .await
+}
+
+pub async fn save_ui_settings(
+    pool: &PgPool,
+    settings: &serde_json::Value,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!("UPDATE ui_config SET settings = $1 WHERE id = 1", settings)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
