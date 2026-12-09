@@ -81,6 +81,11 @@ pub async fn existing(pool: &PgPool) -> Result<Existing, sonarr_db::sqlx::Error>
             .into_iter()
             .map(|row| row.definition.name)
             .collect(),
+        connections: sonarr_db::connections::connections(pool)
+            .await?
+            .into_iter()
+            .map(|row| row.definition.name)
+            .collect(),
     })
 }
 

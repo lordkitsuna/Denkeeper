@@ -8,6 +8,7 @@
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde_json::{Map, Value};
+use sonarr_notifications::Event;
 use sonarr_profiles::custom_format::StoredSpecification;
 
 use super::sqlite_reader::{ReadError, Row, SonarrDatabase};
@@ -27,6 +28,8 @@ pub struct SonarrData {
     pub episode_files: Vec<SonarrEpisodeFile>,
     pub indexers: Vec<SonarrProvider>,
     pub download_clients: Vec<SonarrProvider>,
+    /// Connections (Sonarr's `Notifications` table).
+    pub connections: Vec<SonarrProvider>,
     /// Tables sonarr-rs has no counterpart for yet, with their row counts.
     pub not_imported: Vec<(&'static str, i64)>,
 }
@@ -157,6 +160,10 @@ pub struct SonarrProvider {
     pub enable_interactive_search: bool,
     pub download_client_id: Option<i32>,
     pub season_search_maximum_single_episode_age: i32,
+    /// Connections: the events whose `On…` column is set (`Grab`,
+    /// `SeriesAdd`), and whether health warnings are sent too.
+    pub events: Vec<String>,
+    pub include_health_warnings: bool,
 }
 
 /// Tables with no counterpart yet, and which of their rows do something:
@@ -169,7 +176,6 @@ const NOT_IMPORTED: &[(&str, &str)] = &[
         "\"UsenetDelay\" > 0 OR \"TorrentDelay\" > 0",
     ),
     ("ReleaseProfiles", "true"),
-    ("Notifications", "true"),
     ("ImportLists", "true"),
     ("ImportListExclusions", "true"),
     ("AutoTagging", "true"),
@@ -346,6 +352,24 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
     }
     for row in rows(database, "DownloadClients", &PROVIDER_COLUMNS).await? {
         data.download_clients.push(provider(&row));
+    }
+    let connection_columns: Vec<String> = PROVIDER_COLUMNS
+        .iter()
+        .map(|column| (*column).to_owned())
+        .chain(["IncludeHealthWarnings".to_owned()])
+        .chain(Event::ALL.iter().map(|event| format!("On{}", event.name())))
+        .collect();
+    let connection_columns: Vec<&str> = connection_columns.iter().map(String::as_str).collect();
+    for row in rows(database, "Notifications", &connection_columns).await? {
+        let mut connection = provider(&row);
+        connection.events = Event::ALL
+            .iter()
+            .map(|event| event.name())
+            .filter(|name| flag(&row, &format!("On{name}")))
+            .map(str::to_owned)
+            .collect();
+        connection.include_health_warnings = flag(&row, "IncludeHealthWarnings");
+        data.connections.push(connection);
     }
     for (table, counts) in NOT_IMPORTED {
         if database.columns(table).await?.is_empty() {
@@ -535,6 +559,8 @@ fn provider(row: &Row) -> SonarrProvider {
         enable_interactive_search: flag(row, "EnableInteractiveSearch"),
         download_client_id: optional_int(row, "DownloadClientId").filter(|id| *id > 0),
         season_search_maximum_single_episode_age: int(row, "SeasonSearchMaximumSingleEpisodeAge"),
+        events: Vec::new(),
+        include_health_warnings: false,
     }
 }
 
@@ -884,6 +910,15 @@ mod tests {
         let transmission = &data.download_clients[0];
         assert_eq!(transmission.settings["olderTvPriority"], "first");
         assert!(transmission.remove_completed_downloads && !transmission.remove_failed_downloads);
+
+        let discord = &data.connections[0];
+        assert_eq!(discord.implementation, "Discord");
+        assert_eq!(
+            discord.events,
+            ["Grab", "Download", "Upgrade", "HealthIssue"]
+        );
+        assert!(!discord.include_health_warnings);
+        assert_eq!(discord.settings["grabFields"], js!([0, 1, 2]));
 
         assert_eq!(data.not_imported, [("DelayProfiles", 1)]);
     }

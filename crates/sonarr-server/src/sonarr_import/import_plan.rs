@@ -76,6 +76,7 @@ pub struct ImportPlan {
     pub series: Vec<SeriesPlan>,
     pub indexers: Vec<PlanItem>,
     pub download_clients: Vec<PlanItem>,
+    pub connections: Vec<PlanItem>,
     /// Sonarr tables with no counterpart yet, and their row counts.
     pub not_imported: Vec<(String, i64)>,
 }
@@ -92,6 +93,7 @@ pub struct Existing {
     pub series_tmdb_ids: BTreeSet<i64>,
     pub indexers: BTreeSet<String>,
     pub download_clients: BTreeSet<String>,
+    pub connections: BTreeSet<String>,
 }
 
 /// A Sonarr series' TMDB id, or why there is none.
@@ -101,6 +103,8 @@ pub type Resolved = Result<i64, String>;
 pub const INDEXERS: &[&str] = &["Newznab", "Torznab"];
 /// Download client implementations sonarr-rs has (D22).
 pub const DOWNLOAD_CLIENTS: &[&str] = &["Transmission"];
+/// Connection implementations sonarr-rs has (D37).
+pub const CONNECTIONS: &[&str] = &["Discord", "Webhook"];
 
 /// The plan for `data` against `existing`, with each series' TMDB id as
 /// `resolved` found it (keyed by Sonarr's series id).
@@ -215,6 +219,14 @@ pub fn plan_import(
             "download client",
         ));
     }
+    for connection in &data.connections {
+        plan.connections.push(provider_plan(
+            connection,
+            CONNECTIONS,
+            &existing.connections,
+            "connection",
+        ));
+    }
     plan.not_imported = data
         .not_imported
         .iter()
@@ -301,7 +313,7 @@ impl ImportPlan {
         if let Some(version) = self.schema_version {
             lines.push(format!("Sonarr database at migration {version}"));
         }
-        let sections: [(&str, Vec<&PlanItem>); 8] = [
+        let sections: [(&str, Vec<&PlanItem>); 9] = [
             ("Tags", self.tags.iter().collect()),
             ("Root folders", self.root_folders.iter().collect()),
             (
@@ -316,6 +328,7 @@ impl ImportPlan {
             ),
             ("Indexers", self.indexers.iter().collect()),
             ("Download clients", self.download_clients.iter().collect()),
+            ("Connections", self.connections.iter().collect()),
         ];
         for (title, items) in sections {
             let count = |action| items.iter().filter(|item| item.action == action).count();

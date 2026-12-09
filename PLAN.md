@@ -885,7 +885,7 @@ flag conditions, delay profiles, more download clients.
   Webhook payloads as upstream. 13b1 (done): grab, import and upgrade,
   series add and delete, health issue and restore. 13b2 (done): import
   complete, episode file delete, manual interaction.
-- 13c, the Sonarr import brings Discord and Webhook connections over.
+- 13c (done), the Sonarr import brings Discord and Webhook connections over.
 
 ## Later steps (order to be confirmed)
 Done: cutoff unmet search (`CutoffUnmetEpisodeSearch`: the Cutoff Unmet

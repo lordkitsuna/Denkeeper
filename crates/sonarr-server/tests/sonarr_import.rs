@@ -393,6 +393,24 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
     assert_eq!(anime.tags, [ids.tags[&1]]);
     assert!(!anime.enable_automatic_search);
     assert_eq!(anime.priority, 10);
+
+    // Discord comes over with its events and tag; Plex isn't ported.
+    assert_eq!(plan.connections[1].action, Action::Skip);
+    let connections = sonarr_db::connections::connections(&pool).await.unwrap();
+    assert_eq!(connections.len(), 1);
+    let discord = &connections[0].definition;
+    assert_eq!(discord.implementation, "Discord");
+    assert_eq!(
+        discord.events,
+        ["Grab", "Download", "Upgrade", "HealthIssue"]
+    );
+    assert!(!discord.include_health_warnings);
+    assert_eq!(discord.tags, [ids.tags[&2]]);
+    assert_eq!(discord.settings["grabFields"], json!([0, 1, 2]));
+    assert_eq!(
+        discord.settings["webHookUrl"],
+        "https://discord.invalid/api/webhooks/1/not-a-real-token"
+    );
     assert!(
         log.lines.iter().all(|line| !line.contains("not-a-real")),
         "keys never reach the log"

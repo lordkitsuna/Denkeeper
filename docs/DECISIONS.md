@@ -703,9 +703,12 @@ the import converts.
   settings and season and episode monitoring, episode files with
   Sonarr's quality, release group and languages, indexers and download
   clients we support (Newznab, Torznab, Transmission), with their keys and
-  passwords. Not now: history, blocklist (owner's choice), and what
-  sonarr-rs doesn't have yet (delay and release profiles, notifications,
-  import lists, other clients): the report lists each skipped item.
+  passwords, and connections we support (Discord, Webhook; step 13c) with
+  their events, tags and settings, saved without the test message an API
+  save sends. Not now: history, blocklist (owner's choice), and what
+  sonarr-rs doesn't have yet (delay and release profiles, other
+  connections, import lists, other clients): the report lists each
+  skipped item.
 - **Series and episodes:** sonarr-rs takes metadata from TMDB (D13). A
   series comes over by Sonarr's TMDB id, or found from its TVDB id
   (`tvdb:` lookup), then refreshed as an added series is. Sonarr's episodes
@@ -719,8 +722,8 @@ the import converts.
 - **What's already there:** settings take Sonarr's values (quality
   definitions, and custom formats and profiles of the same name, such as
   sonarr-rs's defaults, are updated); tags and root folders are reused;
-  series (by TMDB id), indexers and download clients already in sonarr-rs
-  are left alone. So an import can be run again.
+  series (by TMDB id), indexers, download clients and connections already
+  in sonarr-rs (by name) are left alone. So an import can be run again.
 - **Two ways in:** `sonarr-rs --import-sonarr <sonarr.db> [--dry-run]
   [--sqlite <program>]` on the command line (flags, as the binary's other
   one-off modes; it prints the report and exits non-zero if an item
