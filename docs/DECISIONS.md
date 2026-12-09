@@ -1170,8 +1170,9 @@ Step 16d3. Upstream's `ImportListSyncService`,
   interval passed since their last good fetch (Custom and Plex: 6 hours,
   Sonarr: 5 minutes) and that aren't backing off; with one it fetches that
   list now, whatever its automatic add, as upstream's `SyncList`. A
-  changed list (`PUT /api/v5/importlist/{id}`) queues the one-list sync;
-  the provider routes gained an `updated` hook for it. Without a TMDB key
+  changed list (`PUT /api/v5/importlist/{id}`) queues the one-list sync,
+  as upstream; a new one (`POST`) does too, where upstream waits for the
+  schedule. The provider routes gained a `saved` hook for both. Without a TMDB key
   the command fails as `RefreshSeries` does.
 - What a good fetch returned replaces the list's `import_list_items`;
   items that match none of the new ones by TVDB, TMDB or IMDb id mark the
@@ -1185,8 +1186,16 @@ Step 16d3. Upstream's `ImportListSyncService`,
   /api/v5/series` (`series_adding.rs`, shared since this step) with the
   list's root folder, quality profile, series type, season folder,
   monitoring and tags; a list that gives seasons monitors those.
+- The same series on two lists is processed once per list, so each
+  list's tags reach it (added or already in the library); upstream keeps
+  only the first list's item and loses the other's tags. TMDB is asked
+  once per run for the same ids.
 - The TMDB id an item was matched to is written back to the stored items
-  (every list holding it). Series here know only their TMDB id until
+  (every list holding it) and carried over when the list is fetched
+  again, so it isn't looked up again. A miss is stored too
+  (`tmdb_lookup_failed_at`) and not asked again for a day: Sonarr lists
+  are fetched every 5 minutes, and upstream asks again each time. A TMDB
+  error stores nothing. Series here know only their TMDB id until
   their refresh stores the others, and the tag sync and the clean library
   run in the same command as the add; without this they would treat a
   series just added as on no list (and unmonitor or untag it).

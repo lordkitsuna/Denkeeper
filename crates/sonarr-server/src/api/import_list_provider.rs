@@ -386,7 +386,9 @@ impl ProviderKind for ImportLists {
     }
 
     /// Upstream's `ImportListUpdatedHandler`: a changed list syncs now.
-    async fn updated(api: &ApiState, id: i32) -> Result<(), ApiError> {
+    /// Upstream doesn't sync a new list until the schedule comes round; a
+    /// new list syncs now here too (D47).
+    async fn saved(api: &ApiState, id: i32) -> Result<(), ApiError> {
         let mut command = api
             .registry
             .new_command(

@@ -17,6 +17,8 @@ pub struct StoredItem {
     pub tvdb_id: i32,
     pub tmdb_id: i32,
     pub imdb_id: Option<String>,
+    /// When TMDB last knew no series for it.
+    pub tmdb_lookup_failed_at: Option<DateTime<Utc>>,
 }
 
 impl StoredItem {
@@ -40,7 +42,8 @@ pub async fn list_items(
     sqlx::query_as!(
         StoredItem,
         r#"
-        SELECT import_list_id, title, year, tvdb_id, tmdb_id, imdb_id FROM import_list_items
+        SELECT import_list_id, title, year, tvdb_id, tmdb_id, imdb_id, tmdb_lookup_failed_at
+        FROM import_list_items
         WHERE $1::int4[] IS NULL OR import_list_id = ANY($1)
         ORDER BY id
         "#,
@@ -50,20 +53,22 @@ pub async fn list_items(
     .await
 }
 
-/// Upstream's `SyncSeriesForList`: the list's items become `items`;
-/// returns how many stored items matched none of them (removed from the
-/// list).
+/// Upstream's `SyncSeriesForList`: the list's items become `items`, each
+/// keeping the TMDB match (or miss) stored for the same series before.
+/// Returns the items as stored and how many stored items matched none of
+/// them (removed from the list).
 pub async fn replace_list_items(
     pool: &PgPool,
     list_id: i32,
     items: &[StoredItem],
-) -> Result<usize, sqlx::Error> {
+) -> Result<(Vec<StoredItem>, usize), sqlx::Error> {
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
     let existing = sqlx::query_as!(
         StoredItem,
         r#"
-        SELECT import_list_id, title, year, tvdb_id, tmdb_id, imdb_id FROM import_list_items
+        SELECT import_list_id, title, year, tvdb_id, tmdb_id, imdb_id, tmdb_lookup_failed_at
+        FROM import_list_items
         WHERE import_list_id = $1 FOR UPDATE
         "#,
         list_id
@@ -74,21 +79,42 @@ pub async fn replace_list_items(
         .iter()
         .filter(|old| !items.iter().any(|new| new.same_series(old)))
         .count();
+    let stored: Vec<StoredItem> = items
+        .iter()
+        .map(|new| {
+            let mut item = new.clone();
+            if let Some(old) = existing.iter().find(|old| old.same_series(new)) {
+                if item.tmdb_id <= 0 {
+                    item.tmdb_id = old.tmdb_id;
+                }
+                if item.tmdb_id <= 0 {
+                    item.tmdb_lookup_failed_at = old.tmdb_lookup_failed_at;
+                }
+            }
+            item
+        })
+        .collect();
     sqlx::query!(
         "DELETE FROM import_list_items WHERE import_list_id = $1",
         list_id
     )
     .execute(&mut *transaction)
     .await?;
-    let titles: Vec<String> = items.iter().map(|item| item.title.clone()).collect();
-    let years: Vec<i32> = items.iter().map(|item| item.year).collect();
-    let tvdb: Vec<i32> = items.iter().map(|item| item.tvdb_id).collect();
-    let tmdb: Vec<i32> = items.iter().map(|item| item.tmdb_id).collect();
-    let imdb: Vec<Option<String>> = items.iter().map(|item| item.imdb_id.clone()).collect();
+    let titles: Vec<String> = stored.iter().map(|item| item.title.clone()).collect();
+    let years: Vec<i32> = stored.iter().map(|item| item.year).collect();
+    let tvdb: Vec<i32> = stored.iter().map(|item| item.tvdb_id).collect();
+    let tmdb: Vec<i32> = stored.iter().map(|item| item.tmdb_id).collect();
+    let imdb: Vec<Option<String>> = stored.iter().map(|item| item.imdb_id.clone()).collect();
+    let failed: Vec<Option<DateTime<Utc>>> = stored
+        .iter()
+        .map(|item| item.tmdb_lookup_failed_at)
+        .collect();
     sqlx::query!(
         r#"
-        INSERT INTO import_list_items (import_list_id, title, year, tvdb_id, tmdb_id, imdb_id)
-        SELECT $1, * FROM unnest($2::text[], $3::int4[], $4::int4[], $5::int4[], $6::text[])
+        INSERT INTO import_list_items (import_list_id, title, year, tvdb_id, tmdb_id, imdb_id,
+                                       tmdb_lookup_failed_at)
+        SELECT $1, * FROM unnest($2::text[], $3::int4[], $4::int4[], $5::int4[], $6::text[],
+                                 $7::timestamptz[])
         "#,
         list_id,
         &titles,
@@ -96,11 +122,12 @@ pub async fn replace_list_items(
         &tvdb,
         &tmdb,
         &imdb as &[Option<String>],
+        &failed as &[Option<DateTime<Utc>>],
     )
     .execute(&mut *transaction)
     .await?;
     transaction.commit().await?;
-    Ok(removed)
+    Ok((stored, removed))
 }
 
 /// Records the TMDB id the sync matched an item to on every list holding
@@ -115,13 +142,34 @@ pub async fn set_item_tmdb_id(
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
         r#"
-        UPDATE import_list_items SET tmdb_id = $3
+        UPDATE import_list_items SET tmdb_id = $3, tmdb_lookup_failed_at = NULL
         WHERE tmdb_id = 0
           AND (($1 > 0 AND tvdb_id = $1) OR ($2::text IS NOT NULL AND imdb_id = $2))
         "#,
         tvdb_id,
         imdb_id,
         tmdb_id,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Records that TMDB knew no series for the item (by its TVDB or IMDb
+/// id) on every list holding it.
+pub async fn set_item_lookup_failed(
+    pool: &PgPool,
+    tvdb_id: i32,
+    imdb_id: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"
+        UPDATE import_list_items SET tmdb_lookup_failed_at = now()
+        WHERE tmdb_id = 0
+          AND (($1 > 0 AND tvdb_id = $1) OR ($2::text IS NOT NULL AND imdb_id = $2))
+        "#,
+        tvdb_id,
+        imdb_id,
     )
     .execute(pool)
     .await?;

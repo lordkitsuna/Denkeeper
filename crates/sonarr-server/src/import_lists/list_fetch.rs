@@ -8,11 +8,14 @@ use sonarr_db::indexers::Failure;
 use sonarr_db::sqlx::{self, PgPool};
 use sonarr_importlists::{ImportList, ImportListError, ImportListItem};
 
-/// An item and the list it came from.
+/// An item, the list it came from and what the sync stored for it.
 #[derive(Debug, Clone)]
 pub struct ListedItem {
     pub import_list_id: i32,
     pub item: ImportListItem,
+    /// The item as stored, with a TMDB match or miss kept from earlier
+    /// fetches of the same series.
+    pub stored: StoredItem,
 }
 
 /// Which lists a fetch asks.
@@ -32,6 +35,7 @@ fn stored(list_id: i32, item: &ImportListItem) -> StoredItem {
         tvdb_id: item.tvdb_id.max(0),
         tmdb_id: item.tmdb_id.max(0),
         imdb_id: item.imdb_id.clone().filter(|id| !id.trim().is_empty()),
+        tmdb_lookup_failed_at: None,
     }
 }
 
@@ -71,8 +75,9 @@ fn is_due(row: &ImportListRow, status: Option<&ListStatus>, due: Due) -> bool {
         .is_none_or(|last| last + Duration::minutes(minutes) <= now)
 }
 
-/// Fetches the lists that are due; returns their items, the same series
-/// listed twice (by the same ids and title) once.
+/// Fetches the lists that are due; returns their items. The same series
+/// on two lists comes back once per list, so each list's options and tags
+/// apply (upstream keeps only the first); within one list it comes once.
 ///
 /// # Errors
 /// The database's.
@@ -100,19 +105,18 @@ pub async fn fetch(
             Ok(items) => {
                 tracing::debug!(list = %name, count = items.len(), "import list fetched");
                 let rows: Vec<StoredItem> = items.iter().map(|item| stored(row.id, item)).collect();
-                let removed = import_lists::replace_list_items(pool, row.id, &rows).await?;
+                let (rows, removed) = import_lists::replace_list_items(pool, row.id, &rows).await?;
                 import_lists::record_list_synced(pool, row.id, removed > 0).await?;
-                for item in items {
-                    let duplicate = found.iter().any(|known| {
-                        known.item.tvdb_id == item.tvdb_id
-                            && known.item.tmdb_id == item.tmdb_id
-                            && known.item.imdb_id == item.imdb_id
-                            && known.item.title == item.title
-                    });
+                let first = found.len();
+                for (item, stored) in items.into_iter().zip(rows) {
+                    let duplicate = found[first..]
+                        .iter()
+                        .any(|known| known.stored.same_series(&stored));
                     if !duplicate {
                         found.push(ListedItem {
                             import_list_id: row.id,
                             item,
+                            stored,
                         });
                     }
                 }

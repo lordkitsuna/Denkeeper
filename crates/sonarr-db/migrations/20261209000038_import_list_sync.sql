@@ -9,7 +9,10 @@ CREATE TABLE import_list_items (
     -- 0 or NULL when the list didn't give one.
     tvdb_id        integer NOT NULL DEFAULT 0,
     tmdb_id        integer NOT NULL DEFAULT 0,
-    imdb_id        text
+    imdb_id        text,
+    -- When TMDB last knew no series for the item; it isn't asked again for
+    -- a day (D47). A match is kept in tmdb_id instead.
+    tmdb_lookup_failed_at timestamptz
 );
 CREATE INDEX import_list_items_list ON import_list_items (import_list_id);
 

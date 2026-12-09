@@ -48,7 +48,7 @@ async fn items_are_replaced_and_removals_counted(pool: PgPool) {
         item(list, "One", 1, None),
         item(list, "Two", 2, Some("tt2")),
     ];
-    let removed = import_lists::replace_list_items(&pool, list, &first)
+    let (_, removed) = import_lists::replace_list_items(&pool, list, &first)
         .await
         .unwrap();
     assert_eq!(removed, 0);
@@ -57,7 +57,7 @@ async fn items_are_replaced_and_removals_counted(pool: PgPool) {
         item(list, "Two again", 0, Some("tt2")),
         item(list, "Three", 3, None),
     ];
-    let removed = import_lists::replace_list_items(&pool, list, &second)
+    let (_, removed) = import_lists::replace_list_items(&pool, list, &second)
         .await
         .unwrap();
     assert_eq!(removed, 1);
@@ -72,6 +72,32 @@ async fn items_are_replaced_and_removals_counted(pool: PgPool) {
         .map(|item| (item.title.as_str(), item.tmdb_id))
         .collect();
     assert_eq!(tmdb, [("Two again", 0), ("Three", 300)]);
+
+    // The match and the miss outlive the next fetch of the same series.
+    import_lists::set_item_lookup_failed(&pool, 0, Some("tt2"))
+        .await
+        .unwrap();
+    let (stored, removed) = import_lists::replace_list_items(&pool, list, &second)
+        .await
+        .unwrap();
+    assert_eq!(removed, 0);
+    assert_eq!(stored[1].tmdb_id, 300, "{stored:?}");
+    assert!(stored[0].tmdb_lookup_failed_at.is_some(), "{stored:?}");
+    let again = import_lists::list_items(&pool, Some(&[list]))
+        .await
+        .unwrap();
+    assert_eq!(again, stored);
+    // A later match clears the miss.
+    import_lists::set_item_tmdb_id(&pool, 0, Some("tt2"), 200)
+        .await
+        .unwrap();
+    let matched = import_lists::list_items(&pool, Some(&[list]))
+        .await
+        .unwrap();
+    assert_eq!(
+        (matched[0].tmdb_id, matched[0].tmdb_lookup_failed_at),
+        (200, None)
+    );
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]

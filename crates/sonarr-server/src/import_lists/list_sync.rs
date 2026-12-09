@@ -143,6 +143,87 @@ async fn tmdb_id(
     Ok(None)
 }
 
+/// How long TMDB's "no series" for an item stands before it is asked
+/// again: lists are fetched as often as every 5 minutes (D47).
+const LOOKUP_RETRY: chrono::Duration = chrono::Duration::days(1);
+
+/// A TMDB answer this run, for the same ids on another list.
+struct Answer {
+    tvdb_id: i32,
+    imdb_id: Option<String>,
+    tmdb_id: Option<i64>,
+}
+
+/// The TMDB series an item is: given by the list, matched earlier (kept
+/// with the stored items), answered this run for another list, or asked
+/// now. A match or a miss is stored; a miss isn't asked again for
+/// [`LOOKUP_RETRY`]. `None` when there is no match (logged).
+///
+/// # Errors
+/// The database's.
+async fn matched(
+    pool: &PgPool,
+    tmdb: &TmdbClient,
+    listed: &ListedItem,
+    answers: &mut Vec<Answer>,
+) -> Result<Option<i64>, CommandError> {
+    let item = &listed.item;
+    let title = &item.title;
+    let stored = &listed.stored;
+    if stored.tmdb_id > 0 {
+        return Ok(Some(i64::from(stored.tmdb_id)));
+    }
+    if stored
+        .tmdb_lookup_failed_at
+        .is_some_and(|failed| failed + LOOKUP_RETRY > chrono::Utc::now())
+    {
+        tracing::debug!(%title, "Rejected, TMDB knew no series for it recently");
+        return Ok(None);
+    }
+    let imdb_id = item.imdb_id.clone().filter(|id| !id.trim().is_empty());
+    let earlier = answers
+        .iter()
+        .find(|answer| answer.tvdb_id == item.tvdb_id && answer.imdb_id == imdb_id);
+    let found = match earlier {
+        Some(answer) => answer.tmdb_id,
+        None => match tmdb_id(tmdb, item).await {
+            Ok(found) => {
+                answers.push(Answer {
+                    tvdb_id: item.tvdb_id,
+                    imdb_id: imdb_id.clone(),
+                    tmdb_id: found,
+                });
+                match found.and_then(|id| i32::try_from(id).ok()) {
+                    Some(id) => {
+                        import_lists::set_item_tmdb_id(pool, item.tvdb_id, imdb_id.as_deref(), id)
+                            .await
+                            .map_err(database)?;
+                    }
+                    None => {
+                        import_lists::set_item_lookup_failed(
+                            pool,
+                            item.tvdb_id,
+                            imdb_id.as_deref(),
+                        )
+                        .await
+                        .map_err(database)?;
+                    }
+                }
+                found
+            }
+            Err(error) => {
+                // Not stored: TMDB failing says nothing about the item.
+                tracing::warn!(%title, %error, "TMDB failed matching a list item");
+                return Ok(None);
+            }
+        },
+    };
+    if found.is_none() {
+        tracing::debug!(%title, "Rejected, unable to find the series on TMDB");
+    }
+    Ok(found)
+}
+
 /// Upstream's `ProcessListItems`; returns how many series were added.
 async fn process(
     pool: &PgPool,
@@ -159,6 +240,7 @@ async fn process(
     let library = import_lists::library_series(pool).await.map_err(database)?;
     let mut pending: Vec<Pending> = Vec::new();
     let mut tags_for_existing: HashMap<i32, BTreeSet<i32>> = HashMap::new();
+    let mut answers: Vec<Answer> = Vec::new();
     for listed in items {
         let Some(list) = lists.iter().find(|row| row.id == listed.import_list_id) else {
             continue;
@@ -171,7 +253,7 @@ async fn process(
         let known = in_library(
             &library,
             item.tvdb_id,
-            item.tmdb_id.into(),
+            listed.stored.tmdb_id.max(item.tmdb_id).into(),
             item.imdb_id.as_deref(),
         );
         if let Some(series) = known {
@@ -183,24 +265,10 @@ async fn process(
             tracing::debug!(%title, "Rejected due to list exclusion");
             continue;
         }
-        let tmdb_id = match tmdb_id(tmdb, item).await {
-            Ok(Some(id)) => id,
-            Ok(None) => {
-                tracing::debug!(%title, "Rejected, unable to find the series on TMDB");
-                continue;
-            }
-            Err(error) => {
-                tracing::warn!(%title, %error, "TMDB failed matching a list item");
-                continue;
-            }
+        let tmdb_id = match matched(pool, tmdb, listed, &mut answers).await? {
+            Some(id) => id,
+            None => continue,
         };
-        if item.tmdb_id <= 0
-            && let Ok(id) = i32::try_from(tmdb_id)
-        {
-            import_lists::set_item_tmdb_id(pool, item.tvdb_id, item.imdb_id.as_deref(), id)
-                .await
-                .map_err(database)?;
-        }
         if let Some(series) = in_library(&library, 0, tmdb_id, None) {
             queue_tags(list, series.id, &mut tags_for_existing);
             continue;

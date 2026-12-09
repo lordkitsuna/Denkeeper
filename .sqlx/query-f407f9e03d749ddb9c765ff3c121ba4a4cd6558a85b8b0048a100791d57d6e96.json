@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT import_list_id, title, year, tvdb_id, tmdb_id, imdb_id FROM import_list_items\n        WHERE import_list_id = $1 FOR UPDATE\n        ",
+  "query": "\n        SELECT import_list_id, title, year, tvdb_id, tmdb_id, imdb_id, tmdb_lookup_failed_at\n        FROM import_list_items\n        WHERE $1::int4[] IS NULL OR import_list_id = ANY($1)\n        ORDER BY id\n        ",
   "describe": {
     "columns": [
       {
@@ -68,11 +68,22 @@
             "name": "imdb_id"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "tmdb_lookup_failed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "import_list_items",
+            "name": "tmdb_lookup_failed_at"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Int4"
+        "Int4Array"
       ]
     },
     "nullable": [
@@ -81,8 +92,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "410ffdc10e4027d49a87417e2974cb8c555cd8cd0b2e28a9812a6ddbe8397beb"
+  "hash": "f407f9e03d749ddb9c765ff3c121ba4a4cd6558a85b8b0048a100791d57d6e96"
 }

@@ -131,9 +131,9 @@ pub(crate) trait ProviderKind: Send + Sync + 'static {
         definition: &Definition<Self::Options>,
     ) -> impl Future<Output = Value> + Send;
 
-    /// After a `PUT` changed a provider (upstream's
-    /// `ProviderUpdatedEvent`); nothing by default.
-    fn updated(_api: &ApiState, _id: i32) -> impl Future<Output = Result<(), ApiError>> + Send {
+    /// After a `POST` added a provider or a `PUT` changed one (upstream's
+    /// `ProviderAddedEvent` and `ProviderUpdatedEvent`); nothing by default.
+    fn saved(_api: &ApiState, _id: i32) -> impl Future<Output = Result<(), ApiError>> + Send {
         async { Ok(()) }
     }
 }
@@ -260,6 +260,7 @@ pub async fn create<K: ProviderKind>(
     let id = K::insert(&api.pool, &definition)
         .await
         .map_err(|error| save_error(error, &definition.name))?;
+    K::saved(&api, id).await?;
     let stored = K::get(&api.pool, id).await?.ok_or(ApiError::NotFound)?;
     let location = format!("{}/api/v5/{}/{id}", api.url_base, K::PATH);
     Ok((
@@ -292,7 +293,7 @@ pub async fn update<K: ProviderKind>(
         if !updated {
             return Err(ApiError::NotFound);
         }
-        K::updated(&api, id).await?;
+        K::saved(&api, id).await?;
     }
     let stored = K::get(&api.pool, id).await?.ok_or(ApiError::NotFound)?;
     Ok((StatusCode::ACCEPTED, Json(resource::<K>(id, &stored))).into_response())
