@@ -23,6 +23,7 @@ mod series_request;
 mod series_resource;
 mod spec;
 mod system_resource;
+mod tag_resource;
 mod validation_failure;
 
 pub use api_info_resource::ApiInfoResource;
@@ -70,4 +71,5 @@ pub use series_resource::{
 };
 pub use spec::OPENAPI_V5;
 pub use system_resource::{SystemResource, TaskResource};
+pub use tag_resource::{TagDetailsResource, TagRequest, TagResource};
 pub use validation_failure::{Severity, ValidationFailure};

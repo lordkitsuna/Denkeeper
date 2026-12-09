@@ -164,6 +164,13 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v5/delayprofile/{id}"),
     ("delete", "/api/v5/delayprofile/{id}"),
     ("put", "/api/v5/delayprofile/reorder/{id}"),
+    ("get", "/api/v5/tag"),
+    ("post", "/api/v5/tag"),
+    ("get", "/api/v5/tag/{id}"),
+    ("put", "/api/v5/tag/{id}"),
+    ("delete", "/api/v5/tag/{id}"),
+    ("get", "/api/v5/tag/detail"),
+    ("get", "/api/v5/tag/detail/{id}"),
 ];
 
 /// Sonarr's spec, with response schemas turned into JSON Schema validators.
@@ -6153,4 +6160,82 @@ async fn pending_releases_show_in_the_queue_and_can_be_removed(pool: PgPool) {
     );
     let queue = send(&app, "GET", "/api/v5/queue", None).await;
     assert_eq!(queue.body["totalRecords"], 0);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn tags_are_lower_case_reused_and_kept_while_used(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    let created = send(&app, "POST", "/api/v5/tag", Some(json!({"label": "Anime"}))).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check("post", "/api/v5/tag", created.status, &created.body);
+    assert_eq!(created.body["label"], "anime");
+    let id = created.body["id"].as_i64().unwrap();
+    let again = send(&app, "POST", "/api/v5/tag", Some(json!({"label": "ANIME"}))).await;
+    assert_eq!(again.body["id"], id, "the same tag");
+    let bad = send(
+        &app,
+        "POST",
+        "/api/v5/tag",
+        Some(json!({"label": "kids tv"})),
+    )
+    .await;
+    assert_eq!(
+        first_validation_failure(&spec, &bad.body)["errorMessage"],
+        "Allowed characters a-z, 0-9 and -"
+    );
+    let empty = send(&app, "POST", "/api/v5/tag", Some(json!({"label": ""}))).await;
+    assert_eq!(empty.status, StatusCode::BAD_REQUEST);
+
+    let renamed = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/tag/{id}"),
+        Some(json!({"id": id, "label": "Cartoons"})),
+    )
+    .await;
+    assert_eq!(renamed.status, StatusCode::ACCEPTED, "{}", renamed.body);
+    spec.check("put", "/api/v5/tag/{id}", renamed.status, &renamed.body);
+    assert_eq!(renamed.body["label"], "cartoons");
+    let listed = send(&app, "GET", "/api/v5/tag", None).await;
+    spec.check("get", "/api/v5/tag", listed.status, &listed.body);
+    assert_eq!(listed.body, json!([{"id": id, "label": "cartoons"}]));
+
+    // A delay profile uses it: details say so and it can't go.
+    let profile = send(
+        &app,
+        "POST",
+        "/api/v5/delayprofile",
+        Some(delay_profile(&[i32::try_from(id).unwrap()], 30)),
+    )
+    .await;
+    assert_eq!(profile.status, StatusCode::CREATED, "{}", profile.body);
+    let detail = send(&app, "GET", &format!("/api/v5/tag/detail/{id}"), None).await;
+    spec.check(
+        "get",
+        "/api/v5/tag/detail/{id}",
+        detail.status,
+        &detail.body,
+    );
+    assert_eq!(detail.body["delayProfileIds"], json!([profile.body["id"]]));
+    let all = send(&app, "GET", "/api/v5/tag/detail", None).await;
+    spec.check("get", "/api/v5/tag/detail", all.status, &all.body);
+    let refused = send(&app, "DELETE", &format!("/api/v5/tag/{id}"), None).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert_eq!(
+        refused.body["message"],
+        "'cartoons' cannot be deleted since it's still in use"
+    );
+    let gone = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/delayprofile/{}", profile.body["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    let deleted = send(&app, "DELETE", &format!("/api/v5/tag/{id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let missing = send(&app, "GET", &format!("/api/v5/tag/{id}"), None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
 }

@@ -29,3 +29,115 @@ pub async fn ensure_tag(connection: &mut PgConnection, label: &str) -> Result<i3
         .fetch_one(connection)
         .await
 }
+
+/// One tag.
+pub async fn tag(pool: &PgPool, id: i32) -> Result<Option<Tag>, sqlx::Error> {
+    sqlx::query_as!(Tag, "SELECT id, label FROM tags WHERE id = $1", id)
+        .fetch_optional(pool)
+        .await
+}
+
+/// Upstream's `TagService.Add`: a label that exists (any case) gives that
+/// tag; a new one is stored lower case.
+pub async fn add_tag(pool: &PgPool, label: &str) -> Result<i32, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    ensure_tag(&mut connection, &label.to_lowercase()).await
+}
+
+/// Why a tag can't be renamed or deleted.
+#[derive(Debug, thiserror::Error)]
+pub enum TagChangeError {
+    #[error("A tag labelled '{0}' already exists")]
+    LabelTaken(String),
+    #[error("'{0}' cannot be deleted since it's still in use")]
+    InUse(String),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// Renames a tag (lower case); `false` if there is none.
+pub async fn rename_tag(pool: &PgPool, id: i32, label: &str) -> Result<bool, TagChangeError> {
+    let label = label.to_lowercase();
+    match sqlx::query!("UPDATE tags SET label = $2 WHERE id = $1", id, label)
+        .execute(pool)
+        .await
+    {
+        Ok(done) => Ok(done.rows_affected() > 0),
+        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+            Err(TagChangeError::LabelTaken(label))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// What uses a tag (upstream's `TagDetails`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TagUsage {
+    pub id: i32,
+    pub label: String,
+    pub delay_profile_ids: Vec<i32>,
+    pub connection_ids: Vec<i32>,
+    pub indexer_ids: Vec<i32>,
+    pub download_client_ids: Vec<i32>,
+    pub series_ids: Vec<i32>,
+}
+
+impl TagUsage {
+    #[must_use]
+    pub fn in_use(&self) -> bool {
+        !(self.delay_profile_ids.is_empty()
+            && self.connection_ids.is_empty()
+            && self.indexer_ids.is_empty()
+            && self.download_client_ids.is_empty()
+            && self.series_ids.is_empty())
+    }
+}
+
+/// Every tag with what uses it, by id.
+pub async fn tag_usage(pool: &PgPool) -> Result<Vec<TagUsage>, sqlx::Error> {
+    sqlx::query_as!(
+        TagUsage,
+        r#"
+        SELECT t.id, t.label,
+               array(SELECT delay_profile_id FROM delay_profile_tags x WHERE x.tag_id = t.id
+                     ORDER BY 1) AS "delay_profile_ids!",
+               array(SELECT connection_id FROM connection_tags x WHERE x.tag_id = t.id
+                     ORDER BY 1) AS "connection_ids!",
+               array(SELECT indexer_id FROM indexer_tags x WHERE x.tag_id = t.id
+                     ORDER BY 1) AS "indexer_ids!",
+               array(SELECT download_client_id FROM download_client_tags x WHERE x.tag_id = t.id
+                     ORDER BY 1) AS "download_client_ids!",
+               array(SELECT series_id FROM series_tags x WHERE x.tag_id = t.id
+                     ORDER BY 1) AS "series_ids!"
+        FROM tags t ORDER BY t.id
+        "#
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Upstream's `TagService.Delete`: refused while anything uses the tag.
+/// True when it existed.
+pub async fn delete_tag(pool: &PgPool, id: i32) -> Result<bool, TagChangeError> {
+    let Some(usage) = tag_usage(pool)
+        .await?
+        .into_iter()
+        .find(|usage| usage.id == id)
+    else {
+        return Ok(false);
+    };
+    if usage.in_use() {
+        return Err(TagChangeError::InUse(usage.label));
+    }
+    match sqlx::query!("DELETE FROM tags WHERE id = $1", id)
+        .execute(pool)
+        .await
+    {
+        Ok(_) => Ok(true),
+        // Something took it meanwhile.
+        Err(sqlx::Error::Database(error)) if error.is_foreign_key_violation() => {
+            Err(TagChangeError::InUse(usage.label))
+        }
+        Err(error) => Err(error.into()),
+    }
+}

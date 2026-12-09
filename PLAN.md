@@ -899,8 +899,8 @@ Upstream: `NzbDrone.Core/Profiles/Delay`, `Download/Pending`,
   grabbed or they're rejected.
 - 14c (done): pending releases in the queue (status `delay`, removable
   and blocklistable).
-- 14d: `/api/v5/tag`, and Settings > Profiles for delay profiles with
-  tags.
+- 14d (done): `/api/v5/tag`, and Settings > Profiles for delay profiles
+  with tags.
 
 ## Later steps (order to be confirmed)
 Done: cutoff unmet search (`CutoffUnmetEpisodeSearch`: the Cutoff Unmet

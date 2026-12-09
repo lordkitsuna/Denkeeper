@@ -13,7 +13,7 @@ use crate::api::{
     api_info, api_key, blocklist_routes, calendar_routes, command_routes, custom_format_routes,
     delay_profile_routes, episode_routes, health_routes, history_routes, log_routes, parse_routes,
     provider_routes, quality_routes, queue_routes, release_routes, root_folder_routes, series_add,
-    series_edit, series_routes, system_routes, wanted_routes,
+    series_edit, series_routes, system_routes, tag_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -147,6 +147,21 @@ pub fn router(state: ApiState) -> Router {
         .route(
             "/api/v5/qualitydefinition/{id}",
             routing::get(quality_routes::get_definition).put(quality_routes::update_definition),
+        )
+        .route(
+            "/api/v5/tag",
+            routing::get(tag_routes::list).post(tag_routes::create),
+        )
+        .route("/api/v5/tag/detail", routing::get(tag_routes::list_details))
+        .route(
+            "/api/v5/tag/detail/{id}",
+            routing::get(tag_routes::get_details),
+        )
+        .route(
+            "/api/v5/tag/{id}",
+            routing::get(tag_routes::get)
+                .put(tag_routes::update)
+                .delete(tag_routes::delete),
         )
         .route(
             "/api/v5/delayprofile",
