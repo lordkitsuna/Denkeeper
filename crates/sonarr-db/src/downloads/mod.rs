@@ -3,6 +3,7 @@
 mod cleanup;
 mod download_client;
 mod download_file;
+mod pending_release;
 mod tracked_download;
 
 pub use cleanup::{DownloadOutcome, download_outcomes, library_file_paths};
@@ -12,6 +13,10 @@ pub use download_client::{
     record_poll, update_download_client,
 };
 pub use download_file::{DownloadFile, download_files, set_download_file};
+pub use pending_release::{
+    NewPendingRelease, PendingRelease, delete_pending_releases, hold_release, pending_releases,
+    series_pending_releases,
+};
 pub use tracked_download::{
     ClientView, Grab, MatchUpdate, StatusMessage, TrackedDownload, TrackedUpdate, apply_poll,
     claim_manual_interaction_notice, queue_downloads, record_grab, set_import_outcome,

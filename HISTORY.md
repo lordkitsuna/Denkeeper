@@ -891,3 +891,21 @@ over (the default updated, tagged ones added in Sonarr's order) and no
 longer lists them as not imported. Tests: reorder and choice unit tests;
 an API test of validation, ordering, update, delete and the default; a
 release rejected for a turned-off protocol; the import.
+
+## 2026-12-08: Step 14b, the delay and pending releases (cloud session)
+Migration 32: `pending_releases`. `sonarr-db`: `PendingRelease`,
+`hold_release` (upstream's matching by title, publish date and indexer,
+with its reason rules), listing and deleting. New `search/pending.rs`:
+the release kept as JSON and read back, `delay_wait` (upstream's
+`DelaySpecification` with its bypasses and the oldest held release),
+`hold`, `drop_rejected`, `drop_grabbed`, and the held releases as RSS
+sources. `Mode::Search` gained `user_invoked` (manual commands skip the
+delay, as interactive searches do); `SeriesJudge` carries the series'
+held releases; `QualityProfile::last_allowed_quality`.
+`process_decisions` now holds delayed releases (`delay`/`fallback`) and
+those no client took, drops held releases a grab covers, and after an
+RSS sync drops those now rejected; the RSS message reports pending ones
+as upstream. Tests: the JSON round trip; an RSS sync that holds two
+releases, keeps them while young, ignores the delay for a user's search
+and grabs the best once old enough; the highest-quality bypass on the
+preferred protocol only.

@@ -839,6 +839,26 @@ fn judge_release(
     };
     decision.custom_formats = custom_formats;
     decision.custom_format_score = custom_format_score;
+    // Upstream's `DelaySpecification` (D38): not for searches the user
+    // started.
+    let user_invoked = matches!(
+        context.mode,
+        Mode::Interactive
+            | Mode::Search {
+                user_invoked: true,
+                ..
+            }
+    );
+    if !user_invoked
+        && crate::search::pending::delay_wait(judge, decision, &quality, facts.propers, context.now)
+            .is_some()
+    {
+        decision.rejections.push(Rejection {
+            reason: "minimumAgeDelay",
+            message: "Waiting for better quality release".to_owned(),
+            temporary: true,
+        });
+    }
     decision.ranking = Ranking {
         quality_index,
         anime: judge.info.series_type == SeriesType::Anime,

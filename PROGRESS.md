@@ -39,5 +39,6 @@ upgrade, series add and delete, health); 13b2 the other events (import
 complete, episode file delete, manual interaction); 13c the Sonarr import
 bringing connections over. Step 13 is complete. Next, in the order
 agreed with the owner: language and indexer flag conditions (done, D27),
-then delay profiles (step 14, D38: 14a the profiles done; next 14b the
-delay and pending releases, 14c the queue and UI), more download clients.
+then delay profiles (step 14, D38: 14a the profiles and 14b the delay
+with pending releases done; next 14c the queue and UI), more download
+clients.

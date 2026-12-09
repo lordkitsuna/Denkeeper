@@ -37,6 +37,8 @@ pub struct SeriesJudge {
     file_scores: HashMap<i32, i32>,
     /// The delay profile for the series' tags (D38).
     pub delay_profile: profiles::DelayProfile,
+    /// The series' pending releases (D38).
+    pub pending: Vec<sonarr_db::downloads::PendingRelease>,
 }
 
 impl SeriesJudge {
@@ -132,7 +134,9 @@ impl SeriesJudge {
         let delay_profile = profiles::DelayProfile::best_for(&delay_profiles, &info.tags)
             .cloned()
             .ok_or(sonarr_db::sqlx::Error::RowNotFound)?;
+        let pending = sonarr_db::downloads::series_pending_releases(pool, series_id).await?;
         Ok(Some(Self {
+            pending,
             delay_profile,
             formats,
             file_scores,

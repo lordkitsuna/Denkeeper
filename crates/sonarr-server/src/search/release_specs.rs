@@ -15,8 +15,12 @@ const SAMPLE_SIZE: i64 = 70 * 1024 * 1024;
 pub enum Mode {
     /// The user picks from the results (`GET /release`).
     Interactive,
-    /// A search command; `monitored_only` rejects unmonitored episodes.
-    Search { monitored_only: bool },
+    /// A search command; `monitored_only` rejects unmonitored episodes;
+    /// `user_invoked` (a manual command) skips the delay (D38).
+    Search {
+        monitored_only: bool,
+        user_invoked: bool,
+    },
     /// The RSS feeds.
     Rss,
 }
@@ -126,7 +130,7 @@ fn season_pack_only(facts: &ReleaseFacts<'_>) -> Option<Failure> {
 fn monitored_episode(facts: &ReleaseFacts<'_>) -> Option<Failure> {
     let applies = match facts.mode {
         Mode::Rss => true,
-        Mode::Search { monitored_only } => monitored_only,
+        Mode::Search { monitored_only, .. } => monitored_only,
         Mode::Interactive => false,
     };
     if !applies {
@@ -233,7 +237,8 @@ mod tests {
         assert!(
             reasons(&facts(
                 Mode::Search {
-                    monitored_only: false
+                    monitored_only: false,
+                    user_invoked: false,
                 },
                 &one,
                 &[]
@@ -244,6 +249,7 @@ mod tests {
         let found = release_rejections(&facts(
             Mode::Search {
                 monitored_only: true,
+                user_invoked: false,
             },
             &both,
             &[],
@@ -287,6 +293,7 @@ mod tests {
         let mut single = facts(
             Mode::Search {
                 monitored_only: true,
+                user_invoked: false,
             },
             &release,
             &searched,

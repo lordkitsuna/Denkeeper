@@ -1,0 +1,295 @@
+//! Pending releases (upstream's `PendingReleaseService` and
+//! `DelaySpecification`; D38): releases a delay profile holds back, or
+//! that no client took, kept and judged again at each RSS sync.
+
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
+use sonarr_db::downloads::{self, NewPendingRelease, PendingRelease};
+use sonarr_db::indexers::IndexerRow;
+use sonarr_db::sqlx::{self, PgPool};
+use sonarr_indexers::{DownloadProtocol, Flavor, Indexer, IndexerFlags, ReleaseInfo};
+use sonarr_parser::language::Language;
+use sonarr_parser::quality::QualityModel;
+use sonarr_parser::title_parser::parse_title;
+use sonarr_profiles::{ProperDownloadTypes, QualityProfile};
+
+use crate::search::release_search::{ReleaseDecision, Source};
+use crate::search::series_judge::SeriesJudge;
+
+/// A release as stored with a pending row.
+#[must_use]
+pub fn release_json(release: &ReleaseInfo) -> Value {
+    json!({
+        "guid": release.guid,
+        "title": release.title,
+        "size": release.size,
+        "downloadUrl": release.download_url,
+        "infoUrl": release.info_url,
+        "commentUrl": release.comment_url,
+        "publishDate": release.publish_date,
+        "languages": release.languages.iter().map(|language| language.id).collect::<Vec<_>>(),
+        "tvdbId": release.tvdb_id,
+        "tvRageId": release.tvrage_id,
+        "imdbId": release.imdb_id,
+        "indexerFlags": release.indexer_flags.0,
+        "protocol": release.protocol.as_str(),
+        "infoHash": release.info_hash,
+        "magnetUrl": release.magnet_url,
+        "seeders": release.seeders,
+        "peers": release.peers,
+    })
+}
+
+/// A stored release back; `None` when it doesn't read.
+#[must_use]
+pub fn release_from_json(value: &Value) -> Option<ReleaseInfo> {
+    let text = |key: &str| value[key].as_str().map(str::to_owned);
+    let int = |key: &str| value[key].as_i64().and_then(|n| i32::try_from(n).ok());
+    Some(ReleaseInfo {
+        guid: text("guid")?,
+        title: text("title")?,
+        size: value["size"].as_i64().unwrap_or(0),
+        download_url: text("downloadUrl"),
+        info_url: text("infoUrl"),
+        comment_url: text("commentUrl"),
+        publish_date: serde_json::from_value::<DateTime<Utc>>(value["publishDate"].clone()).ok()?,
+        languages: value["languages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_i64().and_then(|id| i32::try_from(id).ok()))
+            .filter_map(Language::by_id)
+            .collect(),
+        tvdb_id: int("tvdbId").unwrap_or(0),
+        tvrage_id: int("tvRageId").unwrap_or(0),
+        imdb_id: text("imdbId"),
+        indexer_flags: IndexerFlags(int("indexerFlags").unwrap_or(0)),
+        protocol: match value["protocol"].as_str()? {
+            "torrent" => DownloadProtocol::Torrent,
+            _ => DownloadProtocol::Usenet,
+        },
+        info_hash: text("infoHash"),
+        magnet_url: text("magnetUrl"),
+        seeders: int("seeders"),
+        peers: int("peers"),
+    })
+}
+
+/// The pending releases to judge again, with their indexer as a source:
+/// those of indexers that are gone or backing off are left out (upstream's
+/// `FilterBlockedIndexers`).
+pub async fn pending_sources(
+    pool: &PgPool,
+    available: &[IndexerRow],
+) -> Result<Vec<(Source, ReleaseInfo)>, sqlx::Error> {
+    let mut found = Vec::new();
+    for pending in downloads::pending_releases(pool).await? {
+        let Some(row) = available.iter().find(|row| row.id == pending.indexer_id) else {
+            continue;
+        };
+        let Some(release) = release_from_json(&pending.release) else {
+            continue;
+        };
+        let minimum_seeders =
+            Indexer::new(&row.definition.implementation, &row.definition.settings)
+                .ok()
+                .filter(|indexer| indexer.flavor() == Flavor::Torznab)
+                .map(|indexer| indexer.settings().minimum_seeders);
+        found.push((
+            Source {
+                minimum_seeders,
+                ..Source::of(row)
+            },
+            release,
+        ));
+    }
+    Ok(found)
+}
+
+/// Upstream's `DelaySpecification`: `None` when the release may go now,
+/// else the minutes it still waits for.
+#[must_use]
+pub fn delay_wait(
+    judge: &SeriesJudge,
+    decision: &ReleaseDecision,
+    quality: &QualityModel,
+    propers: ProperDownloadTypes,
+    now: DateTime<Utc>,
+) -> Option<i64> {
+    let profile = &judge.delay_profile;
+    let protocol = decision.release.protocol.as_str();
+    let delay = i64::from(profile.delay_for(protocol));
+    if delay == 0 {
+        return None;
+    }
+    let preferred = protocol == profile.preferred_protocol;
+    let quality_profile: &QualityProfile = &judge.profile;
+    if preferred && propers == ProperDownloadTypes::PreferAndUpgrade {
+        // A better revision of the quality a file already has goes now.
+        let better_revision = decision.episode_ids.iter().any(|id| {
+            judge
+                .episodes
+                .get(id)
+                .and_then(|episode| episode.episode_file_id)
+                .and_then(|file| judge.file_quality(file))
+                .is_some_and(|current| {
+                    quality_profile.compare_qualities(quality.quality.id, current.quality.id, false)
+                        == std::cmp::Ordering::Equal
+                        && quality.revision > current.revision
+                })
+        });
+        if better_revision {
+            return None;
+        }
+    }
+    if profile.bypass_if_highest_quality
+        && preferred
+        && quality_profile.last_allowed_quality().is_some_and(|best| {
+            quality_profile.compare_qualities(quality.quality.id, best.id, false)
+                != std::cmp::Ordering::Less
+        })
+    {
+        return None;
+    }
+    if profile.bypass_if_above_custom_format_score
+        && preferred
+        && decision.custom_format_score >= profile.minimum_custom_format_score
+    {
+        return None;
+    }
+    // The oldest release held for these episodes has waited long enough:
+    // whatever is best now goes.
+    let oldest = judge
+        .pending
+        .iter()
+        .filter(|pending| {
+            pending
+                .episode_ids
+                .iter()
+                .any(|id| decision.episode_ids.contains(id))
+        })
+        .map(|pending| (now - pending.publish_date).num_minutes())
+        .max();
+    if oldest.is_some_and(|age| age > delay) {
+        return None;
+    }
+    let age = (now - decision.release.publish_date).num_minutes();
+    (age < delay).then_some(delay - age)
+}
+
+/// Holds a release (upstream's `PendingReleaseService.Add`).
+pub async fn hold(
+    pool: &PgPool,
+    decision: &ReleaseDecision,
+    reason: &str,
+) -> Result<(), sqlx::Error> {
+    let Some(series_id) = decision.series_id else {
+        return Ok(());
+    };
+    let release = release_json(&decision.release);
+    let mut connection = pool.acquire().await?;
+    downloads::hold_release(
+        &mut connection,
+        &NewPendingRelease {
+            series_id,
+            indexer_id: decision.indexer_id,
+            title: &decision.release.title,
+            publish_date: decision.release.publish_date,
+            reason,
+            episode_ids: &decision.episode_ids,
+            release: &release,
+        },
+    )
+    .await
+}
+
+fn same_release(pending: &PendingRelease, decision: &ReleaseDecision) -> bool {
+    pending.title == decision.release.title
+        && pending.publish_date == decision.release.publish_date
+        && pending.indexer_id == decision.indexer_id
+}
+
+/// Upstream's `RemoveRejected`: held releases now rejected for good go.
+pub async fn drop_rejected(
+    pool: &PgPool,
+    rejected: &[&ReleaseDecision],
+) -> Result<(), sqlx::Error> {
+    if rejected.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<i32> = downloads::pending_releases(pool)
+        .await?
+        .iter()
+        .filter(|pending| {
+            rejected
+                .iter()
+                .any(|decision| same_release(pending, decision))
+        })
+        .map(|pending| pending.id)
+        .collect();
+    if !ids.is_empty() {
+        tracing::debug!(count = ids.len(), "pending releases now rejected; removed");
+        downloads::delete_pending_releases(pool, &ids).await?;
+    }
+    Ok(())
+}
+
+/// Upstream's `RemoveGrabbed`: after a grab, held releases for any of its
+/// episodes at the same quality or lower go; better ones stay to be judged
+/// again.
+pub async fn drop_grabbed(
+    pool: &PgPool,
+    judge: &SeriesJudge,
+    episode_ids: &[i32],
+    grabbed: &QualityModel,
+) -> Result<(), sqlx::Error> {
+    let ids: Vec<i32> = downloads::series_pending_releases(pool, judge.info.id)
+        .await?
+        .iter()
+        .filter(|pending| {
+            pending
+                .episode_ids
+                .iter()
+                .any(|id| episode_ids.contains(id))
+        })
+        .filter(|pending| {
+            parse_title(&pending.title).is_none_or(|parsed| {
+                judge.profile.compare_models(grabbed, &parsed.quality) != std::cmp::Ordering::Less
+            })
+        })
+        .map(|pending| pending.id)
+        .collect();
+    if !ids.is_empty() {
+        downloads::delete_pending_releases(pool, &ids).await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn releases_survive_storage() {
+        let release = ReleaseInfo {
+            guid: "g".to_owned(),
+            title: "Show.S01E01.1080p.WEB-DL-GRP".to_owned(),
+            size: 1 << 30,
+            download_url: Some("magnet:?xt=urn:btih:abc".to_owned()),
+            info_url: None,
+            comment_url: None,
+            publish_date: "2026-12-08T10:00:00Z".parse().unwrap(),
+            languages: vec![Language::ENGLISH],
+            tvdb_id: 5,
+            tvrage_id: 0,
+            imdb_id: Some("tt1".to_owned()),
+            indexer_flags: IndexerFlags(9),
+            protocol: DownloadProtocol::Torrent,
+            info_hash: Some("abc".to_owned()),
+            magnet_url: Some("magnet:?xt=urn:btih:abc".to_owned()),
+            seeders: Some(9),
+            peers: Some(12),
+        };
+        assert_eq!(release_from_json(&release_json(&release)), Some(release));
+    }
+}

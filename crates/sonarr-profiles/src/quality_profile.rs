@@ -177,6 +177,16 @@ impl QualityProfile {
             .or_else(|| entry.items.first().and_then(|item| item.quality))
     }
 
+    /// Upstream's `LastAllowedQuality`: the last allowed entry's quality,
+    /// or its group's last.
+    #[must_use]
+    pub fn last_allowed_quality(&self) -> Option<Quality> {
+        let entry = self.items.iter().rev().find(|item| item.allowed)?;
+        entry
+            .quality
+            .or_else(|| entry.items.last().and_then(|item| item.quality))
+    }
+
     /// Upstream's `QualityModelComparer.Compare(Quality, Quality)`.
     #[must_use]
     pub fn compare_qualities(&self, left: i32, right: i32, respect_group_order: bool) -> Ordering {
