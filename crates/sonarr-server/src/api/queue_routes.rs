@@ -938,3 +938,62 @@ async fn remove(
     }
     Ok(())
 }
+
+/// The held release behind a queue id (upstream's `FindPendingQueueItem`).
+async fn pending_by_queue_id(
+    api: &ApiState,
+    id: i32,
+) -> Result<Option<downloads::PendingRelease>, ApiError> {
+    Ok(downloads::pending_releases(&api.pool)
+        .await?
+        .into_iter()
+        .find(|pending| pending_queue_id(pending.id) == id))
+}
+
+async fn grab_held(api: &ApiState, pending: &downloads::PendingRelease) -> Result<(), ApiError> {
+    use crate::search::grab::GrabError;
+    use crate::search::pending::{GrabNowError, grab_now};
+
+    match grab_now(&api.pool, pending).await {
+        Ok(()) => Ok(()),
+        Err(GrabNowError::Unavailable(message)) => Err(ApiError::Conflict(message)),
+        Err(GrabNowError::Grab(GrabError::Release(message))) => Err(ApiError::Conflict(format!(
+            "Getting release from indexer failed: {message}"
+        ))),
+        Err(GrabNowError::Grab(GrabError::Client(message))) => Err(ApiError::Unavailable(message)),
+        Err(GrabNowError::Grab(GrabError::Database(error)) | GrabNowError::Database(error)) => {
+            Err(error.into())
+        }
+    }
+}
+
+/// `POST /api/v5/queue/grab/{id}`: 204 once a release held by a delay
+/// profile (a pending queue item) is sent to a client now; 404 for any
+/// other id (D51).
+pub async fn grab(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<StatusCode, ApiError> {
+    let pending = pending_by_queue_id(&api, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    grab_held(&api, &pending).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /api/v5/queue/grab/bulk`: each in turn; the first unknown id
+/// answers 404, the ones before it are grabbed, as upstream.
+pub async fn grab_bulk(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<StatusCode, ApiError> {
+    let request: BulkRequest = crate::api::series_edit::read_body(&headers, &body, "queue items")?;
+    for id in request.ids {
+        let pending = pending_by_queue_id(&api, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        grab_held(&api, &pending).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}

@@ -297,3 +297,87 @@ mod tests {
         assert_eq!(release_from_json(&release_json(&release)), Some(release));
     }
 }
+
+/// Why a held release couldn't be grabbed now.
+#[derive(Debug)]
+pub enum GrabNowError {
+    /// The release's indexer is gone or its stored release unreadable.
+    Unavailable(String),
+    Grab(crate::search::grab::GrabError),
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for GrabNowError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+/// Upstream's `QueueActionController.Grab`: the held release is downloaded
+/// now, whatever its delay. It is judged again for its series as at an RSS
+/// sync to rebuild what the grab records (quality, formats), but its
+/// rejections don't stop it, as upstream's `DownloadReport` doesn't check;
+/// it keeps the episodes it was held for. Afterwards it, and held
+/// releases for its episodes at its quality or lower, go.
+///
+/// # Errors
+/// [`GrabNowError`].
+pub async fn grab_now(pool: &PgPool, pending: &PendingRelease) -> Result<(), GrabNowError> {
+    use std::collections::HashMap;
+
+    use crate::search::grab::{GrabRequest, ReleaseSource, grab};
+    use crate::search::release_search::{DecisionContext, decide};
+    use crate::search::release_specs::Mode;
+
+    let row = sonarr_db::indexers::indexer(pool, pending.indexer_id)
+        .await?
+        .ok_or_else(|| {
+            GrabNowError::Unavailable("the release's indexer no longer exists".to_owned())
+        })?;
+    let release = release_from_json(&pending.release)
+        .ok_or_else(|| GrabNowError::Unavailable("the held release can't be read".to_owned()))?;
+    let queue = downloads::queue_downloads(pool).await?;
+    let judge = SeriesJudge::load(pool, pending.series_id, &queue)
+        .await?
+        .ok_or_else(|| GrabNowError::Unavailable("the series no longer exists".to_owned()))?;
+    let identities = sonarr_db::library::series_identities(pool).await?;
+    let target = identities
+        .iter()
+        .find(|identity| identity.id == pending.series_id);
+    let judges: HashMap<i32, &SeriesJudge> = HashMap::from([(judge.info.id, &judge)]);
+    let context = DecisionContext {
+        identities: &identities,
+        target,
+        judges: &judges,
+        search: None,
+        mode: Mode::Rss,
+        now: Utc::now(),
+    };
+    let decision = decide(&context, Source::of(&row), release);
+    let two_weeks_ago = Utc::now() - chrono::Duration::days(14);
+    let recent = pending.episode_ids.iter().any(|id| {
+        judge
+            .episodes
+            .get(id)
+            .and_then(sonarr_db::library::EpisodeView::aired_at)
+            .is_some_and(|aired| aired >= two_weeks_ago)
+    });
+    let quality = decision.parsed.as_ref().map(|parsed| parsed.quality);
+    let request = GrabRequest {
+        decision,
+        series_id: pending.series_id,
+        episode_ids: pending.episode_ids.clone(),
+        declared: false,
+        download_client_id: None,
+        series_tags: judge.info.tags.clone(),
+        recent,
+        source: ReleaseSource::Rss,
+    };
+    grab(pool, &request).await.map_err(GrabNowError::Grab)?;
+    downloads::delete_pending_releases(pool, &[pending.id]).await?;
+    if let Some(quality) = quality {
+        drop_grabbed(pool, &judge, &pending.episode_ids, &quality).await?;
+    }
+    tracing::info!(title = %pending.title, "held release grabbed now");
+    Ok(())
+}

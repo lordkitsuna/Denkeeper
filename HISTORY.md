@@ -1097,3 +1097,10 @@ group, scene name; bulk also languages, flags, release type) and delete
 episode files, one or in bulk, with upstream's root folder guard, history
 and the connection event (D50). Tests: the whole route set against the
 spec, including a refused delete on an empty root folder.
+
+## 2026-12-09: Grabbing a held release now (cloud session)
+From the owner's review: `POST /api/v5/queue/grab/{id}` and `/grab/bulk`
+send a release held by a delay profile to a client now, dropping lesser
+held releases for its episodes (D51); Activity > Queue has Grab now on
+held rows. Tests: unknown ids, a held release grabbed with its history and
+the fallback dropped.

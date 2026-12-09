@@ -100,6 +100,10 @@ pub fn router(ui: UiState) -> Router {
             "/activity/queue/{id}/remove",
             routing::post(activity_pages::remove_from_queue),
         )
+        .route(
+            "/activity/queue/{id}/grab",
+            routing::post(activity_pages::grab_from_queue),
+        )
         .route("/activity/history", routing::get(activity_pages::history))
         .route(
             "/activity/blocklist",

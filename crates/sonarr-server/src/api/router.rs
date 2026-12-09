@@ -269,6 +269,11 @@ pub fn router(state: ApiState) -> Router {
             "/api/v5/queue/bulk",
             routing::delete(queue_routes::bulk_delete),
         )
+        .route(
+            "/api/v5/queue/grab/bulk",
+            routing::post(queue_routes::grab_bulk),
+        )
+        .route("/api/v5/queue/grab/{id}", routing::post(queue_routes::grab))
         .route("/api/v5/queue/details", routing::get(queue_routes::details))
         .route("/api/v5/queue/status", routing::get(queue_routes::status))
         .route("/api/v5/queue/{id}", routing::delete(queue_routes::delete))
