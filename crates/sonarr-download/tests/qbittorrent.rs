@@ -425,6 +425,14 @@ async fn logins_are_cookies_renewed_when_refused() {
     client.items().await.unwrap();
     client.items().await.unwrap();
     assert_eq!(setup.fake.lock().unwrap().logins, 1, "the cookie is kept");
+    // A clone (what the server keeps between polls) shares the session.
+    let kept = client.clone();
+    kept.items().await.unwrap();
+    assert_eq!(
+        setup.fake.lock().unwrap().logins,
+        1,
+        "clones share the cookie"
+    );
 
     setup.set("password", json!("wrong"));
     let failures = setup.client().test().await;

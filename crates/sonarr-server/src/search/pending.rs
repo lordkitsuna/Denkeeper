@@ -7,12 +7,13 @@ use serde_json::{Value, json};
 use sonarr_db::downloads::{self, NewPendingRelease, PendingRelease};
 use sonarr_db::indexers::IndexerRow;
 use sonarr_db::sqlx::{self, PgPool};
-use sonarr_indexers::{DownloadProtocol, Flavor, Indexer, IndexerFlags, ReleaseInfo};
+use sonarr_indexers::{DownloadProtocol, Flavor, IndexerFlags, ReleaseInfo};
 use sonarr_parser::language::Language;
 use sonarr_parser::quality::QualityModel;
 use sonarr_parser::title_parser::parse_title;
 use sonarr_profiles::{ProperDownloadTypes, QualityProfile};
 
+use crate::client_cache;
 use crate::search::release_search::{ReleaseDecision, Source};
 use crate::search::series_judge::SeriesJudge;
 
@@ -90,11 +91,14 @@ pub async fn pending_sources(
         let Some(release) = release_from_json(&pending.release) else {
             continue;
         };
-        let minimum_seeders =
-            Indexer::new(&row.definition.implementation, &row.definition.settings)
-                .ok()
-                .filter(|indexer| indexer.flavor() == Flavor::Torznab)
-                .map(|indexer| indexer.settings().minimum_seeders);
+        let minimum_seeders = client_cache::indexer(
+            row.id,
+            &row.definition.implementation,
+            &row.definition.settings,
+        )
+        .ok()
+        .filter(|indexer| indexer.flavor() == Flavor::Torznab)
+        .map(|indexer| indexer.settings().minimum_seeders);
         found.push((
             Source {
                 minimum_seeders,

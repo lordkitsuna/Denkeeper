@@ -1,5 +1,7 @@
 //! [`DownloadClient`]: one configured client, whatever its implementation.
 
+use std::sync::Arc;
+
 use serde_json::Map;
 use serde_json::Value;
 use sonarr_provider::SettingsFailure;
@@ -13,9 +15,11 @@ use crate::transmission::Transmission;
 use crate::{ClientFolders, DownloadClientItem};
 
 /// A client built from its stored definition, with the remote path
-/// mappings for its host (D41).
+/// mappings for its host (D41). Clones share one connection (HTTP client,
+/// session cookie or id), so a caller can keep a client between polls.
+#[derive(Clone)]
 pub struct DownloadClient {
-    inner: Inner,
+    inner: Arc<Inner>,
     host: String,
     mappings: Vec<RemotePathMapping>,
 }
@@ -80,7 +84,11 @@ impl DownloadClient {
         remove_completed_downloads: bool,
     ) -> Result<Self, DownloadClientError> {
         Ok(Self {
-            inner: Inner::new(implementation, settings, remove_completed_downloads)?,
+            inner: Arc::new(Inner::new(
+                implementation,
+                settings,
+                remove_completed_downloads,
+            )?),
             host: settings
                 .get("host")
                 .and_then(Value::as_str)
@@ -105,7 +113,7 @@ impl DownloadClient {
     /// Everything the client holds for sonarr-rs (its category or
     /// directory).
     pub async fn items(&self) -> Result<Vec<DownloadClientItem>, DownloadClientError> {
-        match &self.inner {
+        match self.inner.as_ref() {
             Inner::Transmission(client) => client.items().await,
             Inner::QBittorrent(client) => client.items().await,
             Inner::Sabnzbd(client) => client.items().await,
@@ -124,7 +132,7 @@ impl DownloadClient {
 
     /// Where the client keeps downloads (D15's cleanup list).
     pub async fn folders(&self) -> Result<ClientFolders, DownloadClientError> {
-        match &self.inner {
+        match self.inner.as_ref() {
             Inner::Transmission(client) => client.folders().await,
             Inner::QBittorrent(client) => client.folders().await,
             Inner::Sabnzbd(client) => client.folders().await,
@@ -139,7 +147,7 @@ impl DownloadClient {
 
     /// Adds a download; returns its download id.
     pub async fn add(&self, request: &AddRequest) -> Result<String, DownloadClientError> {
-        match &self.inner {
+        match self.inner.as_ref() {
             Inner::Transmission(client) => client.add(request).await,
             Inner::QBittorrent(client) => client.add(request).await,
             Inner::Sabnzbd(client) => client.add(request).await,
@@ -152,7 +160,7 @@ impl DownloadClient {
         download_id: &str,
         data: RemoveData,
     ) -> Result<(), DownloadClientError> {
-        match &self.inner {
+        match self.inner.as_ref() {
             Inner::Transmission(client) => {
                 client.remove(download_id, data == RemoveData::Delete).await
             }
@@ -166,7 +174,7 @@ impl DownloadClient {
 
     /// Moves the download to the post-import category, where the client has one.
     pub async fn mark_imported(&self, download_id: &str) -> Result<(), DownloadClientError> {
-        match &self.inner {
+        match self.inner.as_ref() {
             Inner::Transmission(client) => client.mark_imported(download_id).await,
             Inner::QBittorrent(client) => client.mark_imported(download_id).await,
             // No post-import category: never asked.
@@ -177,7 +185,7 @@ impl DownloadClient {
     /// Upstream's `Test()`: what stops the client from working. Empty when
     /// it works.
     pub async fn test(&self) -> Vec<SettingsFailure> {
-        match &self.inner {
+        match self.inner.as_ref() {
             Inner::Transmission(client) => client.test().await,
             Inner::QBittorrent(client) => client.test().await,
             Inner::Sabnzbd(client) => client.test().await,

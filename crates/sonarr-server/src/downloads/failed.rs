@@ -14,7 +14,9 @@ use sonarr_db::downloads::{self, TrackedDownload};
 use sonarr_db::history::{HistoryEntry, NewHistory};
 use sonarr_db::library::{self, EpisodeFilter};
 use sonarr_db::sqlx::{self, Connection, PgPool};
-use sonarr_download::{DownloadClient, RemoveData};
+use sonarr_download::RemoveData;
+
+use crate::client_cache;
 
 /// One failed download: its `grabbed` history (newest first, at least one
 /// row) and, when it is in a client, its tracked row.
@@ -265,7 +267,8 @@ async fn remove_from_client(pool: &PgPool, tracked: &TrackedDownload) {
         }
     };
     let definition = &client.definition;
-    let removed = match DownloadClient::new(
+    let removed = match client_cache::download_client(
+        client.id,
         &definition.implementation,
         &definition.settings,
         definition.remove_completed_downloads,

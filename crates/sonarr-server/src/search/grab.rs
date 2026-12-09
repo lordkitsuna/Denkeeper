@@ -13,14 +13,15 @@ use sonarr_db::history::NewHistory;
 use sonarr_db::indexers;
 use sonarr_db::sqlx::PgPool;
 use sonarr_download::{
-    AddRequest, DownloadClient, DownloadSource, SeedGoal, fetch_nzb, fetch_torrent,
-    info_hash_from_magnet, info_hash_from_torrent, validate_nzb,
+    AddRequest, DownloadSource, SeedGoal, fetch_nzb, fetch_torrent, info_hash_from_magnet,
+    info_hash_from_torrent, validate_nzb,
 };
-use sonarr_indexers::{Indexer, NewznabSettings};
+use sonarr_indexers::NewznabSettings;
 use sonarr_parser::language::Language;
 
 use sonarr_notifications::{Event, Notice, NoticeDownload, NoticeRelease};
 
+use crate::client_cache;
 use crate::notifications::notice_builder;
 use crate::search::release_search::ReleaseDecision;
 
@@ -134,7 +135,8 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
     let mut failures = Vec::new();
     for client in &clients {
         let definition = &client.definition;
-        let connection = match DownloadClient::new(
+        let connection = match client_cache::download_client(
+            client.id,
             &definition.implementation,
             &definition.settings,
             definition.remove_completed_downloads,
@@ -261,7 +263,11 @@ async fn seed_goal(pool: &PgPool, decision: &ReleaseDecision) -> Result<SeedGoal
     let Some(row) = indexers::indexer(pool, decision.indexer_id).await? else {
         return Ok(SeedGoal::default());
     };
-    let Ok(indexer) = Indexer::new(&row.definition.implementation, &row.definition.settings) else {
+    let Ok(indexer) = client_cache::indexer(
+        row.id,
+        &row.definition.implementation,
+        &row.definition.settings,
+    ) else {
         return Ok(SeedGoal::default());
     };
     let full_season = decision

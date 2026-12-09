@@ -9,9 +9,10 @@ use sonarr_db::downloads;
 use sonarr_db::indexers;
 use sonarr_db::library;
 use sonarr_db::sqlx::PgPool;
-use sonarr_indexers::{Indexer, ReleaseInfo};
+use sonarr_indexers::ReleaseInfo;
 use tokio::task::JoinSet;
 
+use crate::client_cache;
 use crate::search::grab::ReleaseSource;
 use crate::search::process::process_decisions;
 use crate::search::release_search::{DecisionContext, Source, decide, release_series};
@@ -106,7 +107,11 @@ async fn fetch_feeds(pool: &PgPool) -> Result<Vec<(Source, ReleaseInfo)>, sonarr
         let source = Source::of(&row);
         tasks.spawn(async move {
             let definition = row.definition;
-            let indexer = match Indexer::new(&definition.implementation, &definition.settings) {
+            let indexer = match client_cache::indexer(
+                row.id,
+                &definition.implementation,
+                &definition.settings,
+            ) {
                 Ok(indexer) => indexer,
                 Err(error) => {
                     tracing::warn!(indexer = %definition.name, %error, "indexer can't be built");
