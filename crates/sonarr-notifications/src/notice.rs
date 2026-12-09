@@ -178,6 +178,9 @@ pub struct NoticeFile {
     pub source_path: Option<String>,
     pub custom_formats: Vec<String>,
     pub custom_format_score: i32,
+    /// A renamed file's earlier relative path and path (`Rename`).
+    pub previous_relative_path: Option<String>,
+    pub previous_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

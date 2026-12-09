@@ -272,7 +272,7 @@ pub fn formats_of(
 
 /// Upstream's file input: the scene name, else the original file name, else
 /// the file name, as the release title; the file's group and size.
-fn file_formats(
+pub(crate) fn file_formats(
     profile: &QualityProfile,
     formats: &[CustomFormat],
     file: &FileQuality,

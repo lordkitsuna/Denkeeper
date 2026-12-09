@@ -164,6 +164,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v5/delayprofile/{id}"),
     ("delete", "/api/v5/delayprofile/{id}"),
     ("put", "/api/v5/delayprofile/reorder/{id}"),
+    ("get", "/api/v5/rename"),
+    ("get", "/api/v5/rename/bulk"),
     ("get", "/api/v5/settings/naming"),
     ("get", "/api/v5/settings/naming/{id}"),
     ("put", "/api/v5/settings/naming/{id}"),
@@ -4443,6 +4445,129 @@ async fn imports_are_named_by_the_naming_settings(pool: PgPool) {
             .unwrap();
     assert_eq!(relative, format!("S01/{}", placed[0]));
     assert_eq!(scene.as_deref(), Some(name), "the download's title");
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn files_are_previewed_and_renamed_to_the_naming_settings(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let _receiver = hear_everything(&app).await;
+    let folders = import_folders(&pool, show.series).await;
+    let old = "Season 1/Possible.Agents.S01E03.720p.HDTV.x264-OLD.mkv";
+    write_file(&folders.series.join(old), 1024);
+    sonarr_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+
+    // Renaming off: the scan's file keeps its own name, nothing to do.
+    let none = send(
+        &app,
+        "GET",
+        &format!("/api/v5/rename?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/rename", none.status, &none.body);
+    assert_eq!(none.body, json!([]));
+    let missing = send(&app, "GET", "/api/v5/rename?seriesId=999", None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    let empty = send(&app, "GET", "/api/v5/rename/bulk", None).await;
+    assert_eq!(empty.status, StatusCode::BAD_REQUEST);
+    assert_eq!(empty.body["message"], "seriesIds must be provided");
+
+    let mut naming = send(&app, "GET", "/api/v5/settings/naming", None)
+        .await
+        .body;
+    naming["renameEpisodes"] = json!(true);
+    naming["standardEpisodeFormat"] =
+        json!("{Series Title} - S{season:00}E{episode:00}{ - Release Group}");
+    naming["seasonFolderFormat"] = json!("S{season:00}");
+    let saved = send(&app, "PUT", "/api/v5/settings/naming/1", Some(naming)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let new = "S01/Possible Agents - S01E03 - OLD.mkv";
+    let previews = send(
+        &app,
+        "GET",
+        &format!("/api/v5/rename?seriesId={}&seasonNumber=1", show.series),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/rename", previews.status, &previews.body);
+    assert_eq!(previews.body[0]["existingPath"], old, "{}", previews.body);
+    assert_eq!(previews.body[0]["newPath"], new);
+    assert_eq!(previews.body[0]["episodeNumbers"], json!([3]));
+    let bulk = send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v5/rename/bulk?seriesIds={}&seriesIds=999",
+            show.series
+        ),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/rename/bulk", bulk.status, &bulk.body);
+    assert_eq!(bulk.body.as_array().unwrap().len(), 1);
+    let other_season = send(
+        &app,
+        "GET",
+        &format!("/api/v5/rename?seriesId={}&seasonNumber=2", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(other_season.body, json!([]));
+
+    let file_id = previews.body[0]["episodeFileId"].as_i64().unwrap();
+    let result = sonarr_server::import::rename::rename_series_files(
+        &pool,
+        show.series,
+        Some(&[i32::try_from(file_id).unwrap()]),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(result.renamed, 1);
+    assert!(folders.series.join(new).exists());
+    assert!(
+        !folders.series.join("Season 1").exists(),
+        "the emptied folder is removed"
+    );
+    let relative: String =
+        sqlx::query_scalar("SELECT relative_path FROM episode_files WHERE id = $1")
+            .bind(i32::try_from(file_id).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(relative, new);
+    let history = send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v5/history/series?seriesId={}&eventType=episodeFileRenamed",
+            show.series
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(
+        history.body[0]["data"]["relativePath"], new,
+        "{}",
+        history.body
+    );
+    assert_eq!(history.body[0]["data"]["sourceRelativePath"], old);
+    let events: Vec<(String, Value)> = queued_notices(&pool).await;
+    let (event, notice) = events.last().unwrap();
+    assert_eq!(event, "Rename");
+    assert_eq!(notice["files"][0]["previousRelativePath"], old);
+    let again = send(
+        &app,
+        "GET",
+        &format!("/api/v5/rename?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(again.body, json!([]), "nothing left to rename");
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]

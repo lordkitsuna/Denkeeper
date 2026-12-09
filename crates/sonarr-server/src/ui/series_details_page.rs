@@ -69,6 +69,7 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
         "SeriesSearch" => "Search for monitored episodes queued.",
         "SeasonSearch" => "Season search queued.",
         "EpisodeSearch" => "Episode search queued.",
+        "RenameFiles" => "Renaming queued.",
         "saved" => "Changes saved.",
         "added" => "Series added.",
         _ => return None,

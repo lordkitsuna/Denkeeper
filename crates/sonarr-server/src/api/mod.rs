@@ -26,6 +26,7 @@ mod queue_routes;
 mod release_profile_routes;
 mod release_routes;
 mod remote_path_mapping_routes;
+mod rename_routes;
 mod root_folder_routes;
 mod router;
 mod series_add;

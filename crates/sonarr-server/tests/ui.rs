@@ -78,6 +78,7 @@ fn app_with_ui(
         "CutoffUnmetEpisodeSearch",
         "RssSync",
         "ImportSonarr",
+        "RenameFiles",
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
     }
@@ -430,6 +431,49 @@ async fn add_series(pool: &PgPool, title: &str, monitored: bool) {
     )
     .await
     .unwrap();
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn organize_shows_the_renames_and_queues_them(pool: PgPool) {
+    setup(&pool).await;
+    add_series(&pool, "Kim Possible", true).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let details = signed_in(&app, "GET", "/series/kim-possible", &cookie, None).await;
+    assert!(
+        details
+            .body
+            .contains(r#"href="/series/kim-possible/organize""#),
+        "{}",
+        details.body
+    );
+    let page = signed_in(&app, "GET", "/series/kim-possible/organize", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body.contains("Renaming is off") && page.body.contains("already named"),
+        "{}",
+        page.body
+    );
+    let queued = signed_in(
+        &app,
+        "POST",
+        "/series/kim-possible/organize",
+        &cookie,
+        Some("files=4&files=5"),
+    )
+    .await;
+    assert_eq!(
+        queued.location.as_deref(),
+        Some("/series/kim-possible?notice=RenameFiles"),
+        "{}",
+        queued.body
+    );
+    let body: serde_json::Value =
+        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'RenameFiles'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(body["files"], serde_json::json!([4, 5]), "{body}");
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]

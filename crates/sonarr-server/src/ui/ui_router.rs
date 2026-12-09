@@ -24,6 +24,7 @@ use crate::ui::remote_path_pages;
 use crate::ui::series_details_page;
 use crate::ui::series_edit_page;
 use crate::ui::series_index_page;
+use crate::ui::series_organize_page;
 use crate::ui::settings_pages;
 use crate::ui::sign_in_pages;
 use crate::ui::system_pages;
@@ -78,6 +79,10 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/series/{slug}/command",
             routing::post(series_details_page::run_command),
+        )
+        .route(
+            "/series/{slug}/organize",
+            routing::get(series_organize_page::show).post(series_organize_page::rename),
         )
         .route(
             "/series/{slug}/edit",

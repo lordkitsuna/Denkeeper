@@ -1,5 +1,6 @@
 //! Webhook payloads per event (upstream's `WebhookBase`: `BuildOnGrab`,
-//! `BuildOnDownload`, `BuildOnSeriesAdd`, `BuildOnSeriesDelete`,
+//! `BuildOnDownload`, `BuildOnRenamePayload`, `BuildOnSeriesAdd`,
+//! `BuildOnSeriesDelete`,
 //! `BuildHealthPayload`, `BuildHealthRestoredPayload`), built from a
 //! [`Notice`]. Property names are camelCase and absent values are left out,
 //! as upstream's serializer writes them; `eventType` keeps upstream's
@@ -200,6 +201,22 @@ pub(crate) fn message(notice: &Notice, instance_name: &str) -> Option<Value> {
             payload["downloadStatus"] = json!(notice.download_status);
             payload["downloadStatusMessages"] = json!(notice.status_messages);
         }
+        Event::Rename => {
+            payload["eventType"] = json!("Rename");
+            payload["series"] = series(notice.series.as_ref()?);
+            payload["renamedEpisodeFiles"] = json!(
+                notice
+                    .files
+                    .iter()
+                    .map(|renamed| {
+                        let mut value = file(renamed);
+                        value["previousRelativePath"] = json!(renamed.previous_relative_path);
+                        value["previousPath"] = json!(renamed.previous_path);
+                        value
+                    })
+                    .collect::<Vec<_>>()
+            );
+        }
         Event::SeriesAdd => {
             payload["eventType"] = json!("SeriesAdd");
             payload["series"] = series(notice.series.as_ref()?);
@@ -267,6 +284,26 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_lists_each_file_with_its_old_path() {
+        let mut notice = Notice::new(Event::Rename);
+        notice.series = Some(NoticeSeries::default());
+        notice.files = vec![NoticeFile {
+            id: 4,
+            relative_path: "Season 1/New.mkv".to_owned(),
+            path: "/tv/Show/Season 1/New.mkv".to_owned(),
+            previous_relative_path: Some("Season 1/Old.mkv".to_owned()),
+            previous_path: Some("/tv/Show/Season 1/Old.mkv".to_owned()),
+            ..NoticeFile::default()
+        }];
+        let payload = message(&notice, "sonarr-rs").unwrap();
+        assert_eq!(payload["eventType"], "Rename");
+        let renamed = &payload["renamedEpisodeFiles"][0];
+        assert_eq!(renamed["relativePath"], "Season 1/New.mkv");
+        assert_eq!(renamed["previousRelativePath"], "Season 1/Old.mkv");
+        assert_eq!(renamed["previousPath"], "/tv/Show/Season 1/Old.mkv");
+    }
+
+    #[test]
     fn health_payloads_name_the_level_and_check() {
         let mut notice = Notice::new(Event::HealthRestored);
         notice.health = Some(NoticeHealth {
@@ -294,6 +331,9 @@ mod tests {
 
     #[test]
     fn events_not_ported_yet_send_nothing() {
-        assert!(message(&Notice::new(Event::Rename), "x").is_none());
+        assert!(
+            message(&Notice::new(Event::Rename), "x").is_none(),
+            "no series"
+        );
     }
 }

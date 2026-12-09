@@ -183,6 +183,15 @@ pub(crate) fn message(
             file_delete(settings, notice, instance_name)?
         }
         Event::ManualInteractionRequired => manual_interaction(settings, notice, instance_name),
+        // Upstream's `OnRename`: "Renamed" with the series title.
+        Event::Rename => {
+            let series = notice.series.as_ref()?;
+            return Some(payload(
+                settings,
+                Some("Renamed"),
+                vec![json!({"title": series.title})],
+            ));
+        }
         _ => return None,
     };
     Some(payload(settings, None, vec![embed]))
@@ -717,6 +726,15 @@ mod tests {
             message(&settings("importFields", &[6]), &notice, "x").unwrap()["embeds"][0].clone();
         assert_eq!(embed["description"], "Import Complete");
         assert_eq!(embed["fields"][0]["value"], "1000 MB");
+    }
+
+    #[test]
+    fn a_rename_names_the_series() {
+        let mut notice = Notice::new(Event::Rename);
+        notice.series = Some(series());
+        let sent = message(&Map::new(), &notice, "x").unwrap();
+        assert_eq!(sent["content"], "Renamed");
+        assert_eq!(sent["embeds"][0]["title"], notice.series.unwrap().title);
     }
 
     #[test]
