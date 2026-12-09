@@ -340,6 +340,14 @@ pub async fn series_external_id(
     .await
 }
 
+/// The series whose `title_slug` is `slug` (unique), for the UI's series
+/// pages, which are addressed by slug.
+pub async fn series_id_by_slug(pool: &PgPool, slug: &str) -> Result<Option<i32>, sqlx::Error> {
+    sqlx::query_scalar!("SELECT id FROM series WHERE title_slug = $1", slug)
+        .fetch_optional(pool)
+        .await
+}
+
 /// Ids of the series whose metadata comes from `provider`, in id order.
 pub async fn series_ids_by_provider(
     pool: &PgPool,

@@ -901,6 +901,16 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
     )
     .await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    // Pages are found by slug; an unknown slug is a 404 on every page.
+    for path in [
+        "/series/no-such-series",
+        "/series/no-such-series/edit",
+        "/series/no-such-series/delete",
+        "/series/no-such-series/organize",
+    ] {
+        let missing = signed_in(&app, "GET", path, &cookie, None).await;
+        assert_eq!(missing.status, StatusCode::NOT_FOUND, "{path}");
+    }
     for text in [
         "Series added.",
         "Possible Agents",

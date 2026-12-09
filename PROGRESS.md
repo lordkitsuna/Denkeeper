@@ -34,9 +34,8 @@ The owner's review (2026-12-09) set the order of work, one stacked PR
 each on top of #83 (import list sync, which includes the review's three
 sync fixes): `/api/v5/parse` scoring custom formats (done, #84); one
 HTTP client per download client and indexer, kept until its settings
-change (done, D48); next, series pages looking up the one
-series by its slug instead of loading the library (11 places in
-`src/ui/`); then series delete with `deleteFiles=true` and path change
+change (done, D48); series pages looking up the one series by
+its slug (done); next, series delete with `deleteFiles=true` and path change
 with `moveFiles=true` (both answer 400 now); then `/episodefile`,
 `/queue/grab/{id}`, `/series/editor`; then the missing `/settings/*`
 (general, mediamanagement, indexer, downloadclient, ui). Later:

@@ -83,7 +83,7 @@ pub async fn show(
     Query(query): Query<DetailsQuery>,
 ) -> Response {
     let api = ui.api();
-    let (series, _) = match series_summary::series_by_slug(api, &slug).await {
+    let (series, _) = match series_summary::series_by_slug(&ui, &slug).await {
         Ok(Some(found)) => found,
         Ok(None) => return other_pages::not_found_page(&ui, &viewer, &format!("/series/{slug}")),
         Err(error) => return page_frame::server_error(&error),
@@ -239,7 +239,7 @@ pub async fn monitor_series(
     Form(form): Form<MonitorForm>,
 ) -> Response {
     let api = ui.api();
-    let (series, mut raw) = match series_summary::series_by_slug(api, &slug).await {
+    let (series, mut raw) = match series_summary::series_by_slug(&ui, &slug).await {
         Ok(Some(found)) => found,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return page_frame::server_error(&error),
@@ -263,7 +263,7 @@ pub async fn monitor_season(
     Form(form): Form<MonitorForm>,
 ) -> Response {
     let api = ui.api();
-    let series = match series_summary::series_by_slug(api, &slug).await {
+    let series = match series_summary::series_by_slug(&ui, &slug).await {
         Ok(Some((series, _))) => series,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return page_frame::server_error(&error),
@@ -313,7 +313,7 @@ pub async fn run_command(
     Form(form): Form<CommandForm>,
 ) -> Response {
     let api = ui.api();
-    let series = match series_summary::series_by_slug(api, &slug).await {
+    let series = match series_summary::series_by_slug(&ui, &slug).await {
         Ok(Some((series, _))) => series,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return page_frame::server_error(&error),

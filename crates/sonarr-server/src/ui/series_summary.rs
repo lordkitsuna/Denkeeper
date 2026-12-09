@@ -1,10 +1,13 @@
 //! [`SeriesSummary`]: the parts of the API's series resource the series
 //! pages read, and finding a series by its title slug.
 
+use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::Value;
+use sonarr_db::library;
 
-use crate::ui::api_client::{ApiCallError, ApiClient};
+use crate::ui::api_client::ApiCallError;
+use crate::ui::ui_state::UiState;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,23 +69,34 @@ pub struct NamedItem {
 }
 
 /// The series whose `titleSlug` is `slug`, with its raw resource (to send
-/// back changed in a `PUT`). `Ok(None)` when no series has it.
+/// back changed in a `PUT`). `Ok(None)` when no series has it. The id comes
+/// from the database by the unique slug, then the one series from the API,
+/// rather than the whole library from `/api/v5/series`.
 ///
 /// # Errors
-/// The API failing.
+/// The database or the API failing.
 pub async fn series_by_slug(
-    api: &ApiClient,
+    ui: &UiState,
     slug: &str,
 ) -> Result<Option<(SeriesSummary, Value)>, ApiCallError> {
-    let all: Vec<Value> = api.get("/api/v5/series").await?;
-    for raw in all {
-        if raw["titleSlug"].as_str() == Some(slug) {
-            let summary: SeriesSummary = serde_json::from_value(raw.clone())
-                .map_err(|error| ApiCallError::Unreadable(error.to_string()))?;
-            return Ok(Some((summary, raw)));
-        }
-    }
-    Ok(None)
+    let id = library::series_id_by_slug(&ui.pool, slug)
+        .await
+        .map_err(|error| ApiCallError::Refused {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            message: format!("Database error: {error}"),
+        })?;
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    let raw: Value = match ui.api().get(&format!("/api/v5/series/{id}")).await {
+        Ok(raw) => raw,
+        // Deleted between the two reads.
+        Err(ApiCallError::NotFound) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let summary: SeriesSummary = serde_json::from_value(raw.clone())
+        .map_err(|error| ApiCallError::Unreadable(error.to_string()))?;
+    Ok(Some((summary, raw)))
 }
 
 /// A TMDB poster at a list-sized width (`w185`) instead of the original.

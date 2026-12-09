@@ -45,7 +45,7 @@ pub async fn show(
 ) -> Response {
     let api = ui.api();
     let here = format!("/series/{slug}/organize");
-    let series = match series_summary::series_by_slug(api, &slug).await {
+    let series = match series_summary::series_by_slug(&ui, &slug).await {
         Ok(Some((series, _))) => series,
         Ok(None) => return other_pages::not_found_page(&ui, &viewer, &here),
         Err(error) => return page_frame::server_error(&error),
@@ -86,7 +86,7 @@ pub async fn rename(
     body: Bytes,
 ) -> Response {
     let api = ui.api();
-    let series = match series_summary::series_by_slug(api, &slug).await {
+    let series = match series_summary::series_by_slug(&ui, &slug).await {
         Ok(Some((series, _))) => series,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return page_frame::server_error(&error),
