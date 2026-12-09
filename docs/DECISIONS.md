@@ -882,3 +882,23 @@ and the UI with tags (14c).
   index fails with a 500). Settings > Profiles lists delay profiles in
   order with move up/down, and a form where tags are typed as labels; new
   labels become tags on save.
+
+## D39. More download clients (2026-12-09)
+Step 15: the clients upstream users have most, after the owner's
+Transmission. 15a qBittorrent; 15b the usenet side (grabbing NZBs) with
+SABnzbd; 15c NZBGet.
+- qBittorrent is ported for its Web API v2 (qBittorrent 4.1 and newer):
+  upstream's v1 proxy (qBittorrent 3.x, before 2018) is left out, and an
+  API older than 2.0 fails the test with a version message.
+- Everything else follows upstream's `QBittorrent` and `QBittorrentProxyV2`:
+  the API key (Bearer) or the login cookie, kept and renewed on a 403;
+  upstream's settings, validator and test (category creation, the
+  ratio-removal and queueing checks, the inactive seed time warning);
+  the state table; output paths from `root_path` or `content_path` (API
+  2.6.1+; before that the save path and name stand in, where upstream
+  reads the file list at import time); seed limits on add (API 2.8.1+) or
+  afterwards; move to top, force start and series tags once the torrent
+  is visible; a 409 on add rejects the release; seed limits from the
+  torrent, the global settings and the cached seeding time.
+- The indexer's seed time (`SeedGoal::idle_minutes`) is qBittorrent's
+  seeding or inactive seeding time limit, as upstream's `SeedTime`.

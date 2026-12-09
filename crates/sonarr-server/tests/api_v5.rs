@@ -1934,7 +1934,17 @@ async fn download_clients_are_validated_tested_and_masked(pool: PgPool) {
         schema.status,
         &schema.body,
     );
-    let template = &schema.body[0];
+    let names: Vec<&str> = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|template| template["implementation"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["QBittorrent", "Transmission"]);
+    assert_eq!(schema.body[0]["implementationName"], "qBittorrent");
+    assert_eq!(field(&schema.body[0], "port"), &json!(8080));
+    let template = &schema.body[1];
     assert_eq!(template["implementation"], "Transmission");
     assert_eq!(template["protocol"], "torrent");
     assert_eq!(field(template, "port"), &json!(9091), "{template}");

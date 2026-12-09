@@ -11,6 +11,8 @@ use sonarr_provider::SelectOption;
 use sonarr_provider::SettingsFailure;
 use sonarr_provider::ValueKind;
 
+use crate::settings_rules::{is_valid_host, starts_with_http_url};
+
 /// Upstream's `TransmissionSettings`, read from the stored field values.
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -169,38 +171,6 @@ pub(crate) fn validate(stored: &Map<String, Value>) -> Vec<SettingsFailure> {
         }
     }
     failures
-}
-
-/// Upstream's `IsValidHost`: a name of `[-_a-z0-9.]`, or an IP address
-/// (IPv6 in brackets or bare).
-fn is_valid_host(host: &str) -> bool {
-    if !host.is_empty()
-        && host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    {
-        return true;
-    }
-    let address = host
-        .strip_prefix('[')
-        .and_then(|inner| inner.strip_suffix(']'))
-        .unwrap_or(host);
-    address.parse::<std::net::IpAddr>().is_ok() && (address == host || address.contains(':'))
-}
-
-/// Upstream's URL base rule `^(?!\/?https?://[-_a-z0-9.]+)`, case-insensitive.
-fn starts_with_http_url(url_base: &str) -> bool {
-    let lower = url_base.to_ascii_lowercase();
-    let rest = lower.strip_prefix('/').unwrap_or(&lower);
-    let after = rest
-        .strip_prefix("https://")
-        .or_else(|| rest.strip_prefix("http://"));
-    after.is_some_and(|after| {
-        after
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    })
 }
 
 #[cfg(test)]

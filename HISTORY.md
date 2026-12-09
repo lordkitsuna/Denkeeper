@@ -932,3 +932,16 @@ bypasses, tags; move up/down; remove) and a form
 tags are typed as labels. Tests: the tag API (case, reuse, validation,
 details, in-use refusal) and the UI (list, add, validation, move, edit,
 remove).
+
+## 2026-12-09: Step 15a, qBittorrent (cloud session)
+`sonarr-download` gained `qbittorrent/` (settings and validator, the Web
+API v2 with login cookie or API key, the client: items, folders, add,
+remove, mark imported, test) and `settings_rules.rs` (the host and URL
+base rules Transmission used, now shared). `AddRequest` carries the
+torrent file's name and the series' tag labels;
+`SettingsFailure::warning`; `os_path::is_rooted`. The grab passes both,
+and the Sonarr import brings qBittorrent clients over. Tests: settings,
+versions and form encoding; a fake qBittorrent for states, output paths,
+seed limits, adding by magnet and file (new and old APIs), the 409,
+login cookies, the test's checks, removal, post-import category and
+folders; the schema lists both clients.

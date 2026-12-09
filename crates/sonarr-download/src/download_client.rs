@@ -5,6 +5,7 @@ use serde_json::Value;
 use sonarr_provider::SettingsFailure;
 
 use crate::DownloadClientError;
+use crate::qbittorrent::QBittorrent;
 use crate::transmission::Transmission;
 use crate::{ClientFolders, DownloadClientItem};
 
@@ -12,6 +13,7 @@ use crate::{ClientFolders, DownloadClientItem};
 /// implementation this build has.
 pub enum DownloadClient {
     Transmission(Transmission),
+    QBittorrent(QBittorrent),
 }
 
 /// What to add and how.
@@ -25,6 +27,10 @@ pub struct AddRequest {
     pub recent: bool,
     /// The indexer's seed goals (upstream's `TorrentSeedConfiguration`).
     pub seed: SeedGoal,
+    /// A torrent file's name (`{title}.torrent`).
+    pub file_name: String,
+    /// The series' tag labels, for clients that can tag downloads.
+    pub series_tag_labels: Vec<String>,
 }
 
 /// When the client should stop seeding; `None` leaves the client's own
@@ -32,7 +38,8 @@ pub struct AddRequest {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SeedGoal {
     pub ratio: Option<f64>,
-    /// Minutes idle (Transmission's `seedIdleLimit`).
+    /// The indexer's seed time, minutes (Transmission's `seedIdleLimit`,
+    /// qBittorrent's seeding or inactive seeding time limit).
     pub idle_minutes: Option<i32>,
 }
 
@@ -63,6 +70,12 @@ impl DownloadClient {
                 remove_completed_downloads,
             )?));
         }
+        if implementation.eq_ignore_ascii_case("QBittorrent") {
+            return Ok(Self::QBittorrent(QBittorrent::new(
+                settings,
+                remove_completed_downloads,
+            )?));
+        }
         Err(DownloadClientError::Settings(format!(
             "unknown download client implementation {implementation}"
         )))
@@ -73,6 +86,7 @@ impl DownloadClient {
     pub async fn items(&self) -> Result<Vec<DownloadClientItem>, DownloadClientError> {
         match self {
             Self::Transmission(client) => client.items().await,
+            Self::QBittorrent(client) => client.items().await,
         }
     }
 
@@ -80,6 +94,7 @@ impl DownloadClient {
     pub async fn folders(&self) -> Result<ClientFolders, DownloadClientError> {
         match self {
             Self::Transmission(client) => client.folders().await,
+            Self::QBittorrent(client) => client.folders().await,
         }
     }
 
@@ -87,6 +102,7 @@ impl DownloadClient {
     pub async fn add(&self, request: &AddRequest) -> Result<String, DownloadClientError> {
         match self {
             Self::Transmission(client) => client.add(request).await,
+            Self::QBittorrent(client) => client.add(request).await,
         }
     }
 
@@ -99,6 +115,9 @@ impl DownloadClient {
             Self::Transmission(client) => {
                 client.remove(download_id, data == RemoveData::Delete).await
             }
+            Self::QBittorrent(client) => {
+                client.remove(download_id, data == RemoveData::Delete).await
+            }
         }
     }
 
@@ -106,6 +125,7 @@ impl DownloadClient {
     pub async fn mark_imported(&self, download_id: &str) -> Result<(), DownloadClientError> {
         match self {
             Self::Transmission(client) => client.mark_imported(download_id).await,
+            Self::QBittorrent(client) => client.mark_imported(download_id).await,
         }
     }
 
@@ -114,6 +134,7 @@ impl DownloadClient {
     pub async fn test(&self) -> Vec<SettingsFailure> {
         match self {
             Self::Transmission(client) => client.test().await,
+            Self::QBittorrent(client) => client.test().await,
         }
     }
 }

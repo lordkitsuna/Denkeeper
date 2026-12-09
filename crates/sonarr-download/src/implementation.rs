@@ -5,6 +5,7 @@ use serde_json::Value;
 use sonarr_provider::FieldDefinition;
 use sonarr_provider::SettingsFailure;
 
+use crate::qbittorrent;
 use crate::transmission;
 
 /// Upstream's `DownloadProtocol`.
@@ -59,14 +60,24 @@ impl Implementation {
     }
 }
 
-const IMPLEMENTATIONS: &[Implementation] = &[Implementation {
-    implementation: "Transmission",
-    implementation_name: "Transmission",
-    config_contract: "TransmissionSettings",
-    protocol: DownloadProtocol::Torrent,
-    fields: transmission::fields,
-    validate: transmission::validate,
-}];
+const IMPLEMENTATIONS: &[Implementation] = &[
+    Implementation {
+        implementation: "QBittorrent",
+        implementation_name: "qBittorrent",
+        config_contract: "QBittorrentSettings",
+        protocol: DownloadProtocol::Torrent,
+        fields: qbittorrent::fields,
+        validate: qbittorrent::validate,
+    },
+    Implementation {
+        implementation: "Transmission",
+        implementation_name: "Transmission",
+        config_contract: "TransmissionSettings",
+        protocol: DownloadProtocol::Torrent,
+        fields: transmission::fields,
+        validate: transmission::validate,
+    },
+];
 
 /// Every implementation, ordered by name as upstream's `schema`.
 #[must_use]
