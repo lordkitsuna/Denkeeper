@@ -235,3 +235,118 @@ pub async fn set_episode_file_path(
     .rows_affected()
         > 0)
 }
+
+/// An episode file as `/api/v5/episodefile` shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EpisodeFileRow {
+    pub id: i32,
+    pub series_id: i32,
+    /// The display season of the first episode it holds; 0 when it holds
+    /// none.
+    pub season_number: i32,
+    /// Relative to the series folder.
+    pub relative_path: String,
+    pub size: i64,
+    pub date_added: chrono::DateTime<chrono::Utc>,
+    pub scene_name: Option<String>,
+    pub release_group: Option<String>,
+    pub original_file_path: Option<String>,
+    /// Upstream's `ReleaseType` name (`singleEpisode`).
+    pub release_type: String,
+    pub indexer_flags: i32,
+    /// Sonarr's `QualityModel` JSON.
+    pub quality: Value,
+    /// API v5 `Language` list.
+    pub languages: Value,
+    pub episode_ids: Vec<i32>,
+}
+
+impl EpisodeFileRow {
+    /// What format scoring and the cutoff read.
+    #[must_use]
+    pub fn as_quality(&self) -> FileQuality {
+        FileQuality {
+            id: self.id,
+            quality: self.quality.clone(),
+            release_group: self.release_group.clone(),
+            scene_name: self.scene_name.clone(),
+            original_file_path: self.original_file_path.clone(),
+            relative_path: self.relative_path.clone(),
+            size: self.size,
+            languages: self.languages.clone(),
+            indexer_flags: self.indexer_flags,
+        }
+    }
+}
+
+/// The files of `series_id`, or the files `ids` (either filter may be
+/// `None`), by id.
+pub async fn episode_file_rows(
+    pool: &sqlx::PgPool,
+    series_id: Option<i32>,
+    ids: Option<&[i32]>,
+) -> Result<Vec<EpisodeFileRow>, sqlx::Error> {
+    sqlx::query_as!(
+        EpisodeFileRow,
+        r#"
+        SELECT f.id, f.series_id, f.relative_path, f.size, f.date_added, f.scene_name,
+               f.release_group, f.original_file_path, f.release_type, f.indexer_flags,
+               f.quality, f.languages,
+               coalesce((SELECT min(e.display_season_number) FROM episode_file_coverage c
+                         JOIN episodes e ON e.id = c.episode_id
+                         WHERE c.episode_file_id = f.id), 0) AS "season_number!",
+               coalesce((SELECT array_agg(DISTINCT c.episode_id) FROM episode_file_coverage c
+                         WHERE c.episode_file_id = f.id), '{}') AS "episode_ids!"
+        FROM episode_files f
+        WHERE ($1::int4 IS NULL OR f.series_id = $1)
+          AND ($2::int4[] IS NULL OR f.id = ANY($2))
+        ORDER BY f.id
+        "#,
+        series_id,
+        ids as Option<&[i32]>,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// What a client may change on a file (upstream's `SetQuality` and bulk
+/// `SetPropertiesBulk`); `None` keeps the stored value.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EpisodeFileEdit {
+    pub quality: Option<Value>,
+    pub scene_name: Option<String>,
+    pub release_group: Option<String>,
+    pub languages: Option<Value>,
+    pub indexer_flags: Option<i32>,
+    pub release_type: Option<String>,
+}
+
+/// Applies `edit` to the file; `false` when there is no such file.
+pub async fn update_episode_file(
+    connection: &mut PgConnection,
+    id: i32,
+    edit: &EpisodeFileEdit,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        r#"
+        UPDATE episode_files SET
+            quality = coalesce($2, quality),
+            scene_name = coalesce($3, scene_name),
+            release_group = coalesce($4, release_group),
+            languages = coalesce($5, languages),
+            indexer_flags = coalesce($6, indexer_flags),
+            release_type = coalesce($7, release_type)
+        WHERE id = $1
+        "#,
+        id,
+        edit.quality,
+        edit.scene_name,
+        edit.release_group,
+        edit.languages,
+        edit.indexer_flags,
+        edit.release_type,
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}

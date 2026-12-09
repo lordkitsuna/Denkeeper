@@ -20,9 +20,10 @@ pub use episode::{
     update_episode,
 };
 pub use episode_file::{
-    Coverage, FileQuality, ImportedFile, NewEpisodeFile, StoredFile, delete_episode_files,
-    episode_file_qualities, insert_episode_file, replace_episode_files, series_files,
-    set_episode_file_path,
+    Coverage, EpisodeFileEdit, EpisodeFileRow, FileQuality, ImportedFile, NewEpisodeFile,
+    StoredFile, delete_episode_files, episode_file_qualities, episode_file_rows,
+    insert_episode_file, replace_episode_files, series_files, set_episode_file_path,
+    update_episode_file,
 };
 pub use library_view::{
     EpisodeFilter, EpisodeView, SeasonStatistics, SeasonTypeView, SeasonView, SeriesView,

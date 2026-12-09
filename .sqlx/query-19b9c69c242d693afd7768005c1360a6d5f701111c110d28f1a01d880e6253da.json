@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE episode_files SET\n            quality = coalesce($2, quality),\n            scene_name = coalesce($3, scene_name),\n            release_group = coalesce($4, release_group),\n            languages = coalesce($5, languages),\n            indexer_flags = coalesce($6, indexer_flags),\n            release_type = coalesce($7, release_type)\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Jsonb",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "19b9c69c242d693afd7768005c1360a6d5f701111c110d28f1a01d880e6253da"
+}

@@ -6,6 +6,7 @@ pub mod case_insensitive;
 mod command_resource;
 mod custom_format_resource;
 mod delay_profile_resource;
+mod episode_file_resource;
 mod episode_request;
 mod episode_resource;
 mod error_model;
@@ -42,6 +43,7 @@ pub use custom_format_resource::{
     CustomFormatSpecificationSchema, FieldInput, SpecificationInput,
 };
 pub use delay_profile_resource::{DelayProfileRequest, DelayProfileResource};
+pub use episode_file_resource::{EpisodeFileListResource, EpisodeFileRequest, EpisodeFileResource};
 pub use episode_request::{EpisodesMonitoredRequest, MonitoredRequest};
 pub use episode_resource::EpisodeResource;
 pub use error_model::ErrorModel;

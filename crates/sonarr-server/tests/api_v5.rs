@@ -183,6 +183,12 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v5/delayprofile/reorder/{id}"),
     ("get", "/api/v5/rename"),
     ("get", "/api/v5/rename/bulk"),
+    ("get", "/api/v5/episodefile"),
+    ("put", "/api/v5/episodefile/bulk"),
+    ("delete", "/api/v5/episodefile/bulk"),
+    ("get", "/api/v5/episodefile/{id}"),
+    ("put", "/api/v5/episodefile/{id}"),
+    ("delete", "/api/v5/episodefile/{id}"),
     ("get", "/api/v5/settings/importlist"),
     ("get", "/api/v5/settings/importlist/{id}"),
     ("put", "/api/v5/settings/importlist/{id}"),
@@ -7236,6 +7242,151 @@ async fn series_folders_move_and_are_deleted_on_request(pool: PgPool) {
         std::path::Path::new(&root).is_dir(),
         "its root folder stays"
     );
+}
+
+/// D50: `/api/v5/episodefile` lists, edits and deletes files.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn episode_files_are_listed_edited_and_deleted(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let (_disk, root) = root_folder(&app).await;
+    let series_path = format!("{root}/Possible Agents");
+    sqlx::query("UPDATE series SET path = $1 WHERE id = $2")
+        .bind(&series_path)
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let neither = send(&app, "GET", "/api/v5/episodefile", None).await;
+    assert_eq!(neither.status, StatusCode::BAD_REQUEST);
+    let by_series = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episodefile?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(by_series.status, StatusCode::OK, "{}", by_series.body);
+    spec.check(
+        "get",
+        "/api/v5/episodefile",
+        by_series.status,
+        &by_series.body,
+    );
+    let file = &by_series.body[0];
+    assert_eq!(file["id"], show.file);
+    assert_eq!(file["seasonNumber"], 1);
+    assert_eq!(file["relativePath"], "Season 1/s01e01.mkv");
+    assert_eq!(file["path"], format!("{series_path}/Season 1/s01e01.mkv"));
+    assert_eq!(file["releaseGroup"], "GRP");
+    let by_ids = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episodefile?episodeFileIds={}", show.file),
+        None,
+    )
+    .await;
+    assert_eq!(by_ids.body, by_series.body);
+    let unknown_series = send(&app, "GET", "/api/v5/episodefile?seriesId=999", None).await;
+    assert_eq!(unknown_series.status, StatusCode::NOT_FOUND);
+    let path = format!("/api/v5/episodefile/{}", show.file);
+    let one = send(&app, "GET", &path, None).await;
+    spec.check("get", "/api/v5/episodefile/{id}", one.status, &one.body);
+    assert_eq!(&one.body, file);
+    assert_eq!(
+        send(&app, "GET", "/api/v5/episodefile/999", None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+
+    // A single PUT sets quality, group and a scene name that is one.
+    let quality = json!({"quality": {"id": 4, "name": "HDTV-720p", "source": "television", "resolution": 720},
+                         "revision": {"version": 1, "real": 0, "isRepack": false}});
+    let mut edit = one.body.clone();
+    edit["quality"] = quality.clone();
+    edit["releaseGroup"] = json!("NEW");
+    edit["sceneName"] = json!("not a scene name");
+    let saved = send(&app, "PUT", &path, Some(edit.clone())).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check("put", "/api/v5/episodefile/{id}", saved.status, &saved.body);
+    assert_eq!(saved.body["quality"], quality);
+    assert_eq!(saved.body["releaseGroup"], "NEW");
+    assert!(saved.body.get("sceneName").is_none(), "{}", saved.body);
+    edit["sceneName"] = json!("Possible.Agents.S01E01.720p.HDTV.x264-NEW");
+    let scene = send(&app, "PUT", &path, Some(edit)).await;
+    assert_eq!(
+        scene.body["sceneName"],
+        "Possible.Agents.S01E01.720p.HDTV.x264-NEW"
+    );
+
+    // Bulk: languages (never Original), flags, release type.
+    let bulk = send(
+        &app,
+        "PUT",
+        "/api/v5/episodefile/bulk",
+        Some(json!([{
+            "id": show.file,
+            "languages": [{"id": 1, "name": "English"}, {"id": -2, "name": "Original"}],
+            "indexerFlags": 8,
+            "releaseType": "SingleEpisode"
+        }, {"id": 999}])),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::OK, "{}", bulk.body);
+    spec.check("put", "/api/v5/episodefile/bulk", bulk.status, &bulk.body);
+    assert_eq!(bulk.body.as_array().unwrap().len(), 1);
+    assert_eq!(
+        bulk.body[0]["languages"],
+        json!([{"id": 1, "name": "English"}])
+    );
+    assert_eq!(bulk.body[0]["indexerFlags"], 8);
+    assert_eq!(bulk.body[0]["releaseType"], "singleEpisode");
+
+    // Delete: refused while the root folder is empty (an unmounted disk).
+    let refused = send(&app, "DELETE", &path, None).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    std::fs::create_dir_all(format!("{series_path}/Season 1")).unwrap();
+    std::fs::write(format!("{series_path}/Season 1/s01e01.mkv"), b"video").unwrap();
+    let deleted = send(&app, "DELETE", &path, None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    assert!(
+        !std::path::Path::new(&format!("{series_path}/Season 1/s01e01.mkv")).exists(),
+        "the file is gone from disk"
+    );
+    assert_eq!(
+        send(&app, "GET", &path, None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let episode = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode/{}", show.first),
+        None,
+    )
+    .await;
+    assert_eq!(episode.body["hasFile"], false);
+    let (event, reason): (String, Value) = sqlx::query_as(
+        "SELECT event_type::text, data->'reason' FROM history WHERE episode_id = $1",
+    )
+    .bind(show.first)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (event.as_str(), reason),
+        ("episodeFileDeleted", json!("Manual"))
+    );
+    let none_left = send(
+        &app,
+        "DELETE",
+        "/api/v5/episodefile/bulk",
+        Some(json!({"episodeFileIds": [show.file, 999]})),
+    )
+    .await;
+    assert_eq!(none_left.status, StatusCode::NO_CONTENT);
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
