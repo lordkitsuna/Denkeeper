@@ -6075,3 +6075,82 @@ fn delayed_profile_preferring(protocol: &str) -> Value {
     profile["preferredProtocol"] = json!(protocol);
     profile
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn pending_releases_show_in_the_queue_and_can_be_removed(pool: PgPool) {
+    let spec = Spec::load();
+    let (_show, app, transmission, fake) = automatic_setup(&pool).await;
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/delayprofile/1",
+        Some(delayed_profile_preferring("usenet")),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let title = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            fresh_magnet_item("web", title, 1, 5),
+            fresh_magnet_item("hdtv", "Possible.Agents.S01E03.720p.HDTV.x264-GRP", 2, 5),
+        ]);
+    });
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert!(transmission.calls("torrent-add").is_empty());
+
+    let queue = send(
+        &app,
+        "GET",
+        "/api/v5/queue?includeSubresources=episodes",
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/queue", queue.status, &queue.body);
+    assert_eq!(
+        queue.body["totalRecords"], 1,
+        "the fallback isn't listed: {}",
+        queue.body
+    );
+    let item = &queue.body["records"][0];
+    assert_eq!(item["status"], "delay");
+    assert_eq!(item["title"], title);
+    assert_eq!(item["protocol"], "torrent");
+    assert!(
+        item.get("trackedDownloadState").is_none() && item.get("downloadId").is_none(),
+        "{item}"
+    );
+    let eta: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(item["estimatedCompletionTime"].clone()).unwrap();
+    assert!(
+        eta > chrono::Utc::now() + chrono::Duration::minutes(50),
+        "{eta}"
+    );
+    let status = send(&app, "GET", "/api/v5/queue/status", None).await;
+    assert_eq!(status.body["totalCount"], 1);
+
+    // Removing it (blocklisted) drops every held release for S01E03.
+    let id = item["id"].as_i64().unwrap();
+    let removed = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/queue/{id}?removalMethod=removeFromClient&blocklistMethod=blocklistOnly"),
+        None,
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+    assert!(pending_rows(&pool).await.is_empty());
+    let blocked = send(&app, "GET", "/api/v5/blocklist", None).await;
+    assert_eq!(
+        blocked.body["records"][0]["sourceTitle"], title,
+        "{}",
+        blocked.body
+    );
+    assert_eq!(
+        blocked.body["records"][0]["message"],
+        "Pending release manually blocklisted"
+    );
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    assert_eq!(queue.body["totalRecords"], 0);
+}

@@ -635,7 +635,7 @@ impl Placement<'_> {
     }
 }
 
-fn release_type_name(
+pub(crate) fn release_type_name(
     release_type: sonarr_parser::parsed_episode_info::ReleaseType,
 ) -> &'static str {
     use sonarr_parser::parsed_episode_info::ReleaseType;

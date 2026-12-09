@@ -909,3 +909,15 @@ as upstream. Tests: the JSON round trip; an RSS sync that holds two
 releases, keeps them while young, ignores the delay for a user's search
 and grabs the best once old enough; the highest-quality bypass on the
 preferred protocol only.
+
+## 2026-12-08: Step 14c, pending releases in the queue (cloud session)
+`/api/v5/queue`, `/queue/details` and `/queue/status` include held
+releases (not fallbacks), the best per series and episode group, with
+status `delay` or `downloadClientUnavailable`, an estimate from the delay
+and the next RSS sync, and the indexer's download client. `QueueResource`
+fields that only a tracked download has (tracked status and state,
+download id, output path, client) became optional. `DELETE
+/api/v5/queue/{id}` and the bulk delete remove a held release and its
+siblings for the same episodes, blocklisting it when asked. The queue
+page already showed the `delay` status. Test: a held release in the
+queue, its estimate and count, removed with a blocklist entry.

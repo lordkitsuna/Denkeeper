@@ -897,8 +897,10 @@ Upstream: `NzbDrone.Core/Profiles/Delay`, `Download/Pending`,
   bypasses, the oldest pending release) and pending releases kept in the
   database, re-judged at each RSS sync, dropped when something as good is
   grabbed or they're rejected.
-- 14c: pending releases in the queue (status `delay`, removable),
-  `/api/v5/tag`, and Settings > Profiles for delay profiles with tags.
+- 14c (done): pending releases in the queue (status `delay`, removable
+  and blocklistable).
+- 14d: `/api/v5/tag`, and Settings > Profiles for delay profiles with
+  tags.
 
 ## Later steps (order to be confirmed)
 Done: cutoff unmet search (`CutoffUnmetEpisodeSearch`: the Cutoff Unmet

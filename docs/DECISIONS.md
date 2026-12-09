@@ -864,3 +864,13 @@ and the UI with tags (14c).
   backing off left out); one now rejected for good goes, and a grab drops
   held releases for its episodes at its quality or lower. Series and
   indexer deletes take theirs with them.
+- In the queue (14c), as upstream's `GetPendingQueue`: held releases but
+  fallbacks, the best per series and episode group (quality, then the
+  preferred protocol), with the reason as `status` and no tracked state,
+  download id or output path; the estimate is the release's publish time
+  plus the delay, or the next RSS sync when that is later. Queue ids are a
+  31-bit FNV-1a of `pending-{id}` (upstream hashes the same text with
+  SHA-1; ids only need to be stable and distinct). Removing one, as
+  upstream, drops every held release of the series for the same season
+  and episode numbers, blocklisting it first when asked; the status
+  counts include them.
