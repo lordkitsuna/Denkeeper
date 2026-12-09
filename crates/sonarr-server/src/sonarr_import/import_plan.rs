@@ -84,6 +84,7 @@ pub struct ImportPlan {
     pub release_profiles: Vec<PlanItem>,
     pub remote_path_mappings: Vec<PlanItem>,
     pub import_lists: Vec<PlanItem>,
+    pub import_list_exclusions: Vec<PlanItem>,
     /// Sonarr's naming settings replacing ours (D42), when it has them.
     pub naming: Vec<PlanItem>,
     /// Sonarr tables with no counterpart yet, and their row counts.
@@ -104,6 +105,8 @@ pub struct Existing {
     pub download_clients: BTreeSet<String>,
     pub connections: BTreeSet<String>,
     pub import_lists: BTreeSet<String>,
+    /// TVDB ids excluded here (D46).
+    pub excluded_tvdb_ids: BTreeSet<i32>,
     /// Tag labels (lowercase) a delay profile here already uses.
     pub delay_profile_tags: BTreeSet<String>,
     /// Each release profile's [`release_profile_key`].
@@ -277,6 +280,22 @@ pub fn plan_import(
             );
         }
         plan.import_lists.push(item);
+    }
+    let mut excluded = existing.excluded_tvdb_ids.clone();
+    for exclusion in &data.import_list_exclusions {
+        let name = if exclusion.title.trim().is_empty() {
+            format!("TVDB {}", exclusion.tvdb_id)
+        } else {
+            exclusion.title.clone()
+        };
+        let item = if exclusion.tvdb_id <= 0 {
+            PlanItem::skip(name, "it has no TVDB id")
+        } else if !excluded.insert(exclusion.tvdb_id) {
+            PlanItem::skip(name, "sonarr-rs already excludes it")
+        } else {
+            PlanItem::create(name)
+        };
+        plan.import_list_exclusions.push(item);
     }
     for profile in &data.delay_profiles {
         plan.delay_profiles
@@ -473,7 +492,7 @@ impl ImportPlan {
         if let Some(version) = self.schema_version {
             lines.push(format!("Sonarr database at migration {version}"));
         }
-        let sections: [(&str, Vec<&PlanItem>); 14] = [
+        let sections: [(&str, Vec<&PlanItem>); 15] = [
             ("Tags", self.tags.iter().collect()),
             ("Root folders", self.root_folders.iter().collect()),
             (
@@ -497,6 +516,10 @@ impl ImportPlan {
             ),
             ("Naming settings", self.naming.iter().collect()),
             ("Import lists", self.import_lists.iter().collect()),
+            (
+                "Import list exclusions",
+                self.import_list_exclusions.iter().collect(),
+            ),
         ];
         for (title, items) in sections {
             let count = |action| items.iter().filter(|item| item.action == action).count();

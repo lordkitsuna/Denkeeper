@@ -227,13 +227,23 @@ pub async fn show_delete(
     }
 }
 
-/// `POST /series/{slug}/delete`: removes the series; its files stay (the API
-/// refuses `deleteFiles` for now).
+/// The delete page's form.
+#[derive(Debug, Default, Deserialize)]
+pub struct DeleteForm {
+    /// A checkbox: present when ticked.
+    #[serde(default, rename = "addImportListExclusion")]
+    add_import_list_exclusion: Option<String>,
+}
+
+/// `POST /series/{slug}/delete`: removes the series, excluding it from
+/// import lists when asked (D46); its files stay (the API refuses
+/// `deleteFiles` for now).
 pub async fn delete(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
     Extension(client): Extension<ClientInfo>,
     Path(slug): Path<String>,
+    Form(form): Form<DeleteForm>,
 ) -> Response {
     let api = ui.api();
     let series = match series_summary::series_by_slug(api, &slug).await {
@@ -243,7 +253,10 @@ pub async fn delete(
         }
         Err(error) => return page_frame::server_error(&error),
     };
-    let path = format!("/api/v5/series/{}", series.id);
+    let mut path = format!("/api/v5/series/{}", series.id);
+    if form.add_import_list_exclusion.is_some() {
+        path.push_str("?addImportListExclusion=true");
+    }
     match api.send(Method::DELETE, &path, None, Some(&client)).await {
         Ok(_) => Redirect::to(&format!("{}/series", ui.url_base)).into_response(),
         Err(error) => delete_page(&ui, &viewer, &series, Some(error.summary())),

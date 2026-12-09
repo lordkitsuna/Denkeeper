@@ -1031,6 +1031,14 @@ RSS lists (settings, validators, tests, fetching, the Sonarr list's
 actions). Lists are stored in `import_lists` with tags, served at
 `/api/v5/importlist` with their series options, counted in tag details,
 edited in Settings > Import Lists and brought over by the Sonarr import.
-Syncing comes in 16d2. Tests: fetching and parsing each list, the API,
+Syncing comes in 16d3. Tests: fetching and parsing each list, the API,
 the UI and the import.
+
+## 2026-12-09: Step 16d2, import list exclusions (cloud session)
+Exclusions are stored by TVDB id, TMDB id or both, served at
+`/api/v5/importlistexclusion` (paged, upstream's validation, `tmdbId`
+added) and listed on Settings > Import Lists. Deleting a series with
+`addImportListExclusion` (or the delete page's checkbox) excludes it. The
+Sonarr import brings exclusions over. Tests: the API, the UI, series
+delete and the import.
 

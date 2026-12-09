@@ -12,6 +12,7 @@ use crate::ui::assets;
 use crate::ui::cleanup_page;
 use crate::ui::custom_format_pages;
 use crate::ui::delay_profile_pages;
+use crate::ui::exclusion_pages;
 use crate::ui::import_page;
 use crate::ui::live_events;
 use crate::ui::naming_form;
@@ -176,6 +177,22 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/downloadclients/{id}",
             routing::get(provider_pages::edit_download_client),
+        )
+        .route(
+            "/settings/importlists/exclusion/new",
+            routing::get(exclusion_pages::new_exclusion),
+        )
+        .route(
+            "/settings/importlists/exclusion/save",
+            routing::post(exclusion_pages::save_exclusion),
+        )
+        .route(
+            "/settings/importlists/exclusion/{id}",
+            routing::get(exclusion_pages::edit_exclusion),
+        )
+        .route(
+            "/settings/importlists/exclusion/{id}/delete",
+            routing::post(exclusion_pages::delete_exclusion),
         )
         .route(
             "/settings/downloadclients/remotepath/new",

@@ -146,6 +146,8 @@ struct ProvidersPage {
     implementations: Vec<(String, String)>,
     /// Download clients only (D41).
     mappings: Option<Vec<crate::ui::remote_path_pages::MappingRow>>,
+    /// Import lists only (D46).
+    exclusions: Option<Vec<crate::ui::exclusion_pages::ExclusionRow>>,
 }
 
 struct ProviderRow {
@@ -201,8 +203,17 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
     } else {
         None
     };
+    let exclusions = if matches!(kind, ProviderKind::ImportLists) {
+        match crate::ui::exclusion_pages::exclusion_rows(ui).await {
+            Ok(rows) => Some(rows),
+            Err(error) => return page_frame::server_error(&error),
+        }
+    } else {
+        None
+    };
     let page = ProvidersPage {
         mappings,
+        exclusions,
         frame: PageFrame::new(ui, viewer, kind.title(), kind.page()),
         has_priority: kind.has_priority(),
         here: format!("{}{}", ui.url_base, kind.page()),

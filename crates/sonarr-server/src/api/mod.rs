@@ -15,6 +15,7 @@ mod episode_routes;
 mod format_scores;
 pub mod health_routes;
 mod history_routes;
+mod import_list_exclusion_routes;
 mod import_list_provider;
 mod indexer_provider;
 mod log_routes;

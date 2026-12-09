@@ -8,6 +8,8 @@
     {% endif %}
     <p>Remove <strong>{{ title }}</strong> from the library?</p>
     <p class="muted">Its folder stays on disk{% if files > 0 %}, with its {{ files }} episode file(s){% endif %}: {{ path }}</p>
+    <label class="checkbox"><input type="checkbox" name="addImportListExclusion" value="on"> Add List Exclusion</label>
+    <p class="help">Keeps import lists from adding it again.</p>
     <div class="form-actions">
       <a class="button" href="{{ here }}">Cancel</a>
       <button class="button danger" type="submit">Delete</button>

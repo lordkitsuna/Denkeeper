@@ -935,9 +935,12 @@ In the owner's order:
   - 16d1 (done, D45): the lists: the `sonarr-importlists` crate
     (Sonarr, Custom, Plex RSS), `/api/v5/importlist`, Settings > Import
     Lists, the Sonarr import.
-  - 16d2: the sync: `ImportListSync` on its schedule, items matched to
-    TMDB, series added and existing ones tagged, exclusions
-    (`/api/v5/importlistexclusion`, the UI, on series delete),
-    `/api/v5/settings/importlist` with the clean library levels, list
-    status and backoff, the Sonarr import of exclusions.
-  - 16d3: AniList and MyAnimeList (OAuth, id mapping).
+  - 16d2 (done, D46): exclusions: `/api/v5/importlistexclusion`, the
+    exclusions table on Settings > Import Lists, "Add List Exclusion" on
+    series delete, the Sonarr import.
+  - 16d3: the sync: `ImportListSync` on its schedule and after a list
+    is saved, items matched to TMDB, exclusions skipped, series added
+    and existing ones tagged, `/api/v5/settings/importlist` with the
+    clean library levels, list items and status.
+  - Not ported (owner, 2026-12-09): AniList, MyAnimeList and other lists
+    that need a sign-in or ids TMDB can't map.

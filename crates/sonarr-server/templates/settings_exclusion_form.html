@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>{{ frame.title }}</h1></div>
+<div class="content">
+  <form action="{{ action }}" method="post">
+    {% if !errors.is_empty() %}
+    <div class="alert danger" role="alert">{% for error in errors %}<div>{{ error }}</div>{% endfor %}</div>
+    {% endif %}
+    <input type="hidden" name="id" value="{{ id }}">
+    <div class="form-page">
+      <div class="field">
+        <label for="title">Title</label>
+        <input id="title" type="text" name="title" value="{{ title }}">
+        <span class="help">The series' name, for this list.</span>
+      </div>
+      <div class="field">
+        <label for="tmdbId">TMDB ID</label>
+        <input id="tmdbId" type="number" min="0" name="tmdbId" value="{{ tmdb_id }}">
+      </div>
+      <div class="field">
+        <label for="tvdbId">TVDB ID</label>
+        <input id="tvdbId" type="number" min="0" name="tvdbId" value="{{ tvdb_id }}">
+        <span class="help">One of the two IDs is enough.</span>
+      </div>
+    </div>
+    <div class="form-actions form-page">
+      <a class="button" href="{{ back }}">Cancel</a>
+      <button class="button primary" type="submit">Save</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

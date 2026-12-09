@@ -59,5 +59,28 @@
     </div>
   </section>
   {% endif %}
+  {% if let Some(exclusions) = exclusions %}
+  <section class="settings-section">
+    <div class="toolbar"><h2>Import List Exclusions</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/exclusion/new">Add Exclusion</a></div>
+    <p class="help">Series the lists never add. Deleting a series can add it here.</p>
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>Title</th><th>TMDB ID</th><th>TVDB ID</th><th></th></tr></thead>
+      <tbody>
+        {% for exclusion in exclusions %}
+        <tr>
+          <td class="title"><a href="{{ here }}/exclusion/{{ exclusion.id }}">{{ exclusion.title }}</a></td>
+          <td>{{ exclusion.tmdb_id }}</td>
+          <td>{{ exclusion.tvdb_id }}</td>
+          <td class="narrow"><form class="inline" action="{{ here }}/exclusion/{{ exclusion.id }}/delete" method="post"><button class="icon-button" type="submit" title="Remove" aria-label="Remove exclusion of {{ exclusion.title }}">&#10005;</button></form></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="muted">No exclusions.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}

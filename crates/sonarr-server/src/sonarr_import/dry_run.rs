@@ -102,6 +102,11 @@ pub async fn existing(pool: &PgPool) -> Result<Existing, sonarr_db::sqlx::Error>
             .into_iter()
             .map(|row| row.definition.name)
             .collect(),
+        excluded_tvdb_ids: sonarr_db::import_lists::exclusions(pool)
+            .await?
+            .into_iter()
+            .filter_map(|row| row.tvdb_id)
+            .collect(),
         connections: sonarr_db::connections::connections(pool)
             .await?
             .into_iter()

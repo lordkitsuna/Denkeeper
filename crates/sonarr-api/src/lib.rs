@@ -11,6 +11,7 @@ mod episode_resource;
 mod error_model;
 mod health_resource;
 mod history_resource;
+mod import_list_exclusion_resource;
 mod log_file_resource;
 mod naming_settings_resource;
 mod paging_resource;
@@ -45,6 +46,9 @@ pub use episode_resource::EpisodeResource;
 pub use error_model::ErrorModel;
 pub use health_resource::HealthResource;
 pub use history_resource::{HistoryResource, history_event_type};
+pub use import_list_exclusion_resource::{
+    ImportListExclusionBulkResource, ImportListExclusionResource,
+};
 pub use log_file_resource::LogFileResource;
 pub use naming_settings_resource::{NamingExampleResource, NamingSettingsResource};
 pub use paging_resource::PagingResource;

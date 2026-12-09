@@ -137,7 +137,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `profile_pages.rs` (quality profiles, quality titles),
     `delay_profile_pages.rs` (delay profiles with tags; D38),
     `release_profile_pages.rs` (release profiles; D40),
-    `remote_path_pages.rs` (remote path mappings; D41), `naming_form.rs`
+    `remote_path_pages.rs` (remote path mappings; D41), `exclusion_pages.rs`
+    (import list exclusions; D46), `naming_form.rs`
     (the Episode Naming section; D42), `series_organize_page.rs` (Organize;
     D44),
     `custom_format_pages.rs` (formats and their conditions),
@@ -179,6 +180,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `remote_path_mapping_routes.rs` (D41), `naming_routes.rs` (naming
     settings and examples; D42), `rename_routes.rs` (rename previews;
     D44), `import_list_provider.rs` (import lists as providers; D45),
+    `import_list_exclusion_routes.rs` (D46),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
@@ -313,7 +315,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     packed per series and year in `history_archive`, migration 24, read
     together with recent ones); `src/blocklist/`: blocklist rows;
     `src/profiles/`: quality definition, profile (with format scores),
-    custom format, delay profile (D38) and release profile (D40) rows; `src/import_lists/`: import list rows (D45); `src/connections/`: connection rows, the
+    custom format, delay profile (D38) and release profile (D40) rows; `src/import_lists/`: import list rows (D45) and exclusions (D46); `src/connections/`: connection rows, the
     notification outbox, notice data and announced health issues (D37);
     `src/save_provider_error.rs`.
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).

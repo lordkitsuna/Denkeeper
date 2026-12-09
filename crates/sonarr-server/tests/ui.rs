@@ -486,6 +486,79 @@ async fn import_lists_are_added_with_their_series_options(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn import_list_exclusions_are_listed_added_and_removed(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings/importlists", &cookie, None).await;
+    assert!(page.body.contains("No exclusions."), "{}", page.body);
+    let invalid = signed_in(
+        &app,
+        "POST",
+        "/settings/importlists/exclusion/save",
+        &cookie,
+        Some("id=0&title=Nothing&tvdbId=&tmdbId="),
+    )
+    .await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    assert!(
+        invalid.body.contains("must not be empty"),
+        "{}",
+        invalid.body
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/importlists/exclusion/save",
+        &cookie,
+        Some("id=0&title=Breaking+Bad&tvdbId=&tmdbId=1396"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/importlists?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let id: i32 = sqlx::query_scalar("SELECT id FROM import_list_exclusions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let page = signed_in(&app, "GET", "/settings/importlists", &cookie, None).await;
+    assert!(
+        page.body.contains("Breaking Bad") && page.body.contains("1396"),
+        "{}",
+        page.body
+    );
+    let form = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/importlists/exclusion/{id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(form.body.contains(r#"value="1396""#), "{}", form.body);
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/importlists/exclusion/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/settings/importlists?notice=deleted")
+    );
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM import_list_exclusions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
 async fn organize_shows_the_renames_and_queues_them(pool: PgPool) {
     setup(&pool).await;
     add_series(&pool, "Kim Possible", true).await;
@@ -912,10 +985,15 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
         "POST",
         "/series/possible-agents/delete",
         &cookie,
-        Some(""),
+        Some("addImportListExclusion=on"),
     )
     .await;
     assert_eq!(reply.location.as_deref(), Some("/series"));
+    let excluded: Vec<String> = sqlx::query_scalar("SELECT title FROM import_list_exclusions")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(excluded, ["Possible Agents"]);
     assert_eq!(api_json(&app, "/api/v5/series").await, json!([]));
     let gone = signed_in(&app, "GET", "/series/possible-agents", &cookie, None).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
