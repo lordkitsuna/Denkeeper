@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::delay_profile_pages::{field, number, posted, tag_labels};
+use crate::ui::page_frame;
 use crate::ui::ui_state::UiState;
 
 /// The clean library levels with upstream's labels.
@@ -44,7 +45,7 @@ pub async fn list_sync_section(ui: &UiState) -> Result<ListSyncSection, ApiCallE
         .into_iter()
         .map(|(id, label)| (id, label, id == tag))
         .collect();
-    tags.sort_by(|left, right| left.1.to_lowercase().cmp(&right.1.to_lowercase()));
+    tags.sort_by_key(|(_, label, _)| label.to_lowercase());
     Ok(ListSyncSection {
         levels: LEVELS
             .iter()
@@ -87,7 +88,7 @@ pub async fn save_list_sync(
     {
         Ok(_) => back(&ui, "saved"),
         Err(ApiCallError::Validation(_)) => back(&ui, "synctag"),
-        Err(error) => crate::ui::page_frame::server_error(&error),
+        Err(error) => page_frame::server_error(&error),
     }
 }
 
@@ -104,6 +105,6 @@ pub async fn run_list_sync(
         .await
     {
         Ok(_) => back(&ui, "syncing"),
-        Err(error) => crate::ui::page_frame::server_error(&error),
+        Err(error) => page_frame::server_error(&error),
     }
 }

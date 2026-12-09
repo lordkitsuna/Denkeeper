@@ -938,7 +938,7 @@ In the owner's order:
   - 16d2 (done, D46): exclusions: `/api/v5/importlistexclusion`, the
     exclusions table on Settings > Import Lists, "Add List Exclusion" on
     series delete, the Sonarr import.
-  - 16d3: the sync: `ImportListSync` on its schedule and after a list
+  - 16d3 (done, D47): the sync: `ImportListSync` on its schedule and after a list
     is saved, items matched to TMDB, exclusions skipped, series added
     and existing ones tagged, `/api/v5/settings/importlist` with the
     clean library levels, list items and status.

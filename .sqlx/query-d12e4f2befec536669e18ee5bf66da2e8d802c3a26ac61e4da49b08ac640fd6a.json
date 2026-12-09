@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM series_tags WHERE series_id = $1 AND tag_id = ANY($2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d12e4f2befec536669e18ee5bf66da2e8d802c3a26ac61e4da49b08ac640fd6a"
+}

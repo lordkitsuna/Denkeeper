@@ -17,5 +17,5 @@ pub use list_sync::{
     LibrarySeries, ListStatus, ListSyncConfig, StoredItem, add_series_tags, library_series,
     list_items, list_statuses, list_sync_config, mark_lists_cleaned, record_list_failure,
     record_list_synced, remove_series_tags, replace_list_items, save_list_sync_config,
-    unmonitor_series,
+    set_item_tmdb_id, unmonitor_series,
 };

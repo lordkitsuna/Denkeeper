@@ -103,6 +103,31 @@ pub async fn replace_list_items(
     Ok(removed)
 }
 
+/// Records the TMDB id the sync matched an item to on every list holding
+/// it (by its TVDB or IMDb id), so the tag sync and the clean library find the series even
+/// before its refresh stores its other ids. Upstream's items carry the ids
+/// its lookups mapped; sonarr-rs' series only know their TMDB id at first.
+pub async fn set_item_tmdb_id(
+    pool: &PgPool,
+    tvdb_id: i32,
+    imdb_id: Option<&str>,
+    tmdb_id: i32,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"
+        UPDATE import_list_items SET tmdb_id = $3
+        WHERE tmdb_id = 0
+          AND (($1 > 0 AND tvdb_id = $1) OR ($2::text IS NOT NULL AND imdb_id = $2))
+        "#,
+        tvdb_id,
+        imdb_id,
+        tmdb_id,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// A list's status; the default for a list never synced.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ListStatus {

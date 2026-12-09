@@ -16,7 +16,7 @@ use crate::api::api_state::ApiState;
 use crate::api::series_edit::read_body;
 
 /// Upstream's `ListSyncLevelType` names.
-pub(crate) const LEVELS: [&str; 4] = ["disabled", "logOnly", "keepAndUnmonitor", "keepAndTag"];
+const LEVELS: [&str; 4] = ["disabled", "logOnly", "keepAndUnmonitor", "keepAndTag"];
 
 fn resource(id: i32, config: &ListSyncConfig) -> ImportListSettingsResource {
     ImportListSettingsResource {

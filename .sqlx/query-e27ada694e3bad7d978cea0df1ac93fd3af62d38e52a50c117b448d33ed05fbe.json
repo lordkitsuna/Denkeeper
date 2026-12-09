@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO import_list_status (import_list_id, initial_failure, most_recent_failure,\n                                        escalation_level, disabled_till, last_info_sync,\n                                        has_removed_item_since_last_clean)\n        VALUES ($1, $2, $3, $4, $5, $6, $7)\n        ON CONFLICT (import_list_id) DO UPDATE\n        SET initial_failure = EXCLUDED.initial_failure,\n            most_recent_failure = EXCLUDED.most_recent_failure,\n            escalation_level = EXCLUDED.escalation_level,\n            disabled_till = EXCLUDED.disabled_till,\n            last_info_sync = EXCLUDED.last_info_sync,\n            has_removed_item_since_last_clean = EXCLUDED.has_removed_item_since_last_clean\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Timestamptz",
+        "Timestamptz",
+        "Int4",
+        "Timestamptz",
+        "Timestamptz",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e27ada694e3bad7d978cea0df1ac93fd3af62d38e52a50c117b448d33ed05fbe"
+}

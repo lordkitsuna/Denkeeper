@@ -27,7 +27,7 @@ from TMDB, the queue (live progress, remove and blocklist), history and
 blocklist, the Wanted lists (missing, cutoff unmet; with their API
 routes), settings for root folders, sign-in, the account, the API key, indexers,
 download clients, quality profiles, quality titles and custom formats; pages go through the API in process where it has a shape (D30); other pages show "not built
-yet" (D29, D30). Decisions D1 to D44, gotchas G1 to G4.
+yet" (D29, D30). Decisions D1 to D47, gotchas G1 to G4.
 
 ## Next
 Steps 10 (database performance, D34), 11 (import from Sonarr, D35; tested
@@ -55,5 +55,11 @@ folders named by the settings; 16c3 done, D44: the rename preview,
 import lists (step 16d: 16d1 done, D45: the `sonarr-importlists` crate
 with Sonarr, Custom and Plex RSS lists, `/api/v5/importlist`, Settings >
 Import Lists, the Sonarr import; 16d2 done, D46: exclusions, their API
-and UI, exclusion on series delete, the Sonarr import; 16d3, the sync,
-next).
+and UI, exclusion on series delete, the Sonarr import; 16d3 done, D47:
+`ImportListSync` on its schedule and after a list changes, items
+matched to TMDB and added with the list's options, tags on existing
+series, the clean library and `/api/v5/settings/importlist`). Step 16d
+is complete, and with it the owner's feature list (release profiles,
+remote path mappings, renaming, import lists). Next: ask the owner what
+comes next; a possible easy addition is TMDB lists with our own key
+(a deviation from upstream's OAuth lists, so the owner decides first).

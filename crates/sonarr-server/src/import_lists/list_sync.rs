@@ -194,6 +194,13 @@ async fn process(
                 continue;
             }
         };
+        if item.tmdb_id <= 0
+            && let Ok(id) = i32::try_from(tmdb_id)
+        {
+            import_lists::set_item_tmdb_id(pool, item.tvdb_id, item.imdb_id.as_deref(), id)
+                .await
+                .map_err(database)?;
+        }
         if let Some(series) = in_library(&library, 0, tmdb_id, None) {
             queue_tags(list, series.id, &mut tags_for_existing);
             continue;

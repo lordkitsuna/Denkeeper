@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE import_list_config SET list_sync_level = $1, list_sync_tag = $2 WHERE id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a3d261c3a4886ee05ab8f984f32d5472b955e277a697cda9202e3cfdaaa769ba"
+}
