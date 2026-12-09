@@ -188,17 +188,7 @@ pub async fn update(
         library::display_ordering_kind(&mut transaction, id, season_type).await?;
     }
     if queue_move {
-        library::set_series_pending_path(&mut transaction, id, &new_path).await?;
-        let command = api
-            .registry
-            .new_command(
-                "MoveSeries",
-                json!({"seriesId": id, "sourcePath": stored_path, "destinationPath": new_path}),
-                Priority::Normal,
-                Trigger::Manual,
-            )
-            .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
-        commands::push_in(&mut transaction, &command).await?;
+        queue_move_series(&api, &mut transaction, id, &stored_path, &new_path).await?;
     }
     transaction.commit().await?;
     tracing::info!(series_id = id, "series updated");
@@ -286,4 +276,30 @@ pub async fn update_episodes(
     };
     let views = library::episode_views(&api.pool, &filter).await?;
     Ok(Json(views.iter().map(EpisodeResource::from_view).collect()))
+}
+
+/// Records the move as pending and queues `MoveSeries` in the caller's
+/// transaction (D49); shared with the series editor.
+///
+/// # Errors
+/// The database's, or `MoveSeries` not being registered.
+pub(crate) async fn queue_move_series(
+    api: &ApiState,
+    transaction: &mut sonarr_db::sqlx::PgConnection,
+    id: i32,
+    source: &str,
+    destination: &str,
+) -> Result<(), ApiError> {
+    library::set_series_pending_path(transaction, id, destination).await?;
+    let command = api
+        .registry
+        .new_command(
+            "MoveSeries",
+            json!({"seriesId": id, "sourcePath": source, "destinationPath": destination}),
+            Priority::Normal,
+            Trigger::Manual,
+        )
+        .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
+    commands::push_in(transaction, &command).await?;
+    Ok(())
 }

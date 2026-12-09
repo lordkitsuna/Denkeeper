@@ -183,6 +183,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v5/delayprofile/reorder/{id}"),
     ("get", "/api/v5/rename"),
     ("get", "/api/v5/rename/bulk"),
+    ("put", "/api/v5/series/editor"),
+    ("delete", "/api/v5/series/editor"),
     ("post", "/api/v5/queue/grab/{id}"),
     ("post", "/api/v5/queue/grab/bulk"),
     ("get", "/api/v5/episodefile"),
@@ -7456,6 +7458,149 @@ async fn episode_files_are_listed_edited_and_deleted(pool: PgPool) {
     )
     .await;
     assert_eq!(none_left.status, StatusCode::NO_CONTENT);
+}
+
+/// D52: `/api/v5/series/editor` edits and deletes series in bulk.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn series_are_edited_and_deleted_in_bulk(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let (_old_disk, old_root) = root_folder(&app).await;
+    let (_new_disk, new_root) = root_folder(&app).await;
+    let mut connection = pool.acquire().await.unwrap();
+    let other = library::insert_series(
+        &mut connection,
+        &NewSeries {
+            title: "Other Agents".to_owned(),
+            sort_title: "other agents".to_owned(),
+            clean_title: "otheragents".to_owned(),
+            title_slug: "other-agents".to_owned(),
+            path: format!("{old_root}/Other Agents"),
+            metadata_provider: MetadataProvider::Tmdb,
+            series_type: SeriesType::Standard,
+            quality_profile_id: 1,
+            monitored: true,
+            season_folder: true,
+        },
+    )
+    .await
+    .unwrap();
+    library::set_series_external_id(&mut connection, other, ExternalProvider::Tmdb, "900002")
+        .await
+        .unwrap();
+    drop(connection);
+    sqlx::query("UPDATE series SET path = $1 WHERE id = $2")
+        .bind(format!("{old_root}/Possible Agents"))
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let tags: Vec<i32> =
+        sqlx::query_scalar("INSERT INTO tags (label) VALUES ('a'), ('b') RETURNING id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let ids = json!([show.series, other]);
+    let edit = |body: Value| {
+        let app = app.clone();
+        async move { send(&app, "PUT", "/api/v5/series/editor", Some(body)).await }
+    };
+
+    let invalid = edit(json!({"seriesIds": ids, "rootFolderPath": "/nowhere", "qualityProfileId": 999, "tags": [999]})).await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    let codes: Vec<&str> = invalid
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorCode"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            "RootFolderExistsValidator",
+            "QualityProfileExistsValidator",
+            "TagExistsValidator"
+        ]
+    );
+
+    let changed = edit(
+        json!({"seriesIds": ids, "monitored": false, "seriesType": "anime",
+                               "tags": [tags[0], tags[1]], "applyTags": "add"}),
+    )
+    .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    spec.check(
+        "put",
+        "/api/v5/series/editor",
+        changed.status,
+        &changed.body,
+    );
+    for series in changed.body.as_array().unwrap() {
+        assert_eq!(series["monitored"], false);
+        assert_eq!(series["seriesType"], "anime");
+        assert_eq!(series["tags"], json!(tags));
+        assert_eq!(series["seasonFolder"], true, "untouched");
+    }
+    let removed =
+        edit(json!({"seriesIds": [other], "tags": [tags[0]], "applyTags": "remove"})).await;
+    assert_eq!(removed.body[0]["tags"], json!([tags[1]]));
+    let replaced =
+        edit(json!({"seriesIds": [other], "tags": [tags[0]], "applyTags": "replace"})).await;
+    assert_eq!(replaced.body[0]["tags"], json!([tags[0]]));
+
+    // A new root folder: the path only, the folder name kept.
+    let rooted = edit(json!({"seriesIds": [other], "rootFolderPath": new_root})).await;
+    assert_eq!(rooted.body[0]["path"], format!("{new_root}/Other Agents"));
+    // With moveFiles: a move is queued per series, the path waits.
+    let moving =
+        edit(json!({"seriesIds": [show.series], "rootFolderPath": new_root, "moveFiles": true}))
+            .await;
+    assert_eq!(moving.status, StatusCode::OK, "{}", moving.body);
+    assert_eq!(
+        moving.body[0]["path"],
+        format!("{old_root}/Possible Agents")
+    );
+    assert_eq!(
+        moving.body[0]["pendingPath"],
+        format!("{new_root}/Possible Agents")
+    );
+    let moves: Vec<Value> =
+        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'MoveSeries'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        moves,
+        [
+            json!({"seriesId": show.series, "sourcePath": format!("{old_root}/Possible Agents"),
+                "destinationPath": format!("{new_root}/Possible Agents")})
+        ]
+    );
+
+    let deleted = send(
+        &app,
+        "DELETE",
+        "/api/v5/series/editor",
+        Some(json!({"seriesIds": [other, 999], "addImportListExclusion": true})),
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    let left: Vec<i64> = send(&app, "GET", "/api/v5/series", None)
+        .await
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|series| series["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(left, [i64::from(show.series)]);
+    let excluded: Vec<String> = sqlx::query_scalar("SELECT title FROM import_list_exclusions")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(excluded, ["Other Agents"]);
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
