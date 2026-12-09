@@ -54,4 +54,6 @@ folders named by the settings; 16c3 done, D44: the rename preview,
 `RenameFiles` and `RenameSeries`, the Rename event, Organize), then
 import lists (step 16d: 16d1 done, D45: the `sonarr-importlists` crate
 with Sonarr, Custom and Plex RSS lists, `/api/v5/importlist`, Settings >
-Import Lists, the Sonarr import; 16d2, the sync and exclusions, next).
+Import Lists, the Sonarr import; 16d2 done, D46: exclusions, their API
+and UI, exclusion on series delete, the Sonarr import; 16d3, the sync,
+next).

@@ -1104,8 +1104,9 @@ the rename half of `EpisodeFileMovingService`, the v5
   notices.
 
 ## D45. Import lists, the lists themselves (2026-12-09)
-Step 16d1, the first of three parts of step 16d (16d2: the sync and
-exclusions; 16d3: AniList and MyAnimeList). Upstream's `ImportListFactory`,
+Step 16d1, the first part of step 16d (16d2: exclusions; 16d3: the
+sync). AniList and MyAnimeList need a sign-in and ids TMDB doesn't map,
+so the owner dropped them (2026-12-09), with IMDb. Upstream's `ImportListFactory`,
 the v5 `ImportListController` and Settings > Import Lists.
 - New crate `sonarr-importlists`. Its implementations, with upstream's
   settings, validators, tests and fetching: `SonarrImport` (another
@@ -1114,7 +1115,7 @@ the v5 `ImportListController` and Settings > Import Lists.
   `getLanguageProfiles` actions), `CustomImport` (upstream's JSON list
   of `tvdbId`s) and `PlexRssImport` (a Plex watchlist RSS feed; tvdb,
   imdb and tmdb guids). Items carry every id a list gives; matching them
-  to TMDB (D9) is 16d2's.
+  to TMDB (D9) is 16d3's.
 - Upstream has no IMDb list. Its only RSS list is Plex's watchlist feed,
   so no general RSS list is offered either.
 - `/api/v5/importlist` is a provider route like the others (schema, test,
@@ -1132,5 +1133,29 @@ the v5 `ImportListController` and Settings > Import Lists.
   upstream's enum numbers turned into names, the quality profile and tags
   mapped and the settings validated; a list whose root folder isn't known
   here is skipped. Nothing is fetched yet: lists are only stored until
-  16d2.
+  16d3.
+
+## D46. Import list exclusions (2026-12-09)
+Step 16d2. Upstream's `ImportListExclusion`, its v5 controller, the
+exclusions table under Settings > Import Lists and the delete modal's
+"Add List Exclusion".
+- Upstream keys an exclusion by TVDB id. Series here are TMDB's (D9), so
+  an exclusion holds a TVDB id, a TMDB id or both, each unique, and a
+  title. The resource adds `tmdbId` beside upstream's `tvdbId` (0 when
+  unknown).
+- `/api/v5/importlistexclusion` is upstream's: paged (newest first;
+  sort by `id`, `title`, `tvdbId`, and `tmdbId`), get (404), post (201),
+  put (202), delete and bulk delete (204, unknown ids ignored).
+  Validation: an id (`'Tvdb Id' must not be empty.` when neither is
+  given), not excluded already (`This exclusion has already been
+  added.`), and a title.
+- `DELETE /api/v5/series/{id}?addImportListExclusion=true` excludes the
+  series by its TVDB and TMDB ids and title, in the delete's
+  transaction, unless one of its ids is excluded already.
+- UI: the import lists page lists the exclusions with add, edit and
+  remove; the series delete page has "Add List Exclusion".
+- The Sonarr import brings exclusions over by TVDB id; ones without a
+  TVDB id or already excluded here are skipped.
+- The sync (16d3) will skip a list item when its TVDB or TMDB id is
+  excluded.
 

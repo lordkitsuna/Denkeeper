@@ -36,6 +36,7 @@ pub struct SonarrData {
     pub release_profiles: Vec<SonarrReleaseProfile>,
     pub remote_path_mappings: Vec<SonarrRemotePathMapping>,
     pub import_lists: Vec<SonarrImportList>,
+    pub import_list_exclusions: Vec<SonarrExclusion>,
     /// The naming settings (D42), when Sonarr has its row.
     pub naming: Option<NamingConfig>,
     /// Tables sonarr-rs has no counterpart for yet, with their row counts.
@@ -90,6 +91,13 @@ const MONITOR_TYPES: [&str; 14] = [
     "none",
     "skip",
 ];
+
+/// An import list exclusion (D46): Sonarr keys them by TVDB id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SonarrExclusion {
+    pub tvdb_id: i32,
+    pub title: String,
+}
 
 /// A remote path mapping (D41), as Sonarr saved it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,7 +260,6 @@ pub struct SonarrProvider {
 /// nothing (the default delay profile without delays, metadata writers
 /// that are off) aren't counted.
 const NOT_IMPORTED: &[(&str, &str)] = &[
-    ("ImportListExclusions", "true"),
     ("AutoTagging", "true"),
     ("Metadata", "\"Enable\" = 1"),
     ("History", "true"),
@@ -376,6 +383,12 @@ pub async fn read_sonarr(database: &SonarrDatabase) -> Result<SonarrData, ReadEr
             },
             season_folder: flag(&row, "SeasonFolder"),
             root_folder_path: text(&row, "RootFolderPath").unwrap_or_default(),
+        });
+    }
+    for row in rows(database, "ImportListExclusions", &["Id", "TvdbId", "Title"]).await? {
+        data.import_list_exclusions.push(SonarrExclusion {
+            tvdb_id: int(&row, "TvdbId"),
+            title: text(&row, "Title").unwrap_or_default(),
         });
     }
     for row in rows(

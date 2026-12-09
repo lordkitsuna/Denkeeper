@@ -1,0 +1,67 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, tvdb_id, tmdb_id, title FROM import_list_exclusions\n        ORDER BY\n            CASE WHEN $1 = 'title' AND $2 THEN lower(title) END ASC,\n            CASE WHEN $1 = 'title' AND NOT $2 THEN lower(title) END DESC,\n            CASE WHEN $1 = 'tvdbId' AND $2 THEN tvdb_id END ASC,\n            CASE WHEN $1 = 'tvdbId' AND NOT $2 THEN tvdb_id END DESC,\n            CASE WHEN $1 = 'tmdbId' AND $2 THEN tmdb_id END ASC,\n            CASE WHEN $1 = 'tmdbId' AND NOT $2 THEN tmdb_id END DESC,\n            CASE WHEN $2 THEN id END ASC,\n            CASE WHEN NOT $2 THEN id END DESC\n        LIMIT $3 OFFSET $4\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "import_list_exclusions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tvdb_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "import_list_exclusions",
+            "name": "tvdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "tmdb_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "import_list_exclusions",
+            "name": "tmdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_list_exclusions",
+            "name": "title"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "39ad5b9151fdea5645d0c32546da72e558d73a6c5c9e5cb0cb91a09b847721d8"
+}

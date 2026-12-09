@@ -508,7 +508,8 @@ async fn resolve(tmdb: &TmdbClient, request: &SeriesRequest) -> Result<TvDetails
 
 /// 204; 404 for an unknown series (upstream fails with a 500 there).
 /// `deleteFiles=true` is refused until the disk layer can delete files, rather
-/// than ignored. `addImportListExclusion` waits for import lists.
+/// than ignored. `addImportListExclusion=true` excludes the series from
+/// import lists (D46).
 pub async fn delete(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
@@ -524,6 +525,7 @@ pub async fn delete(
                 .to_owned(),
         ));
     }
+    let exclude = query.bool("addImportListExclusion", false)?;
     // The notice is taken before the series goes, and queued with the
     // delete in one transaction.
     let mut transaction = api.pool.begin().await?;
@@ -534,6 +536,9 @@ pub async fn delete(
         &[],
     )
     .await?;
+    if exclude {
+        sonarr_db::import_lists::exclude_series(&mut transaction, id).await?;
+    }
     if !library::delete_series_in(&mut transaction, id).await? {
         return Err(ApiError::NotFound);
     }

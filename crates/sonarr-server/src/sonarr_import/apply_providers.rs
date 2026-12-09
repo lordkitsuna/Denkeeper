@@ -148,6 +148,26 @@ pub async fn apply_providers(
     apply_connections(pool, data, plan, ids, log).await;
     apply_release_profiles(pool, data, plan, ids, &indexer_ids, log).await;
     apply_import_lists(pool, data, plan, ids, log).await;
+    for (exclusion, item) in data
+        .import_list_exclusions
+        .iter()
+        .zip(&plan.import_list_exclusions)
+    {
+        if item.action != Action::Create {
+            continue;
+        }
+        match sonarr_db::import_lists::insert_exclusion(
+            pool,
+            Some(exclusion.tvdb_id),
+            None,
+            &item.name,
+        )
+        .await
+        {
+            Ok(_) => log.done(format!("Import list exclusion {} added", item.name)),
+            Err(error) => log.failed(format!("import list exclusion {}: {error}", item.name)),
+        }
+    }
     for (mapping, item) in data
         .remote_path_mappings
         .iter()

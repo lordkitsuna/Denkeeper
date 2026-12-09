@@ -382,7 +382,9 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
            VALUES (1, 'My list', 'CustomImport', '{"baseUrl":"https://list.invalid/shows"}',
                    'CustomSettings', 1, '/tv', 8, 1, '[2]', 2, 1, 0, 1),
                   (2, 'Trakt', 'TraktListImport', '{}', 'TraktListSettings', 1, '/tv', 1, 1,
-                   '[]', 0, 1, 1, 0);"#.replace("LOCAL", &local),
+                   '[]', 0, 1, 1, 0);
+           INSERT INTO ImportListExclusions (Id, TvdbId, Title)
+           VALUES (1, 81189, 'Breaking Bad'), (2, 0, 'Nothing');"#.replace("LOCAL", &local),
     ) else {
         return;
     };
@@ -540,6 +542,23 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
     );
     assert!(list.enable_automatic_add && !list.search_for_missing_episodes);
     assert_eq!(list.tags, [ids.tags[&2]]);
+
+    // Import list exclusions (D46): by TVDB id, once.
+    assert_eq!(
+        plan.import_list_exclusions
+            .iter()
+            .map(|item| item.action)
+            .collect::<Vec<_>>(),
+        [Action::Create, Action::Skip]
+    );
+    let exclusions = sonarr_db::import_lists::exclusions(&pool).await.unwrap();
+    assert_eq!(
+        exclusions
+            .iter()
+            .map(|row| (row.tvdb_id, row.title.as_str()))
+            .collect::<Vec<_>>(),
+        [(Some(81189), "Breaking Bad")]
+    );
 
     // Remote path mappings (D41): a local folder missing here is skipped.
     assert_eq!(

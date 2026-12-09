@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH ids AS (\n            SELECT s.title,\n                   (SELECT external_id FROM series_external_ids\n                    WHERE series_id = s.id AND provider = 'tvdb')::int4 AS tvdb_id,\n                   (SELECT external_id FROM series_external_ids\n                    WHERE series_id = s.id AND provider = 'tmdb')::int4 AS tmdb_id\n            FROM series s WHERE s.id = $1\n        )\n        INSERT INTO import_list_exclusions (tvdb_id, tmdb_id, title)\n        SELECT tvdb_id, tmdb_id, title FROM ids\n        WHERE (tvdb_id IS NOT NULL OR tmdb_id IS NOT NULL)\n          AND NOT EXISTS (\n              SELECT 1 FROM import_list_exclusions e\n              WHERE e.tvdb_id = ids.tvdb_id OR e.tmdb_id = ids.tmdb_id\n          )\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dd114c8313d4922bc0e40b386aa88604ca6cdac5e509017f43d36f9f528ff638"
+}

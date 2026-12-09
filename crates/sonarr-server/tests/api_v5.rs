@@ -103,6 +103,12 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/downloadclient/{id}"),
     ("put", "/api/v5/downloadclient/{id}"),
     ("delete", "/api/v5/downloadclient/{id}"),
+    ("get", "/api/v5/importlistexclusion"),
+    ("post", "/api/v5/importlistexclusion"),
+    ("delete", "/api/v5/importlistexclusion/bulk"),
+    ("get", "/api/v5/importlistexclusion/{id}"),
+    ("put", "/api/v5/importlistexclusion/{id}"),
+    ("delete", "/api/v5/importlistexclusion/{id}"),
     ("get", "/api/v5/importlist"),
     ("post", "/api/v5/importlist"),
     ("put", "/api/v5/importlist/bulk"),
@@ -236,6 +242,9 @@ impl Spec {
         // Upstream's spec lists only the base properties of `Command`, but real
         // command bodies carry the command's own arguments too.
         components["schemas"]["Command"]["additionalProperties"] = Value::Bool(true);
+        // Exclusions carry `tmdbId` beside upstream's `tvdbId` (D46).
+        components["schemas"]["ImportListExclusionResource"]["properties"]["tmdbId"] =
+            json!({"type": "integer", "format": "int32"});
         root.insert("components".to_owned(), components);
         let mut root = Value::Object(root);
         to_json_schema(&mut root);
@@ -7077,4 +7086,129 @@ async fn a_usenet_release_goes_to_sabnzbd_as_an_nzb(pool: PgPool) {
         (download_id.as_str(), protocol.as_str()),
         ("SABnzbd_nzo_1", "usenet")
     );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn import_list_exclusions_are_paged_validated_and_added_on_delete(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    let path = "/api/v5/importlistexclusion";
+    let empty = send(&app, "POST", path, Some(json!({"title": ""}))).await;
+    assert_eq!(empty.status, StatusCode::BAD_REQUEST);
+    let messages: Vec<&str> = empty
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorMessage"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        messages,
+        ["'Tvdb Id' must not be empty.", "'Title' must not be empty."]
+    );
+
+    let by_tvdb = send(
+        &app,
+        "POST",
+        path,
+        Some(json!({"tvdbId": 81189, "title": "Breaking Bad"})),
+    )
+    .await;
+    assert_eq!(by_tvdb.status, StatusCode::CREATED, "{}", by_tvdb.body);
+    spec.check("post", path, by_tvdb.status, &by_tvdb.body);
+    let by_tmdb = send(
+        &app,
+        "POST",
+        path,
+        Some(json!({"tmdbId": 1399, "title": "Game of Thrones"})),
+    )
+    .await;
+    assert_eq!(by_tmdb.status, StatusCode::CREATED);
+    assert_eq!(by_tmdb.body["tvdbId"], 0);
+    let again = send(
+        &app,
+        "POST",
+        path,
+        Some(json!({"tvdbId": 81189, "title": "Again"})),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        again.body[0]["errorMessage"],
+        "This exclusion has already been added."
+    );
+
+    // Newest first unless asked.
+    let page = send(&app, "GET", path, None).await;
+    spec.check("get", path, page.status, &page.body);
+    assert_eq!(page.body["totalRecords"], 2);
+    assert_eq!(page.body["records"][0]["title"], "Game of Thrones");
+    let by_title = send(
+        &app,
+        "GET",
+        &format!("{path}?sortKey=title&sortDirection=ascending&pageSize=1"),
+        None,
+    )
+    .await;
+    assert_eq!(by_title.body["records"][0]["title"], "Breaking Bad");
+    assert_eq!(by_title.body["records"].as_array().unwrap().len(), 1);
+
+    let id = by_tvdb.body["id"].as_i64().unwrap();
+    let one = format!("{path}/{id}");
+    let updated = send(
+        &app,
+        "PUT",
+        &one,
+        Some(json!({"tvdbId": 81189, "tmdbId": 1396, "title": "Breaking Bad (2008)"})),
+    )
+    .await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED);
+    spec.check(
+        "put",
+        "/api/v5/importlistexclusion/{id}",
+        updated.status,
+        &updated.body,
+    );
+    let fetched = send(&app, "GET", &one, None).await;
+    spec.check(
+        "get",
+        "/api/v5/importlistexclusion/{id}",
+        fetched.status,
+        &fetched.body,
+    );
+    assert_eq!(fetched.body["tmdbId"], 1396);
+    assert_eq!(
+        send(&app, "GET", &format!("{path}/999"), None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(&app, "DELETE", &one, None).await.status,
+        StatusCode::NO_CONTENT
+    );
+    let bulk = send(
+        &app,
+        "DELETE",
+        &format!("{path}/bulk"),
+        Some(json!({"ids": [by_tmdb.body["id"]]})),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::NO_CONTENT);
+    assert_eq!(send(&app, "GET", path, None).await.body["totalRecords"], 0);
+
+    // Deleting a series can exclude it, by its ids and title.
+    let library = library_with_show(&pool).await;
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!(
+            "/api/v5/series/{}?addImportListExclusion=true",
+            library.series
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let page = send(&app, "GET", path, None).await;
+    assert_eq!(page.body["records"][0]["tmdbId"], SHOW);
+    assert_eq!(page.body["records"][0]["title"], "Possible Agents");
 }
