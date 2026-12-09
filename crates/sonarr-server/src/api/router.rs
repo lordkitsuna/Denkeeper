@@ -7,6 +7,7 @@ use axum::routing;
 use crate::api::api_state::ApiState;
 use crate::api::connection_provider::Connections;
 use crate::api::download_client_provider::DownloadClients;
+use crate::api::import_list_provider::ImportLists;
 use crate::api::indexer_provider::Indexers;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
@@ -72,6 +73,7 @@ pub fn router(state: ApiState) -> Router {
         .merge(provider_router::<Connections>("/api/v5/connection"))
         .merge(provider_router::<DownloadClients>("/api/v5/downloadclient"))
         .merge(provider_router::<Indexers>("/api/v5/indexer"))
+        .merge(provider_router::<ImportLists>("/api/v5/importlist"))
         .route(
             "/api/v5/release",
             routing::get(release_routes::search).post(release_routes::grab_release),

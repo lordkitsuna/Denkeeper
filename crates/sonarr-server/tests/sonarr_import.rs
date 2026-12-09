@@ -374,7 +374,15 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
                                      CustomColonReplacementFormat)
            VALUES (1, 2, 1, '{Series.Title}.S{season:00}E{episode:00}.{Episode.Title}',
                    '{Series Title} - {Air-Date}', 'S{season:00}', '{Series TitleYear}',
-                   '{Series Title} - {absolute:000}', 1, 'Specials', 0, '');"#.replace("LOCAL", &local),
+                   '{Series Title} - {absolute:000}', 1, 'Specials', 0, '');
+           INSERT INTO ImportLists (Id, Name, Implementation, Settings, ConfigContract,
+                                    EnableAutomaticAdd, RootFolderPath, ShouldMonitor,
+                                    QualityProfileId, Tags, SeriesType, SeasonFolder,
+                                    SearchForMissingEpisodes, MonitorNewItems)
+           VALUES (1, 'My list', 'CustomImport', '{"baseUrl":"https://list.invalid/shows"}',
+                   'CustomSettings', 1, '/tv', 8, 1, '[2]', 2, 1, 0, 1),
+                  (2, 'Trakt', 'TraktListImport', '{}', 'TraktListSettings', 1, '/tv', 1, 1,
+                   '[]', 0, 1, 1, 0);"#.replace("LOCAL", &local),
     ) else {
         return;
     };
@@ -509,6 +517,29 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
         naming.colon_replacement,
         sonarr_organizer::ColonReplacement::Delete
     );
+
+    // Import lists (D45): Trakt isn't ported.
+    assert_eq!(
+        plan.import_lists
+            .iter()
+            .map(|item| item.action)
+            .collect::<Vec<_>>(),
+        [Action::Create, Action::Skip]
+    );
+    let lists = sonarr_db::import_lists::import_lists(&pool).await.unwrap();
+    assert_eq!(lists.len(), 1);
+    let list = &lists[0].definition;
+    assert_eq!(list.settings["baseUrl"], "https://list.invalid/shows");
+    assert_eq!(
+        (
+            list.should_monitor.as_str(),
+            list.series_type.as_str(),
+            list.monitor_new_items.as_str()
+        ),
+        ("pilot", "anime", "none")
+    );
+    assert!(list.enable_automatic_add && !list.search_for_missing_episodes);
+    assert_eq!(list.tags, [ids.tags[&2]]);
 
     // Remote path mappings (D41): a local folder missing here is skipped.
     assert_eq!(

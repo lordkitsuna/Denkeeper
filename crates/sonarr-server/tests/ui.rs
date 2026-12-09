@@ -434,6 +434,58 @@ async fn add_series(pool: &PgPool, title: &str, monitored: bool) {
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn import_lists_are_added_with_their_series_options(pool: PgPool) {
+    setup(&pool).await;
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    sqlx::query("INSERT INTO root_folders (path) VALUES ($1)")
+        .bind(&root)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings/importlists", &cookie, None).await;
+    assert!(page.body.contains("Plex Watchlist RSS"), "{}", page.body);
+    let form = signed_in(
+        &app,
+        "GET",
+        "/settings/importlists/new?implementation=CustomImport",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        form.body.contains(r#"name="rootFolderPath""#) && form.body.contains(&root),
+        "{}",
+        form.body
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/importlists/save",
+        &cookie,
+        Some(&format!(
+            "id=0&implementation=CustomImport&name=Mine&seasonFolder=on&rootFolderPath={}&qualityProfileId=1&shouldMonitor=pilot&monitorNewItems=none&seriesType=daily&tagExisting=add&field.baseUrl=https%3A%2F%2Flist.invalid%2Fshows&intent=save",
+            root.replace('/', "%2F")
+        )),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/importlists?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let (monitor, kind): (String, String) =
+        sqlx::query_as("SELECT should_monitor, series_type FROM import_lists")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((monitor.as_str(), kind.as_str()), ("pilot", "daily"));
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
 async fn organize_shows_the_renames_and_queues_them(pool: PgPool) {
     setup(&pool).await;
     add_series(&pool, "Kim Possible", true).await;

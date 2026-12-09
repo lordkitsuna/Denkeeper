@@ -26,7 +26,7 @@ fn details(usage: TagUsage) -> TagDetailsResource {
         id: usage.id,
         label: usage.label,
         delay_profile_ids: usage.delay_profile_ids,
-        import_list_ids: Vec::new(),
+        import_list_ids: usage.import_list_ids,
         notification_ids: usage.connection_ids,
         restriction_ids: usage.release_profile_ids,
         excluded_release_profile_ids: usage.excluded_release_profile_ids,

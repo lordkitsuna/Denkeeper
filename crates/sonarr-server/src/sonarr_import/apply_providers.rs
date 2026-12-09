@@ -147,6 +147,7 @@ pub async fn apply_providers(
     }
     apply_connections(pool, data, plan, ids, log).await;
     apply_release_profiles(pool, data, plan, ids, &indexer_ids, log).await;
+    apply_import_lists(pool, data, plan, ids, log).await;
     for (mapping, item) in data
         .remote_path_mappings
         .iter()
@@ -168,6 +169,65 @@ pub async fn apply_providers(
         }
     }
     Ok(())
+}
+
+/// Import lists (D45) come over without the test a save through the API
+/// runs: a list Sonarr kept is the user's.
+async fn apply_import_lists(
+    pool: &PgPool,
+    data: &SonarrData,
+    plan: &ImportPlan,
+    ids: &IdMap,
+    log: &mut ImportLog,
+) {
+    for (list, item) in data.import_lists.iter().zip(&plan.import_lists) {
+        if item.action != Action::Create {
+            continue;
+        }
+        let Some(implementation) =
+            sonarr_importlists::find_implementation(&list.provider.implementation)
+        else {
+            continue;
+        };
+        let settings = match settings(&list.provider, &implementation.fields(), |settings| {
+            implementation.validate(settings)
+        }) {
+            Ok(settings) => settings,
+            Err(reason) => {
+                log.failed(format!("import list {}: {reason}", list.provider.name));
+                continue;
+            }
+        };
+        let Some(quality_profile_id) = ids.quality_profiles.get(&list.quality_profile_id).copied()
+        else {
+            log.failed(format!(
+                "import list {}: its quality profile wasn't imported",
+                list.provider.name
+            ));
+            continue;
+        };
+        let definition = sonarr_db::import_lists::ImportListDefinition {
+            name: list.provider.name.clone(),
+            implementation: implementation.implementation.to_owned(),
+            config_contract: implementation.config_contract.to_owned(),
+            settings,
+            enable_automatic_add: list.enable_automatic_add,
+            search_for_missing_episodes: list.search_for_missing_episodes,
+            should_monitor: list.should_monitor.to_owned(),
+            monitor_new_items: list.monitor_new_items.to_owned(),
+            quality_profile_id,
+            series_type: list.series_type.to_owned(),
+            season_folder: list.season_folder,
+            root_folder_path: crate::disk::clean_path(&list.root_folder_path),
+            tag_existing: "none".to_owned(),
+            language_id: 1,
+            tags: tags(&list.provider, ids),
+        };
+        match sonarr_db::import_lists::insert_import_list(pool, &definition).await {
+            Ok(_) => log.done(format!("Import list {} added", list.provider.name)),
+            Err(error) => log.failed(format!("import list {}: {error}", list.provider.name)),
+        }
+    }
 }
 
 /// A profile limited to indexers that didn't come keeps the ones that did;

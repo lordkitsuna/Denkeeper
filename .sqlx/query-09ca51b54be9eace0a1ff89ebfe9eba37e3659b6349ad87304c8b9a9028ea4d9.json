@@ -1,0 +1,203 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT c.id, c.name, c.implementation, c.config_contract, c.settings,\n               c.enable_automatic_add, c.search_for_missing_episodes, c.should_monitor,\n               c.monitor_new_items, c.quality_profile_id, c.series_type, c.season_folder,\n               c.root_folder_path, c.tag_existing, c.language_id,\n               coalesce(array_agg(t.tag_id ORDER BY t.tag_id) FILTER (WHERE t.tag_id IS NOT NULL),\n                        '{}') AS \"tags!\"\n        FROM import_lists c\n        LEFT JOIN import_list_tags t ON t.import_list_id = c.id\n        WHERE c.id = $1\n        GROUP BY c.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "import_lists",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_lists",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "implementation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_lists",
+            "name": "implementation"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "config_contract",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_lists",
+            "name": "config_contract"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "settings",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "import_lists",
+            "name": "settings"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "enable_automatic_add",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "import_lists",
+            "name": "enable_automatic_add"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "search_for_missing_episodes",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "import_lists",
+            "name": "search_for_missing_episodes"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "should_monitor",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_lists",
+            "name": "should_monitor"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "monitor_new_items",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_lists",
+            "name": "monitor_new_items"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "quality_profile_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "import_lists",
+            "name": "quality_profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "series_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_lists",
+            "name": "series_type"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "season_folder",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "import_lists",
+            "name": "season_folder"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "root_folder_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_lists",
+            "name": "root_folder_path"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "tag_existing",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_lists",
+            "name": "tag_existing"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "language_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "import_lists",
+            "name": "language_id"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "tags!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "09ca51b54be9eace0a1ff89ebfe9eba37e3659b6349ad87304c8b9a9028ea4d9"
+}

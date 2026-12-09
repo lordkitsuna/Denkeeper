@@ -22,6 +22,14 @@
     {% for field in fields %}
     {% include "field_control.html" %}
     {% endfor %}
+    {% for select in selects %}
+    <div class="field">
+      <label for="{{ select.name }}">{{ select.label }}</label>
+      <select id="{{ select.name }}" name="{{ select.name }}">
+        {% for (value, label, selected) in select.options %}<option value="{{ value }}"{% if *selected %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endfor %}
     {% if let Some(clients) = clients %}
     <div class="field advanced">
       <label for="downloadClientId">Download Client</label>

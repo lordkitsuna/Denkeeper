@@ -1102,3 +1102,35 @@ the rename half of `EpisodeFileMovingService`, the v5
   checkboxes and queues `RenameFiles`; it says when renaming is off.
 - Download imports now report the custom formats they matched in their
   notices.
+
+## D45. Import lists, the lists themselves (2026-12-09)
+Step 16d1, the first of three parts of step 16d (16d2: the sync and
+exclusions; 16d3: AniList and MyAnimeList). Upstream's `ImportListFactory`,
+the v5 `ImportListController` and Settings > Import Lists.
+- New crate `sonarr-importlists`. Its implementations, with upstream's
+  settings, validators, tests and fetching: `SonarrImport` (another
+  Sonarr's `/api/v3/series`, its profile, tag, root folder and language
+  filters, and the `getProfiles`, `getTags`, `getRootFolders` and
+  `getLanguageProfiles` actions), `CustomImport` (upstream's JSON list
+  of `tvdbId`s) and `PlexRssImport` (a Plex watchlist RSS feed; tvdb,
+  imdb and tmdb guids). Items carry every id a list gives; matching them
+  to TMDB (D9) is 16d2's.
+- Upstream has no IMDb list. Its only RSS list is Plex's watchlist feed,
+  so no general RSS list is offered either.
+- `/api/v5/importlist` is a provider route like the others (schema, test,
+  testall, action, bulk) with the series options as top-level fields:
+  `enableAutomaticAdd`, `searchForMissingEpisodes`, `shouldMonitor`,
+  `monitorNewItems`, `qualityProfileId`, `seriesType`, `seasonFolder`,
+  `rootFolderPath`, `tagExisting`, `language`, plus upstream's read-only
+  `listType`, `listOrder` and `minRefreshInterval`. The enums are stored
+  by their API names. Saving checks upstream's rules: an existing root
+  folder, an existing quality profile, a known language.
+- Tags count import lists in `/api/v5/tag/detail`.
+- UI: Settings > Import Lists, with the series options as switches and
+  selects.
+- The Sonarr import brings lists of the three implementations over, with
+  upstream's enum numbers turned into names, the quality profile and tags
+  mapped and the settings validated; a list whose root folder isn't known
+  here is skipped. Nothing is fetched yet: lists are only stored until
+  16d2.
+

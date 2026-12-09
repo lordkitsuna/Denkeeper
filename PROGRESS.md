@@ -52,4 +52,6 @@ builder, `/api/v5/settings/naming` with examples, Settings > Media
 Management, the Sonarr import; 16c2 done, D43: imports and new series
 folders named by the settings; 16c3 done, D44: the rename preview,
 `RenameFiles` and `RenameSeries`, the Rename event, Organize), then
-import lists (step 16d, next).
+import lists (step 16d: 16d1 done, D45: the `sonarr-importlists` crate
+with Sonarr, Custom and Plex RSS lists, `/api/v5/importlist`, Settings >
+Import Lists, the Sonarr import; 16d2, the sync and exclusions, next).
