@@ -41,5 +41,6 @@ bringing connections over. Step 13 is complete. Next, in the order
 agreed with the owner: language and indexer flag conditions (done, D27),
 then delay profiles (step 14, D38, complete: the profiles, the delay with
 pending releases, the queue, the tag API and the UI), then more download
-clients (step 15, D39: 15a qBittorrent and 15b SABnzbd with the usenet
-grab done; next 15c NZBGet).
+clients (step 15, D39, complete: qBittorrent, SABnzbd with the usenet
+grab, NZBGet). The order agreed with the owner is done; next steps need
+the owner's choice.

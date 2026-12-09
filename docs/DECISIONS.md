@@ -918,3 +918,14 @@ SABnzbd; 15c NZBGet.
   page to fix it after the detail. An encrypted download (`ENCRYPTED /`)
   is reported failed with "Encrypted download detected" rather than
   through a separate flag. SABnzbd has no post-import category.
+- NZBGet (15c) follows upstream's `Nzbget` and `NzbgetProxy` for NZBGet 16
+  and newer (2016): `append` with the `drone` parameter as the download
+  id; upstream's legacy paths for NZBGet 12 to 15 are left out, and the
+  test asks for 16.0. Queue and history (the last 60) by category, sizes
+  joined from their 32-bit halves, the time left counting the downloads
+  ahead, upstream's history status rules and message; removal through
+  `editqueue` (queue, else history; NZBGet's own ids for downloads not
+  grabbed here). Upstream also deletes a removed download's files from
+  disk itself; here `GroupFinalDelete` and the cleanup (D15) cover it.
+  The test checks the version, credentials, the category and
+  `KeepHistory`.

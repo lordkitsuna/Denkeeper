@@ -957,3 +957,13 @@ clients over. Tests: settings, version and time parsing, errors, history
 paths; a fake SABnzbd for items, a paused queue, the upload, removal, the
 test's failures and folders; an RSS sync that sends a Newznab release to
 SABnzbd as an NZB and tracks the id SABnzbd gave.
+
+## 2026-12-09: Step 15c, NZBGet (cloud session)
+`sonarr-download` gained `nzbget/` (settings and validator, the JSON-RPC
+with basic auth, the client: items from queue and history, folders from
+the categories, `append` with a `drone` id, removal through `editqueue`,
+the test). Transmission's base64 is shared. The Sonarr import brings
+NZBGet clients over. Tests: size halves, history statuses, category
+folders, drone ids; a fake NZBGet for items, the time left, appending,
+removal by drone or NZBGet id, the test and folders; the schema lists
+four clients. Step 15 is complete.

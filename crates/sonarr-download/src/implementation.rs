@@ -5,6 +5,7 @@ use serde_json::Value;
 use sonarr_provider::FieldDefinition;
 use sonarr_provider::SettingsFailure;
 
+use crate::nzbget;
 use crate::qbittorrent;
 use crate::sabnzbd;
 use crate::transmission;
@@ -62,6 +63,14 @@ impl Implementation {
 }
 
 const IMPLEMENTATIONS: &[Implementation] = &[
+    Implementation {
+        implementation: "Nzbget",
+        implementation_name: "NZBGet",
+        config_contract: "NzbgetSettings",
+        protocol: DownloadProtocol::Usenet,
+        fields: nzbget::fields,
+        validate: nzbget::validate,
+    },
     Implementation {
         implementation: "QBittorrent",
         implementation_name: "qBittorrent",

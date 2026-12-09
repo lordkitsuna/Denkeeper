@@ -5,6 +5,7 @@ use serde_json::Value;
 use sonarr_provider::SettingsFailure;
 
 use crate::DownloadClientError;
+use crate::nzbget::Nzbget;
 use crate::qbittorrent::QBittorrent;
 use crate::sabnzbd::Sabnzbd;
 use crate::transmission::Transmission;
@@ -16,6 +17,7 @@ pub enum DownloadClient {
     Transmission(Transmission),
     QBittorrent(QBittorrent),
     Sabnzbd(Sabnzbd),
+    Nzbget(Nzbget),
 }
 
 /// What to add and how.
@@ -75,6 +77,9 @@ impl DownloadClient {
                 remove_completed_downloads,
             )?));
         }
+        if implementation.eq_ignore_ascii_case("Nzbget") {
+            return Ok(Self::Nzbget(Nzbget::new(settings)?));
+        }
         if implementation.eq_ignore_ascii_case("Sabnzbd") {
             return Ok(Self::Sabnzbd(Sabnzbd::new(settings)?));
         }
@@ -96,6 +101,7 @@ impl DownloadClient {
             Self::Transmission(client) => client.items().await,
             Self::QBittorrent(client) => client.items().await,
             Self::Sabnzbd(client) => client.items().await,
+            Self::Nzbget(client) => client.items().await,
         }
     }
 
@@ -105,6 +111,7 @@ impl DownloadClient {
             Self::Transmission(client) => client.folders().await,
             Self::QBittorrent(client) => client.folders().await,
             Self::Sabnzbd(client) => client.folders().await,
+            Self::Nzbget(client) => client.folders().await,
         }
     }
 
@@ -114,6 +121,7 @@ impl DownloadClient {
             Self::Transmission(client) => client.add(request).await,
             Self::QBittorrent(client) => client.add(request).await,
             Self::Sabnzbd(client) => client.add(request).await,
+            Self::Nzbget(client) => client.add(request).await,
         }
     }
 
@@ -130,6 +138,7 @@ impl DownloadClient {
                 client.remove(download_id, data == RemoveData::Delete).await
             }
             Self::Sabnzbd(client) => client.remove(download_id, data == RemoveData::Delete).await,
+            Self::Nzbget(client) => client.remove(download_id, data == RemoveData::Delete).await,
         }
     }
 
@@ -139,7 +148,7 @@ impl DownloadClient {
             Self::Transmission(client) => client.mark_imported(download_id).await,
             Self::QBittorrent(client) => client.mark_imported(download_id).await,
             // No post-import category: never asked.
-            Self::Sabnzbd(_) => Ok(()),
+            Self::Sabnzbd(_) | Self::Nzbget(_) => Ok(()),
         }
     }
 
@@ -150,6 +159,7 @@ impl DownloadClient {
             Self::Transmission(client) => client.test().await,
             Self::QBittorrent(client) => client.test().await,
             Self::Sabnzbd(client) => client.test().await,
+            Self::Nzbget(client) => client.test().await,
         }
     }
 }

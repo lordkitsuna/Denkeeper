@@ -105,7 +105,7 @@ pub type Resolved = Result<i64, String>;
 /// Indexer implementations sonarr-rs has (D23).
 pub const INDEXERS: &[&str] = &["Newznab", "Torznab"];
 /// Download client implementations sonarr-rs has (D22).
-pub const DOWNLOAD_CLIENTS: &[&str] = &["QBittorrent", "Sabnzbd", "Transmission"];
+pub const DOWNLOAD_CLIENTS: &[&str] = &["Nzbget", "QBittorrent", "Sabnzbd", "Transmission"];
 /// Connection implementations sonarr-rs has (D37).
 pub const CONNECTIONS: &[&str] = &["Discord", "Webhook"];
 
