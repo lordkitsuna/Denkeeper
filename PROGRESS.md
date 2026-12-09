@@ -30,27 +30,13 @@ download clients, quality profiles, quality titles and custom formats; pages go 
 yet" (D29, D30). Decisions D1 to D37, gotchas G1 to G4.
 
 ## Next
-Step 10, the database performance pass (PLAN.md, D34): 10a measured the
-baseline (`docs/db-performance.md`), 10b fixed plans and indexes, 10c history paging, 10d display
-columns on episodes, 10e the Wanted lists in SQL, 10f the series list, 10g cutoff unmet;
-every bench case is within budget. 10h slimmer history rows,
-10i the history archive. Step 10 is complete. Next: step 11, importing
-from Sonarr's SQLite database (D35): 11a reads it, 11b plans it (dry run), 11c
-applies the settings, 11d the library, 11e indexers and download
-clients, 11f `--import-sonarr` on the command line, 11g the
-Settings > Import page: step 11 is complete. Tested on the owner's real
-Sonarr v4 database (528 series): the reader names its columns, the plan
-no longer doubles a year in the title, and only rows that do something
-are reported as not imported; episodes match by a unique title first;
-a stale TMDB id is found again by TVDB or IMDb id. Cutoff unmet search
-is done (`CutoffUnmetEpisodeSearch`, "Search All" on its page). Step 12,
-download folder cleanup (D15): 12a the read-only list, 12b the
-Activity > Cleanup page and removal, 12c1 health checks (D36), 12c2
-D15's folder checks: step 12 is complete. Step 13, connections (D37):
-13a the providers, Discord and Webhook, Settings > Connect; 13b1 the
-outbox, delivery and the first events. Next: 13b2, the other events.
-13a the providers, Discord and Webhook, Settings > Connect. Next: 13b,
-delivering events.
-D15's folder checks: step 12 is complete. Next: the later steps
-(PLAN.md): more download clients, notifications, delay profiles.
-Activity > Cleanup page and removal. Next: 12c, the health checks.
+Steps 10 (database performance, D34), 11 (import from Sonarr, D35; tested
+on the owner's real Sonarr v4 database) and 12 (download folder cleanup,
+D15; health checks, D36) are complete, with cutoff unmet search. Step 13,
+connections (D37): 13a the providers, Discord and Webhook, Settings >
+Connect; 13b1 the outbox, delivery and the first events (grab, import and
+upgrade, series add and delete, health). Next: 13b2, the other events
+(import complete, episode file delete, manual interaction), then 13c, the
+Sonarr import bringing connections over. After step 13, in the order
+agreed with the owner: language and indexer flag conditions, delay
+profiles, more download clients.
