@@ -6,6 +6,7 @@ mod download_client_error;
 mod download_client_item;
 mod implementation;
 mod nzb_fetch;
+mod nzbget;
 mod os_path;
 mod qbittorrent;
 mod sabnzbd;
@@ -15,6 +16,7 @@ mod torrent_info;
 mod transmission;
 
 pub use nzb_fetch::{fetch_nzb, validate_nzb};
+pub use nzbget::Nzbget;
 pub use qbittorrent::QBittorrent;
 pub use sabnzbd::Sabnzbd;
 pub use transmission::Transmission;
