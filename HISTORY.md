@@ -847,3 +847,14 @@ poll, claimed once through migration 30's
 and `common_folder`. Tests: the new embeds and payloads; API tests where
 an import, an upgrade, a disk scan and a blocked pack queue the right
 notices, and one import complete reaches a fake Webhook.
+
+## 2026-12-08: Step 13c, connections in the Sonarr import (cloud session)
+The import reads Sonarr's `Notifications` table (settings flattened as for
+indexers, the `On…` columns as event names, `IncludeHealthWarnings`) and
+plans each connection: Discord and Webhook are created, others skipped
+with a reason, a name sonarr-rs already has left alone. Settings go
+through the API's reading and validation; unsupported events are dropped;
+tags map through the imported tags. No test message is sent. The table
+left the "not imported" list. Tests: the fixture gained a Discord
+connection (tagged, some events on) and a Plex one; the model reads both,
+and the API-level import test checks what comes over.

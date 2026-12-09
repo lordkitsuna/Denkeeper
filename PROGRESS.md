@@ -36,7 +36,7 @@ D15; health checks, D36) are complete, with cutoff unmet search. Step 13,
 connections (D37): 13a the providers, Discord and Webhook, Settings >
 Connect; 13b1 the outbox, delivery and the first events (grab, import and
 upgrade, series add and delete, health); 13b2 the other events (import
-complete, episode file delete, manual interaction). Next: 13c, the Sonarr
-import bringing connections over. After step 13, in the order
+complete, episode file delete, manual interaction); 13c the Sonarr import
+bringing connections over. Step 13 is complete. Next, in the order
 agreed with the owner: language and indexer flag conditions, delay
 profiles, more download clients.

@@ -147,8 +147,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     sonarr-rs has), `apply_settings.rs` (tags, root folders, titles,
     formats, profiles; `IdMap`, `ImportLog`), `episode_match.rs` (Sonarr's
     episodes to ours), `apply_library.rs` (series added and refreshed,
-    monitoring, files), `apply_providers.rs` (indexers and download
-    clients, validated as the API saves them), `import_run.rs` (a whole
+    monitoring, files), `apply_providers.rs` (indexers, download
+    clients and connections, validated as the API saves them), `import_run.rs` (a whole
     import and its report; `--import-sonarr`), `test_fixture.rs` (the owner's v4 schema,
     `tests/fixtures/sonarr-v4-schema.sql`, with sample rows).
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).

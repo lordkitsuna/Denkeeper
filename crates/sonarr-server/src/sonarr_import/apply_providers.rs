@@ -1,4 +1,5 @@
-//! Applying the plan's indexers and download clients (D35, step 11e).
+//! Applying the plan's indexers, download clients (D35, step 11e) and
+//! connections (D37, step 13c).
 //!
 //! Sonarr's settings go through the same reading and validation as a save
 //! through the API (`read_fields`, then the implementation's validator):
@@ -9,6 +10,7 @@
 use std::collections::HashMap;
 
 use serde_json::{Map, Value};
+use sonarr_db::connections::{self, ConnectionDefinition};
 use sonarr_db::downloads::{self, DownloadClientDefinition};
 use sonarr_db::indexers::{self, IndexerDefinition};
 use sonarr_db::sqlx::PgPool;
@@ -128,7 +130,61 @@ pub async fn apply_providers(
             Err(error) => log.failed(format!("indexer {}: {error}", indexer.name)),
         }
     }
+    apply_connections(pool, data, plan, ids, log).await;
     Ok(())
+}
+
+/// Connections come over without the test message a save through the API
+/// sends: the import mustn't post to the owner's channels.
+async fn apply_connections(
+    pool: &PgPool,
+    data: &SonarrData,
+    plan: &ImportPlan,
+    ids: &IdMap,
+    log: &mut ImportLog,
+) {
+    for (connection, item) in data.connections.iter().zip(&plan.connections) {
+        if item.action != Action::Create {
+            continue;
+        }
+        let Some(implementation) =
+            sonarr_notifications::find_implementation(&connection.implementation)
+        else {
+            continue;
+        };
+        let settings = match settings(connection, &implementation.fields(), |settings| {
+            implementation.validate(settings)
+        }) {
+            Ok(settings) => settings,
+            Err(reason) => {
+                log.failed(format!("connection {}: {reason}", connection.name));
+                continue;
+            }
+        };
+        let events = connection
+            .events
+            .iter()
+            .filter(|name| {
+                sonarr_notifications::Event::ALL
+                    .iter()
+                    .any(|event| event.name() == *name && implementation.supports.event(*event))
+            })
+            .cloned()
+            .collect();
+        let definition = ConnectionDefinition {
+            name: connection.name.clone(),
+            implementation: implementation.implementation.to_owned(),
+            config_contract: implementation.config_contract.to_owned(),
+            settings,
+            events,
+            include_health_warnings: connection.include_health_warnings,
+            tags: tags(connection, ids),
+        };
+        match connections::insert_connection(pool, &definition).await {
+            Ok(_) => log.done(format!("Connection {} added", connection.name)),
+            Err(error) => log.failed(format!("connection {}: {error}", connection.name)),
+        }
+    }
 }
 
 fn tags(provider: &SonarrProvider, ids: &IdMap) -> Vec<i32> {

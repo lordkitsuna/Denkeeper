@@ -8,7 +8,7 @@ const SCHEMA: &str = include_str!("../../tests/fixtures/sonarr-v4-schema.sql");
 
 /// Two series: Kim Possible (TMDB id known, one file holding S01E01-E02)
 /// and One Piece (anime, TVDB id only); a tag each, a profile with a
-/// group and a format score, a Torznab indexer and Transmission, a delay
+/// group and a format score, a Torznab indexer and Transmission, Discord and Plex connections, a delay
 /// profile with a delay and one without, and a metadata writer that's off
 /// (only the first is reported as not imported).
 pub const ROWS: &str = r#"
@@ -46,6 +46,11 @@ INSERT INTO DownloadClients (Id, Enable, Name, Implementation, Settings, ConfigC
 VALUES (1, 1, 'Transmission', 'Transmission',
   '{"host":"localhost","port":9091,"useSsl":false,"urlBase":"/transmission/","username":"user","password":"not-a-real-password","tvCategory":"tv-sonarr","recentTvPriority":"last","olderTvPriority":"first","addPaused":false}',
   'TransmissionSettings', 1, 1, 0, '[]');
+INSERT INTO Notifications (Id, Name, OnGrab, OnDownload, Settings, Implementation, ConfigContract, OnUpgrade, Tags, OnRename, OnHealthIssue, IncludeHealthWarnings, OnSeriesDelete, OnEpisodeFileDelete, OnEpisodeFileDeleteForUpgrade)
+VALUES (1, 'Discord', 1, 1,
+  '{"webHookUrl":"https://discord.invalid/api/webhooks/1/not-a-real-token","username":"Sonarr","grabFields":[0,1,2],"importFields":[0,1,2,3],"manualInteractionFields":[0,1,2]}',
+  'Discord', 'DiscordSettings', 1, '[2]', 0, 1, 0, 0, 0, 0),
+ (2, 'Plex', 0, 1, '{}', 'PlexServer', 'PlexServerSettings', 1, '[]', 1, 0, 0, 0, 0, 0);
 INSERT INTO DelayProfiles (Id, EnableUsenet, EnableTorrent, PreferredProtocol, UsenetDelay, TorrentDelay, "Order", Tags)
 VALUES (1, 1, 1, 1, 0, 120, 2147483647, '[]'),
        (2, 1, 1, 1, 0, 0, 1, '[]');
