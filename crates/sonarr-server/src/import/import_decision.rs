@@ -12,7 +12,9 @@ use sonarr_parser::title_parser::parse_path;
 use sonarr_profiles::custom_format::FormatInput;
 
 use crate::import::media_files::{FoundFile, is_sample};
-use crate::search::series_judge::{SeriesJudge, formats_of};
+use crate::search::languages::{file_languages, original_language};
+use crate::search::series_judge::{SeriesJudge, episode_titles, formats_of};
+use sonarr_parser::language::Language;
 
 /// Upstream's `MinimumFreeSpaceWhenImporting` default: 100 MB.
 const MINIMUM_FREE_SPACE: i64 = 100 * 1024 * 1024;
@@ -35,6 +37,10 @@ pub struct FileDecision {
     pub quality: QualityModel,
     pub format_score: i32,
     pub outcome: Outcome,
+    /// Upstream's `LocalEpisode.Languages` (aggregated).
+    pub languages: Vec<Language>,
+    /// The grab's `IndexerFlags`.
+    pub indexer_flags: i32,
 }
 
 impl FileDecision {
@@ -60,6 +66,8 @@ pub struct ImportContext<'a> {
     pub single_file: bool,
     /// Bytes free where the series lives; `None` when unknown.
     pub free_space: Option<i64>,
+    /// The grab's `IndexerFlags` (0 when not grabbed here).
+    pub indexer_flags: i32,
 }
 
 fn reject(file: FoundFile, parsed: Option<ParsedEpisodeInfo>, reason: &str) -> FileDecision {
@@ -70,6 +78,8 @@ fn reject(file: FoundFile, parsed: Option<ParsedEpisodeInfo>, reason: &str) -> F
         quality: QualityModel::new(Quality::UNKNOWN),
         format_score: 0,
         outcome: Outcome::Rejected(vec![reason.to_owned()]),
+        languages: Vec::new(),
+        indexer_flags: 0,
     }
 }
 
@@ -118,7 +128,21 @@ pub fn decide_file(context: &ImportContext<'_>, file: FoundFile) -> FileDecision
         .path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned());
+    let titles = episode_titles(&judge.episodes, &matched.episode_ids());
+    let own_languages = own
+        .as_ref()
+        .map(|own| own.languages.clone())
+        .unwrap_or_default();
+    let download_languages = context
+        .download
+        .map(|download| download.languages.clone())
+        .unwrap_or_default();
+    let original = original_language(judge.info.original_language.as_deref());
+    let languages = file_languages(original, &[&own_languages, &download_languages], &titles);
     let mut input = FormatInput::from_parsed(&parsed, file.size);
+    input.languages = &languages;
+    input.original_language = Some(original);
+    input.indexer_flags = context.indexer_flags;
     input.source = Some(quality.quality.source);
     input.resolution = quality.quality.resolution;
     input.filename = file_name.as_deref();
@@ -147,6 +171,8 @@ pub fn decide_file(context: &ImportContext<'_>, file: FoundFile) -> FileDecision
         quality,
         format_score,
         outcome,
+        languages,
+        indexer_flags: context.indexer_flags,
     }
 }
 

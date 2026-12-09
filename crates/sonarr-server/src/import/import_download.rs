@@ -161,6 +161,11 @@ pub async fn import_download(
             download: download.as_ref(),
             single_file,
             free_space,
+            indexer_flags: grabbed
+                .first()
+                .and_then(|grab| grab.data.get("indexerFlags")?.as_str())
+                .and_then(crate::search::series_judge::indexer_flags_of)
+                .unwrap_or(0),
         };
         pending
             .into_iter()
@@ -455,9 +460,10 @@ impl Placement<'_> {
         let tracked = self.tracked;
         let parsed = decision.parsed.as_ref();
         let quality = json!(decision.quality);
-        let languages = match parsed.map(|parsed| parsed.languages.clone()) {
-            Some(languages) if !languages.is_empty() => json!(languages),
-            _ => json!([Language::UNKNOWN]),
+        let languages = if decision.languages.is_empty() {
+            json!([Language::UNKNOWN])
+        } else {
+            json!(decision.languages)
         };
         let release_group = parsed.and_then(|parsed| parsed.release_group.clone());
         let release_type =
@@ -475,7 +481,7 @@ impl Placement<'_> {
             release_group: release_group.clone(),
             original_file_path: Some(decision.file.path.to_string_lossy().into_owned()),
             release_type: release_type.to_owned(),
-            indexer_flags: 0,
+            indexer_flags: decision.indexer_flags,
             quality: quality.clone(),
             languages: languages.clone(),
             coverage: decision
@@ -543,7 +549,7 @@ impl Placement<'_> {
         put("releaseGroup", release_group.clone());
         put("customFormatScore", Some(decision.format_score.to_string()));
         put("size", Some(decision.file.size.to_string()));
-        put("indexerFlags", Some("0".to_owned()));
+        put("indexerFlags", Some(decision.indexer_flags.to_string()));
         put("releaseType", Some(release_type.to_owned()));
         NewHistory {
             series_id: self.judge.info.id,

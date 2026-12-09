@@ -101,17 +101,7 @@ fn resource(decision: &ReleaseDecision, views: &[EpisodeView], weight: i32) -> R
             episodes.push(view);
         }
     }
-    let mut languages = decision
-        .parsed
-        .as_ref()
-        .map(|parsed| parsed.languages.clone())
-        .unwrap_or_default();
-    let unknown = languages
-        .iter()
-        .all(|language| *language == Language::UNKNOWN);
-    if unknown && !release.languages.is_empty() {
-        languages.clone_from(&release.languages);
-    }
+    let mut languages = decision.languages.clone();
     if languages.is_empty() {
         languages.push(Language::UNKNOWN);
     }

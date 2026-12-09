@@ -91,7 +91,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     releases), `rss_sync.rs`, `search_commands.rs` (episode, season,
     series and missing searches; D10), `indexer_health.rs` (back-off
     around indexer requests; D26), `release_cache.rs` (results kept 30 minutes),
-    `grab.rs` (client choice, torrent or magnet, recording the grab; D23).
+    `grab.rs` (client choice, torrent or magnet, recording the grab; D23),
+    `languages.rs` (upstream's language aggregation, releases and files;
+    D27).
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
     `failed.rs` (failing a download: blocklist, history, redownload; D26),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`

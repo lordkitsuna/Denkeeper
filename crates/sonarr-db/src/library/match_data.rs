@@ -170,6 +170,8 @@ pub struct SeriesSearchInfo {
     /// Minutes; 0 when unknown.
     pub runtime: i32,
     pub monitored: bool,
+    /// TMDB's ISO 639-1 code (`ja`).
+    pub original_language: Option<String>,
 }
 
 /// One series' search info; `None` if there is no such series.
@@ -181,6 +183,7 @@ pub async fn series_search_info(
         r#"
         SELECT s.id, s.title, s.series_type AS "series_type: SeriesType",
                s.quality_profile_id, COALESCE(s.runtime, 0) AS "runtime!", s.monitored,
+               s.original_language,
                array(SELECT t.tag_id FROM series_tags t WHERE t.series_id = s.id ORDER BY t.tag_id) AS "tags!",
                array(SELECT a.title FROM alternate_titles a WHERE a.series_id = s.id ORDER BY a.id) AS "alternate_titles!",
                (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,
@@ -210,6 +213,7 @@ pub async fn series_search_info(
         quality_profile_id: row.quality_profile_id,
         runtime: row.runtime,
         monitored: row.monitored,
+        original_language: row.original_language,
     }))
 }
 

@@ -12,11 +12,13 @@ use sonarr_db::library::{self, EpisodeFilter, EpisodeView, SeriesSearchInfo};
 use sonarr_db::profiles;
 use sonarr_db::sqlx::PgPool;
 use sonarr_matching::library::SeriesLibrary;
+use sonarr_parser::language::Language;
 use sonarr_parser::quality::QualityModel;
 use sonarr_parser::title_parser::parse_title;
 use sonarr_profiles::custom_format::{CustomFormat, FormatInput, matching_formats};
 use sonarr_profiles::{ProperDownloadTypes, QualityProfile};
 
+use crate::search::languages::{original_language, release_languages, stored_languages};
 use crate::search::profile_specs::{self, LatestEvent, Queued, SeriesFacts};
 
 pub struct SeriesJudge {
@@ -51,6 +53,7 @@ impl SeriesJudge {
             return Ok(None);
         };
         let library = library::series_library(pool, series_id).await?;
+        let original = original_language(info.original_language.as_deref());
         let Some(profile) = profiles::quality_profile(pool, info.quality_profile_id).await? else {
             return Err(sonarr_db::sqlx::Error::RowNotFound);
         };
@@ -71,7 +74,7 @@ impl SeriesJudge {
         let mut file_scores = HashMap::new();
         for file in library::episode_file_qualities(pool, series_id).await? {
             let quality = profile_specs::file_quality(&file.quality);
-            let (_, score) = file_formats(&profile, &formats, &file, quality.as_ref());
+            let (_, score) = file_formats(&profile, &formats, &file, quality.as_ref(), original);
             file_scores.insert(file.id, score);
             if let Some(quality) = quality {
                 file_qualities.insert(file.id, quality);
@@ -91,11 +94,12 @@ impl SeriesJudge {
                     .as_deref()
                     .unwrap_or(&tracked.view.title);
                 let parsed = parse_title(title)?;
-                let (_, format_score) = formats_of(
-                    &profile,
-                    &formats,
-                    &FormatInput::from_parsed(&parsed, tracked.view.total_size),
-                );
+                let titles = episode_titles(&episodes, &tracked.episode_ids);
+                let languages = release_languages(&parsed, &[], original, &titles);
+                let mut input = FormatInput::from_parsed(&parsed, tracked.view.total_size);
+                input.languages = &languages;
+                input.original_language = Some(original);
+                let (_, format_score) = formats_of(&profile, &formats, &input);
                 Some(Queued {
                     episode_ids: tracked.episode_ids.clone(),
                     quality: parsed.quality,
@@ -108,7 +112,7 @@ impl SeriesJudge {
             .await?
             .into_iter()
             .filter_map(|event| {
-                let format_score = history_score(&profile, &formats, &event);
+                let format_score = history_score(&profile, &formats, &event, original);
                 Some((
                     event.episode_id,
                     LatestEvent {
@@ -244,6 +248,7 @@ fn file_formats(
     formats: &[CustomFormat],
     file: &FileQuality,
     quality: Option<&QualityModel>,
+    original: Language,
 ) -> (Vec<(i32, String)>, i32) {
     let file_name = |path: &str| path.rsplit(['/', '\\']).next().map(str::to_owned);
     let title = file
@@ -253,6 +258,7 @@ fn file_formats(
         .or_else(|| file.original_file_path.as_deref().and_then(file_name))
         .or_else(|| file_name(&file.relative_path));
     let filename = file_name(&file.relative_path);
+    let languages = stored_languages(&file.languages);
     let input = FormatInput {
         release_title: title.as_deref(),
         filename: filename.as_deref(),
@@ -261,12 +267,20 @@ fn file_formats(
         resolution: quality.map_or(0, |quality| quality.quality.resolution),
         size: file.size,
         release_type: None,
+        languages: &languages,
+        original_language: Some(original),
+        indexer_flags: file.indexer_flags,
     };
     formats_of(profile, formats, &input)
 }
 
 /// A history event's title as a release (its recorded group first).
-fn history_score(profile: &QualityProfile, formats: &[CustomFormat], event: &HistoryEvent) -> i32 {
+fn history_score(
+    profile: &QualityProfile,
+    formats: &[CustomFormat],
+    event: &HistoryEvent,
+    original: Language,
+) -> i32 {
     let Some(mut parsed) = parse_title(&event.source_title) else {
         return 0;
     };
@@ -283,7 +297,54 @@ fn history_score(profile: &QualityProfile, formats: &[CustomFormat], event: &His
         .and_then(serde_json::Value::as_str)
         .and_then(|size| size.parse().ok())
         .unwrap_or(0);
-    formats_of(profile, formats, &FormatInput::from_parsed(&parsed, size)).1
+    // Upstream reads the event's languages; the title's, aggregated, here.
+    let languages = release_languages(&parsed, &[], original, &[]);
+    let mut input = FormatInput::from_parsed(&parsed, size);
+    input.languages = &languages;
+    input.original_language = Some(original);
+    input.indexer_flags = event
+        .data
+        .get("indexerFlags")
+        .and_then(serde_json::Value::as_str)
+        .and_then(indexer_flags_of)
+        .unwrap_or(0);
+    formats_of(profile, formats, &input).1
+}
+
+/// History's `indexerFlags`: a number, or upstream's flag names
+/// (`"Freeleech, Internal"`).
+#[must_use]
+pub fn indexer_flags_of(text: &str) -> Option<i32> {
+    if let Ok(number) = text.trim().parse() {
+        return Some(number);
+    }
+    const NAMES: [(&str, i32); 9] = [
+        ("freeleech", 1),
+        ("halfleech", 2),
+        ("doubleupload", 4),
+        ("internal", 8),
+        ("scene", 16),
+        ("freeleech75", 32),
+        ("freeleech25", 64),
+        ("nuked", 128),
+        ("subtitles", 256),
+    ];
+    text.split(',')
+        .map(|name| {
+            let name = name.trim().to_lowercase();
+            NAMES
+                .iter()
+                .find(|(known, _)| *known == name)
+                .map(|(_, bit)| *bit)
+        })
+        .try_fold(0, |flags, bit| bit.map(|bit| flags | bit))
+}
+
+/// The titles of `ids` among the series' episodes.
+pub fn episode_titles<'a>(episodes: &'a HashMap<i32, EpisodeView>, ids: &[i32]) -> Vec<&'a str> {
+    ids.iter()
+        .filter_map(|id| episodes.get(id)?.title.as_deref())
+        .collect()
 }
 
 impl SeriesJudge {
