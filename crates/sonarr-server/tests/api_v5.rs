@@ -199,6 +199,10 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/settings/general"),
     ("get", "/api/v5/settings/general/{id}"),
     ("put", "/api/v5/settings/general/{id}"),
+    ("get", "/api/v5/diskspace"),
+    ("get", "/api/v5/filesystem"),
+    ("get", "/api/v5/filesystem/type"),
+    ("get", "/api/v5/filesystem/mediafiles"),
     ("get", "/api/v5/settings/ui"),
     ("get", "/api/v5/settings/ui/{id}"),
     ("put", "/api/v5/settings/ui/{id}"),
@@ -8546,4 +8550,152 @@ async fn import_list_exclusions_are_paged_validated_and_added_on_delete(pool: Pg
     let page = send(&app, "GET", path, None).await;
     assert_eq!(page.body["records"][0]["tmdbId"], SHOW);
     assert_eq!(page.body["records"][0]["title"], "Possible Agents");
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn disk_space_lists_the_disks(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool);
+    let disks = send(&app, "GET", "/api/v5/diskspace", None).await;
+    spec.check("get", "/api/v5/diskspace", disks.status, &disks.body);
+    assert_eq!(disks.status, StatusCode::OK);
+    for disk in disks.body.as_array().unwrap() {
+        assert!(disk["path"].as_str().unwrap().starts_with('/'), "{disk}");
+        assert!(disk["totalSpace"].as_i64().unwrap() >= disk["freeSpace"].as_i64().unwrap());
+    }
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn file_system_lists_folders_as_upstream(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool);
+    let disk = tempfile::tempdir().unwrap();
+    let base = disk.path().to_str().unwrap().to_owned();
+    std::fs::create_dir_all(format!("{base}/Shows/Show A/Season 1")).unwrap();
+    std::fs::create_dir(format!("{base}/b-folder")).unwrap();
+    std::fs::create_dir(format!("{base}/@eaDir")).unwrap();
+    std::fs::write(
+        format!("{base}/Shows/Show A/Season 1/Show.A.S01E01.mkv"),
+        b"x",
+    )
+    .unwrap();
+    std::fs::write(format!("{base}/Shows/Show A/notes.txt"), b"notes").unwrap();
+    std::fs::write(format!("{base}/readme"), b"hi").unwrap();
+
+    // Without the trailing slash the query is cut back to its parent.
+    let cut = send(
+        &app,
+        "GET",
+        &format!("/api/v5/filesystem?path={base}/Shows"),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/filesystem", cut.status, &cut.body);
+    let names: Vec<&str> = cut.body["directories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|folder| folder["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["b-folder", "Shows"]);
+    assert_eq!(cut.body["directories"][1]["path"], format!("{base}/Shows/"));
+    assert_eq!(cut.body["directories"][1]["type"], "folder");
+    assert_eq!(cut.body["files"], json!([]));
+    let parent = std::path::Path::new(&base)
+        .parent()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert_eq!(
+        cut.body["parent"],
+        format!("{}/", parent.trim_end_matches('/'))
+    );
+
+    let with_files = send(
+        &app,
+        "GET",
+        &format!("/api/v5/filesystem?path={base}/Shows/Show%20A&includeFiles=true&allowFoldersWithoutTrailingSlashes=true"),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v5/filesystem",
+        with_files.status,
+        &with_files.body,
+    );
+    assert_eq!(with_files.body["parent"], format!("{base}/Shows/"));
+    assert_eq!(with_files.body["directories"][0]["name"], "Season 1");
+    let file = &with_files.body["files"][0];
+    assert_eq!(file["name"], "notes.txt");
+    assert_eq!(file["extension"], ".txt");
+    assert_eq!(file["size"], 5);
+    assert_eq!(file["type"], "file");
+
+    let missing = send(
+        &app,
+        "GET",
+        &format!("/api/v5/filesystem?path={base}/gone/"),
+        None,
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::OK);
+    assert_eq!(missing.body["parent"], format!("{base}/"));
+    assert_eq!(missing.body["directories"], json!([]));
+    let top = send(&app, "GET", "/api/v5/filesystem", None).await;
+    assert_eq!(top.body["parent"], Value::Null);
+    assert!(!top.body["directories"].as_array().unwrap().is_empty());
+
+    let file_type = send(
+        &app,
+        "GET",
+        &format!("/api/v5/filesystem/type?path={base}/readme"),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v5/filesystem/type",
+        file_type.status,
+        &file_type.body,
+    );
+    assert_eq!(file_type.body, json!({"type": "file"}));
+    let nothing = send(
+        &app,
+        "GET",
+        &format!("/api/v5/filesystem/type?path={base}/nothing"),
+        None,
+    )
+    .await;
+    assert_eq!(nothing.body, json!({"type": "folder"}));
+
+    let media = send(
+        &app,
+        "GET",
+        &format!("/api/v5/filesystem/mediafiles?path={base}/Shows"),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v5/filesystem/mediafiles",
+        media.status,
+        &media.body,
+    );
+    assert_eq!(
+        media.body,
+        json!([{
+            "path": format!("{base}/Shows/Show A/Season 1/Show.A.S01E01.mkv"),
+            "relativePath": "Show A/Season 1/Show.A.S01E01.mkv",
+            "name": "Show.A.S01E01.mkv"
+        }])
+    );
+    let none = send(
+        &app,
+        "GET",
+        &format!("/api/v5/filesystem/mediafiles?path={base}/readme"),
+        None,
+    )
+    .await;
+    assert_eq!(none.body, json!([]));
 }

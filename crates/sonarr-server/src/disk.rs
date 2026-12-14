@@ -213,6 +213,166 @@ pub async fn folder_details_within(
     })
 }
 
+/// A mounted filesystem, as `/proc/self/mountinfo` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mount {
+    /// The device or share (`/dev/sda1`, `server:/export`).
+    pub source: String,
+    /// Where it is mounted.
+    pub point: String,
+    pub fs_type: String,
+}
+
+/// Filesystems that aren't storage (upstream lists only fixed and network
+/// drives; Mono reports these as other kinds).
+const PSEUDO_FILESYSTEMS: [&str; 24] = [
+    "autofs",
+    "binfmt_misc",
+    "bpf",
+    "cgroup",
+    "cgroup2",
+    "configfs",
+    "debugfs",
+    "devpts",
+    "devtmpfs",
+    "efivarfs",
+    "fusectl",
+    "hugetlbfs",
+    "mqueue",
+    "nsfs",
+    "proc",
+    "pstore",
+    "ramfs",
+    "rpc_pipefs",
+    "securityfs",
+    "selinuxfs",
+    "squashfs",
+    "sysfs",
+    "tmpfs",
+    "tracefs",
+];
+
+/// `\040`-style escapes in mountinfo fields.
+fn unescape_mount(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'\\'
+            && index + 3 < bytes.len()
+            && let Ok(code) = u8::from_str_radix(&text[index + 1..index + 4], 8)
+        {
+            out.push(code);
+            index += 4;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Reads mountinfo text (`/proc/self/mountinfo`'s format).
+#[must_use]
+pub fn parse_mountinfo(text: &str) -> Vec<Mount> {
+    text.lines()
+        .filter_map(|line| {
+            let (before, after) = line.split_once(" - ")?;
+            let point = before.split(' ').nth(4)?;
+            let mut rest = after.split(' ');
+            let fs_type = rest.next()?;
+            let source = rest.next()?;
+            Some(Mount {
+                source: unescape_mount(source),
+                point: unescape_mount(point),
+                fs_type: fs_type.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Blocking: the mounted filesystems; none when they can't be read.
+#[must_use]
+pub fn mounts() -> Vec<Mount> {
+    std::fs::read_to_string("/proc/self/mountinfo")
+        .map(|text| parse_mountinfo(&text))
+        .unwrap_or_default()
+}
+
+/// Upstream's `GetFixedDisksRootPaths` filter: storage, not a pseudo
+/// filesystem, and not under the folders upstream leaves out (`/boot`,
+/// `/etc`, container runtimes' storage, Time Machine).
+#[must_use]
+pub fn is_storage(mount: &Mount) -> bool {
+    let point = mount.point.as_str();
+    let under = |folder: &str| point == folder || point.starts_with(&format!("{folder}/"));
+    !PSEUDO_FILESYSTEMS.contains(&mount.fs_type.as_str())
+        && ![
+            "/boot",
+            "/etc",
+            "/var/lib/docker",
+            "/var/lib/rancher",
+            "/var/lib/kubelet",
+        ]
+        .iter()
+        .any(|folder| under(folder))
+        && !point.contains("/docker/aufs")
+        && !point.contains("/.timemachine")
+}
+
+/// The mount holding `path`: the one with the longest mount point above it.
+#[must_use]
+pub fn mount_of<'a>(mounts: &'a [Mount], path: &str) -> Option<&'a Mount> {
+    let path = clean_path(path);
+    mounts
+        .iter()
+        .filter(|mount| {
+            mount.point == "/" || mount.point == path || is_parent_path(&mount.point, &path)
+        })
+        .max_by_key(|mount| mount.point.len())
+}
+
+/// Blocking: bytes free to the user and in all, `None` when unknown.
+#[must_use]
+pub fn space(path: &str) -> Option<(i64, i64)> {
+    let stats = rustix::fs::statvfs(path).ok()?;
+    let block = stats.f_frsize;
+    Some((
+        i64::try_from(stats.f_bavail.saturating_mul(block)).ok()?,
+        i64::try_from(stats.f_blocks.saturating_mul(block)).ok()?,
+    ))
+}
+
+/// Upstream's `SpecialFolders`, hidden from folder listings.
+const LISTING_HIDDEN: [&str; 20] = [
+    "boot",
+    "bootmgr",
+    "cache",
+    "msocache",
+    "recovery",
+    "$recycle.bin",
+    "recycler",
+    "system volume information",
+    "temporary internet files",
+    "windows",
+    ".fseventd",
+    ".spotlight",
+    ".trashes",
+    ".vol",
+    "cachedmessages",
+    "caches",
+    "trash",
+    ".@__thumb",
+    "@eadir",
+    "#recycle",
+];
+
+/// Whether upstream hides a folder name from listings (`SpecialFolders`).
+#[must_use]
+pub fn is_special_folder(name: &str) -> bool {
+    LISTING_HIDDEN.contains(&name.to_lowercase().as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,5 +416,31 @@ mod tests {
 
         let missing = folder_details(&format!("{path}/nope"), &[]);
         assert_eq!(missing, FolderDetails::default());
+    }
+
+    #[test]
+    fn mounts_are_read_and_storage_kept() {
+        let text = "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n\
+                    23 22 0:5 / /proc rw - proc proc rw\n\
+                    24 22 0:40 / /mnt/My\\040Media rw - nfs4 nas:/media rw\n\
+                    25 22 8:2 / /boot rw - ext4 /dev/sda2 rw\n\
+                    26 22 0:41 / /run rw - tmpfs tmpfs rw\n";
+        let mounts = parse_mountinfo(text);
+        assert_eq!(mounts.len(), 5);
+        assert_eq!(mounts[2].point, "/mnt/My Media");
+        let kept: Vec<&str> = mounts
+            .iter()
+            .filter(|mount| is_storage(mount))
+            .map(|mount| mount.point.as_str())
+            .collect();
+        assert_eq!(kept, ["/", "/mnt/My Media"]);
+        assert_eq!(
+            mount_of(&mounts, "/mnt/My Media/TV/Show").map(|mount| mount.source.as_str()),
+            Some("nas:/media")
+        );
+        assert_eq!(
+            mount_of(&mounts, "/srv/tv").map(|mount| mount.point.as_str()),
+            Some("/")
+        );
     }
 }

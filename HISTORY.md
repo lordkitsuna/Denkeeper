@@ -1145,3 +1145,10 @@ the no-config-file answer, a saved password.
 ## 2026-12-09: v5 only, recorded (cloud session)
 The owner confirmed there will be no `/api/v3` layer: v5 only is a
 deliberate scope limit (D2 updated; PROGRESS no longer lists it).
+
+## 2026-12-14: Disk space and file system browsing (cloud session)
+`/api/v5/diskspace` lists the storage mounts and the disks holding the
+series' root folders; `/api/v5/filesystem` browses folders for path pickers
+as upstream's lookup, with `/type` and `/mediafiles` (D57). Tests: mountinfo
+parsing and the storage filter, the listing rules (cut-back paths, hidden
+folders, files, a missing folder, the top), the type answer, video files.

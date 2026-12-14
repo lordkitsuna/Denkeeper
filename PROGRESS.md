@@ -27,7 +27,7 @@ from TMDB, the queue (live progress, remove and blocklist), history and
 blocklist, the Wanted lists (missing, cutoff unmet; with their API
 routes), settings for root folders, sign-in, the account, the API key, indexers,
 download clients, quality profiles, quality titles and custom formats; pages go through the API in process where it has a shape (D30); other pages show "not built
-yet" (D29, D30). Decisions D1 to D56, gotchas G1 to G4.
+yet" (D29, D30). Decisions D1 to D57, gotchas G1 to G4.
 
 ## Next
 The owner's review list (2026-12-09) is done: import list sync fixes,
@@ -35,8 +35,8 @@ The owner's review list (2026-12-09) is done: import list sync fixes,
 slug, moving and deleting series folders (D49), `/api/v5/episodefile`
 (D50), `/queue/grab` (D51), `/series/editor` (D52), indexer and download
 client settings (D53), media management with the recycle bin (D54), UI
-settings (D55), general settings (D56). Open follow-ups the review named
-as smaller: `/diskspace`, `/filesystem` (folder pickers), `/language`,
+settings (D55), general settings (D56), disk space and file system browsing (D57). Open
+follow-ups the review named as smaller: `/language`,
 `/history/episode`, `/manualimport`, `/system/backup`, restart and
 shutdown. No v3 layer (D2: v5 only, by the owner's choice).
 Smaller gaps left by this round: UI option sections for the indexer,
