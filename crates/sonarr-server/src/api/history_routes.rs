@@ -1,5 +1,5 @@
 //! `/api/v5/history` (upstream's `HistoryController`): paged, since a date,
-//! and per series.
+//! per series and per episode.
 
 use std::collections::HashMap;
 
@@ -141,6 +141,31 @@ pub async fn series(
     let filter = HistoryFilter {
         event_types: event_name(&query)?.into_iter().collect(),
         series_ids: vec![series_id],
+        ..HistoryFilter::default()
+    };
+    let include = include(&query)?;
+    let rows = history::history(&api.pool, &filter, false, i64::MAX, 0).await?;
+    Ok(Json(resources(&api, rows, include).await?))
+}
+
+/// One episode's history, newest first; 404 when the episode doesn't
+/// exist (upstream's `GetEpisode`).
+pub async fn episode(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Vec<HistoryResource>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let episode_id = query.int("episodeId")?.unwrap_or(0);
+    let filter = EpisodeFilter {
+        episode_ids: Some(vec![episode_id]),
+        ..EpisodeFilter::default()
+    };
+    if library::episode_views(&api.pool, &filter).await?.is_empty() {
+        return Err(ApiError::NotFound);
+    }
+    let filter = HistoryFilter {
+        event_types: event_name(&query)?.into_iter().collect(),
+        episode_id: Some(episode_id),
         ..HistoryFilter::default()
     };
     let include = include(&query)?;
