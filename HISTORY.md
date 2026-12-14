@@ -1180,3 +1180,16 @@ retention, a backup with a stand-in `pg_dump` and with a missing one, the
 health warning, the API, the settings rules, the UI page and download.
 Checked by hand with PostgreSQL 19's `pg_dump`: the zip's dump lists in
 `pg_restore --list`, and a missing program shows the warning.
+
+## 2026-12-14: Restoring a backup (cloud session)
+`POST /api/v5/system/backup/restore/{id}` and `/restore/upload`, and
+Restore and upload on System > Backup: the config file is put back at
+once, a database dump is loaded at the next start before the migrations,
+in one `psql` transaction that first empties the public schema (D61). The
+UI restarts after a restore. Tests: staging (config, dump, refusals that
+change nothing), the piped transaction with stand-in programs and a
+failure set aside, the health error, the API's answers and upload rules,
+the UI's confirm and restore, and with PostgreSQL 19's programs a dump
+taken, the library changed, and the restore bringing it back. Checked by
+hand on a running server: backup, a tag added, restore, restart, the tag
+gone.

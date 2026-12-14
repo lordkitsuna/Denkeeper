@@ -355,6 +355,15 @@ pub fn router(ui: UiState) -> Router {
             "/system/backup/{id}/delete",
             routing::post(backup_page::delete),
         )
+        .route(
+            "/system/backup/{id}/restore",
+            routing::get(backup_page::confirm_restore).post(backup_page::restore),
+        )
+        .route(
+            "/system/backup/upload",
+            routing::post(backup_page::upload)
+                .layer(axum::extract::DefaultBodyLimit::max(5_000_000_000)),
+        )
         .route("/backup/{kind}/{name}", routing::get(backup_page::download))
         .route("/calendar", routing::get(system_pages::calendar))
         .route("/system/logs/files", routing::get(system_pages::log_files))

@@ -76,6 +76,17 @@ impl Database {
         options: &DatabaseOptions,
         cancel: impl Future<Output = ()>,
     ) -> Result<Self, DatabaseError> {
+        Self::connect_then(options, cancel, async {}).await
+    }
+
+    /// [`Self::connect`], running `before_migrations` once the server
+    /// answers and before the migrations: restoring a backup's dump (D61)
+    /// needs the server up and the schema not yet touched.
+    pub async fn connect_then(
+        options: &DatabaseOptions,
+        cancel: impl Future<Output = ()>,
+        before_migrations: impl Future<Output = ()>,
+    ) -> Result<Self, DatabaseError> {
         use std::str::FromStr;
 
         let connect_options = PgConnectOptions::from_str(options.url.expose())
@@ -128,6 +139,7 @@ impl Database {
         }
         tracing::info!(%target, version = %version.text, "connected to PostgreSQL");
 
+        before_migrations.await;
         MIGRATOR.run(&pool).await?;
         Ok(Self { pool })
     }

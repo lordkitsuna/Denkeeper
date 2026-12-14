@@ -4,7 +4,11 @@
   <form method="post" action="{{ here }}/run"><button class="tool-button" type="submit">Backup Now</button></form>
 </div>
 <div class="content">
-  <p class="help">Backups hold the config file, and a <code>pg_dump</code> of the database when <code>[backup] database_dump</code> is on (restore it with <code>pg_restore</code>). The folder, interval and retention are in Settings &gt; General.</p>
+  <p class="help">Backups hold the config file, and a <code>pg_dump</code> of the database when <code>[backup] database_dump</code> is on. Restoring puts the config file back and loads the database as sonarr-rs starts again (needs <code>pg_restore</code> and <code>psql</code>). The folder, interval and retention are in Settings &gt; General.</p>
+  <form class="form-page" method="post" action="{{ here }}/upload" enctype="multipart/form-data">
+    <label>Restore from a file <input type="file" name="file" accept=".zip" required></label>
+    <button class="tool-button" type="submit">Upload and restore</button>
+  </form>
   {% if rows.is_empty() %}
   <div class="empty"><h2>No backups</h2></div>
   {% else %}
@@ -17,7 +21,8 @@
         <td><a href="{{ row.download }}">{{ row.name }}</a></td>
         <td class="nowrap">{{ row.size }}</td>
         <td class="nowrap">{{ row.time }}</td>
-        <td class="narrow"><form method="post" action="{{ here }}/{{ row.id }}/delete"><button class="tool-button" type="submit">Delete</button></form></td>
+        <td class="narrow nowrap"><a class="button" href="{{ here }}/{{ row.id }}/restore">Restore</a>
+          <form class="inline" method="post" action="{{ here }}/{{ row.id }}/delete"><button class="tool-button" type="submit">Delete</button></form></td>
       </tr>
       {% endfor %}
     </tbody>

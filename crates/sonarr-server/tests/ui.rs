@@ -2685,3 +2685,87 @@ async fn backups_are_listed_downloaded_and_deleted(pool: PgPool) {
     assert_eq!(deleted.status, StatusCode::SEE_OTHER, "{}", deleted.body);
     assert!(!std::path::Path::new(&format!("{root}/manual/{name}")).exists());
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn backups_are_restored_after_asking(pool: PgPool) {
+    use std::io::Write as _;
+    setup(&pool).await;
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    sonarr_db::client_settings::save_general_settings(&pool, &json!({"backupFolder": root}))
+        .await
+        .unwrap();
+    std::fs::create_dir_all(format!("{root}/manual")).unwrap();
+    let good = "sonarr_backup_v5.0.0.0_2026.12.14_02.30.00.zip";
+    let mut zip =
+        zip::ZipWriter::new(std::fs::File::create(format!("{root}/manual/{good}")).unwrap());
+    zip.start_file("sonarr-rs.toml", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"[server]\n").unwrap();
+    zip.finish().unwrap();
+    let bad = "sonarr_backup_v5.0.0.0_2026.12.13_02.30.00.zip";
+    std::fs::write(format!("{root}/manual/{bad}"), b"not a zip").unwrap();
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let listed = api_json(&app, "/api/v5/system/backup").await;
+    let id_of = |name: &str| {
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|backup| backup["name"] == name)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+
+    let page = signed_in(&app, "GET", "/system/backup", &cookie, None).await;
+    assert!(
+        page.body
+            .contains(&format!("/system/backup/{}/restore", id_of(good)))
+    );
+    let confirm = signed_in(
+        &app,
+        "GET",
+        &format!("/system/backup/{}/restore", id_of(good)),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(confirm.status, StatusCode::OK);
+    assert!(
+        confirm
+            .body
+            .contains(&format!("Restore <strong>{good}</strong>?"))
+    );
+
+    let refused = signed_in(
+        &app,
+        "POST",
+        &format!("/system/backup/{}/restore", id_of(bad)),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused.body.contains("Not a sonarr-rs backup"),
+        "{}",
+        refused.body
+    );
+
+    let restored = signed_in(
+        &app,
+        "POST",
+        &format!("/system/backup/{}/restore", id_of(good)),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    assert!(
+        restored.body.contains("sonarr-rs is restarting"),
+        "{}",
+        restored.body
+    );
+}

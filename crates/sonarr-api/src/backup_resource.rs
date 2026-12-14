@@ -17,3 +17,16 @@ pub struct BackupResource {
     pub size: i64,
     pub time: DateTime<Utc>,
 }
+
+/// A restore's answer: always a restart, as upstream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupRestoreResource {
+    pub restart_required: bool,
+}
+
+/// Why a restore was refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BackupRestoreErrorResource {
+    pub error: String,
+}

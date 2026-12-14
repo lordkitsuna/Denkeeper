@@ -1,0 +1,495 @@
+//! Restoring a backup (upstream's `BackupService.Restore`; D61). The config
+//! file is put back at once, as upstream does; a database dump is staged
+//! and loaded at the next start, before the migrations, by
+//! [`apply_staged`]: in one `psql` transaction the public schema is
+//! dropped, created again and filled from `pg_restore`'s script, so a
+//! failure leaves the database as it was.
+
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command as Process, Stdio};
+use std::sync::{Mutex, OnceLock};
+
+use sonarr_db::Secret;
+
+use crate::backup::{self, DUMP_NAME};
+use crate::config::BackupConfig;
+use crate::config_file;
+
+/// The staging folder's name, beside the config file.
+const STAGING_FOLDER: &str = "sonarr-rs-restore";
+
+/// What restoring a dump needs.
+#[derive(Debug, Clone)]
+pub struct RestoreSetup {
+    pub pg_restore_command: String,
+    pub psql_command: String,
+    pub database_url: Option<Secret>,
+}
+
+static SETUP: OnceLock<RestoreSetup> = OnceLock::new();
+/// Why the last staged dump wasn't restored, until the next start.
+static FAILURE: Mutex<Option<String>> = Mutex::new(None);
+
+/// Keeps the restore programs; `main` calls it once.
+pub fn record(config: &BackupConfig, database_url: Option<Secret>) {
+    let _ = SETUP.set(RestoreSetup {
+        pg_restore_command: config.pg_restore_command.clone(),
+        psql_command: config.psql_command.clone(),
+        database_url,
+    });
+}
+
+/// Where a dump waits for the next start: beside the config file, or in
+/// the working directory without one.
+#[must_use]
+pub fn staging_folder() -> PathBuf {
+    config_file::path()
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map_or_else(
+            || PathBuf::from(STAGING_FOLDER),
+            |parent| parent.join(STAGING_FOLDER),
+        )
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RestoreError {
+    #[error("Not a sonarr-rs backup: {0}")]
+    NotBackup(String),
+    #[error("The backup holds a database dump, but it can't be restored: {0}")]
+    Programs(String),
+    #[error("Unable to restore {0}: {1}")]
+    Io(String, io::Error),
+}
+
+/// What [`stage`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Staged {
+    /// The config file was replaced.
+    pub config: bool,
+    /// A dump waits for the next start.
+    pub database: bool,
+}
+
+/// Blocking: puts back `zip`'s config file over `config_target` (when
+/// there is one) and stages its dump in `staging`. Nothing changes when
+/// the zip can't be read or a dump can't be restored here; the programs
+/// are checked first so that shows now, not at the restart.
+///
+/// # Errors
+/// See [`RestoreError`].
+pub fn stage(
+    zip: &Path,
+    staging: &Path,
+    config_target: Option<&Path>,
+    setup: &RestoreSetup,
+) -> Result<Staged, RestoreError> {
+    let not_backup = |detail: String| RestoreError::NotBackup(detail);
+    let file =
+        File::open(zip).map_err(|error| RestoreError::Io(zip.display().to_string(), error))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|error| not_backup(error.to_string()))?;
+    let mut dump_index = None;
+    let mut config_index = None;
+    for index in 0..archive.len() {
+        let entry = archive
+            .by_index_raw(index)
+            .map_err(|error| not_backup(error.to_string()))?;
+        let name = entry
+            .name()
+            .map_err(|error| not_backup(error.to_string()))?
+            .into_owned();
+        if name == DUMP_NAME {
+            dump_index = Some(index);
+        } else if !name.contains('/')
+            && Path::new(&name)
+                .extension()
+                .is_some_and(|extension| extension == "toml")
+        {
+            config_index = Some(index);
+        }
+    }
+    if dump_index.is_none() && config_index.is_none() {
+        return Err(not_backup(
+            "it holds neither a config file nor a database dump".to_owned(),
+        ));
+    }
+    if dump_index.is_some() {
+        for command in [&setup.pg_restore_command, &setup.psql_command] {
+            program_runs(command).map_err(RestoreError::Programs)?;
+        }
+    }
+    let io_error = |path: &Path| {
+        let path = path.display().to_string();
+        move |error: io::Error| RestoreError::Io(path, error)
+    };
+    let mut database = false;
+    if let Some(index) = dump_index {
+        fs::create_dir_all(staging).map_err(io_error(staging))?;
+        let target = staging.join(DUMP_NAME);
+        let partial = staging.join(format!("{DUMP_NAME}.partial~"));
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|error| not_backup(error.to_string()))?;
+        let mut out = backup::private_file(&partial).map_err(io_error(&partial))?;
+        io::copy(&mut entry, &mut out)
+            .and_then(|_| out.sync_all())
+            .and_then(|()| fs::rename(&partial, &target))
+            .map_err(|error| {
+                let _ = fs::remove_file(&partial);
+                RestoreError::Io(target.display().to_string(), error)
+            })?;
+        database = true;
+    }
+    let mut config = false;
+    if let (Some(index), Some(target)) = (config_index, config_target) {
+        let mut text = Vec::new();
+        archive
+            .by_index(index)
+            .map_err(|error| not_backup(error.to_string()))?
+            .read_to_end(&mut text)
+            .map_err(io_error(target))?;
+        let partial = target.with_extension("toml.partial~");
+        let mut out = backup::private_file(&partial).map_err(io_error(&partial))?;
+        out.write_all(&text)
+            .and_then(|()| out.sync_all())
+            .and_then(|()| fs::rename(&partial, target))
+            .map_err(|error| {
+                let _ = fs::remove_file(&partial);
+                RestoreError::Io(target.display().to_string(), error)
+            })?;
+        config = true;
+    }
+    Ok(Staged { config, database })
+}
+
+/// The running server's [`stage`].
+///
+/// # Errors
+/// See [`RestoreError`].
+pub fn stage_running(zip: &Path) -> Result<Staged, RestoreError> {
+    let setup = SETUP.get().cloned().unwrap_or_else(|| RestoreSetup {
+        pg_restore_command: "pg_restore".to_owned(),
+        psql_command: "psql".to_owned(),
+        database_url: None,
+    });
+    let config = config_file::path().filter(|path| path.is_file());
+    let staged = stage(zip, &staging_folder(), config.as_deref(), &setup)?;
+    tracing::info!(
+        config = staged.config,
+        database = staged.database,
+        "backup restored; it takes effect at the next start"
+    );
+    Ok(staged)
+}
+
+fn program_runs(command: &str) -> Result<(), String> {
+    match Process::new(command)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+    {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!("{command} --version failed ({status})")),
+        Err(error) => Err(format!("{command} can't run: {error}")),
+    }
+}
+
+/// Startup: restores a staged dump, if there is one, before the
+/// migrations. A failure never stops the start: the database is left as
+/// it was, the dump is renamed `.failed` so it isn't tried again, and the
+/// health check says why until the next start.
+pub async fn apply_staged() {
+    let Some(setup) = SETUP.get().cloned() else {
+        return;
+    };
+    let staging = staging_folder();
+    let applied = tokio::task::spawn_blocking(move || apply_from(&staging, &setup)).await;
+    let failure = match applied {
+        Ok(Ok(false)) => return,
+        Ok(Ok(true)) => None,
+        Ok(Err(failure)) => Some(failure),
+        Err(error) => Some(format!("restore task failed: {error}")),
+    };
+    if let Some(failure) = &failure {
+        tracing::error!(%failure, "restoring the database backup failed; the database is unchanged");
+    }
+    if let Ok(mut slot) = FAILURE.lock() {
+        *slot = failure;
+    }
+}
+
+/// Blocking: whether a dump in `staging` was restored; the reason when it
+/// couldn't be.
+///
+/// # Errors
+/// Why the dump wasn't restored; the database is unchanged.
+pub fn apply_from(staging: &Path, setup: &RestoreSetup) -> Result<bool, String> {
+    let dump = staging.join(DUMP_NAME);
+    if !dump.is_file() {
+        return Ok(false);
+    }
+    tracing::info!(dump = %dump.display(), "restoring the database from a backup");
+    let restored = restore_dump(&dump, setup);
+    match &restored {
+        Ok(()) => {
+            if let Err(error) = fs::remove_file(&dump) {
+                tracing::warn!(%error, "could not remove the restored dump");
+            }
+            tracing::info!("database restored from the backup");
+        }
+        Err(_) => {
+            let failed = staging.join(format!("{DUMP_NAME}.failed"));
+            if let Err(error) = fs::rename(&dump, &failed) {
+                tracing::warn!(%error, "could not set the failed dump aside");
+            }
+        }
+    }
+    restored.map(|()| true)
+}
+
+/// Drops and refills the public schema in one transaction:
+/// `pg_restore`'s script piped into `psql --single-transaction`.
+fn restore_dump(dump: &Path, setup: &RestoreSetup) -> Result<(), String> {
+    let url = setup
+        .database_url
+        .as_ref()
+        .ok_or_else(|| "no database URL".to_owned())?;
+    let (url, password) = backup::libpq_url(url.expose())
+        .ok_or_else(|| "the database URL can't be read".to_owned())?;
+    let mut script = Process::new(&setup.pg_restore_command)
+        .args(["--no-owner", "--no-privileges", "--file=-"])
+        .arg(dump)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("{} can't run: {error}", setup.pg_restore_command))?;
+    let mut psql = Process::new(&setup.psql_command);
+    psql.args([
+        "--no-psqlrc",
+        "--quiet",
+        "--single-transaction",
+        "--set=ON_ERROR_STOP=1",
+        "--file=-",
+        "--dbname",
+    ])
+    .arg(url)
+    .stdin(Stdio::piped())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+    if let Some(password) = password {
+        psql.env("PGPASSWORD", password);
+    }
+    let mut psql = match psql.spawn() {
+        Ok(psql) => psql,
+        Err(error) => {
+            let _ = script.kill();
+            let _ = script.wait();
+            return Err(format!("{} can't run: {error}", setup.psql_command));
+        }
+    };
+    // Both stderr pipes are drained while the script streams across.
+    let script_errors = drain(script.stderr.take());
+    let psql_errors = drain(psql.stderr.take());
+    let piped = (|| -> io::Result<()> {
+        let mut input = psql
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("no psql input"))?;
+        input.write_all(b"DROP SCHEMA public CASCADE;\nCREATE SCHEMA public;\n")?;
+        if let Some(mut output) = script.stdout.take() {
+            io::copy(&mut output, &mut input)?;
+        }
+        Ok(())
+    })();
+    let script_status = script.wait().map_err(|error| error.to_string())?;
+    let psql_status = psql.wait().map_err(|error| error.to_string())?;
+    let script_errors = script_errors.join().unwrap_or_default();
+    let psql_errors = psql_errors.join().unwrap_or_default();
+    if !script_status.success() {
+        return Err(format!(
+            "{} failed ({script_status}): {}",
+            setup.pg_restore_command,
+            script_errors.trim()
+        ));
+    }
+    if !psql_status.success() {
+        return Err(format!(
+            "{} failed ({psql_status}): {}",
+            setup.psql_command,
+            psql_errors.trim()
+        ));
+    }
+    piped.map_err(|error| format!("feeding the dump to {}: {error}", setup.psql_command))
+}
+
+fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_string(&mut text);
+        }
+        text
+    })
+}
+
+/// Why the dump staged for this start wasn't restored.
+#[must_use]
+pub fn restore_problem() -> Option<String> {
+    FAILURE.lock().ok().and_then(|failure| failure.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    fn script(folder: &Path, name: &str, body: &str) -> String {
+        let path = folder.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        path.display().to_string()
+    }
+
+    fn backup_zip(folder: &Path, entries: &[(&str, &[u8])]) -> PathBuf {
+        let path = folder.join("sonarr_backup_v5.0.0.0_2026.12.14_11.00.00.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        for (name, bytes) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+        path
+    }
+
+    #[test]
+    fn staging_puts_the_config_back_and_keeps_the_dump() {
+        let folder = tempfile::tempdir().unwrap();
+        let ok = script(folder.path(), "ok", "exit 0");
+        let setup = RestoreSetup {
+            pg_restore_command: ok.clone(),
+            psql_command: ok,
+            database_url: None,
+        };
+        let config = folder.path().join("sonarr-rs.toml");
+        fs::write(&config, "[server]\nport = 1\n").unwrap();
+        let zip = backup_zip(
+            folder.path(),
+            &[
+                ("sonarr-rs.toml", b"[server]\nport = 2\n"),
+                (DUMP_NAME, b"PGDMP"),
+            ],
+        );
+        let staging = folder.path().join(STAGING_FOLDER);
+        let staged = stage(&zip, &staging, Some(&config), &setup).unwrap();
+        assert_eq!(
+            staged,
+            Staged {
+                config: true,
+                database: true
+            }
+        );
+        assert_eq!(fs::read_to_string(&config).unwrap(), "[server]\nport = 2\n");
+        assert_eq!(fs::read(staging.join(DUMP_NAME)).unwrap(), b"PGDMP");
+        let mode = fs::metadata(staging.join(DUMP_NAME))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn nothing_changes_when_the_dump_cant_be_restored() {
+        let folder = tempfile::tempdir().unwrap();
+        let setup = RestoreSetup {
+            pg_restore_command: folder.path().join("missing").display().to_string(),
+            psql_command: "psql".to_owned(),
+            database_url: None,
+        };
+        let config = folder.path().join("sonarr-rs.toml");
+        fs::write(&config, "old").unwrap();
+        let zip = backup_zip(
+            folder.path(),
+            &[("sonarr-rs.toml", b"new"), (DUMP_NAME, b"x")],
+        );
+        let staging = folder.path().join(STAGING_FOLDER);
+        let refused = stage(&zip, &staging, Some(&config), &setup).unwrap_err();
+        assert!(matches!(refused, RestoreError::Programs(_)), "{refused}");
+        assert_eq!(fs::read_to_string(&config).unwrap(), "old");
+        assert!(!staging.exists());
+
+        let other = backup_zip(folder.path(), &[("notes.txt", b"hi")]);
+        assert!(matches!(
+            stage(&other, &staging, Some(&config), &setup),
+            Err(RestoreError::NotBackup(_))
+        ));
+        fs::write(folder.path().join("plain.zip"), b"not a zip").unwrap();
+        assert!(matches!(
+            stage(
+                &folder.path().join("plain.zip"),
+                &staging,
+                Some(&config),
+                &setup
+            ),
+            Err(RestoreError::NotBackup(_))
+        ));
+    }
+
+    #[test]
+    fn a_staged_dump_is_piped_into_one_transaction() {
+        let folder = tempfile::tempdir().unwrap();
+        let received = folder.path().join("received.sql");
+        let setup = RestoreSetup {
+            pg_restore_command: script(folder.path(), "pg_restore", "echo 'CREATE TABLE t ();'"),
+            psql_command: script(
+                folder.path(),
+                "psql",
+                &format!(
+                    "echo \"$@\" > '{0}.args'\n[ \"$PGPASSWORD\" = secret ] || exit 4\ncat > '{0}'",
+                    received.display()
+                ),
+            ),
+            database_url: Some(Secret::new("postgres://u:secret@db/sonarr".to_owned())),
+        };
+        let staging = folder.path().join(STAGING_FOLDER);
+        assert_eq!(apply_from(&staging, &setup), Ok(false), "nothing staged");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join(DUMP_NAME), b"PGDMP").unwrap();
+        assert_eq!(apply_from(&staging, &setup), Ok(true));
+        assert_eq!(
+            fs::read_to_string(&received).unwrap(),
+            "DROP SCHEMA public CASCADE;\nCREATE SCHEMA public;\nCREATE TABLE t ();\n"
+        );
+        let args = fs::read_to_string(format!("{}.args", received.display())).unwrap();
+        assert!(
+            args.contains("--single-transaction --set=ON_ERROR_STOP=1"),
+            "{args}"
+        );
+        assert!(
+            args.contains("postgres://u@db/sonarr"),
+            "no password: {args}"
+        );
+        assert!(!staging.join(DUMP_NAME).exists(), "removed once restored");
+
+        // A failure sets the dump aside so the next start doesn't retry it.
+        fs::write(staging.join(DUMP_NAME), b"PGDMP").unwrap();
+        let failing = RestoreSetup {
+            psql_command: script(
+                folder.path(),
+                "bad_psql",
+                "cat > /dev/null; echo 'ERROR: boom' >&2; exit 3",
+            ),
+            ..setup
+        };
+        let failure = apply_from(&staging, &failing).unwrap_err();
+        assert!(failure.contains("ERROR: boom"), "{failure}");
+        assert!(!staging.join(DUMP_NAME).exists());
+        assert!(staging.join(format!("{DUMP_NAME}.failed")).exists());
+    }
+}

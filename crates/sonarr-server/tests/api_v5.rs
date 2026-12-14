@@ -159,6 +159,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/health"),
     ("get", "/api/v5/system/backup"),
     ("delete", "/api/v5/system/backup/{id}"),
+    ("post", "/api/v5/system/backup/restore/{id}"),
+    ("post", "/api/v5/system/backup/restore/upload"),
     ("post", "/api/v5/system/restart"),
     ("post", "/api/v5/system/shutdown"),
     ("get", "/api/v5/system/status"),
@@ -8884,4 +8886,182 @@ async fn backup_settings_follow_upstreams_rules(pool: PgPool) {
     let tasks = commands::scheduled_tasks(&pool).await.unwrap();
     let backup = tasks.iter().find(|task| task.name == "Backup").unwrap();
     assert_eq!(backup.interval_minutes, 3 * 1440);
+}
+
+/// The test database's URL, from `DATABASE_URL` with the pool's database.
+fn test_database_url(pool: &PgPool) -> String {
+    let base = std::env::var("DATABASE_URL").unwrap();
+    let mut url = url::Url::parse(&base).unwrap();
+    url.set_path(pool.connect_options().get_database().unwrap());
+    url.to_string()
+}
+
+/// With PostgreSQL's programs at hand: a backup's dump, restored, brings
+/// back the library as it was, through the API's staging and the start's
+/// restore (D61).
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn restoring_a_backup_reloads_the_database(pool: PgPool) {
+    use sonarr_server::backup::{self, BackupKind, DumpSetup, Sources};
+    use sonarr_server::backup_restore::{self, RestoreSetup};
+    // The server's own programs: `pg_dump` on PATH may be an older major
+    // version, which can't dump a newer server. `PG_BIN` names their folder.
+    let bin = std::env::var("PG_BIN").unwrap_or_else(|_| "/usr/lib/postgresql/19/bin".to_owned());
+    let program = |name: &str| format!("{bin}/{name}");
+    if std::process::Command::new(program("pg_dump"))
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("no pg_dump in {bin} (set PG_BIN); skipped");
+        return;
+    }
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let url = test_database_url(&pool);
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("Backups");
+    let sources = Sources {
+        config: None,
+        dump: Some(DumpSetup {
+            pg_dump_command: program("pg_dump"),
+            database_url: Some(Secret::new(url.clone())),
+        }),
+    };
+    let created = tokio::task::spawn_blocking({
+        let root = root.clone();
+        move || backup::create(&root, BackupKind::Manual, 7, chrono::Local::now(), &sources)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(created.dump_failure, None);
+
+    // Changed after the backup: the series is deleted.
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/series/{}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    let count = || async {
+        let fresh = PgPool::connect(&url).await.unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM series")
+            .fetch_one(&fresh)
+            .await
+            .unwrap();
+        fresh.close().await;
+        count
+    };
+    assert_eq!(count().await, 0);
+
+    let setup = RestoreSetup {
+        pg_restore_command: program("pg_restore"),
+        psql_command: program("psql"),
+        database_url: Some(Secret::new(url.clone())),
+    };
+    let staging = folder.path().join("staging");
+    let staged = tokio::task::spawn_blocking({
+        let (staging, setup) = (staging.clone(), setup.clone());
+        move || backup_restore::stage(&created.path, &staging, None, &setup)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(staged.database && !staged.config);
+    let applied = tokio::task::spawn_blocking(move || backup_restore::apply_from(&staging, &setup))
+        .await
+        .unwrap();
+    assert_eq!(applied, Ok(true));
+    assert_eq!(count().await, 1, "the series is back");
+    let fresh = PgPool::connect(&url).await.unwrap();
+    sonarr_db::MIGRATOR.run(&fresh).await.unwrap();
+    fresh.close().await;
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn restore_requests_follow_upstream(pool: PgPool) {
+    let spec = Spec::load();
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    sonarr_db::client_settings::save_general_settings(&pool, &json!({"backupFolder": root}))
+        .await
+        .unwrap();
+    let app = app(pool);
+    let missing = send(&app, "POST", "/api/v5/system/backup/restore/12345", None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    // A listed file that isn't a backup's zip is refused with upstream's body.
+    std::fs::create_dir_all(format!("{root}/manual")).unwrap();
+    std::fs::write(
+        format!("{root}/manual/sonarr_backup_v5.0.0.0_2026.12.14_11.00.00.zip"),
+        b"not a zip",
+    )
+    .unwrap();
+    let listed = send(&app, "GET", "/api/v5/system/backup", None).await;
+    let id = listed.body[0]["id"].as_i64().unwrap();
+    let refused = send(
+        &app,
+        "POST",
+        &format!("/api/v5/system/backup/restore/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused.body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Not a sonarr-rs backup"),
+        "{}",
+        refused.body
+    );
+
+    // Uploads: only a .zip, as the first file of a multipart form.
+    let boundary = "XyZ";
+    let form = |name: &str, bytes: &str| {
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n{bytes}\r\n--{boundary}--\r\n"
+        )
+    };
+    let upload = |body: String| {
+        let app = app.clone();
+        async move {
+            let request = axum::http::Request::post("/api/v5/system/backup/restore/upload")
+                .header("X-Api-Key", KEY)
+                .header(
+                    "Content-Type",
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(axum::body::Body::from(body))
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+        }
+    };
+    let (status, body) = upload(form("backup.db", "x")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    spec.check(
+        "post",
+        "/api/v5/system/backup/restore/upload",
+        status,
+        &body,
+    );
+    assert_eq!(
+        body,
+        json!({"error": "Invalid extension, must be one of: .zip"})
+    );
+    let (status, body) = upload(form("backup.zip", "not a zip")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Not a sonarr-rs backup")
+    );
 }

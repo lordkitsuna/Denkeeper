@@ -47,6 +47,9 @@ pub struct BackupConfig {
     pub database_dump: bool,
     /// The `pg_dump` program; found on `PATH` by default.
     pub pg_dump_command: String,
+    /// The programs restoring a backup's dump at the next start (D61).
+    pub pg_restore_command: String,
+    pub psql_command: String,
 }
 
 impl Default for BackupConfig {
@@ -54,6 +57,8 @@ impl Default for BackupConfig {
         Self {
             database_dump: false,
             pg_dump_command: "pg_dump".to_owned(),
+            pg_restore_command: "pg_restore".to_owned(),
+            psql_command: "psql".to_owned(),
         }
     }
 }
@@ -212,6 +217,8 @@ struct FileConfig {
 struct FileBackup {
     database_dump: Option<bool>,
     pg_dump_command: Option<String>,
+    pg_restore_command: Option<String>,
+    psql_command: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -465,6 +472,16 @@ impl Config {
             .map(|command| command.trim().to_owned())
             .filter(|command| !command.is_empty())
             .unwrap_or(defaults.backup.pg_dump_command);
+        let pg_restore_command = env("SONARR_RS_BACKUP_PG_RESTORE_COMMAND")
+            .or(file.backup.pg_restore_command)
+            .map(|command| command.trim().to_owned())
+            .filter(|command| !command.is_empty())
+            .unwrap_or(defaults.backup.pg_restore_command);
+        let psql_command = env("SONARR_RS_BACKUP_PSQL_COMMAND")
+            .or(file.backup.psql_command)
+            .map(|command| command.trim().to_owned())
+            .filter(|command| !command.is_empty())
+            .unwrap_or(defaults.backup.psql_command);
 
         Ok(Config {
             server: ServerConfig {
@@ -495,6 +512,8 @@ impl Config {
             backup: BackupConfig {
                 database_dump,
                 pg_dump_command,
+                pg_restore_command,
+                psql_command,
             },
         })
     }

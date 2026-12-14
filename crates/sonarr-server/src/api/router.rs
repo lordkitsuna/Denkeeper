@@ -106,6 +106,16 @@ pub fn router(state: ApiState) -> Router {
             routing::delete(backup_routes::delete),
         )
         .route(
+            "/api/v5/system/backup/restore/{id}",
+            routing::post(backup_routes::restore),
+        )
+        // Upstream allows uploads up to 5 GB.
+        .route(
+            "/api/v5/system/backup/restore/upload",
+            routing::post(backup_routes::restore_upload)
+                .layer(axum::extract::DefaultBodyLimit::max(5_000_000_000)),
+        )
+        .route(
             "/api/v5/system/restart",
             routing::post(system_routes::restart),
         )
