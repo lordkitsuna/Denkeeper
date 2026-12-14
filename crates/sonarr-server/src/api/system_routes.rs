@@ -1,12 +1,13 @@
-//! `/api/v5/system/status` and `/api/v5/system/task` (upstream's
-//! `System/SystemController.cs`, `System/Tasks/TaskController.cs`; D32).
+//! `/api/v5/system/status`, `/api/v5/system/task`, restart and shutdown
+//! (upstream's `System/SystemController.cs`,
+//! `System/Tasks/TaskController.cs`; D32, D59).
 
 use std::sync::OnceLock;
 
 use axum::Json;
 use axum::extract::{Path, State};
 use chrono::{DateTime, TimeDelta, Utc};
-use sonarr_api::{SystemResource, TaskResource};
+use sonarr_api::{SystemResource, SystemRestartResource, SystemShutdownResource, TaskResource};
 use sonarr_db::commands::{ScheduledTask, scheduled_tasks};
 
 use crate::api::api_error::ApiError;
@@ -163,6 +164,21 @@ pub async fn task(
         .find(|task| task.id == id)
         .map(|task| Json(task_resource(task, now)))
         .ok_or(ApiError::NotFound)
+}
+
+/// Stops the server after answering (upstream's `Shutdown`).
+pub async fn shutdown(State(api): State<ApiState>) -> Json<SystemShutdownResource> {
+    api.lifecycle.shut_down();
+    Json(SystemShutdownResource {
+        shutting_down: true,
+    })
+}
+
+/// Stops the server after answering, then starts it again in the same
+/// process (D59).
+pub async fn restart(State(api): State<ApiState>) -> Json<SystemRestartResource> {
+    api.lifecycle.restart();
+    Json(SystemRestartResource { restarting: true })
 }
 
 #[cfg(test)]

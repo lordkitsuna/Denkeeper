@@ -104,6 +104,7 @@ fn app_with_ui(
                 tmdb,
                 releases: Arc::default(),
                 log_files,
+                lifecycle: Default::default(),
             },
         },
     )

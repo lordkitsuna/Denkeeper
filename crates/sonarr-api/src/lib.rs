@@ -100,7 +100,9 @@ pub use series_resource::{
     SeriesStatisticsResource, at_midnight, poster_url, series_status, series_type,
 };
 pub use spec::OPENAPI_V5;
-pub use system_resource::{SystemResource, TaskResource};
+pub use system_resource::{
+    SystemResource, SystemRestartResource, SystemShutdownResource, TaskResource,
+};
 pub use tag_resource::{TagDetailsResource, TagRequest, TagResource};
 pub use ui_settings_resource::UiSettingsResource;
 pub use validation_failure::{Severity, ValidationFailure};

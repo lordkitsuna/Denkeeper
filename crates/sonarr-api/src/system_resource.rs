@@ -59,3 +59,16 @@ pub struct TaskResource {
     /// .NET `TimeSpan` text (`00:00:01.5000000`).
     pub last_duration: String,
 }
+
+/// `POST /api/v5/system/restart`'s answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SystemRestartResource {
+    pub restarting: bool,
+}
+
+/// `POST /api/v5/system/shutdown`'s answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemShutdownResource {
+    pub shutting_down: bool,
+}

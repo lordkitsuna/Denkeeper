@@ -13,6 +13,7 @@ pub mod downloads;
 pub mod health;
 pub mod import;
 pub mod import_lists;
+pub mod lifecycle;
 pub mod listen;
 pub mod logs;
 pub mod media_settings;

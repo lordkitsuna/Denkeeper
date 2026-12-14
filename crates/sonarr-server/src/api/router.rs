@@ -100,6 +100,14 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/v5/calendar/{id}", routing::get(calendar_routes::get))
         .route("/api/v5/health", routing::get(health_routes::list))
         .route("/api/v5/system/status", routing::get(system_routes::status))
+        .route(
+            "/api/v5/system/restart",
+            routing::post(system_routes::restart),
+        )
+        .route(
+            "/api/v5/system/shutdown",
+            routing::post(system_routes::shutdown),
+        )
         .route("/api/v5/system/task", routing::get(system_routes::tasks))
         .route(
             "/api/v5/system/task/{id}",

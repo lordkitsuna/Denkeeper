@@ -51,6 +51,7 @@ use sonarr_metadata::tmdb::TmdbClient;
 use sonarr_server::api::ApiState;
 use sonarr_server::app_state::AppState;
 use sonarr_server::config::Config;
+use sonarr_server::lifecycle::Lifecycle;
 use sonarr_server::ping::FixedHealth;
 use sonarr_server::ui::ui_state::UiState;
 use sqlx::PgPool;
@@ -156,6 +157,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/calendar"),
     ("get", "/api/v5/calendar/{id}"),
     ("get", "/api/v5/health"),
+    ("post", "/api/v5/system/restart"),
+    ("post", "/api/v5/system/shutdown"),
     ("get", "/api/v5/system/status"),
     ("get", "/api/v5/system/task"),
     ("get", "/api/v5/system/task/{id}"),
@@ -329,6 +332,10 @@ fn app(pool: PgPool) -> Router {
 }
 
 fn app_with_tmdb(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
+    app_with(pool, tmdb, Lifecycle::default())
+}
+
+fn app_with(pool: PgPool, tmdb: Option<Arc<TmdbClient>>, lifecycle: Lifecycle) -> Router {
     let mut registry = Registry::new();
     registry.register("RssSync", CommandFlags::default(), |_| async { Ok(None) });
     registry.register("RefreshSeries", CommandFlags::default(), |_| async {
@@ -354,6 +361,7 @@ fn app_with_tmdb(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
                 tmdb,
                 releases: Arc::default(),
                 log_files: None,
+                lifecycle,
             },
         },
     )
@@ -8753,4 +8761,30 @@ async fn languages_are_listed_as_upstream(pool: PgPool) {
     );
     let missing = send(&app, "GET", "/api/v5/language/999", None).await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn shutdown_and_restart_stop_the_server(pool: PgPool) {
+    let spec = Spec::load();
+    let stopping = Lifecycle::default();
+    let app = app_with(pool.clone(), None, stopping.clone());
+    assert!(!stopping.stopping());
+    let shut = send(&app, "POST", "/api/v5/system/shutdown", None).await;
+    spec.check("post", "/api/v5/system/shutdown", shut.status, &shut.body);
+    assert_eq!(shut.body, json!({"shuttingDown": true}));
+    assert!(stopping.stopping());
+    assert!(!stopping.restarting());
+
+    let restarting = Lifecycle::default();
+    let app = app_with(pool, None, restarting.clone());
+    let restart = send(&app, "POST", "/api/v5/system/restart", None).await;
+    spec.check(
+        "post",
+        "/api/v5/system/restart",
+        restart.status,
+        &restart.body,
+    );
+    assert_eq!(restart.body, json!({"restarting": true}));
+    assert!(restarting.stopping());
+    assert!(restarting.restarting());
 }

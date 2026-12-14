@@ -1161,3 +1161,9 @@ its order (D58). Tests: the order, one language, an unknown id.
 `/api/v5/history/episode` answers one episode's history, newest first,
 with the event type and subresource filters, 404 for a missing episode, as
 upstream's. Tests: a declared grab's row with its series, the 404.
+
+## 2026-12-14: Restart and shutdown (cloud session)
+`/api/v5/system/shutdown` stops the server gracefully and
+`/api/v5/system/restart` stops it, then starts it again in the same
+process (D59). Tests: both flip the stop switch; checked by hand on a
+running server that a restart keeps the process id and serves again.

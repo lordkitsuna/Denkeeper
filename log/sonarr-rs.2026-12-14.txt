@@ -1,0 +1,42 @@
+2026-12-14T09:13:53.758211Z  INFO sonarr_rs: sonarr-rs 0.1.0
+2026-12-14T09:13:53.758281Z  INFO sonarr_rs: log files directory=log
+2026-12-14T09:13:53.762403Z  INFO sonarr_db::database: connected to PostgreSQL target=localhost:5439/sonarr_restart version=19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+2026-12-14T09:13:53.763451Z  INFO sqlx::postgres::notice: relation "_sqlx_migrations" already exists, skipping
+2026-12-14T09:13:53.766240Z  INFO sonarr_rs: API key: stored in the database; show it with --print-api-key
+2026-12-14T09:13:53.766283Z  WARN sonarr_rs: TMDB: no key configured ([metadata] tmdb_api_key or SONARR_RS_TMDB_API_KEY); series can't be refreshed
+2026-12-14T09:13:54.121783Z  WARN sonarr_rs: web UI: created the account 'sonarr' with the password: EaiqiDwBbqGq3ilyPYhd
+2026-12-14T09:13:54.121843Z  WARN sonarr_rs: web UI: change it in Settings > General once signed in; `sonarr-rs --reset-password` makes a new one
+2026-12-14T09:13:54.123731Z  INFO sonarr_db::commands::worker: command worker started owner=e7f8fdee-cec8-4ba4-b71b-12cb96911f21 concurrency=3
+2026-12-14T09:13:54.134855Z  INFO sonarr_server::server: listening on tcp (HTTP/1.1) addr=127.0.0.1:18989
+2026-12-14T09:13:54.152943Z  INFO sonarr_db::commands::worker: command started id=1 name=RefreshMonitoredDownloads attempt=1
+2026-12-14T09:13:54.155671Z  INFO sonarr_db::commands::worker: command started id=2 name=MessagingCleanup attempt=1
+2026-12-14T09:13:54.157973Z  INFO sonarr_db::commands::worker: command completed id=1
+2026-12-14T09:13:54.164201Z  INFO sonarr_db::commands::worker: command started id=3 name=RssSync attempt=1
+2026-12-14T09:13:54.164785Z  INFO sonarr_db::commands::worker: command completed id=2
+2026-12-14T09:13:54.167486Z  INFO sonarr_db::commands::worker: command started id=4 name=ArchiveLogFiles attempt=1
+2026-12-14T09:13:54.169580Z  INFO sonarr_db::commands::worker: command started id=5 name=ArchiveHistory attempt=1
+2026-12-14T09:13:54.175742Z  INFO sonarr_db::commands::worker: command completed id=4
+2026-12-14T09:13:54.176334Z  INFO sonarr_server::search::rss_sync: RSS sync finished found=0 grabbed=0 pending=0
+2026-12-14T09:13:54.182235Z  INFO sonarr_db::commands::worker: command completed id=3
+2026-12-14T09:13:54.184356Z  INFO sonarr_db::commands::worker: command completed id=5
+2026-12-14T09:13:54.187664Z  INFO sonarr_db::commands::worker: command started id=6 name=CleanUpRecycleBin attempt=1
+2026-12-14T09:13:54.189629Z  INFO sonarr_db::commands::worker: command completed id=6
+2026-12-14T09:13:54.193216Z  INFO sonarr_db::commands::worker: command started id=7 name=CheckHealth attempt=1
+2026-12-14T09:13:54.200182Z  INFO sonarr_db::commands::worker: command started id=8 name=ImportListSync attempt=1
+2026-12-14T09:13:54.201674Z  WARN sonarr_db::commands::worker: command failed id=8 No TMDB API key configured: set [metadata] tmdb_api_key or SONARR_RS_TMDB_API_KEY
+2026-12-14T09:13:54.202646Z  INFO sonarr_server::commands: health changed started=3 ended=0
+2026-12-14T09:13:54.204435Z  INFO sonarr_db::commands::worker: command completed id=7
+2026-12-14T09:13:57.765954Z  INFO sonarr_server::lifecycle: restart requested
+2026-12-14T09:13:57.766376Z  INFO sonarr_db::commands::worker: command worker stopping running=0
+2026-12-14T09:13:57.766414Z  INFO sonarr_server::server: shutting down
+2026-12-14T09:13:57.788889Z  INFO sonarr_rs: sonarr-rs 0.1.0
+2026-12-14T09:13:57.788957Z  INFO sonarr_rs: log files directory=log
+2026-12-14T09:13:57.793086Z  INFO sonarr_db::database: connected to PostgreSQL target=localhost:5439/sonarr_restart version=19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+2026-12-14T09:13:57.794032Z  INFO sqlx::postgres::notice: relation "_sqlx_migrations" already exists, skipping
+2026-12-14T09:13:57.799322Z  INFO sonarr_rs: API key: stored in the database; show it with --print-api-key
+2026-12-14T09:13:57.799362Z  WARN sonarr_rs: TMDB: no key configured ([metadata] tmdb_api_key or SONARR_RS_TMDB_API_KEY); series can't be refreshed
+2026-12-14T09:13:57.809995Z  INFO sonarr_db::commands::worker: command worker started owner=f774a4df-f12b-4f92-8b08-31e46146d288 concurrency=3
+2026-12-14T09:13:57.818096Z  INFO sonarr_server::server: listening on tcp (HTTP/1.1) addr=127.0.0.1:18989
+2026-12-14T09:14:02.789362Z  INFO sonarr_server::lifecycle: shutdown requested
+2026-12-14T09:14:02.789605Z  INFO sonarr_server::server: shutting down
+2026-12-14T09:14:02.789706Z  INFO sonarr_db::commands::worker: command worker stopping running=0

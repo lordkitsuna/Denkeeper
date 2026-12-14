@@ -1439,3 +1439,16 @@ From the owner's review list. Upstream's v5 `LanguageController`:
 name, each with `nameLower`. `/language/{id}` answers 404 for an id upstream
 doesn't know, where upstream throws (a 500). `/localization/language` and
 `/localization` need upstream's translation files, so they aren't served.
+
+## D59. Restart and shutdown (2026-12-14)
+From the owner's review list. Upstream's v5 `SystemController`.
+- `POST /system/shutdown` flips the stop switch signals already use: the
+  answer is sent, requests in flight finish, the listeners close (the
+  socket file is removed), the worker and scheduler stop, exit code 0.
+- `POST /system/restart` stops the same way, then `main` runs the program
+  again with `exec`: same process id, arguments and environment, so
+  systemd (`Type=simple`) and containers see no exit. Upstream starts a new
+  process and exits; under a supervisor that would look like a crash. The
+  program is `/proc/self/exe`, or the name it was started by when an
+  upgrade replaced that file. If `exec` fails, the exit code is 1, so a
+  supervisor's `Restart=on-failure` still brings it back.

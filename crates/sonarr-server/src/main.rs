@@ -10,6 +10,7 @@ use sonarr_db::{Database, DatabaseError, DatabaseOptions};
 use sonarr_server::api::ApiState;
 use sonarr_server::app_state::AppState;
 use sonarr_server::config::Config;
+use sonarr_server::lifecycle::Lifecycle;
 use sonarr_server::logs::log_files::LogFiles;
 use sonarr_server::server::Server;
 use sonarr_server::ui::ui_state::UiState;
@@ -138,7 +139,12 @@ fn main() -> ExitCode {
     };
 
     match run(config_path, mode) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(Ending::Stopped) => ExitCode::SUCCESS,
+        Ok(Ending::Restart) => {
+            let error = restart();
+            eprintln!("sonarr-rs: restarting failed: {error}");
+            ExitCode::FAILURE
+        }
         Err(error) => {
             // The subscriber may not exist yet (bad config), so print directly too.
             eprintln!("sonarr-rs: {error:#}");
@@ -147,7 +153,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
+fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
     let config = Config::load(config_path.as_deref()).context("loading configuration")?;
     sonarr_server::config_file::record(config_path.as_deref(), &config);
     let database_options = DatabaseOptions {
@@ -208,7 +214,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
 
         let database = match Database::connect(&database_options, stopped()).await {
             Ok(database) => database,
-            Err(DatabaseError::Cancelled) => return Ok(()),
+            Err(DatabaseError::Cancelled) => return Ok(Ending::Stopped),
             Err(error) => return Err(error).context("opening the database"),
         };
 
@@ -229,7 +235,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
         match mode {
             Mode::PrintApiKey => {
                 println!("{}", api_key.expose());
-                return Ok(());
+                return Ok(Ending::Stopped);
             }
             Mode::ResetPassword => {
                 match sonarr_server::ui::credentials::reset_password(database.pool())
@@ -241,7 +247,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
                     }
                     None => anyhow::bail!("there is no web UI account yet"),
                 }
-                return Ok(());
+                return Ok(Ending::Stopped);
             }
             Mode::Serve | Mode::ImportSonarr { .. } => {}
         }
@@ -282,7 +288,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
             if failures > 0 {
                 anyhow::bail!("{failures} item(s) of the Sonarr import failed");
             }
-            return Ok(());
+            return Ok(Ending::Stopped);
         }
         initial_user(database.pool(), &config).await?;
 
@@ -299,6 +305,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
             api_key.expose().len(),
         );
         let registry = Arc::new(registry);
+        let lifecycle = Lifecycle::new(stop_tx.clone());
         let state = AppState {
             health: Arc::new(database.clone()),
             ui: UiState::new(database.pool().clone()),
@@ -310,6 +317,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
                 tmdb,
                 releases: Arc::default(),
                 log_files,
+                lifecycle: lifecycle.clone(),
             },
         };
         let live_events = {
@@ -362,8 +370,37 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
         if let Err(error) = notifications.await {
             tracing::warn!(%error, "notification delivery crashed");
         }
-        served.and(worked)
+        served.and(worked)?;
+        Ok(if lifecycle.restarting() {
+            Ending::Restart
+        } else {
+            Ending::Stopped
+        })
     })
+}
+
+/// How [`run`] ended.
+enum Ending {
+    Stopped,
+    /// `/system/restart` asked for it (D59).
+    Restart,
+}
+
+/// Starts this program again in this process, with the same arguments and
+/// environment, as upstream starts a new one. Returns only on failure.
+fn restart() -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    let mut args = std::env::args_os();
+    let first = args.next();
+    // After an upgrade replaced the binary, `/proc/self/exe` names the
+    // deleted file; the name it was started by finds the new one.
+    let program = std::env::current_exe()
+        .ok()
+        .filter(|path| path.exists())
+        .map(std::ffi::OsString::from)
+        .or(first)
+        .unwrap_or_else(|| "sonarr-rs".into());
+    std::process::Command::new(program).args(args).exec()
 }
 
 /// Resolves on SIGINT or SIGTERM (systemd's stop signal).
