@@ -3,8 +3,9 @@
 //! and the log level are written to the config file and apply after a
 //! restart (`GET` shows what runs); sign-in settings and the account
 //! change at once; instance name, application URL, proxy and certificate
-//! validation are kept for clients; updates, backups, SSL, OIDC and
-//! analytics are accepted and ignored. The API key can't be changed here
+//! validation are kept for clients; the backup folder, interval and
+//! retention drive backups (D60); updates, SSL, OIDC and analytics are
+//! accepted and ignored. The API key can't be changed here
 //! (D11).
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -202,6 +203,42 @@ fn config_change(
 }
 
 /// 202 with the settings as they will be once the server restarts.
+/// Upstream's backup rules (`GeneralSettingsController`).
+fn backup_rules(request: &GeneralSettingsResource, failures: &mut Vec<ValidationFailure>) {
+    let folder = request.backup_folder.as_deref().unwrap_or_default().trim();
+    if folder.split(['/', '\\']).any(|segment| segment == "..") {
+        failures.push(rule(
+            "BackupFolder",
+            "",
+            "Must not contain parent directory traversal",
+            json!(request.backup_folder),
+        ));
+    } else if folder.starts_with('/') && !crate::disk::is_valid_path(folder) {
+        failures.push(rule(
+            "BackupFolder",
+            "",
+            "Invalid Path",
+            json!(request.backup_folder),
+        ));
+    }
+    if !(1..=7).contains(&request.backup_interval) {
+        failures.push(rule(
+            "BackupInterval",
+            "InclusiveBetweenValidator",
+            "'Backup Interval' must be between 1 and 7.",
+            json!(request.backup_interval),
+        ));
+    }
+    if !(1..=90).contains(&request.backup_retention) {
+        failures.push(rule(
+            "BackupRetention",
+            "InclusiveBetweenValidator",
+            "'Backup Retention' must be between 1 and 90.",
+            json!(request.backup_retention),
+        ));
+    }
+}
+
 pub async fn update(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
@@ -259,6 +296,7 @@ pub async fn update(
             serde_json::Value::Null,
         ));
     }
+    backup_rules(&request, &mut failures);
     let running = running(&api);
     let change = config_change(&request, &running, &mut failures);
     if !failures.is_empty() {
@@ -315,6 +353,7 @@ pub async fn update(
     let stored =
         serde_json::to_value(&kept).map_err(|error| ApiError::Internal(error.to_string()))?;
     client_settings::save_general_settings(&api.pool, &stored).await?;
+    crate::scheduler::apply_backup_interval(&api.pool, request.backup_interval).await?;
 
     let mut answer = current(&api, id).await?;
     // The config file's values as saved, not yet running.

@@ -1452,3 +1452,40 @@ From the owner's review list. Upstream's v5 `SystemController`.
   program is `/proc/self/exe`, or the name it was started by when an
   upgrade replaced that file. If `exec` fails, the exit code is 1, so a
   supervisor's `Restart=on-failure` still brings it back.
+
+## D60. Backups, with an optional database dump (2026-12-14)
+The owner's choice: `pg_dump`, optional, off by default, never failing a
+backup; a warning in the UI when it's on and can't be used.
+- A backup is upstream's zip (`sonarr_backup_v{version}_{date}.zip` under
+  `<folder>/scheduled|manual`) holding the config file, as upstream does
+  when its database is PostgreSQL. With `[backup] database_dump = true` it
+  also holds `sonarr-rs.dump`, a `pg_dump --format=custom` of the database
+  (restore with `pg_restore`). `pg_dump_command` names the program
+  (`pg_dump` on `PATH` by default).
+- A dump that can't be made (no program, a version older than the server,
+  a connection error) leaves a backup without it: the command still
+  completes, its message and a warning log say why, and the
+  `BackupDatabaseDumpCheck` health warning shows on System > Status until a
+  dump succeeds. The check also runs `pg_dump --version`, so a missing
+  program shows before the first backup. API v5 has no reason for it;
+  `serverNotification` is used.
+- `pg_dump` gets the database URL without its password (that goes in
+  `PGPASSWORD`, out of the process list), with sqlx's spellings of libpq
+  parameters (`ssl-mode`) renamed and sqlx-only ones dropped.
+- Zips are stored, not compressed (the dump is compressed already), and
+  owner-only (0600): they hold the database URL and the API key. They are
+  written under a `.partial~` name and renamed when complete.
+- The folder, interval and retention are the general settings, with
+  upstream's rules (interval 1 to 7 days, retention 1 to 90, no `..`). An
+  empty folder means `Backups`; a relative one is under the config file's
+  folder (upstream: its app data folder). Scheduled backups older than the
+  retention are removed before each scheduled backup; manual ones never.
+- `Backup` is a scheduled task (the interval in days) and a command; a
+  scheduled run makes a scheduled backup, any other a manual one.
+- API: `GET /system/backup` and `DELETE /system/backup/{id}`, ids being
+  upstream's hash of type and name. UI: System > Backup (list, Backup Now,
+  download, delete); `/backup/{type}/{name}` serves a listed backup to a
+  signed-in viewer, as upstream's path field points to.
+- Restoring (`/system/backup/restore/...`) isn't served yet; it is the
+  next step.
+- D56's "backups accepted and ignored" no longer holds.

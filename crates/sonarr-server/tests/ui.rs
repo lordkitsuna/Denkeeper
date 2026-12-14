@@ -2624,3 +2624,64 @@ async fn delay_profiles_are_listed_added_moved_and_removed(pool: PgPool) {
         .unwrap();
     assert_eq!(left, 2);
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn backups_are_listed_downloaded_and_deleted(pool: PgPool) {
+    setup(&pool).await;
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    sonarr_db::client_settings::save_general_settings(&pool, &json!({"backupFolder": root}))
+        .await
+        .unwrap();
+    std::fs::create_dir_all(format!("{root}/manual")).unwrap();
+    let name = "sonarr_backup_v5.0.0.0_2026.12.14_02.30.00.zip";
+    std::fs::write(format!("{root}/manual/{name}"), b"zip bytes").unwrap();
+    std::fs::write(format!("{root}/manual/secret.txt"), b"not a backup").unwrap();
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+
+    let page = signed_in(&app, "GET", "/system/backup", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body
+            .contains(&format!(r#"href="/backup/manual/{name}""#)),
+        "{}",
+        page.body
+    );
+    let download = signed_in(
+        &app,
+        "GET",
+        &format!("/backup/manual/{name}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(download.status, StatusCode::OK);
+    assert_eq!(download.body, "zip bytes");
+    // Only listed backups are served.
+    let other = signed_in(&app, "GET", "/backup/manual/secret.txt", &cookie, None).await;
+    assert_eq!(other.status, StatusCode::NOT_FOUND);
+    let anonymous = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/backup/manual/{name}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_ne!(anonymous.status(), StatusCode::OK);
+
+    let listed = api_json(&app, "/api/v5/system/backup").await;
+    let id = listed[0]["id"].as_i64().unwrap();
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("/system/backup/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::SEE_OTHER, "{}", deleted.body);
+    assert!(!std::path::Path::new(&format!("{root}/manual/{name}")).exists());
+}

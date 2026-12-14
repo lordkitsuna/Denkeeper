@@ -133,6 +133,9 @@ pub struct HealthInput {
     pub stored_root_folders: Vec<String>,
     pub clients: Vec<ClientState>,
     pub indexers: Vec<IndexerState>,
+    /// Why backups can't include the database dump they're set to
+    /// include (D60).
+    pub backup_dump_problem: Option<String>,
 }
 
 /// Every failing check, in upstream's order.
@@ -149,6 +152,7 @@ pub fn run_checks(input: &HealthInput) -> Vec<HealthIssue> {
         download_folder_shared_check(input),
         incomplete_folder_check(input),
         download_filesystem_check(input),
+        backup_dump_check(input),
     ]
     .into_iter()
     .flatten()
@@ -486,6 +490,21 @@ pub fn series_root_folders(roots: &[String], series_paths: &[String]) -> Vec<Str
     found
 }
 
+/// sonarr-rs' own: `backup.database_dump` is on but the dump can't be
+/// made. Backups still run, without it. API v5 has no reason for this, so
+/// the generic `serverNotification` is used.
+fn backup_dump_check(input: &HealthInput) -> Option<HealthIssue> {
+    input.backup_dump_problem.as_ref().map(|problem| {
+        HealthIssue::new(
+            "BackupDatabaseDumpCheck",
+            IssueKind::Warning,
+            "serverNotification",
+            format!("Backups are made without the database dump: {problem}"),
+            "#backups",
+        )
+    })
+}
+
 /// Loads [`HealthInput`] and runs the checks.
 pub async fn health_report(
     pool: &PgPool,
@@ -558,6 +577,7 @@ pub async fn health_report(
         stored_root_folders: roots,
         clients,
         indexers,
+        backup_dump_problem: crate::backup::dump_problem().await,
     }))
 }
 
@@ -630,6 +650,7 @@ mod tests {
                 }),
             }],
             indexers: vec![indexer("Jackett"), indexer("Nyaa")],
+            backup_dump_problem: None,
         }
     }
 
@@ -640,6 +661,20 @@ mod tests {
     #[test]
     fn a_healthy_setup_has_no_issues() {
         assert!(run_checks(&healthy()).is_empty());
+    }
+
+    #[test]
+    fn a_database_dump_that_cant_be_made_warns() {
+        let mut input = healthy();
+        input.backup_dump_problem = Some("pg_dump can't run: No such file or directory".to_owned());
+        let issues = run_checks(&input);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].source, "BackupDatabaseDumpCheck");
+        assert_eq!(issues[0].kind, IssueKind::Warning);
+        assert_eq!(
+            issues[0].message,
+            "Backups are made without the database dump: pg_dump can't run: No such file or directory"
+        );
     }
 
     #[test]

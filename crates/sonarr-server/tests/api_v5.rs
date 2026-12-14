@@ -157,6 +157,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/calendar"),
     ("get", "/api/v5/calendar/{id}"),
     ("get", "/api/v5/health"),
+    ("get", "/api/v5/system/backup"),
+    ("delete", "/api/v5/system/backup/{id}"),
     ("post", "/api/v5/system/restart"),
     ("post", "/api/v5/system/shutdown"),
     ("get", "/api/v5/system/status"),
@@ -8787,4 +8789,99 @@ async fn shutdown_and_restart_stop_the_server(pool: PgPool) {
     assert_eq!(restart.body, json!({"restarting": true}));
     assert!(restarting.stopping());
     assert!(restarting.restarting());
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn backups_are_listed_and_deleted(pool: PgPool) {
+    let spec = Spec::load();
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    sonarr_db::client_settings::save_general_settings(
+        &pool,
+        &json!({"backupFolder": root, "backupInterval": 7, "backupRetention": 28}),
+    )
+    .await
+    .unwrap();
+    let app = app(pool);
+    let empty = send(&app, "GET", "/api/v5/system/backup", None).await;
+    spec.check("get", "/api/v5/system/backup", empty.status, &empty.body);
+    assert_eq!(empty.body, json!([]));
+
+    std::fs::create_dir_all(format!("{root}/manual")).unwrap();
+    std::fs::create_dir_all(format!("{root}/scheduled")).unwrap();
+    let manual = "sonarr_backup_v5.0.0.0_2026.12.14_02.30.00.zip";
+    let scheduled = "sonarr_backup_v5.0.0.0_2026.12.07_02.30.00.zip";
+    std::fs::write(format!("{root}/manual/{manual}"), b"zip!").unwrap();
+    std::fs::write(format!("{root}/scheduled/{scheduled}"), b"zip").unwrap();
+    std::fs::write(format!("{root}/manual/notes.txt"), b"not a backup").unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+    std::fs::File::options()
+        .write(true)
+        .open(format!("{root}/scheduled/{scheduled}"))
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+
+    let listed = send(&app, "GET", "/api/v5/system/backup", None).await;
+    spec.check("get", "/api/v5/system/backup", listed.status, &listed.body);
+    let backups = listed.body.as_array().unwrap();
+    assert_eq!(backups.len(), 2, "{}", listed.body);
+    assert_eq!(backups[0]["name"], manual);
+    assert_eq!(backups[0]["type"], "manual");
+    assert_eq!(backups[0]["size"], 4);
+    assert_eq!(backups[0]["path"], format!("/backup/manual/{manual}"));
+    assert_eq!(backups[1]["type"], "scheduled");
+
+    let id = backups[0]["id"].as_i64().unwrap();
+    let deleted = send(&app, "DELETE", &format!("/api/v5/system/backup/{id}"), None).await;
+    spec.check(
+        "delete",
+        "/api/v5/system/backup/{id}",
+        deleted.status,
+        &deleted.body,
+    );
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert!(!std::path::Path::new(&format!("{root}/manual/{manual}")).exists());
+    let again = send(&app, "DELETE", &format!("/api/v5/system/backup/{id}"), None).await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn backup_settings_follow_upstreams_rules(pool: PgPool) {
+    sonarr_db::host_settings::api_key(&pool).await.unwrap();
+    let app = app(pool.clone());
+    let mut settings = send(&app, "GET", "/api/v5/settings/general", None)
+        .await
+        .body;
+    settings["backupFolder"] = json!("/srv/../etc");
+    settings["backupInterval"] = json!(0);
+    settings["backupRetention"] = json!(91);
+    let refused = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/general/1",
+        Some(settings.clone()),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let properties: Vec<&str> = refused
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["propertyName"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        properties,
+        ["BackupFolder", "BackupInterval", "BackupRetention"]
+    );
+
+    settings["backupFolder"] = json!("/srv/backups");
+    settings["backupInterval"] = json!(3);
+    settings["backupRetention"] = json!(30);
+    let saved = send(&app, "PUT", "/api/v5/settings/general/1", Some(settings)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let tasks = commands::scheduled_tasks(&pool).await.unwrap();
+    let backup = tasks.iter().find(|task| task.name == "Backup").unwrap();
+    assert_eq!(backup.interval_minutes, 3 * 1440);
 }

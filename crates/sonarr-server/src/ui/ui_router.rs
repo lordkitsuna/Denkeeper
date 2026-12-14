@@ -9,6 +9,7 @@ use axum::routing;
 use crate::ui::activity_pages;
 use crate::ui::add_series_page;
 use crate::ui::assets;
+use crate::ui::backup_page;
 use crate::ui::cleanup_page;
 use crate::ui::custom_format_pages;
 use crate::ui::delay_profile_pages;
@@ -57,6 +58,7 @@ const BUILT: &[&str] = &[
     "/settings/import",
     "/system/status",
     "/system/tasks",
+    "/system/backup",
     "/calendar",
     "/system/logs/files",
 ];
@@ -347,6 +349,13 @@ pub fn router(ui: UiState) -> Router {
         .route("/system/status", routing::get(system_pages::status))
         .route("/system/tasks", routing::get(system_pages::tasks))
         .route("/system/tasks/run", routing::post(system_pages::run))
+        .route("/system/backup", routing::get(backup_page::page))
+        .route("/system/backup/run", routing::post(backup_page::run))
+        .route(
+            "/system/backup/{id}/delete",
+            routing::post(backup_page::delete),
+        )
+        .route("/backup/{kind}/{name}", routing::get(backup_page::download))
         .route("/calendar", routing::get(system_pages::calendar))
         .route("/system/logs/files", routing::get(system_pages::log_files))
         .route(

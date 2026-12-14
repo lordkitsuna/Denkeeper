@@ -71,6 +71,17 @@ level = "info"
 # built-in, much weaker compressor and says so. SONARR_RS_LOG_ZSTD_COMMAND
 # zstd_command = "zstd"
 
+[backup]
+# Backups (System > Backup; folder, interval and retention are in Settings >
+# General) always hold this config file. This adds a pg_dump of the
+# database (custom format; restore it with pg_restore). Off by default. When
+# pg_dump can't run, backups go on without the dump and System > Status
+# warns. SONARR_RS_BACKUP_DATABASE_DUMP
+# database_dump = false
+# The pg_dump program; it should be the PostgreSQL server's major version or
+# newer. SONARR_RS_BACKUP_PG_DUMP_COMMAND
+# pg_dump_command = "pg_dump"
+
 [history]
 # Days an activity history event stays in the history table before the
 # daily ArchiveHistory task packs it into the compressed archive. Archived

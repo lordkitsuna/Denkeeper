@@ -77,6 +77,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/listen.rs`: Unix socket (stale-file handling, mode, `SocketFile` cleanup) and TCP binding.
   - `src/server.rs`: serves one router on every listener, graceful shutdown.
   - `src/app.rs`: the router, URL base handling.
+  - `src/backup.rs`: backups, the optional `pg_dump`, the `Backup`
+    command (D60).
   - `src/lifecycle.rs`: the stop switch the API's shutdown and restart flip
     (D59).
   - `src/client_cache.rs`: download clients and indexers kept per id until
@@ -94,7 +96,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `RefreshMonitoredDownloads`, `RssSync`, the search commands,
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
     `ImportSonarr`, `CheckHealth`, `ImportListSync`, `MoveSeries`,
-    `CleanUpRecycleBin`).
+    `CleanUpRecycleBin`, `Backup`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
   - `src/series_adding.rs`: adding a series from TMDB details with the
     add choices, shared by `POST /api/v5/series` and the list sync.
@@ -165,7 +167,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
     `field_form.rs` (controls from API field lists and reading them back,
     shared by provider and condition forms), `system_pages.rs` (status,
-    tasks, calendar, log files),
+    tasks, calendar, log files), `backup_page.rs` (System > Backup; D60),
     `other_pages.rs`
     (home, not-built pages, 404).
   - `templates/`: askama templates (`base.html` is the layout); `static/`:
@@ -208,6 +210,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `general_settings_routes.rs` (`/settings/general`; D56),
     `filesystem_routes.rs` (`/diskspace`, `/filesystem`; D57),
     `language_routes.rs` (`/language`; D58),
+    `backup_routes.rs` (`/system/backup`; D60),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
