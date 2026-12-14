@@ -1432,3 +1432,10 @@ From the owner's review list. Upstream's v5 `DiskSpaceController` and
   (upstream's rule, so nothing leaks about the disk).
 - `/filesystem/mediafiles`: the video files under a folder at any depth,
   through the import's walker (D28), which also skips its excluded folders.
+
+## D58. Language listing (2026-12-14)
+From the owner's review list. Upstream's v5 `LanguageController`:
+`/language` lists `Language.All` with Unknown and Original first, then by
+name, each with `nameLower`. `/language/{id}` answers 404 for an id upstream
+doesn't know, where upstream throws (a 500). `/localization/language` and
+`/localization` need upstream's translation files, so they aren't served.

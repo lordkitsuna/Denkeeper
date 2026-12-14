@@ -14,11 +14,11 @@ use crate::api::{
     api_info, api_key, blocklist_routes, calendar_routes, client_settings_routes, command_routes,
     custom_format_routes, delay_profile_routes, episode_file_routes, episode_routes,
     filesystem_routes, general_settings_routes, health_routes, history_routes,
-    import_list_exclusion_routes, import_list_settings_routes, log_routes, media_management_routes,
-    naming_routes, parse_routes, provider_routes, quality_routes, queue_routes,
-    release_profile_routes, release_routes, remote_path_mapping_routes, rename_routes,
-    root_folder_routes, series_add, series_edit, series_editor_routes, series_routes,
-    system_routes, tag_routes, ui_settings_routes, wanted_routes,
+    import_list_exclusion_routes, import_list_settings_routes, language_routes, log_routes,
+    media_management_routes, naming_routes, parse_routes, provider_routes, quality_routes,
+    queue_routes, release_profile_routes, release_routes, remote_path_mapping_routes,
+    rename_routes, root_folder_routes, series_add, series_edit, series_editor_routes,
+    series_routes, system_routes, tag_routes, ui_settings_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -224,6 +224,8 @@ pub fn router(state: ApiState) -> Router {
             "/api/v5/settings/general/{id}",
             routing::get(general_settings_routes::get_by_id).put(general_settings_routes::update),
         )
+        .route("/api/v5/language", routing::get(language_routes::list))
+        .route("/api/v5/language/{id}", routing::get(language_routes::get))
         .route(
             "/api/v5/diskspace",
             routing::get(filesystem_routes::disk_space),
