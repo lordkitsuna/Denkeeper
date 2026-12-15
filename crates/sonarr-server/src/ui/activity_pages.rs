@@ -127,6 +127,8 @@ struct QueueRow {
     /// A release a delay holds (or no client took): it can be grabbed now
     /// (D51).
     held: bool,
+    /// Manual import for a finished download waiting on an import (D64).
+    import_href: Option<String>,
 }
 
 /// Upstream's `QueueStatus` cell: the tracked state for finished downloads,
@@ -204,7 +206,21 @@ fn queue_row(ui: &UiState, item: &Value) -> QueueRow {
     // Sizes from clients are whole bytes in a JSON number.
     #[expect(clippy::cast_possible_truncation, reason = "byte counts fit an i64")]
     let size_bytes = size as i64;
+    let import_href = matches!(
+        item["trackedDownloadState"].as_str(),
+        Some("importPending" | "importBlocked")
+    )
+    .then(|| item["downloadId"].as_str())
+    .flatten()
+    .map(|download_id| {
+        format!(
+            "{}/wanted/import?downloadId={}",
+            ui.url_base,
+            url::form_urlencoded::byte_serialize(download_id.as_bytes()).collect::<String>()
+        )
+    });
     QueueRow {
+        import_href,
         held: matches!(
             item["status"].as_str(),
             Some("delay" | "downloadClientUnavailable")

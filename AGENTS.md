@@ -157,7 +157,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     delete), `add_series_page.rs` (lookup and add), `activity_pages.rs`
     (queue, history, blocklist), `live_events.rs` (`sonarr_ui`
     notifications to `GET /events`), `wanted_pages.rs` (missing, cutoff
-    unmet), `settings_pages.rs` (settings index, media management root
+    unmet), `manual_import_page.rs` (Wanted > Manual Import; D64), `settings_pages.rs` (settings index, media management root
     folders, general: sign-in, account, API key), `provider_pages.rs`
     (indexers, download clients and connections, forms from field lists),
     `profile_pages.rs` (quality profiles, quality titles),

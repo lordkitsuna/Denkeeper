@@ -1579,3 +1579,23 @@ Second part of manual import (D62 lists). Upstream's
   `ShouldDeleteFolder` for clients that can move files); leftovers show on
   Activity > Cleanup (D15). The untracked import-complete event isn't
   sent; each file's import notice is.
+
+## D64. Manual import in the UI (2026-12-15)
+Third part of manual import (D62 lists, D63 imports). Upstream's
+`InteractiveImport` modal as a page: Wanted > Manual Import
+(`/wanted/import`), over the API (D30).
+- A folder field lists a folder's files (`filterExistingFiles` on); a
+  queue row waiting on an import (`importPending`, `importBlocked`) links
+  to the page with its `downloadId`.
+- One row per file: import checkbox (checked when nothing rejects it and
+  the series is known), series select, episodes as text codes (`1x02`,
+  `S01E02`, several separated by spaces or commas), quality select (the
+  revision kept in hidden fields), language select (one per file: the
+  first one read is shown), release group, the rejections under the file
+  name.
+  Plain form fields named `<field>_<row>`, no script.
+- Recheck posts the rows with a series to `POST /manualimport` and shows
+  what comes back; codes the series doesn't have are named. Import queues
+  `ManualImport` with the checked rows and the mode chosen (auto, move,
+  copy) and opens System > Tasks; a checked row with no series or
+  episodes is named and nothing is queued.

@@ -44,6 +44,7 @@ const NAV: &[NavSection] = &[
         children: &[
             ("Missing", "/wanted/missing"),
             ("Cutoff Unmet", "/wanted/cutoffunmet"),
+            ("Manual Import", "/wanted/import"),
         ],
     },
     NavSection {
