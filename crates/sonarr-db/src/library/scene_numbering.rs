@@ -1,7 +1,8 @@
 //! Scene numbering's storage (D77): an ordering's numbers read back, the
-//! scene ordering's entries with where each number came from, and the
-//! series' `use_scene_numbering` flag.
+//! scene ordering's entries with where each number came from, the
+//! series' `use_scene_numbering` flag, and its scene titles (D79).
 
+use sonarr_parser::title_parser::clean_series_title;
 use sqlx::{PgConnection, PgExecutor};
 
 /// One whole-episode number of an ordering.
@@ -115,6 +116,52 @@ pub async fn set_use_scene_numbering(
         use_scene_numbering,
     )
     .execute(executor)
+    .await?;
+    Ok(())
+}
+
+/// A title the scene uses for the series, for one scene season or all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SceneTitle {
+    pub title: String,
+    pub scene_season_number: Option<i32>,
+}
+
+/// Makes the series' alternate titles exactly `titles` (XEM is their only
+/// source; D79). Clean titles are the parser's, as matching compares.
+pub async fn replace_scene_titles(
+    connection: &mut PgConnection,
+    series_id: i32,
+    titles: &[SceneTitle],
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "DELETE FROM alternate_titles WHERE series_id = $1",
+        series_id
+    )
+    .execute(&mut *connection)
+    .await?;
+    let kept: Vec<&SceneTitle> = titles
+        .iter()
+        .filter(|title| !title.title.trim().is_empty())
+        .collect();
+    let names: Vec<&str> = kept.iter().map(|title| title.title.trim()).collect();
+    let clean: Vec<String> = kept
+        .iter()
+        .map(|title| clean_series_title(&title.title))
+        .collect();
+    let seasons: Vec<Option<i32>> = kept.iter().map(|title| title.scene_season_number).collect();
+    sqlx::query!(
+        r#"
+        INSERT INTO alternate_titles (series_id, title, clean_title, scene_season_number)
+        SELECT $1, t.title, t.clean_title, t.season
+        FROM unnest($2::text[], $3::text[], $4::int4[]) AS t(title, clean_title, season)
+        "#,
+        series_id,
+        &names as &[&str],
+        &clean,
+        &seasons as &[Option<i32>],
+    )
+    .execute(connection)
     .await?;
     Ok(())
 }

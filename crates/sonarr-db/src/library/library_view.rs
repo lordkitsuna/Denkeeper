@@ -59,6 +59,9 @@ pub struct SeriesView {
     pub anilist_ids: Vec<String>,
     /// Upstream's `Actor`s: `name`, `character`, `images` (D73).
     pub actors: Value,
+    /// Upstream's `AlternateTitleResource`s: `title`, `sceneSeasonNumber`
+    /// (XEM's names, D79).
+    pub alternate_titles: Value,
 }
 
 /// A season of a series' display ordering.
@@ -180,7 +183,12 @@ pub async fn series_views(
                x.tmdb_id, x.tvdb_id, x.imdb_id, x.tvrage_id, x.tvmaze_id,
                coalesce(x.mal_ids, '{}') AS "mal_ids!",
                coalesce(x.anilist_ids, '{}') AS "anilist_ids!",
-               s.actors
+               s.actors,
+               coalesce((SELECT jsonb_agg(jsonb_build_object(
+                             'title', a.title, 'sceneSeasonNumber', a.scene_season_number)
+                             ORDER BY a.id)
+                         FROM alternate_titles a WHERE a.series_id = s.id), '[]'::jsonb)
+                   AS "alternate_titles!"
         FROM series s
         -- Grouped once each rather than looked up per series (D34).
         LEFT JOIN (

@@ -1880,3 +1880,22 @@ are some:
   every scene season of the season.
 - Releases are still judged by which episodes they hold, so a scene
   season's pack counts for the episodes it holds.
+
+## D79. XEM's scene names (2026-12-15)
+Upstream's XEM scene mappings (`GetSceneTvdbNames`: `/allNames?origin=tvdb
+&seasonNumbers=1`), fetched once every three hours for all series (kept
+when a fetch fails), and written with each series' XEM update (D77)
+whether or not XEM maps its numbers.
+- They are the series' alternate titles (nothing else fills that table
+  yet): the title, its parser-clean form, and the scene season it names,
+  none for XEM's -1 (every season). A name whose season isn't a number is
+  skipped, and Fate/Zero's later seasons, as upstream.
+- Matching knows a release by any of them (series identities already read
+  alternate titles).
+- Searches send the names for every season, plus a season's own names for
+  searches of that scene season; those that aren't the series' title are
+  also its season scene titles (anime season packs), upstream's
+  `SceneTitles` and `SeasonSceneTitles` without the rest of its scene
+  mapping rules (no TVDB-origin mappings without XEM).
+- API: the series' `alternateTitles` show them (`title`,
+  `sceneSeasonNumber`).

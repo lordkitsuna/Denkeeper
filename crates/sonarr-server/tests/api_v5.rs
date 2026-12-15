@@ -10350,3 +10350,52 @@ async fn pushed_releases_are_judged_grabbed_or_held(pool: PgPool) {
     assert_eq!(sources.len(), 1);
     assert_eq!(sources[0].0.name, "autobrr feed");
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn xem_names_are_the_series_alternate_titles(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let mut connection = pool.acquire().await.unwrap();
+    sonarr_db::library::replace_scene_titles(
+        &mut connection,
+        show.series,
+        &[
+            sonarr_db::library::SceneTitle {
+                title: "Possible Agents".to_owned(),
+                scene_season_number: None,
+            },
+            sonarr_db::library::SceneTitle {
+                title: "Possible Agents Part Two".to_owned(),
+                scene_season_number: Some(2),
+            },
+        ],
+    )
+    .await
+    .unwrap();
+    drop(connection);
+    let app = app(pool.clone());
+    let series = send(
+        &app,
+        "GET",
+        &format!("/api/v5/series/{}", show.series),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/series/{id}", series.status, &series.body);
+    assert_eq!(
+        series.body["alternateTitles"],
+        json!([
+            {"title": "Possible Agents", "sceneSeasonNumber": null},
+            {"title": "Possible Agents Part Two", "sceneSeasonNumber": 2}
+        ])
+    );
+    // Matching knows the season's name: a release under it is this series.
+    let parsed = send(
+        &app,
+        "GET",
+        "/api/v5/parse?title=Possible.Agents.Part.Two.S02E01.720p.HDTV.x264-GRP",
+        None,
+    )
+    .await;
+    assert_eq!(parsed.body["series"]["id"], show.series, "{}", parsed.body);
+}

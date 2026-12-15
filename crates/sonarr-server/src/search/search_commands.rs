@@ -632,6 +632,7 @@ mod tests {
             series_type,
             tags: Vec::new(),
             alternate_titles: Vec::new(),
+            season_titles: vec![(2, "Show Part Two".to_owned())],
             tvdb_id: Some(70001),
             tmdb_id: None,
             tvrage_id: None,
@@ -715,6 +716,24 @@ mod tests {
                     &[3][..]
                 ),
             ]
+        );
+        // XEM's name for scene season 2 goes with season 2's searches only.
+        let titles: Vec<(Vec<String>, Vec<String>)> = season_searches(&anime, &season)
+            .into_iter()
+            .map(|search| {
+                (
+                    search.criteria.scene_titles,
+                    search.criteria.season_scene_titles,
+                )
+            })
+            .collect();
+        assert_eq!(titles[0], (vec!["Show".to_owned()], Vec::new()));
+        assert_eq!(
+            titles[1],
+            (
+                vec!["Show".to_owned(), "Show Part Two".to_owned()],
+                vec!["Show Part Two".to_owned()]
+            )
         );
         let anime_seasons: Vec<SearchKind> = season_searches(&anime, &season)
             .into_iter()

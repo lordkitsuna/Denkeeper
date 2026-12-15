@@ -3,7 +3,9 @@
 
 use std::collections::BTreeSet;
 
-use sonarr_db::library::{self, ExternalProvider, NewOrdering, OrderingProvider, OrderingSeason};
+use sonarr_db::library::{
+    self, ExternalProvider, NewOrdering, OrderingProvider, OrderingSeason, SceneTitle,
+};
 use sonarr_db::sqlx::{self, Connection, PgPool};
 
 use super::scene_numbers::scene_entries;
@@ -51,6 +53,24 @@ pub async fn update_scene_numbering(
             Ok(SceneUpdate::NotMapped)
         };
     };
+    // XEM's scene names, mapped numbering or not (D79); unreachable, the
+    // titles there stay.
+    if let Some(names) = xem.names().await {
+        let titles: Vec<SceneTitle> = names
+            .get(&tvdb_id)
+            .map(|names| {
+                names
+                    .iter()
+                    .map(|name| SceneTitle {
+                        title: name.title.clone(),
+                        scene_season_number: name.season,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut connection = pool.acquire().await?;
+        library::replace_scene_titles(&mut connection, series_id, &titles).await?;
+    }
     let mapped = xem.mapped_series().await;
     if mapped.is_empty() {
         tracing::debug!("scene numbering is not available");

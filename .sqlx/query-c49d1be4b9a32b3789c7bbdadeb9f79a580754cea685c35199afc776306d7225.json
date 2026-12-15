@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO alternate_titles (series_id, title, clean_title, scene_season_number)\n        SELECT $1, t.title, t.clean_title, t.season\n        FROM unnest($2::text[], $3::text[], $4::int4[]) AS t(title, clean_title, season)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray",
+        "TextArray",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c49d1be4b9a32b3789c7bbdadeb9f79a580754cea685c35199afc776306d7225"
+}
