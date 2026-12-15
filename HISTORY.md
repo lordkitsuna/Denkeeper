@@ -1290,3 +1290,9 @@ and episode thumbs are fetched into series folders (D74). Tests: the NFO
 text with actors, ratings and thumbs, the poster names, and a refresh's
 files with the thumb following a rename. The D71 test renamed the wrong
 episode file's NFO and still passed; it now renames the imported one's.
+
+## 2026-12-15: Calendar feed (cloud session)
+`/feed/v5/calendar/sonarr.ics` serves the calendar as iCalendar with
+upstream's filters, and the calendar page links to it (D75). Tests: the
+text format (escaping, folding), a feed with timed, all-day and confirmed
+events, the premieres and tags filters, and refusal without the key.

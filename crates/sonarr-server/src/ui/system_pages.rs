@@ -285,6 +285,8 @@ struct CalendarPage {
     next: String,
     days: Vec<CalendarDay>,
     unmonitored: bool,
+    /// The iCalendar feed with the API key, for calendar apps (D75).
+    feed: String,
 }
 
 struct CalendarDay {
@@ -405,6 +407,11 @@ pub async fn calendar(
         )
     };
     let page = CalendarPage {
+        feed: format!(
+            "{}/feed/v5/calendar/Sonarr.ics?apikey={}",
+            ui.url_base,
+            ui.api().api_key().expose()
+        ),
         frame: PageFrame::new(&ui, &viewer, "Calendar", "/calendar"),
         title: format!(
             "{} – {}",

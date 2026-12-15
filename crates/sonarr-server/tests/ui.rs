@@ -1862,6 +1862,15 @@ async fn system_and_calendar_pages(pool: PgPool) {
         assert!(page.body.contains(text), "{text}: {}", page.body);
     }
     assert!(page.body.contains("week=2002-06-03"), "previous week link");
+    let feed = format!(
+        r#"href="/feed/v5/calendar/Sonarr.ics?apikey={}""#,
+        "k".repeat(32)
+    );
+    assert!(
+        page.body.contains(&feed),
+        "the iCal feed link: {}",
+        page.body
+    );
     let page = signed_in(&app, "GET", "/calendar?week=2002-07-01", &cookie, None).await;
     assert!(!page.body.contains("Mission"), "nothing that week");
 }

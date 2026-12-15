@@ -164,6 +164,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/blocklist"),
     ("get", "/api/v5/log/file"),
     ("get", "/api/v5/log/file/{filename}"),
+    ("get", "/feed/v5/calendar/sonarr.ics"),
     ("get", "/api/v5/calendar"),
     ("get", "/api/v5/calendar/{id}"),
     ("get", "/api/v5/health"),
@@ -10121,4 +10122,99 @@ async fn kodi_metadata_is_written_kept_and_follows_renames(pool: PgPool) {
             .iter()
             .any(|(_, path, _)| path == "Season 1/Possible Agents - S01E03.nfo")
     );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn calendar_feed_is_icalendar_behind_the_api_key(pool: PgPool) {
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let today = chrono::Utc::now().date_naive();
+    let at = chrono::Utc::now() + chrono::TimeDelta::hours(1);
+    // S01E01 (with a file) aired yesterday; S01E02 airs in an hour; S01E03
+    // has a date only; a special airs tomorrow.
+    for (season, number, date, time) in [
+        (1, 1, today - chrono::TimeDelta::days(1), None),
+        (1, 2, at.date_naive(), Some(at)),
+        (1, 3, today + chrono::TimeDelta::days(2), None),
+        (0, 1, today + chrono::TimeDelta::days(1), None),
+    ] {
+        sqlx::query(
+            "UPDATE episodes SET air_date = $3, air_date_utc = $4, monitored = true
+             WHERE series_id = $5 AND display_season_number = $1 AND display_episode_number = $2",
+        )
+        .bind(season)
+        .bind(number)
+        .bind(date)
+        .bind(time)
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query("UPDATE series SET monitored = true, network = 'Net, Inc'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let feed = |query: &str| {
+        let app = app.clone();
+        let uri = format!("/feed/v5/calendar/Sonarr.ics?apikey={KEY}{query}");
+        async move {
+            let response = app
+                .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let kind = response.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .to_owned();
+            let bytes = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+            (status, kind, String::from_utf8(bytes.to_vec()).unwrap())
+        }
+    };
+    let (status, kind, text) = feed("").await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(kind.starts_with("text/calendar"), "{kind}");
+    let unfolded = text.replace("\r\n ", "");
+    assert!(
+        unfolded.contains("X-WR-CALNAME:Sonarr TV Schedule\r\n"),
+        "{text}"
+    );
+    assert_eq!(unfolded.matches("BEGIN:VEVENT").count(), 4, "{text}");
+    assert!(
+        unfolded.contains("SUMMARY:Possible Agents - 1x02 - "),
+        "{text}"
+    );
+    assert!(
+        unfolded.contains(&format!("DTSTART:{}\r\n", at.format("%Y%m%dT%H%M%SZ"))),
+        "a time: {text}"
+    );
+    assert!(
+        unfolded.contains(&format!(
+            "DTSTART;VALUE=DATE:{}\r\n",
+            (today + chrono::TimeDelta::days(2)).format("%Y%m%d")
+        )),
+        "a date only: an all-day event: {text}"
+    );
+    assert!(unfolded.contains("CATEGORIES:Net\\, Inc\r\n"), "{text}");
+    assert!(
+        unfolded.contains("STATUS:CONFIRMED"),
+        "S01E01 has a file: {text}"
+    );
+
+    let (_, _, premieres) = feed("&premieresOnly=true&includeSpecials=false").await;
+    assert_eq!(premieres.matches("BEGIN:VEVENT").count(), 1, "{premieres}");
+    let (_, _, tagged) = feed("&tags=nosuchtag").await;
+    assert_eq!(tagged.matches("BEGIN:VEVENT").count(), 0, "{tagged}");
+
+    let refused = app
+        .clone()
+        .oneshot(
+            Request::get("/feed/v5/calendar/sonarr.ics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
 }

@@ -12,15 +12,15 @@ use crate::api::indexer_provider::Indexers;
 use crate::api::metadata_provider::MetadataConsumers;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
-    api_info, api_key, backup_routes, blocklist_routes, calendar_routes, client_settings_routes,
-    command_routes, custom_format_routes, delay_profile_routes, episode_file_routes,
-    episode_routes, filesystem_routes, general_settings_routes, health_routes, history_routes,
-    import_list_exclusion_routes, import_list_settings_routes, language_routes, log_routes,
-    manual_import_routes, media_cover_routes, media_management_routes, naming_routes, parse_routes,
-    provider_routes, quality_routes, queue_routes, release_profile_routes, release_routes,
-    remote_path_mapping_routes, rename_routes, root_folder_routes, series_add, series_edit,
-    series_editor_routes, series_routes, system_routes, tag_routes, ui_settings_routes,
-    wanted_routes,
+    api_info, api_key, backup_routes, blocklist_routes, calendar_feed, calendar_routes,
+    client_settings_routes, command_routes, custom_format_routes, delay_profile_routes,
+    episode_file_routes, episode_routes, filesystem_routes, general_settings_routes, health_routes,
+    history_routes, import_list_exclusion_routes, import_list_settings_routes, language_routes,
+    log_routes, manual_import_routes, media_cover_routes, media_management_routes, naming_routes,
+    parse_routes, provider_routes, quality_routes, queue_routes, release_profile_routes,
+    release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes, series_add,
+    series_edit, series_editor_routes, series_routes, system_routes, tag_routes,
+    ui_settings_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -100,6 +100,15 @@ pub fn router(state: ApiState) -> Router {
             routing::get(log_routes::file),
         )
         .route("/api/v5/calendar", routing::get(calendar_routes::list))
+        // Upstream's routes ignore case; calendar apps keep `Sonarr.ics`.
+        .route(
+            "/feed/v5/calendar/sonarr.ics",
+            routing::get(calendar_feed::get),
+        )
+        .route(
+            "/feed/v5/calendar/Sonarr.ics",
+            routing::get(calendar_feed::get),
+        )
         .route("/api/v5/calendar/{id}", routing::get(calendar_routes::get))
         .route("/api/v5/health", routing::get(health_routes::list))
         .route("/api/v5/system/status", routing::get(system_routes::status))

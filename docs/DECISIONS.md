@@ -1792,3 +1792,20 @@ D73's data, written as upstream's `XbmcMetadata` does:
   original size. Fetched at refresh and rescan, which have the TMDB
   client; an import writes NFOs only and its thumb comes with the next
   refresh or rescan. A thumb follows a rename as the NFO does.
+
+## D75. The calendar feed (2026-12-15)
+Upstream's v5 `CalendarFeedController`: `GET /feed/v5/calendar/sonarr.ics`
+(also `Sonarr.ics`, the name upstream's UI hands out: its routes ignore
+case, axum's don't), behind the API key like `/api` (`?apikey=` works).
+- Upstream's parameters and defaults: `pastDays` 7, `futureDays` 28,
+  `tags` (ids or labels, any of them), `unmonitored`, `premieresOnly`,
+  `asAllDay`, `includeSpecials`. Days count from today in UTC.
+- Events as upstream: `UID:NzbDrone_episode_{id}`, confirmed with a file
+  and tentative without, the overview, the network as category, a summary
+  of `Title - 1x02 - Episode` (`Title - Episode` for daily series), an end
+  after the series' runtime. RFC 5545 text: CRLF, lines folded at 75
+  octets, `\`, `;`, `,` and newlines escaped (`ical.rs`, no new crate).
+- Difference: TMDB gives most episodes a date and no time. Those become
+  all-day events on their air date instead of events at midnight UTC.
+- The UI calendar has an "iCal feed" link carrying the API key, as
+  upstream's iCal link does.
