@@ -38,7 +38,7 @@ client settings (D53), media management with the recycle bin (D54), UI
 settings (D55), general settings (D56). Open follow-ups the review named
 as smaller: `/diskspace`, `/filesystem` (folder pickers), `/language`,
 `/history/episode`, `/manualimport`, `/system/backup`, restart and
-shutdown; then a v3 layer (D2) for Prowlarr, Overseerr and the rest.
+shutdown. No v3 layer (D2: v5 only, by the owner's choice).
 Smaller gaps left by this round: UI option sections for the indexer,
 download client, media management and UI settings; the stored-only media
 management fields (D54) and the proxy (D56). Ask the owner which first.
