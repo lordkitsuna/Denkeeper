@@ -209,6 +209,11 @@ async fn write(
         seasons.push(OrderingSeason {
             season_number: season.season_number,
             title: season.name.clone(),
+            images: season
+                .poster_path
+                .iter()
+                .map(|path| cover("poster", path))
+                .collect(),
         });
     }
     library::sync_ordering_seasons(connection, official, &seasons).await?;
@@ -339,6 +344,8 @@ fn group_entries(
         seasons.push(OrderingSeason {
             season_number,
             title: season.name.clone(),
+            // TMDB's episode groups have no season posters.
+            images: Vec::new(),
         });
         let mut episodes: Vec<_> = season.episodes.iter().collect();
         episodes.sort_by_key(|episode| episode.order);
@@ -403,6 +410,7 @@ pub(crate) fn series_metadata(details: &TvDetails, seasons: &[SeasonDetails]) ->
             .find_map(|episode| episode.runtime)
     });
     SeriesMetadata {
+        actors: actors(details),
         sort_title: sort_title(&title),
         clean_title: clean_title(&title),
         original_title: details.original_name.clone(),
@@ -423,6 +431,45 @@ pub(crate) fn series_metadata(details: &TvDetails, seasons: &[SeasonDetails]) ->
         ratings,
         title,
     }
+}
+
+/// The most actors kept: TMDB lists everyone who was ever in the series.
+const MOST_ACTORS: usize = 50;
+
+/// A `MediaCover` of TMDB's image at `path`.
+fn cover(cover_type: &str, path: &str) -> Value {
+    json!({"coverType": cover_type, "remoteUrl": format!("{IMAGE_BASE}{path}")})
+}
+
+/// Upstream's `Actor`s from TMDB's cast across seasons, in billing order:
+/// each with the role they played most (D73).
+fn actors(details: &TvDetails) -> Vec<Value> {
+    let Some(credits) = &details.aggregate_credits else {
+        return Vec::new();
+    };
+    let mut cast: Vec<_> = credits
+        .cast
+        .iter()
+        .filter(|member| member.name.as_deref().is_some_and(|name| !name.is_empty()))
+        .collect();
+    cast.sort_by_key(|member| member.order.unwrap_or(i32::MAX));
+    cast.into_iter()
+        .take(MOST_ACTORS)
+        .map(|member| {
+            let character = member
+                .roles
+                .iter()
+                .max_by_key(|role| role.episode_count.unwrap_or(0))
+                .and_then(|role| role.character.clone())
+                .unwrap_or_default();
+            let images: Vec<Value> = member
+                .profile_path
+                .iter()
+                .map(|path| cover("headshot", path))
+                .collect();
+            json!({"name": member.name, "character": character, "images": images})
+        })
+        .collect()
 }
 
 /// TMDB status text → API v5 `SeriesStatusType`.
@@ -449,6 +496,15 @@ fn new_episode(episode: &Episode, is_series_finale: bool) -> NewEpisode {
         air_date_utc: None,
         runtime: episode.runtime,
         finale_type: finale_type.map(str::to_owned),
+        images: episode
+            .still_path
+            .iter()
+            .map(|path| cover("screenshot", path))
+            .collect(),
+        ratings: episode
+            .vote_average
+            .filter(|_| episode.vote_count.unwrap_or(0) > 0)
+            .map(|value| json!({"votes": episode.vote_count.unwrap_or(0), "value": value})),
     }
 }
 

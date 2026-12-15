@@ -15,6 +15,10 @@ pub struct NewEpisode {
     pub runtime: Option<i32>,
     /// `series`, `season` or `midseason`.
     pub finale_type: Option<String>,
+    /// API v5 `MediaCover`s (D73).
+    pub images: Vec<serde_json::Value>,
+    /// API v5 `Ratings`.
+    pub ratings: Option<serde_json::Value>,
 }
 
 /// An episode as the API shows it: numbers from the series' display ordering.
@@ -46,8 +50,9 @@ pub async fn insert_episode(
 ) -> Result<i32, sqlx::Error> {
     sqlx::query_scalar!(
         r#"
-        INSERT INTO episodes (series_id, title, overview, air_date, air_date_utc, runtime, finale_type)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        INSERT INTO episodes (series_id, title, overview, air_date, air_date_utc, runtime,
+                              finale_type, images, ratings)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         RETURNING id
         "#,
         series_id,
@@ -57,6 +62,8 @@ pub async fn insert_episode(
         new.air_date_utc,
         new.runtime,
         new.finale_type,
+        serde_json::Value::Array(new.images.clone()),
+        new.ratings,
     )
     .fetch_one(connection)
     .await
@@ -164,7 +171,7 @@ pub async fn update_episode(
     sqlx::query!(
         r#"
         UPDATE episodes SET title = $2, overview = $3, air_date = $4, air_date_utc = $5,
-                            runtime = $6, finale_type = $7
+                            runtime = $6, finale_type = $7, images = $8, ratings = $9
         WHERE id = $1
         "#,
         episode_id,
@@ -174,6 +181,8 @@ pub async fn update_episode(
         new.air_date_utc,
         new.runtime,
         new.finale_type,
+        serde_json::Value::Array(new.images.clone()),
+        new.ratings,
     )
     .execute(connection)
     .await?;

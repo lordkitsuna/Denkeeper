@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE episodes SET title = $2, overview = $3, air_date = $4, air_date_utc = $5,\n                            runtime = $6, finale_type = $7, images = $8, ratings = $9\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Date",
+        "Timestamptz",
+        "Int4",
+        "Text",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "18c65f523ac8d36dd668b231dff5f0a020962a796b6b13ecb86e868d14dde3aa"
+}

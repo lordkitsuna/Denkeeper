@@ -1277,3 +1277,9 @@ aside, rewrites a changed episode keeping it watched, and a rename.
 `/settings/metadata` turns the Kodi (XBMC) / Emby consumer on and picks
 its files (D72). Test: the page, the form, and saving it on with some
 boxes unchecked.
+
+## 2026-12-15: TMDB cast, season posters, episode stills (cloud session)
+A refresh keeps the series' cast, season posters and episode stills and
+ratings from TMDB (D73), for the NFOs; migration 46. Test: a refresh with
+them, checking billing order, the main role, posters only where TMDB has
+them, and ratings only with votes.

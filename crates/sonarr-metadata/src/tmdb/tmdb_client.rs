@@ -159,11 +159,15 @@ impl TmdbClient {
         Ok(bytes.to_vec())
     }
 
-    /// Series details with external ids and the list of episode groups.
+    /// Series details with external ids, the list of episode groups and
+    /// the cast across seasons.
     pub async fn tv_details(&self, tv_id: i64) -> Result<TvDetails, TmdbError> {
         self.get(
             &format!("/tv/{tv_id}"),
-            &[("append_to_response", "external_ids,episode_groups")],
+            &[(
+                "append_to_response",
+                "external_ids,episode_groups,aggregate_credits",
+            )],
         )
         .await
     }

@@ -133,6 +133,8 @@ pub struct Ordering {
 pub struct OrderingSeason {
     pub season_number: i32,
     pub title: Option<String>,
+    /// API v5 `MediaCover`s: the provider's season poster (D73).
+    pub images: Vec<serde_json::Value>,
 }
 
 pub async fn orderings_of(
@@ -230,9 +232,11 @@ pub async fn sync_ordering_seasons(
 ) -> Result<(), sqlx::Error> {
     let mut numbers = Vec::with_capacity(seasons.len());
     let mut titles = Vec::with_capacity(seasons.len());
+    let mut images = Vec::with_capacity(seasons.len());
     for season in seasons {
         numbers.push(season.season_number);
         titles.push(season.title.clone());
+        images.push(serde_json::Value::Array(season.images.clone()));
     }
     sqlx::query!(
         "DELETE FROM ordering_seasons WHERE ordering_id = $1 AND NOT (season_number = ANY($2))",
@@ -243,13 +247,16 @@ pub async fn sync_ordering_seasons(
     .await?;
     sqlx::query!(
         r#"
-        INSERT INTO ordering_seasons (ordering_id, season_number, title)
-        SELECT $1, s.season_number, s.title FROM unnest($2::int4[], $3::text[]) AS s(season_number, title)
-        ON CONFLICT (ordering_id, season_number) DO UPDATE SET title = EXCLUDED.title
+        INSERT INTO ordering_seasons (ordering_id, season_number, title, images)
+        SELECT $1, s.season_number, s.title, s.images
+        FROM unnest($2::int4[], $3::text[], $4::jsonb[]) AS s(season_number, title, images)
+        ON CONFLICT (ordering_id, season_number)
+            DO UPDATE SET title = EXCLUDED.title, images = EXCLUDED.images
         "#,
         ordering_id,
         &numbers,
         &titles as &[Option<String>],
+        &images,
     )
     .execute(connection)
     .await?;

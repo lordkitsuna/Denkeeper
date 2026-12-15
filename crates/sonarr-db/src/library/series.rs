@@ -284,6 +284,8 @@ pub struct SeriesMetadata {
     pub images: serde_json::Value,
     /// API v5 `Ratings` (`votes`, `value`).
     pub ratings: Option<serde_json::Value>,
+    /// Upstream's `Actor`s, in billing order (D73).
+    pub actors: Vec<serde_json::Value>,
 }
 
 /// Writes refreshed metadata and stamps `last_refreshed`; `false` if the series
@@ -299,7 +301,8 @@ pub async fn update_series_metadata(
             title = $2, sort_title = $3, clean_title = $4, original_title = $5,
             status = coalesce($6, status), overview = $7, network = $8, year = $9, runtime = $10,
             first_aired = $11, last_aired = $12, genres = $13, original_country = $14,
-            original_language = $15, images = $16, ratings = $17, last_refreshed = now()
+            original_language = $15, images = $16, ratings = $17, actors = $18,
+            last_refreshed = now()
         WHERE id = $1
         "#,
         series_id,
@@ -319,6 +322,7 @@ pub async fn update_series_metadata(
         metadata.original_language,
         metadata.images,
         metadata.ratings,
+        serde_json::Value::Array(metadata.actors.clone()),
     )
     .execute(connection)
     .await?;

@@ -16,7 +16,7 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
-/// `GET /tv/{id}?append_to_response=external_ids,episode_groups`.
+/// `GET /tv/{id}?append_to_response=external_ids,episode_groups,aggregate_credits`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct TvDetails {
     pub id: i64,
@@ -62,6 +62,37 @@ pub struct TvDetails {
     /// Present when requested through `append_to_response`.
     #[serde(default)]
     pub episode_groups: Option<EpisodeGroupList>,
+    /// Present when requested through `append_to_response`: everyone who
+    /// was in any season (D73).
+    #[serde(default)]
+    pub aggregate_credits: Option<AggregateCredits>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct AggregateCredits {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub cast: Vec<CastMember>,
+}
+
+/// A cast member across the series, in billing order.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CastMember {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub profile_path: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub roles: Vec<CastRole>,
+    #[serde(default)]
+    pub order: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CastRole {
+    #[serde(default)]
+    pub character: Option<String>,
+    #[serde(default)]
+    pub episode_count: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -76,11 +107,13 @@ pub struct SeasonSummary {
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
+    pub poster_path: Option<String>,
+    #[serde(default)]
     pub episode_count: Option<i32>,
 }
 
 /// `GET /tv/{id}/season/{n}`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct SeasonDetails {
     pub season_number: i32,
     #[serde(default)]
@@ -89,7 +122,7 @@ pub struct SeasonDetails {
     pub episodes: Vec<Episode>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Episode {
     /// TMDB's episode id: stable across renumbering, so episodes are matched on it.
     pub id: i64,
@@ -107,6 +140,12 @@ pub struct Episode {
     /// "standard", "finale", "mid_season".
     #[serde(default)]
     pub episode_type: Option<String>,
+    #[serde(default)]
+    pub still_path: Option<String>,
+    #[serde(default)]
+    pub vote_average: Option<f64>,
+    #[serde(default)]
+    pub vote_count: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

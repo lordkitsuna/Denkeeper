@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT e.id, e.series_id, e.title, e.overview, e.air_date, e.air_date_utc, e.runtime,\n               e.finale_type, e.monitored, e.last_search_time,\n               e.display_season_number AS \"season_number!\",\n               e.display_episode_number AS \"episode_number!\",\n               e.display_absolute_number AS absolute_number,\n               (SELECT x.external_id FROM episode_external_ids x\n                WHERE x.episode_id = e.id AND x.provider = 'tvdb') AS tvdb_id,\n               e.episode_file_id\n        FROM episodes e\n        WHERE e.display_season_number IS NOT NULL\n          AND ($1::int4[] IS NULL OR e.series_id = ANY($1))\n          AND ($2::int4 IS NULL OR e.display_season_number = $2)\n          AND ($3::int4[] IS NULL OR e.id = ANY($3))\n          AND ($4::int4 IS NULL OR e.episode_file_id = $4)\n        ORDER BY e.series_id, e.display_season_number, e.display_episode_number, e.id\n        ",
+  "query": "\n        SELECT e.id, e.series_id, e.title, e.overview, e.air_date, e.air_date_utc, e.runtime,\n               e.finale_type, e.monitored, e.last_search_time,\n               e.display_season_number AS \"season_number!\",\n               e.display_episode_number AS \"episode_number!\",\n               e.display_absolute_number AS absolute_number,\n               (SELECT x.external_id FROM episode_external_ids x\n                WHERE x.episode_id = e.id AND x.provider = 'tvdb') AS tvdb_id,\n               (SELECT x.external_id FROM episode_external_ids x\n                WHERE x.episode_id = e.id AND x.provider = 'tmdb') AS tmdb_id,\n               e.episode_file_id, e.images, e.ratings\n        FROM episodes e\n        WHERE e.display_season_number IS NOT NULL\n          AND ($1::int4[] IS NULL OR e.series_id = ANY($1))\n          AND ($2::int4 IS NULL OR e.display_season_number = $2)\n          AND ($3::int4[] IS NULL OR e.id = ANY($3))\n          AND ($4::int4 IS NULL OR e.episode_file_id = $4)\n        ORDER BY e.series_id, e.display_season_number, e.display_episode_number, e.id\n        ",
   "describe": {
     "columns": [
       {
@@ -154,12 +154,40 @@
       },
       {
         "ordinal": 14,
+        "name": "tmdb_id",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 15,
         "name": "episode_file_id",
         "type_info": "Int4",
         "origin": {
           "Table": {
             "table": "episodes",
             "name": "episode_file_id"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "images",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "images"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "ratings",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "ratings"
           }
         }
       }
@@ -187,8 +215,11 @@
       true,
       true,
       null,
+      null,
+      true,
+      false,
       true
     ]
   },
-  "hash": "2a387cf50560b27997879917a0810a5cf045aeef9c5a5120cdf3049d9f47f7ca"
+  "hash": "9936bb6f7f30c9894f39f96d43f80b7415e746261dcc741e17b69899bc23df7e"
 }
