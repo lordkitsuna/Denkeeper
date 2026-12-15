@@ -210,7 +210,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `episode_routes.rs`, `episode_file_routes.rs` (D50), `provider_routes.rs` (generic provider routes) with
     `download_client_provider.rs`, `indexer_provider.rs` and
     `connection_provider.rs` (D37), `metadata_provider.rs` (D70), `queue_routes.rs`,
-    `release_routes.rs` (search and grab), `history_routes.rs`,
+    `release_routes.rs` (search and grab), `release_push.rs` (D76), `history_routes.rs`,
     `quality_routes.rs` (quality definitions and profiles),
     `delay_profile_routes.rs` (D38), `calendar_feed.rs` with `ical.rs`
     (`/feed/v5/calendar/sonarr.ics`; D75), `release_profile_routes.rs` (D40),

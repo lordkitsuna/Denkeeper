@@ -146,7 +146,9 @@ async fn pending_rows(api: &ApiState) -> Result<Vec<(TrackedDownload, PendingIte
             estimated + interval
         };
         let remaining_ms = (estimated - now).num_milliseconds().max(0);
-        let indexer = indexers.iter().find(|row| row.id == pending.indexer_id);
+        let indexer = indexers
+            .iter()
+            .find(|row| Some(row.id) == pending.indexer_id);
         let client_name = indexer
             .and_then(|row| row.definition.download_client_id)
             .and_then(|id| clients.iter().find(|client| client.id == id))
@@ -800,7 +802,7 @@ async fn remove_pending(
             indexer: sonarr_db::indexers::indexers(&api.pool)
                 .await?
                 .into_iter()
-                .find(|row| row.id == target.indexer_id)
+                .find(|row| Some(row.id) == target.indexer_id)
                 .map(|row| row.definition.name),
             indexer_flags: release.indexer_flags.0,
             release_type: parsed.as_ref().map(|parsed| {

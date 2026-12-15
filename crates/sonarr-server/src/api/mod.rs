@@ -39,6 +39,7 @@ mod quality_routes;
 mod query;
 mod queue_routes;
 mod release_profile_routes;
+mod release_push;
 mod release_routes;
 mod remote_path_mapping_routes;
 mod rename_routes;

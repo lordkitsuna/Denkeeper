@@ -85,10 +85,16 @@ pub async fn pending_sources(
 ) -> Result<Vec<(Source, ReleaseInfo)>, sqlx::Error> {
     let mut found = Vec::new();
     for pending in downloads::pending_releases(pool).await? {
-        let Some(row) = available.iter().find(|row| row.id == pending.indexer_id) else {
+        let Some(release) = release_from_json(&pending.release) else {
             continue;
         };
-        let Some(release) = release_from_json(&pending.release) else {
+        // A pushed release from an indexer Sonarr doesn't have (D76).
+        let Some(indexer_id) = pending.indexer_id else {
+            let name = pending.release["indexer"].as_str().unwrap_or_default();
+            found.push((Source::pushed(name), release));
+            continue;
+        };
+        let Some(row) = available.iter().find(|row| row.id == indexer_id) else {
             continue;
         };
         let minimum_seeders = client_cache::indexer(
@@ -190,13 +196,15 @@ pub async fn hold(
     let Some(series_id) = decision.series_id else {
         return Ok(());
     };
-    let release = release_json(&decision.release);
+    let mut release = release_json(&decision.release);
+    // Kept for a pushed release whose indexer Sonarr doesn't have (D76).
+    release["indexer"] = Value::from(decision.indexer.as_str());
     let mut connection = pool.acquire().await?;
     downloads::hold_release(
         &mut connection,
         &NewPendingRelease {
             series_id,
-            indexer_id: decision.indexer_id,
+            indexer_id: (decision.indexer_id > 0).then_some(decision.indexer_id),
             title: &decision.release.title,
             publish_date: decision.release.publish_date,
             reason,
@@ -210,7 +218,7 @@ pub async fn hold(
 fn same_release(pending: &PendingRelease, decision: &ReleaseDecision) -> bool {
     pending.title == decision.release.title
         && pending.publish_date == decision.release.publish_date
-        && pending.indexer_id == decision.indexer_id
+        && pending.indexer_id.unwrap_or(0) == decision.indexer_id
 }
 
 /// Upstream's `RemoveRejected`: held releases now rejected for good go.
@@ -329,11 +337,16 @@ pub async fn grab_now(pool: &PgPool, pending: &PendingRelease) -> Result<(), Gra
     use crate::search::release_search::{DecisionContext, decide};
     use crate::search::release_specs::Mode;
 
-    let row = sonarr_db::indexers::indexer(pool, pending.indexer_id)
-        .await?
-        .ok_or_else(|| {
-            GrabNowError::Unavailable("the release's indexer no longer exists".to_owned())
-        })?;
+    let source = match pending.indexer_id {
+        Some(indexer_id) => Source::of(
+            &sonarr_db::indexers::indexer(pool, indexer_id)
+                .await?
+                .ok_or_else(|| {
+                    GrabNowError::Unavailable("the release's indexer no longer exists".to_owned())
+                })?,
+        ),
+        None => Source::pushed(pending.release["indexer"].as_str().unwrap_or_default()),
+    };
     let release = release_from_json(&pending.release)
         .ok_or_else(|| GrabNowError::Unavailable("the held release can't be read".to_owned()))?;
     let queue = downloads::queue_downloads(pool).await?;
@@ -354,7 +367,7 @@ pub async fn grab_now(pool: &PgPool, pending: &PendingRelease) -> Result<(), Gra
         now: Utc::now(),
         indexer_settings: sonarr_db::client_settings::indexer_settings(pool).await?,
     };
-    let decision = decide(&context, Source::of(&row), release);
+    let decision = decide(&context, source, release);
     let two_weeks_ago = Utc::now() - chrono::Duration::days(14);
     let recent = pending.episode_ids.iter().any(|id| {
         judge

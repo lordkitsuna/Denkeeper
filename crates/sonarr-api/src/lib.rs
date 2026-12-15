@@ -92,7 +92,7 @@ pub use release_profile_resource::{ReleaseProfileRequest, ReleaseProfileResource
 pub use release_resource::{
     DownloadRejectionResource, OverrideReleaseResource, ReleaseDecisionResource,
     ReleaseEpisodeResource, ReleaseGrabResource, ReleaseHistoryResource, ReleaseInfoResource,
-    ReleaseParsedInfoResource, ReleaseResource, SearchInfoResource,
+    ReleaseParsedInfoResource, ReleasePushResource, ReleaseResource, SearchInfoResource,
 };
 pub use remote_path_mapping_resource::RemotePathMappingResource;
 pub use rename_episode_resource::RenameEpisodeResource;

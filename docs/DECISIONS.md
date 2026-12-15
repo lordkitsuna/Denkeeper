@@ -1809,3 +1809,25 @@ case, axum's don't), behind the API key like `/api` (`?apikey=` works).
   all-day events on their air date instead of events at midnight UTC.
 - The UI calendar has an "iCal feed" link carrying the API key, as
   upstream's iCal link does.
+
+## D76. Pushed releases (2026-12-15)
+Upstream's v5 `ReleasePushController`: `POST /api/v5/release/push` takes
+a release found elsewhere (autobrr, Prowlarr), judges it as RSS sync
+judges a feed item and grabs or holds it the same way; the reply is the
+decision as a `ReleaseResource`.
+- Upstream's validation (title; a download or magnet URL; protocol;
+  publish date) with FluentValidation's messages, and "Unable to parse"
+  for a title that doesn't parse. The guid is `PUSH-` and the download URL.
+  `protocol` takes names in any case or upstream's numbers; a publish
+  date without an offset is UTC.
+- Indexer and download client resolved as upstream: by id (which must
+  exist) or by name (logged when unknown), and the two must agree. Upstream
+  throws for an unknown id or a mismatch (a 500); here it's a 400.
+- A named download client takes the grab (`process_decisions` gains the
+  choice); history records `releaseSource` `ReleasePush`. One push is
+  judged at a time (upstream's `PushLock`).
+- A release from an indexer Sonarr doesn't have keeps its name and
+  upstream's default priority (25), no tags. Upstream holds such a
+  release with `IndexerId` 0, so migration 47 lets `pending_releases`
+  hold one with no indexer; its name is kept in the stored release, and
+  it is judged again with the next RSS sync like any held release.

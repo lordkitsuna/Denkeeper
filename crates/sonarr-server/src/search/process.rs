@@ -40,6 +40,8 @@ fn overlaps(taken: &[&ReleaseDecision], decision: &ReleaseDecision) -> bool {
 /// protocol once a client of it failed. Temporarily rejected releases
 /// (the delay) are held; the first for its episodes as `delay`, later ones
 /// as `fallback`. After an RSS sync, held releases now rejected go.
+/// `download_client_id` sends grabs to that client (a pushed release's
+/// choice); `None` picks one as usual.
 ///
 /// # Errors
 /// A database error while recording a grab or holding a release.
@@ -49,6 +51,7 @@ pub async fn process_decisions(
     judges: &HashMap<i32, &SeriesJudge>,
     source: ReleaseSource,
     already_grabbed: &HashSet<i32>,
+    download_client_id: Option<i32>,
 ) -> Result<Processed, sonarr_db::sqlx::Error> {
     let mut rejected: Vec<ReleaseDecision> = Vec::new();
     let mut qualified: Vec<ReleaseDecision> = Vec::new();
@@ -121,7 +124,7 @@ pub async fn process_decisions(
             series_id,
             episode_ids: episode_ids.clone(),
             declared: false,
-            download_client_id: None,
+            download_client_id,
             series_tags: judge.info.tags.clone(),
             recent,
             source,

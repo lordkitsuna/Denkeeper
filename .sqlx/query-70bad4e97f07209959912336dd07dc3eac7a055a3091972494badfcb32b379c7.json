@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, reason FROM pending_releases\n         WHERE series_id = $1 AND title = $2 AND publish_date = $3 AND indexer_id = $4\n         ORDER BY id",
+  "query": "SELECT id, reason FROM pending_releases\n         WHERE series_id = $1 AND title = $2 AND publish_date = $3 AND indexer_id IS NOT DISTINCT FROM $4\n         ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -39,5 +39,5 @@
       false
     ]
   },
-  "hash": "1bc132ab1ef04b2d3fad6f19376490fd28abe736efee667e95a3f6865269a57c"
+  "hash": "70bad4e97f07209959912336dd07dc3eac7a055a3091972494badfcb32b379c7"
 }

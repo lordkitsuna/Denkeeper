@@ -92,7 +92,11 @@ pub async fn search(
 
 /// Upstream's `MapDecision`: `releaseWeight` is the place in the
 /// prioritized list.
-fn resource(decision: &ReleaseDecision, views: &[EpisodeView], weight: i32) -> ReleaseResource {
+pub(crate) fn resource(
+    decision: &ReleaseDecision,
+    views: &[EpisodeView],
+    weight: i32,
+) -> ReleaseResource {
     let release = &decision.release;
     let age = Utc::now() - release.publish_date;
     let mut episodes: Vec<&EpisodeView> = Vec::new();

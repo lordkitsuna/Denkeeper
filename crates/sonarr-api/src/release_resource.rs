@@ -200,3 +200,31 @@ pub struct SearchInfoResource {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub episode_id: Option<i32>,
 }
+
+/// Upstream's `ReleasePushResource`: a release found elsewhere (an
+/// autobrr or a Prowlarr), read case-insensitively. `protocol` and
+/// `publishDate` stay raw for the route to read leniently (D76).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReleasePushResource {
+    pub guid: Option<String>,
+    pub size: i64,
+    pub indexer_id: i32,
+    pub indexer: Option<String>,
+    pub title: Option<String>,
+    pub tvdb_id: i32,
+    pub tv_rage_id: i32,
+    pub imdb_id: Option<String>,
+    pub publish_date: Option<Value>,
+    pub comment_url: Option<String>,
+    pub download_url: Option<String>,
+    pub info_url: Option<String>,
+    pub magnet_url: Option<String>,
+    pub info_hash: Option<String>,
+    pub seeders: Option<i32>,
+    pub leechers: Option<i32>,
+    pub protocol: Option<Value>,
+    pub indexer_flags: i32,
+    pub download_client_id: Option<i32>,
+    pub download_client_name: Option<String>,
+}
