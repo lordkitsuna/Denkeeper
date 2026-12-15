@@ -62,6 +62,7 @@ pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
             import_lists::list_sync::import_list_sync(&pool, tmdb.as_deref(), &command).await
         }
     });
+    let rescan_tmdb = tmdb.clone();
     let import_pool = pool.clone();
     registry.register("ImportSonarr", refresh_flags, move |command| {
         let pool = import_pool.clone();
@@ -81,7 +82,8 @@ pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
     let rescan_pool = pool.clone();
     registry.register("RescanSeries", refresh_flags, move |command| {
         let pool = rescan_pool.clone();
-        async move { rescan(&pool, &command).await }
+        let tmdb = rescan_tmdb.clone();
+        async move { rescan(&pool, tmdb.as_deref(), &command).await }
     });
     // Upstream's `RenameFilesCommand` and `RenameSeriesCommand` (D44).
     let disk = CommandFlags {
@@ -387,7 +389,7 @@ pub async fn rescan_series(
     crate::import::disk_scan::scan_series(pool, series_id).await
 }
 
-async fn rescan(pool: &PgPool, command: &Command) -> HandlerResult {
+async fn rescan(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) -> HandlerResult {
     let database =
         |error: sonarr_db::sqlx::Error| CommandError::new(format!("Database error: {error}"));
     let mut ids = series_to_refresh(&command.body)?;
@@ -404,7 +406,7 @@ async fn rescan(pool: &PgPool, command: &Command) -> HandlerResult {
         added += result.added;
         removed += result.removed;
         // Upstream's `MetadataService.CreateAfterSeriesScan` (D71).
-        crate::metadata_files::write_series(pool, id)
+        crate::metadata_files::write_series(pool, id, tmdb)
             .await
             .map_err(database)?;
     }
@@ -457,7 +459,7 @@ async fn refresh(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) ->
             Err(error) => tracing::warn!(series_id = id, %error, "covers not checked"),
         }
         // Upstream's `MetadataService.CreateAfterSeriesScan` (D71).
-        if let Err(error) = crate::metadata_files::write_series(pool, *id).await {
+        if let Err(error) = crate::metadata_files::write_series(pool, *id, Some(tmdb)).await {
             tracing::warn!(series_id = id, %error, "metadata files not written");
         }
     }

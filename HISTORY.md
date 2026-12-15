@@ -1283,3 +1283,10 @@ A refresh keeps the series' cast, season posters and episode stills and
 ratings from TMDB (D73), for the NFOs; migration 46. Test: a refresh with
 them, checking billing order, the main role, posters only where TMDB has
 them, and ratings only with votes.
+
+## 2026-12-15: Cast and images in Kodi files (cloud session)
+NFOs carry the cast, episode ratings and TMDB episode ids; season posters
+and episode thumbs are fetched into series folders (D74). Tests: the NFO
+text with actors, ratings and thumbs, the poster names, and a refresh's
+files with the thumb following a rename. The D71 test renamed the wrong
+episode file's NFO and still passed; it now renames the imported one's.

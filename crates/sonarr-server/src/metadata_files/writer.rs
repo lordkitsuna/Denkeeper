@@ -7,18 +7,21 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sonarr_db::library::{
     self, EpisodeFilter, EpisodeView, ExtraFile, NewExtraFile, SeriesStatus, SeriesView, StoredFile,
 };
 use sonarr_db::metadata;
 use sonarr_db::sqlx::{self, PgPool};
+use sonarr_metadata::tmdb::TmdbClient;
 
-use super::kodi::{self, CONSUMER, EpisodeDetails, KodiSettings, SERIES_NFO, Show, ShowIds};
+use super::kodi::{self, Actor, CONSUMER, EpisodeDetails, KodiSettings, SERIES_NFO, Show, ShowIds};
 
 /// Upstream's `MetadataType` names, as stored.
 const SERIES_METADATA: &str = "SeriesMetadata";
 const SERIES_IMAGE: &str = "SeriesImage";
+const SEASON_IMAGE: &str = "SeasonImage";
 const EPISODE_METADATA: &str = "EpisodeMetadata";
 const EPISODE_IMAGE: &str = "EpisodeImage";
 /// The series images there are: the covers kept under `MediaCover/` (D67).
@@ -32,6 +35,8 @@ struct Context {
     folder: PathBuf,
     tag_labels: Vec<String>,
     named_seasons: Vec<(i32, String)>,
+    /// Season numbers with their poster's URL (D73).
+    season_posters: Vec<(i32, String)>,
     files: Vec<StoredFile>,
     episodes: HashMap<i32, EpisodeView>,
     /// The series' extra files of every kind: metadata rows to compare,
@@ -71,8 +76,14 @@ async fn load(pool: &PgPool, series_id: i32) -> Result<Option<Context>, sqlx::Er
         .filter(|tag| series.tags.contains(&tag.id))
         .map(|tag| tag.label)
         .collect();
-    let named_seasons = library::season_views(pool, Some(&[series_id]))
-        .await?
+    let seasons = library::season_views(pool, Some(&[series_id])).await?;
+    let season_posters = seasons
+        .iter()
+        .filter_map(|season| {
+            cover_url(&season.images, "poster").map(|url| (season.season_number, url))
+        })
+        .collect();
+    let named_seasons = seasons
         .into_iter()
         .filter_map(|season| {
             let title = season.title?;
@@ -100,25 +111,37 @@ async fn load(pool: &PgPool, series_id: i32) -> Result<Option<Context>, sqlx::Er
         folder,
         tag_labels,
         named_seasons,
+        season_posters,
         episodes,
         recycle_bin,
     }))
 }
 
 /// Upstream's `CreateAfterSeriesScan` (after a refresh or rescan): the
-/// series' NFO and images, and every episode file's NFO.
+/// series' NFO and images, and every episode file's NFO; season posters
+/// and episode thumbs too when `tmdb` can fetch them (D74).
 ///
 /// # Errors
 /// The database's.
-pub async fn write_series(pool: &PgPool, series_id: i32) -> Result<(), sqlx::Error> {
+pub async fn write_series(
+    pool: &PgPool,
+    series_id: i32,
+    tmdb: Option<&TmdbClient>,
+) -> Result<(), sqlx::Error> {
     let Some(mut context) = load(pool, series_id).await? else {
         return Ok(());
     };
     series_metadata(pool, &mut context).await?;
     series_images(pool, &mut context).await?;
+    if let Some(tmdb) = tmdb {
+        season_images(pool, &mut context, tmdb).await?;
+    }
     let files = std::mem::take(&mut context.files);
     for file in &files {
         episode_metadata(pool, &mut context, file).await?;
+        if let Some(tmdb) = tmdb {
+            episode_image(pool, &mut context, file, tmdb).await?;
+        }
     }
     Ok(())
 }
@@ -214,21 +237,56 @@ fn status_name(status: SeriesStatus) -> &'static str {
     }
 }
 
+/// The `remoteUrl` of the first `MediaCover` of `cover_type`.
+fn cover_url(images: &Value, cover_type: &str) -> Option<String> {
+    images.as_array()?.iter().find_map(|image| {
+        (image.get("coverType")?.as_str()? == cover_type)
+            .then(|| image.get("remoteUrl")?.as_str().map(str::to_owned))
+            .flatten()
+    })
+}
+
+/// A `Ratings`' value, when it has votes (upstream's `Votes > 0`).
+fn rating(ratings: Option<&Value>) -> Option<f64> {
+    let ratings = ratings?;
+    let votes = ratings.get("votes").and_then(Value::as_i64)?;
+    (votes > 0)
+        .then(|| ratings.get("value").and_then(Value::as_f64))
+        .flatten()
+}
+
+/// Upstream's `Actor`s as stored (D73).
+fn actors(stored: &Value) -> Vec<Actor> {
+    let Some(stored) = stored.as_array() else {
+        return Vec::new();
+    };
+    stored
+        .iter()
+        .filter_map(|actor| {
+            Some(Actor {
+                name: actor.get("name")?.as_str()?.to_owned(),
+                role: actor
+                    .get("character")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                thumb: actor
+                    .get("images")
+                    .and_then(|images| cover_url(images, "headshot")),
+            })
+        })
+        .collect()
+}
+
 fn show(context: &Context) -> Show {
     let series = &context.series;
-    let rating = series.ratings.as_ref().and_then(|ratings| {
-        let votes = ratings.get("votes").and_then(serde_json::Value::as_i64)?;
-        (votes > 0)
-            .then(|| ratings.get("value").and_then(serde_json::Value::as_f64))
-            .flatten()
-    });
     Show {
         title: series.title.clone(),
         original_title: series.original_title.clone(),
         sort_title: series.sort_title.clone(),
         year: series.year,
         runtime: series.runtime.filter(|runtime| *runtime > 0),
-        rating,
+        rating: rating(series.ratings.as_ref()),
         plot: series.overview.clone(),
         certification: series.certification.clone(),
         ids: ShowIds {
@@ -245,6 +303,7 @@ fn show(context: &Context) -> Show {
         last_aired: series.last_aired,
         network: series.network.clone(),
         named_seasons: context.named_seasons.clone(),
+        actors: actors(&series.actors),
     }
 }
 
@@ -443,7 +502,10 @@ async fn episode_metadata(
             aired: episode.air_date,
             plot: episode.overview.clone(),
             tvdb_id: episode.tvdb_id.clone(),
+            tmdb_id: episode.tmdb_id.clone(),
             runtime: episode.runtime.filter(|runtime| *runtime > 0),
+            rating: rating(episode.ratings.as_ref()),
+            thumb: cover_url(&episode.images, "screenshot"),
         })
         .collect();
     let Some(contents) = kodi::episode_nfo(&details, watched, &context.settings) else {
@@ -469,6 +531,122 @@ async fn episode_metadata(
                 consumer: Some(CONSUMER.to_owned()),
                 metadata_type: Some(EPISODE_METADATA.to_owned()),
                 hash: Some(hash),
+                ..NewExtraFile::default()
+            },
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Fetches TMDB's image at `url` into the series folder.
+async fn download(tmdb: &TmdbClient, url: &str, target: &Path) -> bool {
+    let Some(path) = crate::media_cover::tmdb_path(url) else {
+        tracing::debug!(url, "not a TMDB image");
+        return false;
+    };
+    match tmdb.image(path, "original").await {
+        Ok(bytes) => write_file(target, &bytes).await,
+        Err(error) => {
+            tracing::warn!(url, %error, "image not downloaded");
+            false
+        }
+    }
+}
+
+/// Upstream's `ProcessSeasonImages`: `season01-poster.jpg` and
+/// `season-specials-poster.jpg`, when not there yet.
+async fn season_images(
+    pool: &PgPool,
+    context: &mut Context,
+    tmdb: &TmdbClient,
+) -> Result<(), sqlx::Error> {
+    if !context.settings.season_images {
+        return Ok(());
+    }
+    for (season_number, url) in context.season_posters.clone() {
+        let name = kodi::season_poster_path(season_number);
+        let target = context.folder.join(&name);
+        if tokio::fs::try_exists(&target).await.unwrap_or(true) {
+            continue;
+        }
+        move_other_aside(pool, context, &name).await?;
+        if download(tmdb, &url, &target).await {
+            library::upsert_extra_file(
+                pool,
+                &NewExtraFile {
+                    series_id: context.series.id,
+                    season_number: Some(season_number),
+                    kind: "metadata".to_owned(),
+                    relative_path: name,
+                    extension: ".jpg".to_owned(),
+                    consumer: Some(CONSUMER.to_owned()),
+                    metadata_type: Some(SEASON_IMAGE.to_owned()),
+                    ..NewExtraFile::default()
+                },
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Upstream's `ProcessEpisodeImages`: the first episode's still as
+/// `<name>-thumb.jpg`, when not there yet; one kept under an older name is
+/// moved instead.
+async fn episode_image(
+    pool: &PgPool,
+    context: &mut Context,
+    file: &StoredFile,
+    tmdb: &TmdbClient,
+) -> Result<(), sqlx::Error> {
+    if !context.settings.episode_images {
+        return Ok(());
+    }
+    let first = file
+        .episode_ids
+        .iter()
+        .filter_map(|id| context.episodes.get(id))
+        .min_by_key(|episode| (episode.season_number, episode.episode_number));
+    let Some(first) = first else {
+        return Ok(());
+    };
+    let Some(url) = cover_url(&first.images, "screenshot") else {
+        return Ok(());
+    };
+    let season_number = first.season_number;
+    let target = kodi::episode_thumb_path(&file.relative_path);
+    let path = context.folder.join(&target);
+    if tokio::fs::try_exists(&path).await.unwrap_or(true) {
+        return Ok(());
+    }
+    move_other_aside(pool, context, &target).await?;
+    let existing = context
+        .extras
+        .iter()
+        .find(|extra| is_kodi(extra, EPISODE_IMAGE) && extra.episode_file_id == Some(file.id))
+        .cloned();
+    if let Some(existing) = existing
+        && existing.relative_path != target
+    {
+        let from = context.folder.join(&existing.relative_path);
+        if tokio::fs::rename(&from, &path).await.is_ok() {
+            library::move_extra_file(pool, existing.id, &target, existing.copy).await?;
+            return Ok(());
+        }
+    }
+    if download(tmdb, &url, &path).await {
+        library::upsert_extra_file(
+            pool,
+            &NewExtraFile {
+                series_id: context.series.id,
+                episode_file_id: Some(file.id),
+                season_number: Some(season_number),
+                kind: "metadata".to_owned(),
+                relative_path: target,
+                extension: ".jpg".to_owned(),
+                consumer: Some(CONSUMER.to_owned()),
+                metadata_type: Some(EPISODE_IMAGE.to_owned()),
                 ..NewExtraFile::default()
             },
         )

@@ -10037,24 +10037,67 @@ async fn kodi_metadata_is_written_kept_and_follows_renames(pool: PgPool) {
         written.replace("<watched>false</watched>", "<watched>true</watched>"),
     )
     .unwrap();
-    sqlx::query("UPDATE episodes SET title = 'Renamed Title' WHERE id = $1")
-        .bind(episode)
+    // A refresh brought a still, a rating, a season poster and the cast
+    // (D73): written in, the images fetched from TMDB (D74).
+    let image = |name: &str| json!([{"coverType": name, "remoteUrl": format!("https://image.tmdb.org/t/p/original/{name}.jpg")}]);
+    sqlx::query(
+        "UPDATE episodes SET title = 'Renamed Title', images = $2,
+                ratings = '{\"votes\": 3, \"value\": 7.7}' WHERE id = $1",
+    )
+    .bind(episode)
+    .bind(image("screenshot"))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE ordering_seasons SET images = $1 WHERE season_number = 1")
+        .bind(image("poster"))
         .execute(&pool)
         .await
         .unwrap();
-    write_series(&pool, show.series).await.unwrap();
+    sqlx::query("UPDATE series SET actors = $1")
+        .bind(json!([{"name": "Lead Actor", "character": "Hero", "images": image("headshot")}]))
+        .execute(&pool)
+        .await
+        .unwrap();
+    show.fake
+        .serve("/t/p/original/screenshot.jpg", json!("still"));
+    show.fake
+        .serve("/t/p/original/poster.jpg", json!("season poster"));
+    let tmdb = tmdb_client(&show.fake);
+    write_series(&pool, show.series, Some(&tmdb)).await.unwrap();
     let rewritten = std::fs::read_to_string(format!("{library_folder}/{nfo}")).unwrap();
     assert!(
         rewritten.contains("<title>Renamed Title</title>"),
         "{rewritten}"
     );
     assert!(rewritten.contains("<watched>true</watched>"), "{rewritten}");
+    assert!(rewritten.contains("<rating>7.7</rating>"), "{rewritten}");
+    assert!(
+        !rewritten.contains("<thumb"),
+        "a still, and no thumb URLs asked for: {rewritten}"
+    );
+    let tvshow = std::fs::read_to_string(format!("{library_folder}/tvshow.nfo")).unwrap();
+    assert!(
+        tvshow.contains("<name>Lead Actor</name>") && tvshow.contains("<role>Hero</role>"),
+        "{tvshow}"
+    );
+    let thumb = nfo.replace(".nfo", "-thumb.jpg");
+    assert_eq!(
+        std::fs::read(format!("{library_folder}/{thumb}")).unwrap(),
+        b"\"still\""
+    );
+    assert_eq!(
+        std::fs::read(format!("{library_folder}/season01-poster.jpg")).unwrap(),
+        b"\"season poster\""
+    );
 
     // A rename takes the NFO along.
-    let file_id: i32 = sqlx::query_scalar("SELECT id FROM episode_files")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let file_id: i32 = sqlx::query_scalar(
+        "SELECT episode_file_id FROM extra_files WHERE metadata_type = 'EpisodeImage'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     move_after_rename(
         &pool,
         std::path::Path::new(&library_folder),
@@ -10063,12 +10106,15 @@ async fn kodi_metadata_is_written_kept_and_follows_renames(pool: PgPool) {
     )
     .await
     .unwrap();
-    assert!(
-        std::path::Path::new(&format!(
-            "{library_folder}/Season 1/Possible Agents - S01E03.nfo"
-        ))
-        .exists()
-    );
+    for moved in [
+        "Possible Agents - S01E03.nfo",
+        "Possible Agents - S01E03-thumb.jpg",
+    ] {
+        assert!(
+            std::path::Path::new(&format!("{library_folder}/Season 1/{moved}")).exists(),
+            "{moved}"
+        );
+    }
     assert!(
         rows()
             .await
