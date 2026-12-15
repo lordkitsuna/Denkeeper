@@ -111,6 +111,15 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/importlistexclusion/{id}"),
     ("put", "/api/v5/importlistexclusion/{id}"),
     ("delete", "/api/v5/importlistexclusion/{id}"),
+    ("get", "/api/v5/metadata"),
+    ("post", "/api/v5/metadata"),
+    ("get", "/api/v5/metadata/schema"),
+    ("post", "/api/v5/metadata/test"),
+    ("post", "/api/v5/metadata/testall"),
+    ("post", "/api/v5/metadata/action/{name}"),
+    ("get", "/api/v5/metadata/{id}"),
+    ("put", "/api/v5/metadata/{id}"),
+    ("delete", "/api/v5/metadata/{id}"),
     ("get", "/api/v5/importlist"),
     ("post", "/api/v5/importlist"),
     ("put", "/api/v5/importlist/bulk"),
@@ -5773,6 +5782,75 @@ fn discord_connection(url: &str) -> Value {
             {"name": "username", "value": "Sonarr"}
         ]
     })
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn kodi_metadata_starts_off_and_can_be_turned_on(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+
+    let schema = send(&app, "GET", "/api/v5/metadata/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v5/metadata/schema",
+        schema.status,
+        &schema.body,
+    );
+    assert_eq!(schema.body[0]["implementation"], "XbmcMetadata");
+    assert_eq!(schema.body[0]["enable"], false);
+
+    // As upstream, the definition exists from the start, turned off.
+    let listed = send(&app, "GET", "/api/v5/metadata", None).await;
+    spec.check("get", "/api/v5/metadata", listed.status, &listed.body);
+    let kodi = listed.body[0].clone();
+    assert_eq!(kodi["name"], "Kodi (XBMC) / Emby");
+    assert_eq!(kodi["enable"], false);
+    let field = |body: &Value, name: &str| {
+        body["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|field| field["name"] == name)
+            .map(|field| field["value"].clone())
+    };
+    assert_eq!(field(&kodi, "seriesMetadata"), Some(json!(true)));
+    assert_eq!(field(&kodi, "episodeImageThumb"), Some(json!(false)));
+
+    let id = kodi["id"].as_i64().unwrap();
+    let mut changed = kodi.clone();
+    changed["enable"] = json!(true);
+    for field in changed["fields"].as_array_mut().unwrap() {
+        if field["name"] == "seriesMetadataUrl" {
+            field["value"] = json!(true);
+        }
+    }
+    let updated = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/metadata/{id}"),
+        Some(changed),
+    )
+    .await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED, "{}", updated.body);
+    spec.check(
+        "put",
+        "/api/v5/metadata/{id}",
+        updated.status,
+        &updated.body,
+    );
+    let one = send(&app, "GET", &format!("/api/v5/metadata/{id}"), None).await;
+    spec.check("get", "/api/v5/metadata/{id}", one.status, &one.body);
+    assert_eq!(one.body["enable"], true);
+    assert_eq!(field(&one.body, "seriesMetadataUrl"), Some(json!(true)));
+
+    let tested = send(
+        &app,
+        "POST",
+        "/api/v5/metadata/test",
+        Some(one.body.clone()),
+    )
+    .await;
+    assert_eq!(tested.status, StatusCode::NO_CONTENT, "{}", tested.body);
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]

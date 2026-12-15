@@ -1258,3 +1258,9 @@ extensions, the matching and naming rules (subfolders, language and
 tags, one `.nfo`, the only-episode fallback), rename names, and an
 import that brings a subtitle and an `.nfo` and a delete that takes
 them away.
+
+## 2026-12-15: Metadata consumers' API (cloud session)
+`/api/v5/metadata` lists and edits metadata consumers (D70); migration 45
+keeps them, with the Kodi (XBMC) / Emby consumer there from the start,
+off. Tests: the schema, the seeded definition, turning it on with a
+changed field, and a test that passes.

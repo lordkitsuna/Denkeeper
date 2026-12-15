@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM metadata_consumer_tags WHERE metadata_consumer_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2f946efd6f1f9039c9bd06c2fa62d4fe9679926bb444b57e009d80adf20f7338"
+}

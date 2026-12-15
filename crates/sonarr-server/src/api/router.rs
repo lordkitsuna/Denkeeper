@@ -9,6 +9,7 @@ use crate::api::connection_provider::Connections;
 use crate::api::download_client_provider::DownloadClients;
 use crate::api::import_list_provider::ImportLists;
 use crate::api::indexer_provider::Indexers;
+use crate::api::metadata_provider::MetadataConsumers;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
     api_info, api_key, backup_routes, blocklist_routes, calendar_routes, client_settings_routes,
@@ -78,6 +79,7 @@ pub fn router(state: ApiState) -> Router {
         .merge(provider_router::<DownloadClients>("/api/v5/downloadclient"))
         .merge(provider_router::<Indexers>("/api/v5/indexer"))
         .merge(provider_router::<ImportLists>("/api/v5/importlist"))
+        .merge(provider_router::<MetadataConsumers>("/api/v5/metadata"))
         .route(
             "/api/v5/release",
             routing::get(release_routes::search).post(release_routes::grab_release),
