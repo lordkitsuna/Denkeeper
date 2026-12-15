@@ -1,6 +1,6 @@
-//! `/settings/indexers`, `/settings/downloadclients` and `/settings/connect`:
-//! upstream's provider settings, with each kind's form built from its API
-//! field list (step 8e2).
+//! `/settings/indexers`, `/settings/downloadclients`, `/settings/connect`,
+//! `/settings/importlists` and `/settings/metadata`: upstream's provider
+//! settings, with each kind's form built from its API field list (step 8e2).
 
 use askama::Template;
 use axum::Extension;
@@ -26,6 +26,8 @@ pub enum ProviderKind {
     DownloadClients,
     Connections,
     ImportLists,
+    /// Metadata consumers (D72): one per implementation, edited only.
+    Metadata,
 }
 
 impl ProviderKind {
@@ -35,6 +37,7 @@ impl ProviderKind {
             Self::DownloadClients => "/api/v5/downloadclient",
             Self::Connections => "/api/v5/connection",
             Self::ImportLists => "/api/v5/importlist",
+            Self::Metadata => "/api/v5/metadata",
         }
     }
 
@@ -44,6 +47,7 @@ impl ProviderKind {
             Self::DownloadClients => "/settings/downloadclients",
             Self::Connections => "/settings/connect",
             Self::ImportLists => "/settings/importlists",
+            Self::Metadata => "/settings/metadata",
         }
     }
 
@@ -53,6 +57,7 @@ impl ProviderKind {
             Self::DownloadClients => "Download Clients",
             Self::Connections => "Connect",
             Self::ImportLists => "Import Lists",
+            Self::Metadata => "Metadata",
         }
     }
 
@@ -62,6 +67,7 @@ impl ProviderKind {
             Self::DownloadClients => "Download Client",
             Self::Connections => "Connection",
             Self::ImportLists => "Import List",
+            Self::Metadata => "Metadata",
         }
     }
 
@@ -79,6 +85,7 @@ impl ProviderKind {
                 ("removeCompletedDownloads", "Remove Completed"),
                 ("removeFailedDownloads", "Remove Failed"),
             ],
+            Self::Metadata => &[("enable", "Enable")],
             Self::ImportLists => &[
                 ("enableAutomaticAdd", "Enable Automatic Add"),
                 ("searchForMissingEpisodes", "Search for Missing Episodes"),
@@ -115,6 +122,12 @@ impl ProviderKind {
     fn has_priority(self) -> bool {
         matches!(self, Self::Indexers | Self::DownloadClients)
     }
+
+    /// Upstream keeps one metadata consumer per implementation: nothing to
+    /// add or remove.
+    fn fixed(self) -> bool {
+        self == Self::Metadata
+    }
 }
 
 /// Messages a redirect may ask for.
@@ -145,6 +158,8 @@ struct ProvidersPage {
     has_priority: bool,
     here: String,
     singular: &'static str,
+    /// No adding or removing.
+    fixed: bool,
     notice: Option<&'static str>,
     rows: Vec<ProviderRow>,
     implementations: Vec<(String, String)>,
@@ -233,6 +248,7 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
         has_priority: kind.has_priority(),
         here: format!("{}{}", ui.url_base, kind.page()),
         singular: kind.singular(),
+        fixed: kind.fixed(),
         notice: notice(query.notice.as_deref()),
         rows,
         implementations,
@@ -274,6 +290,32 @@ pub async fn import_lists(
     Query(query): Query<ListQuery>,
 ) -> Response {
     list(&ui, &viewer, ProviderKind::ImportLists, query).await
+}
+
+pub async fn metadata(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<ListQuery>,
+) -> Response {
+    list(&ui, &viewer, ProviderKind::Metadata, query).await
+}
+
+pub async fn edit_metadata(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<i32>,
+) -> Response {
+    edit(&ui, &viewer, ProviderKind::Metadata, id).await
+}
+
+/// `POST /settings/metadata/save`: update or test; there is no adding.
+pub async fn save_metadata(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    save(&ui, &viewer, &client, ProviderKind::Metadata, &body).await
 }
 
 pub async fn new_import_list(

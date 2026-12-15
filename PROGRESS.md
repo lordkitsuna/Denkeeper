@@ -27,7 +27,7 @@ from TMDB, the queue (live progress, remove and blocklist), history and
 blocklist, the Wanted lists (missing, cutoff unmet; with their API
 routes), settings for root folders, sign-in, the account, the API key, indexers,
 download clients, quality profiles, quality titles and custom formats; pages go through the API in process where it has a shape (D30); other pages show "not built
-yet" (D29, D30). Decisions D1 to D71, gotchas G1 to G4.
+yet" (D29, D30). Decisions D1 to D72, gotchas G1 to G4.
 
 ## Next
 The owner's review list (2026-12-09) is done: import list sync fixes,
@@ -38,8 +38,7 @@ client settings (D53), media management with the recycle bin (D54), UI
 settings (D55), general settings (D56), disk space and file system browsing (D57), languages (D58), episode history, restart and shutdown (D59), backups with an optional
 `pg_dump` (D60) and restoring them (D61), manual import's listing and
 reprocessing (D62), its command (D63) and its page (D64), importing series on disk
-(D65, D66), series images (D67), the downloads-folder scan (D68): extra files (D69), the metadata consumers' API (D70), Kodi NFOs and series images (D71). Next, in the owner's order (2026-12-15): the metadata settings page,
-richer NFO data from TMDB (actors, episode stills and ratings, season
+(D65, D66), series images (D67), the downloads-folder scan (D68): extra files (D69), the metadata consumers' API (D70), Kodi NFOs and series images (D71) with their settings page (D72). Next, in the owner's order (2026-12-15): richer NFO data from TMDB (actors, episode stills and ratings, season
 posters: the owner's Jellyfin rewrite reads only the NFOs), the
 calendar feed, pushed releases, scene numbering, more download clients and
 connections. No v3 layer (D2: v5 only, by the owner's choice).

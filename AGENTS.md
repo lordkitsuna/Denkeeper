@@ -167,7 +167,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     notifications to `GET /events`), `wanted_pages.rs` (missing, cutoff
     unmet), `manual_import_page.rs` (Wanted > Manual Import; D64), `settings_pages.rs` (settings index, media management root
     folders, general: sign-in, account, API key), `provider_pages.rs`
-    (indexers, download clients and connections, forms from field lists),
+    (indexers, download clients, connections, import lists and metadata (D72), forms from field lists),
     `profile_pages.rs` (quality profiles, quality titles),
     `delay_profile_pages.rs` (delay profiles with tags; D38),
     `release_profile_pages.rs` (release profiles; D40),

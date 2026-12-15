@@ -1272,3 +1272,8 @@ folders; renames take the NFOs along (D71). Tests: the NFO text against
 upstream's layout, the episode guide and URL options, names after the
 episode file, and an import that writes them, keeps a release's `.nfo`
 aside, rewrites a changed episode keeping it watched, and a rename.
+
+## 2026-12-15: Metadata settings page (cloud session)
+`/settings/metadata` turns the Kodi (XBMC) / Emby consumer on and picks
+its files (D72). Test: the page, the form, and saving it on with some
+boxes unchecked.

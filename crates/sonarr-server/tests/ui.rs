@@ -3024,3 +3024,74 @@ async fn library_import_adds_series_from_their_folders(pool: PgPool) {
     assert_eq!(series[0]["path"], format!("{root}/Possible Agents (2002)"));
     assert_eq!(series[0]["tmdbId"], SHOW);
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn kodi_metadata_is_turned_on_from_the_metadata_page(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+
+    let page = signed_in(&app, "GET", "/settings/metadata", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains("Kodi (XBMC) / Emby") && page.body.contains("Disabled"),
+        "{}",
+        page.body
+    );
+    assert!(
+        !page.body.contains("Add Metadata") && !page.body.contains("/delete"),
+        "one per implementation: nothing to add or remove"
+    );
+    assert!(
+        page.body.contains(r#"href="/settings/metadata""#),
+        "in the sidebar"
+    );
+
+    let id = api_json(&app, "/api/v5/metadata").await[0]["id"]
+        .as_i64()
+        .unwrap();
+    let form = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/metadata/{id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        form.body.contains("Series Metadata") && form.body.contains("Episode Images"),
+        "{}",
+        form.body
+    );
+
+    let posted = format!(
+        "id={id}&implementation=XbmcMetadata&intent=save&name=Kodi+%28XBMC%29+%2F+Emby\
+         &enable=on&field.seriesMetadata=on&field.episodeMetadata=on"
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/metadata/save",
+        &cookie,
+        Some(&posted),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/metadata?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let kodi = &api_json(&app, "/api/v5/metadata").await[0];
+    assert_eq!(kodi["enable"], true);
+    let value = |name: &str| {
+        kodi["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|field| field["name"] == name)
+            .map(|field| field["value"].clone())
+    };
+    assert_eq!(value("seriesMetadata"), Some(json!(true)));
+    assert_eq!(value("seriesImages"), Some(json!(false)), "unchecked");
+}

@@ -1755,3 +1755,10 @@ SHA-256 of the contents, so an unchanged NFO isn't written again.
 - An upgraded or deleted episode file's NFO goes to the recycle bin with
   its other extras (D69), so `watched` doesn't survive an upgrade, as
   upstream.
+
+## D72. The metadata settings page (2026-12-15)
+`/settings/metadata` (sidebar and settings index, after Connect, as
+upstream): the consumers through the shared provider pages, with an
+Enable switch and the implementation's checkboxes. Upstream keeps one
+consumer per implementation, so the page offers no adding or removing;
+editing and testing work as for the other kinds.
