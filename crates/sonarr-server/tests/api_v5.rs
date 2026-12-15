@@ -9907,3 +9907,172 @@ async fn extra_files_come_with_their_episode_and_go_with_it(pool: PgPool) {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn kodi_metadata_is_written_kept_and_follows_renames(pool: PgPool) {
+    use sonarr_server::import::manual_import::run_manual_import;
+    use sonarr_server::metadata_files::{move_after_rename, write_series};
+    // A series id no other test's covers use: the covers folder is shared.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('series', 'id'), 71000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let covers = tempfile::tempdir().unwrap().keep();
+    sonarr_server::media_cover::use_root(covers);
+    let show = library_with_show(&pool).await;
+    let cover_folder = sonarr_server::media_cover::root_folder().join(show.series.to_string());
+    std::fs::create_dir_all(&cover_folder).unwrap();
+    std::fs::write(cover_folder.join("poster.jpg"), b"poster").unwrap();
+    let app = app(pool.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    let library_folder = format!("{root}/tv/Possible Agents");
+    std::fs::create_dir_all(format!("{library_folder}/Season 1")).unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(&library_folder)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut settings = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    settings["importExtraFiles"] = json!(true);
+    settings["extraFileExtensions"] = json!("nfo");
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(settings),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let mut kodi = send(&app, "GET", "/api/v5/metadata", None).await.body[0].clone();
+    kodi["enable"] = json!(true);
+    let id = kodi["id"].as_i64().unwrap();
+    let saved = send(&app, "PUT", &format!("/api/v5/metadata/{id}"), Some(kodi)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+
+    let release = "Possible.Agents.S01E03.720p.HDTV.x264-GRP";
+    let source = format!("{root}/downloads/{release}");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(format!("{source}/{release}.mkv"), b"video").unwrap();
+    std::fs::write(format!("{source}/{release}.nfo"), b"release info").unwrap();
+    let episode: i32 = sqlx::query_scalar(
+        "SELECT id FROM episodes WHERE series_id = $1
+         AND display_season_number = 1 AND display_episode_number = 3",
+    )
+    .bind(show.series)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    run_manual_import(
+        &pool,
+        &command(
+            "ManualImport",
+            json!({"importMode": "move", "files": [{
+                "path": format!("{source}/{release}.mkv"),
+                "folderName": release,
+                "seriesId": show.series,
+                "episodeIds": [episode],
+            }]}),
+        ),
+    )
+    .await
+    .unwrap();
+
+    let rows = || async {
+        sqlx::query_as::<_, (String, String, Option<String>)>(
+            "SELECT kind, relative_path, metadata_type FROM extra_files ORDER BY relative_path",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    let found = rows().await;
+    let nfo = found
+        .iter()
+        .find(|(_, _, kind)| kind.as_deref() == Some("EpisodeMetadata"))
+        .map(|(_, path, _)| path.clone())
+        .unwrap_or_else(|| panic!("{found:?}"));
+    assert!(
+        nfo.starts_with("Season 1/") && nfo.ends_with(".nfo"),
+        "{nfo}"
+    );
+    // The release's own .nfo is kept aside, as upstream.
+    assert!(
+        found
+            .iter()
+            .any(|(kind, path, _)| kind == "other" && *path == format!("{nfo}-orig")),
+        "{found:?}"
+    );
+    assert_eq!(
+        std::fs::read(format!("{library_folder}/{nfo}-orig")).unwrap(),
+        b"release info"
+    );
+    let written = std::fs::read_to_string(format!("{library_folder}/{nfo}")).unwrap();
+    assert!(written.contains("<episode>3</episode>"), "{written}");
+    assert!(
+        written.contains(&format!("<uniqueid type=\"sonarr\">{episode}</uniqueid>")),
+        "{written}"
+    );
+    assert!(written.contains("<watched>false</watched>"), "{written}");
+    let tvshow = std::fs::read_to_string(format!("{library_folder}/tvshow.nfo")).unwrap();
+    assert!(
+        tvshow.contains("<title>Possible Agents</title>"),
+        "{tvshow}"
+    );
+    assert!(
+        tvshow.contains(&format!("<uniqueid type=\"tmdb\">{SHOW}</uniqueid>")),
+        "{tvshow}"
+    );
+    assert_eq!(
+        std::fs::read(format!("{library_folder}/poster.jpg")).unwrap(),
+        b"poster"
+    );
+
+    // Watched in the player, then the episode changes: the NFO is written
+    // again and stays watched.
+    std::fs::write(
+        format!("{library_folder}/{nfo}"),
+        written.replace("<watched>false</watched>", "<watched>true</watched>"),
+    )
+    .unwrap();
+    sqlx::query("UPDATE episodes SET title = 'Renamed Title' WHERE id = $1")
+        .bind(episode)
+        .execute(&pool)
+        .await
+        .unwrap();
+    write_series(&pool, show.series).await.unwrap();
+    let rewritten = std::fs::read_to_string(format!("{library_folder}/{nfo}")).unwrap();
+    assert!(
+        rewritten.contains("<title>Renamed Title</title>"),
+        "{rewritten}"
+    );
+    assert!(rewritten.contains("<watched>true</watched>"), "{rewritten}");
+
+    // A rename takes the NFO along.
+    let file_id: i32 = sqlx::query_scalar("SELECT id FROM episode_files")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    move_after_rename(
+        &pool,
+        std::path::Path::new(&library_folder),
+        file_id,
+        "Season 1/Possible Agents - S01E03.mkv",
+    )
+    .await
+    .unwrap();
+    assert!(
+        std::path::Path::new(&format!(
+            "{library_folder}/Season 1/Possible Agents - S01E03.nfo"
+        ))
+        .exists()
+    );
+    assert!(
+        rows()
+            .await
+            .iter()
+            .any(|(_, path, _)| path == "Season 1/Possible Agents - S01E03.nfo")
+    );
+}

@@ -403,6 +403,10 @@ async fn rescan(pool: &PgPool, command: &Command) -> HandlerResult {
             .map_err(database)?;
         added += result.added;
         removed += result.removed;
+        // Upstream's `MetadataService.CreateAfterSeriesScan` (D71).
+        crate::metadata_files::write_series(pool, id)
+            .await
+            .map_err(database)?;
     }
     Ok(Some(format!("{added} file(s) found, {removed} removed")))
 }
@@ -451,6 +455,10 @@ async fn refresh(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) ->
                 }
             }
             Err(error) => tracing::warn!(series_id = id, %error, "covers not checked"),
+        }
+        // Upstream's `MetadataService.CreateAfterSeriesScan` (D71).
+        if let Err(error) = crate::metadata_files::write_series(pool, *id).await {
+            tracing::warn!(series_id = id, %error, "metadata files not written");
         }
     }
     if failures.is_empty() {

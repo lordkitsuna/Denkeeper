@@ -20,6 +20,7 @@ pub mod listen;
 pub mod logs;
 pub mod media_cover;
 pub mod media_settings;
+pub mod metadata_files;
 pub mod naming;
 pub mod naming_inputs;
 pub mod notifications;

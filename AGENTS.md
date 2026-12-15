@@ -85,6 +85,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     the next start before the migrations (D61).
   - `src/media_cover.rs`: series posters and fanart kept under
     `MediaCover/` (D67).
+  - `src/metadata_files/`: the Kodi (XBMC) / Emby consumer's NFOs and
+    images in series folders (`kodi.rs` renders, `writer.rs` writes and
+    tracks them in `extra_files`; D71).
   - `src/upstream_hash.rs`: upstream's `GetHashInt31` ids.
   - `src/lifecycle.rs`: the stop switch the API's shutdown and restart flip
     (D59).

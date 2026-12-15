@@ -1264,3 +1264,11 @@ them away.
 keeps them, with the Kodi (XBMC) / Emby consumer there from the start,
 off. Tests: the schema, the seeded definition, turning it on with a
 changed field, and a test that passes.
+
+## 2026-12-15: Kodi metadata files (cloud session)
+With the Kodi (XBMC) / Emby consumer on, refreshes, rescans and imports
+write `tvshow.nfo`, episode NFOs and `poster.jpg`/`fanart.jpg` into series
+folders; renames take the NFOs along (D71). Tests: the NFO text against
+upstream's layout, the episode guide and URL options, names after the
+episode file, and an import that writes them, keeps a release's `.nfo`
+aside, rewrites a changed episode keeping it watched, and a rename.

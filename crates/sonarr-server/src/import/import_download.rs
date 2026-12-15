@@ -536,6 +536,12 @@ impl Placement<'_> {
         if let Err(error) = crate::import::extra_files::import_extras(pool, &extras).await {
             tracing::warn!(%error, "extra files not recorded");
         }
+        // Then the metadata consumers' files (D71).
+        if let Err(error) =
+            crate::metadata_files::write_imported(pool, self.judge.info.id, file_id).await
+        {
+            tracing::warn!(%error, "metadata files not written");
+        }
         Ok(Ok(file_id))
     }
 
