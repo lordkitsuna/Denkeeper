@@ -16,7 +16,7 @@ use crate::api::{
     import_list_exclusion_routes, import_list_settings_routes, log_routes, naming_routes,
     parse_routes, provider_routes, quality_routes, queue_routes, release_profile_routes,
     release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes, series_add,
-    series_edit, series_routes, system_routes, tag_routes, wanted_routes,
+    series_edit, series_editor_routes, series_routes, system_routes, tag_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -291,6 +291,10 @@ pub fn router(state: ApiState) -> Router {
         )
         .route("/api/v5/parse", routing::get(parse_routes::parse))
         .route("/api/v5/series/lookup", routing::get(series_routes::lookup))
+        .route(
+            "/api/v5/series/editor",
+            routing::put(series_editor_routes::update).delete(series_editor_routes::delete),
+        )
         .route(
             "/api/v5/series/{id}",
             routing::get(series_routes::get)

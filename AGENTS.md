@@ -181,6 +181,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `api_key.rs`, `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
     query strings), `command_routes.rs`, `series_routes.rs` (incl. lookup), `series_add.rs` (add, delete; D18),
     `series_edit.rs` (series, season and episode PUTs; D19),
+    `series_editor_routes.rs` (bulk edit and delete; D52),
     `root_folder_routes.rs`, `parse_routes.rs` (`/api/v5/parse`, D21),
     `episode_routes.rs`, `episode_file_routes.rs` (D50), `provider_routes.rs` (generic provider routes) with
     `download_client_provider.rs`, `indexer_provider.rs` and

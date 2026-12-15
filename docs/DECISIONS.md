@@ -1304,3 +1304,20 @@ be grabbed early. Upstream's `QueueActionController.Grab`.
 - Errors: an indexer, series or release that is gone, or the indexer
   refusing the download, answer 409; no client taking it answers 503.
 - UI: a Grab now button on held rows of Activity > Queue.
+
+## D52. `/api/v5/series/editor` (2026-12-09)
+From the owner's review: no bulk edit or bulk delete. Upstream's v5
+`SeriesEditorController`, `SeriesEditorValidator` and
+`SeriesService.UpdateSeries(list, moveFiles)`.
+- `PUT` (200 with the series): monitored, monitor new items, quality
+  profile, series type, season folder, tags (add, remove or replace by
+  `applyTags`) and a root folder. Everything is validated first (an
+  existing root folder, an existing profile, and existing tags, which
+  upstream doesn't check), then applied in one transaction. `language` is
+  accepted and ignored: series have no language of their own here.
+- A new root folder keeps the folder name and changes the path only;
+  with `moveFiles` each series gets a `MoveSeries` (D49) to the folder the
+  naming settings give, where upstream queues one `BulkMoveSeries`; a
+  series already being moved keeps its path, as upstream.
+- `DELETE` (204): each series as `DELETE /api/v5/series/{id}` with the
+  body's `deleteFiles` and `addImportListExclusion`; unknown ids skipped.

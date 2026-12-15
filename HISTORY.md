@@ -1104,3 +1104,9 @@ send a release held by a delay profile to a client now, dropping lesser
 held releases for its episodes (D51); Activity > Queue has Grab now on
 held rows. Tests: unknown ids, a held release grabbed with its history and
 the fallback dropped.
+
+## 2026-12-09: `/api/v5/series/editor` (cloud session)
+From the owner's review: bulk edit (monitoring, profile, type, season
+folder, tags, root folder with or without moving) and bulk delete of
+series (D52). Tests: validation, edits, tag modes, a root folder change
+with and without moves, a bulk delete with exclusion.

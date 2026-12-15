@@ -400,6 +400,23 @@ pub async fn delete(
     let query = Query::parse(raw.as_deref())?;
     let delete_files = query.bool("deleteFiles", false)?;
     let exclude = query.bool("addImportListExclusion", false)?;
+    if !delete_series(&api, id, delete_files, exclude).await? {
+        return Err(ApiError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes one series as `DELETE /api/v5/series/{id}` does, also for the
+/// series editor; `false` when there is no such series.
+///
+/// # Errors
+/// The database's.
+pub(crate) async fn delete_series(
+    api: &ApiState,
+    id: i32,
+    delete_files: bool,
+    exclude: bool,
+) -> Result<bool, ApiError> {
     // The notice is taken before the series goes, and queued with the
     // delete in one transaction.
     let mut transaction = api.pool.begin().await?;
@@ -417,7 +434,7 @@ pub async fn delete(
         sonarr_db::import_lists::exclude_series(&mut transaction, id).await?;
     }
     if !library::delete_series_in(&mut transaction, id).await? {
-        return Err(ApiError::NotFound);
+        return Ok(false);
     }
     crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
     transaction.commit().await?;
@@ -428,5 +445,5 @@ pub async fn delete(
             crate::import::series_folder::delete_series_folder(&pool, path).await;
         });
     }
-    Ok(StatusCode::NO_CONTENT)
+    Ok(true)
 }

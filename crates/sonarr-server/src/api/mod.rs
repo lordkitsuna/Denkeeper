@@ -35,6 +35,7 @@ mod root_folder_routes;
 mod router;
 mod series_add;
 mod series_edit;
+mod series_editor_routes;
 mod series_routes;
 pub mod system_routes;
 mod tag_routes;
