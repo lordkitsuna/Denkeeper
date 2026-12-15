@@ -64,7 +64,10 @@ pub struct ParsedEpisodeInfo {
 }
 
 impl ParsedEpisodeInfo {
-    pub(crate) fn new(release_title: &str) -> Self {
+    /// Nothing parsed yet: what a name that doesn't parse is taken as when
+    /// the user says what it holds (upstream's `new ParsedEpisodeInfo()`).
+    #[must_use]
+    pub fn new(release_title: &str) -> Self {
         Self {
             release_title: release_title.to_owned(),
             series_title: String::new(),

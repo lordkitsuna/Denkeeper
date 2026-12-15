@@ -237,6 +237,39 @@ pub async fn tracked_download(
     Ok(row.map(TrackedDownload::from))
 }
 
+/// The download a client knows by `download_id` (upstream's
+/// `TrackedDownloadService.Find`): one still listed first, else the one
+/// seen last.
+pub async fn tracked_download_by_download_id(
+    pool: &PgPool,
+    download_id: &str,
+) -> Result<Option<TrackedDownload>, sqlx::Error> {
+    let row = sqlx::query_as!(
+        Row,
+        r#"
+        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
+               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
+               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
+               d.can_move_files, d.has_post_import_category, d.state, d.status,
+               d.status_messages, d.series_id,
+               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
+                         FROM tracked_download_episodes e
+                         WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
+               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
+               d.gone_at
+        FROM tracked_downloads d
+        JOIN download_clients c ON c.id = d.download_client_id
+        WHERE d.download_id = $1
+        ORDER BY d.gone_at IS NOT NULL, d.last_seen DESC
+        LIMIT 1
+        "#,
+        download_id
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(TrackedDownload::from))
+}
+
 /// Writes one poll of one client in a transaction: every listed download is
 /// inserted or updated, and the client's other rows are marked gone.
 pub async fn apply_poll(

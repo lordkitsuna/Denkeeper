@@ -360,7 +360,7 @@ fn display_name(file: &FoundFile) -> String {
 }
 
 /// Bytes free where the series folder is (or would be).
-fn free_space(series_path: &str) -> Option<i64> {
+pub(crate) fn free_space(series_path: &str) -> Option<i64> {
     let mut path = Path::new(series_path);
     while !path.exists() {
         path = path.parent()?;
