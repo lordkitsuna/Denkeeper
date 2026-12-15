@@ -1374,3 +1374,12 @@ Upstream's v5 `MediaManagementSettingsController` (its validators) and
   folder or a series' folder; a script path when script import is on;
   minimum free space ≥ 100; no archive or media extension among the
   rejected ones; a threshold of 0 to 100.
+
+## D55. UI settings (2026-12-09)
+From the owner's review: `/api/v5/settings/ui` was missing. Upstream's v5
+`UiSettingsController`. Stored as the API's JSON over upstream's defaults
+(migration 42; the first day of the week defaults to Sunday, the
+invariant culture's), with upstream's rules: a known UI language id of
+at least 1, a header colour of `gradient` or `fullColor`. Kept for API
+clients: the server-rendered UI doesn't read them yet (dates, times and
+the theme could follow).

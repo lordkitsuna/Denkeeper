@@ -1127,3 +1127,8 @@ deleted episode files and files replaced by upgrades, and is cleaned up
 daily; propers, hardlinks, minimum free space and auto-unmonitor follow
 the settings (D54). Tests: validation, a file and a series folder
 recycled with the episode unmonitored, recycling and cleanup on disk.
+
+## 2026-12-09: UI settings (cloud session)
+From the owner's review: `/api/v5/settings/ui`, stored over upstream's
+defaults with its validation (D55). Tests: defaults, validation, a save
+read back.

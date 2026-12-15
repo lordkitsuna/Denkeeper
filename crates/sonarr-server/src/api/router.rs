@@ -17,7 +17,7 @@ use crate::api::{
     media_management_routes, naming_routes, parse_routes, provider_routes, quality_routes,
     queue_routes, release_profile_routes, release_routes, remote_path_mapping_routes,
     rename_routes, root_folder_routes, series_add, series_edit, series_editor_routes,
-    series_routes, system_routes, tag_routes, wanted_routes,
+    series_routes, system_routes, tag_routes, ui_settings_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -214,6 +214,11 @@ pub fn router(state: ApiState) -> Router {
         .route(
             "/api/v5/settings/mediamanagement/{id}",
             routing::get(media_management_routes::get_by_id).put(media_management_routes::update),
+        )
+        .route("/api/v5/settings/ui", routing::get(ui_settings_routes::get))
+        .route(
+            "/api/v5/settings/ui/{id}",
+            routing::get(ui_settings_routes::get_by_id).put(ui_settings_routes::update),
         )
         .route(
             "/api/v5/settings/indexer",

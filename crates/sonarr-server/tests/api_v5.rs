@@ -196,6 +196,9 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/settings/mediamanagement"),
     ("get", "/api/v5/settings/mediamanagement/{id}"),
     ("put", "/api/v5/settings/mediamanagement/{id}"),
+    ("get", "/api/v5/settings/ui"),
+    ("get", "/api/v5/settings/ui/{id}"),
+    ("put", "/api/v5/settings/ui/{id}"),
     ("get", "/api/v5/settings/indexer"),
     ("get", "/api/v5/settings/indexer/{id}"),
     ("put", "/api/v5/settings/indexer/{id}"),
@@ -7877,6 +7880,65 @@ async fn media_management_settings_recycle_and_unmonitor(pool: PgPool) {
     }
     assert!(moved, "the folder is in the recycle bin");
     assert!(!std::path::Path::new(&series_path).exists());
+}
+
+/// D55: the UI settings, kept with upstream's defaults and rules.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn ui_settings_are_validated_and_kept(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool);
+    let defaults = send(&app, "GET", "/api/v5/settings/ui", None).await;
+    spec.check(
+        "get",
+        "/api/v5/settings/ui",
+        defaults.status,
+        &defaults.body,
+    );
+    assert_eq!(defaults.body["shortDateFormat"], "MMM D YYYY");
+    assert_eq!(defaults.body["headerColor"], "fullColor");
+    assert_eq!(defaults.body["uiLanguage"], 1);
+    let mut bad = defaults.body.clone();
+    bad["uiLanguage"] = json!(0);
+    bad["headerColor"] = json!("rainbow");
+    let refused = send(&app, "PUT", "/api/v5/settings/ui/1", Some(bad)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let messages: Vec<&str> = refused
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorMessage"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "The UI Language value cannot be less than 1",
+            "Header Color must be 'gradient' or 'fullColor'"
+        ],
+        "0 is Unknown, a language, as upstream's"
+    );
+    let mut unknown = defaults.body.clone();
+    unknown["uiLanguage"] = json!(9999);
+    let refused = send(&app, "PUT", "/api/v5/settings/ui/1", Some(unknown)).await;
+    assert_eq!(refused.body[0]["errorMessage"], "Invalid UI Language value");
+    let mut chosen = defaults.body.clone();
+    chosen["firstDayOfWeek"] = json!(1);
+    chosen["timeFormat"] = json!("HH:mm");
+    chosen["theme"] = json!("dark");
+    let saved = send(&app, "PUT", "/api/v5/settings/ui/1", Some(chosen)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check("put", "/api/v5/settings/ui/{id}", saved.status, &saved.body);
+    let again = send(&app, "GET", "/api/v5/settings/ui/2", None).await;
+    spec.check("get", "/api/v5/settings/ui/{id}", again.status, &again.body);
+    assert_eq!(
+        (
+            again.body["id"].clone(),
+            again.body["firstDayOfWeek"].clone(),
+            again.body["timeFormat"].clone(),
+            again.body["theme"].clone()
+        ),
+        (json!(2), json!(1), json!("HH:mm"), json!("dark"))
+    );
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
