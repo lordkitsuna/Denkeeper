@@ -1672,3 +1672,36 @@ scripts and other apps send: `path`, `downloadClientId`, `importMode`.
   isn't there, fails too.
 - Not ported, as for manual import (D63): deleting the source folder
   afterwards.
+
+## D69. Extra files: subtitles and others (2026-12-15)
+From the owner's gap list, first. Upstream's `ExtraService`,
+`SubtitleService`, `OtherExtraService` and `ExtraFileManager`.
+- Migration 44, `extra_files`: one table for upstream's three
+  (`SubtitleFiles`, `ExtraFiles`, `MetadataFiles`) with a `kind`; rows go
+  with their episode file and series (foreign keys), unique per path.
+  Metadata files (D70) use the same table.
+- When the media management settings' `importExtraFiles` is on, an
+  imported episode brings the files beside it whose extension is in
+  `extraFileExtensions` (`srt, nfo` → `.srt`, `.nfo`; exact case, as
+  upstream): from its folder, and its subfolders when it came from a
+  folder of its own (a download folder, a manual import with a folder
+  name). Subtitles (upstream's 15 extensions) and other files match when
+  their name starts with the video's or their season and episode numbers
+  are the video's; a subtitle matching nothing is taken when the episode
+  is the folder's only non-sample video (two videos at most). One `.nfo`
+  per import.
+- Names: the episode file's name plus upstream's suffix. Subtitles:
+  `.{copy}` when several share language, tags and extension, the
+  language's two-letter code, the tags (`Show - S01E02.en.forced.srt`).
+  Others: `.{copy}` when several.
+- Moved when the episode moved; copied (hardlinked when hardlinks are on)
+  when it stays (torrents, copy mode). A file that can't be placed is
+  logged and left.
+- A rename moves them after the episode, keeping language, tags, title
+  and copy (other extras keep their copy number, where upstream drops it
+  and could collide). An upgrade or a delete sends them to the recycle bin
+  with the old file; their rows go with its row.
+- Not yet: picking up extras already in a series folder on a disk scan
+  (upstream's `ExistingExtraFileService`), the v3-only `/extrafile` API (v5
+  has none), and recycling extras when a disk scan finds an episode file
+  gone (their rows go; the files stay).

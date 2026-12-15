@@ -372,6 +372,18 @@ async fn delete_files(pool: &PgPool, rows: &[EpisodeFileRow]) -> Result<(), ApiE
                 )));
             }
         }
+        // Its extras go with it (D69); their rows go with its row.
+        let extras = library::episode_files_extras(pool, &[row.id]).await?;
+        if !extras.is_empty() {
+            let (bin, folder) = (
+                media.recycle_bin.clone(),
+                FilePath::new(&view.path).to_path_buf(),
+            );
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::import::extra_files::recycle_extras(&bin, &folder, &extras);
+            })
+            .await;
+        }
         forget(pool, view, row).await?;
         // Upstream's `AutoUnmonitorPreviouslyDownloadedEpisodes` (D54).
         if media.auto_unmonitor_previously_downloaded_episodes {

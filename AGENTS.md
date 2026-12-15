@@ -145,7 +145,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     downloads with `download_files` outcomes, named by the naming
     settings; D8, D28, D43), `manual_import.rs` (manual import's listing,
     reprocessing, the `ManualImport` and `DownloadedEpisodesScan`
-    commands; D62, D63, D68), `disk_scan.rs`
+    commands; D62, D63, D68), `extra_files.rs` (subtitles and other extras
+    with their episode; D69), `disk_scan.rs`
     (`RescanSeries`: files added and removed).
   - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a
     viewer), `ui_access.rs` (sessions, local addresses, external sign-in,
@@ -337,7 +338,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/library/`: tags (`tag.rs`), series, episodes (content without numbers; the
     `display_*`, `episode_file_id` and `episode_file_quality_id` columns
     are trigger-kept copies, migrations 19 and 22; `season_statistics` and `ordering_statistics` are
-    trigger-kept too, migration 21), orderings and their entries, episode files and coverage
+    trigger-kept too, migration 21), orderings and their entries, episode files and coverage,
+    extra files (`extra_file.rs`, D69)
     (D13, D14); `displayed_episodes`
     reads episodes through the display ordering; `library_view.rs` holds the
     batched API read views (D16); `root_folder.rs` the root folder rows (D17); `pending_add.rs` the add

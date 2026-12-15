@@ -911,6 +911,10 @@ impl ManualImport<'_> {
             quality_titles: &quality_titles,
             download: download_parsed.as_ref(),
             single_file: true,
+            extras_recursive: file
+                .folder_name
+                .as_deref()
+                .is_some_and(|name| !name.trim().is_empty()),
         };
         let stored = state.stored.clone();
         placement.import(pool, &decision, &stored).await

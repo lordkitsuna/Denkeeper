@@ -3,6 +3,7 @@
 mod calendar;
 mod episode;
 mod episode_file;
+mod extra_file;
 mod library_view;
 mod match_data;
 mod monitoring;
@@ -24,6 +25,10 @@ pub use episode_file::{
     StoredFile, delete_episode_files, episode_file_qualities, episode_file_rows,
     insert_episode_file, replace_episode_files, series_files, set_episode_file_path,
     update_episode_file,
+};
+pub use extra_file::{
+    ExtraFile, NewExtraFile, delete_extra_files, episode_files_extras, move_extra_file,
+    series_extra_files, upsert_extra_file,
 };
 pub use library_view::{
     EpisodeFilter, EpisodeView, SeasonStatistics, SeasonTypeView, SeasonView, SeriesView,

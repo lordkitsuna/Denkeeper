@@ -324,6 +324,9 @@ pub async fn rename_series_files(
             }
             return Err(error);
         }
+        // Its extras follow its new name (D69).
+        crate::import::extra_files::move_extras_after_rename(pool, &root, file.id, &new_path)
+            .await?;
         renamed.push(Renamed {
             file_id: file.id,
             previous_relative_path: file.relative_path.clone(),

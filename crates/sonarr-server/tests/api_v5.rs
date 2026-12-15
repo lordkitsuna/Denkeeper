@@ -9715,3 +9715,117 @@ async fn a_downloads_folder_scan_imports_what_it_can(pool: PgPool) {
             .unwrap_err();
     assert_eq!(no_path.message, "A path must be provided");
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn extra_files_come_with_their_episode_and_go_with_it(pool: PgPool) {
+    use sonarr_server::import::manual_import::run_manual_import;
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    let library_folder = format!("{root}/tv/Possible Agents");
+    std::fs::create_dir_all(format!("{library_folder}/Season 1")).unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(&library_folder)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut settings = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    settings["importExtraFiles"] = json!(true);
+    settings["extraFileExtensions"] = json!("srt, nfo");
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(settings),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let release = "Possible.Agents.S01E03.720p.HDTV.x264-GRP";
+    let source = format!("{root}/downloads/{release}");
+    std::fs::create_dir_all(format!("{source}/Subs")).unwrap();
+    std::fs::write(format!("{source}/{release}.mkv"), b"video").unwrap();
+    std::fs::write(format!("{source}/Subs/{release}.en.srt"), b"subtitle").unwrap();
+    std::fs::write(format!("{source}/{release}.nfo"), b"info").unwrap();
+    std::fs::write(format!("{source}/readme.txt"), b"not wanted").unwrap();
+    let episodes = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    let episode = episodes
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|episode| episode["seasonNumber"] == 1 && episode["episodeNumber"] == 3)
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    run_manual_import(
+        &pool,
+        &command(
+            "ManualImport",
+            json!({"importMode": "move", "files": [{
+                "path": format!("{source}/{release}.mkv"),
+                "folderName": release,
+                "seriesId": show.series,
+                "episodeIds": [episode],
+            }]}),
+        ),
+    )
+    .await
+    .unwrap();
+    let extras: Vec<(String, String, Option<i32>)> = sqlx::query_as(
+        "SELECT kind, relative_path, language_id FROM extra_files ORDER BY kind, relative_path",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(extras.len(), 2, "{extras:?}");
+    let (kind, subtitle, language) = &extras[1];
+    assert_eq!(kind, "subtitle");
+    assert_eq!(*language, Some(1), "English");
+    assert!(
+        subtitle.starts_with("Season 1/") && subtitle.ends_with(".en.srt"),
+        "{subtitle}"
+    );
+    assert_eq!(
+        std::fs::read(format!("{library_folder}/{subtitle}")).unwrap(),
+        b"subtitle"
+    );
+    assert!(extras[0].1.ends_with(".nfo"), "{extras:?}");
+    assert!(
+        !std::path::Path::new(&format!("{source}/Subs/{release}.en.srt")).exists(),
+        "moved with the episode"
+    );
+    assert!(
+        std::path::Path::new(&format!("{source}/readme.txt")).exists(),
+        "not wanted"
+    );
+
+    // The episode file deleted: its extras go too.
+    let file_id: i32 =
+        sqlx::query_scalar("SELECT episode_file_id FROM extra_files WHERE kind = 'subtitle'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/episodefile/{file_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    assert!(!std::path::Path::new(&format!("{library_folder}/{subtitle}")).exists());
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM extra_files")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
