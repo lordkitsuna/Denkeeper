@@ -14,6 +14,7 @@ mod delay_profile_routes;
 mod download_client_provider;
 mod episode_file_routes;
 mod episode_routes;
+mod filesystem_routes;
 mod format_scores;
 mod general_settings_routes;
 pub mod health_routes;

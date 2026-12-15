@@ -1409,3 +1409,26 @@ From the owner's review, with the owner's choice of option B
 - Accepted and ignored: SSL (nginx terminates TLS), updates, backups,
   OIDC, analytics, launch browser, console log level, log size limit.
 - New dependency: `toml_edit` (pure Rust, the `toml` crate's family).
+
+## D57. Disk space and file system browsing (2026-12-14)
+From the owner's review list. Upstream's v5 `DiskSpaceController` and
+`FileSystemController`, read-only, behind the API key as upstream's.
+- `/diskspace`: the mounts from `/proc/self/mountinfo`, kept when they are
+  storage (not a pseudo filesystem such as `proc` or `tmpfs`) and not under
+  upstream's excluded folders (`/boot`, `/etc`, container runtimes' storage,
+  `/docker/aufs`, `.timemachine`). Each root folder holding a series adds
+  the mount it is on: upstream adds `Path.GetPathRoot`, always `/` on
+  Linux, which says nothing about a library on its own disk. The label is
+  the mount's source (`/dev/sda1`, `nas:/media`), as Mono's
+  `UnixDriveInfo` gives. A disk whose space can't be read is left out.
+  Sorted by path, ignoring case.
+- `/filesystem`: upstream's lookup. An empty path lists `/`; a path is cut
+  back to its last `/` unless `allowFoldersWithoutTrailingSlashes` is set
+  and it is a folder. Folders end with `/`; upstream's special folders
+  (`@eaDir`, `$Recycle.Bin`, ...) are hidden; symlinks count as what they
+  point to; names sort ignoring case. A missing or unreadable folder
+  answers its parent only. `parent` is null at `/`.
+- `/filesystem/type`: `file` when a file is there, otherwise `folder`
+  (upstream's rule, so nothing leaks about the disk).
+- `/filesystem/mediafiles`: the video files under a folder at any depth,
+  through the import's walker (D28), which also skips its excluded folders.
