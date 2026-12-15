@@ -7,6 +7,7 @@ use serde_json::Value;
 use sonarr_provider::SettingsFailure;
 
 use crate::DownloadClientError;
+use crate::deluge::Deluge;
 use crate::nzbget::Nzbget;
 use crate::qbittorrent::QBittorrent;
 use crate::remote_path::{RemotePathMapping, remap_remote_to_local};
@@ -26,6 +27,7 @@ pub struct DownloadClient {
 
 /// One variant per implementation this build has.
 enum Inner {
+    Deluge(Deluge),
     Transmission(Transmission),
     QBittorrent(QBittorrent),
     Sabnzbd(Sabnzbd),
@@ -114,6 +116,7 @@ impl DownloadClient {
     /// directory).
     pub async fn items(&self) -> Result<Vec<DownloadClientItem>, DownloadClientError> {
         match self.inner.as_ref() {
+            Inner::Deluge(client) => client.items().await,
             Inner::Transmission(client) => client.items().await,
             Inner::QBittorrent(client) => client.items().await,
             Inner::Sabnzbd(client) => client.items().await,
@@ -133,6 +136,7 @@ impl DownloadClient {
     /// Where the client keeps downloads (D15's cleanup list).
     pub async fn folders(&self) -> Result<ClientFolders, DownloadClientError> {
         match self.inner.as_ref() {
+            Inner::Deluge(client) => client.folders().await,
             Inner::Transmission(client) => client.folders().await,
             Inner::QBittorrent(client) => client.folders().await,
             Inner::Sabnzbd(client) => client.folders().await,
@@ -148,6 +152,7 @@ impl DownloadClient {
     /// Adds a download; returns its download id.
     pub async fn add(&self, request: &AddRequest) -> Result<String, DownloadClientError> {
         match self.inner.as_ref() {
+            Inner::Deluge(client) => client.add(request).await,
             Inner::Transmission(client) => client.add(request).await,
             Inner::QBittorrent(client) => client.add(request).await,
             Inner::Sabnzbd(client) => client.add(request).await,
@@ -161,6 +166,7 @@ impl DownloadClient {
         data: RemoveData,
     ) -> Result<(), DownloadClientError> {
         match self.inner.as_ref() {
+            Inner::Deluge(client) => client.remove(download_id, data == RemoveData::Delete).await,
             Inner::Transmission(client) => {
                 client.remove(download_id, data == RemoveData::Delete).await
             }
@@ -175,6 +181,7 @@ impl DownloadClient {
     /// Moves the download to the post-import category, where the client has one.
     pub async fn mark_imported(&self, download_id: &str) -> Result<(), DownloadClientError> {
         match self.inner.as_ref() {
+            Inner::Deluge(client) => client.mark_imported(download_id).await,
             Inner::Transmission(client) => client.mark_imported(download_id).await,
             Inner::QBittorrent(client) => client.mark_imported(download_id).await,
             // No post-import category: never asked.
@@ -186,6 +193,7 @@ impl DownloadClient {
     /// it works.
     pub async fn test(&self) -> Vec<SettingsFailure> {
         match self.inner.as_ref() {
+            Inner::Deluge(client) => client.test().await,
             Inner::Transmission(client) => client.test().await,
             Inner::QBittorrent(client) => client.test().await,
             Inner::Sabnzbd(client) => client.test().await,
@@ -200,6 +208,12 @@ impl Inner {
         settings: &Map<String, Value>,
         remove_completed_downloads: bool,
     ) -> Result<Self, DownloadClientError> {
+        if implementation.eq_ignore_ascii_case("Deluge") {
+            return Ok(Self::Deluge(Deluge::new(
+                settings,
+                remove_completed_downloads,
+            )?));
+        }
         if implementation.eq_ignore_ascii_case("Transmission") {
             return Ok(Self::Transmission(Transmission::new(
                 settings,

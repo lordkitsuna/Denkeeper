@@ -5,6 +5,7 @@ use serde_json::Value;
 use sonarr_provider::FieldDefinition;
 use sonarr_provider::SettingsFailure;
 
+use crate::deluge;
 use crate::nzbget;
 use crate::qbittorrent;
 use crate::sabnzbd;
@@ -63,6 +64,14 @@ impl Implementation {
 }
 
 const IMPLEMENTATIONS: &[Implementation] = &[
+    Implementation {
+        implementation: "Deluge",
+        implementation_name: "Deluge",
+        config_contract: "DelugeSettings",
+        protocol: DownloadProtocol::Torrent,
+        fields: deluge::fields,
+        validate: deluge::validate,
+    },
     Implementation {
         implementation: "Nzbget",
         implementation_name: "NZBGet",

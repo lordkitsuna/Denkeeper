@@ -1899,3 +1899,27 @@ whether or not XEM maps its numbers.
   mapping rules (no TVDB-origin mappings without XEM).
 - API: the series' `alternateTitles` show them (`title`,
   `sceneSeasonNumber`).
+
+## D80. Deluge (2026-12-15)
+The owner's picks for more download clients: Deluge, rTorrent and the
+blackhole folders; Deluge first. Upstream's `Deluge` and `DelugeProxy`
+over the web UI's JSON RPC (`/json`).
+- Settings, defaults (port 8112, password `deluge`, category
+  `tv-sonarr`), labels, help text and validator as upstream (labels
+  `^[-a-z0-9]*$`).
+- `auth.login` keeps its cookie; the web UI is connected to the daemon at
+  127.0.0.1 when it isn't; Deluge's error codes 1 and 2 (or a 408) log in
+  and connect again once, as upstream.
+- Adding: upstream's options (paused, no remove at ratio, the download and
+  move-completed directories), a ratio goal (Deluge has no seed time), the
+  label, and the top of the queue for "First" priority; the id is the hash
+  Deluge returns. Items: upstream's states, removal when Deluge paused an
+  auto-managed torrent past its stop ratio; torrents without a hash or
+  name make the web UI reconnect once.
+- Folder: upstream's order (completed directory, download directory, the
+  label's move-completed folder, Deluge's move-completed folder, its
+  download location). Upstream asks for the label's options even with no
+  label, which fails without the Label plugin; here only with a category,
+  and a failure means no label folder.
+- The test: connection (version), then the Label plugin and the labels
+  (added when missing), then listing torrents.

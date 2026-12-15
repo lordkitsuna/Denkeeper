@@ -1321,3 +1321,9 @@ XEM's names become the series' alternate titles, used by matching and
 searches and shown by the API (D79). Tests: names from a fake XEM stored
 with their seasons, a season's name in that season's searches only, and
 the API with a release parsed under a season's name.
+
+## 2026-12-15: Deluge (cloud session)
+Deluge as a download client (D80). Tests against a fake web JSON RPC:
+adding a magnet with label, seed goal and priority; listing and removing;
+a lost session and daemon reconnected; the test adding labels and
+needing the Label plugin; marking imported; upstream's item states.
