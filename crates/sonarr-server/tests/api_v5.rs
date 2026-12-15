@@ -9629,3 +9629,89 @@ async fn series_covers_are_kept_and_served(pool: PgPool) {
         "covers removed"
     );
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn a_downloads_folder_scan_imports_what_it_can(pool: PgPool) {
+    use sonarr_server::import::manual_import::run_downloaded_episodes_scan;
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    let library_folder = format!("{root}/tv/Possible Agents");
+    std::fs::create_dir_all(&library_folder).unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(&library_folder)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let release = "Possible.Agents.S01E03.720p.HDTV.x264-GRP";
+    std::fs::create_dir_all(format!("{root}/downloads/{release}")).unwrap();
+    let file = format!("{root}/downloads/{release}/{release}.mkv");
+    std::fs::write(&file, b"video").unwrap();
+    std::fs::write(
+        format!("{root}/downloads/Unknown.Show.S01E01.mkv"),
+        b"video",
+    )
+    .unwrap();
+
+    let message = run_downloaded_episodes_scan(
+        &pool,
+        &command(
+            "DownloadedEpisodesScan",
+            json!({"path": format!("{root}/downloads")}),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        message.starts_with("Manually imported 1 files"),
+        "{message}"
+    );
+    assert!(
+        message.contains("Unknown.Show.S01E01.mkv: Unknown Series"),
+        "{message}"
+    );
+    assert!(
+        !std::path::Path::new(&file).exists(),
+        "moved: no download holds it"
+    );
+    let files = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episodefile?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(files.body.as_array().unwrap().len(), 2, "{}", files.body);
+
+    // Again: nothing left to import, and the reason is given.
+    let nothing = run_downloaded_episodes_scan(
+        &pool,
+        &command(
+            "DownloadedEpisodesScan",
+            json!({"path": format!("{root}/downloads")}),
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        nothing.message.starts_with("Nothing imported"),
+        "{nothing:?}"
+    );
+    let missing = run_downloaded_episodes_scan(
+        &pool,
+        &command(
+            "DownloadedEpisodesScan",
+            json!({"path": format!("{root}/gone")}),
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert!(missing.message.contains("doesn't exist"), "{missing:?}");
+    let no_path =
+        run_downloaded_episodes_scan(&pool, &command("DownloadedEpisodesScan", json!({})))
+            .await
+            .unwrap_err();
+    assert_eq!(no_path.message, "A path must be provided");
+}

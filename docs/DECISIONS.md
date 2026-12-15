@@ -1654,3 +1654,21 @@ From the owner's gap list (2026-12-14), third. Upstream's
   embed a series keep only `remoteUrl`. The series page shows the local
   poster when there is one.
 - A deleted series' covers are removed with it.
+
+## D68. The downloads-folder scan: `DownloadedEpisodesScan` (2026-12-15)
+From the owner's gap list (2026-12-14), fourth. Upstream's
+`DownloadedEpisodesScanCommand`, which download clients' post-processing
+scripts and other apps send: `path`, `downloadClientId`, `importMode`.
+- The path (a folder, or one file) is listed and judged as manual import
+  lists it (D62, `filterExistingFiles` on); every file with a series,
+  episodes and no rejection is imported as a `ManualImport` pick would be
+  (D63), in the mode asked for (`auto` moves a file no download holds).
+- `downloadClientId` naming a known download gives its series and grab to
+  the decisions and its history and state to the import; an unknown one
+  is logged and the path imported as a plain folder, as upstream.
+- The message says what was imported and why the rest wasn't. Upstream
+  completes a scan that imported nothing as "unsuccessful"; commands here
+  have no such result, so it fails with the reasons. No path, or one that
+  isn't there, fails too.
+- Not ported, as for manual import (D63): deleting the source folder
+  afterwards.

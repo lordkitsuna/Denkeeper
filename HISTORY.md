@@ -1242,3 +1242,10 @@ refresh into `MediaCover/`, served by `/api/v5/mediacover` and
 cover names and the full-size fallback, local URLs, and against the fake
 TMDB: three poster sizes written, served, missing ones 404, nothing
 fetched again when unchanged, removed with the series.
+
+## 2026-12-15: The downloads-folder scan (cloud session)
+`DownloadedEpisodesScan` imports what a folder or file holds, judged as
+manual import judges it, through the manual import's import loop (D68).
+Tests: a folder with a release and an unknown file (one moved into the
+library, the other named), a second scan with nothing to import, a
+missing path and no path.

@@ -106,6 +106,17 @@ pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
         let pool = manual_pool.clone();
         async move { crate::import::manual_import::run_manual_import(&pool, &command).await }
     });
+    // Upstream's `DownloadedEpisodesScanCommand` (D68), as scripts send it.
+    let scan_pool = pool.clone();
+    let scan_flags = CommandFlags {
+        requires_disk_access: true,
+        is_long_running: true,
+        ..CommandFlags::default()
+    };
+    registry.register("DownloadedEpisodesScan", scan_flags, move |command| {
+        let pool = scan_pool.clone();
+        async move { crate::import::manual_import::run_downloaded_episodes_scan(&pool, &command).await }
+    });
     // Upstream's `CleanUpRecycleBinCommand`, daily (D54).
     let recycle_pool = pool.clone();
     registry.register("CleanUpRecycleBin", disk, move |_| {

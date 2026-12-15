@@ -1,7 +1,9 @@
 //! Manual import (upstream's `ManualImportService`): the video files of a
 //! folder, a download or a series, each judged as an import would judge
 //! it, so the user can pick what to import and fix what was read wrong
-//! (D62); and the `ManualImport` command importing what was picked (D63).
+//! (D62); the `ManualImport` command importing what was picked (D63);
+//! and `DownloadedEpisodesScan`, importing what a folder holds without a
+//! user picking (D68).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -928,22 +930,26 @@ pub async fn run_manual_import(pool: &PgPool, command: &Command) -> HandlerResul
     if body.files.is_empty() {
         return Err(CommandError::new("ManualImport needs files".to_owned()));
     }
-    let mode = match body
-        .import_mode
-        .as_deref()
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
+    import_files(pool, &body.files, import_mode(body.import_mode.as_deref())).await
+}
+
+/// Upstream's `ImportMode`: `None` is `auto`.
+fn import_mode(text: Option<&str>) -> Option<Mode> {
+    match text.map(str::to_ascii_lowercase).as_deref() {
         Some("move") => Some(Mode::Move),
         Some("copy") => Some(Mode::Copy),
         _ => None,
-    };
+    }
+}
+
+/// Imports each file; see [`run_manual_import`].
+async fn import_files(pool: &PgPool, files: &[ImportFile], mode: Option<Mode>) -> HandlerResult {
     let database = |error: sqlx::Error| CommandError::new(format!("Database error: {error}"));
     let mut manual = ManualImport::load(pool).await.map_err(database)?;
     let mut imported = 0;
     let mut failures = Vec::new();
     let mut by_download: Vec<DownloadImports> = Vec::new();
-    for file in &body.files {
+    for file in files {
         let tracked = match file
             .download_id
             .as_deref()
@@ -988,7 +994,7 @@ pub async fn run_manual_import(pool: &PgPool, command: &Command) -> HandlerResul
     for entry in by_download {
         finish_download(pool, &entry).await.map_err(database)?;
     }
-    let total = body.files.len();
+    let total = files.len();
     if imported == 0 {
         return Err(CommandError::new(format!(
             "No files imported: {}",
@@ -1002,6 +1008,117 @@ pub async fn run_manual_import(pool: &PgPool, command: &Command) -> HandlerResul
             "Manually imported {imported} of {total} files; {}",
             failures.join("; ")
         )
+    }))
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ScanBody {
+    path: String,
+    download_client_id: Option<String>,
+    import_mode: Option<String>,
+}
+
+/// `DownloadedEpisodesScan` (upstream's `DownloadedEpisodesCommandService`,
+/// the command download clients' scripts and other apps send; D68): the
+/// path's files judged as an import judges them, the approved ones
+/// imported as `ManualImport` imports a pick. With `downloadClientId` of a
+/// known download, its series and grab decide as for the download.
+///
+/// # Errors
+/// No path, a path that isn't there, the database, or nothing imported
+/// (upstream completes such a scan as unsuccessful; here it fails, its
+/// message saying why).
+pub async fn run_downloaded_episodes_scan(pool: &PgPool, command: &Command) -> HandlerResult {
+    let body: ScanBody =
+        sonarr_api::case_insensitive::from_value(command.body.clone()).map_err(|error| {
+            CommandError::new(format!("Invalid DownloadedEpisodesScan body: {error}"))
+        })?;
+    let path = body.path.trim().to_owned();
+    if path.is_empty() {
+        return Err(CommandError::new("A path must be provided".to_owned()));
+    }
+    let exists = {
+        let path = path.clone();
+        tokio::task::spawn_blocking(move || Path::new(&path).exists())
+            .await
+            .unwrap_or(false)
+    };
+    if !exists {
+        tracing::warn!(%path, "folder or file to scan doesn't exist");
+        return Err(CommandError::new(format!(
+            "Folder/File specified for import scan [{path}] doesn't exist"
+        )));
+    }
+    let database = |error: sqlx::Error| CommandError::new(format!("Database error: {error}"));
+    let tracked = match body
+        .download_client_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+    {
+        Some(id) => {
+            let found = downloads::tracked_download_by_download_id(pool, id)
+                .await
+                .map_err(database)?;
+            if found.is_none() {
+                tracing::warn!(download_id = id, %path, "scan for an unknown download; importing as a folder");
+            }
+            found
+        }
+        None => None,
+    };
+    let mut manual = ManualImport::load(pool).await.map_err(database)?;
+    let items = manual
+        .list_path(Path::new(&path), tracked.as_ref(), None, true)
+        .await
+        .map_err(database)?;
+    let mut files = Vec::new();
+    let mut rejected = Vec::new();
+    for item in items {
+        match item.series_id {
+            Some(series_id) if item.rejections.is_empty() && !item.episode_ids.is_empty() => {
+                files.push(ImportFile {
+                    path: item.path.to_string_lossy().into_owned(),
+                    folder_name: item.folder_name,
+                    series_id,
+                    episode_ids: item.episode_ids,
+                    quality: Some(serde_json::json!(item.quality)),
+                    languages: Some(
+                        item.languages
+                            .iter()
+                            .map(|language| serde_json::json!(language))
+                            .collect(),
+                    ),
+                    release_group: item.release_group,
+                    indexer_flags: item.indexer_flags,
+                    download_id: tracked
+                        .as_ref()
+                        .map(|tracked| tracked.view.download_id.clone()),
+                });
+            }
+            _ => rejected.push(format!(
+                "{}: {}",
+                item.relative_path,
+                if item.rejections.is_empty() {
+                    "Unknown Series".to_owned()
+                } else {
+                    item.rejections.join("; ")
+                }
+            )),
+        }
+    }
+    if files.is_empty() {
+        return Err(CommandError::new(if rejected.is_empty() {
+            format!("No video files found in {path}")
+        } else {
+            format!("Nothing imported: {}", rejected.join(" | "))
+        }));
+    }
+    let message = import_files(pool, &files, import_mode(body.import_mode.as_deref())).await?;
+    Ok(Some(match (message, rejected.is_empty()) {
+        (Some(message), true) => message,
+        (Some(message), false) => format!("{message}; not imported: {}", rejected.join(" | ")),
+        (None, _) => format!("Not imported: {}", rejected.join(" | ")),
     }))
 }
 
