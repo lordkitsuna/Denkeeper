@@ -19,7 +19,7 @@ use crate::ui::ui_access::{self, Viewer};
 use crate::ui::ui_state::UiState;
 
 /// Upstream's `monitorOptions`, in its order.
-const MONITOR_OPTIONS: &[(&str, &str)] = &[
+pub(crate) const MONITOR_OPTIONS: &[(&str, &str)] = &[
     ("all", "All Episodes"),
     ("future", "Future Episodes"),
     ("missing", "Missing Episodes"),

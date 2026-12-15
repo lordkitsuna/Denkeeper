@@ -1,6 +1,7 @@
 //! The server-rendered web UI (D5, D29).
 
 pub mod activity_pages;
+pub mod add_import_page;
 pub mod add_series_page;
 pub mod api_client;
 pub mod assets;
