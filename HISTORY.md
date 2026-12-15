@@ -1156,3 +1156,8 @@ folders, files, a missing folder, the top), the type answer, video files.
 ## 2026-12-14: Language listing (cloud session)
 `/api/v5/language` and `/api/v5/language/{id}` list upstream's languages in
 its order (D58). Tests: the order, one language, an unknown id.
+
+## 2026-12-14: Episode history (cloud session)
+`/api/v5/history/episode` answers one episode's history, newest first,
+with the event type and subresource filters, 404 for a missing episode, as
+upstream's. Tests: a declared grab's row with its series, the 404.

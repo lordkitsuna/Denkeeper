@@ -35,8 +35,8 @@ The owner's review list (2026-12-09) is done: import list sync fixes,
 slug, moving and deleting series folders (D49), `/api/v5/episodefile`
 (D50), `/queue/grab` (D51), `/series/editor` (D52), indexer and download
 client settings (D53), media management with the recycle bin (D54), UI
-settings (D55), general settings (D56), disk space and file system browsing (D57), languages (D58).
-Open follow-ups the review named as smaller: `/history/episode`, `/manualimport`, `/system/backup`, restart and
+settings (D55), general settings (D56), disk space and file system browsing (D57), languages (D58), episode history.
+Open follow-ups the review named as smaller: `/manualimport`, `/system/backup`, restart and
 shutdown. No v3 layer (D2: v5 only, by the owner's choice).
 Smaller gaps left by this round: UI option sections for the indexer,
 download client, media management and UI settings; the stored-only media

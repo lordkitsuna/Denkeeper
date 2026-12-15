@@ -147,6 +147,10 @@ pub fn router(state: ApiState) -> Router {
             routing::get(history_routes::series),
         )
         .route(
+            "/api/v5/history/episode",
+            routing::get(history_routes::episode),
+        )
+        .route(
             "/api/v5/qualitydefinition",
             routing::get(quality_routes::list_definitions).put(quality_routes::update_definitions),
         )

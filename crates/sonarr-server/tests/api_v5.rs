@@ -136,6 +136,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/history"),
     ("get", "/api/v5/history/since"),
     ("get", "/api/v5/history/series"),
+    ("get", "/api/v5/history/episode"),
     ("get", "/api/v5/queue"),
     ("delete", "/api/v5/queue/bulk"),
     ("get", "/api/v5/queue/details"),
@@ -3090,6 +3091,34 @@ async fn grabbing_sends_to_the_client_and_records_the_grab(pool: PgPool) {
         .collect();
     assert_eq!(declared.len(), 2, "a row per declared episode");
     assert!(declared.iter().all(|row| row["data"]["declared"] == "true"));
+    let episode_history = send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v5/history/episode?episodeId={second}&eventType=grabbed&includeSubresources=series"
+        ),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v5/history/episode",
+        episode_history.status,
+        &episode_history.body,
+    );
+    let rows = episode_history.body.as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{}", episode_history.body);
+    assert_eq!(rows[0]["episodeId"], second);
+    assert_eq!(rows[0]["data"]["guid"], "magnet");
+    assert_eq!(rows[0]["series"]["id"], show.series);
+    let no_episode = send(
+        &app,
+        "GET",
+        "/api/v5/history/episode?episodeId=999999",
+        None,
+    )
+    .await;
+    assert_eq!(no_episode.status, StatusCode::NOT_FOUND);
     let since = send(
         &app,
         "GET",
