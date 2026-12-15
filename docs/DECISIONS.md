@@ -1866,3 +1866,17 @@ mappings stored as D14 planned: a scene ordering of its own.
 - Matching reads releases in the new ordering like any other (D21).
   XEM's scene names (`/allNames`) and searching indexers by scene
   numbers come next.
+
+## D78. Searching by scene numbers (2026-12-15)
+Upstream's `ReleaseSearchService` asks indexers by scene numbers
+(`SceneSeasonNumber ?? SeasonNumber` and so on). Here XEM's numbers
+(mapped or extrapolated, D77) replace the display ordering's where there
+are some:
+- An episode search sends the scene season, episode and absolute number.
+- A season search groups the season's episodes by scene season (upstream's
+  `GetSceneSeasonMappings`, without scene titles): one search per group,
+  for its own episodes; a group of one is searched as that episode, one
+  the scene counts as season 0 as specials. Anime season searches cover
+  every scene season of the season.
+- Releases are still judged by which episodes they hold, so a scene
+  season's pack counts for the episodes it holds.

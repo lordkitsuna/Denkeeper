@@ -1310,3 +1310,8 @@ migration 48 records where each number came from. Tests: upstream's
 mapping and extrapolation (split season, skipped mappings, a taken
 number), and a refresh against a fake XEM giving scene numbers, then
 XEM dropping the series.
+
+## 2026-12-15: Searching by scene numbers (cloud session)
+Episode and season searches use XEM's scene numbers where there are some
+(D78). Tests: episode searches (standard and anime) by scene numbers or
+the display ones, and a season XEM splits searched per scene season.
