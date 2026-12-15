@@ -157,6 +157,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
     let config = Config::load(config_path.as_deref()).context("loading configuration")?;
     sonarr_server::config_file::record(config_path.as_deref(), &config);
     sonarr_server::backup::record(&config.backup, config.database.url.clone());
+    sonarr_server::backup_restore::record(&config.backup, config.database.url.clone());
     let database_options = DatabaseOptions {
         url: config.database.url.clone().context(
             "no database configured: set [database] url in the config file or SONARR_RS_DATABASE_URL",
@@ -213,7 +214,12 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
             }
         };
 
-        let database = match Database::connect(&database_options, stopped()).await {
+        let database = match Database::connect_then(
+            &database_options,
+            stopped(),
+            sonarr_server::backup_restore::apply_staged(),
+        )
+        .await {
             Ok(database) => database,
             Err(DatabaseError::Cancelled) => return Ok(Ending::Stopped),
             Err(error) => return Err(error).context("opening the database"),

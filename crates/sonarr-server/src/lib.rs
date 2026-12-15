@@ -4,6 +4,7 @@ pub mod api;
 pub mod app;
 pub mod app_state;
 pub mod backup;
+pub mod backup_restore;
 pub mod client_cache;
 pub mod client_info;
 pub mod commands;

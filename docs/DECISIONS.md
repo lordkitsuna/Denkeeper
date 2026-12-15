@@ -1486,6 +1486,34 @@ backup; a warning in the UI when it's on and can't be used.
   upstream's hash of type and name. UI: System > Backup (list, Backup Now,
   download, delete); `/backup/{type}/{name}` serves a listed backup to a
   signed-in viewer, as upstream's path field points to.
-- Restoring (`/system/backup/restore/...`) isn't served yet; it is the
-  next step.
+- Restoring: D61.
 - D56's "backups accepted and ignored" no longer holds.
+
+## D61. Restoring a backup, the database at the next start (2026-12-14)
+The owner's choice: automatic, at the next start.
+- `POST /system/backup/restore/{id}` and `/restore/upload` (a `.zip`, up
+  to upstream's 5 GB) answer `{"restartRequired": true}`; the UI asks
+  first, then restarts (D59), as upstream's does. A file that isn't a
+  sonarr-rs backup, or a dump with `pg_restore`/`psql` unable to run,
+  is refused (400, upstream's `{"error"}` body) before anything changes.
+- The config file is replaced at once (upstream's behaviour), written
+  owner-only through a `.partial~` name. Without a config file in use it
+  is skipped.
+- A dump is staged in `sonarr-rs-restore/` beside the config file and
+  loaded at the next start, after the server answers and before the
+  migrations (`Database::connect_then`): `pg_restore --no-owner
+  --no-privileges` writes the script, `psql --single-transaction
+  ON_ERROR_STOP=1` runs `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`
+  and then the script. Dropping the schema first means tables from a newer
+  version don't survive into the older one; the one transaction means a
+  failure leaves the database as it was. Then the migrations bring the
+  restored schema up to date.
+- The role must own the public schema (PostgreSQL 15+: the database
+  owner), and the programs should be the server's major version (the
+  `pg_restore` script of a newer one may hold commands an older `psql`
+  refuses); both failures roll back.
+- A failure never stops the start: the dump is renamed `.failed` so the
+  next start doesn't try again, the error is logged, and the
+  `BackupRestoreCheck` health error shows until the next start.
+- `[backup] pg_restore_command` and `psql_command` name the programs
+  (`PATH` by default); they're needed only for restoring a dump.

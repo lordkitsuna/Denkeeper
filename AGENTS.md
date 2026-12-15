@@ -56,7 +56,10 @@ DATABASE_URL=postgres://... cargo test -p sonarr-server --features db-tests --te
 DATABASE_URL=postgres://... cargo test -p sonarr-metadata --features db-tests --test refresh --locked
 ```
 Each `#[sqlx::test]` creates and drops its own database, so the role needs
-`CREATEDB`. In a cloud session, install `postgresql-19` from apt.postgresql.org
+`CREATEDB`. `api_v5`'s backup restore test runs PostgreSQL's own
+`pg_dump`, `pg_restore` and `psql` from `PG_BIN` (default
+`/usr/lib/postgresql/19/bin`; `PATH`'s may be an older major version) and
+is skipped without them. In a cloud session, install `postgresql-19` from apt.postgresql.org
 and start a throwaway cluster with `initdb -A trust` on a spare port.
 
 After changing any `sqlx::query!` / `query_as!` or a migration, regenerate the
@@ -78,7 +81,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/server.rs`: serves one router on every listener, graceful shutdown.
   - `src/app.rs`: the router, URL base handling.
   - `src/backup.rs`: backups, the optional `pg_dump`, the `Backup`
-    command (D60).
+    command (D60); `src/backup_restore.rs`: restoring one, the dump at
+    the next start before the migrations (D61).
   - `src/lifecycle.rs`: the stop switch the API's shutdown and restart flip
     (D59).
   - `src/client_cache.rs`: download clients and indexers kept per id until
@@ -210,7 +214,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `general_settings_routes.rs` (`/settings/general`; D56),
     `filesystem_routes.rs` (`/diskspace`, `/filesystem`; D57),
     `language_routes.rs` (`/language`; D58),
-    `backup_routes.rs` (`/system/backup`; D60),
+    `backup_routes.rs` (`/system/backup`, restore; D60, D61),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
@@ -315,7 +319,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   (fetching, paging, test), `src/search_criteria.rs`; `tests/fixtures/` holds
   upstream's feed files, `tests/support/` the fake indexer.
 - `crates/sonarr-db/`: PostgreSQL access.
-  - `src/database.rs`: `Database::connect` (retry, version gate, migrations).
+  - `src/database.rs`: `Database::connect` (retry, version gate, migrations;
+    `connect_then` runs a step before the migrations).
   - `src/secret.rs`: `Secret`, a string kept out of logs.
   - `src/host_settings.rs`: the API key row (D11); `src/naming_settings.rs`:
     the naming settings row (D42); `src/client_settings.rs`: the indexer and download

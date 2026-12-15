@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Restore</h1></div>
+<div class="content">
+  {% if let Some(error) = error %}
+  <p class="error">The backup wasn't restored: {{ error }}</p>
+  <p><a href="{{ back }}">Back to backups</a></p>
+  {% else %}
+  <p>The backup was restored{% if database %}; the database is loaded from it as sonarr-rs starts again{% endif %}. sonarr-rs is restarting.</p>
+  <p>Give it a moment, then <a href="{{ status }}">open System &gt; Status</a>.{% if database %} A restore that fails leaves the database unchanged and shows there.{% endif %}</p>
+  {% endif %}
+</div>
+{% endblock %}

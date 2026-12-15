@@ -210,6 +210,10 @@ pub enum BackupError {
         "Nothing to back up: sonarr-rs was started without a config file and backup.database_dump is off"
     )]
     Nothing,
+    #[error(
+        "Nothing to back up: sonarr-rs was started without a config file and the database dump failed: {0}"
+    )]
+    DumpFailed(String),
 }
 
 /// What [`create`] made.
@@ -274,7 +278,7 @@ pub fn create(
         None => (None, None),
     };
     if config.is_none() && dump.is_none() {
-        return Err(BackupError::Nothing);
+        return Err(dump_failure.map_or(BackupError::Nothing, BackupError::DumpFailed));
     }
     let written =
         write_zip(&partial, config, dump.as_deref()).and_then(|()| fs::rename(&partial, &path));
@@ -313,7 +317,7 @@ fn clean_up(folder: &Path, retention_days: i32, now: SystemTime) {
 }
 
 /// Owner-only: a backup holds the database URL and the API key.
-fn private_file(path: &Path) -> io::Result<File> {
+pub(crate) fn private_file(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .write(true)
         .create(true)
@@ -349,7 +353,7 @@ fn write_zip(path: &Path, config: Option<&Path>, dump: Option<&Path>) -> io::Res
 /// goes through `PGPASSWORD`, kept out of the process list) and with
 /// sqlx's spellings of libpq's parameters. Parameters only sqlx knows are
 /// left out.
-fn libpq_url(url: &str) -> Option<(String, Option<String>)> {
+pub(crate) fn libpq_url(url: &str) -> Option<(String, Option<String>)> {
     let mut parsed = url::Url::parse(url).ok()?;
     let password = parsed.password().map(|password| {
         percent_encoding::percent_decode_str(password)

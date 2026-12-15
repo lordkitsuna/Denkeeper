@@ -136,6 +136,8 @@ pub struct HealthInput {
     /// Why backups can't include the database dump they're set to
     /// include (D60).
     pub backup_dump_problem: Option<String>,
+    /// Why the database dump staged for this start wasn't restored (D61).
+    pub backup_restore_problem: Option<String>,
 }
 
 /// Every failing check, in upstream's order.
@@ -153,6 +155,7 @@ pub fn run_checks(input: &HealthInput) -> Vec<HealthIssue> {
         incomplete_folder_check(input),
         download_filesystem_check(input),
         backup_dump_check(input),
+        backup_restore_check(input),
     ]
     .into_iter()
     .flatten()
@@ -505,6 +508,20 @@ fn backup_dump_check(input: &HealthInput) -> Option<HealthIssue> {
     })
 }
 
+/// sonarr-rs' own: a restore was asked for, but its database dump
+/// couldn't be loaded at this start; the database is unchanged.
+fn backup_restore_check(input: &HealthInput) -> Option<HealthIssue> {
+    input.backup_restore_problem.as_ref().map(|problem| {
+        HealthIssue::new(
+            "BackupRestoreCheck",
+            IssueKind::Error,
+            "serverNotification",
+            format!("Restoring the database from the backup failed, the database is unchanged: {problem}"),
+            "#backups",
+        )
+    })
+}
+
 /// Loads [`HealthInput`] and runs the checks.
 pub async fn health_report(
     pool: &PgPool,
@@ -578,6 +595,7 @@ pub async fn health_report(
         clients,
         indexers,
         backup_dump_problem: crate::backup::dump_problem().await,
+        backup_restore_problem: crate::backup_restore::restore_problem(),
     }))
 }
 
@@ -651,6 +669,7 @@ mod tests {
             }],
             indexers: vec![indexer("Jackett"), indexer("Nyaa")],
             backup_dump_problem: None,
+            backup_restore_problem: None,
         }
     }
 
@@ -674,6 +693,20 @@ mod tests {
         assert_eq!(
             issues[0].message,
             "Backups are made without the database dump: pg_dump can't run: No such file or directory"
+        );
+    }
+
+    #[test]
+    fn a_failed_restore_is_an_error() {
+        let mut input = healthy();
+        input.backup_restore_problem = Some("psql failed (exit status: 3)".to_owned());
+        let issues = run_checks(&input);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].source, "BackupRestoreCheck");
+        assert_eq!(issues[0].kind, IssueKind::Error);
+        assert_eq!(
+            issues[0].message,
+            "Restoring the database from the backup failed, the database is unchanged: psql failed (exit status: 3)"
         );
     }
 

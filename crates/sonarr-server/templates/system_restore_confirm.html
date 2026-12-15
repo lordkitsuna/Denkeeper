@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Restore - {{ name }}</h1></div>
+<div class="content">
+  <form class="form-page" action="{{ action }}" method="post">
+    <p>Restore <strong>{{ name }}</strong>?</p>
+    <p class="help">The config file is replaced now. When the backup holds a database dump, the database is emptied and loaded from it as sonarr-rs starts again, in one transaction: a restore that fails leaves it unchanged. sonarr-rs restarts once you confirm.</p>
+    <div class="form-actions">
+      <a class="button" href="{{ back }}">Cancel</a>
+      <button class="button danger" type="submit">Restore</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

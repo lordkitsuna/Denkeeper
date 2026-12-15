@@ -81,6 +81,13 @@ level = "info"
 # The pg_dump program; it should be the PostgreSQL server's major version or
 # newer. SONARR_RS_BACKUP_PG_DUMP_COMMAND
 # pg_dump_command = "pg_dump"
+# Restoring a backup that holds a dump (System > Backup > Restore) empties
+# the database and loads the dump at the next start, in one transaction
+# (psql runs pg_restore's script); the role must own the public schema.
+# Both are needed only then. SONARR_RS_BACKUP_PG_RESTORE_COMMAND,
+# SONARR_RS_BACKUP_PSQL_COMMAND
+# pg_restore_command = "pg_restore"
+# psql_command = "psql"
 
 [history]
 # Days an activity history event stays in the history table before the

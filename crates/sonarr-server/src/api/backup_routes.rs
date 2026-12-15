@@ -1,17 +1,22 @@
-//! `/api/v5/system/backup` (upstream's v5 `BackupController`; D60): the
-//! backups on disk and deleting one. Backups are made by the `Backup`
-//! command.
+//! `/api/v5/system/backup` (upstream's v5 `BackupController`; D60, D61):
+//! the backups on disk, deleting one and restoring one. Backups are made
+//! by the `Backup` command.
+
+use std::path::PathBuf;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Multipart, Path, State};
 use axum::http::StatusCode;
-use sonarr_api::BackupResource;
+use axum::response::{IntoResponse, Response};
+use sonarr_api::{BackupResource, BackupRestoreErrorResource, BackupRestoreResource};
+use tokio::io::AsyncWriteExt;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::backup::{self, Backup};
+use crate::backup_restore;
 
-async fn backups(api: &ApiState) -> Result<(std::path::PathBuf, Vec<Backup>), ApiError> {
+async fn backups(api: &ApiState) -> Result<(PathBuf, Vec<Backup>), ApiError> {
     let settings = backup::settings(&api.pool).await?;
     let root = backup::root_folder(settings.backup_folder.as_deref());
     tokio::task::spawn_blocking(move || {
@@ -62,4 +67,88 @@ pub async fn delete(
             file.display()
         ))),
     }
+}
+
+/// 400 with upstream's error body.
+fn refused(error: impl ToString) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(BackupRestoreErrorResource {
+            error: error.to_string(),
+        }),
+    )
+        .into_response()
+}
+
+async fn restore_file(zip: PathBuf) -> Response {
+    let staged = tokio::task::spawn_blocking(move || backup_restore::stage_running(&zip)).await;
+    match staged {
+        Ok(Ok(_)) => Json(BackupRestoreResource {
+            restart_required: true,
+        })
+        .into_response(),
+        Ok(Err(error)) => refused(error),
+        Err(error) => ApiError::Internal(format!("restore task failed: {error}")).into_response(),
+    }
+}
+
+/// Puts back a listed backup's config file and stages its dump for the
+/// next start (D61); the caller restarts, as upstream's UI does. 400 when
+/// the backup can't be restored here.
+pub async fn restore(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Response, ApiError> {
+    let (root, backups) = backups(&api).await?;
+    let backup = backups
+        .into_iter()
+        .find(|backup| backup.id() == id)
+        .ok_or(ApiError::NotFound)?;
+    Ok(restore_file(backup::file(&root, &backup)).await)
+}
+
+/// Saves the form's first file, a `.zip`, in the staging folder; the
+/// caller removes it. The reason when there is none to save.
+pub(crate) async fn receive_upload(form: &mut Multipart) -> Result<PathBuf, String> {
+    let mut field = form
+        .next_field()
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "file must be provided".to_owned())?;
+    let is_zip = field
+        .file_name()
+        .and_then(|name| std::path::Path::new(name).extension())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"));
+    if !is_zip {
+        return Err("Invalid extension, must be one of: .zip".to_owned());
+    }
+    let staging = backup_restore::staging_folder();
+    let upload = staging.join("sonarr_backup_restore.zip");
+    let written = async {
+        tokio::fs::create_dir_all(&staging).await?;
+        let mut file = tokio::fs::File::create(&upload).await?;
+        while let Some(chunk) = field.chunk().await.map_err(std::io::Error::other)? {
+            file.write_all(&chunk).await?;
+        }
+        file.sync_all().await
+    }
+    .await;
+    match written {
+        Ok(()) => Ok(upload),
+        Err(error) => {
+            let _ = tokio::fs::remove_file(&upload).await;
+            Err(format!("Upload failed: {error}"))
+        }
+    }
+}
+
+/// Restores an uploaded backup: the first file of the form, a `.zip`.
+pub async fn restore_upload(mut form: Multipart) -> Response {
+    let upload = match receive_upload(&mut form).await {
+        Ok(upload) => upload,
+        Err(error) => return refused(error),
+    };
+    let response = restore_file(upload.clone()).await;
+    let _ = tokio::fs::remove_file(&upload).await;
+    response
 }
