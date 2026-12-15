@@ -1219,3 +1219,10 @@ editable, Recheck and Import (D64); blocked or pending downloads on the
 queue link to it. Tests: episode codes, rows read back by index, and the
 page listing, rechecking, naming a wrong code, refusing a row without
 episodes and queuing the command.
+
+## 2026-12-15: Importing series on disk, the API (cloud session)
+`POST /api/v5/series/import` adds series whose folders already exist,
+all or none (D65); `POST /api/v5/series` shares its checks. Tests: a
+series in a root folder imported at its own path (the folder no longer
+unmapped), the same series twice and an unknown TMDB id refused with
+nothing added, an import repeated refused.

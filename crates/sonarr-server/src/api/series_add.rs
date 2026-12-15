@@ -1,6 +1,7 @@
-//! `POST /api/v5/series` and `DELETE /api/v5/series/{id}` (upstream's
-//! `SeriesController.AddSeries`/`DeleteSeries`, `AddSeriesService`,
-//! `AddSeriesValidator`; D18).
+//! `POST /api/v5/series`, `POST /api/v5/series/import` and
+//! `DELETE /api/v5/series/{id}` (upstream's `SeriesController.AddSeries`/
+//! `DeleteSeries`, `SeriesImportController`, `AddSeriesService`,
+//! `AddSeriesValidator`; D18, D65).
 //!
 //! Adding writes the series, its first metadata and the user's choices, and
 //! queues its refresh, in one transaction. The refresh applies the choices
@@ -79,20 +80,15 @@ pub(crate) fn text_value(text: Option<&str>) -> Value {
     text.map_or(Value::Null, |text| Value::String(text.to_owned()))
 }
 
-/// 201 with the new series; 400 with `ValidationFailure`s; 503 without TMDB.
-pub async fn create(
-    State(api): State<ApiState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Result<Response, ApiError> {
-    if !is_json(&headers) {
-        return Err(ApiError::UnsupportedMediaType);
-    }
-    let body = serde_json::from_slice::<Value>(&body)
-        .map_err(|error| ApiError::BadRequest(format!("Invalid JSON: {error}")))?;
-    let request: SeriesRequest = sonarr_api::case_insensitive::from_value(body)
-        .map_err(|error| ApiError::BadRequest(format!("Invalid series: {error}")))?;
+/// A request checked and resolved against TMDB, ready to add.
+struct Prepared {
+    details: TvDetails,
+    choices: AddChoices,
+}
 
+/// Reads, validates and resolves one series to add (upstream's
+/// `AddSeriesService.AddSkyhookData` and `SetPropertiesAndValidate`).
+async fn prepare(api: &ApiState, request: &SeriesRequest) -> Result<Prepared, ApiError> {
     let series_type = match request.series_type.as_deref() {
         None => SeriesType::Standard,
         Some(text) => parse_series_type(text)
@@ -118,27 +114,20 @@ pub async fn create(
         }
     };
 
-    validate_request(&api, &request).await?;
+    validate_request(api, request).await?;
     let Some(tmdb) = &api.tmdb else {
         return Err(ApiError::Unavailable(
             "Adding a series needs TMDB: set [metadata] tmdb_api_key or SONARR_RS_TMDB_API_KEY"
                 .to_owned(),
         ));
     };
-    let details = resolve(tmdb, &request).await?;
+    let details = resolve(tmdb, request).await?;
     let tmdb_id = details.id.to_string();
     if library::series_by_external_id(&api.pool, ExternalProvider::Tmdb, &tmdb_id)
         .await?
         .is_some()
     {
-        let mut failures = Failures::default();
-        failures.add(
-            "TmdbId",
-            "SeriesExistsValidator",
-            ALREADY_ADDED.to_owned(),
-            json!(details.id),
-        );
-        failures.into_result()?;
+        return Err(exists(details.id));
     }
 
     let choices = AddChoices {
@@ -176,27 +165,57 @@ pub async fn create(
         },
         trigger: Trigger::Unspecified,
     };
-    let series_id = match series_adding::add_series(&api.pool, &details, &choices).await {
-        Ok(added) => added.series_id,
-        Err(AddError::Exists) => {
-            return Err(ApiError::Validation(vec![ValidationFailure::rule(
-                "TmdbId",
-                "SeriesExistsValidator",
-                ALREADY_ADDED.to_owned(),
-                json!(details.id),
-            )]));
-        }
+    Ok(Prepared { details, choices })
+}
+
+fn exists(tmdb_id: i64) -> ApiError {
+    ApiError::Validation(vec![ValidationFailure::rule(
+        "TmdbId",
+        "SeriesExistsValidator",
+        ALREADY_ADDED.to_owned(),
+        json!(tmdb_id),
+    )])
+}
+
+/// Adds a prepared series; its id.
+async fn add_prepared(api: &ApiState, prepared: &Prepared) -> Result<i32, ApiError> {
+    match series_adding::add_series(&api.pool, &prepared.details, &prepared.choices).await {
+        Ok(added) => Ok(added.series_id),
+        Err(AddError::Exists) => Err(exists(prepared.details.id)),
         Err(AddError::Path(code, message, path)) => {
-            return Err(ApiError::Validation(vec![ValidationFailure::rule(
+            Err(ApiError::Validation(vec![ValidationFailure::rule(
                 "Path",
                 code,
                 message,
                 Value::String(path),
-            )]));
+            )]))
         }
-        Err(AddError::Database(error)) => return Err(error.into()),
-    };
+        Err(AddError::Database(error)) => Err(error.into()),
+    }
+}
 
+fn read_request<T: serde::de::DeserializeOwned>(
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Result<T, ApiError> {
+    if !is_json(headers) {
+        return Err(ApiError::UnsupportedMediaType);
+    }
+    let body = serde_json::from_slice::<Value>(body)
+        .map_err(|error| ApiError::BadRequest(format!("Invalid JSON: {error}")))?;
+    sonarr_api::case_insensitive::from_value(body)
+        .map_err(|error| ApiError::BadRequest(format!("Invalid series: {error}")))
+}
+
+/// 201 with the new series; 400 with `ValidationFailure`s; 503 without TMDB.
+pub async fn create(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let request: SeriesRequest = read_request(&headers, &body)?;
+    let prepared = prepare(&api, &request).await?;
+    let series_id = add_prepared(&api, &prepared).await?;
     let resource = series_resources(&api.pool, Some(&[series_id]))
         .await?
         .into_iter()
@@ -209,6 +228,55 @@ pub async fn create(
         Json(resource),
     )
         .into_response())
+}
+
+/// `POST /api/v5/series/import` (upstream's `SeriesImportController`,
+/// D65): series already on disk, each with its folder as `path`. Every
+/// series is checked and resolved before any is added, so one that
+/// can't be added (upstream's `ignoreErrors = false`) adds none; the
+/// same TMDB series twice is refused too. 200 with the added series.
+pub async fn import(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Vec<sonarr_api::SeriesResource>>, ApiError> {
+    let requests: Vec<SeriesRequest> = read_request(&headers, &body)?;
+    let mut prepared: Vec<Prepared> = Vec::with_capacity(requests.len());
+    for request in &requests {
+        let next = prepare(&api, request).await?;
+        if prepared
+            .iter()
+            .any(|earlier| earlier.details.id == next.details.id)
+        {
+            return Err(exists(next.details.id));
+        }
+        if !next.choices.path.trim().is_empty()
+            && prepared.iter().any(|earlier| {
+                disk::clean_path(&earlier.choices.path) == disk::clean_path(&next.choices.path)
+            })
+        {
+            return Err(ApiError::Validation(vec![ValidationFailure::rule(
+                "Path",
+                "SeriesPathValidator",
+                format!(
+                    "Path '{}' is already configured for another series",
+                    next.choices.path
+                ),
+                Value::String(next.choices.path),
+            )]));
+        }
+        prepared.push(next);
+    }
+    let mut ids = Vec::with_capacity(prepared.len());
+    for series in &prepared {
+        ids.push(add_prepared(&api, series).await?);
+    }
+    if ids.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+    let mut resources = series_resources(&api.pool, Some(&ids)).await?;
+    resources.sort_by_key(|resource| ids.iter().position(|id| *id == resource.id));
+    Ok(Json(resources))
 }
 
 /// The request's own rules (upstream's shared and POST validators).

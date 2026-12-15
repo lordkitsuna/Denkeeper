@@ -1599,3 +1599,17 @@ Third part of manual import (D62 lists, D63 imports). Upstream's
   `ManualImport` with the checked rows and the mode chosen (auto, move,
   copy) and opens System > Tasks; a checked row with no series or
   episodes is named and nothing is queued.
+
+## D65. Importing series already on disk: the API (2026-12-15)
+From the owner's gap list (2026-12-14), second after manual import.
+Upstream's v5 `SeriesImportController`: `POST /series/import` takes
+series resources, each with its existing folder as `path`.
+- Each is checked and resolved as `POST /series` checks one (D18): the
+  path rules, profile, tags, TMDB (or TVDB through TMDB). Every series is
+  prepared before any is added, so one that can't be added adds none
+  (upstream's `AddSeries(…, ignoreErrors: false)`); the same TMDB series
+  or the same path twice in one request is refused the same way.
+- 200 with the added series in the request's order; each is refreshed
+  and its add options applied like a single add. A disk scan of its
+  folder follows the refresh, as for any series.
+- The UI (Add > Import) is D66.
