@@ -74,6 +74,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/rootfolder/{id}"),
     ("delete", "/api/v5/rootfolder/{id}"),
     ("get", "/api/v5/series"),
+    ("post", "/api/v5/series/import"),
     ("post", "/api/v5/series"),
     ("get", "/api/v5/series/{id}"),
     ("put", "/api/v5/series/{id}"),
@@ -9453,4 +9454,89 @@ async fn manual_import_finishes_a_blocked_download(pool: PgPool) {
         history.body[0]["data"]["downloadClientName"],
         "Transmission"
     );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn series_on_disk_are_imported_all_or_none(pool: PgPool) {
+    let spec = Spec::load();
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let app = app_with_tmdb(pool.clone(), Some(tmdb_client(&fake)));
+    let (_disk, root) = root_folder(&app).await;
+    let folder = format!("{root}/Possible Agents (2002)");
+    std::fs::create_dir_all(&folder).unwrap();
+    let series = |path: &str, tmdb: i64| {
+        json!({
+            "title": "Possible Agents", "tmdbId": tmdb, "path": path,
+            "qualityProfileId": 1, "seasonType": "official", "monitored": true,
+            "seasonFolder": true, "addOptions": {"monitor": "all"}
+        })
+    };
+    let roots = send(&app, "GET", "/api/v5/rootfolder", None).await;
+    assert_eq!(
+        roots.body[0]["unmappedFolders"][0]["name"],
+        "Possible Agents (2002)"
+    );
+
+    // The same series twice: refused, and nothing is added.
+    let twice = send(
+        &app,
+        "POST",
+        "/api/v5/series/import",
+        Some(json!([
+            series(&folder, SHOW),
+            series(&format!("{root}/Other"), SHOW)
+        ])),
+    )
+    .await;
+    assert_eq!(twice.status, StatusCode::BAD_REQUEST, "{}", twice.body);
+    assert_eq!(twice.body[0]["errorCode"], "SeriesExistsValidator");
+    let none = send(&app, "GET", "/api/v5/series", None).await;
+    assert_eq!(none.body, json!([]));
+    // One TMDB doesn't know: refused too.
+    let unknown = send(
+        &app,
+        "POST",
+        "/api/v5/series/import",
+        Some(json!([
+            series(&folder, SHOW),
+            series(&format!("{root}/Other"), 424_242)
+        ])),
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST, "{}", unknown.body);
+    assert_eq!(
+        send(&app, "GET", "/api/v5/series", None).await.body,
+        json!([])
+    );
+
+    let imported = send(
+        &app,
+        "POST",
+        "/api/v5/series/import",
+        Some(json!([series(&folder, SHOW)])),
+    )
+    .await;
+    assert_eq!(imported.status, StatusCode::OK, "{}", imported.body);
+    spec.check(
+        "post",
+        "/api/v5/series/import",
+        imported.status,
+        &imported.body,
+    );
+    assert_eq!(
+        imported.body[0]["path"], folder,
+        "the folder on disk is kept"
+    );
+    assert_eq!(imported.body[0]["tmdbId"], SHOW);
+    let roots = send(&app, "GET", "/api/v5/rootfolder", None).await;
+    assert_eq!(roots.body[0]["unmappedFolders"], json!([]));
+    let again = send(
+        &app,
+        "POST",
+        "/api/v5/series/import",
+        Some(json!([series(&folder, SHOW)])),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST);
 }

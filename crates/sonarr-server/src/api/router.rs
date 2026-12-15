@@ -380,6 +380,7 @@ pub fn router(state: ApiState) -> Router {
             "/api/v5/series",
             routing::get(series_routes::list).post(series_add::create),
         )
+        .route("/api/v5/series/import", routing::post(series_add::import))
         .route("/api/v5/parse", routing::get(parse_routes::parse))
         .route("/api/v5/series/lookup", routing::get(series_routes::lookup))
         .route(
