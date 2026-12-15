@@ -288,6 +288,9 @@ mod tests {
             episode_number: id,
             absolute_number: None,
             tvdb_id: None,
+            tmdb_id: None,
+            images: serde_json::Value::Array(Vec::new()),
+            ratings: None,
             episode_file_id: None,
         }
     }

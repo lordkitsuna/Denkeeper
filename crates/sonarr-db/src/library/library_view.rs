@@ -57,6 +57,8 @@ pub struct SeriesView {
     pub tvmaze_id: Option<String>,
     pub mal_ids: Vec<String>,
     pub anilist_ids: Vec<String>,
+    /// Upstream's `Actor`s: `name`, `character`, `images` (D73).
+    pub actors: Value,
 }
 
 /// A season of a series' display ordering.
@@ -66,6 +68,8 @@ pub struct SeasonView {
     pub season_number: i32,
     pub title: Option<String>,
     pub monitored: bool,
+    /// API v5 `MediaCover`s: the season's poster (D73).
+    pub images: Value,
 }
 
 /// Upstream's per-season statistics (`SeriesStatisticsRepository`), over the
@@ -117,7 +121,12 @@ pub struct EpisodeView {
     /// From an absolute ordering when the series has one, else the display one.
     pub absolute_number: Option<i32>,
     pub tvdb_id: Option<String>,
+    pub tmdb_id: Option<String>,
     pub episode_file_id: Option<i32>,
+    /// API v5 `MediaCover`s: TMDB's still as a `screenshot` (D73).
+    pub images: Value,
+    /// API v5 `Ratings` (`votes`, `value`).
+    pub ratings: Option<Value>,
 }
 
 impl EpisodeView {
@@ -164,7 +173,8 @@ pub async fn series_views(
                o.kind AS "season_type?",
                x.tmdb_id, x.tvdb_id, x.imdb_id, x.tvrage_id, x.tvmaze_id,
                coalesce(x.mal_ids, '{}') AS "mal_ids!",
-               coalesce(x.anilist_ids, '{}') AS "anilist_ids!"
+               coalesce(x.anilist_ids, '{}') AS "anilist_ids!",
+               s.actors
         FROM series s
         -- Grouped once each rather than looked up per series (D34).
         LEFT JOIN (
@@ -223,7 +233,7 @@ pub async fn season_views(
     sqlx::query_as!(
         SeasonView,
         r#"
-        SELECT o.series_id, s.season_number, s.title, s.monitored
+        SELECT o.series_id, s.season_number, s.title, s.monitored, s.images
         FROM ordering_seasons s
         JOIN orderings o ON o.id = s.ordering_id AND o.is_display
         WHERE $1::int4[] IS NULL OR o.series_id = ANY($1)
@@ -323,7 +333,9 @@ pub async fn episode_views(
                e.display_absolute_number AS absolute_number,
                (SELECT x.external_id FROM episode_external_ids x
                 WHERE x.episode_id = e.id AND x.provider = 'tvdb') AS tvdb_id,
-               e.episode_file_id
+               (SELECT x.external_id FROM episode_external_ids x
+                WHERE x.episode_id = e.id AND x.provider = 'tmdb') AS tmdb_id,
+               e.episode_file_id, e.images, e.ratings
         FROM episodes e
         WHERE e.display_season_number IS NOT NULL
           AND ($1::int4[] IS NULL OR e.series_id = ANY($1))

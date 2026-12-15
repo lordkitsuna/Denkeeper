@@ -1762,3 +1762,19 @@ upstream): the consumers through the shared provider pages, with an
 Enable switch and the implementation's checkboxes. Upstream keeps one
 consumer per implementation, so the page offers no adding or removing;
 editing and testing work as for the other kinds.
+
+## D73. More TMDB data for metadata files (2026-12-15)
+For NFOs that are all a player reads (the owner's Jellyfin rewrite), a
+refresh now keeps what D71 lacked. Migration 46.
+- The cast: `aggregate_credits` joins the details request (no extra
+  call). `series.actors` holds upstream's `Actor` shape (`name`,
+  `character`, `images` with a `headshot`), in TMDB's billing order, at
+  most 50, each with the role they played in most episodes; nameless
+  entries are dropped.
+- Season posters: `ordering_seasons.images`, a `poster` for TMDB's own
+  seasons (episode groups have none).
+- Episode stills and ratings: the existing `episodes.images` gets the still
+  as a `screenshot`; `episodes.ratings` (`votes`, `value`) only with votes.
+- Views: `SeriesView.actors`, `SeasonView.images`, and on `EpisodeView`
+  `images`, `ratings` and TMDB's episode id.
+- Not yet in the API: v5's season and episode `images` stay as they were.

@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE series SET\n            title = $2, sort_title = $3, clean_title = $4, original_title = $5,\n            status = coalesce($6, status), overview = $7, network = $8, year = $9, runtime = $10,\n            first_aired = $11, last_aired = $12, genres = $13, original_country = $14,\n            original_language = $15, images = $16, ratings = $17, actors = $18,\n            last_refreshed = now()\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4",
+        "Date",
+        "Date",
+        "TextArray",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0069d1f8f837db43bbf21a2cbfd18012190bd24ec025339e8573cf1a05ba8c9d"
+}

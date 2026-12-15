@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        INSERT INTO episodes (series_id, title, overview, air_date, air_date_utc, runtime, finale_type)\n        VALUES ($1, $2, $3, $4, $5, $6, $7)\n        RETURNING id\n        ",
+  "query": "\n        INSERT INTO episodes (series_id, title, overview, air_date, air_date_utc, runtime,\n                              finale_type, images, ratings)\n        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n        RETURNING id\n        ",
   "describe": {
     "columns": [
       {
@@ -23,12 +23,14 @@
         "Date",
         "Timestamptz",
         "Int4",
-        "Text"
+        "Text",
+        "Jsonb",
+        "Jsonb"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "55c19e3dab68783a0ca3d109fce009cef075473d3166042818ed0a8a580b9fcc"
+  "hash": "9b76eb1dbf00cd94f2f379f6ed2b7eade9544f526778ad9ad2edd63909952d78"
 }

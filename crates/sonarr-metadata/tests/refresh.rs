@@ -28,6 +28,14 @@ fn episode(id: i64, season: i32, number: i32, name: &str) -> Value {
            "air_date": format!("2003-0{season}-1{number}"), "runtime": 22, "episode_type": "standard"})
 }
 
+/// An episode with a still and a rating.
+fn still(mut episode: Value) -> Value {
+    episode["still_path"] = json!("/still.jpg");
+    episode["vote_average"] = json!(8.1);
+    episode["vote_count"] = json!(12);
+    episode
+}
+
 fn details(groups: &[(&str, &str, i32)]) -> Value {
     let mut results = Vec::new();
     for (id, name, kind) in groups {
@@ -41,8 +49,14 @@ fn details(groups: &[(&str, &str, i32)]) -> Value {
         "episode_run_time": [22], "genres": [{"id": 16, "name": "Animation"}],
         "networks": [{"id": 1, "name": "Imaginary Channel"}], "origin_country": ["US"],
         "original_language": "en", "poster_path": "/poster.jpg", "vote_average": 7.5, "vote_count": 100,
-        "seasons": [{"season_number": 0, "name": "Specials"}, {"season_number": 1, "name": "Season 1"},
+        "seasons": [{"season_number": 0, "name": "Specials"},
+                    {"season_number": 1, "name": "Season 1", "poster_path": "/s1.jpg"},
                     {"season_number": 2, "name": "Season 2"}],
+        "aggregate_credits": {"cast": [
+            {"name": "Second Billed", "order": 1, "roles": [{"character": "Sidekick", "episode_count": 6}]},
+            {"name": "Lead Actor", "order": 0, "profile_path": "/lead.jpg", "roles": [
+                {"character": "Cameo", "episode_count": 1}, {"character": "Hero", "episode_count": 6}]},
+            {"name": "", "order": 2, "roles": []}]},
         "external_ids": {"tvdb_id": 70001, "imdb_id": "tt0000001", "tvrage_id": null},
         "episode_groups": {"results": results}
     })
@@ -61,7 +75,7 @@ fn serve_first_version(fake: &FakeTmdb) {
     );
     fake.serve(
         &format!("/tv/{SHOW}/season/1"),
-        json!({"season_number": 1, "episodes": [episode(1101, 1, 1, "One"), episode(1102, 1, 2, "Two"),
+        json!({"season_number": 1, "episodes": [still(episode(1101, 1, 1, "One")), episode(1102, 1, 2, "Two"),
                                                  episode(1103, 1, 3, "Three"), episode(1104, 1, 4, "Four")]}),
     );
     let mut finale = episode(1202, 2, 2, "Last");
@@ -497,4 +511,56 @@ async fn a_failed_first_refresh_keeps_the_add_choices(pool: PgPool) {
     let report = refresh_series(&pool, &client(&fake), series).await.unwrap();
     assert!(report.applied_add.is_some());
     assert!(monitored(&pool, series).await.is_empty(), "monitor none");
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn refresh_keeps_the_cast_season_posters_and_episode_stills(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    refresh_series(&pool, &client(&fake), series).await.unwrap();
+
+    let view = &library::series_views(&pool, Some(&[series])).await.unwrap()[0];
+    assert_eq!(
+        view.actors,
+        json!([
+            {"name": "Lead Actor", "character": "Hero", "images": [
+                {"coverType": "headshot", "remoteUrl": "https://image.tmdb.org/t/p/original/lead.jpg"}]},
+            {"name": "Second Billed", "character": "Sidekick", "images": []}
+        ]),
+        "billing order, the role played most, no nameless entries"
+    );
+    let seasons = library::season_views(&pool, Some(&[series])).await.unwrap();
+    let season = |number: i32| {
+        seasons
+            .iter()
+            .find(|season| season.season_number == number)
+            .unwrap()
+            .images
+            .clone()
+    };
+    assert_eq!(
+        season(1),
+        json!([{"coverType": "poster", "remoteUrl": "https://image.tmdb.org/t/p/original/s1.jpg"}])
+    );
+    assert_eq!(season(2), json!([]));
+    let filter = library::EpisodeFilter {
+        episode_ids: Some(vec![
+            ours(&pool, series, 1101).await,
+            ours(&pool, series, 1102).await,
+        ]),
+        ..library::EpisodeFilter::default()
+    };
+    let episodes = library::episode_views(&pool, &filter).await.unwrap();
+    assert_eq!(
+        episodes[0].images,
+        json!([{"coverType": "screenshot", "remoteUrl": "https://image.tmdb.org/t/p/original/still.jpg"}])
+    );
+    assert_eq!(
+        episodes[0].ratings,
+        Some(json!({"votes": 12, "value": 8.1}))
+    );
+    assert_eq!(episodes[0].tmdb_id.as_deref(), Some("1101"));
+    assert_eq!(episodes[1].images, json!([]));
+    assert_eq!(episodes[1].ratings, None);
 }
