@@ -82,6 +82,11 @@ pub async fn index(State(ui): State<UiState>, Extension(viewer): Extension<Viewe
         ),
         ("Connect", "/settings/connect", "Discord and webhooks"),
         (
+            "Metadata",
+            "/settings/metadata",
+            "NFO files and images for Kodi, Emby and Jellyfin",
+        ),
+        (
             "General",
             "/settings/general",
             "Sign-in, account and API key",

@@ -18,9 +18,9 @@
         <td>{% if row.enabled.is_empty() %}<span class="badge muted">Disabled</span>{% else %}{% for label in row.enabled %}<span class="badge success">{{ label }}</span> {% endfor %}{% endif %}</td>
         {% if has_priority %}<td class="numeric">{{ row.priority }}</td>{% endif %}
         <td class="narrow">
-          <form action="{{ here }}/{{ row.id }}/delete" method="post">
+          {% if !fixed %}<form action="{{ here }}/{{ row.id }}/delete" method="post">
             <button class="icon-button" type="submit" title="Remove" aria-label="Remove {{ row.name }}">&#10005;</button>
-          </form>
+          </form>{% endif %}
         </td>
       </tr>
       {% endfor %}
@@ -28,6 +28,9 @@
   </table>
   </div>
   {% endif %}
+  {% if fixed %}
+  <p class="help">Files for media servers, written into series folders when series are refreshed and episodes imported.</p>
+  {% else %}
   <section class="settings-section add-provider">
     <h2>Add {{ singular }}</h2>
     <ul class="settings-index">
@@ -36,6 +39,7 @@
       {% endfor %}
     </ul>
   </section>
+  {% endif %}
   {% if let Some(mappings) = mappings %}
   <section class="settings-section">
     <div class="toolbar"><h2>Remote Path Mappings</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/remotepath/new">Add Mapping</a></div>
