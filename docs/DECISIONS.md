@@ -1721,3 +1721,37 @@ owner's Jellyfin rewrite reads only the NFOs). This step is upstream's
   property; testing passes (nothing to reach).
 - Kodi is the only implementation for now; upstream's Roksbox, WDTV and
   Plex consumers can follow.
+
+## D71. Kodi (XBMC) / Emby metadata files (2026-12-15)
+Upstream's `MetadataService` and `XbmcMetadata`, for the enabled Kodi
+consumer (D70). Files are `extra_files` rows with `kind = 'metadata'`,
+consumer `XbmcMetadata`, upstream's `MetadataType` name and, for NFOs, a
+SHA-256 of the contents, so an unchanged NFO isn't written again.
+- When: after every refresh and rescan (upstream's
+  `CreateAfterSeriesScan`): `tvshow.nfo`, series images and every episode
+  file's NFO. After an import: the file's NFO, and the series' NFO when
+  there is none yet (upstream's `CreateAfterEpisodeFolder`). A rename
+  moves the episode's NFO and thumb to its new name.
+- `tvshow.nfo` and episode NFOs as upstream writes them (declaration,
+  two-space indent, element order, empty elements as `<x />`, `watched`
+  kept from the NFO already there), with these differences for a
+  TMDB-based library and for players that read nothing but the NFO (the
+  owner's Jellyfin rewrite):
+  - TMDB's id stands in where TVDB's is missing: in `<id>`, as the default
+    `<uniqueid>`, and in the URL line (`https://www.themoviedb.org/tv/…`).
+    A missing id has no `<uniqueid>` (upstream writes TVDB's even when 0).
+  - Added: `originaltitle` when it differs, `sorttitle`, `year`,
+    `runtime` (series and episode).
+  - `namedseason` skips TMDB's generic names (`Season 2`, `Specials`).
+  - Season and episode numbers are the display ordering's, as the files'
+    names are.
+- Not yet, for want of data: actors, episode ratings and stills (so
+  `thumb` is empty, as upstream writes it with no image, and no
+  `-thumb.jpg`), season posters, and `fileinfo` (no media info). Series
+  images are the covers kept for the UI (D67): `poster.jpg` and
+  `fanart.jpg` (TMDB has no banners), copied only when not there.
+- A release's own `.nfo` imported as an extra (D69) where an NFO goes is
+  kept as `…nfo-orig`, as upstream's `OtherExtraFileRenamer`.
+- An upgraded or deleted episode file's NFO goes to the recycle bin with
+  its other extras (D69), so `watched` doesn't survive an upgrade, as
+  upstream.
