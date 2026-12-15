@@ -182,7 +182,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     query strings), `command_routes.rs`, `series_routes.rs` (incl. lookup), `series_add.rs` (add, delete; D18),
     `series_edit.rs` (series, season and episode PUTs; D19),
     `root_folder_routes.rs`, `parse_routes.rs` (`/api/v5/parse`, D21),
-    `episode_routes.rs`, `provider_routes.rs` (generic provider routes) with
+    `episode_routes.rs`, `episode_file_routes.rs` (D50), `provider_routes.rs` (generic provider routes) with
     `download_client_provider.rs`, `indexer_provider.rs` and
     `connection_provider.rs` (D37), `queue_routes.rs`,
     `release_routes.rs` (search and grab), `history_routes.rs`,

@@ -1266,3 +1266,24 @@ change with `moveFiles=true` answered 400. Upstream's `MoveSeriesService`,
   the recycle bin when one is set, and the recycle bin comes with
   `/settings/mediamanagement` (until then, as upstream without one).
 - UI: Delete Series Folder on the delete page, Move Files on the edit page.
+
+## D50. `/api/v5/episodefile` (2026-12-09)
+From the owner's review: clients couldn't list, edit or delete episode
+files. Upstream's v5 `EpisodeFileController` and
+`MediaFileDeletionService.DeleteEpisodeFile`.
+- `GET` by `seriesId` (404 for an unknown series) or `episodeFileIds`
+  (400 with neither), `GET /{id}`; the resource as upstream's: path from
+  the series folder, the season of the first episode the file holds, its
+  custom formats and score by the series' profile, `qualityCutoffNotMet`
+  by quality alone (upstream's `QualityCutoffNotMet`). `mediaInfo` is left
+  out: sonarr-rs doesn't probe files.
+- `PUT /{id}` (202) sets quality, release group and a scene name only when
+  it is one (upstream's `SceneChecker`); `PUT /bulk` (200) also languages
+  (never `Original`), indexer flags and release type; unknown ids are
+  skipped.
+- `DELETE /{id}` and `/bulk` (204): refused with 409 when the series' root
+  folder is missing or has no folders (upstream's guard against an
+  unmounted disk); the file goes from disk when it is there (permanently,
+  as D49 says of the recycle bin), the record either way, with
+  `episodeFileDeleted` history per episode (reason `Manual`) and the
+  `EpisodeFileDelete` connection event.

@@ -1090,3 +1090,10 @@ keeping folders of other series, root folders and system folders (D49).
 The series pages gained Delete Series Folder and Move Files. Tests: the
 folder move (rename and file by file), the guards, the API move,
 the pending path, a failed move, the delete, the UI checkboxes.
+
+## 2026-12-09: `/api/v5/episodefile` (cloud session)
+From the owner's review: list by series or ids, get, edit (quality,
+group, scene name; bulk also languages, flags, release type) and delete
+episode files, one or in bulk, with upstream's root folder guard, history
+and the connection event (D50). Tests: the whole route set against the
+spec, including a refused delete on an empty root folder.

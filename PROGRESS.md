@@ -27,19 +27,17 @@ from TMDB, the queue (live progress, remove and blocklist), history and
 blocklist, the Wanted lists (missing, cutoff unmet; with their API
 routes), settings for root folders, sign-in, the account, the API key, indexers,
 download clients, quality profiles, quality titles and custom formats; pages go through the API in process where it has a shape (D30); other pages show "not built
-yet" (D29, D30). Decisions D1 to D49, gotchas G1 to G4.
+yet" (D29, D30). Decisions D1 to D50, gotchas G1 to G4.
 
 ## Next
-The owner's review (2026-12-09) set the order of work, one stacked PR
-each on top of #83 (import list sync, which includes the review's three
-sync fixes): `/api/v5/parse` scoring custom formats (done, #84); one
-HTTP client per download client and indexer, kept until its settings
-change (done, D48); series pages looking up the one series by
-its slug (done); series delete with `deleteFiles=true` and path change
-with `moveFiles=true` (done, D49); next, `/episodefile`,
-`/queue/grab/{id}`, `/series/editor`; then the missing `/settings/*`
-(general, mediamanagement, indexer, downloadclient, ui). Later:
-`/diskspace`, `/filesystem`, `/language`, `/history/episode`,
+The owner's review (2026-12-09) set the order of work, one PR each; done
+so far: the import list sync fixes, `/api/v5/parse` scoring, kept client
+connections (D48), series pages by slug, moving and deleting series
+folders (D49), `/api/v5/episodefile` (D50). Next: `/queue/grab/{id}`
+(grab a release held by a delay profile now); then `/series/editor` (bulk
+edit and delete); then the missing `/settings/*` (general,
+mediamanagement with the recycle bin, indexer, downloadclient, ui).
+Later: `/diskspace`, `/filesystem`, `/language`, `/history/episode`,
 `/manualimport`, `/system/backup`, restart and shutdown; a v3 layer (D2)
 for Prowlarr, Overseerr and the rest. TMDB lists with our own key stay an
 owner decision.

@@ -12,7 +12,7 @@ use crate::api::indexer_provider::Indexers;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
     api_info, api_key, blocklist_routes, calendar_routes, command_routes, custom_format_routes,
-    delay_profile_routes, episode_routes, health_routes, history_routes,
+    delay_profile_routes, episode_file_routes, episode_routes, health_routes, history_routes,
     import_list_exclusion_routes, import_list_settings_routes, log_routes, naming_routes,
     parse_routes, provider_routes, quality_routes, queue_routes, release_profile_routes,
     release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes, series_add,
@@ -180,6 +180,20 @@ pub fn router(state: ApiState) -> Router {
             routing::get(delay_profile_routes::get)
                 .put(delay_profile_routes::update)
                 .delete(delay_profile_routes::delete),
+        )
+        .route(
+            "/api/v5/episodefile",
+            routing::get(episode_file_routes::list),
+        )
+        .route(
+            "/api/v5/episodefile/bulk",
+            routing::put(episode_file_routes::update_bulk).delete(episode_file_routes::delete_bulk),
+        )
+        .route(
+            "/api/v5/episodefile/{id}",
+            routing::get(episode_file_routes::get)
+                .put(episode_file_routes::update)
+                .delete(episode_file_routes::delete),
         )
         .route("/api/v5/rename", routing::get(rename_routes::previews))
         .route("/api/v5/rename/bulk", routing::get(rename_routes::bulk))
