@@ -1347,3 +1347,10 @@ numbers, daily, several seasons, anime versions, series removal), the
 validator, the HTML payload with links and preview, error properties, and
 a fake Bot API taking the test message and refusing it. The Sonarr import
 now also brings over Deluge, rTorrent, blackhole and Telegram settings.
+
+## 2026-12-15: Emby / Jellyfin (cloud session)
+Emby / Jellyfin as a connection (D84). Tests: the validator, URLs and path
+mapping, finding the series by id before name (Jellyfin's string ids
+too), and a fake server taking a notification and a library update of
+the mapped folder, and refusing the test's API key. The host and URL base
+rules moved to sonarr-provider for both crates.

@@ -83,7 +83,7 @@ pub async fn index(State(ui): State<UiState>, Extension(viewer): Extension<Viewe
         (
             "Connect",
             "/settings/connect",
-            "Discord, Telegram and webhooks",
+            "Discord, Emby / Jellyfin, Telegram and webhooks",
         ),
         (
             "Metadata",

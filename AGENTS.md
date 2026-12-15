@@ -327,7 +327,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   `tests/rtorrent.rs` have their own fakes.
 - `crates/sonarr-notifications/`: connections (D37). `src/implementation.rs`
   (what `schema` lists, supported events), `src/discord.rs`,
-  `src/telegram.rs` (D83), `src/webhook.rs` (fields, validators,
+  `src/telegram.rs` (D83), `src/media_browser.rs` (Emby / Jellyfin,
+  D84), `src/webhook.rs` (fields, validators,
   payloads, sending), `src/upstream_message.rs` (upstream's plain titles
   and `GetMessage` lines),
   `src/connection.rs` (test and send), `src/events.rs`, `src/notice.rs`

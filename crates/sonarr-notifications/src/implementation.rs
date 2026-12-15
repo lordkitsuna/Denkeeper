@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 use sonarr_provider::{FieldDefinition, SettingsFailure};
 
 use crate::events::{Event, Supports};
-use crate::{discord, telegram, webhook};
+use crate::{discord, media_browser, telegram, webhook};
 
 /// One implementation: what the `schema` route lists, its settings and the
 /// events it handles.
@@ -46,6 +46,23 @@ impl Implementation {
 /// Discord and Webhook override every hook upstream.
 const EVERY_EVENT: Supports = Supports(&Event::ALL);
 
+/// Emby / Jellyfin overrides every hook but `OnManualInteractionRequired`
+/// (D84).
+const MEDIA_BROWSER_EVENTS: [Event; 12] = [
+    Event::Grab,
+    Event::Download,
+    Event::Upgrade,
+    Event::ImportComplete,
+    Event::Rename,
+    Event::SeriesAdd,
+    Event::SeriesDelete,
+    Event::EpisodeFileDelete,
+    Event::EpisodeFileDeleteForUpgrade,
+    Event::HealthIssue,
+    Event::HealthRestored,
+    Event::ApplicationUpdate,
+];
+
 /// Telegram overrides every hook but `OnRename` (D83).
 const TELEGRAM_EVENTS: [Event; 12] = [
     Event::Grab,
@@ -71,6 +88,15 @@ const IMPLEMENTATIONS: &[Implementation] = &[
         supports: EVERY_EVENT,
         fields: discord::fields,
         validate: discord::validate,
+    },
+    Implementation {
+        implementation: "MediaBrowser",
+        implementation_name: "Emby / Jellyfin",
+        config_contract: "MediaBrowserSettings",
+        link: "https://emby.media/",
+        supports: Supports(&MEDIA_BROWSER_EVENTS),
+        fields: media_browser::fields,
+        validate: media_browser::validate,
     },
     Implementation {
         implementation: "Telegram",

@@ -145,8 +145,8 @@ pub const DOWNLOAD_CLIENTS: &[&str] = &[
 ];
 /// Import list implementations sonarr-rs has (D45).
 pub const IMPORT_LISTS: &[&str] = &["CustomImport", "PlexRssImport", "SonarrImport"];
-/// Connection implementations sonarr-rs has (D37, D83).
-pub const CONNECTIONS: &[&str] = &["Discord", "Telegram", "Webhook"];
+/// Connection implementations sonarr-rs has (D37, D83, D84).
+pub const CONNECTIONS: &[&str] = &["Discord", "MediaBrowser", "Telegram", "Webhook"];
 
 /// The plan for `data` against `existing`, with each series' TMDB id as
 /// `resolved` found it (keyed by Sonarr's series id).

@@ -1994,3 +1994,24 @@ then the selected metadata links (IMDb, TVDb, TVMaze, Trakt).
 - Errors never carry the request URL, which holds the bot token.
 - The Sonarr import takes Telegram connections, and the Deluge, rTorrent
   and blackhole clients (D80–D82), which it had been skipping.
+
+## D84. Emby / Jellyfin (2026-12-15)
+Upstream's `Notifications/MediaBrowser` ("Emby / Jellyfin"), with its
+settings, labels and validator.
+- "Send Notifications" posts an admin notification (Emby only) titled
+  `sonarr-rs - <title>` with upstream's message line (D83's shared port).
+  Upstream's Sonarr logo isn't sent.
+- "Update Library" (on by default) asks the server for its series of the
+  series' year, takes the paths of those matching by id (TVDB, IMDb,
+  TVMaze, TMDB), else by name, adds the series folder (mapped from "Map
+  Paths From" to "Map Paths To", in the target's separators), and posts
+  each to `/Library/Media/Updated` as Created (imports, series added),
+  Modified (renames) or Deleted (file or series deletes).
+- No update queue: each notice updates at once rather than upstream's
+  batch per host, as notices are delivered one by one from the outbox.
+  A failed notice is retried whole (notification and update).
+- Every event but Manual Interaction, as upstream. The test reads
+  `/System/Configuration` (401 names the API key) and, with notifications
+  on, sends one (404 points Jellyfin users at turning them off).
+- Upstream's `IsValidHost` and URL base rule now live in sonarr-provider,
+  shared with the download clients.
