@@ -29,6 +29,7 @@
         </td>
         <td class="hide-small">{{ row.time_left }}</td>
         <td class="narrow">
+          {% if row.held %}<form class="inline" action="{{ action }}/{{ row.id }}/grab" method="post"><button class="icon-button" type="submit" title="Grab now" aria-label="Grab {{ row.title }} now">&#8681;</button></form>{% endif %}
           <details class="row-menu">
             <summary class="icon-button" title="Remove" aria-label="Remove {{ row.title }}">&#10005;</summary>
             <form action="{{ action }}/{{ row.id }}/remove" method="post" class="popover">

@@ -183,6 +183,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v5/delayprofile/reorder/{id}"),
     ("get", "/api/v5/rename"),
     ("get", "/api/v5/rename/bulk"),
+    ("post", "/api/v5/queue/grab/{id}"),
+    ("post", "/api/v5/queue/grab/bulk"),
     ("get", "/api/v5/episodefile"),
     ("put", "/api/v5/episodefile/bulk"),
     ("delete", "/api/v5/episodefile/bulk"),
@@ -6485,6 +6487,73 @@ async fn pending_releases_show_in_the_queue_and_can_be_removed(pool: PgPool) {
     );
     let queue = send(&app, "GET", "/api/v5/queue", None).await;
     assert_eq!(queue.body["totalRecords"], 0);
+}
+
+/// D51: a release held by the delay is grabbed now from the queue, and
+/// the lesser one held for the same episode goes with it.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn held_releases_are_grabbed_now_from_the_queue(pool: PgPool) {
+    let spec = Spec::load();
+    let (_show, app, transmission, fake) = automatic_setup(&pool).await;
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/delayprofile/1",
+        Some(delayed_profile_preferring("usenet")),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let title = "Possible.Agents.S01E03.1080p.WEB-DL-GRP";
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            fresh_magnet_item("web", title, 1, 5),
+            fresh_magnet_item("hdtv", "Possible.Agents.S01E03.720p.HDTV.x264-GRP", 2, 5),
+        ]);
+    });
+    sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert!(transmission.calls("torrent-add").is_empty());
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    let id = queue.body["records"][0]["id"].as_i64().unwrap();
+
+    let unknown = send(&app, "POST", "/api/v5/queue/grab/12345", None).await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    let bulk_unknown = send(
+        &app,
+        "POST",
+        "/api/v5/queue/grab/bulk",
+        Some(json!({"ids": [12345]})),
+    )
+    .await;
+    assert_eq!(bulk_unknown.status, StatusCode::NOT_FOUND);
+
+    let grabbed = send(&app, "POST", &format!("/api/v5/queue/grab/{id}"), None).await;
+    assert_eq!(grabbed.status, StatusCode::NO_CONTENT, "{}", grabbed.body);
+    spec.check(
+        "post",
+        "/api/v5/queue/grab/{id}",
+        grabbed.status,
+        &grabbed.body,
+    );
+    assert_eq!(
+        transmission.calls("torrent-add").len(),
+        1,
+        "sent to the client"
+    );
+    assert!(
+        pending_rows(&pool).await.is_empty(),
+        "it and the lesser held release are gone"
+    );
+    let (event, source): (String, String) = sqlx::query_as(
+        "SELECT event_type::text, source_title FROM history ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((event.as_str(), source.as_str()), ("grabbed", title));
+    let again = send(&app, "POST", &format!("/api/v5/queue/grab/{id}"), None).await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND, "no longer held");
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]

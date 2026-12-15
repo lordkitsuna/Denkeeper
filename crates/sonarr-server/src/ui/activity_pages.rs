@@ -124,6 +124,9 @@ struct QueueRow {
     progress: i64,
     size: String,
     time_left: String,
+    /// A release a delay holds (or no client took): it can be grabbed now
+    /// (D51).
+    held: bool,
 }
 
 /// Upstream's `QueueStatus` cell: the tracked state for finished downloads,
@@ -202,6 +205,10 @@ fn queue_row(ui: &UiState, item: &Value) -> QueueRow {
     #[expect(clippy::cast_possible_truncation, reason = "byte counts fit an i64")]
     let size_bytes = size as i64;
     QueueRow {
+        held: matches!(
+            item["status"].as_str(),
+            Some("delay" | "downloadClientUnavailable")
+        ),
         id: i32::try_from(item["id"].as_i64().unwrap_or_default()).unwrap_or_default(),
         series: series_link(ui, &item["series"]),
         episodes,
@@ -284,6 +291,23 @@ pub async fn remove_from_queue(
     match ui
         .api()
         .send(Method::DELETE, &path, None, Some(&client))
+        .await
+    {
+        Ok(_) => Redirect::to(&format!("{}/activity/queue", ui.url_base)).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
+    }
+}
+
+/// `POST /activity/queue/{id}/grab`: a held release goes to a client now.
+pub async fn grab_from_queue(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i32>,
+) -> Response {
+    let path = format!("/api/v5/queue/grab/{id}");
+    match ui
+        .api()
+        .send(Method::POST, &path, None, Some(&client))
         .await
     {
         Ok(_) => Redirect::to(&format!("{}/activity/queue", ui.url_base)).into_response(),

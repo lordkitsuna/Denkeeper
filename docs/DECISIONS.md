@@ -1287,3 +1287,20 @@ files. Upstream's v5 `EpisodeFileController` and
   as D49 says of the recycle bin), the record either way, with
   `episodeFileDeleted` history per episode (reason `Manual`) and the
   `EpisodeFileDelete` connection event.
+
+## D51. Grabbing a held release now (2026-12-09)
+From the owner's review: releases held back by a delay profile couldn't
+be grabbed early. Upstream's `QueueActionController.Grab`.
+- `POST /api/v5/queue/grab/{id}` and `/grab/bulk` (204) take a pending
+  queue item's id (D38's hashed id) and send its release to a client now.
+  Any other id answers 404; in bulk the first unknown id stops with 404
+  after grabbing the ones before it, as upstream.
+- The release is judged again for its series as at an RSS sync, only to
+  rebuild what the grab records (quality, formats, languages); its
+  rejections don't stop it, as upstream's `DownloadReport` checks nothing.
+  It keeps the episodes it was held for. Afterwards it, and held releases
+  for its episodes at its quality or lower, are dropped (upstream's
+  `RemoveGrabbed`).
+- Errors: an indexer, series or release that is gone, or the indexer
+  refusing the download, answer 409; no client taking it answers 503.
+- UI: a Grab now button on held rows of Activity > Queue.
