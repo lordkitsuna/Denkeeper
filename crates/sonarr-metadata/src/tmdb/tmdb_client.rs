@@ -9,6 +9,11 @@ use tokio::sync::Mutex;
 use crate::tmdb::models::{EpisodeGroup, FindResults, SearchResults, SeasonDetails, TvDetails};
 
 pub const TMDB_API_BASE: &str = "https://api.themoviedb.org/3";
+/// TMDB's image server; a size (`w342`, `original`) and the image's path
+/// follow.
+pub const TMDB_IMAGE_BASE: &str = "https://image.tmdb.org/t/p";
+/// Images are a few hundred kB; anything far bigger isn't one.
+const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 
 /// TMDB allows around 50 requests per second per IP; 20 leaves room for other
 /// software behind the same address.
@@ -59,6 +64,7 @@ enum Credential {
 pub struct TmdbClient {
     http: reqwest::Client,
     base_url: String,
+    image_base: String,
     credential: Credential,
     spacing: Duration,
     /// When the next request may start.
@@ -91,10 +97,66 @@ impl TmdbClient {
         Ok(Self {
             http,
             base_url: base_url.trim_end_matches('/').to_owned(),
+            image_base: TMDB_IMAGE_BASE.to_owned(),
             credential,
             spacing,
             next_slot: Mutex::new(Instant::now()),
         })
+    }
+
+    /// Another image server (tests use the fake TMDB).
+    #[must_use]
+    pub fn with_image_base(mut self, image_base: String) -> Self {
+        self.image_base = image_base.trim_end_matches('/').to_owned();
+        self
+    }
+
+    /// One image at a TMDB size (`w185`, `w342`, `w780`, `original`).
+    /// `path` is TMDB's (`/abc.jpg`); the key isn't sent, the image server
+    /// doesn't need it. One attempt: a cover missed now is fetched at the
+    /// next refresh.
+    ///
+    /// # Errors
+    /// The request, a status other than success, or a body over 32 MiB.
+    pub async fn image(&self, path: &str, size: &str) -> Result<Vec<u8>, TmdbError> {
+        let shown = format!("image {size}{path}");
+        if !path.starts_with('/') || path.contains("..") {
+            return Err(TmdbError::NotFound(shown));
+        }
+        let url = format!("{}/{size}{path}", self.image_base);
+        self.pace().await;
+        let response = self
+            .http
+            .get(&url)
+            .send()
+            .await
+            .map_err(|error| TmdbError::Request {
+                path: shown.clone(),
+                source: error.without_url(),
+            })?;
+        let status = response.status();
+        if status.as_u16() == 404 {
+            return Err(TmdbError::NotFound(shown));
+        }
+        if !status.is_success() {
+            return Err(TmdbError::Status {
+                status: status.as_u16(),
+                path: shown,
+                message: String::new(),
+            });
+        }
+        let bytes = response.bytes().await.map_err(|error| TmdbError::Request {
+            path: shown.clone(),
+            source: error.without_url(),
+        })?;
+        if bytes.len() > MAX_IMAGE_BYTES {
+            return Err(TmdbError::Status {
+                status: status.as_u16(),
+                path: shown,
+                message: "image too large".to_owned(),
+            });
+        }
+        Ok(bytes.to_vec())
     }
 
     /// Series details with external ids and the list of episode groups.

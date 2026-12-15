@@ -28,8 +28,28 @@ pub struct SeriesSummary {
     pub runtime: i32,
     pub genres: Vec<String>,
     pub remote_poster: Option<String>,
+    #[serde(default)]
+    pub images: Vec<CoverImage>,
     pub seasons: Vec<SeasonSummary>,
     pub statistics: SeriesStatistics,
+}
+
+/// A series image; `url` is the local copy's address (D67).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoverImage {
+    pub cover_type: String,
+    pub url: Option<String>,
+}
+
+/// The local poster at list size (`poster-250.jpg`), when one is kept.
+#[must_use]
+pub fn local_poster(images: &[CoverImage]) -> Option<String> {
+    images
+        .iter()
+        .find(|image| image.cover_type == "poster")
+        .and_then(|image| image.url.as_deref())
+        .map(|url| url.replacen("/poster.jpg", "/poster-250.jpg", 1))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -134,5 +154,13 @@ mod tests {
             Some("https://image.tmdb.org/t/p/w185/p.jpg")
         );
         assert_eq!(small_poster(None), None);
+        let images = vec![CoverImage {
+            cover_type: "poster".to_owned(),
+            url: Some("/b/MediaCover/3/poster.jpg?lastWrite=9".to_owned()),
+        }];
+        assert_eq!(
+            local_poster(&images).as_deref(),
+            Some("/b/MediaCover/3/poster-250.jpg?lastWrite=9")
+        );
     }
 }

@@ -1628,3 +1628,29 @@ Upstream's `AddSeries/ImportSeries` as a page over the API (D30, D65).
   `POST /series/import`; all or none (D65), its refusal shown on the page.
   Upstream looks each folder up as the row scrolls into view; here the
   page's ten are looked up when it renders.
+
+## D67. Series images kept on disk (2026-12-15)
+From the owner's gap list (2026-12-14), third. Upstream's
+`MediaCoverService` and v5 `MediaCoverController`.
+- Each series' poster and fanart are kept under `MediaCover/{seriesId}/`
+  beside the config file (upstream's app data folder; the working
+  directory without a config file, as backups, D60): `poster.jpg`,
+  `poster-500.jpg`, `poster-250.jpg`, `fanart.jpg`, `fanart-360.jpg`,
+  `fanart-180.jpg`, upstream's names. TMDB serves sized images, so nothing
+  is resized and no image library is needed: the sizes are TMDB widths
+  closest to upstream's heights (posters `w342`, `w185`; fanart `w780`,
+  `w300`), the full size TMDB's `original`. TMDB has no banners.
+- Fetched after every refresh (upstream's `SeriesUpdatedEvent`): a cover
+  is fetched when a file is missing or TMDB's image path changed
+  (`sources.json` in the folder notes the paths). A failure is logged and
+  retried at the next refresh; it never fails the refresh. Files are
+  written through a `.partial~` name. The image server gets no API key.
+- `GET /api/v5/mediacover/{seriesId}/{filename}` and the UI's
+  `/MediaCover/{seriesId}/{filename}` (the address resources carry, as
+  upstream's) serve a cover, or its full size when the size asked for
+  isn't there; only upstream's cover names are served.
+- `GET /series` and `/series/{id}` give each kept cover a `url` with
+  `?lastWrite=` (upstream's `ConvertToLocalUrls`); other resources that
+  embed a series keep only `remoteUrl`. The series page shows the local
+  poster when there is one.
+- A deleted series' covers are removed with it.

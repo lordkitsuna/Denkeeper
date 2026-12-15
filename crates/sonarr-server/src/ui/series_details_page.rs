@@ -108,7 +108,8 @@ pub async fn show(
     let frame = PageFrame::new(&ui, &viewer, &series.title, &format!("/series/{slug}"));
     let page = SeriesDetailsPage {
         here: format!("{}/series/{}", ui.url_base, series.title_slug),
-        poster: series_summary::small_poster(series.remote_poster.as_deref()),
+        poster: series_summary::local_poster(&series.images)
+            .or_else(|| series_summary::small_poster(series.remote_poster.as_deref())),
         status: series_summary::status_label(&series.status),
         series_type: series_summary::series_type_label(&series.series_type),
         quality_profile,

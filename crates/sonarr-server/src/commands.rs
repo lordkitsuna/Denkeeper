@@ -431,6 +431,16 @@ async fn refresh(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) ->
         if let Err(error) = crate::import::disk_scan::scan_series(pool, *id).await {
             tracing::warn!(series_id = id, %error, "series scan failed");
         }
+        // Upstream's `MediaCoverService` on `SeriesUpdatedEvent` (D67).
+        match library::series_views(pool, Some(&[*id])).await {
+            Ok(views) => {
+                if let Some(view) = views.first() {
+                    let root = crate::media_cover::root_folder();
+                    crate::media_cover::ensure_covers(tmdb, &root, *id, &view.images).await;
+                }
+            }
+            Err(error) => tracing::warn!(series_id = id, %error, "covers not checked"),
+        }
     }
     if failures.is_empty() {
         return Ok(Some("Completed".to_owned()));

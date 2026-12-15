@@ -507,6 +507,11 @@ pub(crate) async fn delete_series(
     crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
     transaction.commit().await?;
     tracing::info!(series_id = id, delete_files, "series deleted");
+    // Its covers go with it (D67).
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::media_cover::remove_covers(&crate::media_cover::root_folder(), id);
+    })
+    .await;
     if delete_files && let Some(path) = path {
         let pool = api.pool.clone();
         tokio::spawn(async move {

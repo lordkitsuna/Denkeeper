@@ -397,6 +397,10 @@ pub fn router(ui: UiState) -> Router {
             routing::post(settings_pages::save_account),
         )
         .route(
+            "/MediaCover/{series_id}/{filename}",
+            routing::get(crate::api::media_cover_routes::cover),
+        )
+        .route(
             "/add/import",
             routing::get(add_import_page::page).post(add_import_page::submit),
         )

@@ -27,14 +27,33 @@ pub async fn list(
     if let Some(tvdb_id) = tvdb_id {
         resources.retain(|series| series.tvdb_id == tvdb_id);
     }
-    Ok(Json(resources))
+    Ok(Json(with_local_covers(&api, resources).await?))
+}
+
+/// Upstream's `ConvertToLocalUrls` on the series the controller returns:
+/// each stored cover's local address (D67).
+async fn with_local_covers(
+    api: &ApiState,
+    mut resources: Vec<SeriesResource>,
+) -> Result<Vec<SeriesResource>, ApiError> {
+    let url_base = api.url_base.clone();
+    tokio::task::spawn_blocking(move || {
+        let root = crate::media_cover::root_folder();
+        for resource in &mut resources {
+            crate::media_cover::add_local_urls(&mut resource.images, &url_base, &root, resource.id);
+        }
+        resources
+    })
+    .await
+    .map_err(|error| ApiError::Internal(format!("cover check failed: {error}")))
 }
 
 pub async fn get(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
 ) -> Result<Json<SeriesResource>, ApiError> {
-    series_resources(&api.pool, Some(&[id]))
+    let resources = series_resources(&api.pool, Some(&[id])).await?;
+    with_local_covers(&api, resources)
         .await?
         .into_iter()
         .next()

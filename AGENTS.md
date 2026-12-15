@@ -83,6 +83,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/backup.rs`: backups, the optional `pg_dump`, the `Backup`
     command (D60); `src/backup_restore.rs`: restoring one, the dump at
     the next start before the migrations (D61).
+  - `src/media_cover.rs`: series posters and fanart kept under
+    `MediaCover/` (D67).
   - `src/upstream_hash.rs`: upstream's `GetHashInt31` ids.
   - `src/lifecycle.rs`: the stop switch the API's shutdown and restart flip
     (D59).
@@ -218,6 +220,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `filesystem_routes.rs` (`/diskspace`, `/filesystem`; D57),
     `language_routes.rs` (`/language`; D58),
     `manual_import_routes.rs` (`/manualimport`; D62),
+    `media_cover_routes.rs` (`/mediacover`; D67),
     `backup_routes.rs` (`/system/backup`, restore; D60, D61),
     `tag_routes.rs` (tags and their
     usage),
