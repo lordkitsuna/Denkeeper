@@ -7,6 +7,7 @@ use sonarr_db::commands::Registry;
 use sonarr_db::sqlx::PgPool;
 use sonarr_metadata::tmdb::TmdbClient;
 
+use crate::lifecycle::Lifecycle;
 use crate::logs::log_files::LogFiles;
 use crate::search::release_cache::ReleaseCache;
 
@@ -26,4 +27,6 @@ pub struct ApiState {
     pub releases: Arc<ReleaseCache>,
     /// The log folder (D33); `None` when log files are off.
     pub log_files: Option<LogFiles>,
+    /// Stops or restarts the server (`/system/shutdown`, `/system/restart`).
+    pub lifecycle: Lifecycle,
 }

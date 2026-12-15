@@ -50,6 +50,7 @@ fn state() -> AppState {
             tmdb: None,
             releases: Arc::default(),
             log_files: None,
+            lifecycle: Default::default(),
         },
     }
 }

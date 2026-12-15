@@ -77,6 +77,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/listen.rs`: Unix socket (stale-file handling, mode, `SocketFile` cleanup) and TCP binding.
   - `src/server.rs`: serves one router on every listener, graceful shutdown.
   - `src/app.rs`: the router, URL base handling.
+  - `src/lifecycle.rs`: the stop switch the API's shutdown and restart flip
+    (D59).
   - `src/client_cache.rs`: download clients and indexers kept per id until
     their settings change (D48).
   - `src/media_settings.rs`: the media management settings over upstream's
@@ -211,7 +213,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
     (formats and scores for history and queue resources),
     `wanted_routes.rs` (missing and cutoff unmet), `system_routes.rs`
-    (status, tasks; D32), `health_routes.rs` (D36), `calendar_routes.rs`, `log_routes.rs` (log
+    (status, tasks, restart, shutdown; D32, D59), `health_routes.rs` (D36), `calendar_routes.rs`, `log_routes.rs` (log
     files, archived days included; D33).
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
   - `tests/ui.rs`: the UI against PostgreSQL (`db-tests`): sign-in,
