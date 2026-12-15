@@ -8,6 +8,7 @@ use sonarr_provider::SettingsFailure;
 use crate::deluge;
 use crate::nzbget;
 use crate::qbittorrent;
+use crate::rtorrent;
 use crate::sabnzbd;
 use crate::transmission;
 
@@ -87,6 +88,14 @@ const IMPLEMENTATIONS: &[Implementation] = &[
         protocol: DownloadProtocol::Torrent,
         fields: qbittorrent::fields,
         validate: qbittorrent::validate,
+    },
+    Implementation {
+        implementation: "RTorrent",
+        implementation_name: "rTorrent",
+        config_contract: "RTorrentSettings",
+        protocol: DownloadProtocol::Torrent,
+        fields: rtorrent::fields,
+        validate: rtorrent::validate,
     },
     Implementation {
         implementation: "Sabnzbd",

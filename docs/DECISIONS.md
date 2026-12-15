@@ -1923,3 +1923,30 @@ over the web UI's JSON RPC (`/json`).
   and a failure means no label folder.
 - The test: connection (version), then the Label plugin and the labels
   (added when missing), then listing torrents.
+
+## D81. rTorrent (2026-12-15)
+Upstream's `RTorrent` and `RTorrentProxy` over XML-RPC (rTorrent's SCGI
+endpoint behind a web server, or ruTorrent's `plugins/rpc/rpc.php`). The
+little XML-RPC needed (string and base64 parameters; strings, integers,
+arrays and faults back) is written here, not a new crate.
+- Settings, defaults (port 8080, path `RPC2`, priority Normal), help text
+  and validator as upstream (a blank category is a warning).
+- Adding: `load.start`/`load.raw_start` (`load.normal`/`load.raw` when
+  adding stopped) with upstream's commands (label, priority other than
+  Normal, directory), then upstream's wait for the torrent (ten tries,
+  half a second apart): a magnet that doesn't resolve is logged, a file
+  that doesn't appear fails the grab.
+- Removal: rTorrent pauses nothing at its goals, so upstream compares the
+  indexer's seed goal (from its grab history) with the ratio and time
+  since finishing. Here the goal is kept with the torrent as a custom
+  field (`d.custom=sonarr_rs_seed`, `ratio|minutes`) when adding, since
+  the client has no history to look in; a torrent without one isn't
+  removed, as upstream. Deleting data deletes the download's files here
+  (upstream's `DeleteItemData`), as rTorrent won't.
+- Marking imported: the post-import label and upstream's view, kept as
+  `sonarr_imported` so rTorrent scripts written for Sonarr still work.
+- The test: version 0.9.0 or newer, listing torrents, and the directory
+  when the client is on this machine (upstream's directory validator,
+  reduced to the folder existing).
+- The item's seed ratio is rTorrent's thousandths divided by 1000;
+  upstream passes the thousandths through.

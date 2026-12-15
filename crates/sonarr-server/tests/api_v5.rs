@@ -2132,14 +2132,22 @@ async fn download_clients_are_validated_tested_and_masked(pool: PgPool) {
         .collect();
     assert_eq!(
         names,
-        ["Deluge", "Nzbget", "QBittorrent", "Sabnzbd", "Transmission"]
+        [
+            "Deluge",
+            "Nzbget",
+            "QBittorrent",
+            "RTorrent",
+            "Sabnzbd",
+            "Transmission"
+        ]
     );
     assert_eq!(field(&schema.body[0], "port"), &json!(8112));
     assert_eq!(schema.body[2]["implementationName"], "qBittorrent");
     assert_eq!(field(&schema.body[2], "port"), &json!(8080));
+    assert_eq!(schema.body[3]["implementationName"], "rTorrent");
     assert_eq!(schema.body[1]["protocol"], "usenet");
-    assert_eq!(schema.body[3]["protocol"], "usenet");
-    let template = &schema.body[4];
+    assert_eq!(schema.body[4]["protocol"], "usenet");
+    let template = &schema.body[5];
     assert_eq!(template["implementation"], "Transmission");
     assert_eq!(template["protocol"], "torrent");
     assert_eq!(field(template, "port"), &json!(9091), "{template}");
