@@ -1303,3 +1303,10 @@ events, the premieres and tags filters, and refusal without the key.
 an unparseable title, an unknown indexer id, a grab recorded as a push, a
 rejection, and a delayed release from an unknown indexer held and judged
 again under its name.
+
+## 2026-12-15: XEM scene numbering (cloud session)
+After a refresh, TheXEM's mappings become a scene ordering (D77);
+migration 48 records where each number came from. Tests: upstream's
+mapping and extrapolation (split season, skipped mappings, a taken
+number), and a refresh against a fake XEM giving scene numbers, then
+XEM dropping the series.

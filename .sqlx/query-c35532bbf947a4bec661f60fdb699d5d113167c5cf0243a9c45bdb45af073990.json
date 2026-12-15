@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT episode_id, season_number, episode_number, absolute_number\n         FROM ordering_entries WHERE ordering_id = $1 AND part = 0\n         ORDER BY season_number, episode_number, episode_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "episode_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "episode_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "season_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "season_number"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "episode_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "episode_number"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "absolute_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "absolute_number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "c35532bbf947a4bec661f60fdb699d5d113167c5cf0243a9c45bdb45af073990"
+}

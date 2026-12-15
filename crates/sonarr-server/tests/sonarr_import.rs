@@ -588,7 +588,7 @@ async fn the_import_command_reports_as_its_message(pool: PgPool) {
     let Some(path) = sonarr_database(folder.path(), "") else {
         return;
     };
-    let registry = sonarr_server::commands::registry(pool.clone(), None);
+    let registry = sonarr_server::commands::registry(pool.clone(), None, None);
     let new = registry
         .new_command(
             "ImportSonarr",

@@ -1831,3 +1831,38 @@ decision as a `ReleaseResource`.
   release with `IndexerId` 0, so migration 47 lets `pending_releases`
   hold one with no indexer; its name is kept in the stored release, and
   it is judged again with the next RSS sync like any held release.
+
+## D77. Scene numbering from TheXEM (2026-12-15)
+From the owner's gap list; the owner chose TheXEM only (not Sonarr's own
+mapping service). Upstream's `XemService` and `XemProxy`, with the
+mappings stored as D14 planned: a scene ordering of its own.
+- After each refresh (upstream's `SeriesUpdatedEvent`): a series with a
+  TVDB id that XEM maps (`/havemap?origin=tvdb`, kept three hours; a
+  failed fetch keeps the old list), or that already uses scene
+  numbering, gets XEM's mappings (`/all?id=…&origin=tvdb`). Upstream's
+  ignored failures ("no show with the tvdb_id", "no single connection")
+  mean no mappings.
+- XEM's `tvdb` side is matched against TMDB's aired order, standing in for
+  TVDB's: the library has no TVDB numbering. Upstream does the same match
+  against its own (TVDB) numbers and only for series in official order;
+  here every series has TMDB's aired order, whatever its display ordering.
+  Where TMDB's aired order differs from TVDB's, mappings land on the wrong
+  episodes; matching's evidence (D21) still weighs the orderings.
+- Upstream's mapping and `ExtrapolateMappings` are ported as they are
+  (`scene_entries`, pure). The ordering ("Scene (XEM)", provider `scene`)
+  holds XEM's numbers (`mapped`), the extrapolated ones (`extrapolated`,
+  upstream's unverified) and, for every other episode, TMDB's aired
+  number (`fallback`, left out when a scene number took it), so it reads
+  every release; migration 48 records which in `scene_source`.
+  Upstream's unverified episodes that get no extrapolated number keep
+  their fallback number and aren't flagged.
+- `use_scene_numbering` follows XEM (upstream: `mappings.Any()`); when XEM
+  stops mapping a series, its scene ordering goes, handing the display
+  back to TMDB's aired order if it was the display one.
+- API: episodes carry `sceneSeasonNumber`, `sceneEpisodeNumber`,
+  `sceneAbsoluteEpisodeNumber` (mapped and extrapolated only, absent
+  otherwise) and `unverifiedSceneNumbering`; the ordering is listed in
+  `seasonTypes` (`scene`).
+- Matching reads releases in the new ordering like any other (D21).
+  XEM's scene names (`/allNames`) and searching indexers by scene
+  numbers come next.

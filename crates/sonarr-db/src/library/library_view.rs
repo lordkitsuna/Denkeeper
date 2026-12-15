@@ -127,6 +127,12 @@ pub struct EpisodeView {
     pub images: Value,
     /// API v5 `Ratings` (`votes`, `value`).
     pub ratings: Option<Value>,
+    /// XEM's scene numbers, mapped or extrapolated (D77).
+    pub scene_season_number: Option<i32>,
+    pub scene_episode_number: Option<i32>,
+    pub scene_absolute_number: Option<i32>,
+    /// Upstream's `UnverifiedSceneNumbering`: extrapolated.
+    pub unverified_scene_numbering: bool,
 }
 
 impl EpisodeView {
@@ -335,8 +341,20 @@ pub async fn episode_views(
                 WHERE x.episode_id = e.id AND x.provider = 'tvdb') AS tvdb_id,
                (SELECT x.external_id FROM episode_external_ids x
                 WHERE x.episode_id = e.id AND x.provider = 'tmdb') AS tmdb_id,
-               e.episode_file_id, e.images, e.ratings
+               e.episode_file_id, e.images, e.ratings,
+               scene.season_number AS "scene_season_number?",
+               scene.episode_number AS "scene_episode_number?",
+               scene.absolute_number AS "scene_absolute_number?",
+               coalesce(scene.scene_source = 'extrapolated', false)
+                   AS "unverified_scene_numbering!"
         FROM episodes e
+        LEFT JOIN LATERAL (
+            SELECT x.season_number, x.episode_number, x.absolute_number, x.scene_source
+            FROM ordering_entries x JOIN orderings o ON o.id = x.ordering_id
+            WHERE x.episode_id = e.id AND o.provider = 'scene' AND x.part = 0
+              AND x.scene_source IN ('mapped', 'extrapolated')
+            ORDER BY o.id LIMIT 1
+        ) scene ON true
         WHERE e.display_season_number IS NOT NULL
           AND ($1::int4[] IS NULL OR e.series_id = ANY($1))
           AND ($2::int4 IS NULL OR e.display_season_number = $2)

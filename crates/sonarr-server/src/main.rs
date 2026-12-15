@@ -299,7 +299,16 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
         }
         initial_user(database.pool(), &config).await?;
 
-        let mut registry = sonarr_server::commands::registry(database.pool().clone(), tmdb.clone());
+        // TheXEM for scene numbering (D77); without it, series simply have none.
+        let xem = match sonarr_metadata::xem::XemClient::new() {
+            Ok(xem) => Some(Arc::new(xem)),
+            Err(error) => {
+                tracing::warn!(%error, "XEM: client not set up; no scene numbering");
+                None
+            }
+        };
+        let mut registry =
+            sonarr_server::commands::registry(database.pool().clone(), tmdb.clone(), xem);
         sonarr_server::commands::register_log_archive(&mut registry, log_files.clone());
         sonarr_server::commands::register_history_archive(
             &mut registry,
