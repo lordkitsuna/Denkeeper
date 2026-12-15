@@ -9,6 +9,8 @@ mod events;
 mod http;
 mod implementation;
 mod notice;
+mod telegram;
+mod upstream_message;
 mod webhook;
 mod webhook_messages;
 

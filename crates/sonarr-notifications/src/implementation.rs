@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 use sonarr_provider::{FieldDefinition, SettingsFailure};
 
 use crate::events::{Event, Supports};
-use crate::{discord, webhook};
+use crate::{discord, telegram, webhook};
 
 /// One implementation: what the `schema` route lists, its settings and the
 /// events it handles.
@@ -43,8 +43,24 @@ impl Implementation {
     }
 }
 
-/// Both override every hook upstream.
+/// Discord and Webhook override every hook upstream.
 const EVERY_EVENT: Supports = Supports(&Event::ALL);
+
+/// Telegram overrides every hook but `OnRename` (D83).
+const TELEGRAM_EVENTS: [Event; 12] = [
+    Event::Grab,
+    Event::Download,
+    Event::Upgrade,
+    Event::ImportComplete,
+    Event::SeriesAdd,
+    Event::SeriesDelete,
+    Event::EpisodeFileDelete,
+    Event::EpisodeFileDeleteForUpgrade,
+    Event::HealthIssue,
+    Event::HealthRestored,
+    Event::ApplicationUpdate,
+    Event::ManualInteractionRequired,
+];
 
 const IMPLEMENTATIONS: &[Implementation] = &[
     Implementation {
@@ -55,6 +71,15 @@ const IMPLEMENTATIONS: &[Implementation] = &[
         supports: EVERY_EVENT,
         fields: discord::fields,
         validate: discord::validate,
+    },
+    Implementation {
+        implementation: "Telegram",
+        implementation_name: "Telegram",
+        config_contract: "TelegramSettings",
+        link: "https://telegram.org/",
+        supports: Supports(&TELEGRAM_EVENTS),
+        fields: telegram::fields,
+        validate: telegram::validate,
     },
     Implementation {
         implementation: "Webhook",

@@ -1,4 +1,4 @@
-//! Discord and Webhook against a fake receiver.
+//! Discord, Telegram and Webhook against a fake receiver.
 #![allow(clippy::unwrap_used)]
 
 mod support;
@@ -92,4 +92,38 @@ async fn an_unreachable_service_fails_the_webhook_test_on_its_url() {
     .unwrap();
     let failures = connection.test().await;
     assert_eq!(failures[0].property_name, "Url");
+}
+
+#[tokio::test]
+async fn telegram_test_sends_the_bot_an_html_message() {
+    let fake = FakeReceiver::start().await;
+    fake.answer(StatusCode::OK);
+    let connection = Connection::telegram_at(
+        &settings(json!({"botToken": "123:abc", "chatId": "-100", "sendSilently": true})),
+        &fake.url(""),
+    );
+    assert!(connection.test().await.is_empty());
+    let received = fake.received();
+    assert_eq!(received.len(), 1);
+    assert_eq!(received[0].method, "POST");
+    assert_eq!(received[0].path, "/bot123:abc/sendmessage");
+    assert_eq!(received[0].body["chat_id"], "-100");
+    assert_eq!(received[0].body["disable_notification"], true);
+    assert!(
+        received[0].body["text"].as_str().unwrap().starts_with(
+            "<b>Test Notification</b>\nThis is a test message from sonarr-rs\n<a href="
+        ),
+        "{}",
+        received[0].body
+    );
+
+    fake.answer(StatusCode::BAD_REQUEST);
+    let failures = connection.test().await;
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].property_name, "BotToken");
+    assert!(
+        failures[0].message.starts_with("Unable to connect: "),
+        "{}",
+        failures[0].message
+    );
 }

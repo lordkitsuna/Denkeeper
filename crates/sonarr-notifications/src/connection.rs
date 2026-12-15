@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use sonarr_provider::SettingsFailure;
 
 use crate::notice::Notice;
-use crate::{discord, discord_messages, webhook, webhook_messages};
+use crate::{discord, discord_messages, telegram, webhook, webhook_messages};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionError {
@@ -24,6 +24,8 @@ pub enum ConnectionError {
 #[derive(Debug, Clone)]
 pub enum Connection {
     Discord(Map<String, Value>),
+    /// The settings and the Bot API's address.
+    Telegram(Map<String, Value>, String),
     Webhook(Map<String, Value>),
 }
 
@@ -38,11 +40,21 @@ impl Connection {
     ) -> Result<Self, ConnectionError> {
         match implementation.to_ascii_lowercase().as_str() {
             "discord" => Ok(Self::Discord(settings.clone())),
+            "telegram" => Ok(Self::Telegram(
+                settings.clone(),
+                telegram::API_BASE.to_owned(),
+            )),
             "webhook" => Ok(Self::Webhook(settings.clone())),
             _ => Err(ConnectionError::Settings(format!(
                 "unknown connection implementation {implementation}"
             ))),
         }
+    }
+
+    /// Telegram at another Bot API address (tests use a fake).
+    #[must_use]
+    pub fn telegram_at(settings: &Map<String, Value>, api_base: &str) -> Self {
+        Self::Telegram(settings.clone(), api_base.to_owned())
     }
 
     /// Upstream's `Test()`: sends a test message. Empty when it went
@@ -62,6 +74,23 @@ impl Connection {
                     )
                     .await,
                 )
+            }
+            Self::Telegram(settings, base) => {
+                let sent = telegram::send(
+                    base,
+                    settings,
+                    &telegram::test_payload(settings, "sonarr-rs"),
+                )
+                .await;
+                if let Err(error) = sent {
+                    return vec![SettingsFailure::new(
+                        telegram::failure_property(&error),
+                        format!("Unable to connect: {error}"),
+                        Value::Null,
+                        "PredicateValidator",
+                    )];
+                }
+                ("", Ok(()))
             }
             Self::Webhook(settings) => (
                 "Url",
@@ -94,6 +123,9 @@ impl Connection {
                 discord_messages::message(settings, notice, instance_name),
                 self,
             ),
+            Self::Telegram(settings, _) => {
+                (telegram::message(settings, notice, instance_name), self)
+            }
             Self::Webhook(_) => (webhook_messages::message(notice, instance_name), self),
         };
         let Some(payload) = payload else {
@@ -110,6 +142,7 @@ impl Connection {
     pub async fn send(&self, payload: &Value) -> Result<(), ConnectionError> {
         match self {
             Self::Discord(settings) => discord::send(settings, payload).await,
+            Self::Telegram(settings, base) => telegram::send(base, settings, payload).await,
             Self::Webhook(settings) => webhook::send(settings, payload).await,
         }
     }

@@ -1340,3 +1340,10 @@ The blackhole download clients (D82). Tests: settings and validators, the
 watch folder scan (filters, waiting for changes to stop), and an RSS grab
 saving a magnet file with nothing tracked and the history without a
 download id.
+
+## 2026-12-15: Telegram (cloud session)
+Telegram as a connection (D83). Tests: upstream's message lines (episode
+numbers, daily, several seasons, anime versions, series removal), the
+validator, the HTML payload with links and preview, error properties, and
+a fake Bot API taking the test message and refusing it. The Sonarr import
+now also brings over Deluge, rTorrent, blackhole and Telegram settings.
