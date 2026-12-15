@@ -1249,3 +1249,12 @@ manual import judges it, through the manual import's import loop (D68).
 Tests: a folder with a release and an unknown file (one moved into the
 library, the other named), a second scan with nothing to import, a
 missing path and no path.
+
+## 2026-12-15: Extra files (cloud session)
+Subtitles and other files named in the media management settings come
+with an imported episode, named after it, follow its renames and go to
+the recycle bin with it (D69); migration 44 keeps them. Tests: wanted
+extensions, the matching and naming rules (subfolders, language and
+tags, one `.nfo`, the only-episode fallback), rename names, and an
+import that brings a subtitle and an `.nfo` and a delete that takes
+them away.

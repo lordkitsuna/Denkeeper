@@ -222,6 +222,7 @@ pub async fn import_download(
                     quality_titles: &quality_titles,
                     download: download.as_ref(),
                     single_file,
+                    extras_recursive: Path::new(&tracked.view.output_path).is_dir(),
                 };
                 match place.import(pool, &decision, &stored).await? {
                     Ok(file_id) => {
@@ -401,6 +402,9 @@ pub(crate) struct Placement<'a> {
     /// (for the scene name).
     pub download: Option<&'a ParsedEpisodeInfo>,
     pub single_file: bool,
+    /// Extras are looked for in the source's subfolders too: the file came
+    /// from a folder of its own (D69).
+    pub extras_recursive: bool,
 }
 
 impl Placement<'_> {
@@ -451,6 +455,14 @@ impl Placement<'_> {
                 )));
             }
         };
+        // The replaced files' extras go with them (D69); their rows go
+        // with the files' rows.
+        let replaced_ids: Vec<i32> = replaced.iter().map(|file| file.id).collect();
+        let old_extras = if replaced_ids.is_empty() {
+            Vec::new()
+        } else {
+            library::episode_files_extras(pool, &replaced_ids).await?
+        };
         let recorded = self.record(pool, decision, &relative_path, &replaced).await;
         let file_id = match recorded {
             Ok(file_id) => file_id,
@@ -459,6 +471,8 @@ impl Placement<'_> {
                 return Err(error);
             }
         };
+        let extras_bin = media.recycle_bin.clone();
+        let old_series_folder = PathBuf::from(&self.series_path);
         let old: Vec<PathBuf> = replaced
             .iter()
             .filter(|file| file.relative_path != relative_path)
@@ -491,6 +505,36 @@ impl Placement<'_> {
         .unwrap_or_else(|error| Err(error.to_string()));
         if let Err(error) = finished {
             tracing::error!(%error, "imported file recorded but not in place");
+        }
+        if !old_extras.is_empty() {
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::import::extra_files::recycle_extras(
+                    &extras_bin,
+                    &old_series_folder,
+                    &old_extras,
+                );
+            })
+            .await;
+        }
+        let season_number = decision
+            .episode_ids()
+            .first()
+            .and_then(|id| self.judge.episodes.get(id))
+            .map(|episode| episode.season_number);
+        let extras = crate::import::extra_files::ExtrasSource {
+            series_id: self.judge.info.id,
+            series_path: self.series_path,
+            episode_file_id: file_id,
+            episode_relative_path: &relative_path,
+            season_number,
+            source_video: &decision.file.path,
+            recursive: self.extras_recursive,
+            read_only: mode != Mode::Move,
+            copy_using_hardlinks: media.copy_using_hardlinks,
+            file_info: decision.parsed.as_ref(),
+        };
+        if let Err(error) = crate::import::extra_files::import_extras(pool, &extras).await {
+            tracing::warn!(%error, "extra files not recorded");
         }
         Ok(Ok(file_id))
     }

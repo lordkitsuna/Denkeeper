@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE extra_files SET relative_path = $2, copy = $3, last_updated = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "46764524b7de400d8aa1e16b9b6ee04a6c0d39d3eccd87f4628b5aa9962bbaa6"
+}

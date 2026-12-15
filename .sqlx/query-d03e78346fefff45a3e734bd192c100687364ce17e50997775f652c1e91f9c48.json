@@ -1,0 +1,184 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, series_id, episode_file_id, season_number, kind, relative_path, extension,\n               language_id, language_tags, title, copy, consumer, metadata_type, hash\n        FROM extra_files\n        WHERE episode_file_id = ANY($1)\n        ORDER BY relative_path\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "extra_files",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "series_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "extra_files",
+            "name": "series_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "episode_file_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "extra_files",
+            "name": "episode_file_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "season_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "extra_files",
+            "name": "season_number"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "extra_files",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "relative_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "extra_files",
+            "name": "relative_path"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "extension",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "extra_files",
+            "name": "extension"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "language_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "extra_files",
+            "name": "language_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "language_tags",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "extra_files",
+            "name": "language_tags"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "extra_files",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "copy",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "extra_files",
+            "name": "copy"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "consumer",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "extra_files",
+            "name": "consumer"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "metadata_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "extra_files",
+            "name": "metadata_type"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "extra_files",
+            "name": "hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "d03e78346fefff45a3e734bd192c100687364ce17e50997775f652c1e91f9c48"
+}

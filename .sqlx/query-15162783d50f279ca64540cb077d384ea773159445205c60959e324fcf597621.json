@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO extra_files (series_id, episode_file_id, season_number, kind, relative_path,\n                                 extension, language_id, language_tags, title, copy, consumer,\n                                 metadata_type, hash)\n        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)\n        ON CONFLICT (series_id, relative_path) DO UPDATE\n        SET episode_file_id = excluded.episode_file_id,\n            season_number = excluded.season_number,\n            kind = excluded.kind,\n            extension = excluded.extension,\n            language_id = excluded.language_id,\n            language_tags = excluded.language_tags,\n            title = excluded.title,\n            copy = excluded.copy,\n            consumer = excluded.consumer,\n            metadata_type = excluded.metadata_type,\n            hash = excluded.hash,\n            last_updated = now()\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "extra_files",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "TextArray",
+        "Text",
+        "Int4",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "15162783d50f279ca64540cb077d384ea773159445205c60959e324fcf597621"
+}
