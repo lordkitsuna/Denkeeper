@@ -77,6 +77,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/app.rs`: the router, URL base handling.
   - `src/client_cache.rs`: download clients and indexers kept per id until
     their settings change (D48).
+  - `src/media_settings.rs`: the media management settings over upstream's
+    defaults (D54).
   - `src/client_info.rs`: connection peer and trusted `X-Forwarded-*` → `ClientInfo`.
   - `src/ping.rs`: `GET`/`HEAD /ping`, database health cached 5 s.
   - `src/disk.rs`: path rules and root folder disk details (D17).
@@ -87,7 +89,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
     `RefreshMonitoredDownloads`, `RssSync`, the search commands,
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
-    `ImportSonarr`, `CheckHealth`, `ImportListSync`, `MoveSeries`).
+    `ImportSonarr`, `CheckHealth`, `ImportListSync`, `MoveSeries`,
+    `CleanUpRecycleBin`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
   - `src/series_adding.rs`: adding a series from TMDB details with the
     add choices, shared by `POST /api/v5/series` and the list sync.
@@ -121,7 +124,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     state, run on each `GET /api/v5/health` (D36).
   - `src/import/`: `media_files.rs` (video files of a folder, samples),
     `scene_name.rs` (upstream's scene name; D43), `series_folder.rs`
-    (`MoveSeries`, deleting a deleted series' folder; D49), `rename.rs` (rename
+    (`MoveSeries`, deleting a deleted series' folder; D49), `recycle_bin.rs` (the recycle bin and
+    `CleanUpRecycleBin`; D54), `rename.rs` (rename
     previews and the rename commands; D44), `import_decision.rs` (upstream's import
     specifications per file), `transfer.rs` (hardlink or copy, move, via a
     `.partial~` name), `import_download.rs` (importing `importPending`
@@ -195,6 +199,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `import_list_exclusion_routes.rs` (D46),
     `import_list_settings_routes.rs` (`/api/v5/settings/importlist`; D47),
     `client_settings_routes.rs` (`/settings/indexer`, `/settings/downloadclient`; D53),
+    `media_management_routes.rs` (`/settings/mediamanagement`; D54),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`

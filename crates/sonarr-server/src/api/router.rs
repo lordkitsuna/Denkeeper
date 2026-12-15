@@ -14,10 +14,10 @@ use crate::api::{
     api_info, api_key, blocklist_routes, calendar_routes, client_settings_routes, command_routes,
     custom_format_routes, delay_profile_routes, episode_file_routes, episode_routes, health_routes,
     history_routes, import_list_exclusion_routes, import_list_settings_routes, log_routes,
-    naming_routes, parse_routes, provider_routes, quality_routes, queue_routes,
-    release_profile_routes, release_routes, remote_path_mapping_routes, rename_routes,
-    root_folder_routes, series_add, series_edit, series_editor_routes, series_routes,
-    system_routes, tag_routes, wanted_routes,
+    media_management_routes, naming_routes, parse_routes, provider_routes, quality_routes,
+    queue_routes, release_profile_routes, release_routes, remote_path_mapping_routes,
+    rename_routes, root_folder_routes, series_add, series_edit, series_editor_routes,
+    series_routes, system_routes, tag_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -206,6 +206,14 @@ pub fn router(state: ApiState) -> Router {
         .route(
             "/api/v5/settings/naming/{id}",
             routing::get(naming_routes::get_by_id).put(naming_routes::update),
+        )
+        .route(
+            "/api/v5/settings/mediamanagement",
+            routing::get(media_management_routes::get),
+        )
+        .route(
+            "/api/v5/settings/mediamanagement/{id}",
+            routing::get(media_management_routes::get_by_id).put(media_management_routes::update),
         )
         .route(
             "/api/v5/settings/indexer",

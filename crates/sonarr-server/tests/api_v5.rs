@@ -193,6 +193,9 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/episodefile/{id}"),
     ("put", "/api/v5/episodefile/{id}"),
     ("delete", "/api/v5/episodefile/{id}"),
+    ("get", "/api/v5/settings/mediamanagement"),
+    ("get", "/api/v5/settings/mediamanagement/{id}"),
+    ("put", "/api/v5/settings/mediamanagement/{id}"),
     ("get", "/api/v5/settings/indexer"),
     ("get", "/api/v5/settings/indexer/{id}"),
     ("put", "/api/v5/settings/indexer/{id}"),
@@ -7736,6 +7739,144 @@ async fn series_are_edited_and_deleted_in_bulk(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(excluded, ["Other Agents"]);
+}
+
+/// D54: media management settings; deleted files and folders go to the
+/// recycle bin, and a deleted file's episodes are unmonitored on request.
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn media_management_settings_recycle_and_unmonitor(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let (_disk, root) = root_folder(&app).await;
+    let bin_disk = tempfile::tempdir().unwrap();
+    let bin = bin_disk.path().to_str().unwrap().to_owned();
+    let series_path = format!("{root}/Possible Agents");
+    std::fs::create_dir_all(format!("{series_path}/Season 1")).unwrap();
+    std::fs::write(format!("{series_path}/Season 1/s01e01.mkv"), b"video").unwrap();
+    std::fs::write(format!("{series_path}/poster.jpg"), b"image").unwrap();
+    sqlx::query("UPDATE series SET path = $1 WHERE id = $2")
+        .bind(&series_path)
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let defaults = send(&app, "GET", "/api/v5/settings/mediamanagement", None).await;
+    spec.check(
+        "get",
+        "/api/v5/settings/mediamanagement",
+        defaults.status,
+        &defaults.body,
+    );
+    assert_eq!(defaults.body["recycleBin"], "");
+    assert_eq!(defaults.body["recycleBinCleanupDays"], 7);
+    assert_eq!(
+        defaults.body["downloadPropersAndRepacks"],
+        "preferAndUpgrade"
+    );
+    assert_eq!(defaults.body["copyUsingHardlinks"], true);
+    assert_eq!(defaults.body["minimumFreeSpaceWhenImporting"], 100);
+
+    let mut bad = defaults.body.clone();
+    bad["recycleBin"] = json!("/nowhere/bin");
+    bad["minimumFreeSpaceWhenImporting"] = json!(50);
+    bad["userRejectedExtensions"] = json!("zip, .mkv, exe");
+    bad["seasonPackUpgradeThreshold"] = json!(150);
+    let refused = send(&app, "PUT", "/api/v5/settings/mediamanagement/1", Some(bad)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let messages: Vec<&str> = refused
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorMessage"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "Path '/nowhere/bin' does not exist",
+            "'Minimum Free Space When Importing' must be greater than or equal to '100'.",
+            "Rejected extensions may not include valid archive extensions: .zip",
+            "Rejected extensions may not include valid media file extensions: .mkv",
+            "'Season Pack Upgrade Threshold' must be between 0 and 100. You entered 150.",
+        ]
+    );
+    let mut root_as_bin = defaults.body.clone();
+    root_as_bin["recycleBin"] = json!(root);
+    let refused = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(root_as_bin),
+    )
+    .await;
+    assert_eq!(refused.body[0]["errorCode"], "RootFolderValidator");
+
+    let mut chosen = defaults.body.clone();
+    chosen["recycleBin"] = json!(bin);
+    chosen["autoUnmonitorPreviouslyDownloadedEpisodes"] = json!(true);
+    chosen["downloadPropersAndRepacks"] = json!("DONOTPREFER");
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(chosen),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v5/settings/mediamanagement/{id}",
+        saved.status,
+        &saved.body,
+    );
+    assert_eq!(saved.body["downloadPropersAndRepacks"], "doNotPrefer");
+    let again = send(&app, "GET", "/api/v5/settings/mediamanagement/4", None).await;
+    assert_eq!(again.body["id"], 4);
+    assert_eq!(again.body["recycleBin"], bin);
+
+    // A deleted file goes to the recycle bin; its episode is unmonitored.
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/episodefile/{}", show.file),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    assert_eq!(
+        std::fs::read(format!("{bin}/Possible Agents/Season 1/s01e01.mkv")).unwrap(),
+        b"video"
+    );
+    let episode = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode/{}", show.first),
+        None,
+    )
+    .await;
+    assert_eq!(episode.body["monitored"], false);
+
+    // The series' folder follows it there.
+    let gone = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/series/{}?deleteFiles=true", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    let mut moved = false;
+    for _ in 0..50 {
+        if std::path::Path::new(&format!("{bin}/Possible Agents/poster.jpg")).is_file() {
+            moved = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(moved, "the folder is in the recycle bin");
+    assert!(!std::path::Path::new(&series_path).exists());
 }
 
 #[sqlx::test(migrator = "sonarr_db::MIGRATOR")]

@@ -314,10 +314,12 @@ pub async fn delete_bulk(
 }
 
 /// Upstream's `DeleteEpisodeFile` for each file: the root folder must be
-/// there and not empty; the file goes from disk when it is there
-/// (permanently: no recycle bin yet, D49), then from the database either
-/// way, with history and the connection event (reason `Manual`).
+/// there and not empty; the file goes from disk when it is there (to the
+/// recycle bin when the settings name one, else permanently; D54), then
+/// from the database either way, with history and the connection event
+/// (reason `Manual`).
 async fn delete_files(pool: &PgPool, rows: &[EpisodeFileRow]) -> Result<(), ApiError> {
+    let media = crate::media_settings::media_management(pool).await?;
     let mut series: HashMap<i32, SeriesView> = HashMap::new();
     for row in rows {
         if let Entry::Vacant(slot) = series.entry(row.series_id) {
@@ -348,9 +350,12 @@ async fn delete_files(pool: &PgPool, rows: &[EpisodeFileRow]) -> Result<(), ApiE
         };
         let full = FilePath::new(&view.path).join(&row.relative_path);
         let target = full.clone();
+        let bin = media.recycle_bin.clone();
+        let subfolder =
+            crate::import::recycle_bin::subfolder(FilePath::new(&view.path), &row.relative_path);
         let removed = tokio::task::spawn_blocking(move || {
             if target.is_file() {
-                std::fs::remove_file(&target).map(|()| true)
+                crate::import::recycle_bin::recycle_file(&bin, &target, &subfolder).map(|()| true)
             } else {
                 Ok(false)
             }
@@ -368,6 +373,10 @@ async fn delete_files(pool: &PgPool, rows: &[EpisodeFileRow]) -> Result<(), ApiE
             }
         }
         forget(pool, view, row).await?;
+        // Upstream's `AutoUnmonitorPreviouslyDownloadedEpisodes` (D54).
+        if media.auto_unmonitor_previously_downloaded_episodes {
+            library::set_episodes_monitored(pool, &row.episode_ids, false).await?;
+        }
     }
     Ok(())
 }

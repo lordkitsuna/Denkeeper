@@ -9,7 +9,7 @@
     <p>Remove <strong>{{ title }}</strong> from the library?</p>
     <p class="muted">Folder: {{ path }}{% if files > 0 %} ({{ files }} episode file(s)){% endif %}</p>
     <label class="checkbox"><input type="checkbox" name="deleteFiles" value="on"> Delete Series Folder</label>
-    <p class="help">Deletes the folder and everything in it, permanently. A folder that holds another series or a root folder is kept.</p>
+    <p class="help">Deletes the folder and everything in it: into the recycle bin when one is set (Settings > Media Management), otherwise permanently. A folder that holds another series or a root folder is kept.</p>
     <label class="checkbox"><input type="checkbox" name="addImportListExclusion" value="on"> Add List Exclusion</label>
     <p class="help">Keeps import lists from adding it again.</p>
     <div class="form-actions">

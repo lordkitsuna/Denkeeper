@@ -13,6 +13,8 @@ pub enum Mode {
     HardlinkOrCopy,
     /// Usenet: the source goes once the import is recorded.
     Move,
+    /// Torrents with hardlinks turned off (D54): always a copy.
+    Copy,
 }
 
 /// The temporary name next to `destination`; the disk scan skips it.

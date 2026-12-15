@@ -22,6 +22,8 @@ const TASKS: &[(&str, i32, Priority)] = &[
     ("ArchiveLogFiles", 60, Priority::Low),
     // D34: daily; moves history past `history.archive_after_days`.
     ("ArchiveHistory", 1440, Priority::Low),
+    // Upstream: daily (D54).
+    ("CleanUpRecycleBin", 1440, Priority::Low),
     // Upstream checks on events and every six hours; with checks this
     // cheap, every five minutes catches changes for notifications (D37).
     ("CheckHealth", 5, Priority::Low),

@@ -4,6 +4,7 @@ pub mod disk_scan;
 pub mod import_decision;
 pub mod import_download;
 pub mod media_files;
+pub mod recycle_bin;
 pub mod rename;
 pub mod scene_name;
 pub mod series_folder;

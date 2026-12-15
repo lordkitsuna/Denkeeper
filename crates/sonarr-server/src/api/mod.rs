@@ -22,6 +22,7 @@ mod import_list_provider;
 mod import_list_settings_routes;
 mod indexer_provider;
 mod log_routes;
+mod media_management_routes;
 mod naming_routes;
 mod parse_routes;
 mod provider_routes;

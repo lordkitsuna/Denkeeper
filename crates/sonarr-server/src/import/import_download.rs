@@ -168,7 +168,10 @@ pub async fn import_download(
                 .split('|')
                 .map(str::to_owned)
                 .collect();
+        let media = crate::media_settings::media_management(pool).await?;
         let context = ImportContext {
+            minimum_free_space: (!media.skip_free_space_check_when_importing)
+                .then(|| i64::from(media.minimum_free_space_when_importing) * 1024 * 1024),
             working_folders: &working_folders,
             judge: &judge,
             files: &stored,
@@ -408,11 +411,18 @@ impl Placement<'_> {
                 destination.display()
             )));
         }
+        let media = crate::media_settings::media_management(pool).await?;
+        // Upstream's `CopyUsingHardlinks`: torrents keep seeding from a
+        // hardlink, else a copy (D54).
         let mode = if self.tracked.protocol == "usenet" {
             Mode::Move
-        } else {
+        } else if media.copy_using_hardlinks {
             Mode::HardlinkOrCopy
+        } else {
+            Mode::Copy
         };
+        let bin = media.recycle_bin.clone();
+        let series_folder = std::path::PathBuf::from(&self.series_path);
         let source = decision.file.path.clone();
         let placed = {
             let (source, destination) = (source.clone(), destination.clone());
@@ -450,8 +460,16 @@ impl Placement<'_> {
                     destination.display()
                 )
             })?;
+            // Upgraded files go to the recycle bin when there is one (D54).
             for path in old {
-                if let Err(error) = std::fs::remove_file(&path) {
+                let relative = path
+                    .strip_prefix(&series_folder)
+                    .map(|relative| relative.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let subfolder = crate::import::recycle_bin::subfolder(&series_folder, &relative);
+                if let Err(error) =
+                    crate::import::recycle_bin::recycle_file(&bin, &path, &subfolder)
+                {
                     tracing::warn!(path = %path.display(), %error, "replaced file not deleted");
                 }
             }
