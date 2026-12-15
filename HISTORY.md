@@ -1152,3 +1152,7 @@ series' root folders; `/api/v5/filesystem` browses folders for path pickers
 as upstream's lookup, with `/type` and `/mediafiles` (D57). Tests: mountinfo
 parsing and the storage filter, the listing rules (cut-back paths, hidden
 folders, files, a missing folder, the top), the type answer, video files.
+
+## 2026-12-14: Language listing (cloud session)
+`/api/v5/language` and `/api/v5/language/{id}` list upstream's languages in
+its order (D58). Tests: the order, one language, an unknown id.

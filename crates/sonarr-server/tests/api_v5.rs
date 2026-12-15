@@ -199,6 +199,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/settings/general"),
     ("get", "/api/v5/settings/general/{id}"),
     ("put", "/api/v5/settings/general/{id}"),
+    ("get", "/api/v5/language"),
+    ("get", "/api/v5/language/{id}"),
     ("get", "/api/v5/diskspace"),
     ("get", "/api/v5/filesystem"),
     ("get", "/api/v5/filesystem/type"),
@@ -8698,4 +8700,28 @@ async fn file_system_lists_folders_as_upstream(pool: PgPool) {
     )
     .await;
     assert_eq!(none.body, json!([]));
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn languages_are_listed_as_upstream(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool);
+    let all = send(&app, "GET", "/api/v5/language", None).await;
+    spec.check("get", "/api/v5/language", all.status, &all.body);
+    let languages = all.body.as_array().unwrap();
+    assert_eq!(languages.len(), 55);
+    assert_eq!(
+        languages[0],
+        json!({"id": -2, "name": "Original", "nameLower": "original"})
+    );
+    assert_eq!(languages[1]["name"], "Unknown");
+    assert_eq!(languages[2]["name"], "Arabic");
+    let one = send(&app, "GET", "/api/v5/language/1", None).await;
+    spec.check("get", "/api/v5/language/{id}", one.status, &one.body);
+    assert_eq!(
+        one.body,
+        json!({"id": 1, "name": "English", "nameLower": "english"})
+    );
+    let missing = send(&app, "GET", "/api/v5/language/999", None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
 }

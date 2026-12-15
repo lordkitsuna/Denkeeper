@@ -17,6 +17,7 @@ mod health_resource;
 mod history_resource;
 mod import_list_exclusion_resource;
 mod import_list_settings_resource;
+mod language_resource;
 mod log_file_resource;
 mod media_management_settings_resource;
 mod naming_settings_resource;
@@ -64,6 +65,7 @@ pub use import_list_exclusion_resource::{
     ImportListExclusionBulkResource, ImportListExclusionResource,
 };
 pub use import_list_settings_resource::ImportListSettingsResource;
+pub use language_resource::LanguageResource;
 pub use log_file_resource::LogFileResource;
 pub use media_management_settings_resource::MediaManagementSettingsResource;
 pub use naming_settings_resource::{NamingExampleResource, NamingSettingsResource};

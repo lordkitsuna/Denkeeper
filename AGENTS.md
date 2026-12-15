@@ -205,6 +205,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `ui_settings_routes.rs` (`/settings/ui`; D55),
     `general_settings_routes.rs` (`/settings/general`; D56),
     `filesystem_routes.rs` (`/diskspace`, `/filesystem`; D57),
+    `language_routes.rs` (`/language`; D58),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
