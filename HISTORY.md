@@ -1132,3 +1132,12 @@ recycled with the episode unmonitored, recycling and cleanup on disk.
 From the owner's review: `/api/v5/settings/ui`, stored over upstream's
 defaults with its validation (D55). Tests: defaults, validation, a save
 read back.
+
+## 2026-12-09: General settings (cloud session)
+From the owner's review, option B: `/api/v5/settings/general` rewrites the
+config file's listening, URL base, trusted networks and log level (applied
+after a restart), changes sign-in and the account at once, keeps instance
+name, application URL, proxy and certificate validation, and refuses an
+API key change (D56). The owner's list from the review is complete. Tests:
+the TOML rewrite keeping comments, a whole-file save, the API's rules,
+the no-config-file answer, a saved password.

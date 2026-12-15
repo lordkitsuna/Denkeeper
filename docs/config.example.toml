@@ -1,6 +1,8 @@
 # Example sonarr-rs config. Pass it with `sonarr-rs --config <file>` or
 # SONARR_RS_CONFIG. Every key is optional. Each one can be overridden by the
 # environment variable named in its comment; an empty variable counts as unset.
+# PUT /api/v5/settings/general rewrites tcp_bind, url_base, trusted_networks
+# and [log] level in this file (comments are kept); restart to apply (D56).
 
 [server]
 # Unix socket nginx proxies to: the primary listener. SONARR_RS_SOCKET_PATH

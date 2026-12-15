@@ -1383,3 +1383,27 @@ invariant culture's), with upstream's rules: a known UI language id of
 at least 1, a header colour of `gradient` or `fullColor`. Kept for API
 clients: the server-rendered UI doesn't read them yet (dates, times and
 the theme could follow).
+
+## D56. General settings (option B) (2026-12-09)
+From the owner's review, with the owner's choice of option B
+(2026-12-09). Upstream's v5 `HostConfigController`.
+- Config file fields: `bindAddress` and `port` (`[server] tcp_bind`; port
+  0 means no TCP listener, the Unix socket only), `urlBase`,
+  `trustedNetworks` (comma-separated) and `logLevel` (trace, debug, info,
+  warn, error). A `PUT` that changes them rewrites the `--config` file
+  through `toml_edit`, keeping comments and other keys, via a temporary
+  file; they apply after a restart, as upstream's. `GET` shows what runs;
+  the `PUT` answer shows what was saved. Without a config file the change
+  answers 400. `SONARR_RS_*` variables still win over the file.
+- Sign-in (`authenticationMethod` forms or external,
+  `authenticationRequired` enabled or disabledForLocalAddresses) and the
+  account (username, password with confirmation) change at once, as the
+  UI's pages (D29). The password is never sent back.
+- The API key can't be changed here (D11): a different `apiKey` answers
+  400 naming `[auth] api_key`.
+- Kept for clients (migration 43): instance name, application URL, proxy
+  settings and certificate validation; the outbound clients don't use the
+  proxy yet.
+- Accepted and ignored: SSL (nginx terminates TLS), updates, backups,
+  OIDC, analytics, launch browser, console log level, log size limit.
+- New dependency: `toml_edit` (pure Rust, the `toml` crate's family).

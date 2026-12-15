@@ -149,6 +149,7 @@ fn main() -> ExitCode {
 
 fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<()> {
     let config = Config::load(config_path.as_deref()).context("loading configuration")?;
+    sonarr_server::config_file::record(config_path.as_deref(), &config);
     let database_options = DatabaseOptions {
         url: config.database.url.clone().context(
             "no database configured: set [database] url in the config file or SONARR_RS_DATABASE_URL",

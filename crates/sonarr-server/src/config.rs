@@ -481,7 +481,7 @@ fn parse_socket_addr(text: &str) -> Result<SocketAddr, ConfigError> {
 
 /// Mirrors Sonarr's `ConfigFileProvider.UrlBase`: surrounding slashes trimmed,
 /// then a single leading `/` added back unless empty.
-fn normalize_url_base(text: &str) -> Result<String, ConfigError> {
+pub(crate) fn normalize_url_base(text: &str) -> Result<String, ConfigError> {
     let trimmed = text.trim().trim_matches('/');
     if trimmed.is_empty() {
         return Ok(String::new());

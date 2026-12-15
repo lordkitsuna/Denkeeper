@@ -72,6 +72,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/main.rs`: arguments (`--print-api-key`, `--reset-password`,
     `--import-sonarr`), logging, runtime, SIGINT/SIGTERM.
   - `src/config.rs`: TOML file plus `SONARR_RS_*` environment overrides.
+  - `src/config_file.rs`: the config file in use and rewriting it for
+    `/settings/general` (D56).
   - `src/listen.rs`: Unix socket (stale-file handling, mode, `SocketFile` cleanup) and TCP binding.
   - `src/server.rs`: serves one router on every listener, graceful shutdown.
   - `src/app.rs`: the router, URL base handling.
@@ -201,6 +203,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `client_settings_routes.rs` (`/settings/indexer`, `/settings/downloadclient`; D53),
     `media_management_routes.rs` (`/settings/mediamanagement`; D54),
     `ui_settings_routes.rs` (`/settings/ui`; D55),
+    `general_settings_routes.rs` (`/settings/general`; D56),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`

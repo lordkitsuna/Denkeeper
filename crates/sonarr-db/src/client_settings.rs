@@ -141,3 +141,24 @@ pub async fn save_ui_settings(
         .await?;
     Ok(())
 }
+
+/// The stored general settings that the config file and sign-in settings
+/// don't hold (camelCase JSON; D56).
+pub async fn general_settings(pool: &PgPool) -> Result<serde_json::Value, sqlx::Error> {
+    sqlx::query_scalar!("SELECT settings FROM general_config WHERE id = 1")
+        .fetch_one(pool)
+        .await
+}
+
+pub async fn save_general_settings(
+    pool: &PgPool,
+    settings: &serde_json::Value,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE general_config SET settings = $1 WHERE id = 1",
+        settings
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
