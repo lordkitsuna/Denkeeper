@@ -1928,7 +1928,8 @@ over the web UI's JSON RPC (`/json`).
 Upstream's `RTorrent` and `RTorrentProxy` over XML-RPC (rTorrent's SCGI
 endpoint behind a web server, or ruTorrent's `plugins/rpc/rpc.php`). The
 little XML-RPC needed (string and base64 parameters; strings, integers,
-arrays and faults back) is written here, not a new crate.
+arrays and faults back) is written here, reading responses with
+roxmltree (already used for NZBs), not a new crate.
 - Settings, defaults (port 8080, path `RPC2`, priority Normal), help text
   and validator as upstream (a blank category is a warning).
 - Adding: `load.start`/`load.raw_start` (`load.normal`/`load.raw` when

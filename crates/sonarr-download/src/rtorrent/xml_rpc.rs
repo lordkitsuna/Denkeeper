@@ -1,6 +1,6 @@
 //! The little XML-RPC rTorrent needs (upstream's `XmlRpcRequestBuilder`
 //! and its `XDocument` reading): calls with string and base64 parameters,
-//! and responses read into [`XmlValue`]s.
+//! and responses read with roxmltree into [`XmlValue`]s.
 
 use std::fmt::Write;
 
@@ -75,16 +75,24 @@ pub(crate) enum Response {
     Fault(i64, String),
 }
 
-/// Reads a `methodResponse`; `None` when it isn't one.
+/// Reads a `methodResponse` (with roxmltree, as NZBs are read); `None`
+/// when it isn't one.
 pub(crate) fn response(text: &str) -> Option<Response> {
-    let mut reader = Reader { text, at: 0 };
-    reader.until_tag("methodResponse")?;
-    let next = reader.next_open()?;
-    match next {
+    let document = roxmltree::Document::parse(text).ok()?;
+    let root = document.root_element();
+    if root.tag_name().name() != "methodResponse" {
+        return None;
+    }
+    let first = root.children().find(roxmltree::Node::is_element)?;
+    let value_of = |parent: roxmltree::Node<'_, '_>| {
+        parent
+            .descendants()
+            .find(|node| node.has_tag_name("value"))
+            .and_then(value)
+    };
+    match first.tag_name().name() {
         "fault" => {
-            reader.until_tag("value")?;
-            let fault = reader.value()?;
-            let XmlValue::Struct(members) = fault else {
+            let XmlValue::Struct(members) = value_of(first)? else {
                 return None;
             };
             let member = |name: &str| {
@@ -102,155 +110,48 @@ pub(crate) fn response(text: &str) -> Option<Response> {
                     .unwrap_or_default(),
             ))
         }
-        "params" => {
-            reader.until_tag("value")?;
-            Some(Response::Value(reader.value()?))
-        }
+        "params" => Some(Response::Value(value_of(first)?)),
         _ => None,
     }
 }
 
-fn unescape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find('&') {
-        out.push_str(&rest[..start]);
-        let tail = &rest[start..];
-        let Some(end) = tail.find(';') else {
-            out.push_str(tail);
-            return out;
-        };
-        let entity = &tail[1..end];
-        let decoded = match entity {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            _ => entity
-                .strip_prefix("#x")
-                .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-                .or_else(|| entity.strip_prefix('#').and_then(|dec| dec.parse().ok()))
-                .and_then(char::from_u32),
-        };
-        match decoded {
-            Some(character) => out.push(character),
-            None => out.push_str(&tail[..=end]),
-        }
-        rest = &tail[end + 1..];
-    }
-    out.push_str(rest);
-    out
+fn elements<'a, 'input>(
+    node: roxmltree::Node<'a, 'input>,
+) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> {
+    node.children().filter(roxmltree::Node::is_element)
 }
 
-/// A cursor over the response text.
-struct Reader<'a> {
-    text: &'a str,
-    at: usize,
-}
-
-impl<'a> Reader<'a> {
-    /// Moves past the next `<name>` (or `<name/>`), skipping anything
-    /// before it.
-    fn until_tag(&mut self, name: &str) -> Option<()> {
-        loop {
-            let open = self.next_open()?;
-            if open == name {
-                return Some(());
-            }
+/// A `<value>` element's value; bare text is a string.
+fn value(node: roxmltree::Node<'_, '_>) -> Option<XmlValue> {
+    let Some(typed) = elements(node).next() else {
+        return Some(XmlValue::String(node.text().unwrap_or_default().to_owned()));
+    };
+    let text = || typed.text().unwrap_or_default();
+    Some(match typed.tag_name().name() {
+        "string" | "base64" => XmlValue::String(text().to_owned()),
+        "i4" | "i8" | "int" | "boolean" => XmlValue::Int(text().trim().parse().ok()?),
+        "double" => XmlValue::Double(text().trim().parse().ok()?),
+        "array" => {
+            let data = elements(typed).find(|node| node.has_tag_name("data"))?;
+            XmlValue::Array(
+                elements(data)
+                    .filter(|node| node.has_tag_name("value"))
+                    .filter_map(value)
+                    .collect(),
+            )
         }
-    }
-
-    /// The name of the next opening tag, moving past it; skips the
-    /// declaration, comments and closing tags.
-    fn next_open(&mut self) -> Option<&'a str> {
-        loop {
-            let start = self.text[self.at..].find('<')? + self.at;
-            let end = self.text[start..].find('>')? + start;
-            self.at = end + 1;
-            let inside = &self.text[start + 1..end];
-            if inside.starts_with('?') || inside.starts_with('!') || inside.starts_with('/') {
-                continue;
-            }
-            let name = inside
-                .trim_end_matches('/')
-                .split_whitespace()
-                .next()
-                .unwrap_or_default();
-            return Some(name);
-        }
-    }
-
-    /// The text up to `</name>`, moving past it.
-    fn text_until_close(&mut self, name: &str) -> Option<&'a str> {
-        let close = format!("</{name}>");
-        let end = self.text[self.at..].find(&close)? + self.at;
-        let text = &self.text[self.at..end];
-        self.at = end + close.len();
-        Some(text)
-    }
-
-    /// Whether the next tag is `</name>` (without moving).
-    fn closes(&self, name: &str) -> bool {
-        self.text[self.at..]
-            .trim_start()
-            .starts_with(&format!("</{name}>"))
-    }
-
-    fn skip_close(&mut self, name: &str) -> Option<()> {
-        let close = format!("</{name}>");
-        let end = self.text[self.at..].find(&close)? + self.at;
-        self.at = end + close.len();
-        Some(())
-    }
-
-    /// The value after a `<value>` just read, through its `</value>`.
-    fn value(&mut self) -> Option<XmlValue> {
-        let rest = &self.text[self.at..];
-        let trimmed = rest.trim_start();
-        // `<value>text</value>` is a string.
-        if !trimmed.starts_with('<') || trimmed.starts_with("</value>") {
-            let text = self.text_until_close("value")?;
-            return Some(XmlValue::String(unescape(text)));
-        }
-        let kind = self.next_open()?;
-        let self_closing = self.text[..self.at].ends_with("/>");
-        let value = match kind {
-            "string" if self_closing => XmlValue::String(String::new()),
-            "string" => XmlValue::String(unescape(self.text_until_close("string")?)),
-            "i4" | "i8" | "int" => XmlValue::Int(self.text_until_close(kind)?.trim().parse().ok()?),
-            "boolean" => XmlValue::Int(self.text_until_close(kind)?.trim().parse().ok()?),
-            "double" => XmlValue::Double(self.text_until_close(kind)?.trim().parse().ok()?),
-            "base64" => XmlValue::String(self.text_until_close(kind)?.trim().to_owned()),
-            "array" => {
-                self.until_tag("data")?;
-                let mut items = Vec::new();
-                while !self.closes("data") {
-                    self.until_tag("value")?;
-                    items.push(self.value()?);
-                }
-                self.skip_close("data")?;
-                self.skip_close("array")?;
-                XmlValue::Array(items)
-            }
-            "struct" => {
-                let mut members = Vec::new();
-                while !self.closes("struct") {
-                    self.until_tag("member")?;
-                    self.until_tag("name")?;
-                    let name = unescape(self.text_until_close("name")?);
-                    self.until_tag("value")?;
-                    members.push((name, self.value()?));
-                    self.skip_close("member")?;
-                }
-                self.skip_close("struct")?;
-                XmlValue::Struct(members)
-            }
-            _ => return None,
-        };
-        self.skip_close("value")?;
-        Some(value)
-    }
+        "struct" => XmlValue::Struct(
+            elements(typed)
+                .filter(|node| node.has_tag_name("member"))
+                .filter_map(|member| {
+                    let name = elements(member).find(|node| node.has_tag_name("name"))?;
+                    let inner = elements(member).find(|node| node.has_tag_name("value"))?;
+                    Some((name.text().unwrap_or_default().to_owned(), value(inner)?))
+                })
+                .collect(),
+        ),
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
