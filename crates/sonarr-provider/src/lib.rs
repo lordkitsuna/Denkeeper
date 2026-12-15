@@ -5,6 +5,7 @@
 mod field_definition;
 mod settings_failure;
 mod settings_fields;
+pub mod settings_rules;
 
 pub use field_definition::{FieldDefinition, FieldType, Privacy, SelectOption, ValueKind};
 pub use settings_failure::SettingsFailure;
