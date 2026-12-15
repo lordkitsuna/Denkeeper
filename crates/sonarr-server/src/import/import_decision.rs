@@ -88,12 +88,17 @@ fn unpacking(path: &std::path::Path, working_folders: &[String]) -> bool {
     })
 }
 
+/// A rejection before the specifications; the quality is what the name
+/// (or the download) says, for manual import to show.
 fn reject(file: FoundFile, parsed: Option<ParsedEpisodeInfo>, reason: &str) -> FileDecision {
     FileDecision {
         file,
+        quality: parsed.as_ref().map_or_else(
+            || QualityModel::new(Quality::UNKNOWN),
+            |parsed| parsed.quality,
+        ),
         parsed,
         episodes: Vec::new(),
-        quality: QualityModel::new(Quality::UNKNOWN),
         format_score: 0,
         custom_formats: Vec::new(),
         outcome: Outcome::Rejected(vec![reason.to_owned()]),
@@ -180,11 +185,14 @@ pub fn decide_file(context: &ImportContext<'_>, file: FoundFile) -> FileDecision
     let outcome = judge_file(
         context,
         &file,
-        &parsed,
-        &episode_ids,
-        &quality,
-        format_score,
-        special,
+        &Candidate {
+            parsed: &parsed,
+            episode_ids: &episode_ids,
+            quality: &quality,
+            format_score,
+            special,
+            chosen: false,
+        },
     );
     FileDecision {
         file,
@@ -199,16 +207,162 @@ pub fn decide_file(context: &ImportContext<'_>, file: FoundFile) -> FileDecision
     }
 }
 
-/// The specifications in upstream's order; the first failure decides.
-fn judge_file(
+/// Judges a file for the episodes the user chose, at the quality and in
+/// the languages chosen (upstream's `ManualImportService.ReprocessItem`).
+/// The season no longer has to come from the name, so a multi-season
+/// pack's file isn't rejected for lacking one.
+#[must_use]
+pub fn decide_chosen(
     context: &ImportContext<'_>,
-    file: &FoundFile,
-    parsed: &ParsedEpisodeInfo,
+    file: FoundFile,
     episode_ids: &[i32],
-    quality: &QualityModel,
+    quality: QualityModel,
+    languages: Vec<Language>,
+    release_group: Option<String>,
+) -> FileDecision {
+    let judge = context.judge;
+    let path = file.path.to_string_lossy().into_owned();
+    let mut parsed = parse_path(&path).unwrap_or_else(|| ParsedEpisodeInfo::new(&path));
+    parsed.quality = quality;
+    if release_group.is_some() {
+        parsed.release_group = release_group;
+    }
+    let file_name = file
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    let original = original_language(judge.info.original_language.as_deref());
+    let mut input = FormatInput::from_parsed(&parsed, file.size);
+    input.languages = &languages;
+    input.original_language = Some(original);
+    input.indexer_flags = context.indexer_flags;
+    input.source = Some(quality.quality.source);
+    input.resolution = quality.quality.resolution;
+    input.filename = file_name.as_deref();
+    let (custom_formats, format_score) = formats_of(&judge.profile, &judge.formats, &input);
+    let special = episode_ids.iter().any(|id| {
+        judge
+            .episodes
+            .get(id)
+            .is_some_and(|episode| episode.season_number == 0)
+    });
+    let outcome = judge_file(
+        context,
+        &file,
+        &Candidate {
+            parsed: &parsed,
+            episode_ids,
+            quality: &quality,
+            format_score,
+            special,
+            chosen: true,
+        },
+    );
+    FileDecision {
+        file,
+        parsed: Some(parsed),
+        episodes: episode_ids
+            .iter()
+            .map(|id| MatchedEpisode {
+                episode_id: *id,
+                part: 0,
+            })
+            .collect(),
+        quality,
+        format_score,
+        custom_formats,
+        outcome,
+        languages,
+        indexer_flags: context.indexer_flags,
+    }
+}
+
+/// Upstream's `ImportRejectionReason` for one of the messages above, and
+/// whether the rejection is temporary (`RejectionType`).
+#[must_use]
+pub fn rejection_reason(message: &str) -> (&'static str, bool) {
+    const REASONS: [(&str, &str, bool); 17] = [
+        ("File is still being unpacked", "unpacking", true),
+        ("Unable to parse file", "unableToParse", false),
+        ("Invalid season or episode", "invalidSeasonOrEpisode", false),
+        (
+            "Series has no episodes yet",
+            "invalidSeasonOrEpisode",
+            false,
+        ),
+        (
+            "Single episode file contains all episodes",
+            "fullSeason",
+            false,
+        ),
+        (
+            "Unable to determine season of file in multi-season pack",
+            "multiSeason",
+            false,
+        ),
+        (
+            "Episode file on disk contains more episodes",
+            "existingFileHasMoreEpisodes",
+            false,
+        ),
+        (
+            "Not an upgrade for existing episode file",
+            "notQualityUpgrade",
+            false,
+        ),
+        (
+            "Not a quality revision upgrade",
+            "notRevisionUpgrade",
+            false,
+        ),
+        (
+            "Not a Custom Format upgrade",
+            "notCustomFormatUpgrade",
+            false,
+        ),
+        ("Not enough free space", "minimumFreeSpace", true),
+        ("Sample", "sample", false),
+        ("Unknown Series", "unknownSeries", false),
+        ("Multiple series match", "multipleSeries", false),
+        ("Episodes not selected", "noEpisodes", false),
+        ("Episode already imported", "episodeAlreadyImported", false),
+        ("A file already exists at", "error", false),
+    ];
+    if message.contains("was not found in the grabbed release")
+        || message.contains("were not found in the grabbed release")
+    {
+        return ("episodeNotFoundInRelease", false);
+    }
+    REASONS
+        .iter()
+        .find(|(prefix, _, _)| message.starts_with(prefix))
+        .map_or(("unknown", false), |(_, reason, temporary)| {
+            (*reason, *temporary)
+        })
+}
+
+/// What a file is taken to be, for [`judge_file`].
+struct Candidate<'a> {
+    parsed: &'a ParsedEpisodeInfo,
+    episode_ids: &'a [i32],
+    quality: &'a QualityModel,
     format_score: i32,
+    /// It holds a special (season 0).
     special: bool,
-) -> Outcome {
+    /// The user picked the episodes: no multi-season check.
+    chosen: bool,
+}
+
+/// The specifications in upstream's order; the first failure decides.
+fn judge_file(context: &ImportContext<'_>, file: &FoundFile, candidate: &Candidate<'_>) -> Outcome {
+    let Candidate {
+        parsed,
+        episode_ids,
+        quality,
+        format_score,
+        special,
+        chosen,
+    } = *candidate;
     let judge = context.judge;
     let rejected = |reason: String| Outcome::Rejected(vec![reason]);
     if parsed.full_season {
@@ -220,7 +374,7 @@ fn judge_file(
     let multi_season = context
         .download
         .is_some_and(ParsedEpisodeInfo::is_multi_season);
-    if multi_season && parsed.season_numbers.is_empty() && !parsed.is_daily() {
+    if !chosen && multi_season && parsed.season_numbers.is_empty() && !parsed.is_daily() {
         return rejected(
             "Unable to determine season of file in multi-season pack. Review file name or manually import"
                 .to_owned(),
@@ -331,5 +485,25 @@ mod tests {
             &path("/downloads/_UNPACK_x/show.mkv"),
             &[String::new()]
         ));
+    }
+
+    #[test]
+    fn messages_map_to_upstreams_reasons() {
+        assert_eq!(rejection_reason("Sample"), ("sample", false));
+        assert_eq!(
+            rejection_reason("Not enough free space"),
+            ("minimumFreeSpace", true)
+        );
+        assert_eq!(
+            rejection_reason("Episode 1x02 was not found in the grabbed release: Show.S01E01"),
+            ("episodeNotFoundInRelease", false)
+        );
+        assert_eq!(
+            rejection_reason(
+                "Not an upgrade for existing episode file(s). Existing quality: HDTV-720p. New Quality SDTV."
+            ),
+            ("notQualityUpgrade", false)
+        );
+        assert_eq!(rejection_reason("something new"), ("unknown", false));
     }
 }

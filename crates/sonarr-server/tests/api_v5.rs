@@ -207,6 +207,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/settings/general"),
     ("get", "/api/v5/settings/general/{id}"),
     ("put", "/api/v5/settings/general/{id}"),
+    ("get", "/api/v5/manualimport"),
+    ("post", "/api/v5/manualimport"),
     ("get", "/api/v5/language"),
     ("get", "/api/v5/language/{id}"),
     ("get", "/api/v5/diskspace"),
@@ -9063,5 +9065,174 @@ async fn restore_requests_follow_upstream(pool: PgPool) {
             .as_str()
             .unwrap()
             .starts_with("Not a sonarr-rs backup")
+    );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn manual_import_lists_and_reprocesses_files(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    // S01E03: the orderings agree on it.
+    let release = "Possible.Agents.S01E03.720p.HDTV.x264-GRP";
+    std::fs::create_dir_all(format!("{root}/{release}")).unwrap();
+    std::fs::write(format!("{root}/{release}/{release}.mkv"), b"video").unwrap();
+    std::fs::write(
+        format!("{root}/Unknown.Show.S01E01.720p.HDTV.x264-X.mkv"),
+        b"video",
+    )
+    .unwrap();
+    std::fs::write(format!("{root}/notes.txt"), b"not a video").unwrap();
+
+    let listed = send(
+        &app,
+        "GET",
+        &format!("/api/v5/manualimport?folder={root}"),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/manualimport", listed.status, &listed.body);
+    let items = listed.body.as_array().unwrap();
+    assert_eq!(items.len(), 2, "{}", listed.body);
+    let known = items
+        .iter()
+        .find(|item| item["relativePath"] == format!("{release}/{release}.mkv"))
+        .unwrap();
+    assert_eq!(known["series"]["id"], show.series);
+    assert_eq!(known["folderName"], release);
+    assert_eq!(known["name"], release);
+    assert_eq!(known["seasonNumber"], 1, "{known}");
+    assert_eq!(known["episodes"][0]["episodeNumber"], 3);
+    assert_eq!(known["quality"]["quality"]["name"], "HDTV-720p");
+    assert_eq!(known["releaseGroup"], "GRP");
+    assert_eq!(known["rejections"], json!([]), "{known}");
+    assert!(known["qualityWeight"].as_i64().unwrap() > 0);
+    let unknown = items
+        .iter()
+        .find(|item| item["relativePath"] == "Unknown.Show.S01E01.720p.HDTV.x264-X.mkv")
+        .unwrap();
+    assert!(unknown.get("series").is_none() || unknown["series"].is_null());
+    assert_eq!(
+        unknown["rejections"],
+        json!([{"reason": "unknownSeries", "message": "Unknown Series", "type": "permanent"}])
+    );
+    assert_eq!(unknown["quality"]["quality"]["name"], "HDTV-720p");
+
+    // A series' own listing: its file.
+    let series_files = send(
+        &app,
+        "GET",
+        &format!("/api/v5/manualimport?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v5/manualimport",
+        series_files.status,
+        &series_files.body,
+    );
+    assert_eq!(series_files.body[0]["episodeFileId"], show.file);
+    assert_eq!(series_files.body[0]["episodes"][0]["id"], show.first);
+    assert_eq!(
+        series_files.body[0]["path"],
+        "/tv/Possible Agents/Season 1/s01e01.mkv"
+    );
+
+    // Reprocessing: the unknown file, now for the series and S01E01.
+    let unknown_path = format!("{root}/Unknown.Show.S01E01.720p.HDTV.x264-X.mkv");
+    let chosen = send(
+        &app,
+        "POST",
+        "/api/v5/manualimport",
+        Some(json!([{
+            "path": unknown_path,
+            "seriesId": show.series,
+            "episodeIds": [show.first],
+            "quality": {"quality": {"id": 0}, "revision": {"version": 1, "real": 0}},
+            "languages": [{"id": 0}],
+        }])),
+    )
+    .await;
+    spec.check("post", "/api/v5/manualimport", chosen.status, &chosen.body);
+    let item = &chosen.body[0];
+    assert_eq!(item["series"]["id"], show.series);
+    assert_eq!(item["episodes"][0]["id"], show.first);
+    assert_eq!(
+        item["quality"]["quality"]["name"], "HDTV-720p",
+        "parsed when unknown"
+    );
+    assert_eq!(item["releaseGroup"], "X");
+    // Only a season: rejected until episodes are picked.
+    let season_only = send(
+        &app,
+        "POST",
+        "/api/v5/manualimport",
+        Some(json!([{"path": unknown_path, "seriesId": show.series, "seasonNumber": 1}])),
+    )
+    .await;
+    assert_eq!(season_only.body[0]["seasonNumber"], 1);
+    assert_eq!(season_only.body[0]["rejections"][0]["reason"], "noEpisodes");
+    let none = send(&app, "POST", "/api/v5/manualimport", Some(json!([]))).await;
+    assert_eq!(none.status, StatusCode::BAD_REQUEST);
+    let gone = send(
+        &app,
+        "POST",
+        "/api/v5/manualimport",
+        Some(json!([{"path": unknown_path, "seriesId": 9999}])),
+    )
+    .await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn manual_import_lists_a_downloads_files(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    let release = "Possible.Agents.S01E02.720p.HDTV.x264-GRP";
+    // A file whose numbering the orderings disagree on: the import blocks.
+    std::fs::create_dir_all(format!("{root}/{release}")).unwrap();
+    std::fs::write(format!("{root}/{release}/episode.two.mkv"), b"video").unwrap();
+    let fake = transmission_support::FakeTransmission::start().await;
+    fake.with(|fake| {
+        let mut item = torrent("aaa", release, "tv-sonarr", 0);
+        item["downloadDir"] = json!(root);
+        fake.torrents = vec![item];
+    });
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient?skipTesting=true",
+        Some(transmission_client(fake.port, "")),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+
+    let listed = send(
+        &app,
+        "GET",
+        "/api/v5/manualimport?downloadIds=AAA&downloadIds=AAA&downloadIds=NOPE",
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/manualimport", listed.status, &listed.body);
+    let items = listed.body.as_array().unwrap();
+    assert_eq!(items.len(), 1, "{}", listed.body);
+    let item = &items[0];
+    assert_eq!(item["downloadId"], "AAA");
+    assert_eq!(item["relativePath"], "episode.two.mkv");
+    assert_eq!(item["folderName"], release);
+    assert_eq!(item["series"]["id"], show.series, "from the folder's name");
+    assert_eq!(
+        item["quality"]["quality"]["name"], "HDTV-720p",
+        "from the download"
     );
 }

@@ -29,3 +29,4 @@ pub(crate) mod series_adding;
 pub mod server;
 pub mod sonarr_import;
 pub mod ui;
+pub mod upstream_hash;

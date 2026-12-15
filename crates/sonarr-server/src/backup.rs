@@ -14,7 +14,6 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Local, Utc};
-use sha1::{Digest, Sha1};
 use sonarr_api::GeneralSettingsResource;
 use sonarr_db::Secret;
 use sonarr_db::client_settings;
@@ -80,9 +79,7 @@ impl Backup {
     /// Upstream's `HashConverter.GetHashInt31($"backup-{type}-{name}")`.
     #[must_use]
     pub fn id(&self) -> i32 {
-        let hash = Sha1::digest(format!("backup-{}-{}", self.kind.enum_name(), self.name));
-        let first = i32::from_le_bytes([hash[0], hash[1], hash[2], hash[3]]);
-        first & 0x7fff_ffff
+        crate::upstream_hash::hash_int31(&format!("backup-{}-{}", self.kind.enum_name(), self.name))
     }
 }
 
@@ -518,6 +515,7 @@ mod tests {
 
     #[test]
     fn ids_are_upstreams_hash() {
+        use sha1::{Digest, Sha1};
         let backup = Backup {
             name: "sonarr_backup_v5.0.0.0_2026.12.14_02.30.00.zip".to_owned(),
             kind: BackupKind::Manual,

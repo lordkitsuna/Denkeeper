@@ -1193,3 +1193,13 @@ the UI's confirm and restore, and with PostgreSQL 19's programs a dump
 taken, the library changed, and the restore bringing it back. Checked by
 hand on a running server: backup, a tag added, restore, restart, the tag
 gone.
+
+## 2026-12-15: Manual import, listing and reprocessing (cloud session)
+`GET /api/v5/manualimport` lists a folder's, a download's or a series'
+video files with the import's decisions, and `POST` judges items again
+with the episodes, quality and languages the user chose (D62).
+`tracked_download_by_download_id` finds a download by its client id;
+`ParsedEpisodeInfo::new` is public. Tests: a folder with a release
+subfolder and an unknown file, a series' listing, reprocessing with
+chosen episodes and with only a season, a download's files from a
+blocked import, rejection reasons, relative paths, the id hash.

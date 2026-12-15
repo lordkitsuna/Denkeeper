@@ -26,5 +26,6 @@ pub use remote_path_mapping::{
 pub use tracked_download::{
     ClientView, Grab, MatchUpdate, StatusMessage, TrackedDownload, TrackedUpdate, apply_poll,
     claim_manual_interaction_notice, queue_downloads, record_grab, set_import_outcome,
-    set_tracked_state, stop_tracking, tracked_download, tracked_downloads_of_client,
+    set_tracked_state, stop_tracking, tracked_download, tracked_download_by_download_id,
+    tracked_downloads_of_client,
 };

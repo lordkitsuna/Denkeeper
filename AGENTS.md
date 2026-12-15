@@ -83,6 +83,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/backup.rs`: backups, the optional `pg_dump`, the `Backup`
     command (D60); `src/backup_restore.rs`: restoring one, the dump at
     the next start before the migrations (D61).
+  - `src/upstream_hash.rs`: upstream's `GetHashInt31` ids.
   - `src/lifecycle.rs`: the stop switch the API's shutdown and restart flip
     (D59).
   - `src/client_cache.rs`: download clients and indexers kept per id until
@@ -140,7 +141,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     specifications per file), `transfer.rs` (hardlink or copy, move, via a
     `.partial~` name), `import_download.rs` (importing `importPending`
     downloads with `download_files` outcomes, named by the naming
-    settings; D8, D28, D43), `disk_scan.rs`
+    settings; D8, D28, D43), `manual_import.rs` (manual import's listing
+    and reprocessing; D62), `disk_scan.rs`
     (`RescanSeries`: files added and removed).
   - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a
     viewer), `ui_access.rs` (sessions, local addresses, external sign-in,
@@ -214,6 +216,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `general_settings_routes.rs` (`/settings/general`; D56),
     `filesystem_routes.rs` (`/diskspace`, `/filesystem`; D57),
     `language_routes.rs` (`/language`; D58),
+    `manual_import_routes.rs` (`/manualimport`; D62),
     `backup_routes.rs` (`/system/backup`, restore; D60, D61),
     `tag_routes.rs` (tags and their
     usage),

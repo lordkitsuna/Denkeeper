@@ -1517,3 +1517,37 @@ The owner's choice: automatic, at the next start.
   `BackupRestoreCheck` health error shows until the next start.
 - `[backup] pg_restore_command` and `psql_command` name the programs
   (`PATH` by default); they're needed only for restoring a dump.
+
+## D62. Manual import: listing and reprocessing (2026-12-15)
+First part of manual import, from the owner's review list (D63 imports).
+Upstream's v5 `ManualImportController` and `ManualImportService`.
+- `GET /manualimport`: `seriesId` alone lists the series' files (with
+  `seasonNumber`, that season's) and, with no season, the videos in its
+  folder the library doesn't hold; `downloadIds` lists each download's
+  output path (repeated ids once, unknown ones skipped); `folder` lists a
+  folder, or one file. `filterExistingFiles` (default on) leaves out
+  files the library already holds.
+- A folder follows upstream's `ProcessFolder`: the series is `seriesId`,
+  else the folder's name (a release title, else a clean title), else the
+  download's. Known, every video under it is judged as an import would
+  judge it (D8, D28); unknown, its own files are matched one by one (first
+  folder, whole relative path, the download, the parsed series title) and
+  each subfolder is processed on its own; over 100 files with no series,
+  nothing is judged.
+- Decisions are the import's (`decide_file`). Skipped files (sample, not an
+  upgrade) are rejections here, since the user decides. Each rejection
+  message maps to upstream's `ImportRejectionReason` and `RejectionType`
+  (`rejection_reason`); an unmapped one is `unknown`. Episodes, custom
+  formats and the score show only when the episodes are of one season,
+  as upstream. Early rejections keep the quality the name (or download)
+  gives.
+- `POST /manualimport` judges items again (upstream's `ReprocessItem`):
+  with `episodeIds` the file is judged for those episodes at the chosen
+  quality and languages (`decide_chosen`; no multi-season check); with only
+  a season it's rejected `noEpisodes`; otherwise it's processed as a file
+  of the series. What the user set (languages, a known quality, release
+  group, season, relative path) wins, as upstream's controller. A series
+  that doesn't exist is 404; no items is 400.
+- `id` is upstream's `GetHashInt31` of the path (`upstream_hash`, shared
+  with backup ids); `qualityWeight` (GET only) is the default definition's
+  weight plus ten per `REAL` plus the version.
