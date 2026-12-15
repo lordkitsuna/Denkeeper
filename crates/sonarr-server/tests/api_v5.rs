@@ -208,6 +208,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/settings/general"),
     ("get", "/api/v5/settings/general/{id}"),
     ("put", "/api/v5/settings/general/{id}"),
+    ("get", "/api/v5/mediacover/{seriesId}/{filename}"),
     ("get", "/api/v5/manualimport"),
     ("post", "/api/v5/manualimport"),
     ("get", "/api/v5/language"),
@@ -647,7 +648,8 @@ fn tmdb_client(fake: &FakeTmdb) -> Arc<TmdbClient> {
             fake.base_url.clone(),
             Duration::ZERO,
         )
-        .unwrap(),
+        .unwrap()
+        .with_image_base(format!("{}/t/p", fake.base_url)),
     )
 }
 
@@ -9539,4 +9541,91 @@ async fn series_on_disk_are_imported_all_or_none(pool: PgPool) {
     )
     .await;
     assert_eq!(again.status, StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn series_covers_are_kept_and_served(pool: PgPool) {
+    let covers = tempfile::tempdir().unwrap().keep();
+    sonarr_server::media_cover::use_root(covers.clone());
+    let root = sonarr_server::media_cover::root_folder();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    for (size, body) in [("original", "full"), ("w342", "mid"), ("w185", "small")] {
+        show.fake
+            .serve(&format!("/t/p/{size}/poster.jpg"), json!(body));
+    }
+    let series = send(
+        &app,
+        "GET",
+        &format!("/api/v5/series/{}", show.series),
+        None,
+    )
+    .await;
+    let images = series.body["images"].clone();
+    assert!(images[0].get("url").is_none(), "nothing kept yet: {images}");
+    let tmdb = tmdb_client(&show.fake);
+    let written =
+        sonarr_server::media_cover::ensure_covers(&tmdb, &root, show.series, &images).await;
+    assert_eq!(written, 3, "the poster at three sizes; no fanart");
+
+    let series = send(
+        &app,
+        "GET",
+        &format!("/api/v5/series/{}", show.series),
+        None,
+    )
+    .await;
+    let url = series.body["images"][0]["url"].as_str().unwrap().to_owned();
+    assert!(
+        url.starts_with(&format!(
+            "/MediaCover/{}/poster.jpg?lastWrite=",
+            show.series
+        )),
+        "{url}"
+    );
+    let listed = send(&app, "GET", "/api/v5/series", None).await;
+    assert_eq!(listed.body[0]["images"][0]["url"], url.as_str());
+    let small = send(
+        &app,
+        "GET",
+        &format!("/api/v5/mediacover/{}/poster-250.jpg", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(small.status, StatusCode::OK);
+    assert_eq!(small.body, json!("small"));
+    let missing = send(
+        &app,
+        "GET",
+        &format!("/api/v5/mediacover/{}/fanart-360.jpg", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    let odd = send(
+        &app,
+        "GET",
+        &format!("/api/v5/mediacover/{}/sources.json", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(odd.status, StatusCode::NOT_FOUND);
+    // Unchanged on TMDB: nothing fetched again.
+    assert_eq!(
+        sonarr_server::media_cover::ensure_covers(&tmdb, &root, show.series, &images).await,
+        0
+    );
+
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/series/{}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert!(
+        !root.join(show.series.to_string()).exists(),
+        "covers removed"
+    );
 }

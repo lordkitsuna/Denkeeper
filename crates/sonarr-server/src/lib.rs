@@ -18,6 +18,7 @@ pub mod import_lists;
 pub mod lifecycle;
 pub mod listen;
 pub mod logs;
+pub mod media_cover;
 pub mod media_settings;
 pub mod naming;
 pub mod naming_inputs;

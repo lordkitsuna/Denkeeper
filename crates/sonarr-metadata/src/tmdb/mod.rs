@@ -3,4 +3,4 @@
 pub mod models;
 mod tmdb_client;
 
-pub use tmdb_client::{TMDB_API_BASE, TmdbClient, TmdbError};
+pub use tmdb_client::{TMDB_API_BASE, TMDB_IMAGE_BASE, TmdbClient, TmdbError};

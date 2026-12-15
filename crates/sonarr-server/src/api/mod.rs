@@ -27,6 +27,7 @@ mod indexer_provider;
 mod language_routes;
 mod log_routes;
 mod manual_import_routes;
+pub(crate) mod media_cover_routes;
 mod media_management_routes;
 mod naming_routes;
 mod parse_routes;

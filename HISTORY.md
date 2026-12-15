@@ -1233,3 +1233,12 @@ folders ten a page with their TMDB matches, and imports the checked ones
 with shared options (D66). Tests: lookup terms from folder names, the
 page listing a folder and its match, an empty import refused, an import
 adding the series at the folder's path.
+
+## 2026-12-15: Series images on disk (cloud session)
+Posters and fanart are fetched from TMDB at upstream's sizes after each
+refresh into `MediaCover/`, served by `/api/v5/mediacover` and
+`/MediaCover`, and given local `url`s on the series resources (D67);
+`TmdbClient::image` fetches them. Tests: TMDB paths from stored URLs,
+cover names and the full-size fallback, local URLs, and against the fake
+TMDB: three poster sizes written, served, missing ones 404, nothing
+fetched again when unchanged, removed with the series.
