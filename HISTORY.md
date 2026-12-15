@@ -1226,3 +1226,10 @@ all or none (D65); `POST /api/v5/series` shares its checks. Tests: a
 series in a root folder imported at its own path (the folder no longer
 unmapped), the same series twice and an unknown TMDB id refused with
 nothing added, an import repeated refused.
+
+## 2026-12-15: Add > Library Import (cloud session)
+Library Import lists the root folders, then a root folder's unmapped
+folders ten a page with their TMDB matches, and imports the checked ones
+with shared options (D66). Tests: lookup terms from folder names, the
+page listing a folder and its match, an empty import refused, an import
+adding the series at the folder's path.

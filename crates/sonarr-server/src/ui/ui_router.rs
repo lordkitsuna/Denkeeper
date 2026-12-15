@@ -7,6 +7,7 @@ use axum::middleware;
 use axum::routing;
 
 use crate::ui::activity_pages;
+use crate::ui::add_import_page;
 use crate::ui::add_series_page;
 use crate::ui::assets;
 use crate::ui::backup_page;
@@ -40,6 +41,7 @@ use crate::ui::wanted_pages;
 const BUILT: &[&str] = &[
     "/series",
     "/add/new",
+    "/add/import",
     "/activity/queue",
     "/activity/history",
     "/activity/blocklist",
@@ -393,6 +395,10 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/general/account",
             routing::post(settings_pages::save_account),
+        )
+        .route(
+            "/add/import",
+            routing::get(add_import_page::page).post(add_import_page::submit),
         )
         .route(
             "/add/new",

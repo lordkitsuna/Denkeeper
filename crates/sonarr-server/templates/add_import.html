@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Library Import</h1></div>
+<div class="content">
+  {% if let Some(error) = error %}
+  <div class="alert danger" role="alert">{{ error }}</div>
+  {% endif %}
+  {% if root.is_empty() %}
+  <p class="help">Import series whose folders are already in a root folder. Pick a root folder to see the folders no series uses.</p>
+  {% if roots.is_empty() %}
+  <div class="empty"><h2>No root folders</h2><p>Add one in Settings &gt; Media Management.</p></div>
+  {% else %}
+  <table class="list">
+    <thead><tr><th>Root folder</th><th class="numeric">Unmapped folders</th></tr></thead>
+    <tbody>
+      {% for row in roots %}
+      <tr><td class="title"><a href="{{ row.href }}">{{ row.path }}</a></td><td class="numeric">{{ row.unmapped }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% else %}
+  <p><a href="{{ here }}">All root folders</a> &middot; <strong>{{ root }}</strong></p>
+  {% if folders.is_empty() %}
+  <div class="empty"><h2>Every folder here belongs to a series</h2></div>
+  {% else %}
+  <form method="post" action="{{ here }}">
+    <input type="hidden" name="root" value="{{ root }}">
+    {% if let Some(pager) = pager %}<input type="hidden" name="page" value="{{ pager.page }}">{% endif %}
+    <table class="list">
+      <thead><tr><th></th><th>Folder</th><th>Series</th></tr></thead>
+      <tbody>
+        {% for folder in folders %}
+        <tr>
+          <td class="narrow">
+            <input type="checkbox" name="import_{{ folder.index }}" aria-label="Import {{ folder.name }}"{% if folder.checked %} checked{% endif %}>
+            <input type="hidden" name="path_{{ folder.index }}" value="{{ folder.path }}">
+          </td>
+          <td>{{ folder.name }}</td>
+          <td>
+            {% if let Some(message) = folder.message %}<span class="muted">{{ message }}</span>
+            {% else %}
+            <select name="match_{{ folder.index }}" aria-label="Series for {{ folder.name }}">
+              {% for choice in folder.matches %}<option value="{{ choice.value }}"{% if choice.existing %} disabled{% endif %}>{{ choice.label }}{% if choice.existing %} (already in your library){% endif %}</option>{% endfor %}
+            </select>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if let Some(pager) = pager %}{% include "pager.html" %}{% endif %}
+    <div class="form-page">
+      <div class="field">
+        <label for="monitor">Monitor</label>
+        <select id="monitor" name="monitor">{% for choice in monitor_options %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select>
+      </div>
+      <div class="field">
+        <label for="qualityProfileId">Quality Profile</label>
+        <select id="qualityProfileId" name="qualityProfileId">{% for choice in profiles %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select>
+      </div>
+      <div class="field">
+        <label for="seriesType">Series Type</label>
+        <select id="seriesType" name="seriesType">{% for choice in series_types %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select>
+      </div>
+      <label class="checkbox"><input type="checkbox" name="seasonFolder" checked> Season Folder</label>
+      <label class="checkbox"><input type="checkbox" name="search"> Start search for missing episodes</label>
+      <div class="form-actions"><button class="button primary" type="submit">Import</button></div>
+    </div>
+  </form>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

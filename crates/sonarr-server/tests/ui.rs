@@ -2940,3 +2940,87 @@ async fn manual_import_lists_rechecks_and_queues(pool: PgPool) {
     let mystery = file(format!("{root}/mystery.mkv"));
     assert_eq!(mystery["episodeIds"].as_array().unwrap().len(), 1);
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn library_import_adds_series_from_their_folders(pool: PgPool) {
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let app = app_with_tmdb(&pool, "", Some(tmdb_client(&fake)));
+    let cookie = sign_in(&app, false).await;
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    std::fs::create_dir_all(format!("{root}/Possible Agents (2002)")).unwrap();
+    sonarr_db::library::insert_root_folder(&pool, &root)
+        .await
+        .unwrap();
+
+    let roots = signed_in(&app, "GET", "/add/import", &cookie, None).await;
+    assert_eq!(roots.status, StatusCode::OK);
+    let encoded: String = url::form_urlencoded::byte_serialize(root.as_bytes()).collect();
+    assert!(roots.body.contains("/add/import?root="), "{}", roots.body);
+    let folders = signed_in(
+        &app,
+        "GET",
+        &format!("/add/import?root={encoded}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(folders.status, StatusCode::OK, "{}", folders.body);
+    assert!(
+        folders.body.contains("Possible Agents (2002)"),
+        "{}",
+        folders.body
+    );
+    assert!(
+        folders
+            .body
+            .contains(&format!(r#"value="{SHOW}|Possible Agents""#)),
+        "{}",
+        folders.body
+    );
+
+    let nothing = signed_in(
+        &app,
+        "POST",
+        "/add/import",
+        &cookie,
+        Some(&format!(
+            "root={encoded}&monitor=all&qualityProfileId=1&seriesType=standard"
+        )),
+    )
+    .await;
+    assert_eq!(nothing.status, StatusCode::BAD_REQUEST);
+    assert!(
+        nothing.body.contains("Pick at least one folder"),
+        "{}",
+        nothing.body
+    );
+
+    let folder: String =
+        url::form_urlencoded::byte_serialize(format!("{root}/Possible Agents (2002)").as_bytes())
+            .collect();
+    let picked: String =
+        url::form_urlencoded::byte_serialize(format!("{SHOW}|Possible Agents").as_bytes())
+            .collect();
+    let imported = signed_in(
+        &app,
+        "POST",
+        "/add/import",
+        &cookie,
+        Some(&format!(
+            "root={encoded}&import_0=on&path_0={folder}&match_0={picked}&monitor=all&qualityProfileId=1&seriesType=standard&seasonFolder=on"
+        )),
+    )
+    .await;
+    assert_eq!(
+        imported.location.as_deref(),
+        Some("/?notice=imported&count=1"),
+        "{}",
+        imported.body
+    );
+    let series = api_json(&app, "/api/v5/series").await;
+    assert_eq!(series[0]["path"], format!("{root}/Possible Agents (2002)"));
+    assert_eq!(series[0]["tmdbId"], SHOW);
+}

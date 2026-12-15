@@ -1613,3 +1613,18 @@ series resources, each with its existing folder as `path`.
   and its add options applied like a single add. A disk scan of its
   folder follows the refresh, as for any series.
 - The UI (Add > Import) is D66.
+
+## D66. Add > Library Import in the UI (2026-12-15)
+Upstream's `AddSeries/ImportSeries` as a page over the API (D30, D65).
+- The root folders with how many of their folders no series uses; a
+  root folder's unmapped folders, ten a page, each looked up on TMDB by
+  its name: a `tmdbid-`/`tvdbid-`/`imdbid-` tag as an id lookup (D16),
+  else the name without a trailing `(year)`. Up to five matches in a
+  select; ones already in the library are shown and can't be picked; a
+  folder is checked when it has a match to add.
+- One set of options for the page (monitor, quality profile, series
+  type, season folder, search for missing), as upstream's footer.
+  Import sends the checked folders, each at its own path, to
+  `POST /series/import`; all or none (D65), its refusal shown on the page.
+  Upstream looks each folder up as the row scrolls into view; here the
+  page's ten are looked up when it renders.
