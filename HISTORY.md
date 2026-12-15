@@ -1110,3 +1110,12 @@ From the owner's review: bulk edit (monitoring, profile, type, season
 folder, tags, root folder with or without moving) and bulk delete of
 series (D52). Tests: validation, edits, tag modes, a root folder change
 with and without moves, a bulk delete with exclusion.
+
+## 2026-12-09: Indexer and download client settings (cloud session)
+From the owner's review: `/api/v5/settings/indexer` (minimum age,
+retention, maximum size, RSS interval) and `/settings/downloadclient`
+(completed download handling, redownloads, working folders), each used
+where upstream uses it; the minimum age, retention and maximum size
+specifications are new (D53). Tests: the settings API, a release over the
+maximum size kept from an RSS grab, the RSS interval scheduled and turned
+off, the specifications and the unpacking check.

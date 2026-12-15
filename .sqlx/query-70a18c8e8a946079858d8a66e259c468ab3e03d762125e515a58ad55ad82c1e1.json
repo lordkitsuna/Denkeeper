@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT download_client_working_folders, enable_completed_download_handling,\n               auto_redownload_failed, auto_redownload_failed_from_interactive_search\n        FROM download_client_config WHERE id = 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "download_client_working_folders",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "download_client_config",
+            "name": "download_client_working_folders"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "enable_completed_download_handling",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "download_client_config",
+            "name": "enable_completed_download_handling"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "auto_redownload_failed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "download_client_config",
+            "name": "auto_redownload_failed"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "auto_redownload_failed_from_interactive_search",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "download_client_config",
+            "name": "auto_redownload_failed_from_interactive_search"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "70a18c8e8a946079858d8a66e259c468ab3e03d762125e515a58ad55ad82c1e1"
+}

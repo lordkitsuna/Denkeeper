@@ -3,6 +3,7 @@
 mod api_info_resource;
 mod blocklist_resource;
 pub mod case_insensitive;
+mod client_settings_resource;
 mod command_resource;
 mod custom_format_resource;
 mod delay_profile_resource;
@@ -35,6 +36,7 @@ mod validation_failure;
 
 pub use api_info_resource::ApiInfoResource;
 pub use blocklist_resource::{BlocklistBulkResource, BlocklistResource};
+pub use client_settings_resource::{DownloadClientSettingsResource, IndexerSettingsResource};
 pub use command_resource::{
     CommandRequest, CommandRequestError, CommandResource, sort_for_listing,
 };

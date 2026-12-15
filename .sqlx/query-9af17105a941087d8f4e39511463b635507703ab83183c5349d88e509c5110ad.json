@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT minimum_age, retention, maximum_size, rss_sync_interval FROM indexer_config WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "minimum_age",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "indexer_config",
+            "name": "minimum_age"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "retention",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "indexer_config",
+            "name": "retention"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "maximum_size",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "indexer_config",
+            "name": "maximum_size"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "rss_sync_interval",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "indexer_config",
+            "name": "rss_sync_interval"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9af17105a941087d8f4e39511463b635507703ab83183c5349d88e509c5110ad"
+}

@@ -1321,3 +1321,26 @@ From the owner's review: no bulk edit or bulk delete. Upstream's v5
   series already being moved keeps its path, as upstream.
 - `DELETE` (204): each series as `DELETE /api/v5/series/{id}` with the
   body's `deleteFiles` and `addImportListExclusion`; unknown ids skipped.
+
+## D53. Indexer and download client settings (2026-12-09)
+From the owner's review: `/api/v5/settings/indexer` and
+`/settings/downloadclient` were missing. Upstream's v5 controllers and
+the `ConfigService` values behind them, one row each (migration 40) with
+upstream's defaults.
+- Indexer: `minimumAge` (minutes, usenet; upstream's
+  `MinimumAgeSpecification`, a temporary rejection, so the release is
+  held and judged again), `retention` (days, usenet;
+  `RetentionSpecification`), `maximumSize` (MB;
+  `MaximumSizeSpecification`, unknown sizes pass) and `rssSyncInterval`
+  (0, or 10 to 120 minutes; saving reschedules `RssSync` at once, 0
+  removes it from the schedule). The three specifications were missing
+  before. Upstream's validation, plus a maximum size of at least 0.
+- Download client: `enableCompletedDownloadHandling` (off: finished
+  downloads aren't imported on the poll), `autoRedownloadFailed` and
+  `autoRedownloadFailedFromInteractiveSearch` (a failed download's
+  replacement search, by the grab's `releaseSource`), and
+  `downloadClientWorkingFolders` (upstream's `NotUnpackingSpecification`:
+  a file under a folder whose name starts with one isn't imported yet).
+- `GET /{id}` answers with the id asked, as upstream. No UI yet: the
+  options are API-only until Settings > Indexers and Download Clients get
+  their options sections.

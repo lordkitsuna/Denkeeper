@@ -34,7 +34,16 @@ const TASKS: &[(&str, i32, Priority)] = &[
 /// A database error is logged and the next tick tries again.
 pub async fn run(pool: PgPool, registry: &Registry, stopped: impl Future<Output = ()>) {
     for (name, interval, _) in TASKS {
-        if let Err(error) = commands::ensure_scheduled_task(&pool, name, *interval).await {
+        let registered = if *name == "RssSync" {
+            // The indexer settings' interval (D53), 0 for off.
+            match sonarr_db::client_settings::indexer_settings(&pool).await {
+                Ok(settings) => apply_rss_interval(&pool, settings.rss_sync_interval).await,
+                Err(error) => Err(error),
+            }
+        } else {
+            commands::ensure_scheduled_task(&pool, name, *interval).await
+        };
+        if let Err(error) = registered {
             tracing::warn!(task = name, %error, "could not register scheduled task");
         }
     }
@@ -45,6 +54,19 @@ pub async fn run(pool: PgPool, registry: &Registry, stopped: impl Future<Output 
             () = &mut stopped => return,
             _ = ticks.tick() => push_due(&pool, registry).await,
         }
+    }
+}
+
+/// Schedules `RssSync` every `minutes`, or not at all for 0 (upstream's
+/// "0 to disable"); its run times are kept.
+///
+/// # Errors
+/// The database's.
+pub async fn apply_rss_interval(pool: &PgPool, minutes: i32) -> Result<(), sonarr_db::sqlx::Error> {
+    if minutes > 0 {
+        commands::ensure_scheduled_task(pool, "RssSync", minutes).await
+    } else {
+        commands::remove_scheduled_task(pool, "RssSync").await
     }
 }
 

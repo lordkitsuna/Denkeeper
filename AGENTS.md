@@ -194,6 +194,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     D44), `import_list_provider.rs` (import lists as providers; D45),
     `import_list_exclusion_routes.rs` (D46),
     `import_list_settings_routes.rs` (`/api/v5/settings/importlist`; D47),
+    `client_settings_routes.rs` (`/settings/indexer`, `/settings/downloadclient`; D53),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
@@ -301,7 +302,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations).
   - `src/secret.rs`: `Secret`, a string kept out of logs.
   - `src/host_settings.rs`: the API key row (D11); `src/naming_settings.rs`:
-    the naming settings row (D42); `src/auth.rs`: UI
+    the naming settings row (D42); `src/client_settings.rs`: the indexer and download
+    client settings rows (D53); `src/auth.rs`: UI
     accounts, sessions and sign-in settings (D29).
   - `src/library/`: tags (`tag.rs`), series, episodes (content without numbers; the
     `display_*`, `episode_file_id` and `episode_file_quality_id` columns

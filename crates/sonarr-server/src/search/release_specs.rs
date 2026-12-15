@@ -4,6 +4,7 @@
 //! release profiles' `ReleaseRestrictions` and `AirDate` (D40).
 
 use chrono::{DateTime, Duration, Utc};
+use sonarr_db::client_settings::IndexerSettings;
 use sonarr_db::library::{EpisodeView, SeriesType};
 use sonarr_profiles::release_profile::{self, ReleaseProfile};
 
@@ -56,6 +57,8 @@ pub struct ReleaseFacts<'a> {
     pub publish_date: DateTime<Utc>,
     /// The release profiles for the series and the release's indexer.
     pub release_profiles: &'a [&'a ReleaseProfile],
+    pub usenet: bool,
+    pub indexer_settings: IndexerSettings,
 }
 
 /// Every rejection, in upstream's order.
@@ -70,6 +73,8 @@ pub fn release_rejections(facts: &ReleaseFacts<'_>) -> Vec<Failure> {
         monitored_episode(facts),
         indexer_tag(facts),
         air_date(facts),
+        maximum_size(facts),
+        retention(facts),
     ]
     .into_iter()
     .flatten()
@@ -203,6 +208,66 @@ fn indexer_tag(facts: &ReleaseFacts<'_>) -> Option<Failure> {
     })
 }
 
+/// Upstream's `MaximumSizeSpecification`: bigger than the indexer
+/// settings' maximum (MB); a release of unknown size passes.
+fn maximum_size(facts: &ReleaseFacts<'_>) -> Option<Failure> {
+    let maximum = i64::from(facts.indexer_settings.maximum_size) * 1024 * 1024;
+    (maximum > 0 && facts.size > maximum).then(|| {
+        (
+            "maximumSizeExceeded",
+            format!(
+                "{} is too big, maximum size is {} (Settings->Indexers->Maximum Size)",
+                size_text(facts.size),
+                size_text(maximum)
+            ),
+        )
+    })
+}
+
+/// Upstream's `RetentionSpecification`: a usenet release older than the
+/// retention (days).
+fn retention(facts: &ReleaseFacts<'_>) -> Option<Failure> {
+    let retention = facts.indexer_settings.retention;
+    let age_days = (facts.now - facts.publish_date).num_days();
+    (facts.usenet && retention > 0 && age_days > i64::from(retention))
+        .then(|| ("maximumAge", "Older than configured retention".to_owned()))
+}
+
+/// Upstream's `MinimumAgeSpecification` (a temporary rejection): a usenet
+/// release younger than the minimum age (minutes).
+#[must_use]
+pub fn minimum_age(facts: &ReleaseFacts<'_>) -> Option<String> {
+    let minimum = facts.indexer_settings.minimum_age;
+    if !facts.usenet || minimum == 0 {
+        return None;
+    }
+    let age_seconds = (facts.now - facts.publish_date).num_seconds();
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "minutes for a message, one decimal"
+    )]
+    let age_minutes = age_seconds as f64 / 60.0;
+    (age_minutes < f64::from(minimum)).then(|| {
+        format!(
+            "Only {:.1} minutes old, minimum age is {minimum} minutes",
+            age_minutes
+        )
+    })
+}
+
+/// Upstream's `SizeSuffix` (binary units, one decimal).
+fn size_text(bytes: i64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    #[expect(clippy::cast_precision_loss, reason = "a size for a message")]
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,7 +313,38 @@ mod tests {
             now: Utc::now(),
             publish_date: Utc::now(),
             release_profiles: &[],
+            usenet: false,
+            indexer_settings: IndexerSettings::default(),
         }
+    }
+
+    #[test]
+    fn indexer_settings_limit_size_retention_and_age() {
+        let mut release = facts(Mode::Rss, &[], &[]);
+        assert!(reasons(&release).is_empty(), "no limits by default");
+        release.indexer_settings.maximum_size = 512;
+        assert_eq!(reasons(&release), ["maximumSizeExceeded"]);
+        let message = release_rejections(&release)[0].1.clone();
+        assert_eq!(
+            message,
+            "1.0 GB is too big, maximum size is 512.0 MB (Settings->Indexers->Maximum Size)"
+        );
+        release.indexer_settings = IndexerSettings {
+            retention: 30,
+            minimum_age: 60,
+            ..IndexerSettings::default()
+        };
+        release.publish_date = release.now - Duration::days(31);
+        assert!(reasons(&release).is_empty(), "retention is usenet only");
+        release.usenet = true;
+        assert_eq!(reasons(&release), ["maximumAge"]);
+        assert_eq!(minimum_age(&release), None, "old enough");
+        release.publish_date = release.now - Duration::minutes(30);
+        assert!(reasons(&release).is_empty());
+        assert_eq!(
+            minimum_age(&release).as_deref(),
+            Some("Only 30.0 minutes old, minimum age is 60 minutes")
+        );
     }
 
     fn reasons(facts: &ReleaseFacts<'_>) -> Vec<&'static str> {

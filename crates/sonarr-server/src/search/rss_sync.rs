@@ -60,6 +60,9 @@ pub async fn rss_sync(pool: &PgPool) -> HandlerResult {
         search: None,
         mode: Mode::Rss,
         now: chrono::Utc::now(),
+        indexer_settings: sonarr_db::client_settings::indexer_settings(pool)
+            .await
+            .map_err(database)?,
     };
     let found = releases.len();
     let decisions = releases

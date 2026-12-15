@@ -131,7 +131,14 @@ async fn poll_client(
     }
     downloads::apply_poll(pool, client.id, &definition.protocol, &updates).await?;
     crate::downloads::failed::process_failed(pool, client.id).await?;
-    crate::import::import_download::process_imports(pool, client.id).await?;
+    // Upstream's completed download handling: off leaves finished downloads
+    // for a manual import (D53).
+    if sonarr_db::client_settings::download_client_settings(pool)
+        .await?
+        .enable_completed_download_handling
+    {
+        crate::import::import_download::process_imports(pool, client.id).await?;
+    }
     crate::notifications::manual_interaction::announce_blocked(
         pool,
         client.id,

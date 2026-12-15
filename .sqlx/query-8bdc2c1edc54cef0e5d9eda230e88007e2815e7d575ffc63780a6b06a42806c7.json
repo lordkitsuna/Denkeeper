@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE download_client_config\n        SET download_client_working_folders = $1, enable_completed_download_handling = $2,\n            auto_redownload_failed = $3, auto_redownload_failed_from_interactive_search = $4\n        WHERE id = 1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8bdc2c1edc54cef0e5d9eda230e88007e2815e7d575ffc63780a6b06a42806c7"
+}
