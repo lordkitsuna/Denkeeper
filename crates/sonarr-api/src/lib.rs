@@ -1,6 +1,7 @@
 //! Sonarr API v5 resources and JSON conventions (docs/DECISIONS.md D2, D12).
 
 mod api_info_resource;
+mod backup_resource;
 mod blocklist_resource;
 pub mod case_insensitive;
 mod client_settings_resource;
@@ -40,6 +41,7 @@ mod ui_settings_resource;
 mod validation_failure;
 
 pub use api_info_resource::ApiInfoResource;
+pub use backup_resource::BackupResource;
 pub use blocklist_resource::{BlocklistBulkResource, BlocklistResource};
 pub use client_settings_resource::{DownloadClientSettingsResource, IndexerSettingsResource};
 pub use command_resource::{

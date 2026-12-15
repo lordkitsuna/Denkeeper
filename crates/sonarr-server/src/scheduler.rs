@@ -30,6 +30,9 @@ const TASKS: &[(&str, i32, Priority)] = &[
     // Upstream's `ImportListSyncCommand` every 5 minutes; each list is
     // only fetched once its own minimum refresh interval passed (D47).
     ("ImportListSync", 5, Priority::Low),
+    // The general settings' interval in days (D60); this is upstream's
+    // default, 7 days.
+    ("Backup", 10_080, Priority::Low),
 ];
 
 /// Registers the tasks, then pushes each when due until `stopped` resolves.
@@ -40,6 +43,11 @@ pub async fn run(pool: PgPool, registry: &Registry, stopped: impl Future<Output 
             // The indexer settings' interval (D53), 0 for off.
             match sonarr_db::client_settings::indexer_settings(&pool).await {
                 Ok(settings) => apply_rss_interval(&pool, settings.rss_sync_interval).await,
+                Err(error) => Err(error),
+            }
+        } else if *name == "Backup" {
+            match crate::backup::settings(&pool).await {
+                Ok(settings) => apply_backup_interval(&pool, settings.backup_interval).await,
                 Err(error) => Err(error),
             }
         } else {
@@ -70,6 +78,15 @@ pub async fn apply_rss_interval(pool: &PgPool, minutes: i32) -> Result<(), sonar
     } else {
         commands::remove_scheduled_task(pool, "RssSync").await
     }
+}
+
+/// Schedules `Backup` every `days`, kept to 1 to 7 as upstream's
+/// `GetBackupInterval`; its run times are kept.
+///
+/// # Errors
+/// The database's.
+pub async fn apply_backup_interval(pool: &PgPool, days: i32) -> Result<(), sonarr_db::sqlx::Error> {
+    commands::ensure_scheduled_task(pool, "Backup", days.clamp(1, 7) * 1440).await
 }
 
 async fn push_due(pool: &PgPool, registry: &Registry) {

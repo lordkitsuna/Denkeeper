@@ -1167,3 +1167,16 @@ upstream's. Tests: a declared grab's row with its series, the 404.
 `/api/v5/system/restart` stops it, then starts it again in the same
 process (D59). Tests: both flip the stop switch; checked by hand on a
 running server that a restart keeps the process id and serves again.
+
+## 2026-12-14: Backups, with an optional database dump (cloud session)
+Backups of the config file on the general settings' schedule, plus a
+`pg_dump` of the database when `[backup] database_dump` is on (off by
+default); a dump that can't be made leaves the backup without it and a
+health warning (D60). `GET`/`DELETE /api/v5/system/backup`, System > Backup
+in the UI, upstream's backup settings rules. New dependencies: `zip`
+(stored entries only), `sha1` (upstream's ids), `url` and
+`percent-encoding` (the URL for `pg_dump`). Tests: names, ids, the URL,
+retention, a backup with a stand-in `pg_dump` and with a missing one, the
+health warning, the API, the settings rules, the UI page and download.
+Checked by hand with PostgreSQL 19's `pg_dump`: the zip's dump lists in
+`pg_restore --list`, and a missing program shows the warning.

@@ -106,6 +106,12 @@ pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
         let pool = recycle_pool.clone();
         async move { crate::import::recycle_bin::clean_up_recycle_bin(&pool).await }
     });
+    // Upstream's `BackupCommand` (D60).
+    let backup_pool = pool.clone();
+    registry.register("Backup", disk, move |command| {
+        let pool = backup_pool.clone();
+        async move { crate::backup::run_backup(&pool, &command).await }
+    });
     let rename_series_pool = pool.clone();
     registry.register("RenameSeries", disk, move |command| {
         let pool = rename_series_pool.clone();

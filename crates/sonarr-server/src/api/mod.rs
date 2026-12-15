@@ -4,6 +4,7 @@ mod api_error;
 mod api_info;
 mod api_key;
 mod api_state;
+mod backup_routes;
 mod blocklist_routes;
 mod calendar_routes;
 mod client_settings_routes;

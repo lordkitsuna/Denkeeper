@@ -34,6 +34,28 @@ pub struct Config {
     pub metadata: MetadataConfig,
     pub log: LogConfig,
     pub history: HistoryConfig,
+    pub backup: BackupConfig,
+}
+
+/// Backups (D60). The config file is always backed up, as upstream does
+/// with PostgreSQL; a database dump is added only when asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupConfig {
+    /// Adds a `pg_dump` of the database to each backup. Off by default;
+    /// without the program the backup still runs, without the dump, and
+    /// a health warning says why.
+    pub database_dump: bool,
+    /// The `pg_dump` program; found on `PATH` by default.
+    pub pg_dump_command: String,
+}
+
+impl Default for BackupConfig {
+    fn default() -> Self {
+        Self {
+            database_dump: false,
+            pg_dump_command: "pg_dump".to_owned(),
+        }
+    }
 }
 
 /// Activity history (D34).
@@ -181,6 +203,15 @@ struct FileConfig {
     log: FileLog,
     #[serde(default)]
     history: FileHistory,
+    #[serde(default)]
+    backup: FileBackup,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileBackup {
+    database_dump: Option<bool>,
+    pg_dump_command: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -419,6 +450,22 @@ impl Config {
                 .unwrap_or(defaults.history.archive_after_days),
         };
 
+        let database_dump = match env("SONARR_RS_BACKUP_DATABASE_DUMP") {
+            Some(text) => text
+                .trim()
+                .parse::<bool>()
+                .map_err(|error| invalid("backup.database_dump", &text, error))?,
+            None => file
+                .backup
+                .database_dump
+                .unwrap_or(defaults.backup.database_dump),
+        };
+        let pg_dump_command = env("SONARR_RS_BACKUP_PG_DUMP_COMMAND")
+            .or(file.backup.pg_dump_command)
+            .map(|command| command.trim().to_owned())
+            .filter(|command| !command.is_empty())
+            .unwrap_or(defaults.backup.pg_dump_command);
+
         Ok(Config {
             server: ServerConfig {
                 socket_path,
@@ -445,6 +492,10 @@ impl Config {
                 zstd_command,
             },
             history: HistoryConfig { archive_after_days },
+            backup: BackupConfig {
+                database_dump,
+                pg_dump_command,
+            },
         })
     }
 }

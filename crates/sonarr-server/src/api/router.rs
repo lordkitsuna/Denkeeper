@@ -11,9 +11,9 @@ use crate::api::import_list_provider::ImportLists;
 use crate::api::indexer_provider::Indexers;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
-    api_info, api_key, blocklist_routes, calendar_routes, client_settings_routes, command_routes,
-    custom_format_routes, delay_profile_routes, episode_file_routes, episode_routes,
-    filesystem_routes, general_settings_routes, health_routes, history_routes,
+    api_info, api_key, backup_routes, blocklist_routes, calendar_routes, client_settings_routes,
+    command_routes, custom_format_routes, delay_profile_routes, episode_file_routes,
+    episode_routes, filesystem_routes, general_settings_routes, health_routes, history_routes,
     import_list_exclusion_routes, import_list_settings_routes, language_routes, log_routes,
     media_management_routes, naming_routes, parse_routes, provider_routes, quality_routes,
     queue_routes, release_profile_routes, release_routes, remote_path_mapping_routes,
@@ -100,6 +100,11 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/v5/calendar/{id}", routing::get(calendar_routes::get))
         .route("/api/v5/health", routing::get(health_routes::list))
         .route("/api/v5/system/status", routing::get(system_routes::status))
+        .route("/api/v5/system/backup", routing::get(backup_routes::list))
+        .route(
+            "/api/v5/system/backup/{id}",
+            routing::delete(backup_routes::delete),
+        )
         .route(
             "/api/v5/system/restart",
             routing::post(system_routes::restart),
