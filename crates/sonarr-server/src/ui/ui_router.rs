@@ -17,6 +17,7 @@ use crate::ui::exclusion_pages;
 use crate::ui::import_page;
 use crate::ui::list_sync_pages;
 use crate::ui::live_events;
+use crate::ui::manual_import_page;
 use crate::ui::naming_form;
 use crate::ui::other_pages;
 use crate::ui::page_frame;
@@ -45,6 +46,7 @@ const BUILT: &[&str] = &[
     "/activity/cleanup",
     "/wanted/missing",
     "/wanted/cutoffunmet",
+    "/wanted/import",
     "/settings",
     "/settings/mediamanagement",
     "/settings/general",
@@ -135,6 +137,10 @@ pub fn router(ui: UiState) -> Router {
             routing::get(wanted_pages::cutoff_unmet),
         )
         .route("/wanted/search", routing::post(wanted_pages::search))
+        .route(
+            "/wanted/import",
+            routing::get(manual_import_page::page).post(manual_import_page::submit),
+        )
         .route("/settings", routing::get(settings_pages::index))
         .route(
             "/settings/mediamanagement",

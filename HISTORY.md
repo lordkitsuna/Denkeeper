@@ -1211,3 +1211,11 @@ languages and group, in the mode asked for, with the import's placement
 grabbed episodes are in (D63). Tests: a copy and a move with no
 download, the history they leave, failures that name the files, and a
 blocked download imported by hand ending `imported`.
+
+## 2026-12-15: Manual import in the UI (cloud session)
+Wanted > Manual Import lists a folder's or a download's files with their
+decisions, each row's series, episodes, quality, language and group
+editable, Recheck and Import (D64); blocked or pending downloads on the
+queue link to it. Tests: episode codes, rows read back by index, and the
+page listing, rechecking, naming a wrong code, refusing a row without
+episodes and queuing the command.

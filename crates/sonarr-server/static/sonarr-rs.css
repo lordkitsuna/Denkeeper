@@ -540,3 +540,6 @@ table.list td input[type=text] { width: 100%; height: 30px; padding: 0 8px; bord
 .agenda-episode.unaired { border-left-color: var(--accent); }
 .agenda-time { min-width: 3.5em; color: var(--inkMuted); font-variant-numeric: tabular-nums; }
 .log-text { margin: 0; padding: 12px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--paperCard); color: var(--ink); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
+/* Manual import (D64): the folder field grows; selects in table rows. */
+.inline-form .grow { flex: 1; }
+table.list td select { height: 30px; max-width: 220px; padding: 0 6px; border: 1px solid var(--inputBorderColor); border-radius: 4px; background: var(--inputBackgroundColor); color: var(--ink); font: inherit; }

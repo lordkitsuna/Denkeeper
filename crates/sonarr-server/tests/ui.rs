@@ -81,6 +81,7 @@ fn app_with_ui(
         "RenameFiles",
         "ImportListSync",
         "MoveSeries",
+        "ManualImport",
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
     }
@@ -2768,4 +2769,174 @@ async fn backups_are_restored_after_asking(pool: PgPool) {
         "{}",
         restored.body
     );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn manual_import_lists_rechecks_and_queues(pool: PgPool) {
+    use sonarr_db::library::ExternalProvider;
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    add_series(&pool, "Possible Agents", true).await;
+    let series: i32 = sqlx::query_scalar("SELECT id FROM series")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    sonarr_db::library::set_series_external_id(
+        &mut connection,
+        series,
+        ExternalProvider::Tmdb,
+        &SHOW.to_string(),
+    )
+    .await
+    .unwrap();
+    drop(connection);
+    sonarr_metadata::refresh_series(&pool, &tmdb_client(&fake), series)
+        .await
+        .unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    let named = "Possible.Agents.S01E02.720p.HDTV.x264-GRP.mkv";
+    std::fs::write(format!("{root}/{named}"), b"video").unwrap();
+    std::fs::write(format!("{root}/mystery.mkv"), b"video").unwrap();
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+
+    let empty = signed_in(&app, "GET", "/wanted/import", &cookie, None).await;
+    assert_eq!(empty.status, StatusCode::OK);
+    assert!(empty.body.contains(r#"name="folder""#), "{}", empty.body);
+    let encoded: String = url::form_urlencoded::byte_serialize(root.as_bytes()).collect();
+    let page = signed_in(
+        &app,
+        "GET",
+        &format!("/wanted/import?folder={encoded}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains(named), "{}", page.body);
+    assert!(page.body.contains(r#"value="1x02""#), "{}", page.body);
+    assert!(page.body.contains("Unknown Series"), "{}", page.body);
+    let index_of = |body: &str, file: &str| {
+        let at = body.find(&format!(r#"value="{file}""#)).unwrap();
+        let name = &body[..at];
+        let start = name.rfind("relativePath_").unwrap() + "relativePath_".len();
+        name[start..].split('"').next().unwrap().to_owned()
+    };
+    let known = index_of(&page.body, named);
+    let unknown = index_of(&page.body, "mystery.mkv");
+    let form = |action: &str, mystery_episodes: &str, import_mystery: bool| {
+        let pair = |key: &str, value: &str| {
+            format!(
+                "{key}={}",
+                url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>()
+            )
+        };
+        let mut fields = vec![
+            pair("folder", &root),
+            pair("action", action),
+            pair("importMode", "copy"),
+            pair(&format!("path_{known}"), &format!("{root}/{named}")),
+            pair(&format!("relativePath_{known}"), named),
+            pair(&format!("import_{known}"), "on"),
+            pair(&format!("series_{known}"), &series.to_string()),
+            pair(&format!("episodes_{known}"), "1x02"),
+            pair(&format!("quality_{known}"), "4"),
+            pair(&format!("language_{known}"), "1"),
+            pair(&format!("path_{unknown}"), &format!("{root}/mystery.mkv")),
+            pair(&format!("relativePath_{unknown}"), "mystery.mkv"),
+            pair(&format!("series_{unknown}"), &series.to_string()),
+            pair(&format!("episodes_{unknown}"), mystery_episodes),
+            pair(&format!("quality_{unknown}"), "1"),
+            pair(&format!("language_{unknown}"), "1"),
+        ];
+        if import_mystery {
+            fields.push(pair(&format!("import_{unknown}"), "on"));
+        }
+        fields.join("&")
+    };
+
+    // Recheck: the mystery file, now for the series and 1x01.
+    let rechecked = signed_in(
+        &app,
+        "POST",
+        "/wanted/import",
+        &cookie,
+        Some(&form("recheck", "S01E01", false)),
+    )
+    .await;
+    assert_eq!(rechecked.status, StatusCode::OK, "{}", rechecked.body);
+    assert!(
+        !rechecked.body.contains("Unknown Series"),
+        "{}",
+        rechecked.body
+    );
+    assert!(
+        rechecked.body.contains(r#"value="1x01""#),
+        "{}",
+        rechecked.body
+    );
+    // A code the series doesn't have.
+    let wrong = signed_in(
+        &app,
+        "POST",
+        "/wanted/import",
+        &cookie,
+        Some(&form("recheck", "3x09", false)),
+    )
+    .await;
+    assert!(wrong.body.contains("has no episode 3x09"), "{}", wrong.body);
+    // Importing a checked row without episodes is refused.
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/wanted/import",
+        &cookie,
+        Some(&form("import", "", true)),
+    )
+    .await;
+    assert!(
+        refused
+            .body
+            .contains("Choose a series and episodes for: mystery.mkv"),
+        "{}",
+        refused.body
+    );
+
+    let queued = signed_in(
+        &app,
+        "POST",
+        "/wanted/import",
+        &cookie,
+        Some(&form("import", "1x01", true)),
+    )
+    .await;
+    assert_eq!(
+        queued.location.as_deref(),
+        Some("/system/tasks?queued=ManualImport"),
+        "{}",
+        queued.body
+    );
+    let body: Value = sqlx::query_scalar("SELECT body FROM commands WHERE name = 'ManualImport'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(body["importMode"], "copy");
+    let files = body["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2, "{body}");
+    // Rows come in the folder's order, which the disk decides.
+    let file = |path: String| {
+        files
+            .iter()
+            .find(|file| file["path"] == path)
+            .unwrap()
+            .clone()
+    };
+    let picked = file(format!("{root}/{named}"));
+    assert_eq!(picked["seriesId"], series);
+    assert_eq!(picked["quality"]["quality"]["id"], 4);
+    let mystery = file(format!("{root}/mystery.mkv"));
+    assert_eq!(mystery["episodeIds"].as_array().unwrap().len(), 1);
 }
