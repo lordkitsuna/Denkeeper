@@ -317,7 +317,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   D39), `src/nzbget/` (JSON-RPC, settings and validator, item mapping;
   D39), `src/deluge/` (web JSON RPC, settings and validator, item
   mapping; D80), `src/rtorrent/` (XML-RPC, settings and validator, item
-  mapping; D81), `src/nzb_fetch.rs` (fetching and checking NZBs),
+  mapping; D81), `src/blackhole/` (torrent and usenet blackholes, the
+  watch folder scan; D82), `src/nzb_fetch.rs` (fetching and checking NZBs),
   `src/remote_path.rs` (remote path mappings; D41),
   `src/settings_rules.rs` (shared host and URL base rules),
   `src/torrent_info.rs` (info hashes), `src/torrent_fetch.rs`;

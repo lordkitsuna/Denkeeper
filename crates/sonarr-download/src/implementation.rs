@@ -5,6 +5,7 @@ use serde_json::Value;
 use sonarr_provider::FieldDefinition;
 use sonarr_provider::SettingsFailure;
 
+use crate::blackhole;
 use crate::deluge;
 use crate::nzbget;
 use crate::qbittorrent;
@@ -106,12 +107,28 @@ const IMPLEMENTATIONS: &[Implementation] = &[
         validate: sabnzbd::validate,
     },
     Implementation {
+        implementation: "TorrentBlackhole",
+        implementation_name: "Torrent Blackhole",
+        config_contract: "TorrentBlackholeSettings",
+        protocol: DownloadProtocol::Torrent,
+        fields: blackhole::torrent_fields,
+        validate: blackhole::torrent_validate,
+    },
+    Implementation {
         implementation: "Transmission",
         implementation_name: "Transmission",
         config_contract: "TransmissionSettings",
         protocol: DownloadProtocol::Torrent,
         fields: transmission::fields,
         validate: transmission::validate,
+    },
+    Implementation {
+        implementation: "UsenetBlackhole",
+        implementation_name: "Usenet Blackhole",
+        config_contract: "UsenetBlackholeSettings",
+        protocol: DownloadProtocol::Usenet,
+        fields: blackhole::usenet_fields,
+        validate: blackhole::usenet_validate,
     },
 ];
 

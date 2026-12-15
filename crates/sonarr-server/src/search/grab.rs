@@ -110,7 +110,18 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
         validate_nzb(&file_name, &data).map_err(GrabError::Release)?;
         (DownloadSource::Nzb(data), String::new(), file_name)
     } else {
-        let source = fetch_source(&request.decision).await?;
+        // Upstream's `PreferTorrentFile`, asked of the first client (the
+        // torrent blackhole; D82).
+        let prefer_file = clients.first().is_some_and(|client| {
+            client_cache::download_client(
+                client.id,
+                &client.definition.implementation,
+                &client.definition.settings,
+                client.definition.remove_completed_downloads,
+            )
+            .is_ok_and(|connection| connection.prefers_torrent_file())
+        });
+        let source = fetch_source(&request.decision, prefer_file).await?;
         let hash = match &source {
             DownloadSource::Magnet(url) => info_hash_from_magnet(url),
             DownloadSource::TorrentFile(data) => info_hash_from_torrent(data),
@@ -295,10 +306,13 @@ fn seed_goal_of(settings: &NewznabSettings, full_season: bool) -> SeedGoal {
     }
 }
 
-/// Upstream's choice for torrents without `PreferTorrentFile`: the magnet
+/// Upstream's choice for torrents: without `PreferTorrentFile` the magnet
 /// when there is one, else the torrent file (following redirects, which
-/// may end at a magnet).
-async fn fetch_source(decision: &ReleaseDecision) -> Result<DownloadSource, GrabError> {
+/// may end at a magnet); with it the file first, the magnet if that fails.
+async fn fetch_source(
+    decision: &ReleaseDecision,
+    prefer_file: bool,
+) -> Result<DownloadSource, GrabError> {
     let release = &decision.release;
     let download_url = release
         .download_url
@@ -308,6 +322,16 @@ async fn fetch_source(decision: &ReleaseDecision) -> Result<DownloadSource, Grab
         .magnet_url
         .as_deref()
         .or(download_url.filter(|url| url.starts_with("magnet:")));
+    let file_url = download_url.filter(|url| !url.starts_with("magnet:"));
+    if prefer_file && let Some(url) = file_url {
+        match fetch_torrent(url).await {
+            Ok(source) => return Ok(source),
+            Err(error) if magnet.is_some() => {
+                tracing::debug!(%error, "torrent file unavailable; using the magnet");
+            }
+            Err(error) => return Err(GrabError::Release(error)),
+        }
+    }
     if let Some(magnet) = magnet {
         return Ok(DownloadSource::Magnet(magnet.to_owned()));
     }
@@ -329,20 +353,25 @@ async fn record(
     let decision = &request.decision;
     let release = &decision.release;
     let mut transaction = pool.begin().await?;
-    downloads::record_grab(
-        &mut transaction,
-        &Grab {
-            download_client_id: client.id,
-            download_id: download_id.to_owned(),
-            protocol: release.protocol.as_str().to_owned(),
-            title: release.title.clone(),
-            indexer: decision.indexer.clone(),
-            series_id: request.series_id,
-            episode_ids: request.episode_ids.clone(),
-            ambiguous: decision.ambiguous && !request.declared,
-        },
-    )
-    .await?;
+    // A blackhole gives no download id: nothing to track until its watch
+    // folder shows the result (upstream records the grab only; D82).
+    let tracked = !download_id.is_empty();
+    if tracked {
+        downloads::record_grab(
+            &mut transaction,
+            &Grab {
+                download_client_id: client.id,
+                download_id: download_id.to_owned(),
+                protocol: release.protocol.as_str().to_owned(),
+                title: release.title.clone(),
+                indexer: decision.indexer.clone(),
+                series_id: request.series_id,
+                episode_ids: request.episode_ids.clone(),
+                ambiguous: decision.ambiguous && !request.declared,
+            },
+        )
+        .await?;
+    }
     let parsed = decision.parsed.as_ref();
     let quality = parsed.map_or_else(|| json!({}), |parsed| json!(parsed.quality));
     let languages = if decision.languages.is_empty() {
@@ -357,7 +386,7 @@ async fn record(
         quality,
         languages,
         event_type: "grabbed",
-        download_id: Some(download_id.to_owned()),
+        download_id: tracked.then(|| download_id.to_owned()),
         data: Value::Object(history_data(request, client)),
     }
     .insert(&mut transaction)
@@ -412,7 +441,7 @@ async fn grab_notice(
     notice.download = Some(NoticeDownload {
         client: Some(client.definition.name.clone()),
         client_type: Some(client.definition.implementation.clone()),
-        download_id: Some(download_id.to_owned()),
+        download_id: Some(download_id.to_owned()).filter(|id| !id.is_empty()),
     });
     Ok(notice)
 }

@@ -7,6 +7,7 @@ use serde_json::Value;
 use sonarr_provider::SettingsFailure;
 
 use crate::DownloadClientError;
+use crate::blackhole::{Blackhole, BlackholeKind};
 use crate::deluge::Deluge;
 use crate::nzbget::Nzbget;
 use crate::qbittorrent::QBittorrent;
@@ -28,6 +29,7 @@ pub struct DownloadClient {
 
 /// One variant per implementation this build has.
 enum Inner {
+    Blackhole(Blackhole),
     Deluge(Deluge),
     Transmission(Transmission),
     QBittorrent(QBittorrent),
@@ -118,6 +120,7 @@ impl DownloadClient {
     /// directory).
     pub async fn items(&self) -> Result<Vec<DownloadClientItem>, DownloadClientError> {
         match self.inner.as_ref() {
+            Inner::Blackhole(client) => client.items().await,
             Inner::Deluge(client) => client.items().await,
             Inner::Transmission(client) => client.items().await,
             Inner::QBittorrent(client) => client.items().await,
@@ -139,6 +142,7 @@ impl DownloadClient {
     /// Where the client keeps downloads (D15's cleanup list).
     pub async fn folders(&self) -> Result<ClientFolders, DownloadClientError> {
         match self.inner.as_ref() {
+            Inner::Blackhole(client) => client.folders().await,
             Inner::Deluge(client) => client.folders().await,
             Inner::Transmission(client) => client.folders().await,
             Inner::QBittorrent(client) => client.folders().await,
@@ -156,6 +160,7 @@ impl DownloadClient {
     /// Adds a download; returns its download id.
     pub async fn add(&self, request: &AddRequest) -> Result<String, DownloadClientError> {
         match self.inner.as_ref() {
+            Inner::Blackhole(client) => client.add(request).await,
             Inner::Deluge(client) => client.add(request).await,
             Inner::Transmission(client) => client.add(request).await,
             Inner::QBittorrent(client) => client.add(request).await,
@@ -171,6 +176,10 @@ impl DownloadClient {
         data: RemoveData,
     ) -> Result<(), DownloadClientError> {
         match self.inner.as_ref() {
+            Inner::Blackhole(client) => {
+                client.remove(data == RemoveData::Delete)?;
+                self.delete_item_data(download_id).await
+            }
             Inner::Deluge(client) => client.remove(download_id, data == RemoveData::Delete).await,
             Inner::Transmission(client) => {
                 client.remove(download_id, data == RemoveData::Delete).await
@@ -221,6 +230,7 @@ impl DownloadClient {
     /// Moves the download to the post-import category, where the client has one.
     pub async fn mark_imported(&self, download_id: &str) -> Result<(), DownloadClientError> {
         match self.inner.as_ref() {
+            Inner::Blackhole(_) => Ok(()),
             Inner::Deluge(client) => client.mark_imported(download_id).await,
             Inner::Transmission(client) => client.mark_imported(download_id).await,
             Inner::QBittorrent(client) => client.mark_imported(download_id).await,
@@ -230,10 +240,18 @@ impl DownloadClient {
         }
     }
 
+    /// Upstream's `PreferTorrentFile`: the client wants the `.torrent` file
+    /// over a magnet (the torrent blackhole).
+    #[must_use]
+    pub fn prefers_torrent_file(&self) -> bool {
+        matches!(self.inner.as_ref(), Inner::Blackhole(client) if client.prefers_torrent_file())
+    }
+
     /// Upstream's `Test()`: what stops the client from working. Empty when
     /// it works.
     pub async fn test(&self) -> Vec<SettingsFailure> {
         match self.inner.as_ref() {
+            Inner::Blackhole(client) => client.test().await,
             Inner::Deluge(client) => client.test().await,
             Inner::Transmission(client) => client.test().await,
             Inner::QBittorrent(client) => client.test().await,
@@ -250,6 +268,20 @@ impl Inner {
         settings: &Map<String, Value>,
         remove_completed_downloads: bool,
     ) -> Result<Self, DownloadClientError> {
+        if implementation.eq_ignore_ascii_case("TorrentBlackhole") {
+            return Ok(Self::Blackhole(Blackhole::new(
+                BlackholeKind::Torrent,
+                settings,
+                remove_completed_downloads,
+            )?));
+        }
+        if implementation.eq_ignore_ascii_case("UsenetBlackhole") {
+            return Ok(Self::Blackhole(Blackhole::new(
+                BlackholeKind::Usenet,
+                settings,
+                remove_completed_downloads,
+            )?));
+        }
         if implementation.eq_ignore_ascii_case("Deluge") {
             return Ok(Self::Deluge(Deluge::new(
                 settings,

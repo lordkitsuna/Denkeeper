@@ -1951,3 +1951,26 @@ roxmltree (already used for NZBs), not a new crate.
   reduced to the folder existing).
 - The item's seed ratio is rTorrent's thousandths divided by 1000;
   upstream passes the thousandths through.
+
+## D82. Torrent and Usenet Blackhole (2026-12-15)
+Upstream's `TorrentBlackhole`, `UsenetBlackhole` and `ScanWatchFolder`.
+- Grabbing writes `<title>.torrent`, `<title>.nzb` or (with "Save Magnet
+  Files") `<title>.magnet` into the drop folder; a magnet without that is
+  refused, as upstream. The torrent blackhole prefers the `.torrent` file
+  over a magnet (upstream's `PreferTorrentFile`, asked of the first
+  candidate client), falling back to the magnet.
+- There's no download id: the grab is recorded in history without one and
+  nothing is tracked until the watch folder shows the result, as
+  upstream. A grab with an empty id no longer makes a tracked download.
+- The watch folder: its folders (not special ones) and video files
+  (upstream's extensions, not extras), with upstream's file filters; an
+  item is downloading until nothing in it changed for 30 seconds (a hash
+  of paths, write times and sizes), and isn't hashed again after an hour
+  unchanged. The category is upstream's fixed `sonarr`, so completed
+  items import though nothing tracked them. Ids are the name and its
+  time stamp; upstream also prefixes the client's name, which the client
+  doesn't know here (ids are per client already). Locked-file checks
+  (Windows) aren't ported.
+- Removing deletes the item's files (the only way, as upstream); the torrent
+  blackhole moves files only when "Read Only" is off.
+- The test: both folders exist and take a file.
