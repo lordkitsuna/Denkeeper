@@ -98,10 +98,20 @@ pub struct Show {
     pub network: Option<String>,
     /// Seasons with a name of their own: number and name.
     pub named_seasons: Vec<(i32, String)>,
+    pub actors: Vec<Actor>,
+}
+
+/// One of the cast (D73).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Actor {
+    pub name: String,
+    pub role: String,
+    /// The headshot's URL.
+    pub thumb: Option<String>,
 }
 
 /// One episode in an episode file's NFO.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct EpisodeDetails {
     pub id: i32,
     pub title: Option<String>,
@@ -110,7 +120,12 @@ pub struct EpisodeDetails {
     pub aired: Option<NaiveDate>,
     pub plot: Option<String>,
     pub tvdb_id: Option<String>,
+    pub tmdb_id: Option<String>,
     pub runtime: Option<i32>,
+    /// Only when it has votes, as upstream.
+    pub rating: Option<f64>,
+    /// The still's URL.
+    pub thumb: Option<String>,
 }
 
 fn date(value: Option<NaiveDate>) -> Option<String> {
@@ -179,6 +194,15 @@ pub fn series_nfo(show: &Show, settings: &KodiSettings) -> Option<String> {
             xml.element("enddate", Some(&ended));
         }
         xml.element("studio", show.network.as_deref());
+        for actor in &show.actors {
+            xml.open("actor");
+            xml.element("name", Some(&actor.name));
+            xml.element("role", Some(&actor.role));
+            if let Some(thumb) = &actor.thumb {
+                xml.element("thumb", Some(thumb));
+            }
+            xml.close("actor");
+        }
         for (number, name) in &show.named_seasons {
             xml.element_with(
                 "namedseason",
@@ -230,9 +254,9 @@ fn show_url(ids: &ShowIds) -> Option<String> {
 }
 
 /// An episode file's NFO: upstream's `EpisodeMetadata`, one
-/// `episodedetails` per episode. No episode images or ratings yet, so
-/// `thumb` is empty as upstream writes it then; no media info, so no
-/// `fileinfo`. `runtime` is beyond upstream (D71).
+/// `episodedetails` per episode. No media info, so no `fileinfo`. Beyond
+/// upstream: `runtime` (D71) and TMDB's episode id, the default when
+/// there's no TVDB id (D74).
 #[must_use]
 pub fn episode_nfo(
     episodes: &[EpisodeDetails],
@@ -260,13 +284,32 @@ pub fn episode_nfo(
                 Some(tvdb),
             );
         }
+        if let Some(tmdb) = &episode.tmdb_id {
+            if episode.tvdb_id.is_some() {
+                xml.element_with("uniqueid", &[("type", "tmdb")], Some(tmdb));
+            } else {
+                xml.element_with(
+                    "uniqueid",
+                    &[("type", "tmdb"), ("default", "true")],
+                    Some(tmdb),
+                );
+            }
+        }
         xml.element_with(
             "uniqueid",
             &[("type", "sonarr")],
             Some(&episode.id.to_string()),
         );
-        xml.element("thumb", None);
+        // Upstream: an empty `thumb` without an image, its URL when asked.
+        match &episode.thumb {
+            None => xml.element("thumb", None),
+            Some(url) if settings.episode_image_thumb => xml.element("thumb", Some(url)),
+            Some(_) => {}
+        }
         xml.element("watched", Some(if watched { "true" } else { "false" }));
+        if let Some(rating) = episode.rating {
+            xml.element("rating", Some(&rating.to_string()));
+        }
         xml.close("episodedetails");
     }
     Some(xml.finish())
@@ -296,6 +339,17 @@ fn without_extension(path: &str) -> &str {
     match path[name_start..].rfind('.') {
         Some(dot) if dot > 0 => &path[..name_start + dot],
         _ => path,
+    }
+}
+
+/// A season's poster in the series folder: `season01-poster.jpg`, or
+/// `season-specials-poster.jpg` for season 0 (upstream's names).
+#[must_use]
+pub fn season_poster_path(season_number: i32) -> String {
+    if season_number == 0 {
+        "season-specials-poster.jpg".to_owned()
+    } else {
+        format!("season{season_number:02}-poster.jpg")
     }
 }
 
@@ -333,6 +387,11 @@ mod tests {
             last_aired: NaiveDate::from_ymd_opt(2022, 3, 4),
             network: Some("Net".to_owned()),
             named_seasons: vec![(2, "The Return".to_owned())],
+            actors: vec![Actor {
+                name: "Lead Actor".to_owned(),
+                role: "Hero".to_owned(),
+                thumb: Some("https://img/lead.jpg".to_owned()),
+            }],
             ..Show::default()
         }
     }
@@ -359,6 +418,11 @@ mod tests {
   <premiered>2021-01-02</premiered>
   <enddate>2022-03-04</enddate>
   <studio>Net</studio>
+  <actor>
+    <name>Lead Actor</name>
+    <role>Hero</role>
+    <thumb>https://img/lead.jpg</thumb>
+  </actor>
   <namedseason number="2">The Return</namedseason>
 </tvshow>"#
         );
@@ -408,13 +472,17 @@ mod tests {
                 episode_number: 1,
                 aired: NaiveDate::from_ymd_opt(2021, 1, 2),
                 tvdb_id: Some("55".to_owned()),
+                tmdb_id: Some("1101".to_owned()),
                 runtime: Some(42),
+                rating: Some(8.1),
+                thumb: Some("https://img/still.jpg".to_owned()),
                 ..EpisodeDetails::default()
             },
             EpisodeDetails {
                 id: 8,
                 season_number: 1,
                 episode_number: 2,
+                tmdb_id: Some("1102".to_owned()),
                 ..EpisodeDetails::default()
             },
         ];
@@ -430,9 +498,10 @@ mod tests {
   <plot />
   <runtime>42</runtime>
   <uniqueid type="tvdb" default="true">55</uniqueid>
+  <uniqueid type="tmdb">1101</uniqueid>
   <uniqueid type="sonarr">7</uniqueid>
-  <thumb />
   <watched>true</watched>
+  <rating>8.1</rating>
 </episodedetails>
 <episodedetails>
   <title />
@@ -440,12 +509,22 @@ mod tests {
   <episode>2</episode>
   <aired />
   <plot />
+  <uniqueid type="tmdb" default="true">1102</uniqueid>
   <uniqueid type="sonarr">8</uniqueid>
   <thumb />
   <watched>true</watched>
 </episodedetails>"#
         );
         assert!(is_watched(&nfo));
+        let with_thumbs = KodiSettings {
+            episode_image_thumb: true,
+            ..settings()
+        };
+        let nfo = episode_nfo(&episodes[..1], false, &with_thumbs).unwrap();
+        assert!(
+            nfo.contains("<thumb>https://img/still.jpg</thumb>"),
+            "{nfo}"
+        );
         let off = KodiSettings {
             episode_metadata: false,
             ..settings()
@@ -464,6 +543,9 @@ mod tests {
             "Season 1.5/Show - S01E01-thumb.jpg"
         );
         assert_eq!(episode_nfo_path("Season 1.5/noext"), "Season 1.5/noext.nfo");
+        assert_eq!(season_poster_path(1), "season01-poster.jpg");
+        assert_eq!(season_poster_path(112), "season112-poster.jpg");
+        assert_eq!(season_poster_path(0), "season-specials-poster.jpg");
         assert!(own_season_name(2, "The Return"));
         assert!(!own_season_name(2, "Season 2"));
         assert!(!own_season_name(0, "Specials"));

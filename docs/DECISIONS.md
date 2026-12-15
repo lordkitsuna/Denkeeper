@@ -1778,3 +1778,17 @@ refresh now keeps what D71 lacked. Migration 46.
 - Views: `SeriesView.actors`, `SeasonView.images`, and on `EpisodeView`
   `images`, `ratings` and TMDB's episode id.
 - Not yet in the API: v5's season and episode `images` stay as they were.
+
+## D74. Cast, ratings, season posters and episode thumbs in Kodi files (2026-12-15)
+D73's data, written as upstream's `XbmcMetadata` does:
+- `tvshow.nfo`: an `actor` per cast member (`name`, `role`, `thumb` with
+  the headshot's URL).
+- Episode NFOs: `rating` when it has votes; `thumb` empty without a still,
+  the still's URL with "Episode Metadata Image Thumbs", else none, as
+  upstream. TMDB's episode id as a `uniqueid` (beyond upstream), the
+  default when there is no TVDB id.
+- Images, when not there yet: `season01-poster.jpg` /
+  `season-specials-poster.jpg` and `<episode name>-thumb.jpg` from TMDB's
+  original size. Fetched at refresh and rescan, which have the TMDB
+  client; an import writes NFOs only and its thumb comes with the next
+  refresh or rescan. A thumb follows a rename as the NFO does.
