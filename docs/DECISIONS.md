@@ -1551,3 +1551,31 @@ Upstream's v5 `ManualImportController` and `ManualImportService`.
 - `id` is upstream's `GetHashInt31` of the path (`upstream_hash`, shared
   with backup ids); `qualityWeight` (GET only) is the default definition's
   weight plus ten per `REAL` plus the version.
+
+## D63. Manual import: the `ManualImport` command (2026-12-15)
+Second part of manual import (D62 lists). Upstream's
+`ManualImportService.Execute`.
+- Body as upstream's command: `files` (`path`, `folderName`, `seriesId`,
+  `episodeIds`, `quality`, `languages`, `releaseGroup`, `indexerFlags`,
+  `downloadId`) and `importMode` (`auto`, `move`, `copy`).
+- Each file is imported at the episodes, quality, languages and release
+  group chosen, without the specifications (upstream imports what the
+  user picked as approved); unknown quality is parsed from the name, no
+  languages fall back to the name's, then the series' original language.
+  The import's own placement does the rest (D8, D28, D43): naming, season
+  folder, replaced files to the recycle bin, history, notices. A file not
+  there, or with no episodes, fails on its own; the command fails only
+  when no file imported, its message listing why.
+- Modes: `move` moves; `copy` copies (a hardlink when hardlinks are on);
+  `auto` uses the download's way (usenet moves, torrents hardlink or
+  copy) and moves a file no download holds. A file already inside the
+  series folder always moves (a rename in place).
+- With `downloadId`, history and notices carry the download, its
+  `download_files` row records the file, and once the grabbed episodes
+  (at least one) are all imported the download is `imported` with the
+  import-complete notice. Without one, history's source title is the
+  folder name, else the file's name, and `downloadId` is empty.
+- Not ported: deleting a download's output folder afterwards (upstream's
+  `ShouldDeleteFolder` for clients that can move files); leftovers show on
+  Activity > Cleanup (D15). The untracked import-complete event isn't
+  sent; each file's import notice is.

@@ -101,7 +101,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `RefreshMonitoredDownloads`, `RssSync`, the search commands,
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
     `ImportSonarr`, `CheckHealth`, `ImportListSync`, `MoveSeries`,
-    `CleanUpRecycleBin`, `Backup`).
+    `CleanUpRecycleBin`, `Backup`, `ManualImport`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
   - `src/series_adding.rs`: adding a series from TMDB details with the
     add choices, shared by `POST /api/v5/series` and the list sync.
@@ -141,8 +141,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     specifications per file), `transfer.rs` (hardlink or copy, move, via a
     `.partial~` name), `import_download.rs` (importing `importPending`
     downloads with `download_files` outcomes, named by the naming
-    settings; D8, D28, D43), `manual_import.rs` (manual import's listing
-    and reprocessing; D62), `disk_scan.rs`
+    settings; D8, D28, D43), `manual_import.rs` (manual import's listing,
+    reprocessing and the `ManualImport` command; D62, D63), `disk_scan.rs`
     (`RescanSeries`: files added and removed).
   - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a
     viewer), `ui_access.rs` (sessions, local addresses, external sign-in,

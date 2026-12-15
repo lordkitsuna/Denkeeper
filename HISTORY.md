@@ -1203,3 +1203,11 @@ with the episodes, quality and languages the user chose (D62).
 subfolder and an unknown file, a series' listing, reprocessing with
 chosen episodes and with only a season, a download's files from a
 blocked import, rejection reasons, relative paths, the id hash.
+
+## 2026-12-15: Manual import, the command (cloud session)
+`ManualImport` imports the files picked at the chosen episodes, quality,
+languages and group, in the mode asked for, with the import's placement
+(now usable without a download), and finishes a download once its
+grabbed episodes are in (D63). Tests: a copy and a move with no
+download, the history they leave, failures that name the files, and a
+blocked download imported by hand ending `imported`.

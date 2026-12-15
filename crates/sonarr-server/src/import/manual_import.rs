@@ -1,11 +1,14 @@
-//! Manual import's listing and reprocessing (upstream's
-//! `ManualImportService`; D62): the video files of a folder, a download
-//! or a series, each judged as an import would judge it, so the user can
-//! pick what to import and fix what was read wrong.
+//! Manual import (upstream's `ManualImportService`): the video files of a
+//! folder, a download or a series, each judged as an import would judge
+//! it, so the user can pick what to import and fix what was read wrong
+//! (D62); and the `ManualImport` command importing what was picked (D63).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
+use serde_json::Value;
+use sonarr_db::commands::{Command, CommandError, HandlerResult};
 use sonarr_db::downloads::{self, TrackedDownload};
 use sonarr_db::history;
 use sonarr_db::library::{self, StoredFile};
@@ -23,8 +26,12 @@ use sonarr_parser::title_parser::{clean_series_title, parse_path, parse_title};
 use crate::import::import_decision::{
     FileDecision, ImportContext, Outcome, decide_chosen, decide_file,
 };
-use crate::import::import_download::{free_space, release_type_name};
+use crate::import::import_download::{
+    Placement, download_mode, free_space, import_complete_notice, release_type_name,
+};
 use crate::import::media_files::{FoundFile, list_video_files};
+use crate::import::transfer::Mode;
+use crate::notifications::notice_builder;
 use crate::search::languages::original_language;
 use crate::search::profile_specs::file_quality;
 use crate::search::series_judge::{SeriesJudge, indexer_flags_of};
@@ -730,6 +737,319 @@ impl<'a> ManualImport<'a> {
         item.download_id = request.download_id.clone();
         Ok(Some(item))
     }
+}
+
+/// One file of a `ManualImport` command (upstream's `ManualImportFile`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ImportFile {
+    path: String,
+    folder_name: Option<String>,
+    series_id: i32,
+    episode_ids: Vec<i32>,
+    quality: Option<Value>,
+    languages: Option<Vec<Value>>,
+    release_group: Option<String>,
+    indexer_flags: i32,
+    download_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ImportBody {
+    files: Vec<ImportFile>,
+    /// Upstream's `ImportMode`: `auto`, `move` or `copy`.
+    import_mode: Option<String>,
+}
+
+/// What one tracked download gave in a command.
+struct DownloadImports {
+    tracked: TrackedDownload,
+    file_ids: Vec<i32>,
+    episode_ids: Vec<i32>,
+}
+
+impl ManualImport<'_> {
+    /// Imports one picked file. `Ok(Err(reason))` when it couldn't be.
+    async fn import_one(
+        &mut self,
+        file: &ImportFile,
+        mode: Option<Mode>,
+        tracked: Option<&TrackedDownload>,
+    ) -> Result<Result<i32, String>, sqlx::Error> {
+        if file.episode_ids.is_empty() {
+            return Ok(Err("No episodes chosen".to_owned()));
+        }
+        let path = PathBuf::from(&file.path);
+        let size = {
+            let path = path.clone();
+            tokio::task::spawn_blocking(move || std::fs::metadata(path).map(|meta| meta.len()))
+                .await
+                .ok()
+                .and_then(Result::ok)
+        };
+        let Some(size) = size.and_then(|size| i64::try_from(size).ok()) else {
+            return Ok(Err(format!("File not found: {}", file.path)));
+        };
+        let facts = match tracked {
+            Some(tracked) => Some(self.download_facts(tracked).await?),
+            None => None,
+        };
+        let pool = self.pool;
+        let naming = sonarr_db::naming_settings::naming_config(pool).await?;
+        let quality_titles = crate::naming_inputs::quality_titles(pool).await?;
+        let media = crate::media_settings::media_management(pool).await?;
+        let Some((_, season_folders)) = library::series_location(pool, file.series_id).await?
+        else {
+            return Ok(Err(format!("Series {} not found", file.series_id)));
+        };
+        let working_folders = self.working_folders.clone();
+        // Fresh: an earlier file of the command may have changed them.
+        self.series.remove(&file.series_id);
+        let Some(state) = self.series_state(file.series_id).await? else {
+            return Ok(Err(format!("Series {} not found", file.series_id)));
+        };
+        let judge = &state.judge;
+        let existing_file =
+            Path::new(&state.series_path) != path.as_path() && path.starts_with(&state.series_path);
+        let quality = file
+            .quality
+            .as_ref()
+            .and_then(file_quality)
+            .filter(|quality| quality.quality != Quality::UNKNOWN)
+            .unwrap_or_else(|| parse_quality(&file.path));
+        let chosen_languages: Vec<Language> = file
+            .languages
+            .iter()
+            .flatten()
+            .filter_map(|language| language.get("id")?.as_i64())
+            .filter_map(|id| Language::by_id(i32::try_from(id).ok()?))
+            .collect();
+        let languages = if chosen_languages.is_empty() {
+            let parsed = parse_languages(&file.path);
+            if parsed.iter().all(|language| *language == Language::UNKNOWN) {
+                vec![original_language(judge.info.original_language.as_deref())]
+            } else {
+                parsed
+            }
+        } else {
+            chosen_languages
+        };
+        let release_group = file
+            .release_group
+            .clone()
+            .filter(|group| !group.trim().is_empty())
+            .or_else(|| parse_release_group(&file.path));
+        let download_parsed = facts.as_ref().and_then(|facts| facts.parsed.clone());
+        let context = ImportContext {
+            judge,
+            files: &state.stored,
+            grabbed_episode_ids: &[],
+            download: download_parsed.as_ref(),
+            single_file: true,
+            free_space: None,
+            minimum_free_space: None,
+            indexer_flags: file.indexer_flags,
+            working_folders: &working_folders,
+        };
+        let found = FoundFile {
+            relative_path: path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path: path.clone(),
+            size,
+            modified: None,
+        };
+        // Upstream imports what the user picked without the specifications.
+        let mut decision = decide_chosen(
+            &context,
+            found,
+            &file.episode_ids,
+            quality,
+            languages,
+            release_group,
+        );
+        decision.outcome = Outcome::Approved;
+        decision.indexer_flags = file.indexer_flags;
+        // Upstream's `ImportMode.Auto`: a download's own way, else a move;
+        // a file already in the series folder always moves (a rename).
+        let mode = if existing_file {
+            Mode::Move
+        } else {
+            match mode {
+                Some(Mode::Copy) if media.copy_using_hardlinks => Mode::HardlinkOrCopy,
+                Some(mode) => mode,
+                None => tracked.map_or(Mode::Move, |tracked| {
+                    download_mode(tracked, media.copy_using_hardlinks)
+                }),
+            }
+        };
+        let source_title = tracked.map_or_else(
+            || {
+                file.folder_name
+                    .clone()
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| {
+                        path.file_stem()
+                            .map(|stem| stem.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    })
+            },
+            |tracked| tracked.view.title.clone(),
+        );
+        let placement = Placement {
+            tracked,
+            mode,
+            source_title,
+            judge,
+            series_path: &state.series_path,
+            season_folders,
+            naming: &naming,
+            quality_titles: &quality_titles,
+            download: download_parsed.as_ref(),
+            single_file: true,
+        };
+        let stored = state.stored.clone();
+        placement.import(pool, &decision, &stored).await
+    }
+}
+
+/// The `ManualImport` command (upstream's `ManualImportService.Execute`):
+/// each picked file placed and recorded as an import would, at the
+/// episodes, quality and languages chosen; a download whose grabbed
+/// episodes are all imported is then `imported` (D63).
+///
+/// # Errors
+/// A body without files, the database, or every file failing.
+pub async fn run_manual_import(pool: &PgPool, command: &Command) -> HandlerResult {
+    let body: ImportBody = sonarr_api::case_insensitive::from_value(command.body.clone())
+        .map_err(|error| CommandError::new(format!("Invalid ManualImport body: {error}")))?;
+    if body.files.is_empty() {
+        return Err(CommandError::new("ManualImport needs files".to_owned()));
+    }
+    let mode = match body
+        .import_mode
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("move") => Some(Mode::Move),
+        Some("copy") => Some(Mode::Copy),
+        _ => None,
+    };
+    let database = |error: sqlx::Error| CommandError::new(format!("Database error: {error}"));
+    let mut manual = ManualImport::load(pool).await.map_err(database)?;
+    let mut imported = 0;
+    let mut failures = Vec::new();
+    let mut by_download: Vec<DownloadImports> = Vec::new();
+    for file in &body.files {
+        let tracked = match file
+            .download_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+        {
+            Some(id) => downloads::tracked_download_by_download_id(pool, id)
+                .await
+                .map_err(database)?,
+            None => None,
+        };
+        match manual
+            .import_one(file, mode, tracked.as_ref())
+            .await
+            .map_err(database)?
+        {
+            Ok(file_id) => {
+                imported += 1;
+                tracing::info!(path = %file.path, file_id, "manually imported");
+                if let Some(tracked) = tracked {
+                    let index = by_download
+                        .iter()
+                        .position(|entry| entry.tracked.id == tracked.id)
+                        .unwrap_or_else(|| {
+                            by_download.push(DownloadImports {
+                                tracked,
+                                file_ids: Vec::new(),
+                                episode_ids: Vec::new(),
+                            });
+                            by_download.len() - 1
+                        });
+                    let entry = &mut by_download[index];
+                    entry.file_ids.push(file_id);
+                    entry.episode_ids.extend(file.episode_ids.iter().copied());
+                }
+            }
+            Err(reason) => {
+                tracing::warn!(path = %file.path, %reason, "manual import failed");
+                failures.push(format!("{}: {reason}", file.path));
+            }
+        }
+    }
+    for entry in by_download {
+        finish_download(pool, &entry).await.map_err(database)?;
+    }
+    let total = body.files.len();
+    if imported == 0 {
+        return Err(CommandError::new(format!(
+            "No files imported: {}",
+            failures.join("; ")
+        )));
+    }
+    Ok(Some(if failures.is_empty() {
+        format!("Manually imported {imported} files")
+    } else {
+        format!(
+            "Manually imported {imported} of {total} files; {}",
+            failures.join("; ")
+        )
+    }))
+}
+
+/// Upstream: a download whose grabbed episodes (at least one) were all
+/// imported is done, with the import-complete notice.
+async fn finish_download(pool: &PgPool, entry: &DownloadImports) -> Result<(), sqlx::Error> {
+    let tracked = &entry.tracked;
+    let mut episodes = entry.episode_ids.clone();
+    episodes.sort_unstable();
+    episodes.dedup();
+    if episodes.len() < tracked.episode_ids.len().max(1) {
+        return Ok(());
+    }
+    let Some(series_id) = tracked.series_id else {
+        downloads::set_import_outcome(pool, tracked.id, "imported", "ok", &[]).await?;
+        return Ok(());
+    };
+    let Some((series_path, _)) = library::series_location(pool, series_id).await? else {
+        return Ok(());
+    };
+    let stored = library::series_files(pool, series_id).await?;
+    let files: Vec<&StoredFile> = stored
+        .iter()
+        .filter(|file| entry.file_ids.contains(&file.id))
+        .collect();
+    let grabbed = history::grabbed_history(pool, &tracked.view.download_id).await?;
+    let client_type = downloads::download_client(pool, tracked.download_client_id)
+        .await?
+        .map(|client| client.definition.implementation);
+    let mut connection = pool.acquire().await?;
+    let mut transaction = sqlx::Connection::begin(&mut *connection).await?;
+    downloads::set_import_outcome(&mut *transaction, tracked.id, "imported", "ok", &[]).await?;
+    if !files.is_empty() {
+        let notice = import_complete_notice(
+            &mut transaction,
+            tracked,
+            series_id,
+            Path::new(&series_path),
+            &files,
+            &grabbed,
+            client_type,
+        )
+        .await?;
+        notice_builder::queue(&mut transaction, &notice).await?;
+    }
+    transaction.commit().await?;
+    tracing::info!(title = %tracked.view.title, "download imported by hand");
+    Ok(())
 }
 
 /// One item of `POST /manualimport`.

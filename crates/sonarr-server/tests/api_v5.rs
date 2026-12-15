@@ -353,6 +353,9 @@ fn app_with(pool: PgPool, tmdb: Option<Arc<TmdbClient>>, lifecycle: Lifecycle) -
     registry.register("MoveSeries", CommandFlags::default(), |_| async {
         Ok(None)
     });
+    registry.register("ManualImport", CommandFlags::default(), |_| async {
+        Ok(None)
+    });
     let config = Config::from_sources(None, |_| None).unwrap();
     sonarr_server::app::router(
         &config.server,
@@ -9234,5 +9237,220 @@ async fn manual_import_lists_a_downloads_files(pool: PgPool) {
     assert_eq!(
         item["quality"]["quality"]["name"], "HDTV-720p",
         "from the download"
+    );
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn manual_import_places_what_was_picked(pool: PgPool) {
+    use sonarr_server::import::manual_import::run_manual_import;
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    let library_folder = format!("{root}/tv/Possible Agents");
+    std::fs::create_dir_all(&library_folder).unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(&library_folder)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let episodes = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    let episode_id = |season: i64, number: i64| {
+        episodes
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|episode| episode["seasonNumber"] == season && episode["episodeNumber"] == number)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    std::fs::create_dir_all(format!("{root}/downloads")).unwrap();
+    let copied = format!("{root}/downloads/oddly.named.file.mkv");
+    let moved = format!("{root}/downloads/another.one.mkv");
+    std::fs::write(&copied, b"video two").unwrap();
+    std::fs::write(&moved, b"video three").unwrap();
+
+    // Copy: the chosen episode, quality and group; the source stays.
+    let message = run_manual_import(
+        &pool,
+        &command(
+            "ManualImport",
+            json!({"importMode": "copy", "files": [{
+                "path": copied,
+                "seriesId": show.series,
+                "episodeIds": [episode_id(2, 1)],
+                "quality": {"quality": {"id": 6}, "revision": {"version": 1, "real": 0}},
+                "languages": [{"id": 1}],
+                "releaseGroup": "PICKED",
+            }]}),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(message, "Manually imported 1 files");
+    assert!(
+        std::path::Path::new(&copied).exists(),
+        "a copy keeps the source"
+    );
+    // Auto with no download: a move.
+    run_manual_import(
+        &pool,
+        &command(
+            "ManualImport",
+            json!({"files": [{"path": moved, "seriesId": show.series, "episodeIds": [episode_id(2, 2)]}]}),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(!std::path::Path::new(&moved).exists(), "moved");
+
+    let files = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episodefile?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    let files = files.body.as_array().unwrap();
+    assert_eq!(files.len(), 3, "{files:?}");
+    let picked = files
+        .iter()
+        .find(|file| file["releaseGroup"] == "PICKED")
+        .unwrap();
+    assert_eq!(picked["quality"]["quality"]["id"], 6);
+    assert_eq!(picked["languages"][0]["id"], 1);
+    assert!(
+        picked["relativePath"]
+            .as_str()
+            .unwrap()
+            .starts_with("Season 2/"),
+        "{picked}"
+    );
+    let on_disk = format!(
+        "{library_folder}/{}",
+        picked["relativePath"].as_str().unwrap()
+    );
+    assert_eq!(std::fs::read(&on_disk).unwrap(), b"video two");
+    let history = send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v5/history/episode?episodeId={}&eventType=downloadFolderImported",
+            episode_id(2, 1)
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(history.body[0]["sourceTitle"], "oddly.named.file");
+    assert!(history.body[0]["downloadId"].is_null(), "{}", history.body);
+
+    // Nothing chosen, or a file that isn't there: the command fails.
+    let failed = run_manual_import(
+        &pool,
+        &command(
+            "ManualImport",
+            json!({"files": [
+                {"path": format!("{root}/gone.mkv"), "seriesId": show.series, "episodeIds": [episode_id(1, 3)]},
+                {"path": copied, "seriesId": show.series, "episodeIds": []},
+            ]}),
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert!(failed.message.contains("File not found"), "{failed:?}");
+    assert!(failed.message.contains("No episodes chosen"), "{failed:?}");
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn manual_import_finishes_a_blocked_download(pool: PgPool) {
+    use sonarr_server::import::manual_import::run_manual_import;
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    let library_folder = format!("{root}/tv/Possible Agents");
+    std::fs::create_dir_all(&library_folder).unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(&library_folder)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let release = "Possible.Agents.S01E02.720p.HDTV.x264-GRP";
+    std::fs::create_dir_all(format!("{root}/downloads/{release}")).unwrap();
+    let file = format!("{root}/downloads/{release}/episode.two.mkv");
+    std::fs::write(&file, b"video").unwrap();
+    let fake = transmission_support::FakeTransmission::start().await;
+    fake.with(|fake| {
+        let mut item = torrent("aaa", release, "tv-sonarr", 0);
+        item["downloadDir"] = json!(format!("{root}/downloads"));
+        fake.torrents = vec![item];
+    });
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient?skipTesting=true",
+        Some(transmission_client(fake.port, "")),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    sonarr_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    let record = &queue.body["records"][0];
+    assert_eq!(record["trackedDownloadState"], "importBlocked", "{record}");
+    let episode = record["episodeIds"][0].as_i64().unwrap();
+
+    run_manual_import(
+        &pool,
+        &command(
+            "ManualImport",
+            json!({"files": [{
+                "path": file,
+                "folderName": release,
+                "seriesId": show.series,
+                "episodeIds": [episode],
+                "downloadId": "AAA",
+            }]}),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    // A torrent: copied (or hardlinked), so it keeps seeding.
+    assert!(std::path::Path::new(&file).exists());
+    let queue = send(&app, "GET", "/api/v5/queue", None).await;
+    let state: Vec<&Value> = queue.body["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|record| &record["trackedDownloadState"])
+        .collect();
+    assert!(
+        state.iter().all(|state| *state == "imported"),
+        "{}",
+        queue.body
+    );
+    let history = send(
+        &app,
+        "GET",
+        &format!("/api/v5/history/episode?episodeId={episode}&eventType=downloadFolderImported"),
+        None,
+    )
+    .await;
+    assert_eq!(history.body[0]["downloadId"], "AAA");
+    assert_eq!(history.body[0]["sourceTitle"], release);
+    assert_eq!(
+        history.body[0]["data"]["downloadClientName"],
+        "Transmission"
     );
 }
