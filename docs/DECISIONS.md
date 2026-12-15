@@ -1705,3 +1705,19 @@ From the owner's gap list, first. Upstream's `ExtraService`,
   (upstream's `ExistingExtraFileService`), the v3-only `/extrafile` API (v5
   has none), and recycling extras when a disk scan finds an episode file
   gone (their rows go; the files stay).
+
+## D70. Metadata consumers: the provider API (2026-12-15)
+From the owner's gap list, second: metadata files, Kodi NFO first (the
+owner's Jellyfin rewrite reads only the NFOs). This step is upstream's
+`MetadataFactory` and v5's `MetadataController`; writing the files is D71.
+- Migration 45, `metadata_consumers` with `metadata_consumer_tags`, as the
+  connections' tables, plus `enable`. As upstream, which adds a definition
+  for every implementation on start, the Kodi definition ("Kodi (XBMC) /
+  Emby", `XbmcMetadata`) exists from the start, off, with upstream's
+  `XbmcMetadataSettings` defaults.
+- `/api/v5/metadata`: the shared provider routes (list, get, schema,
+  create, update, delete, test, testall, action); no bulk routes, as
+  upstream's v5 controller throws for them. `enable` is the resource's own
+  property; testing passes (nothing to reach).
+- Kodi is the only implementation for now; upstream's Roksbox, WDTV and
+  Plex consumers can follow.

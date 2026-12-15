@@ -206,7 +206,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `root_folder_routes.rs`, `parse_routes.rs` (`/api/v5/parse`, D21),
     `episode_routes.rs`, `episode_file_routes.rs` (D50), `provider_routes.rs` (generic provider routes) with
     `download_client_provider.rs`, `indexer_provider.rs` and
-    `connection_provider.rs` (D37), `queue_routes.rs`,
+    `connection_provider.rs` (D37), `metadata_provider.rs` (D70), `queue_routes.rs`,
     `release_routes.rs` (search and grab), `history_routes.rs`,
     `quality_routes.rs` (quality definitions and profiles),
     `delay_profile_routes.rs` (D38), `release_profile_routes.rs` (D40),
@@ -363,7 +363,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `src/profiles/`: quality definition, profile (with format scores),
     custom format, delay profile (D38) and release profile (D40) rows; `src/import_lists/`: import list rows (D45), exclusions (D46) and what
     the sync keeps: items, statuses, the clean library settings (D47); `src/connections/`: connection rows, the
-    notification outbox, notice data and announced health issues (D37);
+    notification outbox, notice data and announced health issues (D37); `src/metadata/`: metadata
+    consumer rows (D70);
     `src/save_provider_error.rs`.
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).
   - `migrations/`: embedded SQL migrations.
