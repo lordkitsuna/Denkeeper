@@ -210,8 +210,11 @@ pub async fn import_download(
         };
         match outcome {
             Outcome::Approved => {
+                let media = crate::media_settings::media_management(pool).await?;
                 let place = Placement {
-                    tracked,
+                    tracked: Some(tracked),
+                    mode: download_mode(tracked, media.copy_using_hardlinks),
+                    source_title: tracked.view.title.clone(),
                     judge: &judge,
                     series_path: &series_path,
                     season_folders,
@@ -313,7 +316,7 @@ pub async fn import_download(
 
 /// Upstream's `DownloadCompletedEvent` notice: every file the download
 /// gave, where it came from and where it went.
-async fn import_complete_notice(
+pub(crate) async fn import_complete_notice(
     connection: &mut sqlx::PgConnection,
     tracked: &TrackedDownload,
     series_id: i32,
@@ -369,24 +372,41 @@ pub(crate) fn free_space(series_path: &str) -> Option<i64> {
     i64::try_from(stats.f_bavail.saturating_mul(stats.f_frsize)).ok()
 }
 
+/// Upstream's `CopyUsingHardlinks`: a usenet download's files are moved;
+/// a torrent's keep seeding from a hardlink, else a copy (D54).
+pub(crate) fn download_mode(tracked: &TrackedDownload, copy_using_hardlinks: bool) -> Mode {
+    if tracked.protocol == "usenet" {
+        Mode::Move
+    } else if copy_using_hardlinks {
+        Mode::HardlinkOrCopy
+    } else {
+        Mode::Copy
+    }
+}
+
 /// Where and how an approved file goes.
-struct Placement<'a> {
-    tracked: &'a TrackedDownload,
-    judge: &'a SeriesJudge,
-    series_path: &'a str,
-    season_folders: bool,
-    naming: &'a NamingConfig,
-    quality_titles: &'a HashMap<i32, String>,
+pub(crate) struct Placement<'a> {
+    /// The download it comes from; `None` for a manual import of files no
+    /// download holds (D63).
+    pub tracked: Option<&'a TrackedDownload>,
+    pub mode: Mode,
+    /// History's source title: the download's title, or the file's name.
+    pub source_title: String,
+    pub judge: &'a SeriesJudge,
+    pub series_path: &'a str,
+    pub season_folders: bool,
+    pub naming: &'a NamingConfig,
+    pub quality_titles: &'a HashMap<i32, String>,
     /// The download's title, parsed, and whether it holds one video file
     /// (for the scene name).
-    download: Option<&'a ParsedEpisodeInfo>,
-    single_file: bool,
+    pub download: Option<&'a ParsedEpisodeInfo>,
+    pub single_file: bool,
 }
 
 impl Placement<'_> {
     /// Places and records the file. `Ok(Err(reason))` when the file couldn't
     /// be placed (the download is blocked with that reason).
-    async fn import(
+    pub(crate) async fn import(
         &self,
         pool: &PgPool,
         decision: &FileDecision,
@@ -412,15 +432,7 @@ impl Placement<'_> {
             )));
         }
         let media = crate::media_settings::media_management(pool).await?;
-        // Upstream's `CopyUsingHardlinks`: torrents keep seeding from a
-        // hardlink, else a copy (D54).
-        let mode = if self.tracked.protocol == "usenet" {
-            Mode::Move
-        } else if media.copy_using_hardlinks {
-            Mode::HardlinkOrCopy
-        } else {
-            Mode::Copy
-        };
+        let mode = self.mode;
         let bin = media.recycle_bin.clone();
         let series_folder = std::path::PathBuf::from(&self.series_path);
         let source = decision.file.path.clone();
@@ -592,9 +604,12 @@ impl Placement<'_> {
                 })
                 .collect(),
         };
-        let client = downloads::download_client(pool, tracked.download_client_id)
-            .await?
-            .map(|client| client.definition.implementation);
+        let client = match tracked {
+            Some(tracked) => downloads::download_client(pool, tracked.download_client_id)
+                .await?
+                .map(|client| client.definition.implementation),
+            None => None,
+        };
         let client_type = client.clone();
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
@@ -643,7 +658,7 @@ impl Placement<'_> {
         put("downloadClient", client);
         put(
             "downloadClientName",
-            Some(tracked.download_client_name.clone()),
+            tracked.map(|tracked| tracked.download_client_name.clone()),
         );
         put("releaseGroup", release_group.clone());
         put("customFormatScore", Some(decision.format_score.to_string()));
@@ -653,26 +668,28 @@ impl Placement<'_> {
         NewHistory {
             series_id: self.judge.info.id,
             episode_ids: decision.episode_ids(),
-            source_title: tracked.view.title.clone(),
+            source_title: self.source_title.clone(),
             quality,
             languages: languages.clone(),
             event_type: "downloadFolderImported",
-            download_id: Some(tracked.view.download_id.clone()),
+            download_id: tracked.map(|tracked| tracked.view.download_id.clone()),
             data: Value::Object(data),
         }
         .insert(&mut transaction)
         .await?;
-        downloads::set_download_file(
-            &mut transaction,
-            &file_row(
-                tracked,
-                &decision.file,
-                "imported",
-                Some(file_id),
-                Vec::new(),
-            ),
-        )
-        .await?;
+        if let Some(tracked) = tracked {
+            downloads::set_download_file(
+                &mut transaction,
+                &file_row(
+                    tracked,
+                    &decision.file,
+                    "imported",
+                    Some(file_id),
+                    Vec::new(),
+                ),
+            )
+            .await?;
+        }
         let mut notice = notice_builder::series_notice(
             &mut transaction,
             Event::Download,
@@ -708,17 +725,19 @@ impl Placement<'_> {
             .iter()
             .map(|old| notice_builder::stored_notice_file(series_path, old))
             .collect();
-        notice.release = Some(NoticeRelease {
-            title: tracked.view.title.clone(),
-            indexer: tracked.indexer.clone(),
-            size: tracked.view.total_size,
-            ..NoticeRelease::default()
-        });
-        notice.download = Some(NoticeDownload {
-            client: Some(tracked.download_client_name.clone()),
-            client_type: client_type.clone(),
-            download_id: Some(tracked.view.download_id.clone()),
-        });
+        if let Some(tracked) = tracked {
+            notice.release = Some(NoticeRelease {
+                title: tracked.view.title.clone(),
+                indexer: tracked.indexer.clone(),
+                size: tracked.view.total_size,
+                ..NoticeRelease::default()
+            });
+            notice.download = Some(NoticeDownload {
+                client: Some(tracked.download_client_name.clone()),
+                client_type: client_type.clone(),
+                download_id: Some(tracked.view.download_id.clone()),
+            });
+        }
         notice_builder::queue(&mut transaction, &notice).await?;
         // Upstream's `EpisodeFileDeletedEvent` with reason `Upgrade`, one per
         // replaced file that still covered an episode.
