@@ -2039,3 +2039,21 @@ HISTORY.md keep the old name and paths as they were written.
   checksums are recorded).
 - The GitHub repository is still `lordkitsuna/sonarr-rs`; renaming it is the
   owner's (GitHub redirects the old address).
+
+## D86. The Ember theme (2026-12-15)
+The web UI follows the Foxden brand guide (its "Ember" design system), so
+the two projects look like one family.
+- Colours, radii, shadows, type and motion are the guide's tokens, named as
+  it names them (`--bg`, `--accent`, `--on-accent`, ...). The stylesheet's
+  own role names now point at them; Sonarr's palette is gone.
+- Dark only, as Ember is: the light/dark switch and its script are
+  removed. The v5 UI settings' `theme` value is still stored for clients.
+- The guide's rules: one gradient button per view (`.button.primary`),
+  dark text on orange, warm greys only, `accent-wash` for the current nav
+  section and `accent` for the current page, a 2px amber focus ring, Inter
+  at 15px, 0.15s colour changes, and none with reduced motion.
+- The mark is a placeholder built as the guide asks for Denkeeper: Foxden's
+  construction (a flat shape in the gradient on a `bg-raised` rounded
+  square, cream accent, dark `on-accent` detail) with its own silhouette, a
+  den with fox ears and a keyhole in the entrance. It is also the favicon.
+  The final mark, wordmark and favicon set are still to be designed.

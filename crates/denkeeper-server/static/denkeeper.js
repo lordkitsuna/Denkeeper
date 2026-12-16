@@ -2,42 +2,7 @@
 "use strict";
 
 (function () {
-  const root = document.documentElement;
-
-  // Theme: "light", "dark", or unset to follow the system.
-  function storedTheme() {
-    try {
-      return localStorage.getItem("denkeeper-theme");
-    } catch {
-      return null;
-    }
-  }
-  function applyTheme(theme) {
-    if (theme === "light" || theme === "dark") {
-      root.dataset.theme = theme;
-    } else {
-      delete root.dataset.theme;
-    }
-  }
-  applyTheme(storedTheme());
-
   document.addEventListener("DOMContentLoaded", function () {
-    const themeButton = document.getElementById("theme-toggle");
-    if (themeButton) {
-      themeButton.addEventListener("click", function () {
-        const dark = root.dataset.theme
-          ? root.dataset.theme === "dark"
-          : window.matchMedia("(prefers-color-scheme: dark)").matches;
-        const next = dark ? "light" : "dark";
-        applyTheme(next);
-        try {
-          localStorage.setItem("denkeeper-theme", next);
-        } catch {
-          // Private windows may refuse storage; the choice lasts this page.
-        }
-      });
-    }
-
     const sidebarButton = document.getElementById("sidebar-toggle");
     if (sidebarButton) {
       sidebarButton.addEventListener("click", function () {

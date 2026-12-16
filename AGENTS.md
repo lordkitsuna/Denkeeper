@@ -188,7 +188,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `other_pages.rs`
     (home, not-built pages, 404).
   - `templates/`: askama templates (`base.html` is the layout); `static/`:
-    the stylesheet (upstream's palette), script and logo.
+    the stylesheet (Foxden's Ember tokens, D86), script and logo.
   - `src/logs/`: log files and `archive.log.zst` (D33): `zstd_frames.rs`,
     `log_archive.rs`, `log_files.rs` (list, read, `ArchiveLogFiles`).
   - `src/sonarr_import/`: importing a Sonarr database (D35):
