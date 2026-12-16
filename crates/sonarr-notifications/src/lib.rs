@@ -8,6 +8,7 @@ mod discord_messages;
 mod events;
 mod http;
 mod implementation;
+mod media_browser;
 mod notice;
 mod telegram;
 mod upstream_message;

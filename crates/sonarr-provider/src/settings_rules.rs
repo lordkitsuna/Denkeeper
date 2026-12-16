@@ -1,9 +1,9 @@
-//! Rules upstream's download client validators share (`IsValidHost`,
+//! Rules upstream's provider validators share (`IsValidHost`,
 //! `ValidUrlBase`).
 
 /// Upstream's `IsValidHost`: a name of `[-_a-z0-9.]`, or an IP address
 /// (IPv6 in brackets or bare).
-pub(crate) fn is_valid_host(host: &str) -> bool {
+pub fn is_valid_host(host: &str) -> bool {
     if !host.is_empty()
         && host
             .chars()
@@ -19,7 +19,7 @@ pub(crate) fn is_valid_host(host: &str) -> bool {
 }
 
 /// Upstream's URL base rule `^(?!\/?https?://[-_a-z0-9.]+)`, case-insensitive.
-pub(crate) fn starts_with_http_url(url_base: &str) -> bool {
+pub fn starts_with_http_url(url_base: &str) -> bool {
     let lower = url_base.to_ascii_lowercase();
     let rest = lower.strip_prefix('/').unwrap_or(&lower);
     let after = rest

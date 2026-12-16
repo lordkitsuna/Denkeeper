@@ -14,7 +14,6 @@ mod qbittorrent;
 mod remote_path;
 mod rtorrent;
 mod sabnzbd;
-mod settings_rules;
 mod torrent_fetch;
 mod torrent_info;
 mod transmission;

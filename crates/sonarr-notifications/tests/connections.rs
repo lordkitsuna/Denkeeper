@@ -1,11 +1,11 @@
-//! Discord, Telegram and Webhook against a fake receiver.
+//! Discord, Emby / Jellyfin, Telegram and Webhook against a fake receiver.
 #![allow(clippy::unwrap_used)]
 
 mod support;
 
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
-use sonarr_notifications::Connection;
+use sonarr_notifications::{Connection, Event, Notice, NoticeSeries};
 use support::FakeReceiver;
 
 fn settings(value: Value) -> Map<String, Value> {
@@ -126,4 +126,79 @@ async fn telegram_test_sends_the_bot_an_html_message() {
         "{}",
         failures[0].message
     );
+}
+
+fn media_browser(fake: &FakeReceiver, notify: bool) -> Connection {
+    Connection::new(
+        "MediaBrowser",
+        &settings(json!({
+            "host": "127.0.0.1", "port": fake.port, "apiKey": "key", "notify": notify,
+            "updateLibrary": true, "mapFrom": "/tv", "mapTo": "/media/tv"
+        })),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn emby_notifies_then_updates_the_mapped_series_folder() {
+    let fake = FakeReceiver::start().await;
+    let mut notice = Notice::new(Event::Download);
+    notice.series = Some(NoticeSeries {
+        title: "Show".to_owned(),
+        path: "/tv/Show".to_owned(),
+        year: 2020,
+        series_type: "standard".to_owned(),
+        ..NoticeSeries::default()
+    });
+    assert!(
+        media_browser(&fake, true)
+            .send_notice(&notice, "sonarr-rs")
+            .await
+            .unwrap()
+    );
+    let received = fake.received();
+    let calls: Vec<(&str, &str)> = received
+        .iter()
+        .map(|request| (request.method.as_str(), request.path.as_str()))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("POST", "/Notifications/Admin"),
+            ("GET", "/Items"),
+            ("POST", "/Library/Media/Updated")
+        ]
+    );
+    assert_eq!(received[0].body["Name"], "sonarr-rs - Episode Downloaded");
+    assert_eq!(received[0].headers["x-mediabrowser-token"], "key");
+    assert_eq!(
+        received[0].headers["authorization"],
+        "MediaBrowser Token=\"key\""
+    );
+    assert_eq!(
+        received[2].body,
+        json!({"Updates": [{"Path": "/media/tv/Show", "UpdateType": "Created"}]})
+    );
+
+    notice.event = Event::Grab;
+    assert!(
+        !media_browser(&fake, false)
+            .send_notice(&notice, "sonarr-rs")
+            .await
+            .unwrap(),
+        "a grab with notifications off does nothing"
+    );
+}
+
+#[tokio::test]
+async fn an_emby_test_names_the_api_key_when_refused() {
+    let fake = FakeReceiver::start().await;
+    assert!(media_browser(&fake, true).test().await.is_empty());
+    let paths: Vec<String> = fake.received().into_iter().map(|r| r.path).collect();
+    assert_eq!(paths, ["/System/Configuration", "/Notifications/Admin"]);
+    fake.answer(StatusCode::UNAUTHORIZED);
+    let failures = media_browser(&fake, false).test().await;
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].property_name, "ApiKey");
+    assert_eq!(failures[0].message, "API Key is invalid");
 }

@@ -11,7 +11,7 @@ use sonarr_provider::SelectOption;
 use sonarr_provider::SettingsFailure;
 use sonarr_provider::ValueKind;
 
-use crate::settings_rules::{is_valid_host, starts_with_http_url};
+use sonarr_provider::settings_rules::{is_valid_host, starts_with_http_url};
 
 /// Upstream's `TransmissionSettings`, read from the stored field values.
 #[derive(Clone, Deserialize)]

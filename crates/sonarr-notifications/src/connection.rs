@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use sonarr_provider::SettingsFailure;
 
 use crate::notice::Notice;
-use crate::{discord, discord_messages, telegram, webhook, webhook_messages};
+use crate::{discord, discord_messages, media_browser, telegram, webhook, webhook_messages};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionError {
@@ -24,6 +24,8 @@ pub enum ConnectionError {
 #[derive(Debug, Clone)]
 pub enum Connection {
     Discord(Map<String, Value>),
+    /// Emby / Jellyfin.
+    MediaBrowser(Map<String, Value>),
     /// The settings and the Bot API's address.
     Telegram(Map<String, Value>, String),
     Webhook(Map<String, Value>),
@@ -40,6 +42,7 @@ impl Connection {
     ) -> Result<Self, ConnectionError> {
         match implementation.to_ascii_lowercase().as_str() {
             "discord" => Ok(Self::Discord(settings.clone())),
+            "mediabrowser" => Ok(Self::MediaBrowser(settings.clone())),
             "telegram" => Ok(Self::Telegram(
                 settings.clone(),
                 telegram::API_BASE.to_owned(),
@@ -75,6 +78,7 @@ impl Connection {
                     .await,
                 )
             }
+            Self::MediaBrowser(settings) => return media_browser::test(settings).await,
             Self::Telegram(settings, base) => {
                 let sent = telegram::send(
                     base,
@@ -123,6 +127,9 @@ impl Connection {
                 discord_messages::message(settings, notice, instance_name),
                 self,
             ),
+            Self::MediaBrowser(settings) => {
+                return media_browser::send_notice(settings, notice).await;
+            }
             Self::Telegram(settings, _) => {
                 (telegram::message(settings, notice, instance_name), self)
             }
@@ -142,6 +149,9 @@ impl Connection {
     pub async fn send(&self, payload: &Value) -> Result<(), ConnectionError> {
         match self {
             Self::Discord(settings) => discord::send(settings, payload).await,
+            Self::MediaBrowser(_) => Err(ConnectionError::Settings(
+                "Emby / Jellyfin sends notices, not payloads".to_owned(),
+            )),
             Self::Telegram(settings, base) => telegram::send(base, settings, payload).await,
             Self::Webhook(settings) => webhook::send(settings, payload).await,
         }
