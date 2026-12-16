@@ -1408,3 +1408,9 @@ rescan after refresh as the settings say (D93). Tests: permissions,
 groups, dates, missing and empty folders, the rescan rule, and through the
 API a scan making the series folder, an import dated and chmodded, and
 empty folders removed by a scan and a delete.
+
+## 2026-12-16: Media management decisions (cloud session)
+Season pack upgrades, the free space check when grabbing and "Episode
+Title Required" follow the media management settings (D94). Tests: the
+season pack modes, the free space rule and its messages, and a TBA title
+holding an import while the naming format needs the title.

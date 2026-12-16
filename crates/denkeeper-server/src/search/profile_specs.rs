@@ -43,6 +43,8 @@ pub struct SeriesFacts<'a> {
     /// Each episode's latest history event.
     pub history: &'a HashMap<i32, LatestEvent>,
     pub propers: ProperDownloadTypes,
+    /// The media management settings' season pack upgrade rule (D94).
+    pub season_pack_upgrade: crate::media_settings::SeasonPackUpgrade,
 }
 
 /// An episode's latest history event, as the history spec reads it.
@@ -340,8 +342,8 @@ fn upgrade_disk(
             })
             .count();
         let upgraded = missing + upgradable;
-        // Upstream's default season pack upgrade mode, "all" (D24).
-        if upgraded == total {
+        let rule = facts.season_pack_upgrade;
+        if rule.allows(upgraded, total) {
             return None;
         }
         #[expect(clippy::cast_precision_loss, reason = "episode counts")]
@@ -349,8 +351,10 @@ fn upgrade_disk(
         return Some((
             "diskNotUpgrade",
             format!(
-                "Season pack does not meet the upgrade criteria. Upgradable: {upgraded}/{total} ({}%), Mode: All, Threshold: 100%",
-                trim_percentage(percentage)
+                "Season pack does not meet the upgrade criteria. Upgradable: {upgraded}/{total} ({}%), Mode: {}, Threshold: {}%",
+                trim_percentage(percentage),
+                rule.mode,
+                trim_percentage(rule.threshold)
             ),
         ));
     }
@@ -738,6 +742,7 @@ mod tests {
         groups: HashMap<i32, String>,
         queued: Vec<Queued>,
         history: HashMap<i32, LatestEvent>,
+        season_pack: crate::media_settings::SeasonPackUpgrade,
     }
 
     impl World {
@@ -772,6 +777,10 @@ mod tests {
                 groups: HashMap::from([(10, "GRP".to_owned())]),
                 queued: Vec::new(),
                 history: HashMap::new(),
+                season_pack: crate::media_settings::SeasonPackUpgrade {
+                    mode: "All",
+                    threshold: 100.0,
+                },
             }
         }
 
@@ -811,6 +820,7 @@ mod tests {
                 queued: &self.queued,
                 history: &self.history,
                 propers: ProperDownloadTypes::PreferAndUpgrade,
+                season_pack_upgrade: self.season_pack,
             };
             let subject = Subject {
                 quality,
@@ -931,6 +941,10 @@ mod tests {
             queued: &world.queued,
             history: &world.history,
             propers: ProperDownloadTypes::PreferAndUpgrade,
+            season_pack_upgrade: crate::media_settings::SeasonPackUpgrade {
+                mode: "All",
+                threshold: 100.0,
+            },
         };
         let quality = model(Quality::BLURAY_720P, 1);
         let subject = Subject {
@@ -996,6 +1010,23 @@ mod tests {
         assert_eq!(
             world.judge(Quality::BLURAY_720P, 3000, &[1, 2], true),
             Vec::<&str>::new()
+        );
+        let mut any = World::new();
+        any.season_pack.mode = "Any";
+        assert_eq!(
+            any.judge(Quality::BLURAY_720P, 5000, &[1, 2, 3], true),
+            Vec::<&str>::new(),
+            "Any: one upgradable episode is enough"
+        );
+        let mut threshold = World::new();
+        threshold.season_pack = crate::media_settings::SeasonPackUpgrade {
+            mode: "Threshold",
+            threshold: 60.0,
+        };
+        assert_eq!(
+            threshold.judge(Quality::BLURAY_720P, 5000, &[1, 2, 3], true),
+            Vec::<&str>::new(),
+            "2 of 3 is over 60%"
         );
     }
 

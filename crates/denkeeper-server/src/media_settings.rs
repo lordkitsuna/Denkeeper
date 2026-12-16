@@ -32,3 +32,94 @@ pub fn propers(settings: &MediaManagementSettingsResource) -> ProperDownloadType
         _ => ProperDownloadTypes::PreferAndUpgrade,
     }
 }
+
+/// Upstream's `SeasonPackUpgradeType` with its threshold: when a season
+/// pack may replace files already there (D94).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SeasonPackUpgrade {
+    /// `All`, `Threshold` or `Any`, as upstream's message names it.
+    pub mode: &'static str,
+    /// The configured threshold, in percent.
+    pub threshold: f64,
+}
+
+impl SeasonPackUpgrade {
+    /// Whether `upgraded` of `total` episodes (missing ones count) is
+    /// enough.
+    #[must_use]
+    pub fn allows(&self, upgraded: usize, total: usize) -> bool {
+        if self.mode == "Any" {
+            return upgraded > 0;
+        }
+        let needed = if self.mode == "All" {
+            100.0
+        } else {
+            self.threshold
+        };
+        #[expect(clippy::cast_precision_loss, reason = "episode counts")]
+        let percentage = upgraded as f64 / total as f64 * 100.0;
+        percentage >= needed
+    }
+}
+
+/// `seasonPackUpgrade` and its threshold as the decisions read them.
+#[must_use]
+pub fn season_pack_upgrade(settings: &MediaManagementSettingsResource) -> SeasonPackUpgrade {
+    SeasonPackUpgrade {
+        mode: match settings.season_pack_upgrade.as_str() {
+            "any" => "Any",
+            "threshold" => "Threshold",
+            _ => "All",
+        },
+        threshold: settings.season_pack_upgrade_threshold,
+    }
+}
+
+/// Upstream's `ParseUserRejectedExtensions`: `.ext` per comma-separated
+/// entry, lower case.
+#[must_use]
+pub fn rejected_extensions(settings: &MediaManagementSettingsResource) -> Vec<String> {
+    settings
+        .user_rejected_extensions
+        .split(',')
+        .map(|extension| extension.trim().trim_start_matches('.').to_lowercase())
+        .filter(|extension| !extension.is_empty())
+        .map(|extension| format!(".{extension}"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn season_packs_upgrade_by_mode() {
+        let all = SeasonPackUpgrade {
+            mode: "All",
+            threshold: 50.0,
+        };
+        assert!(!all.allows(2, 3));
+        assert!(all.allows(3, 3));
+        let any = SeasonPackUpgrade {
+            mode: "Any",
+            threshold: 100.0,
+        };
+        assert!(any.allows(1, 10));
+        assert!(!any.allows(0, 10));
+        let threshold = SeasonPackUpgrade {
+            mode: "Threshold",
+            threshold: 60.0,
+        };
+        assert!(threshold.allows(6, 10));
+        assert!(!threshold.allows(5, 10));
+    }
+
+    #[test]
+    fn rejected_extensions_read_as_upstream() {
+        let settings = MediaManagementSettingsResource {
+            user_rejected_extensions: " .EXE, lnk,,  ".to_owned(),
+            ..MediaManagementSettingsResource::default()
+        };
+        assert_eq!(rejected_extensions(&settings), [".exe", ".lnk"]);
+    }
+}

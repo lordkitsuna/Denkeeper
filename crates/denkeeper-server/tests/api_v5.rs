@@ -11043,3 +11043,81 @@ async fn media_management_shapes_files_and_folders(pool: PgPool) {
         "the season folder emptied by the delete goes"
     );
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_tba_episode_title_holds_the_import_while_the_name_needs_it(pool: PgPool) {
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(format!("{root}/tv/Possible Agents"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE episodes SET title = 'TBA', air_date_utc = now() - interval '1 hour'
+         WHERE series_id = $1 AND display_season_number = 1 AND display_episode_number = 3",
+    )
+    .bind(show.series)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let release = "Possible.Agents.S01E03.720p.HDTV.x264-GRP";
+    std::fs::create_dir_all(format!("{root}/downloads/{release}")).unwrap();
+    std::fs::write(
+        format!("{root}/downloads/{release}/{release}.mkv"),
+        b"video",
+    )
+    .unwrap();
+    let rejections = || async {
+        send(
+            &app,
+            "GET",
+            &format!("/api/v5/manualimport?folder={root}/downloads"),
+            None,
+        )
+        .await
+        .body[0]["rejections"]
+            .clone()
+    };
+    assert_eq!(
+        rejections().await,
+        json!([]),
+        "the name doesn't use the title yet"
+    );
+
+    let mut naming = send(&app, "GET", "/api/v5/settings/naming", None)
+        .await
+        .body;
+    naming["renameEpisodes"] = json!(true);
+    naming["standardEpisodeFormat"] =
+        json!("{Series Title} - S{season:00}E{episode:00} - {Episode Title}");
+    let saved = send(&app, "PUT", "/api/v5/settings/naming/1", Some(naming)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let held = rejections().await;
+    assert_eq!(held[0]["reason"], "titleTba", "{held}");
+    assert_eq!(
+        held[0]["message"],
+        "Episode has a TBA title and recently aired"
+    );
+    assert_eq!(held[0]["type"], "temporary");
+
+    let mut settings = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    settings["episodeTitleRequired"] = json!("bulkSeasonReleases");
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(settings),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    assert_eq!(
+        rejections().await,
+        json!([]),
+        "one episode airing alone isn't a bulk release"
+    );
+}
