@@ -2,7 +2,8 @@
 //! conditions as jsonb in
 //! `denkeeper_profiles::custom_format::StoredSpecification`'s shape.
 
-use denkeeper_profiles::custom_format::{CustomFormat, FormatLibrary, StoredSpecification};
+use denkeeper_profiles::Library;
+use denkeeper_profiles::custom_format::{CustomFormat, StoredSpecification};
 use serde_json::Value;
 use sqlx::{Connection, PgPool};
 
@@ -27,7 +28,7 @@ struct Row {
 const SERIES: &str = "series";
 const MOVIES: &str = "movies";
 
-fn decode(row: Row, library: FormatLibrary) -> Result<CustomFormat, sqlx::Error> {
+fn decode(row: Row, library: Library) -> Result<CustomFormat, sqlx::Error> {
     let stored: Vec<StoredSpecification> = serde_json::from_value(row.specifications)
         .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
     let specifications = stored
@@ -65,18 +66,15 @@ fn name_taken(error: sqlx::Error) -> SaveFormatError {
     }
 }
 
-fn column(library: FormatLibrary) -> &'static str {
+fn column(library: Library) -> &'static str {
     match library {
-        FormatLibrary::Series => SERIES,
-        FormatLibrary::Movies => MOVIES,
+        Library::Series => SERIES,
+        Library::Movies => MOVIES,
     }
 }
 
 /// Every format of the library, by id.
-pub async fn formats_in(
-    pool: &PgPool,
-    library: FormatLibrary,
-) -> Result<Vec<CustomFormat>, sqlx::Error> {
+pub async fn formats_in(pool: &PgPool, library: Library) -> Result<Vec<CustomFormat>, sqlx::Error> {
     sqlx::query_as!(
         Row,
         r#"
@@ -95,7 +93,7 @@ pub async fn formats_in(
 /// The library's format with this id.
 pub async fn format_in(
     pool: &PgPool,
-    library: FormatLibrary,
+    library: Library,
     id: i32,
 ) -> Result<Option<CustomFormat>, sqlx::Error> {
     sqlx::query_as!(
@@ -117,7 +115,7 @@ pub async fn format_in(
 /// every profile until a profile says otherwise.
 pub async fn insert_format_in(
     pool: &PgPool,
-    library: FormatLibrary,
+    library: Library,
     format: &CustomFormat,
 ) -> Result<i32, SaveFormatError> {
     sqlx::query_scalar!(
@@ -139,7 +137,7 @@ pub async fn insert_format_in(
 /// Replaces the library's format with `format.id`. False when there is none.
 pub async fn update_format_in(
     pool: &PgPool,
-    library: FormatLibrary,
+    library: Library,
     format: &CustomFormat,
 ) -> Result<bool, SaveFormatError> {
     let updated = sqlx::query!(
@@ -165,7 +163,7 @@ pub async fn update_format_in(
 /// (upstream's bulk update); unknown ids are ignored.
 pub async fn set_include_when_renaming_in(
     pool: &PgPool,
-    library: FormatLibrary,
+    library: Library,
     ids: &[i32],
     include: bool,
 ) -> Result<(), sqlx::Error> {
@@ -185,7 +183,7 @@ pub async fn set_include_when_renaming_in(
 /// `CustomFormatDeletedEvent`.
 pub async fn delete_formats_in(
     pool: &PgPool,
-    library: FormatLibrary,
+    library: Library,
     ids: &[i32],
 ) -> Result<(), sqlx::Error> {
     let mut connection = pool.acquire().await?;
@@ -198,7 +196,7 @@ pub async fn delete_formats_in(
     .execute(&mut *transaction)
     .await?;
     match library {
-        FormatLibrary::Series => {
+        Library::Series => {
             sqlx::query!(
                 r#"
                 UPDATE quality_profiles
@@ -209,7 +207,7 @@ pub async fn delete_formats_in(
             .execute(&mut *transaction)
             .await?;
         }
-        FormatLibrary::Movies => {
+        Library::Movies => {
             sqlx::query!(
                 r#"
                 UPDATE movie_quality_profiles
@@ -226,11 +224,11 @@ pub async fn delete_formats_in(
 
 /// Every series format by id.
 pub async fn custom_formats(pool: &PgPool) -> Result<Vec<CustomFormat>, sqlx::Error> {
-    formats_in(pool, FormatLibrary::Series).await
+    formats_in(pool, Library::Series).await
 }
 
 pub async fn custom_format(pool: &PgPool, id: i32) -> Result<Option<CustomFormat>, sqlx::Error> {
-    format_in(pool, FormatLibrary::Series, id).await
+    format_in(pool, Library::Series, id).await
 }
 
 /// Adds a series format.
@@ -238,7 +236,7 @@ pub async fn insert_custom_format(
     pool: &PgPool,
     format: &CustomFormat,
 ) -> Result<i32, SaveFormatError> {
-    insert_format_in(pool, FormatLibrary::Series, format).await
+    insert_format_in(pool, Library::Series, format).await
 }
 
 /// Replaces a series format. False when there is none.
@@ -246,7 +244,7 @@ pub async fn update_custom_format(
     pool: &PgPool,
     format: &CustomFormat,
 ) -> Result<bool, SaveFormatError> {
-    update_format_in(pool, FormatLibrary::Series, format).await
+    update_format_in(pool, Library::Series, format).await
 }
 
 /// Sets `includeCustomFormatWhenRenaming` on series formats.
@@ -255,10 +253,10 @@ pub async fn set_include_when_renaming(
     ids: &[i32],
     include: bool,
 ) -> Result<(), sqlx::Error> {
-    set_include_when_renaming_in(pool, FormatLibrary::Series, ids, include).await
+    set_include_when_renaming_in(pool, Library::Series, ids, include).await
 }
 
 /// Deletes series formats.
 pub async fn delete_custom_formats(pool: &PgPool, ids: &[i32]) -> Result<(), sqlx::Error> {
-    delete_formats_in(pool, FormatLibrary::Series, ids).await
+    delete_formats_in(pool, Library::Series, ids).await
 }

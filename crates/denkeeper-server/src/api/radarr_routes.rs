@@ -13,7 +13,8 @@ use denkeeper_api::{RootFolderRequest, UnmappedFolder, ValidationFailure};
 use denkeeper_db::library::{self, AddRootFolderError, RootFolder};
 use denkeeper_db::movies::{self, MovieQualityDefinitionRow, MovieQualityProfileRow};
 use denkeeper_parser::movie_quality::MovieQuality;
-use denkeeper_profiles::custom_format::{CustomFormat, FormatLibrary};
+use denkeeper_profiles::Library;
+use denkeeper_profiles::custom_format::CustomFormat;
 use denkeeper_profiles::movie_profiles::MovieProfileItem;
 use serde_json::{Map, Value, json};
 
@@ -253,7 +254,7 @@ fn item_resource(item: &MovieProfileItem) -> Value {
 
 /// The movie custom formats, by id.
 async fn movie_formats(api: &ApiState) -> Result<Vec<CustomFormat>, ApiError> {
-    Ok(denkeeper_db::profiles::formats_in(&api.pool, FormatLibrary::Movies).await?)
+    Ok(denkeeper_db::profiles::formats_in(&api.pool, Library::Movies).await?)
 }
 
 fn profile_resource(row: &MovieQualityProfileRow, formats: &[CustomFormat]) -> Value {

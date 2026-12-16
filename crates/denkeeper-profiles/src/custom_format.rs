@@ -10,6 +10,8 @@ use denkeeper_parser::upstream_regex::{Options, UpstreamRegex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::Library;
+
 /// A .NET pattern, case ignored, as upstream's `RegexSpecificationBase`.
 #[derive(Debug, Clone)]
 pub struct Pattern {
@@ -83,16 +85,10 @@ pub enum Condition {
     },
 }
 
-/// Which library's formats: the shows' (Sonarr's conditions) or the
-/// movies' (Radarr's, D104). They differ in implementations, the values
-/// of source and indexer flags, and validation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FormatLibrary {
-    Series,
-    Movies,
-}
-
-impl FormatLibrary {
+/// The formats of each library differ: the shows' take Sonarr's
+/// conditions, the movies' Radarr's (D104), in implementations, the
+/// values of source and indexer flags, and validation.
+impl Library {
     /// The implementations in upstream's `schema` order.
     #[must_use]
     pub fn implementations(self) -> &'static [(&'static str, &'static str)] {
@@ -457,7 +453,7 @@ impl StoredSpecification {
     /// # Errors
     /// Upstream's message for the first rule that fails.
     pub fn to_specification(&self) -> Result<Specification, String> {
-        self.to_specification_in(FormatLibrary::Series)
+        self.to_specification_in(Library::Series)
     }
 
     /// The condition in `library`, checked by its upstream's validators.
@@ -465,7 +461,7 @@ impl StoredSpecification {
     /// # Errors
     /// Upstream's message for the first rule that fails, or an
     /// implementation the library doesn't have.
-    pub fn to_specification_in(&self, library: FormatLibrary) -> Result<Specification, String> {
+    pub fn to_specification_in(&self, library: Library) -> Result<Specification, String> {
         if !library
             .implementations()
             .iter()
@@ -476,7 +472,7 @@ impl StoredSpecification {
                 self.implementation
             ));
         }
-        let movies = library == FormatLibrary::Movies;
+        let movies = library == Library::Movies;
         let fields = &self.fields;
         let pattern = || {
             let raw = fields
@@ -845,7 +841,7 @@ mod tests {
                 required: false,
                 fields: fields.as_object().cloned().unwrap_or_default(),
             }
-            .to_specification_in(FormatLibrary::Movies)
+            .to_specification_in(Library::Movies)
         };
         assert_eq!(
             movie("YearSpecification", json!({"min": 1990, "max": 1999}))
@@ -898,7 +894,7 @@ mod tests {
             movie_fields_of("SourceSpecification")[0].options[9].1,
             "BLURAY"
         );
-        assert_eq!(FormatLibrary::Movies.implementations().len(), 10);
+        assert_eq!(Library::Movies.implementations().len(), 10);
     }
 
     fn stored(implementation: &str, fields: Value) -> Result<Specification, String> {
