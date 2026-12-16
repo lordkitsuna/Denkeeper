@@ -3556,3 +3556,98 @@ async fn movie_profiles_and_quality_sizes_save_through_the_api(pool: PgPool) {
         refused.body
     );
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_custom_formats_have_their_own_pages(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let settings = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
+    assert!(
+        settings.body.contains("/settings/movies/customformats"),
+        "{}",
+        settings.body
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/settings/movies/customformats/new",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains(r#"<option value="YearSpecification">"#)
+            && page
+                .body
+                .contains(r#"<option value="EditionSpecification">"#),
+        "{}",
+        page.body
+    );
+    assert!(
+        !page
+            .body
+            .contains(r#"<option value="ReleaseTypeSpecification">"#)
+    );
+
+    let added = signed_in(
+        &app,
+        "POST",
+        "/settings/movies/customformats/save",
+        &cookie,
+        Some("id=0&name=Modern&conditionCount=0&addImplementation=YearSpecification&intent=add"),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::OK, "{}", added.body);
+    assert!(
+        added.body.contains(r#"name="spec.0.field.min""#),
+        "{}",
+        added.body
+    );
+    let saved = signed_in(&app, "POST", "/settings/movies/customformats/save", &cookie,
+        Some("id=0&name=Modern&conditionCount=1&spec.0.implementation=YearSpecification&spec.0.name=Years&spec.0.field.min=2000&spec.0.field.max=2030&intent=save")).await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/movies/customformats?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let formats = api_json(&app, "/api/v3/customformat").await;
+    assert_eq!(formats[0]["specifications"][0]["fields"][1]["value"], 2030);
+    assert_eq!(api_json(&app, "/api/v5/customformat").await, json!([]));
+    let list = signed_in(&app, "GET", "/settings/movies/customformats", &cookie, None).await;
+    assert!(
+        list.body.contains("Movie Custom Formats") && list.body.contains("Modern"),
+        "{}",
+        list.body
+    );
+
+    // The movie profiles score it; the series profiles don't see it.
+    let profile = signed_in(&app, "GET", "/settings/movies/profiles/1", &cookie, None).await;
+    assert!(
+        profile.body.contains("Score for Modern"),
+        "{}",
+        profile.body
+    );
+    let profile = signed_in(&app, "GET", "/settings/profiles/1", &cookie, None).await;
+    assert!(!profile.body.contains("Score for Modern"));
+
+    let id = formats[0]["id"].as_i64().unwrap();
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/movies/customformats/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        deleted.location.as_deref(),
+        Some("/settings/movies/customformats?notice=deleted"),
+        "{} {}",
+        deleted.status,
+        deleted.body
+    );
+    assert_eq!(api_json(&app, "/api/v3/customformat").await, json!([]));
+}

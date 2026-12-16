@@ -1,4 +1,5 @@
-//! `/api/v5/customformat` (upstream's `CustomFormatController`; D27).
+//! `/api/v5/customformat` (upstream's `CustomFormatController`; D27), and
+//! Radarr's `/api/v3/customformat` for the movie formats (D104).
 
 use axum::Json;
 use axum::body::Bytes;
@@ -11,8 +12,8 @@ use denkeeper_api::{
 };
 use denkeeper_db::profiles::{self, SaveFormatError};
 use denkeeper_profiles::custom_format::{
-    Condition, CustomFormat, IMPLEMENTATIONS, PRESETS, Pattern, Specification, StoredSpecification,
-    fields_of,
+    Condition, CustomFormat, FormatLibrary, PRESETS, Pattern, Specification, StoredSpecification,
+    fields_of, movie_fields_of,
 };
 use serde_json::{Map, Value, json};
 
@@ -21,15 +22,33 @@ use crate::api::api_state::ApiState;
 use crate::api::series_edit::read_body;
 
 const INFO_LINK: &str = "https://wiki.servarr.com/sonarr/settings#custom-formats-2";
+const MOVIE_INFO_LINK: &str = "https://wiki.servarr.com/radarr/settings#custom-formats-2";
+
+use FormatLibrary::{Movies, Series};
+
+fn api_path(library: FormatLibrary) -> &'static str {
+    match library {
+        Series => "/api/v5",
+        Movies => "/api/v3",
+    }
+}
 
 /// One condition in upstream's schema shape; `stored` holds its values (an
 /// empty schema entry has none).
-fn schema_of(stored: &StoredSpecification) -> CustomFormatSpecificationSchema {
-    let implementation_name = IMPLEMENTATIONS
+fn schema_of(
+    stored: &StoredSpecification,
+    library: FormatLibrary,
+) -> CustomFormatSpecificationSchema {
+    let implementation_name = library
+        .implementations()
         .iter()
         .find(|(implementation, _)| *implementation == stored.implementation)
         .map_or("", |(_, name)| name);
-    let fields = fields_of(&stored.implementation)
+    let shapes = match library {
+        Series => fields_of(&stored.implementation),
+        Movies => movie_fields_of(&stored.implementation),
+    };
+    let fields = shapes
         .into_iter()
         .zip(0..)
         .map(|(shape, order)| {
@@ -69,7 +88,8 @@ fn schema_of(stored: &StoredSpecification) -> CustomFormatSpecificationSchema {
                 select_options_provider_action: None,
                 privacy: "normal".to_owned(),
                 placeholder: None,
-                is_float: shape.kind == "number",
+                // Size's limits are doubles; Year's are ints (Radarr).
+                is_float: shape.kind == "number" && stored.implementation != "YearSpecification",
             }
         })
         .collect();
@@ -77,7 +97,11 @@ fn schema_of(stored: &StoredSpecification) -> CustomFormatSpecificationSchema {
         name: stored.name.clone(),
         implementation: stored.implementation.clone(),
         implementation_name: implementation_name.to_owned(),
-        info_link: INFO_LINK.to_owned(),
+        info_link: match library {
+            Series => INFO_LINK,
+            Movies => MOVIE_INFO_LINK,
+        }
+        .to_owned(),
         negate: stored.negate,
         required: stored.required,
         fields,
@@ -85,7 +109,7 @@ fn schema_of(stored: &StoredSpecification) -> CustomFormatSpecificationSchema {
     }
 }
 
-fn resource(format: &CustomFormat) -> CustomFormatResource {
+fn resource(format: &CustomFormat, library: FormatLibrary) -> CustomFormatResource {
     CustomFormatResource {
         id: format.id,
         name: format.name.clone(),
@@ -93,26 +117,59 @@ fn resource(format: &CustomFormat) -> CustomFormatResource {
         specifications: format
             .specifications
             .iter()
-            .map(|specification| schema_of(&StoredSpecification::from(specification)))
+            .map(|specification| schema_of(&StoredSpecification::from(specification), library))
             .collect(),
     }
+}
+
+async fn list_in(
+    api: &ApiState,
+    library: FormatLibrary,
+) -> Result<Json<Vec<CustomFormatResource>>, ApiError> {
+    let formats = profiles::formats_in(&api.pool, library).await?;
+    Ok(Json(
+        formats
+            .iter()
+            .map(|format| resource(format, library))
+            .collect(),
+    ))
 }
 
 pub async fn list(
     State(api): State<ApiState>,
 ) -> Result<Json<Vec<CustomFormatResource>>, ApiError> {
-    let formats = profiles::custom_formats(&api.pool).await?;
-    Ok(Json(formats.iter().map(resource).collect()))
+    list_in(&api, Series).await
+}
+
+pub async fn list_movie(
+    State(api): State<ApiState>,
+) -> Result<Json<Vec<CustomFormatResource>>, ApiError> {
+    list_in(&api, Movies).await
+}
+
+async fn get_in(
+    api: &ApiState,
+    library: FormatLibrary,
+    id: i32,
+) -> Result<Json<CustomFormatResource>, ApiError> {
+    let format = profiles::format_in(&api.pool, library, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    Ok(Json(resource(&format, library)))
 }
 
 pub async fn get(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
 ) -> Result<Json<CustomFormatResource>, ApiError> {
-    let format = profiles::custom_format(&api.pool, id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    Ok(Json(resource(&format)))
+    get_in(&api, Series, id).await
+}
+
+pub async fn get_movie(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<CustomFormatResource>, ApiError> {
+    get_in(&api, Movies, id).await
 }
 
 /// Upstream's schema: each implementation empty, with presets (the built-in
@@ -120,7 +177,20 @@ pub async fn get(
 pub async fn schema(
     State(api): State<ApiState>,
 ) -> Result<Json<Vec<CustomFormatSpecificationSchema>>, ApiError> {
-    let formats = profiles::custom_formats(&api.pool).await?;
+    schema_in(&api, Series).await
+}
+
+pub async fn schema_movie(
+    State(api): State<ApiState>,
+) -> Result<Json<Vec<CustomFormatSpecificationSchema>>, ApiError> {
+    schema_in(&api, Movies).await
+}
+
+async fn schema_in(
+    api: &ApiState,
+    library: FormatLibrary,
+) -> Result<Json<Vec<CustomFormatSpecificationSchema>>, ApiError> {
+    let formats = profiles::formats_in(&api.pool, library).await?;
     let mut presets: Vec<StoredSpecification> = PRESETS
         .iter()
         .filter_map(|(name, pattern)| {
@@ -140,7 +210,8 @@ pub async fn schema(
         }
     }
     Ok(Json(
-        IMPLEMENTATIONS
+        library
+            .implementations()
             .iter()
             .map(|(implementation, _)| {
                 let empty = StoredSpecification {
@@ -155,10 +226,10 @@ pub async fn schema(
                         presets
                             .iter()
                             .filter(|preset| preset.implementation == *implementation)
-                            .map(schema_of)
+                            .map(|preset| schema_of(preset, library))
                             .collect(),
                     ),
-                    ..schema_of(&empty)
+                    ..schema_of(&empty, library)
                 }
             })
             .collect(),
@@ -175,7 +246,11 @@ fn failure(property: &str, code: &str, message: &str, attempted: Value) -> ApiEr
 }
 
 /// The request as a format, checked by upstream's validators.
-fn valid_format(request: &CustomFormatRequest, id: i32) -> Result<CustomFormat, ApiError> {
+fn valid_format(
+    request: &CustomFormatRequest,
+    id: i32,
+    library: FormatLibrary,
+) -> Result<CustomFormat, ApiError> {
     let name = request.name.clone().unwrap_or_default();
     if name.trim().is_empty() {
         return Err(failure(
@@ -228,8 +303,9 @@ fn valid_format(request: &CustomFormatRequest, id: i32) -> Result<CustomFormat, 
                 .map(|field| (field.name.clone(), field.value.clone()))
                 .collect(),
         };
-        let specification = stored.to_specification().map_err(|message| {
-            let property = if !IMPLEMENTATIONS
+        let specification = stored.to_specification_in(library).map_err(|message| {
+            let property = if !library
+                .implementations()
                 .iter()
                 .any(|(implementation, _)| *implementation == stored.implementation)
             {
@@ -262,27 +338,65 @@ fn save_error(error: SaveFormatError, name: &str) -> ApiError {
     }
 }
 
+async fn create_in(
+    api: &ApiState,
+    library: FormatLibrary,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Result<Response, ApiError> {
+    let request: CustomFormatRequest = read_body(headers, body, "custom format")?;
+    let format = valid_format(&request, 0, library)?;
+    let id = profiles::insert_format_in(&api.pool, library, &format)
+        .await
+        .map_err(|error| save_error(error, &format.name))?;
+    let stored = profiles::format_in(&api.pool, library, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let location = format!("{}{}/customformat/{id}", api.url_base, api_path(library));
+    Ok((
+        StatusCode::CREATED,
+        [(header::LOCATION, location)],
+        Json(resource(&stored, library)),
+    )
+        .into_response())
+}
+
 /// 201 with the format and its `Location`.
 pub async fn create(
     State(api): State<ApiState>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let request: CustomFormatRequest = read_body(&headers, &body, "custom format")?;
-    let format = valid_format(&request, 0)?;
-    let id = profiles::insert_custom_format(&api.pool, &format)
+    create_in(&api, Series, &headers, &body).await
+}
+
+pub async fn create_movie(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    create_in(&api, Movies, &headers, &body).await
+}
+
+async fn update_in(
+    api: &ApiState,
+    library: FormatLibrary,
+    id: i32,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Result<Response, ApiError> {
+    let request: CustomFormatRequest = read_body(headers, body, "custom format")?;
+    let format = valid_format(&request, id, library)?;
+    if !profiles::update_format_in(&api.pool, library, &format)
         .await
-        .map_err(|error| save_error(error, &format.name))?;
-    let stored = profiles::custom_format(&api.pool, id)
+        .map_err(|error| save_error(error, &format.name))?
+    {
+        return Err(ApiError::NotFound);
+    }
+    let stored = profiles::format_in(&api.pool, library, id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let location = format!("{}/api/v5/customformat/{id}", api.url_base);
-    Ok((
-        StatusCode::CREATED,
-        [(header::LOCATION, location)],
-        Json(resource(&stored)),
-    )
-        .into_response())
+    Ok((StatusCode::ACCEPTED, Json(resource(&stored, library))).into_response())
 }
 
 /// 202 with the format; the route's id names it.
@@ -292,18 +406,16 @@ pub async fn update(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let request: CustomFormatRequest = read_body(&headers, &body, "custom format")?;
-    let format = valid_format(&request, id)?;
-    if !profiles::update_custom_format(&api.pool, &format)
-        .await
-        .map_err(|error| save_error(error, &format.name))?
-    {
-        return Err(ApiError::NotFound);
-    }
-    let stored = profiles::custom_format(&api.pool, id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    Ok((StatusCode::ACCEPTED, Json(resource(&stored))).into_response())
+    update_in(&api, Series, id, &headers, &body).await
+}
+
+pub async fn update_movie(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    update_in(&api, Movies, id, &headers, &body).await
 }
 
 /// 204, also for an unknown id.
@@ -315,28 +427,54 @@ pub async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// 200 as Radarr, also for an unknown id.
+pub async fn delete_movie(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<StatusCode, ApiError> {
+    profiles::delete_formats_in(&api.pool, Movies, &[id]).await?;
+    Ok(StatusCode::OK)
+}
+
+async fn bulk_update_in(
+    api: &ApiState,
+    library: FormatLibrary,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Result<Json<Vec<CustomFormatResource>>, ApiError> {
+    let request: CustomFormatBulkResource = read_body(headers, body, "custom formats")?;
+    if request.ids.is_empty() {
+        return Err(ApiError::BadRequest("ids must be provided".to_owned()));
+    }
+    if let Some(include) = request.include_custom_format_when_renaming {
+        profiles::set_include_when_renaming_in(&api.pool, library, &request.ids, include).await?;
+    }
+    let formats = profiles::formats_in(&api.pool, library).await?;
+    Ok(Json(
+        request
+            .ids
+            .iter()
+            .filter_map(|id| formats.iter().find(|format| format.id == *id))
+            .map(|format| resource(format, library))
+            .collect(),
+    ))
+}
+
 /// Sets `includeCustomFormatWhenRenaming` on the formats; 200 with them.
 pub async fn bulk_update(
     State(api): State<ApiState>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<Vec<CustomFormatResource>>, ApiError> {
-    let request: CustomFormatBulkResource = read_body(&headers, &body, "custom formats")?;
-    if request.ids.is_empty() {
-        return Err(ApiError::BadRequest("ids must be provided".to_owned()));
-    }
-    if let Some(include) = request.include_custom_format_when_renaming {
-        profiles::set_include_when_renaming(&api.pool, &request.ids, include).await?;
-    }
-    let formats = profiles::custom_formats(&api.pool).await?;
-    Ok(Json(
-        request
-            .ids
-            .iter()
-            .filter_map(|id| formats.iter().find(|format| format.id == *id))
-            .map(resource)
-            .collect(),
-    ))
+    bulk_update_in(&api, Series, &headers, &body).await
+}
+
+pub async fn bulk_update_movie(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Vec<CustomFormatResource>>, ApiError> {
+    bulk_update_in(&api, Movies, &headers, &body).await
 }
 
 pub async fn bulk_delete(
@@ -347,4 +485,15 @@ pub async fn bulk_delete(
     let request: CustomFormatBulkResource = read_body(&headers, &body, "custom formats")?;
     profiles::delete_custom_formats(&api.pool, &request.ids).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// 200 as Radarr.
+pub async fn bulk_delete_movie(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<StatusCode, ApiError> {
+    let request: CustomFormatBulkResource = read_body(&headers, &body, "custom formats")?;
+    profiles::delete_formats_in(&api.pool, Movies, &request.ids).await?;
+    Ok(StatusCode::OK)
 }

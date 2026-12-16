@@ -20,6 +20,25 @@ use crate::ui::page_frame::{self, PageFrame};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
+/// Which library's formats a page edits: the API it calls and where it lives.
+pub struct Library {
+    api: &'static str,
+    page: &'static str,
+    title: &'static str,
+}
+
+pub const SHOWS: Library = Library {
+    api: "/api/v5",
+    page: "/settings/customformats",
+    title: "Custom Formats",
+};
+
+pub const MOVIES: Library = Library {
+    api: "/api/v3",
+    page: "/settings/movies/customformats",
+    title: "Movie Custom Formats",
+};
+
 fn notice(key: Option<&str>) -> Option<&'static str> {
     Some(match key? {
         "saved" => "Custom format saved.",
@@ -64,10 +83,11 @@ fn condition_label(specification: &Value) -> String {
 async fn list_page(
     ui: &UiState,
     viewer: &Viewer,
+    library: &Library,
     notice: Option<&'static str>,
     error: Option<String>,
 ) -> Response {
-    let formats: Vec<Value> = match ui.api().get("/api/v5/customformat").await {
+    let formats: Vec<Value> = match ui.api().get(&format!("{}/customformat", library.api)).await {
         Ok(formats) => formats,
         Err(error) => return page_frame::server_error(&error),
     };
@@ -92,8 +112,8 @@ async fn list_page(
         StatusCode::OK
     };
     let page = CustomFormatsPage {
-        frame: PageFrame::new(ui, viewer, "Custom Formats", "/settings/customformats"),
-        here: format!("{}/settings/customformats", ui.url_base),
+        frame: PageFrame::new(ui, viewer, library.title, library.page),
+        here: format!("{}{}", ui.url_base, library.page),
         notice,
         error,
         rows,
@@ -106,7 +126,15 @@ pub async fn list(
     Extension(viewer): Extension<Viewer>,
     Query(query): Query<NoticeQuery>,
 ) -> Response {
-    list_page(&ui, &viewer, notice(query.notice.as_deref()), None).await
+    list_page(&ui, &viewer, &SHOWS, notice(query.notice.as_deref()), None).await
+}
+
+pub async fn movie_list(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<NoticeQuery>,
+) -> Response {
+    list_page(&ui, &viewer, &MOVIES, notice(query.notice.as_deref()), None).await
 }
 
 // ---- Form ----
@@ -135,12 +163,20 @@ struct ConditionForm {
     fields: Vec<FormField>,
 }
 
-async fn schema(ui: &UiState) -> Result<Vec<Value>, ApiCallError> {
-    ui.api().get("/api/v5/customformat/schema").await
+async fn schema(ui: &UiState, library: &Library) -> Result<Vec<Value>, ApiCallError> {
+    ui.api()
+        .get(&format!("{}/customformat/schema", library.api))
+        .await
 }
 
-async fn form_page(ui: &UiState, viewer: &Viewer, format: &Value, errors: Vec<String>) -> Response {
-    let templates = match schema(ui).await {
+async fn form_page(
+    ui: &UiState,
+    viewer: &Viewer,
+    library: &Library,
+    format: &Value,
+    errors: Vec<String>,
+) -> Response {
+    let templates = match schema(ui, library).await {
         Ok(templates) => templates,
         Err(error) => return page_frame::server_error(&error),
     };
@@ -177,7 +213,8 @@ async fn form_page(ui: &UiState, viewer: &Viewer, format: &Value, errors: Vec<St
         })
         .collect();
     let path = format!(
-        "/settings/customformats/{}",
+        "{}/{}",
+        library.page,
         if id > 0 {
             id.to_string()
         } else {
@@ -200,8 +237,8 @@ async fn form_page(ui: &UiState, viewer: &Viewer, format: &Value, errors: Vec<St
             },
             &path,
         ),
-        back: format!("{}/settings/customformats", ui.url_base),
-        action: format!("{}/settings/customformats/save", ui.url_base),
+        back: format!("{}{}", ui.url_base, library.page),
+        action: format!("{}{}/save", ui.url_base, library.page),
         id,
         name: text(&format["name"]),
         include_when_renaming: format["includeCustomFormatWhenRenaming"] == true,
@@ -220,12 +257,35 @@ async fn form_page(ui: &UiState, viewer: &Viewer, format: &Value, errors: Vec<St
     page_frame::render(&page, status)
 }
 
+async fn new_format_in(ui: &UiState, viewer: &Viewer, library: &Library) -> Response {
+    let empty = json!({"id": 0, "name": "", "includeCustomFormatWhenRenaming": false, "specifications": []});
+    form_page(ui, viewer, library, &empty, Vec::new()).await
+}
+
 pub async fn new_format(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
 ) -> Response {
-    let empty = json!({"id": 0, "name": "", "includeCustomFormatWhenRenaming": false, "specifications": []});
-    form_page(&ui, &viewer, &empty, Vec::new()).await
+    new_format_in(&ui, &viewer, &SHOWS).await
+}
+
+pub async fn new_movie_format(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+) -> Response {
+    new_format_in(&ui, &viewer, &MOVIES).await
+}
+
+async fn edit_format_in(ui: &UiState, viewer: &Viewer, library: &Library, id: i32) -> Response {
+    match ui
+        .api()
+        .get::<Value>(&format!("{}/customformat/{id}", library.api))
+        .await
+    {
+        Ok(format) => form_page(ui, viewer, library, &format, Vec::new()).await,
+        Err(ApiCallError::NotFound) => other_pages::not_found_page(ui, viewer, library.page),
+        Err(error) => page_frame::server_error(&error),
+    }
 }
 
 pub async fn edit_format(
@@ -233,17 +293,15 @@ pub async fn edit_format(
     Extension(viewer): Extension<Viewer>,
     Path(id): Path<i32>,
 ) -> Response {
-    match ui
-        .api()
-        .get::<Value>(&format!("/api/v5/customformat/{id}"))
-        .await
-    {
-        Ok(format) => form_page(&ui, &viewer, &format, Vec::new()).await,
-        Err(ApiCallError::NotFound) => {
-            other_pages::not_found_page(&ui, &viewer, "/settings/customformats")
-        }
-        Err(error) => page_frame::server_error(&error),
-    }
+    edit_format_in(&ui, &viewer, &SHOWS, id).await
+}
+
+pub async fn edit_movie_format(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<i32>,
+) -> Response {
+    edit_format_in(&ui, &viewer, &MOVIES, id).await
 }
 
 /// A fresh condition of `implementation`, from the schema.
@@ -314,8 +372,28 @@ pub async fn save(
     Extension(client): Extension<ClientInfo>,
     body: Bytes,
 ) -> Response {
-    let posted = Posted(form_urlencoded::parse(&body).into_owned().collect());
-    let templates = match schema(&ui).await {
+    save_in(&ui, &viewer, &client, &SHOWS, &body).await
+}
+
+/// `POST /settings/movies/customformats/save`.
+pub async fn save_movie(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    save_in(&ui, &viewer, &client, &MOVIES, &body).await
+}
+
+async fn save_in(
+    ui: &UiState,
+    viewer: &Viewer,
+    client: &ClientInfo,
+    library: &Library,
+    body: &Bytes,
+) -> Response {
+    let posted = Posted(form_urlencoded::parse(body).into_owned().collect());
+    let templates = match schema(ui, library).await {
         Ok(templates) => templates,
         Err(error) => return page_frame::server_error(&error),
     };
@@ -326,29 +404,47 @@ pub async fn save(
         adding.then(|| posted.first("addImplementation").unwrap_or_default()),
     );
     if adding || posted.first("intent") == Some("refresh") {
-        return form_page(&ui, &viewer, &format, Vec::new()).await;
+        return form_page(ui, viewer, library, &format, Vec::new()).await;
     }
     let id = format["id"].as_i64().unwrap_or_default();
     let (method, path) = if id > 0 {
-        (Method::PUT, format!("/api/v5/customformat/{id}"))
+        (Method::PUT, format!("{}/customformat/{id}", library.api))
     } else {
-        (Method::POST, "/api/v5/customformat".to_owned())
+        (Method::POST, format!("{}/customformat", library.api))
     };
     match ui
         .api()
-        .send(method, &path, Some(&format), Some(&client))
+        .send(method, &path, Some(&format), Some(client))
         .await
     {
-        Ok(_) => Redirect::to(&format!(
-            "{}/settings/customformats?notice=saved",
-            ui.url_base
-        ))
-        .into_response(),
+        Ok(_) => {
+            Redirect::to(&format!("{}{}?notice=saved", ui.url_base, library.page)).into_response()
+        }
         Err(ApiCallError::Validation(errors)) => {
             let messages = errors.into_iter().map(|error| error.message).collect();
-            form_page(&ui, &viewer, &format, messages).await
+            form_page(ui, viewer, library, &format, messages).await
         }
-        Err(error) => form_page(&ui, &viewer, &format, vec![error.summary()]).await,
+        Err(error) => form_page(ui, viewer, library, &format, vec![error.summary()]).await,
+    }
+}
+
+async fn delete_in(
+    ui: &UiState,
+    viewer: &Viewer,
+    client: &ClientInfo,
+    library: &Library,
+    id: i32,
+) -> Response {
+    let path = format!("{}/customformat/{id}", library.api);
+    match ui
+        .api()
+        .send(Method::DELETE, &path, None, Some(client))
+        .await
+    {
+        Ok(_) => {
+            Redirect::to(&format!("{}{}?notice=deleted", ui.url_base, library.page)).into_response()
+        }
+        Err(error) => list_page(ui, viewer, library, None, Some(error.summary())).await,
     }
 }
 
@@ -359,19 +455,17 @@ pub async fn delete(
     Extension(client): Extension<ClientInfo>,
     Path(id): Path<i32>,
 ) -> Response {
-    let path = format!("/api/v5/customformat/{id}");
-    match ui
-        .api()
-        .send(Method::DELETE, &path, None, Some(&client))
-        .await
-    {
-        Ok(_) => Redirect::to(&format!(
-            "{}/settings/customformats?notice=deleted",
-            ui.url_base
-        ))
-        .into_response(),
-        Err(error) => list_page(&ui, &viewer, None, Some(error.summary())).await,
-    }
+    delete_in(&ui, &viewer, &client, &SHOWS, id).await
+}
+
+/// `POST /settings/movies/customformats/{id}/delete`.
+pub async fn delete_movie(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i32>,
+) -> Response {
+    delete_in(&ui, &viewer, &client, &MOVIES, id).await
 }
 
 #[cfg(test)]

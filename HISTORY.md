@@ -1480,3 +1480,10 @@ Step 17d1 (D103): the movie definition and profile write routes, Radarr's
 profile validators (`validate_movie_profile`), the profile and quality
 pages for either library, Settings > Movies > Profiles and Quality Sizes.
 Tests: the validators, the routes against Radarr's spec, and the pages.
+
+## 2026-12-16: Movie custom formats (cloud session)
+Step 17d2 (D104): custom formats per library (migration 52), Radarr's
+condition kinds (Edition, Quality Modifier, Year; its sources and
+indexer flags), `/api/v3/customformat`, movie profile format scores,
+Settings > Movies > Custom Formats. Tests: the conditions, the routes
+against Radarr's spec, and the pages.

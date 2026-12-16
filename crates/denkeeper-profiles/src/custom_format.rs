@@ -72,7 +72,90 @@ pub enum Condition {
     },
     /// One `IndexerFlags` bit.
     IndexerFlag(i32),
+    /// Movies only (Radarr, D104): the parsed edition.
+    Edition(Pattern),
+    /// Movies only: Radarr's `Modifier`, 0 none to 5 remux.
+    QualityModifier(i32),
+    /// Movies only: the movie's year, `min` to `max` inclusive.
+    Year {
+        min: i32,
+        max: i32,
+    },
 }
+
+/// Which library's formats: the shows' (Sonarr's conditions) or the
+/// movies' (Radarr's, D104). They differ in implementations, the values
+/// of source and indexer flags, and validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormatLibrary {
+    Series,
+    Movies,
+}
+
+impl FormatLibrary {
+    /// The implementations in upstream's `schema` order.
+    #[must_use]
+    pub fn implementations(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Series => &IMPLEMENTATIONS,
+            Self::Movies => &MOVIE_IMPLEMENTATIONS,
+        }
+    }
+}
+
+/// Radarr's implementations in its `schema` order (`Order`).
+pub const MOVIE_IMPLEMENTATIONS: [(&str, &str); 10] = [
+    ("ReleaseTitleSpecification", "Release Title"),
+    ("EditionSpecification", "Edition"),
+    ("LanguageSpecification", "Language"),
+    ("IndexerFlagSpecification", "Indexer Flag"),
+    ("SourceSpecification", "Source"),
+    ("ResolutionSpecification", "Resolution"),
+    ("QualityModifierSpecification", "Quality Modifier"),
+    ("SizeSpecification", "Size"),
+    ("ReleaseGroupSpecification", "Release Group"),
+    ("YearSpecification", "Year"),
+];
+
+/// The movie-only kinds, after the shows' eight.
+const EXTRA_IMPLEMENTATIONS: [(&str, &str); 3] = [
+    ("EditionSpecification", "Edition"),
+    ("QualityModifierSpecification", "Quality Modifier"),
+    ("YearSpecification", "Year"),
+];
+
+/// Radarr's `QualitySource` members.
+const MOVIE_SOURCES: [&str; 10] = [
+    "UNKNOWN",
+    "CAM",
+    "TELESYNC",
+    "TELECINE",
+    "WORKPRINT",
+    "DVD",
+    "TV",
+    "WEBDL",
+    "WEBRIP",
+    "BLURAY",
+];
+
+/// Radarr's `Modifier` members.
+const MODIFIERS: [&str; 6] = ["NONE", "REGIONAL", "SCREENER", "RAWHD", "BRDISK", "REMUX"];
+
+/// Radarr's `IndexerFlags` members, by value.
+const MOVIE_INDEXER_FLAGS: [(i32, &str); 12] = [
+    (1, "G_Freeleech"),
+    (2, "G_Halfleech"),
+    (4, "G_DoubleUpload"),
+    (8, "PTP_Golden"),
+    (16, "PTP_Approved"),
+    (32, "G_Internal"),
+    (64, "AHD_Internal"),
+    (128, "G_Scene"),
+    (256, "G_Freeleech75"),
+    (512, "G_Freeleech25"),
+    (1024, "AHD_UserRelease"),
+    (2048, "Nuked"),
+];
 
 /// Upstream's implementations in `schema` order (`Order`).
 pub const IMPLEMENTATIONS: [(&str, &str); 8] = [
@@ -226,6 +309,9 @@ impl Specification {
             Condition::Size { .. } => 5,
             Condition::ReleaseGroup(_) => 6,
             Condition::ReleaseType(_) => 7,
+            Condition::Edition(_) => 8,
+            Condition::QualityModifier(_) => 9,
+            Condition::Year { .. } => 10,
         }
     }
 
@@ -268,13 +354,20 @@ impl Specification {
                 }
             }
             Condition::IndexerFlag(flag) => input.indexer_flags & flag == *flag,
+            // The movie conditions match movie releases (17g).
+            Condition::Edition(_) | Condition::QualityModifier(_) | Condition::Year { .. } => false,
         };
         matched != self.negate
     }
 
     #[must_use]
     pub fn implementation(&self) -> (&'static str, &'static str) {
-        IMPLEMENTATIONS[self.kind()]
+        let kind = self.kind();
+        IMPLEMENTATIONS
+            .get(kind)
+            .or_else(|| EXTRA_IMPLEMENTATIONS.get(kind - IMPLEMENTATIONS.len()))
+            .copied()
+            .unwrap_or(("", ""))
     }
 }
 
@@ -283,7 +376,7 @@ impl CustomFormat {
     /// none matching fails the kind; the format matches when no kind fails.
     #[must_use]
     pub fn matches(&self, input: &FormatInput<'_>) -> bool {
-        (0..IMPLEMENTATIONS.len()).all(|kind| {
+        (0..IMPLEMENTATIONS.len() + EXTRA_IMPLEMENTATIONS.len()).all(|kind| {
             let group: Vec<(&Specification, bool)> = self
                 .specifications
                 .iter()
@@ -359,11 +452,31 @@ fn float_field(fields: &Map<String, Value>, name: &str) -> Result<f64, String> {
 }
 
 impl StoredSpecification {
-    /// The condition, checked by upstream's validators.
+    /// The shows' condition, checked by Sonarr's validators.
     ///
     /// # Errors
     /// Upstream's message for the first rule that fails.
     pub fn to_specification(&self) -> Result<Specification, String> {
+        self.to_specification_in(FormatLibrary::Series)
+    }
+
+    /// The condition in `library`, checked by its upstream's validators.
+    ///
+    /// # Errors
+    /// Upstream's message for the first rule that fails, or an
+    /// implementation the library doesn't have.
+    pub fn to_specification_in(&self, library: FormatLibrary) -> Result<Specification, String> {
+        if !library
+            .implementations()
+            .iter()
+            .any(|(implementation, _)| *implementation == self.implementation)
+        {
+            return Err(format!(
+                "{} is not a valid specification implementation",
+                self.implementation
+            ));
+        }
+        let movies = library == FormatLibrary::Movies;
         let fields = &self.fields;
         let pattern = || {
             let raw = fields
@@ -375,9 +488,39 @@ impl StoredSpecification {
         let condition = match self.implementation.as_str() {
             "ReleaseTitleSpecification" => Condition::ReleaseTitle(pattern()?),
             "ReleaseGroupSpecification" => Condition::ReleaseGroup(pattern()?),
+            "EditionSpecification" => Condition::Edition(pattern()?),
+            "QualityModifierSpecification" => {
+                let value = int_field(fields, "value")?;
+                if !(0..6).contains(&value) {
+                    return Err(format!("Invalid quality modifier condition value: {value}"));
+                }
+                Condition::QualityModifier(value)
+            }
+            "YearSpecification" => {
+                let min = int_field(fields, "min")?;
+                let max = int_field(fields, "max")?;
+                if min == 0 {
+                    return Err("'Min' must not be empty.".to_owned());
+                }
+                if min < 0 {
+                    return Err("'Min' must be greater than '0'.".to_owned());
+                }
+                if max == 0 {
+                    return Err("'Max' must not be empty.".to_owned());
+                }
+                if max < min {
+                    return Err(format!("'Max' must be greater than or equal to '{min}'."));
+                }
+                Condition::Year { min, max }
+            }
             "SourceSpecification" => {
                 let value = int_field(fields, "value")?;
-                if !(0..8).contains(&value) {
+                let sources = if movies {
+                    MOVIE_SOURCES.len()
+                } else {
+                    SOURCES.len()
+                };
+                if !(0..i32::try_from(sources).unwrap_or(0)).contains(&value) {
                     return Err(format!("Invalid source condition value: {value}"));
                 }
                 Condition::Source(value)
@@ -427,7 +570,12 @@ impl StoredSpecification {
                 if value == 0 {
                     return Err("'Value' must not be empty.".to_owned());
                 }
-                if !INDEXER_FLAGS.iter().any(|(flag, _)| *flag == value) {
+                let flags: &[(i32, &str)] = if movies {
+                    &MOVIE_INDEXER_FLAGS
+                } else {
+                    &INDEXER_FLAGS
+                };
+                if !flags.iter().any(|(flag, _)| *flag == value) {
                     return Err(format!("Invalid indexer flag condition value: {value}"));
                 }
                 Condition::IndexerFlag(value)
@@ -450,13 +598,17 @@ impl StoredSpecification {
 impl From<&Specification> for StoredSpecification {
     fn from(specification: &Specification) -> Self {
         let fields = match &specification.condition {
-            Condition::ReleaseTitle(pattern) | Condition::ReleaseGroup(pattern) => {
+            Condition::ReleaseTitle(pattern)
+            | Condition::ReleaseGroup(pattern)
+            | Condition::Edition(pattern) => {
                 json!({ "value": pattern.raw() })
             }
             Condition::Source(value)
             | Condition::Resolution(value)
             | Condition::ReleaseType(value)
-            | Condition::IndexerFlag(value) => json!({ "value": value }),
+            | Condition::IndexerFlag(value)
+            | Condition::QualityModifier(value) => json!({ "value": value }),
+            Condition::Year { min, max } => json!({ "min": min, "max": max }),
             Condition::Language { value, except } => {
                 json!({ "value": value, "exceptLanguage": except })
             }
@@ -481,6 +633,54 @@ pub struct FieldShape {
     pub unit: Option<&'static str>,
     pub help_text: Option<&'static str>,
     pub options: Vec<(i32, String)>,
+}
+
+/// Radarr's field definitions for an implementation: the shows' where they
+/// are the same, Radarr's own values for source and indexer flags, and
+/// the movie-only conditions.
+#[must_use]
+pub fn movie_fields_of(implementation: &str) -> Vec<FieldShape> {
+    let select = |label: &'static str, options: Vec<(i32, String)>| FieldShape {
+        name: "value",
+        label,
+        kind: "select",
+        unit: None,
+        help_text: None,
+        options,
+    };
+    let year = |name: &'static str, label: &'static str| FieldShape {
+        name,
+        label,
+        kind: "number",
+        unit: None,
+        help_text: None,
+        options: Vec::new(),
+    };
+    match implementation {
+        "EditionSpecification" => fields_of("ReleaseTitleSpecification"),
+        "SourceSpecification" => vec![select(
+            "Source",
+            (0..)
+                .zip(MOVIE_SOURCES.iter().map(|name| (*name).to_owned()))
+                .collect(),
+        )],
+        "QualityModifierSpecification" => vec![select(
+            "Quality Modifier",
+            (0..)
+                .zip(MODIFIERS.iter().map(|name| (*name).to_owned()))
+                .collect(),
+        )],
+        "IndexerFlagSpecification" => vec![select(
+            "Flag",
+            MOVIE_INDEXER_FLAGS
+                .iter()
+                .map(|(value, name)| (*value, (*name).to_owned()))
+                .collect(),
+        )],
+        "YearSpecification" => vec![year("min", "Minimum Year"), year("max", "Maximum Year")],
+        "ReleaseTypeSpecification" => Vec::new(),
+        other => fields_of(other),
+    }
 }
 
 /// Upstream's field definitions for an implementation (labels as its
@@ -633,6 +833,72 @@ mod tests {
             release_type: Some(ReleaseType::SingleEpisode),
             ..FormatInput::default()
         }
+    }
+
+    #[test]
+    fn movie_conditions_are_radarrs() {
+        let movie = |implementation: &str, fields: Value| {
+            StoredSpecification {
+                name: "c".to_owned(),
+                implementation: implementation.to_owned(),
+                negate: false,
+                required: false,
+                fields: fields.as_object().cloned().unwrap_or_default(),
+            }
+            .to_specification_in(FormatLibrary::Movies)
+        };
+        assert_eq!(
+            movie("YearSpecification", json!({"min": 1990, "max": 1999}))
+                .unwrap()
+                .condition,
+            Condition::Year {
+                min: 1990,
+                max: 1999
+            }
+        );
+        assert_eq!(
+            movie("YearSpecification", json!({"min": 2000, "max": 1999})).unwrap_err(),
+            "'Max' must be greater than or equal to '2000'."
+        );
+        assert_eq!(
+            movie("QualityModifierSpecification", json!({"value": 6})).unwrap_err(),
+            "Invalid quality modifier condition value: 6"
+        );
+        assert!(
+            movie("SourceSpecification", json!({"value": 9})).is_ok(),
+            "BLURAY"
+        );
+        assert!(
+            stored("SourceSpecification", json!({"value": 9})).is_err(),
+            "the shows' sources stop at 7"
+        );
+        assert!(
+            movie("IndexerFlagSpecification", json!({"value": 2048})).is_ok(),
+            "Nuked"
+        );
+        assert_eq!(
+            movie("ReleaseTypeSpecification", json!({"value": 1})).unwrap_err(),
+            "ReleaseTypeSpecification is not a valid specification implementation"
+        );
+        assert!(
+            stored("EditionSpecification", json!({"value": "IMAX"})).is_err(),
+            "not a shows' condition"
+        );
+        let edition = movie("EditionSpecification", json!({"value": "IMAX"})).unwrap();
+        assert_eq!(
+            edition.implementation(),
+            ("EditionSpecification", "Edition")
+        );
+        assert_eq!(
+            StoredSpecification::from(&edition).fields["value"],
+            json!("IMAX")
+        );
+        assert_eq!(movie_fields_of("YearSpecification").len(), 2);
+        assert_eq!(
+            movie_fields_of("SourceSpecification")[0].options[9].1,
+            "BLURAY"
+        );
+        assert_eq!(FormatLibrary::Movies.implementations().len(), 10);
     }
 
     fn stored(implementation: &str, fields: Value) -> Result<Specification, String> {

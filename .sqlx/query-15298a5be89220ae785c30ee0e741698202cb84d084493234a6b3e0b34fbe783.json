@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        INSERT INTO custom_formats (name, include_custom_format_when_renaming, specifications)\n        VALUES ($1, $2, $3)\n        RETURNING id\n        ",
+  "query": "\n        INSERT INTO custom_formats (name, include_custom_format_when_renaming, specifications, library)\n        VALUES ($1, $2, $3, $4)\n        RETURNING id\n        ",
   "describe": {
     "columns": [
       {
@@ -19,12 +19,13 @@
       "Left": [
         "Text",
         "Bool",
-        "Jsonb"
+        "Jsonb",
+        "Text"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "185b95fa3d3ed89e79405593e48b8ba6f8af926cae91b7becf8481edf29aba6a"
+  "hash": "15298a5be89220ae785c30ee0e741698202cb84d084493234a6b3e0b34fbe783"
 }

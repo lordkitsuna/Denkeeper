@@ -71,6 +71,14 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v3/qualityprofile/{id}"),
     ("delete", "/api/v3/qualityprofile/{id}"),
     ("get", "/api/v3/qualityprofile/schema"),
+    ("get", "/api/v3/customformat"),
+    ("post", "/api/v3/customformat"),
+    ("get", "/api/v3/customformat/{id}"),
+    ("put", "/api/v3/customformat/{id}"),
+    ("delete", "/api/v3/customformat/{id}"),
+    ("put", "/api/v3/customformat/bulk"),
+    ("delete", "/api/v3/customformat/bulk"),
+    ("get", "/api/v3/customformat/schema"),
 ];
 
 struct Spec {
@@ -734,5 +742,179 @@ async fn movie_profiles_and_definitions_are_edited(pool: PgPool) {
             .await
             .status,
         StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_custom_formats_are_their_own_and_score_in_movie_profiles(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool, None);
+
+    let schema = send(&app, "GET", "/api/v3/customformat/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v3/customformat/schema",
+        schema.status,
+        &schema.body,
+    );
+    let implementations: Vec<&str> = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|template| template["implementation"].as_str().unwrap())
+        .collect();
+    assert_eq!(implementations.len(), 10);
+    assert!(implementations.contains(&"EditionSpecification"));
+    assert!(implementations.contains(&"YearSpecification"));
+    assert!(!implementations.contains(&"ReleaseTypeSpecification"));
+
+    let extended = json!({
+        "name": "Extended",
+        "includeCustomFormatWhenRenaming": false,
+        "specifications": [
+            {"name": "Extended cut", "implementation": "EditionSpecification", "negate": false, "required": true,
+             "fields": [{"name": "value", "value": "(?i)extended"}]},
+            {"name": "Modern", "implementation": "YearSpecification", "negate": false, "required": false,
+             "fields": [{"name": "min", "value": 2000}, {"name": "max", "value": 2030}]}
+        ]
+    });
+    let created = send(&app, "POST", "/api/v3/customformat", Some(extended.clone())).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v3/customformat",
+        created.status,
+        &created.body,
+    );
+    let id = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        created.body["specifications"][1]["fields"][0]["value"],
+        2000
+    );
+
+    // A series format of the same name lives beside it, in its own list.
+    let series = json!({
+        "name": "Extended", "includeCustomFormatWhenRenaming": false,
+        "specifications": [{"name": "Group", "implementation": "ReleaseGroupSpecification", "negate": false,
+            "required": false, "fields": [{"name": "value", "value": "GRP"}]}]
+    });
+    let series_format = send(&app, "POST", "/api/v5/customformat", Some(series)).await;
+    assert_eq!(
+        series_format.status,
+        StatusCode::CREATED,
+        "{}",
+        series_format.body
+    );
+    let series_id = series_format.body["id"].as_i64().unwrap();
+    let movie_list = send(&app, "GET", "/api/v3/customformat", None).await;
+    spec.check(
+        "get",
+        "/api/v3/customformat",
+        movie_list.status,
+        &movie_list.body,
+    );
+    assert_eq!(movie_list.body.as_array().unwrap().len(), 1);
+    assert_eq!(movie_list.body[0]["id"], id);
+    let show_list = send(&app, "GET", "/api/v5/customformat", None).await.body;
+    assert_eq!(show_list.as_array().unwrap().len(), 1);
+    assert_eq!(show_list[0]["id"], series_id);
+    let other = send(
+        &app,
+        "GET",
+        &format!("/api/v3/customformat/{series_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(other.status, StatusCode::NOT_FOUND);
+
+    // A second movie format of the same name, or a series-only condition, is refused.
+    let duplicate = send(&app, "POST", "/api/v3/customformat", Some(extended)).await;
+    assert_eq!(
+        duplicate.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        duplicate.body
+    );
+    let series_only = json!({
+        "name": "Season packs", "includeCustomFormatWhenRenaming": false,
+        "specifications": [{"name": "Pack", "implementation": "ReleaseTypeSpecification", "negate": false,
+            "required": false, "fields": [{"name": "value", "value": 3}]}]
+    });
+    let refused = send(&app, "POST", "/api/v3/customformat", Some(series_only)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    let bad_year = json!({
+        "name": "Backwards", "includeCustomFormatWhenRenaming": false,
+        "specifications": [{"name": "Years", "implementation": "YearSpecification", "negate": false,
+            "required": false, "fields": [{"name": "min", "value": 2020}, {"name": "max", "value": 1990}]}]
+    });
+    let refused = send(&app, "POST", "/api/v3/customformat", Some(bad_year)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+
+    // Movie profiles score the movie formats, and only those.
+    let profile = send(&app, "GET", "/api/v3/qualityprofile/1", None)
+        .await
+        .body;
+    assert_eq!(
+        profile["formatItems"],
+        json!([{"format": id, "name": "Extended", "score": 0}])
+    );
+    let mut scored = profile.clone();
+    scored["formatItems"][0]["score"] = json!(25);
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v3/qualityprofile/1",
+        Some(scored.clone()),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v3/qualityprofile/{id}",
+        saved.status,
+        &saved.body,
+    );
+    assert_eq!(saved.body["formatItems"][0]["score"], 25);
+    let mut missing = scored.clone();
+    missing["formatItems"] = json!([]);
+    let refused = send(&app, "PUT", "/api/v3/qualityprofile/1", Some(missing)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused.body[0]["propertyName"], "FormatItems");
+    let mut unreachable = scored;
+    unreachable["minFormatScore"] = json!(100);
+    let refused = send(&app, "PUT", "/api/v3/qualityprofile/1", Some(unreachable)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused.body[0]["errorMessage"],
+        "Minimum Custom Format Score can never be satisfied"
+    );
+
+    // Bulk rename flag, then delete: Radarr answers 200.
+    let bulk = send(
+        &app,
+        "PUT",
+        "/api/v3/customformat/bulk",
+        Some(json!({"ids": [id], "includeCustomFormatWhenRenaming": true})),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::OK, "{}", bulk.body);
+    spec.check("put", "/api/v3/customformat/bulk", bulk.status, &bulk.body);
+    assert_eq!(bulk.body[0]["includeCustomFormatWhenRenaming"], true);
+    let deleted = send(&app, "DELETE", &format!("/api/v3/customformat/{id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    let profile = send(&app, "GET", "/api/v3/qualityprofile/1", None)
+        .await
+        .body;
+    assert_eq!(profile["formatItems"], json!([]));
+    assert_eq!(
+        send(&app, "GET", "/api/v5/customformat", None)
+            .await
+            .body
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "the series format stays"
     );
 }

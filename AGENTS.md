@@ -191,7 +191,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     client and media management options and the UI page; D92), `naming_form.rs`
     (the Episode Naming section; D42), `series_organize_page.rs` (Organize;
     D44),
-    `custom_format_pages.rs` (formats and their conditions),
+    `custom_format_pages.rs` (formats and their conditions; the shows'
+    or the movies' by `Library`, D104),
     `import_page.rs` (Settings > Import from Sonarr, D35),
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
     `field_form.rs` (controls from API field lists and reading them back,

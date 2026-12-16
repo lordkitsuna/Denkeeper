@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE movie_quality_profiles\n                SET min_format_score = 0, cutoff_format_score = 0, min_upgrade_format_score = 1\n                WHERE NOT EXISTS (SELECT 1 FROM custom_formats WHERE library = 'movies')\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "9a4169fe7eeffeeff03ab9880e9674414a00194bc7694e2a21757af1fcce01f2"
+}

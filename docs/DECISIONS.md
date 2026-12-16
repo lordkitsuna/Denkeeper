@@ -2437,3 +2437,29 @@ Step 17d1. `/api/v3/qualitydefinition` (`PUT /{id}`, `PUT /update`,
   (no size columns: Radarr keeps sizes on the definitions) and Quality
   Sizes (titles and sizes, saved with one `PUT /update`). The movie
   profiles page lists no delay or release profiles until 17d3.
+
+## D104. Movie custom formats (2026-12-16)
+Step 17d2. Custom formats are per library, as the profiles are (owner):
+`/api/v5/customformat` keeps the shows' and `/api/v3/customformat`
+serves the movies', both from the one `custom_formats` table.
+- Migration 52 adds `custom_formats.library` (`series` or `movies`);
+  names are unique within a library, so both may have an "x265".
+  Movie profile scores live in `movie_quality_profile_format_items`,
+  deleted with the profile or the format.
+- The conditions are Radarr's, in its `schema` order: the shows' kinds
+  less Release Type, plus Edition (a pattern on the parsed edition),
+  Quality Modifier (Radarr's modifiers) and Year (min and max, ints;
+  min <= max). Source and Indexer Flag take Radarr's values. A
+  condition of the other library's kind is refused, as upstream refuses
+  an unknown implementation. They are stored and validated now;
+  matching releases against the movie-only kinds comes with the movie
+  parser and search (17e, 17g).
+- A movie profile's `formatItems` must hold every movie format and no
+  other, as upstream; its "Minimum Custom Format Score can never be
+  satisfied" rule now applies. Scores of 0 aren't stored.
+- Radarr answers `DELETE /customformat/{id}` and `DELETE /bulk` with
+  200 (Sonarr: 204); the v3 routes follow Radarr's spec.
+- Settings > Movies > Custom Formats is the shows' page with a
+  `Library` choosing the API and path. The schema marks Year's fields as
+  ints (`isFloat` false, as Radarr's int properties) so the form posts
+  whole numbers.

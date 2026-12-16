@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE custom_formats\n        SET name = $2, include_custom_format_when_renaming = $3, specifications = $4\n        WHERE id = $1 AND library = $5\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Bool",
+        "Jsonb",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "140afd9188611ad12704a3228b805b0fabc1eaadedcad581bb1d7f0bdf680632"
+}

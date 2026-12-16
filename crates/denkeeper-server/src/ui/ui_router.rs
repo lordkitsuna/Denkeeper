@@ -443,6 +443,26 @@ pub fn router(ui: UiState) -> Router {
             "/settings/customformats/{id}/delete",
             routing::post(custom_format_pages::delete),
         )
+        .route(
+            "/settings/movies/customformats",
+            routing::get(custom_format_pages::movie_list),
+        )
+        .route(
+            "/settings/movies/customformats/new",
+            routing::get(custom_format_pages::new_movie_format),
+        )
+        .route(
+            "/settings/movies/customformats/save",
+            routing::post(custom_format_pages::save_movie),
+        )
+        .route(
+            "/settings/movies/customformats/{id}",
+            routing::get(custom_format_pages::edit_movie_format),
+        )
+        .route(
+            "/settings/movies/customformats/{id}/delete",
+            routing::post(custom_format_pages::delete_movie),
+        )
         .route("/system/status", routing::get(system_pages::status))
         .route("/system/tasks", routing::get(system_pages::tasks))
         .route("/system/tasks/run", routing::post(system_pages::run))
