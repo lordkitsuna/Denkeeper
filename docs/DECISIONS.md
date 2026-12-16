@@ -2015,3 +2015,27 @@ settings, labels and validator.
   on, sends one (404 points Jellyfin users at turning them off).
 - Upstream's `IsValidHost` and URL base rule now live in sonarr-provider,
   shared with the download clients.
+
+## D85. Renamed to Denkeeper (2026-12-15)
+The project is now **Denkeeper** (the owner's choice; sister project of
+Foxden, whose brand guide it follows). Earlier entries in this file and in
+HISTORY.md keep the old name and paths as they were written.
+- Renamed: the crates (`sonarr-*` → `denkeeper-*`), the binary
+  (`denkeeper`), the stylesheet and script, user agents, the database
+  connection's application name, the session cookie (users sign in once
+  more), the default sign-in name for new installs, log file names
+  (`denkeeper.YYYY-MM-DD.txt`), the backup's dump (`denkeeper.dump`), the
+  example service and config, and all wording.
+- Environment variables are `DENKEEPER_*`; each still answers to its old
+  `SONARR_RS_*` name when the new one is unset, `--config`'s too.
+- Still read: log files named `sonarr-rs.*.txt`, log archive days written
+  as `sonarr-rs-log-day`, and backups holding `sonarr-rs.dump`.
+- Kept, because something outside relies on them: the API (`appName`
+  "Sonarr", routes, fields), backup file names (`sonarr_backup_*.zip`,
+  upstream's), rTorrent's `sonarr_rs_seed` field and `sonarr_imported` view
+  (held by existing torrents), the blackhole's `sonarr` category and Kodi's
+  `uniqueid type="sonarr"` (upstream's), the `--import-sonarr` option and
+  `sonarr_import` module (they are about Sonarr), and migrations (their
+  checksums are recorded).
+- The GitHub repository is still `lordkitsuna/sonarr-rs`; renaming it is the
+  owner's (GitHub redirects the old address).

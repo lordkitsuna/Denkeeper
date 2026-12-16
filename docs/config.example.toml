@@ -1,74 +1,74 @@
-# Example sonarr-rs config. Pass it with `sonarr-rs --config <file>` or
-# SONARR_RS_CONFIG. Every key is optional. Each one can be overridden by the
+# Example Denkeeper config. Pass it with `denkeeper --config <file>` or
+# DENKEEPER_CONFIG. Every key is optional. Each one can be overridden by the
 # environment variable named in its comment; an empty variable counts as unset.
 # PUT /api/v5/settings/general rewrites tcp_bind, url_base, trusted_networks
 # and [log] level in this file (comments are kept); restart to apply (D56).
 
 [server]
-# Unix socket nginx proxies to: the primary listener. SONARR_RS_SOCKET_PATH
-socket_path = "/run/sonarr-rs/sonarr-rs.sock"
+# Unix socket nginx proxies to: the primary listener. DENKEEPER_SOCKET_PATH
+socket_path = "/run/denkeeper/denkeeper.sock"
 
-# Socket file mode, octal. Default 0660 (owner and group). SONARR_RS_SOCKET_MODE
+# Socket file mode, octal. Default 0660 (owner and group). DENKEEPER_SOCKET_MODE
 socket_mode = "0660"
 
 # TCP HTTP/1.1 fallback. When socket_path is set, TCP is off unless this is set
-# too. With neither set, the default is 127.0.0.1:8989. SONARR_RS_TCP_BIND
+# too. With neither set, the default is 127.0.0.1:8989. DENKEEPER_TCP_BIND
 # tcp_bind = "127.0.0.1:8989"
 
-# Path prefix when nginx serves sonarr-rs under a sub-path, like Sonarr's
-# UrlBase. SONARR_RS_URL_BASE
+# Path prefix when nginx serves Denkeeper under a sub-path, like Sonarr's
+# UrlBase. DENKEEPER_URL_BASE
 url_base = "/sonarr"
 
 # Proxies whose X-Forwarded-* headers are believed, besides loopback and the
 # Unix socket (always trusted). Addresses or CIDR networks.
-# SONARR_RS_TRUSTED_NETWORKS (comma-separated)
+# DENKEEPER_TRUSTED_NETWORKS (comma-separated)
 trusted_networks = []
 
 [database]
 # PostgreSQL 19 or newer. Holds the password, so prefer the environment
 # variable over the file, and keep the file private if you put it here.
 # A Unix socket works too: postgres:///sonarr?host=/run/postgresql
-# SONARR_RS_DATABASE_URL
+# DENKEEPER_DATABASE_URL
 # url = "postgres://sonarr:password@127.0.0.1:5432/sonarr"
 
-# Pool size. SONARR_RS_DATABASE_MAX_CONNECTIONS
+# Pool size. DENKEEPER_DATABASE_MAX_CONNECTIONS
 max_connections = 10
 
 [auth]
 # Overrides the API key stored in the database. Leave unset to use the stored
-# one, generated on first start; print it with `sonarr-rs --print-api-key`.
-# SONARR_RS_API_KEY
+# one, generated on first start; print it with `denkeeper --print-api-key`.
+# DENKEEPER_API_KEY
 # api_key = "0123456789abcdef0123456789abcdef"
 
 # The web UI account created at first start, when none exists. Without a
 # password one is generated and logged once; reset it any time with
-# `sonarr-rs --reset-password`. Change both later in Settings > General.
-# SONARR_RS_INITIAL_USERNAME, SONARR_RS_INITIAL_PASSWORD
-# initial_username = "sonarr"
+# `denkeeper --reset-password`. Change both later in Settings > General.
+# DENKEEPER_INITIAL_USERNAME, DENKEEPER_INITIAL_PASSWORD
+# initial_username = "denkeeper"
 # initial_password = ""
 
 [metadata]
 # Your own TMDB key (free for non-commercial use; create one in your TMDB
 # account settings under API). Either the v3 "API Key" or the v4 "API Read
 # Access Token" works. Without one, series can't be refreshed.
-# SONARR_RS_TMDB_API_KEY
+# DENKEEPER_TMDB_API_KEY
 # tmdb_api_key = ""
 
 [log]
-# tracing filter, such as "info" or "sonarr_server=debug". RUST_LOG wins.
-# SONARR_RS_LOG_LEVEL
+# tracing filter, such as "info" or "denkeeper_server=debug". RUST_LOG wins.
+# DENKEEPER_LOG_LEVEL
 level = "info"
-# Daily log files (sonarr-rs.YYYY-MM-DD.txt) and archive.log.zst live here.
-# Empty turns log files off. SONARR_RS_LOG_DIRECTORY
+# Daily log files (denkeeper.YYYY-MM-DD.txt) and archive.log.zst live here.
+# Empty turns log files off. DENKEEPER_LOG_DIRECTORY
 # directory = "log"
 # Days a log file stays as is before it is compressed into archive.log.zst
 # (one zstd frame per day; zstdcat and zstdgrep read the archive).
-# SONARR_RS_LOG_FILE_RETENTION_DAYS
+# DENKEEPER_LOG_FILE_RETENTION_DAYS
 # file_retention_days = 7
-# zstd level for the archive, 1 to 22. SONARR_RS_LOG_ARCHIVE_LEVEL
+# zstd level for the archive, 1 to 22. DENKEEPER_LOG_ARCHIVE_LEVEL
 # archive_level = 19
-# The zstd program used to compress; without it sonarr-rs falls back to its
-# built-in, much weaker compressor and says so. SONARR_RS_LOG_ZSTD_COMMAND
+# The zstd program used to compress; without it Denkeeper falls back to its
+# built-in, much weaker compressor and says so. DENKEEPER_LOG_ZSTD_COMMAND
 # zstd_command = "zstd"
 
 [backup]
@@ -76,16 +76,16 @@ level = "info"
 # General) always hold this config file. This adds a pg_dump of the
 # database (custom format; restore it with pg_restore). Off by default. When
 # pg_dump can't run, backups go on without the dump and System > Status
-# warns. SONARR_RS_BACKUP_DATABASE_DUMP
+# warns. DENKEEPER_BACKUP_DATABASE_DUMP
 # database_dump = false
 # The pg_dump program; it should be the PostgreSQL server's major version or
-# newer. SONARR_RS_BACKUP_PG_DUMP_COMMAND
+# newer. DENKEEPER_BACKUP_PG_DUMP_COMMAND
 # pg_dump_command = "pg_dump"
 # Restoring a backup that holds a dump (System > Backup > Restore) empties
 # the database and loads the dump at the next start, in one transaction
 # (psql runs pg_restore's script); the role must own the public schema.
-# Both are needed only then. SONARR_RS_BACKUP_PG_RESTORE_COMMAND,
-# SONARR_RS_BACKUP_PSQL_COMMAND
+# Both are needed only then. DENKEEPER_BACKUP_PG_RESTORE_COMMAND,
+# DENKEEPER_BACKUP_PSQL_COMMAND
 # pg_restore_command = "pg_restore"
 # psql_command = "psql"
 
@@ -94,5 +94,5 @@ level = "info"
 # daily ArchiveHistory task packs it into the compressed archive. Archived
 # events are still listed (unpacked on demand, more slowly); grabs of
 # downloads still in the client are never archived. 0 keeps everything in
-# the table. SONARR_RS_HISTORY_ARCHIVE_AFTER_DAYS
+# the table. DENKEEPER_HISTORY_ARCHIVE_AFTER_DAYS
 # archive_after_days = 182

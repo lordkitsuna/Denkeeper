@@ -1,0 +1,238 @@
+//! The `RefreshMonitoredDownloads` command (upstream's
+//! `DownloadMonitoringService.Refresh`): poll every enabled client and write
+//! what it holds to `tracked_downloads`, one transaction per client.
+
+use denkeeper_db::commands::{CommandError, HandlerResult};
+use denkeeper_db::downloads::{
+    self, ClientView, DownloadClientRow, MatchUpdate, TrackedDownload, TrackedUpdate,
+};
+use denkeeper_db::library;
+use denkeeper_db::sqlx::PgPool;
+use denkeeper_download::{DownloadClient, DownloadClientError, DownloadClientItem};
+use denkeeper_matching::library::SeriesIdentity;
+
+use crate::client_cache;
+use crate::downloads::release_match::{ReleaseMatch, SeriesFound, match_release};
+use crate::downloads::tracked_state::{Known, evaluate};
+
+/// Polls every enabled client. A client that can't be reached keeps its
+/// rows (upstream: "TODO: Stop tracking items for the offline client") and
+/// records the error; the command still succeeds, as upstream's.
+pub async fn refresh_monitored_downloads(pool: &PgPool) -> HandlerResult {
+    let clients = downloads::download_clients(pool).await.map_err(database)?;
+    let mut identities = None;
+    let mut unreachable = Vec::new();
+    for client in clients.iter().filter(|client| client.definition.enable) {
+        match poll_client(pool, client, &mut identities).await {
+            Ok(()) => downloads::record_poll(pool, client.id, None)
+                .await
+                .map_err(database)?,
+            Err(PollError::Client(error)) => {
+                tracing::warn!(client = %client.definition.name, %error, "download client poll failed");
+                let message = error.to_string();
+                downloads::record_poll(pool, client.id, Some(&message))
+                    .await
+                    .map_err(database)?;
+                unreachable.push(client.definition.name.clone());
+            }
+            Err(PollError::Database(error)) => return Err(database(error)),
+        }
+    }
+    if unreachable.is_empty() {
+        Ok(Some("Completed".to_owned()))
+    } else {
+        Ok(Some(format!("Unable to reach: {}", unreachable.join(", "))))
+    }
+}
+
+enum PollError {
+    Client(DownloadClientError),
+    Database(denkeeper_db::sqlx::Error),
+}
+
+impl From<denkeeper_db::sqlx::Error> for PollError {
+    fn from(error: denkeeper_db::sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+fn database(error: denkeeper_db::sqlx::Error) -> CommandError {
+    CommandError::new(format!(
+        "Database error while refreshing downloads: {error}"
+    ))
+}
+
+/// One client's poll. `identities` is loaded once per command, on the first
+/// title that needs matching.
+async fn poll_client(
+    pool: &PgPool,
+    client: &DownloadClientRow,
+    identities: &mut Option<Vec<SeriesIdentity>>,
+) -> Result<(), PollError> {
+    let definition = &client.definition;
+    let connection = client_cache::download_client(
+        client.id,
+        &definition.implementation,
+        &definition.settings,
+        definition.remove_completed_downloads,
+    )
+    .map_err(PollError::Client)?
+    .with_path_mappings(crate::downloads::path_mappings::path_mappings(pool).await?);
+    let items = connection.items().await.map_err(PollError::Client)?;
+    let existing = downloads::tracked_downloads_of_client(pool, client.id).await?;
+
+    let mut updates = Vec::with_capacity(items.len());
+    for item in &items {
+        let known = existing
+            .iter()
+            .find(|row| row.view.download_id == item.download_id);
+        let (matched, new_match) = match known.filter(|row| !needs_match(row, &item.title)) {
+            Some(row) => (stored_match(row), None),
+            None => {
+                if identities.is_none() {
+                    *identities = Some(library::series_identities(pool).await?);
+                }
+                let loaded = identities.as_deref().unwrap_or_default();
+                let matched = match_release(pool, loaded, &item.title).await?;
+                let update = MatchUpdate {
+                    title: item.title.clone(),
+                    series_id: matched.series_id(),
+                    episode_ids: matched.episode_ids.clone(),
+                    ambiguous: matched.episodes_ambiguous,
+                };
+                (matched, Some(update))
+            }
+        };
+        let state = Known {
+            state: known.map_or("downloading", |row| row.state.as_str()),
+            grabbed: known.is_some_and(|row| row.added.is_some()),
+        };
+        let update = match evaluate(state, item, &matched) {
+            Some(evaluation) => TrackedUpdate {
+                view: client_view(item),
+                state: evaluation.state.to_owned(),
+                status: evaluation.status.to_owned(),
+                status_messages: evaluation.messages,
+                matched: new_match,
+            },
+            None => {
+                // Past the checks: keep what was decided.
+                let row = known.expect("evaluate keeps the state only of stored rows");
+                TrackedUpdate {
+                    view: client_view(item),
+                    state: row.state.clone(),
+                    status: row.status.clone(),
+                    status_messages: row.status_messages.clone(),
+                    matched: new_match,
+                }
+            }
+        };
+        updates.push(update);
+    }
+    downloads::apply_poll(pool, client.id, &definition.protocol, &updates).await?;
+    crate::downloads::failed::process_failed(pool, client.id).await?;
+    // Upstream's completed download handling: off leaves finished downloads
+    // for a manual import (D53).
+    if denkeeper_db::client_settings::download_client_settings(pool)
+        .await?
+        .enable_completed_download_handling
+    {
+        crate::import::import_download::process_imports(pool, client.id).await?;
+    }
+    crate::notifications::manual_interaction::announce_blocked(
+        pool,
+        client.id,
+        &definition.implementation,
+    )
+    .await?;
+    // Upstream's `RemoveCompletedDownloads`: an imported download goes from
+    // the client once the client allows it (seed goal reached); the next
+    // poll finds it gone.
+    if definition.remove_completed_downloads {
+        for row in downloads::tracked_downloads_of_client(pool, client.id).await? {
+            if row.state == "imported"
+                && row.view.can_be_removed
+                && row.gone_at.is_none()
+                && let Err(error) = connection
+                    .remove(
+                        &row.view.download_id,
+                        denkeeper_download::RemoveData::Delete,
+                    )
+                    .await
+            {
+                tracing::warn!(title = %row.view.title, %error, "imported download not removed");
+            }
+        }
+    }
+    record_folders(pool, client.id, &connection).await?;
+    Ok(())
+}
+
+/// How often the poll re-reads a client's folders for the health checks.
+const FOLDERS_EVERY_MINUTES: i32 = 15;
+
+/// Stores the client's folders (D15, D36) when they're due. A client that
+/// can't say is left as last read: health shouldn't flap on one bad call.
+async fn record_folders(
+    pool: &PgPool,
+    client_id: i32,
+    connection: &DownloadClient,
+) -> Result<(), PollError> {
+    if !downloads::folders_due(pool, client_id, FOLDERS_EVERY_MINUTES).await? {
+        return Ok(());
+    }
+    match connection.folders().await {
+        Ok(folders) => {
+            let stored = serde_json::json!({
+                "completed": folders.completed,
+                "incomplete": folders.incomplete,
+                "foreign": folders.foreign_in_completed,
+            });
+            downloads::record_folders(pool, client_id, &stored).await?;
+        }
+        Err(error) => tracing::debug!(client_id, %error, "client folders not read"),
+    }
+    Ok(())
+}
+
+/// A row is matched again when its title changed or nothing matched yet
+/// (the series may have been added since). A grabbed download keeps what
+/// the grab recorded: the release's match or the user's declared episodes
+/// (D14), as upstream trusts its grab history.
+fn needs_match(row: &TrackedDownload, title: &str) -> bool {
+    if row.added.is_some() {
+        return false;
+    }
+    row.matched_title.as_deref() != Some(title) || row.series_id.is_none()
+}
+
+/// The stored match, as the state rules read it.
+fn stored_match(row: &TrackedDownload) -> ReleaseMatch {
+    ReleaseMatch {
+        series: row
+            .series_id
+            .map_or(SeriesFound::NotFound, SeriesFound::Found),
+        episode_ids: row.episode_ids.clone(),
+        episodes_ambiguous: row.match_ambiguous,
+    }
+}
+
+fn client_view(item: &DownloadClientItem) -> ClientView {
+    ClientView {
+        download_id: item.download_id.clone(),
+        title: item.title.clone(),
+        category: item.category.clone(),
+        output_path: item.output_path.clone(),
+        total_size: item.total_size,
+        remaining_size: item.remaining_size,
+        remaining_ms: item
+            .remaining_time
+            .and_then(|time| i64::try_from(time.as_millis()).ok()),
+        seed_ratio: item.seed_ratio,
+        client_status: item.status.as_str().to_owned(),
+        client_message: item.message.clone(),
+        can_be_removed: item.can_be_removed,
+        can_move_files: item.can_move_files,
+        has_post_import_category: item.has_post_import_category,
+    }
+}

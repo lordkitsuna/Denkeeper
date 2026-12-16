@@ -1,0 +1,96 @@
+//! The delivery loop: sends due outbox deliveries and retries failures
+//! with back-off, then gives up (D37).
+
+use std::future::Future;
+use std::time::Duration;
+
+use chrono::Utc;
+use denkeeper_db::connections::{self, DueDelivery};
+use denkeeper_db::sqlx::{self, PgPool};
+use denkeeper_notifications::{Connection, Notice};
+
+/// How often due deliveries are looked for.
+const TICK: Duration = Duration::from_secs(5);
+/// A claimed delivery is someone else's to retry after this long (a send
+/// that hung or a crash mid-send).
+const LEASE_SECONDS: f64 = 300.0;
+/// Waits before each retry, by attempts made; past the end, give up.
+const BACKOFF_SECONDS: [i64; 6] = [60, 300, 900, 3600, 10_800, 21_600];
+/// Finished events are kept this long, for looking into problems.
+const KEEP_DAYS: i64 = 7;
+/// What the messages call this server (upstream's `InstanceName`).
+pub const INSTANCE_NAME: &str = "Denkeeper";
+
+/// Sends due deliveries until `stopped` resolves. Database errors are
+/// logged and the next tick tries again.
+pub async fn run(pool: PgPool, stopped: impl Future<Output = ()>) {
+    tokio::pin!(stopped);
+    let mut ticks = tokio::time::interval(TICK);
+    let mut since_trim = 0_u32;
+    loop {
+        tokio::select! {
+            () = &mut stopped => return,
+            _ = ticks.tick() => {
+                if let Err(error) = deliver_due(&pool).await {
+                    tracing::warn!(%error, "notification delivery failed");
+                }
+                since_trim += 1;
+                if since_trim >= 720 {
+                    since_trim = 0;
+                    let before = Utc::now() - chrono::Duration::days(KEEP_DAYS);
+                    if let Err(error) = connections::trim_notifications(&pool, before).await {
+                        tracing::warn!(%error, "trimming notifications failed");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Sends what is due now; returns how many were sent.
+pub async fn deliver_due(pool: &PgPool) -> Result<usize, sqlx::Error> {
+    let due = connections::claim_due_deliveries(pool, 20, LEASE_SECONDS).await?;
+    let mut sent = 0;
+    for delivery in due {
+        match send(&delivery).await {
+            Ok(()) => {
+                connections::delivery_sent(pool, delivery.event_id, delivery.connection_id).await?;
+                sent += 1;
+            }
+            Err(error) => {
+                let retry_at = usize::try_from(delivery.attempts - 1)
+                    .ok()
+                    .and_then(|index| BACKOFF_SECONDS.get(index))
+                    .map(|seconds| Utc::now() + chrono::Duration::seconds(*seconds));
+                if retry_at.is_none() {
+                    tracing::warn!(connection = %delivery.connection_name, %error, "notification given up");
+                } else {
+                    tracing::info!(connection = %delivery.connection_name, %error, "notification will be retried");
+                }
+                connections::delivery_failed(
+                    pool,
+                    delivery.event_id,
+                    delivery.connection_id,
+                    &error,
+                    retry_at,
+                )
+                .await?;
+            }
+        }
+    }
+    Ok(sent)
+}
+
+/// One delivery. An event the implementation has no message for counts as
+/// sent: there is nothing to retry.
+async fn send(delivery: &DueDelivery) -> Result<(), String> {
+    let notice: Notice = serde_json::from_value(delivery.notice.clone())
+        .map_err(|error| format!("unreadable notice: {error}"))?;
+    let connection = Connection::new(&delivery.implementation, &delivery.settings)
+        .map_err(|error| error.to_string())?;
+    connection
+        .send_notice(&notice, INSTANCE_NAME)
+        .await
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}

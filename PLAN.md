@@ -4,20 +4,20 @@ Roadmap in steps. Only the current step is detailed; later steps get detailed
 when they start. Decisions behind this plan: `docs/DECISIONS.md`.
 
 Planned crates (create each when its step starts):
-- `sonarr-server`: binary; config, listeners, routing, API v5 handlers, UI pages.
-- `sonarr-db`: sqlx pool, migrations, queries, job queue.
+- `denkeeper-server`: binary; config, listeners, routing, API v5 handlers, UI pages.
+- `denkeeper-db`: sqlx pool, migrations, queries, job queue.
 - `sonarr-core`: domain types and state machines (series, episodes, files,
   downloads, commands).
-- `sonarr-api`: v5 DTOs matching `openapi.json`, conversions to and from core.
-- `sonarr-parser`: release and file name parsing.
-- Later: `sonarr-indexers`, `sonarr-download-clients`, `sonarr-metadata`,
-  `sonarr-import`, `sonarr-notifications`, `sonarr-ui`.
+- `denkeeper-api`: v5 DTOs matching `openapi.json`, conversions to and from core.
+- `denkeeper-parser`: release and file name parsing.
+- Later: `denkeeper-indexers`, `denkeeper-download-clients`, `denkeeper-metadata`,
+  `sonarr-import`, `denkeeper-notifications`, `sonarr-ui`.
 
 ## Step 0: bootstrap (done)
 License, docs, workspace skeleton, CI.
 
 ## Step 1: server shell (done)
-Goal: a `sonarr-rs` binary that serves `GET /ping` on a Unix socket and/or TCP,
+Goal: a `denkeeper` binary that serves `GET /ping` on a Unix socket and/or TCP,
 shuts down cleanly, and has an nginx example config.
 - Config: file plus environment overrides (socket path, socket mode/group, TCP
   bind address, URL base, trusted proxies, log level).
@@ -38,9 +38,9 @@ Tests: config parsing, socket lifecycle (stale file, permissions), ping over
 socket and over TCP, forwarded-header trust rules.
 
 ## Step 2: database foundation (done)
-Goal: sonarr-rs connects to PostgreSQL 19, migrates, and runs commands from a
+Goal: Denkeeper connects to PostgreSQL 19, migrates, and runs commands from a
 persistent queue that survives restarts (D6). `/ping` reflects database health.
-- New crate `sonarr-db`: sqlx 0.9 (tokio, rustls, postgres, macros, migrate,
+- New crate `denkeeper-db`: sqlx 0.9 (tokio, rustls, postgres, macros, migrate,
   json, chrono, uuid), queries checked at compile time, offline data in `.sqlx/`.
 - `Database::connect`: retries until reachable or shutdown, refuses servers
   older than 19 (D3), runs embedded migrations.
@@ -61,7 +61,7 @@ persistent queue that survives restarts (D6). `/ping` reflects database health.
 - Cancel (queued only), trim (ended more than a day ago, like Sonarr).
 - Worker: registry of command definitions (name, flags, handler), names matched
   case-insensitively, a concurrency limit, unknown names fail the command.
-- Server: `[database]` config (`url` secret, from `SONARR_RS_DATABASE_URL`,
+- Server: `[database]` config (`url` secret, from `DENKEEPER_DATABASE_URL`,
   never logged), `/ping` runs `SELECT 1` cached 5 s and returns 500
   `{"status":"Error"}` when it fails.
 - Tests: unit tests in the regular suite; database tests behind the
@@ -72,7 +72,7 @@ persistent queue that survives restarts (D6). `/ping` reflects database health.
 Goal: `/api/v5` exists with Sonarr's auth, JSON conventions and error shape,
 checked against Sonarr's own spec, and the command endpoints work on the
 persistent queue. Decisions: D11 (API key), D12 (API conventions).
-- New crate `sonarr-api`:
+- New crate `denkeeper-api`:
   - `openapi/v5.json`: Sonarr's spec, vendored at the reference commit.
   - `json`: Sonarr's JSON rules. Output: camelCase, enums as camelCase
     strings, `null` fields omitted (STJson `WhenWritingNull`). Input: property
@@ -84,7 +84,7 @@ persistent queue. Decisions: D11 (API key), D12 (API conventions).
   - `command`: `CommandResource` and the mapping from `Command`.
 - API key (D11): generated on first start (32 lowercase hex, like Sonarr's
   `Guid.ToString("N")`) and stored in a new single-row `host_settings` table;
-  `SONARR_RS_API_KEY` / `[auth] api_key` override it. Checked from the `apikey`
+  `DENKEEPER_API_KEY` / `[auth] api_key` override it. Checked from the `apikey`
   query parameter, then `X-Api-Key`, then `Authorization: Bearer`, in constant
   time; failure is an empty 401. All of `/api` requires it for now; the
   "disabled for local addresses" option arrives with UI auth.
@@ -104,7 +104,7 @@ persistent queue. Decisions: D11 (API key), D12 (API conventions).
   (JSON Schema; OpenAPI `nullable` translated). `Command.additionalProperties`
   is relaxed, since real command bodies carry command-specific fields the
   spec doesn't list.
-- Database tests for the endpoints run under `sonarr-server`'s `db-tests`
+- Database tests for the endpoints run under `denkeeper-server`'s `db-tests`
   feature in the CI database job.
 
 ## Step 4: library schema (done)
@@ -129,7 +129,7 @@ D14, with the integrity rules in the schema, and the queries the API will need
   files; deleting a file frees its episodes; an episode with a file can't be
   deleted).
 - Rust: row types and the queries for series and episodes in the display
-  ordering, in `sonarr-db`.
+  ordering, in `denkeeper-db`.
 - Tests: constraints (duplicate external ids, two display orderings, a second
   file for an episode, deleting an episode that has a file) and display numbering
   for merged and split entries.
@@ -137,10 +137,10 @@ D14, with the integrity rules in the schema, and the queries the API will need
 ## Step 5a: TMDB client and series refresh (done)
 Goal: a series row with a TMDB id becomes a full library entry: episodes, the
 TMDB aired ordering, one ordering per TMDB episode group, external ids.
-- Config: `[metadata] tmdb_api_key` / `SONARR_RS_TMDB_API_KEY` (D13, user's own).
+- Config: `[metadata] tmdb_api_key` / `DENKEEPER_TMDB_API_KEY` (D13, user's own).
   A v4 read access token (starts `eyJ`) is sent as `Authorization: Bearer`, a
   v3 key as `api_key`.
-- New crate `sonarr-metadata`: TMDB client on reqwest/rustls; requests paced
+- New crate `denkeeper-metadata`: TMDB client on reqwest/rustls; requests paced
   (20 per second, under TMDB's limit); 429 honours `Retry-After`, 5xx retried
   with backoff, both a bounded number of times. Endpoints: TV details with
   `append_to_response=external_ids,episode_groups`, season details, episode
@@ -169,7 +169,7 @@ Goal: v5 clients can read the library and search TMDB. Upstream:
 `Sonarr.Api.V5/Series/SeriesController.cs`, `SeriesLookupController.cs`,
 `Episodes/EpisodeController.cs`, the resource mappers, and
 `NzbDrone.Core/SeriesStats/SeriesStatisticsRepository.cs`. Decision D16.
-- `sonarr-db` views: series with root folder path, tags, external ids and the
+- `denkeeper-db` views: series with root folder path, tags, external ids and the
   display ordering's kind; seasons of the display ordering; per-season
   statistics as upstream's SQL (`episodeCount` = monitored and aired, or with a
   file; `episodeFileCount` = episodes with a file; size from distinct files;
@@ -177,7 +177,7 @@ Goal: v5 clients can read the library and search TMDB. Upstream:
   from all orderings (name, kind, season numbers, episode count); episodes with
   display numbers, absolute number (from an absolute ordering when there is one),
   TVDB id and file id, filtered by series (+ season), ids, or file.
-- `sonarr-api`: `SeriesResource`, `SeasonResource`, `SeasonStatisticsResource`,
+- `denkeeper-api`: `SeriesResource`, `SeasonResource`, `SeasonStatisticsResource`,
   `SeriesStatisticsResource`, `SeasonTypeResource`, `EpisodeResource`, with
   upstream's defaults (ids 0 when absent, `ended`, `percentOfEpisodes`,
   `folder`, dates as upstream formats them).
@@ -272,7 +272,7 @@ Goal: v5 clients edit a series and monitor seasons and episodes. Upstream:
   validation failures; 404s.
 
 ## Step 6a: parser crate, regex layer, quality and language parsing (done)
-Goal: the `sonarr-parser` crate with upstream's quality and language parsing,
+Goal: the `denkeeper-parser` crate with upstream's quality and language parsing,
 proven on upstream's own test cases. Pure functions, no database. Upstream:
 `NzbDrone.Core/Parser/QualityParser.cs`, `LanguageParser.cs`, `IsoLanguages.cs`,
 `ParserCommon.cs`, `RegexReplace.cs`, `Qualities/{Quality,QualityModel,
@@ -296,7 +296,7 @@ Decision D20.
   `QualityModel` with `Revision` and detection sources, `Language` (ids and
   names) and ISO language lookup. Serialized names match API v5's.
 - Test corpus: upstream's `[TestCase]` rows turned into Rust tables by a
-  script kept in the repo (`crates/sonarr-parser/corpus/convert.py`), so a
+  script kept in the repo (`crates/denkeeper-parser/corpus/convert.py`), so a
   newer upstream can be re-converted; assertions ported by hand per fixture.
   Any case that fails is listed with the reason in `corpus/DIFFERENCES.md`;
   none is skipped silently.
@@ -315,7 +315,7 @@ Exposed as `GET /api/v5/parse` (title or path), as upstream's
 `ParseController`. Upstream: `Parser/ParsingService.cs`, `Tv/SeriesService`
 (`FindAllByTitle`, `FindByTitleInexact`), `Tv/EpisodeService.FindEpisodeByTitle`,
 `ValidateParsedEpisodeInfo`. Decision D21.
-- New crate `sonarr-matching`, pure functions over loaded data (no I/O), so
+- New crate `denkeeper-matching`, pure functions over loaded data (no I/O), so
   every case is a unit test:
   - finding the series: upstream's order (clean title, original title and
     alternate titles; every title of `A (B)` / `A AKA B`; title plus year;
@@ -338,7 +338,7 @@ Exposed as `GET /api/v5/parse` (title or path), as upstream's
     Release group history and declared contents arrive with downloads (7b).
   - `ValidateParsedEpisodeInfo`: a daily release for a standard series
     matches nothing, as upstream (its fixture runs here).
-- `sonarr-db`: loaders for series identities (titles, ids, year) and one
+- `denkeeper-db`: loaders for series identities (titles, ids, year) and one
   series' library (episodes, orderings, seasons, entries).
 - Tests: matching scenarios as unit tests (a merged two-parter that DVD and
   aired orders number differently, anime absolute numbers, a `Part 2` pack,
@@ -346,7 +346,7 @@ Exposed as `GET /api/v5/parse` (title or path), as upstream's
   `/api/v5/parse` against the spec.
 
 ## Step 7b: download clients, tracked downloads and the queue (done)
-Goal: sonarr-rs watches the owner's download client and shows what it holds
+Goal: Denkeeper watches the owner's download client and shows what it holds
 in `GET /api/v5/queue`, with each download's state kept in the database (D6,
 D8). Transmission first (the owner's client); grabbing arrives with indexers
 in 7c, importing in 7d. Decision D22. Upstream: `Download/Clients/Transmission`,
@@ -362,7 +362,7 @@ in 7c, importing in 7d. Decision D22. Upstream: `Download/Clients/Transmission`,
 - `/api/v5/downloadclient`: list, get, create, update, delete, bulk edit and
   delete, `schema`, `test`, `testall`; create and update test an enabled
   client unless `skipTesting`. Name required and unique, as upstream.
-- New crate `sonarr-download`: the client enum (items, remove, test, add by
+- New crate `denkeeper-download`: the client enum (items, remove, test, add by
   magnet or torrent file, mark imported) and Transmission over its JSON
   RPC: the `X-Transmission-Session-Id` handshake, basic auth, labels on 4.0+
   else the category subfolder, upstream's status mapping and seed limits.
@@ -395,7 +395,7 @@ Upstream: `Indexers/Newznab`, `Indexers/Torznab`, `Indexers/HttpIndexerBase`,
 `IndexerSearch` (criteria), `Download/DownloadService`,
 `Download/TorrentClientBase`, `MediaFiles/TorrentInfo`, `History`,
 `Sonarr.Api.V5/Indexer`, `Sonarr.Api.V5/Release`, `Sonarr.Api.V5/History`.
-- New crate `sonarr-indexers`: Newznab and Torznab (one request generator,
+- New crate `denkeeper-indexers`: Newznab and Torznab (one request generator,
   Torznab's attributes on top of Newznab's XML parser), capabilities fetched
   and cached per indexer, search criteria (episode, season, daily, anime,
   special) built as upstream's `NewznabRequestGenerator`, paging, test
@@ -432,7 +432,7 @@ Upstream: `Qualities`, `Profiles/Qualities`, `DecisionEngine`
 (`UpgradableSpecification`, `QualityAllowedByProfile`, `AcceptableSize`,
 `UpgradeDisk`, `Queue`, `DownloadDecisionComparer`),
 `Sonarr.Api.V5/Profiles/Quality`, `Sonarr.Api.V5/Qualities`.
-- New crate `sonarr-profiles`: the profile model (items, groups, cutoff,
+- New crate `denkeeper-profiles`: the profile model (items, groups, cutoff,
   sizes per quality), upstream's default profiles, the profile validators,
   `GetIndex`, the quality comparer and `UpgradableSpecification`.
 - Tables `quality_definitions` (titles; weights stay upstream's) and
@@ -452,7 +452,7 @@ Upstream: `Qualities`, `Profiles/Qualities`, `DecisionEngine`
   spec, decisions end to end with the fake indexer.
 
 ## Step 7e: RSS sync and automatic search (done)
-Goal: sonarr-rs grabs on its own: the RSS feeds every 15 minutes, and the
+Goal: Denkeeper grabs on its own: the RSS feeds every 15 minutes, and the
 search commands (episode, season, series, missing), with season packs first
 for anime (D10). Decision D25.
 Upstream: `Indexers/RssSyncService`, `Indexers/FetchAndParseRssService`,
@@ -609,7 +609,7 @@ sliding), `NzbDrone.Core/Authentication/*`, `IpAddressExtensions.IsLocalAddress`
   method `forms` or `external`, required `enabled` or
   `disabledForLocalAddresses`.
 - First start with forms auth and no user: create `sonarr` with
-  `[auth] initial_password` (or `SONARR_RS_INITIAL_PASSWORD`), else a
+  `[auth] initial_password` (or `DENKEEPER_INITIAL_PASSWORD`), else a
   generated 20-character password logged once (upstream's
   `InitialUserService`); no open setup page anyone could reach first.
 - `/login` (GET form, POST), `/logout` (POST). Failed attempts counted per
@@ -843,7 +843,7 @@ blocklist).
   TMDB), season and episode monitoring, episode files.
 - 11e (done): indexers and download clients, read and validated as the
   API saves them.
-- 11f (done): `sonarr-rs --import-sonarr <sonarr.db> [--dry-run]
+- 11f (done): `denkeeper --import-sonarr <sonarr.db> [--dry-run]
   [--sqlite <program>]`.
 - 11g (done): Settings > Import: a path, a dry run shown as a report,
   then import, as a queued command (`ImportSonarr`).
@@ -877,7 +877,7 @@ Upstream: `NzbDrone.Core/Notifications`, `Sonarr.Api.V5/Connections`.
 Order agreed with the owner: notifications, then language and indexer
 flag conditions, delay profiles, more download clients.
 - 13a, connections as providers: `/api/v5/connection` (no bulk routes in
-  v5), migration 27, crate `sonarr-notifications` with Discord and
+  v5), migration 27, crate `denkeeper-notifications` with Discord and
   Webhook (fields, validators, test messages), Settings > Connect.
 - 13b, delivery: a durable outbox (`notification_events`) written in the
   same transaction as the event; a loop sends to each connection with the
@@ -921,7 +921,7 @@ In the owner's order:
   remapped per host; `/api/v5/remotepathmapping`, Settings > Download
   Clients and the Sonarr import.
 - 16c: renaming and organizing files, in three parts:
-  - 16c1 (done, D42): naming settings: the `sonarr-organizer` crate
+  - 16c1 (done, D42): naming settings: the `denkeeper-organizer` crate
     (upstream's `FileNameBuilder`, samples and validation),
     `/api/v5/settings/naming` and its examples, Settings > Media
     Management > Episode Naming, the Sonarr import.
@@ -932,7 +932,7 @@ In the owner's order:
     `RenameSeries`, the Rename connection event, the series page's
     Organize.
 - 16d: import lists, in three parts:
-  - 16d1 (done, D45): the lists: the `sonarr-importlists` crate
+  - 16d1 (done, D45): the lists: the `denkeeper-importlists` crate
     (Sonarr, Custom, Plex RSS), `/api/v5/importlist`, Settings > Import
     Lists, the Sonarr import.
   - 16d2 (done, D46): exclusions: `/api/v5/importlistexclusion`, the

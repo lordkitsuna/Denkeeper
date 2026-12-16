@@ -1,0 +1,698 @@
+//! Series refresh end to end: a fake TMDB serving a fictional show, written into
+//! a real PostgreSQL 19. Run: DATABASE_URL=postgres://... cargo test -p denkeeper-metadata --features db-tests
+#![cfg(feature = "db-tests")]
+// Test code, which STYLE.md exempts from `expect` over `unwrap`; clippy's
+// in-test allowance doesn't reach helper functions outside `#[test]`.
+#![allow(clippy::unwrap_used)]
+
+mod support;
+
+use std::time::Duration;
+
+use denkeeper_db::Secret;
+use denkeeper_db::library::{
+    self, Coverage, ExternalProvider, MetadataProvider, MonitorType, NewEpisodeFile, NewSeries,
+    OrderingProvider, PendingAdd, SeriesStatus, SeriesType,
+};
+use denkeeper_metadata::tmdb::TmdbClient;
+use denkeeper_metadata::{RefreshError, refresh_series};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use support::FakeTmdb;
+
+/// A fictional show; nothing here is real TMDB data.
+const SHOW: i64 = 900_001;
+
+fn episode(id: i64, season: i32, number: i32, name: &str) -> Value {
+    json!({"id": id, "season_number": season, "episode_number": number, "name": name,
+           "air_date": format!("2003-0{season}-1{number}"), "runtime": 22, "episode_type": "standard"})
+}
+
+/// An episode with a still and a rating.
+fn still(mut episode: Value) -> Value {
+    episode["still_path"] = json!("/still.jpg");
+    episode["vote_average"] = json!(8.1);
+    episode["vote_count"] = json!(12);
+    episode
+}
+
+fn details(groups: &[(&str, &str, i32)]) -> Value {
+    let mut results = Vec::new();
+    for (id, name, kind) in groups {
+        results.push(
+            json!({"id": id, "name": name, "type": kind, "episode_count": 6, "group_count": 2}),
+        );
+    }
+    json!({
+        "id": SHOW, "name": "Possible Agents", "original_name": "Possible Agents",
+        "status": "Ended", "first_air_date": "2002-06-07", "last_air_date": "2007-09-07",
+        "episode_run_time": [22], "genres": [{"id": 16, "name": "Animation"}],
+        "networks": [{"id": 1, "name": "Imaginary Channel"}], "origin_country": ["US"],
+        "original_language": "en", "poster_path": "/poster.jpg", "vote_average": 7.5, "vote_count": 100,
+        "seasons": [{"season_number": 0, "name": "Specials"},
+                    {"season_number": 1, "name": "Season 1", "poster_path": "/s1.jpg"},
+                    {"season_number": 2, "name": "Season 2"}],
+        "aggregate_credits": {"cast": [
+            {"name": "Second Billed", "order": 1, "roles": [{"character": "Sidekick", "episode_count": 6}]},
+            {"name": "Lead Actor", "order": 0, "profile_path": "/lead.jpg", "roles": [
+                {"character": "Cameo", "episode_count": 1}, {"character": "Hero", "episode_count": 6}]},
+            {"name": "", "order": 2, "roles": []}]},
+        "external_ids": {"tvdb_id": 70001, "imdb_id": "tt0000001", "tvrage_id": null},
+        "episode_groups": {"results": results}
+    })
+}
+
+/// Serves the first version of the show: 1 special, 4 + 2 episodes, a DVD
+/// order that reshuffles season 1, and an absolute order.
+fn serve_first_version(fake: &FakeTmdb) {
+    fake.serve(
+        &format!("/tv/{SHOW}"),
+        details(&[("grp-dvd", "DVD Order", 3), ("grp-abs", "Absolute", 2)]),
+    );
+    fake.serve(
+        &format!("/tv/{SHOW}/season/0"),
+        json!({"season_number": 0, "episodes": [episode(1000, 0, 1, "Special")]}),
+    );
+    fake.serve(
+        &format!("/tv/{SHOW}/season/1"),
+        json!({"season_number": 1, "episodes": [still(episode(1101, 1, 1, "One")), episode(1102, 1, 2, "Two"),
+                                                 episode(1103, 1, 3, "Three"), episode(1104, 1, 4, "Four")]}),
+    );
+    let mut finale = episode(1202, 2, 2, "Last");
+    finale["episode_type"] = json!("finale");
+    fake.serve(
+        &format!("/tv/{SHOW}/season/2"),
+        json!({"season_number": 2, "episodes": [episode(1201, 2, 1, "Five"), finale]}),
+    );
+    fake.serve(
+        "/tv/episode_group/grp-dvd",
+        json!({"id": "grp-dvd", "name": "DVD Order", "type": 3, "groups": [
+            {"id": "v1", "name": "Volume 1", "order": 1, "episodes": [
+                {"id": 1102, "order": 0}, {"id": 1101, "order": 1}, {"id": 1103, "order": 2}]},
+            {"id": "v2", "name": "Volume 2", "order": 2, "episodes": [
+                {"id": 1104, "order": 0}, {"id": 1201, "order": 1}, {"id": 1202, "order": 2}]}]}),
+    );
+    fake.serve(
+        "/tv/episode_group/grp-abs",
+        json!({"id": "grp-abs", "name": "Absolute", "type": 2, "groups": [
+            {"id": "a1", "name": "Episodes", "order": 1, "episodes": [
+                {"id": 1101, "order": 0}, {"id": 1102, "order": 1}, {"id": 1103, "order": 2},
+                {"id": 1104, "order": 3}, {"id": 1201, "order": 4}, {"id": 1202, "order": 5}]}]}),
+    );
+}
+
+async fn add_series(pool: &PgPool, title: &str, tmdb_id: &str) -> i32 {
+    let mut connection = pool.acquire().await.unwrap();
+    let series = library::insert_series(
+        &mut connection,
+        &NewSeries {
+            title: title.to_owned(),
+            sort_title: title.to_lowercase(),
+            clean_title: title.to_lowercase(),
+            title_slug: title.to_lowercase().replace(' ', "-"),
+            path: format!("/tv/{title}"),
+            metadata_provider: MetadataProvider::Tmdb,
+            series_type: SeriesType::Standard,
+            quality_profile_id: 1,
+            monitored: true,
+            season_folder: true,
+        },
+    )
+    .await
+    .unwrap();
+    library::set_series_external_id(&mut connection, series, ExternalProvider::Tmdb, tmdb_id)
+        .await
+        .unwrap();
+    series
+}
+
+fn client(fake: &FakeTmdb) -> TmdbClient {
+    TmdbClient::with_base_url(
+        Secret::new("test-key".to_owned()),
+        fake.base_url.clone(),
+        Duration::ZERO,
+    )
+    .unwrap()
+}
+
+async fn ordering_id(pool: &PgPool, series: i32, kind: &str) -> Option<i32> {
+    let mut connection = pool.acquire().await.unwrap();
+    library::orderings_of(&mut connection, series)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|ordering| ordering.kind == kind)
+        .map(|ordering| ordering.id)
+}
+
+/// Our episode id for a TMDB episode id.
+async fn ours(pool: &PgPool, series: i32, tmdb_episode: i64) -> i32 {
+    let mut connection = pool.acquire().await.unwrap();
+    library::episodes_by_external_id(&mut connection, series, "tmdb")
+        .await
+        .unwrap()[&tmdb_episode.to_string()]
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn first_refresh_builds_episodes_orderings_and_ids(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+
+    let report = refresh_series(&pool, &client(&fake), series).await.unwrap();
+    assert_eq!(report.episodes_added, 7);
+    assert_eq!(report.orderings, 3, "aired order, DVD, absolute");
+
+    let stored = library::get_series(&pool, series).await.unwrap().unwrap();
+    assert_eq!(stored.title, "Possible Agents", "title comes from TMDB");
+    assert_eq!(stored.status, SeriesStatus::Ended);
+    assert!(stored.last_refreshed.is_some());
+    assert_eq!(
+        library::series_external_id(&pool, series, ExternalProvider::Tvdb)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("70001"),
+        "TVDB id taken from TMDB (D13)"
+    );
+
+    // Display ordering defaults to TMDB's aired order.
+    let shown = library::displayed_episodes(&pool, series).await.unwrap();
+    let numbers: Vec<_> = shown
+        .iter()
+        .map(|e| (e.season_number, e.episode_number))
+        .collect();
+    assert_eq!(
+        numbers,
+        vec![
+            (Some(0), Some(1)),
+            (Some(1), Some(1)),
+            (Some(1), Some(2)),
+            (Some(1), Some(3)),
+            (Some(1), Some(4)),
+            (Some(2), Some(1)),
+            (Some(2), Some(2))
+        ]
+    );
+
+    // The DVD order reshuffles season 1 and moves 1x04 into its volume 2.
+    let dvd = ordering_id(&pool, series, "dvd").await.unwrap();
+    assert_eq!(
+        library::episodes_numbered(&pool, dvd, 1, 1).await.unwrap(),
+        vec![ours(&pool, series, 1102).await]
+    );
+    assert_eq!(
+        library::episodes_numbered(&pool, dvd, 2, 1).await.unwrap(),
+        vec![ours(&pool, series, 1104).await]
+    );
+
+    let finale: Option<String> =
+        sqlx::query_scalar("SELECT finale_type FROM episodes WHERE id = $1")
+            .bind(ours(&pool, series, 1202).await)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        finale.as_deref(),
+        Some("series"),
+        "last episode of an ended show"
+    );
+
+    let absolute: Option<i32> = sqlx::query_scalar(
+        "SELECT absolute_number FROM ordering_entries WHERE episode_id = $1 AND ordering_id = $2",
+    )
+    .bind(ours(&pool, series, 1202).await)
+    .bind(ordering_id(&pool, series, "absolute").await.unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(absolute, Some(6));
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn second_refresh_updates_removes_and_keeps_what_has_files(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    let tmdb = client(&fake);
+    refresh_series(&pool, &tmdb, series).await.unwrap();
+
+    // The user has a file for 1x04 and switched the display to the DVD order.
+    let four = ours(&pool, series, 1104).await;
+    let mut connection = pool.acquire().await.unwrap();
+    library::insert_episode_file(
+        &mut connection,
+        &NewEpisodeFile {
+            series_id: series,
+            relative_path: "Season 1/four.mkv".to_owned(),
+            size: 1,
+            scene_name: None,
+            release_group: None,
+            quality: json!({}),
+        },
+        &[Coverage {
+            episode_id: four,
+            part: 0,
+        }],
+    )
+    .await
+    .unwrap();
+    let dvd = ordering_id(&pool, series, "dvd").await.unwrap();
+    library::set_display_ordering(&mut connection, series, dvd)
+        .await
+        .unwrap();
+
+    // TMDB changes: 1x02 renamed, 1x04 (has a file) and 2x02 (no file) removed,
+    // the DVD group withdrawn.
+    fake.serve(
+        &format!("/tv/{SHOW}"),
+        details(&[("grp-abs", "Absolute", 2)]),
+    );
+    fake.serve(
+        &format!("/tv/{SHOW}/season/1"),
+        json!({"season_number": 1, "episodes": [episode(1101, 1, 1, "One"), episode(1102, 1, 2, "Renamed"),
+                                                 episode(1103, 1, 3, "Three")]}),
+    );
+    fake.serve(
+        &format!("/tv/{SHOW}/season/2"),
+        json!({"season_number": 2, "episodes": [episode(1201, 2, 1, "Five")]}),
+    );
+    fake.serve(
+        "/tv/episode_group/grp-abs",
+        json!({"id": "grp-abs", "name": "Absolute", "type": 2, "groups": [
+            {"id": "a1", "name": "Episodes", "order": 1, "episodes": [
+                {"id": 1101, "order": 0}, {"id": 1102, "order": 1}, {"id": 1103, "order": 2}, {"id": 1201, "order": 3}]}]}),
+    );
+    fake.forget("/tv/episode_group/grp-dvd");
+
+    let report = refresh_series(&pool, &tmdb, series).await.unwrap();
+    assert_eq!(report.episodes_added, 0);
+    assert_eq!(report.episodes_updated, 5);
+    assert_eq!(report.episodes_removed, 1, "2x02 had no file");
+    assert_eq!(
+        report.episodes_kept_with_files,
+        vec![four],
+        "1x04 has a file"
+    );
+    assert_eq!(report.orderings, 2);
+
+    // The withdrawn DVD order is gone and the display fell back to aired order.
+    assert_eq!(ordering_id(&pool, series, "dvd").await, None);
+    let mut connection = pool.acquire().await.unwrap();
+    let display: Vec<_> = library::orderings_of(&mut connection, series)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|ordering| ordering.is_display)
+        .map(|ordering| (ordering.provider, ordering.kind))
+        .collect();
+    assert_eq!(
+        display,
+        vec![(OrderingProvider::Tmdb, "official".to_owned())]
+    );
+
+    let shown = library::displayed_episodes(&pool, series).await.unwrap();
+    let renamed = shown
+        .iter()
+        .find(|e| e.season_number == Some(1) && e.episode_number == Some(2))
+        .unwrap();
+    assert_eq!(renamed.title.as_deref(), Some("Renamed"));
+    let kept = shown.iter().find(|e| e.id == four).unwrap();
+    assert_eq!(
+        (kept.season_number, kept.episode_number),
+        (None, None),
+        "kept, but no longer numbered"
+    );
+    assert!(kept.episode_file_id.is_some(), "and still holding its file");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_external_id_owned_by_another_series_is_skipped_not_fatal(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let other = add_series(&pool, "Other", "1").await;
+    let mut connection = pool.acquire().await.unwrap();
+    library::set_series_external_id(&mut connection, other, ExternalProvider::Tvdb, "70001")
+        .await
+        .unwrap();
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+
+    let report = refresh_series(&pool, &client(&fake), series).await.unwrap();
+    assert_eq!(report.external_ids_skipped, vec!["tvdb:70001".to_owned()]);
+    assert_eq!(
+        report.episodes_added, 7,
+        "the rest of the refresh went through"
+    );
+    assert_eq!(
+        library::series_external_id(&pool, series, ExternalProvider::Imdb)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("tt0000001")
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_failed_fetch_changes_nothing(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    fake.forget("/tv/episode_group/grp-abs");
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+
+    let error = refresh_series(&pool, &client(&fake), series)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, RefreshError::Tmdb(_)), "{error}");
+    assert!(
+        library::displayed_episodes(&pool, series)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        library::get_series(&pool, series)
+            .await
+            .unwrap()
+            .unwrap()
+            .title,
+        "Placeholder"
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_series_without_a_tmdb_id_is_an_error(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    let mut connection = pool.acquire().await.unwrap();
+    let series = library::insert_series(
+        &mut connection,
+        &NewSeries {
+            title: "No Id".to_owned(),
+            sort_title: "no id".to_owned(),
+            clean_title: "noid".to_owned(),
+            title_slug: "no-id".to_owned(),
+            path: "/tv/No Id".to_owned(),
+            metadata_provider: MetadataProvider::Tmdb,
+            series_type: SeriesType::Standard,
+            quality_profile_id: 1,
+            monitored: true,
+            season_folder: true,
+        },
+    )
+    .await
+    .unwrap();
+    let error = refresh_series(&pool, &client(&fake), series)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, RefreshError::NoTmdbId(id) if id == series),
+        "{error}"
+    );
+    assert!(fake.seen().is_empty(), "nothing asked of TMDB");
+}
+
+fn pending(monitor: MonitorType, season_type: &str) -> PendingAdd {
+    PendingAdd {
+        monitor,
+        ignore_episodes_with_files: false,
+        ignore_episodes_without_files: false,
+        search_for_missing_episodes: true,
+        search_for_cutoff_unmet_episodes: false,
+        seasons: Vec::new(),
+        season_type: season_type.to_owned(),
+    }
+}
+
+async fn monitored(pool: &PgPool, series: i32) -> Vec<i32> {
+    sqlx::query_scalar("SELECT id FROM episodes WHERE series_id = $1 AND monitored ORDER BY id")
+        .bind(series)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+/// D18: the first refresh applies the add choices with the episodes, over the
+/// chosen display ordering, and clears them.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn first_refresh_applies_the_add_choices(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    let mut connection = pool.acquire().await.unwrap();
+    library::set_pending_add(
+        &mut connection,
+        series,
+        &pending(MonitorType::FirstSeason, "dvd"),
+    )
+    .await
+    .unwrap();
+    drop(connection);
+
+    let report = refresh_series(&pool, &client(&fake), series).await.unwrap();
+    let applied = report.applied_add.expect("choices applied");
+    assert!(
+        applied.search_for_missing_episodes,
+        "recorded for the search step"
+    );
+    assert!(!library::has_pending_add(&pool, series).await.unwrap());
+
+    // DVD season 1 is 1102, 1101, 1103; aired 1x04 sits in DVD season 2.
+    let mut wanted = vec![
+        ours(&pool, series, 1101).await,
+        ours(&pool, series, 1102).await,
+        ours(&pool, series, 1103).await,
+    ];
+    wanted.sort_unstable();
+    assert_eq!(monitored(&pool, series).await, wanted);
+    assert_eq!(applied.monitored_seasons, vec![1]);
+    let shown: Vec<(i32, bool)> = sqlx::query_as(
+        "SELECT s.season_number, s.monitored FROM ordering_seasons s JOIN orderings o ON o.id = s.ordering_id \
+         WHERE o.series_id = $1 AND o.is_display ORDER BY 1",
+    )
+    .bind(series)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(shown, vec![(1, true), (2, false)]);
+    let display: String =
+        sqlx::query_scalar("SELECT kind FROM orderings WHERE series_id = $1 AND is_display")
+            .bind(series)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(display, "dvd", "the chosen season type is displayed");
+
+    // Later refreshes leave monitoring alone.
+    let again = refresh_series(&pool, &client(&fake), series).await.unwrap();
+    assert!(again.applied_add.is_none());
+    assert_eq!(monitored(&pool, series).await, wanted);
+}
+
+/// D18: a refresh that fails keeps the choices for the next attempt.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_failed_first_refresh_keeps_the_add_choices(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    fake.forget(&format!("/tv/{SHOW}/season/2"));
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    let mut connection = pool.acquire().await.unwrap();
+    library::set_pending_add(
+        &mut connection,
+        series,
+        &pending(MonitorType::None, "official"),
+    )
+    .await
+    .unwrap();
+    drop(connection);
+
+    assert!(refresh_series(&pool, &client(&fake), series).await.is_err());
+    assert!(library::has_pending_add(&pool, series).await.unwrap());
+
+    serve_first_version(&fake);
+    let report = refresh_series(&pool, &client(&fake), series).await.unwrap();
+    assert!(report.applied_add.is_some());
+    assert!(monitored(&pool, series).await.is_empty(), "monitor none");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn refresh_keeps_the_cast_season_posters_and_episode_stills(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    refresh_series(&pool, &client(&fake), series).await.unwrap();
+
+    let view = &library::series_views(&pool, Some(&[series])).await.unwrap()[0];
+    assert_eq!(
+        view.actors,
+        json!([
+            {"name": "Lead Actor", "character": "Hero", "images": [
+                {"coverType": "headshot", "remoteUrl": "https://image.tmdb.org/t/p/original/lead.jpg"}]},
+            {"name": "Second Billed", "character": "Sidekick", "images": []}
+        ]),
+        "billing order, the role played most, no nameless entries"
+    );
+    let seasons = library::season_views(&pool, Some(&[series])).await.unwrap();
+    let season = |number: i32| {
+        seasons
+            .iter()
+            .find(|season| season.season_number == number)
+            .unwrap()
+            .images
+            .clone()
+    };
+    assert_eq!(
+        season(1),
+        json!([{"coverType": "poster", "remoteUrl": "https://image.tmdb.org/t/p/original/s1.jpg"}])
+    );
+    assert_eq!(season(2), json!([]));
+    let filter = library::EpisodeFilter {
+        episode_ids: Some(vec![
+            ours(&pool, series, 1101).await,
+            ours(&pool, series, 1102).await,
+        ]),
+        ..library::EpisodeFilter::default()
+    };
+    let episodes = library::episode_views(&pool, &filter).await.unwrap();
+    assert_eq!(
+        episodes[0].images,
+        json!([{"coverType": "screenshot", "remoteUrl": "https://image.tmdb.org/t/p/original/still.jpg"}])
+    );
+    assert_eq!(
+        episodes[0].ratings,
+        Some(json!({"votes": 12, "value": 8.1}))
+    );
+    assert_eq!(episodes[0].tmdb_id.as_deref(), Some("1101"));
+    assert_eq!(episodes[1].images, json!([]));
+    assert_eq!(episodes[1].ratings, None);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn xem_mappings_become_the_scene_ordering(pool: PgPool) {
+    use denkeeper_metadata::xem::{SceneUpdate, XemClient, update_scene_numbering};
+
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    refresh_series(&pool, &client(&fake), series).await.unwrap();
+
+    let xem_server = FakeTmdb::start().await;
+    let xem = XemClient::with_base_url(xem_server.base_url.clone()).unwrap();
+    xem_server.serve(
+        "/havemap",
+        json!({"result": "success", "data": ["70001", "5"]}),
+    );
+    // The scene splits TVDB's season 1 after its second episode.
+    xem_server.serve(
+        "/all",
+        json!({"result": "success", "data": [
+            {"scene": {"season": 1, "episode": 1, "absolute": 1}, "tvdb": {"season": 1, "episode": 1, "absolute": 1}},
+            {"scene": {"season": 1, "episode": 2, "absolute": 2}, "tvdb": {"season": 1, "episode": 2, "absolute": 2}},
+            {"scene": {"season": 2, "episode": 1, "absolute": 3}, "tvdb": {"season": 1, "episode": 3, "absolute": 3}}
+        ]}),
+    );
+    xem_server.serve(
+        "/allNames",
+        json!({"result": "success", "data": {
+            "70001": [{"Possible Agents": -1}, {"Possible Agents Part Two": 2}, {"Odd": "x"}],
+            "5": [{"Someone Else": -1}]
+        }}),
+    );
+    let update = update_scene_numbering(&pool, &xem, series).await.unwrap();
+    assert_eq!(update, SceneUpdate::Updated(7));
+    let titles: Vec<(String, String, Option<i32>)> = sqlx::query_as(
+        "SELECT title, clean_title, scene_season_number FROM alternate_titles
+         WHERE series_id = $1 ORDER BY id",
+    )
+    .bind(series)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        titles,
+        [
+            (
+                "Possible Agents".to_owned(),
+                "possibleagents".to_owned(),
+                None
+            ),
+            (
+                "Possible Agents Part Two".to_owned(),
+                "possibleagentsparttwo".to_owned(),
+                Some(2)
+            ),
+        ],
+        "XEM's names, a season's own, one without a season number skipped"
+    );
+    let seen = xem_server.seen();
+    assert!(
+        seen.iter().any(|seen| seen.path == "/all"
+            && seen.query.contains("id=70001")
+            && seen.query.contains("origin=tvdb")),
+        "{seen:?}"
+    );
+
+    let scene = |tmdb_episode: i64| {
+        let pool = pool.clone();
+        async move {
+            let id = ours(&pool, series, tmdb_episode).await;
+            let filter = library::EpisodeFilter {
+                episode_ids: Some(vec![id]),
+                ..library::EpisodeFilter::default()
+            };
+            let view = library::episode_views(&pool, &filter)
+                .await
+                .unwrap()
+                .remove(0);
+            (
+                view.scene_season_number,
+                view.scene_episode_number,
+                view.scene_absolute_number,
+                view.unverified_scene_numbering,
+            )
+        }
+    };
+    assert_eq!(scene(1103).await, (Some(2), Some(1), Some(3), false));
+    assert_eq!(
+        scene(1104).await,
+        (Some(2), Some(2), Some(4), true),
+        "extrapolated"
+    );
+    assert_eq!(
+        scene(1201).await,
+        (Some(3), Some(1), None, true),
+        "a season on"
+    );
+    assert_eq!(scene(1000).await, (None, None, None, false), "not on XEM");
+    let flag: bool = sqlx::query_scalar("SELECT use_scene_numbering FROM series WHERE id = $1")
+        .bind(series)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(flag);
+    // Matching reads releases in the scene ordering too: its seasons exist.
+    let seasons: Vec<i32> = sqlx::query_scalar(
+        "SELECT s.season_number FROM ordering_seasons s JOIN orderings o ON o.id = s.ordering_id
+         WHERE o.series_id = $1 AND o.provider = 'scene' ORDER BY 1",
+    )
+    .bind(series)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(seasons, [0, 1, 2, 3]);
+
+    // XEM drops the series: the scene ordering goes with it.
+    xem_server.serve(
+        "/all",
+        json!({"result": "failure", "message": "no show with the tvdb_id 70001 found", "data": []}),
+    );
+    let update = update_scene_numbering(&pool, &xem, series).await.unwrap();
+    assert_eq!(update, SceneUpdate::Cleared);
+    let orderings: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM orderings WHERE series_id = $1 AND provider = 'scene'",
+    )
+    .bind(series)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(orderings, 0);
+    assert_eq!(scene(1103).await, (None, None, None, false));
+}

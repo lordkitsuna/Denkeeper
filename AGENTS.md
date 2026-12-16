@@ -1,7 +1,10 @@
-# AGENTS.md: sonarr-rs
+# AGENTS.md: Denkeeper
 
 ## What this is
-A GPLv3 rewrite of Sonarr in Rust. Compatibility target: **Sonarr API v5**
+A GPLv3 rewrite of Sonarr in Rust, named Denkeeper (formerly sonarr-rs; D85),
+sister project of Foxden. **Denkeeper** in prose, `denkeeper` for the program,
+crates (`denkeeper-*`), files and `DENKEEPER_*` variables. Names that clients,
+download clients or old installs rely on keep their old form (D85). Compatibility target: **Sonarr API v5**
 (`/api/v5`, from Sonarr v5). Main differences from Sonarr: PostgreSQL 19 as the
 only database, persistent and explicit state tracking (downloads, commands,
 imports), a server-rendered web UI (axum, minimal JS), and deployment behind
@@ -37,23 +40,23 @@ CI (`.github/workflows/ci.yml`) runs these, plus a `database` job.
 
 Baseline (Sonarr import 11g): fmt clean, clippy 0 warnings, 316 tests
 passed (9 adds zstd_frames 2, log_archive 2, log_files 4, config 1
-unit), 0 failed. Database suites: sonarr-db 35 (commands 15, downloads
-4, library 13, profiles 3), sonarr-metadata refresh 7, api_v5 40, ui 18,
+unit), 0 failed. Database suites: denkeeper-db 35 (commands 15, downloads
+4, library 13, profiles 3), denkeeper-metadata refresh 7, api_v5 40, ui 18,
 sonarr_import 6 passed. The `zstd` program is used where installed (the log tests check
 `zstdcat` compatibility and level-19 compression only then); likewise
 `sqlite3` for the Sonarr import's reader tests. No test calls TMDB,
-an indexer or a real download client: `tests/support` in sonarr-metadata is
-a fake TMDB, in sonarr-download a fake Transmission and in sonarr-indexers a
+an indexer or a real download client: `tests/support` in denkeeper-metadata is
+a fake TMDB, in denkeeper-download a fake Transmission and in denkeeper-indexers a
 fake Newznab/Torznab server; `api_v5` includes all three by path.
 
 Database suite: needs a PostgreSQL 19 server; never commit connection details.
 Run them separately from the regular suite, never in parallel with it:
 ```
-DATABASE_URL=postgres://... cargo test -p sonarr-db --features db-tests --locked
-DATABASE_URL=postgres://... cargo test -p sonarr-server --features db-tests --test api_v5 --locked
-DATABASE_URL=postgres://... cargo test -p sonarr-server --features db-tests --test ui --locked
-DATABASE_URL=postgres://... cargo test -p sonarr-server --features db-tests --test sonarr_import --locked
-DATABASE_URL=postgres://... cargo test -p sonarr-metadata --features db-tests --test refresh --locked
+DATABASE_URL=postgres://... cargo test -p denkeeper-db --features db-tests --locked
+DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test api_v5 --locked
+DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test ui --locked
+DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test sonarr_import --locked
+DATABASE_URL=postgres://... cargo test -p denkeeper-metadata --features db-tests --test refresh --locked
 ```
 Each `#[sqlx::test]` creates and drops its own database, so the role needs
 `CREATEDB`. `api_v5`'s backup restore test runs PostgreSQL's own
@@ -66,15 +69,15 @@ After changing any `sqlx::query!` / `query_as!` or a migration, regenerate the
 offline data against a migrated database and commit `.sqlx/`:
 ```
 cargo install sqlx-cli --no-default-features --features rustls,postgres --locked
-sqlx database create && sqlx migrate run --source crates/sonarr-db/migrations
+sqlx database create && sqlx migrate run --source crates/denkeeper-db/migrations
 cargo sqlx prepare --workspace -- --all-targets --all-features
 ```
 
 ## Codebase map
-- `crates/sonarr-server/`: the `sonarr-rs` binary and its library.
+- `crates/denkeeper-server/`: the `denkeeper` binary and its library.
   - `src/main.rs`: arguments (`--print-api-key`, `--reset-password`,
     `--import-sonarr`), logging, runtime, SIGINT/SIGTERM.
-  - `src/config.rs`: TOML file plus `SONARR_RS_*` environment overrides.
+  - `src/config.rs`: TOML file plus `DENKEEPER_*` environment overrides.
   - `src/config_file.rs`: the config file in use and rewriting it for
     `/settings/general` (D56).
   - `src/listen.rs`: Unix socket (stale-file handling, mode, `SocketFile` cleanup) and TCP binding.
@@ -100,7 +103,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/disk.rs`: path rules and root folder disk details (D17).
   - `src/naming.rs`: `CleanFileName` with upstream's defaults and the
     series-folder-as-root-folder check; `src/naming_inputs.rs`: stored
-    series, episodes and quality titles as `sonarr-organizer` inputs, and
+    series, episodes and quality titles as `denkeeper-organizer` inputs, and
     the series folder by the settings (D43).
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
     `RefreshMonitoredDownloads`, `RssSync`, the search commands,
@@ -193,7 +196,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `sonarr_model.rs` (Sonarr's tables typed, its encodings decoded),
     `import_plan.rs` (the plan: create, update or skip per item, and its
     report), `dry_run.rs` (reading, TMDB ids from TVDB ids, what
-    sonarr-rs has), `apply_settings.rs` (tags, root folders, titles,
+    Denkeeper has), `apply_settings.rs` (tags, root folders, titles,
     formats, profiles; `IdMap`, `ImportLog`), `episode_match.rs` (Sonarr's
     episodes to ours), `apply_library.rs` (series added and refreshed,
     monitoring, files), `apply_providers.rs` (indexers, download
@@ -246,7 +249,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     feature, opt-in; `tools/db-perf/run.sh`, `docs/db-performance.md`).
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
     spec (`db-tests` feature); its `ROUTES` list must name every served route.
-- `crates/sonarr-api/`: API v5 resources and JSON rules.
+- `crates/denkeeper-api/`: API v5 resources and JSON rules.
   - `openapi/v5.json`: Sonarr's spec, vendored (see `openapi/README.md`).
   - `src/case_insensitive.rs`: case-insensitive JSON input, as Sonarr's STJson.
   - `src/command_resource.rs`, `error_model.rs`, `validation_failure.rs`,
@@ -255,7 +258,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (with field lists), `queue_resource.rs`, `paging_resource.rs`,
     `release_resource.rs`, `history_resource.rs`, `system_resource.rs`, `health_resource.rs`, `quality_profile_resource.rs`, `blocklist_resource.rs`, `custom_format_resource.rs`: resources; `series_request.rs`, `episode_request.rs`:
     request bodies.
-- `crates/sonarr-metadata/`: metadata providers (D13).
+- `crates/denkeeper-metadata/`: metadata providers (D13).
   - `src/tmdb/tmdb_client.rs`: TMDB v3 client (pacing, bounded retries,
     errors without the key); `src/tmdb/models.rs`: the response fields used.
   - `src/lookup.rs`: `lookup_series` (search terms and id prefixes, D16).
@@ -265,7 +268,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     extrapolation, pure) and `update_scene_numbering` (the scene ordering,
     run after each refresh; D77).
   - `tests/support/`: fake TMDB server (also serves as a fake XEM); `tests/refresh.rs` (`db-tests`).
-- `crates/sonarr-parser/`: release and file name parsing, ported from
+- `crates/denkeeper-parser/`: release and file name parsing, ported from
   upstream (D20). Pure functions, no I/O.
   - `src/upstream_regex.rs`: upstream's .NET patterns on fancy-regex, with
     capture history, duplicate names, .NET numbering and extended mode.
@@ -281,35 +284,35 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `DIFFERENCES.md` lists any case that doesn't run and why.
   - `tests/`: one file per upstream fixture; `tests/corpus/mod.rs` runs a
     fixture and lists every failing case.
-- `crates/sonarr-matching/`: from a parsed release to a series and episodes
+- `crates/denkeeper-matching/`: from a parsed release to a series and episodes
   (D14, D21). Pure functions over data the caller loads.
   - `src/library.rs`: the data matching reads (identities, episodes,
     orderings with seasons and entries).
   - `src/find_series.rs`: upstream's series finding; `src/episode_match.rs`:
     readings per ordering and the choice between them; `src/season_parts.rs`.
   - `tests/matching.rs`: scenarios on small fictional libraries.
-- `crates/sonarr-profiles/`: quality definitions and profiles (D24):
+- `crates/denkeeper-profiles/`: quality definitions and profiles (D24):
   `src/quality_definition.rs` (upstream's defaults), `src/quality_profile.rs`
   (model, index, comparer, default profiles; jsonb shape),
   `src/profile_validation.rs`, `src/upgradable.rs`
   (`UpgradableSpecification`), `src/custom_format.rs` (conditions,
   matching, stored shape, presets; D27), `src/release_profile.rs` (term
   matching and the release profile rules; D40).
-- `crates/sonarr-organizer/`: naming (D42): `src/naming_config.rs`
+- `crates/denkeeper-organizer/`: naming (D42): `src/naming_config.rs`
   (settings and their enums), `src/file_name_builder.rs` (upstream's
   `FileNameBuilder`), `src/title_forms.rs` (title forms and name
   cleaning), `src/token_match.rs` (the token table),
   `src/file_name_sample.rs` and `src/file_name_validation.rs` (samples and
   validation), `src/naming_input.rs` (what names are built from).
-- `crates/sonarr-importlists/`: import lists (D45):
+- `crates/denkeeper-importlists/`: import lists (D45):
   `src/implementation.rs` (what `schema` lists), `src/import_list.rs`
   (the list enum: fetch, test, actions), `src/sonarr_list.rs`,
   `src/custom_list.rs`, `src/plex_rss_list.rs`, `src/list_http.rs`,
   `src/import_list_item.rs` (what a list gives).
-- `crates/sonarr-provider/`: provider settings as upstream's field lists
+- `crates/denkeeper-provider/`: provider settings as upstream's field lists
   (`FieldDefinition`, masking, `read_fields`), shared by download clients and
   indexers.
-- `crates/sonarr-download/`: download clients (D22). `src/download_client.rs`
+- `crates/denkeeper-download/`: download clients (D22). `src/download_client.rs`
   (the client enum), `src/implementation.rs` (what `schema` lists),
   `src/transmission/` (RPC, settings and validator, item mapping),
   `src/qbittorrent/` (Web API v2, settings and validator, item mapping;
@@ -325,7 +328,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   `tests/support/` is the fake Transmission, `tests/qbittorrent.rs`,
   `tests/sabnzbd.rs`, `tests/nzbget.rs`, `tests/deluge.rs` and
   `tests/rtorrent.rs` have their own fakes.
-- `crates/sonarr-notifications/`: connections (D37). `src/implementation.rs`
+- `crates/denkeeper-notifications/`: connections (D37). `src/implementation.rs`
   (what `schema` lists, supported events), `src/discord.rs`,
   `src/telegram.rs` (D83), `src/media_browser.rs` (Emby / Jellyfin,
   D84), `src/webhook.rs` (fields, validators,
@@ -336,12 +339,12 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   and `src/webhook_messages.rs` (upstream's embeds and payloads per
   event); `tests/support/`
   is a fake webhook receiver.
-- `crates/sonarr-indexers/`: Newznab and Torznab (D23). `src/request_generator.rs`
+- `crates/denkeeper-indexers/`: Newznab and Torznab (D23). `src/request_generator.rs`
   (search and feed URLs), `src/rss_parser.rs` (feeds), `src/newznab_capabilities.rs`,
   `src/newznab_settings.rs` (fields, validators), `src/newznab_indexer.rs`
   (fetching, paging, test), `src/search_criteria.rs`; `tests/fixtures/` holds
   upstream's feed files, `tests/support/` the fake indexer.
-- `crates/sonarr-db/`: PostgreSQL access.
+- `crates/denkeeper-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations;
     `connect_then` runs a step before the migrations).
   - `src/secret.rs`: `Secret`, a string kept out of logs.
@@ -390,7 +393,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   (`docs/upstream-comparison.md`).
 - `.sqlx/`: offline query data for the sqlx macros; regenerate, never hand-edit.
 - `docs/config.example.toml`, `docs/nginx.example.conf`,
-  `docs/sonarr-rs.example.service`: deployment examples.
+  `docs/denkeeper.example.service`: deployment examples.
 - `docs/DECISIONS.md`: architecture decisions and lasting gotchas.
 - `PLAN.md`: roadmap; read only the section for the current step.
 - `FINDINGS.md`: upstream Sonarr behaviour with `file:line` evidence.

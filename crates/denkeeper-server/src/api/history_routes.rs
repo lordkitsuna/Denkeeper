@@ -1,0 +1,307 @@
+//! `/api/v5/history` (upstream's `HistoryController`): paged, since a date,
+//! per series and per episode.
+
+use std::collections::HashMap;
+
+use axum::Json;
+use axum::extract::{RawQuery, State};
+use chrono::DateTime;
+use chrono::Utc;
+use denkeeper_api::{
+    EpisodeResource, HistoryResource, PagingResource, SeriesResource, history_event_type,
+};
+use denkeeper_db::history::{self, HistoryEntry, HistoryFilter};
+use denkeeper_db::library::{self, EpisodeFilter};
+
+use crate::api::api_error::ApiError;
+use crate::api::api_state::ApiState;
+use crate::api::query::Query;
+use crate::api::series_routes::series_resources;
+
+/// Which related resources to embed (`includeSubresources`).
+#[derive(Debug, Clone, Copy, Default)]
+struct Include {
+    series: bool,
+    episode: bool,
+}
+
+fn include(query: &Query) -> Result<Include, ApiError> {
+    let mut include = Include::default();
+    for text in query.texts("includeSubresources") {
+        if text.eq_ignore_ascii_case("series") {
+            include.series = true;
+        } else if text.eq_ignore_ascii_case("episode") {
+            include.episode = true;
+        } else {
+            return Err(ApiError::BadRequest(format!(
+                "The value '{text}' is not valid for includeSubresources."
+            )));
+        }
+    }
+    Ok(include)
+}
+
+/// An event type given by name, as `since` and `series` take it.
+fn event_name(query: &Query) -> Result<Option<String>, ApiError> {
+    let Some(text) = query
+        .text("eventType")
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    else {
+        return Ok(None);
+    };
+    for value in 1..=7 {
+        if let Some(name) = history_event_type(value)
+            && name.eq_ignore_ascii_case(text)
+        {
+            return Ok(Some(name.to_owned()));
+        }
+    }
+    Err(ApiError::BadRequest(format!(
+        "The value '{text}' is not valid for eventType."
+    )))
+}
+
+/// The paged history, newest first by default. Language and quality
+/// filters wait for quality profiles.
+pub async fn list(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<PagingResource<HistoryResource>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let page = query.int("page")?.unwrap_or(1).max(1);
+    let page_size = query.int("pageSize")?.unwrap_or(10).max(1);
+    let oldest_first = query
+        .text("sortDirection")
+        .is_some_and(|direction| direction.trim().eq_ignore_ascii_case("ascending"));
+    let mut event_types = Vec::new();
+    for value in query.ints("eventType")? {
+        if let Some(name) = history_event_type(value) {
+            event_types.push(name.to_owned());
+        }
+    }
+    let filter = HistoryFilter {
+        event_types,
+        episode_id: query.int("episodeId")?,
+        download_id: query.text("downloadId").map(str::to_owned),
+        series_ids: query.ints("seriesIds")?,
+    };
+    let include = include(&query)?;
+    let total = history::history_count(&api.pool, &filter).await?;
+    let rows = history::history(
+        &api.pool,
+        &filter,
+        oldest_first,
+        i64::from(page_size),
+        i64::from(page - 1) * i64::from(page_size),
+    )
+    .await?;
+    Ok(Json(PagingResource {
+        page,
+        page_size,
+        sort_key: Some("date".to_owned()),
+        sort_direction: if oldest_first {
+            "ascending"
+        } else {
+            "descending"
+        }
+        .to_owned(),
+        total_records: i32::try_from(total).unwrap_or(i32::MAX),
+        records: resources(&api, rows, include).await?,
+    }))
+}
+
+/// Everything since `date`, oldest first.
+pub async fn since(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Vec<HistoryResource>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let date = query
+        .text("date")
+        .ok_or_else(|| ApiError::BadRequest("date is missing".to_owned()))?;
+    let date: DateTime<Utc> = DateTime::parse_from_rfc3339(date.trim())
+        .map(|date| date.with_timezone(&Utc))
+        .map_err(|_| ApiError::BadRequest(format!("The value '{date}' is not valid for date.")))?;
+    let event = event_name(&query)?;
+    let include = include(&query)?;
+    let rows = history::history_since(&api.pool, date, event.as_deref()).await?;
+    Ok(Json(resources(&api, rows, include).await?))
+}
+
+/// One series' history, newest first.
+pub async fn series(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Vec<HistoryResource>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let series_id = query
+        .int("seriesId")?
+        .ok_or_else(|| ApiError::BadRequest("seriesId is missing".to_owned()))?;
+    let filter = HistoryFilter {
+        event_types: event_name(&query)?.into_iter().collect(),
+        series_ids: vec![series_id],
+        ..HistoryFilter::default()
+    };
+    let include = include(&query)?;
+    let rows = history::history(&api.pool, &filter, false, i64::MAX, 0).await?;
+    Ok(Json(resources(&api, rows, include).await?))
+}
+
+/// One episode's history, newest first; 404 when the episode doesn't
+/// exist (upstream's `GetEpisode`).
+pub async fn episode(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Vec<HistoryResource>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let episode_id = query.int("episodeId")?.unwrap_or(0);
+    let filter = EpisodeFilter {
+        episode_ids: Some(vec![episode_id]),
+        ..EpisodeFilter::default()
+    };
+    if library::episode_views(&api.pool, &filter).await?.is_empty() {
+        return Err(ApiError::NotFound);
+    }
+    let filter = HistoryFilter {
+        event_types: event_name(&query)?.into_iter().collect(),
+        episode_id: Some(episode_id),
+        ..HistoryFilter::default()
+    };
+    let include = include(&query)?;
+    let rows = history::history(&api.pool, &filter, false, i64::MAX, 0).await?;
+    Ok(Json(resources(&api, rows, include).await?))
+}
+
+async fn resources(
+    api: &ApiState,
+    rows: Vec<HistoryEntry>,
+    include: Include,
+) -> Result<Vec<HistoryResource>, ApiError> {
+    let mut series: HashMap<i32, SeriesResource> = HashMap::new();
+    if include.series {
+        let mut ids: Vec<i32> = rows.iter().map(|row| row.series_id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if !ids.is_empty() {
+            for resource in series_resources(&api.pool, Some(&ids)).await? {
+                series.insert(resource.id, resource);
+            }
+        }
+    }
+    let mut episodes: HashMap<i32, EpisodeResource> = HashMap::new();
+    if include.episode {
+        let mut ids: Vec<i32> = rows.iter().map(|row| row.episode_id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if !ids.is_empty() {
+            let filter = EpisodeFilter {
+                episode_ids: Some(ids),
+                ..EpisodeFilter::default()
+            };
+            for view in library::episode_views(&api.pool, &filter).await? {
+                episodes.insert(view.id, EpisodeResource::from_view(&view));
+            }
+        }
+    }
+    let mut series_ids: Vec<i32> = rows.iter().map(|row| row.series_id).collect();
+    series_ids.sort_unstable();
+    series_ids.dedup();
+    let scores = crate::api::format_scores::FormatScores::load(&api.pool, &series_ids).await?;
+    let mut resources = Vec::with_capacity(rows.len());
+    for row in rows {
+        let text = |key: &str| row.data.get(key).and_then(serde_json::Value::as_str);
+        let (custom_formats, custom_format_score) = scores.of(
+            Some(row.series_id),
+            &row.source_title,
+            text("releaseGroup"),
+            text("size").and_then(|size| size.parse().ok()).unwrap_or(0),
+        );
+        resources.push(HistoryResource {
+            id: row.id,
+            episode_id: row.episode_id,
+            series_id: row.series_id,
+            source_title: row.source_title,
+            languages: row.languages,
+            quality: row.quality,
+            custom_formats,
+            custom_format_score,
+            quality_cutoff_not_met: false,
+            date: row.date,
+            download_id: row.download_id,
+            event_type: row.event_type,
+            data: row.data,
+            episode: episodes.get(&row.episode_id).cloned(),
+            series: series.get(&row.series_id).cloned(),
+        });
+    }
+    Ok(resources)
+}
+
+/// `POST /api/v5/history/failed/{id}` (upstream's `MarkAsFailed`): the
+/// download behind a history row fails, with its grabbed history; a grab
+/// without a download id fails only its own episode.
+pub async fn mark_failed(
+    State(api): State<ApiState>,
+    axum::extract::Path(id): axum::extract::Path<i32>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let entry = history::history_entry(&api.pool, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let grabbed = match entry
+        .download_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+    {
+        None if entry.event_type == "grabbed" => vec![entry],
+        None => {
+            return Err(ApiError::BadRequest(
+                "Unable to mark download as failed, history item was not grabbed and has no download ID"
+                    .to_owned(),
+            ));
+        }
+        Some(download_id) => {
+            let mut grabbed = Vec::new();
+            if entry.event_type == "grabbed" {
+                grabbed.push(entry.clone());
+            }
+            for row in history::grabbed_history(&api.pool, download_id).await? {
+                if !grabbed
+                    .iter()
+                    .any(|known: &HistoryEntry| known.id == row.id)
+                {
+                    grabbed.push(row);
+                }
+            }
+            if grabbed.is_empty() {
+                return Err(ApiError::BadRequest(
+                    "Unable to mark download as failed, no grabbed history available".to_owned(),
+                ));
+            }
+            grabbed
+        }
+    };
+    // The download may still be in the queue: it leaves it as failed, but
+    // stays in the client, as upstream.
+    let tracked = match grabbed[0].download_id.as_deref() {
+        Some(download_id) => denkeeper_db::downloads::queue_downloads(&api.pool)
+            .await?
+            .into_iter()
+            .find(|row| row.view.download_id.eq_ignore_ascii_case(download_id)),
+        None => None,
+    };
+    crate::downloads::failed::mark_failed(
+        &api.pool,
+        &crate::downloads::failed::FailedDownload {
+            grabbed: &grabbed,
+            tracked: tracked.as_ref(),
+            message: "Manually marked as failed".to_owned(),
+            source: crate::api::queue_routes::request_source(&headers),
+            skip_redownload: false,
+            remove_from_client: false,
+        },
+    )
+    .await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}

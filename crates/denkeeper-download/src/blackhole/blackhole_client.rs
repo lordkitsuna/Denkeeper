@@ -1,0 +1,241 @@
+//! [`Blackhole`]: upstream's `TorrentBlackhole` and `UsenetBlackhole`.
+// Ported from Sonarr's TorrentBlackhole.cs and UsenetBlackhole.cs
+// (Copyright (c) Team Sonarr, GPLv3).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use denkeeper_provider::SettingsFailure;
+use serde_json::Map;
+use serde_json::Value;
+use tokio::sync::Mutex;
+
+use crate::AddRequest;
+use crate::ClientFolders;
+use crate::DownloadClientError;
+use crate::DownloadClientItem;
+use crate::DownloadSource;
+use crate::blackhole::blackhole_settings::BlackholeSettings;
+use crate::blackhole::watch_folder::{WatchItem, scan};
+
+/// Upstream's `ScanGracePeriod`.
+const GRACE_PERIOD: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlackholeKind {
+    Torrent,
+    Usenet,
+}
+
+pub struct Blackhole {
+    kind: BlackholeKind,
+    settings: BlackholeSettings,
+    remove_completed_downloads: bool,
+    /// The last scan (upstream caches it for five minutes; the client
+    /// object lives as long as its settings).
+    last: Mutex<HashMap<String, WatchItem>>,
+}
+
+fn failed(error: &std::io::Error, what: &str) -> DownloadClientError {
+    DownloadClientError::Failed(format!("{what}: {error}"))
+}
+
+impl Blackhole {
+    pub(crate) fn new(
+        kind: BlackholeKind,
+        stored: &Map<String, Value>,
+        remove_completed_downloads: bool,
+    ) -> Result<Self, DownloadClientError> {
+        let settings = BlackholeSettings::from_stored(stored)
+            .map_err(|error| DownloadClientError::Settings(error.to_string()))?;
+        Ok(Self {
+            kind,
+            settings,
+            remove_completed_downloads,
+            last: Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// Upstream's `PreferTorrentFile`: the torrent blackhole wants files.
+    #[must_use]
+    pub fn prefers_torrent_file(&self) -> bool {
+        self.kind == BlackholeKind::Torrent
+    }
+
+    fn drop_folder(&self) -> Option<&str> {
+        match self.kind {
+            BlackholeKind::Torrent => self.settings.torrent_folder.as_deref(),
+            BlackholeKind::Usenet => self.settings.nzb_folder.as_deref(),
+        }
+        .filter(|folder| !folder.trim().is_empty())
+    }
+
+    fn watch_folder(&self) -> Option<&str> {
+        self.settings
+            .watch_folder
+            .as_deref()
+            .filter(|folder| !folder.trim().is_empty())
+    }
+
+    pub(crate) async fn items(&self) -> Result<Vec<DownloadClientItem>, DownloadClientError> {
+        let Some(watch) = self.watch_folder().map(PathBuf::from) else {
+            return Ok(Vec::new());
+        };
+        let mut last = self.last.lock().await;
+        let previous = last.clone();
+        let scanned = tokio::task::spawn_blocking(move || {
+            scan(&watch, &previous, GRACE_PERIOD, SystemTime::now())
+        })
+        .await
+        .map_err(|error| DownloadClientError::Failed(error.to_string()))?;
+        *last = scanned
+            .iter()
+            .map(|item| (item.download_id.clone(), item.clone()))
+            .collect();
+        let can_move_files = match self.kind {
+            BlackholeKind::Torrent => !self.settings.read_only,
+            BlackholeKind::Usenet => true,
+        };
+        Ok(scanned
+            .into_iter()
+            .map(|item| DownloadClientItem {
+                download_id: item.download_id,
+                title: item.title,
+                // Upstream's fixed category: these count as Denkeeper's.
+                category: Some("sonarr".to_owned()),
+                output_path: item.output_path.to_string_lossy().into_owned(),
+                total_size: item.total_size,
+                remaining_size: 0,
+                remaining_time: item.remaining_time,
+                seed_ratio: None,
+                added: None,
+                seeding_time: None,
+                status: item.status,
+                message: None,
+                can_be_removed: self.remove_completed_downloads,
+                can_move_files,
+                has_post_import_category: false,
+            })
+            .collect())
+    }
+
+    /// Upstream's `GetStatus`: the watch folder.
+    pub(crate) async fn folders(&self) -> Result<ClientFolders, DownloadClientError> {
+        let names = self
+            .items()
+            .await?
+            .into_iter()
+            .map(|item| item.title)
+            .collect();
+        Ok(ClientFolders {
+            completed: self.watch_folder().map(str::to_owned),
+            all_names: names,
+            ..ClientFolders::default()
+        })
+    }
+
+    /// Writes the torrent, magnet or NZB file into the drop folder. There
+    /// is no download id until the watch folder shows the result.
+    pub(crate) async fn add(&self, request: &AddRequest) -> Result<String, DownloadClientError> {
+        let folder = self
+            .drop_folder()
+            .ok_or_else(|| DownloadClientError::Settings("no drop folder".to_owned()))?;
+        let stem = Path::new(&request.file_name)
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (name, contents) = match (&request.source, self.kind) {
+            (DownloadSource::TorrentFile(data), BlackholeKind::Torrent) => {
+                (format!("{stem}.torrent"), data.clone())
+            }
+            (DownloadSource::Magnet(url), BlackholeKind::Torrent) => {
+                if !self.settings.save_magnet_files {
+                    return Err(DownloadClientError::Failed(
+                        "Blackhole does not support magnet links.".to_owned(),
+                    ));
+                }
+                let extension = self.settings.magnet_file_extension.trim_matches('.');
+                (format!("{stem}.{extension}"), url.clone().into_bytes())
+            }
+            (DownloadSource::Nzb(data), BlackholeKind::Usenet) => {
+                (format!("{stem}.nzb"), data.clone())
+            }
+            _ => {
+                return Err(DownloadClientError::Failed(
+                    "the blackhole takes the other protocol".to_owned(),
+                ));
+            }
+        };
+        let path = Path::new(folder).join(name);
+        let written = path.clone();
+        tokio::task::spawn_blocking(move || std::fs::write(&written, contents))
+            .await
+            .map_err(|error| DownloadClientError::Failed(error.to_string()))?
+            .map_err(|error| failed(&error, "Couldn't write to the blackhole folder"))?;
+        tracing::debug!(path = %path.display(), "saved to the blackhole folder");
+        Ok(String::new())
+    }
+
+    /// Upstream: a blackhole item goes only with its data, which the
+    /// caller deletes.
+    pub(crate) fn remove(&self, delete_data: bool) -> Result<(), DownloadClientError> {
+        if delete_data {
+            Ok(())
+        } else {
+            Err(DownloadClientError::Failed(
+                "Blackhole cannot remove DownloadItem without deleting the data as well, ignoring."
+                    .to_owned(),
+            ))
+        }
+    }
+
+    /// Upstream's `TestFolder` for the drop and watch folders.
+    pub(crate) async fn test(&self) -> Vec<SettingsFailure> {
+        let drop_property = match self.kind {
+            BlackholeKind::Torrent => "TorrentFolder",
+            BlackholeKind::Usenet => "NzbFolder",
+        };
+        let folders = [
+            (self.drop_folder().map(str::to_owned), drop_property),
+            (self.watch_folder().map(str::to_owned), "WatchFolder"),
+        ];
+        let mut failures = Vec::new();
+        for (folder, property) in folders {
+            let Some(folder) = folder else { continue };
+            let checked = folder.clone();
+            let outcome = tokio::task::spawn_blocking(move || test_folder(Path::new(&checked)))
+                .await
+                .unwrap_or(Some("Folder does not exist"));
+            if let Some(message) = outcome {
+                failures.push(
+                    SettingsFailure::new(property, message.to_owned(), Value::String(folder), "PredicateValidator")
+                        .with_detail(format!(
+                            "The folder you specified {}. Please verify the folder permissions for the user account running Denkeeper.",
+                            if message == "Folder does not exist" {
+                                "does not exist or is inaccessible"
+                            } else {
+                                "is not writable"
+                            }
+                        )),
+                );
+            }
+        }
+        failures
+    }
+}
+
+/// `None` when the folder exists and takes a file.
+fn test_folder(folder: &Path) -> Option<&'static str> {
+    if !folder.is_dir() {
+        return Some("Folder does not exist");
+    }
+    let probe = folder.join(format!(".denkeeper-write-test-{}", std::process::id()));
+    match std::fs::write(&probe, b"") {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            None
+        }
+        Err(_) => Some("Unable to write to folder"),
+    }
+}

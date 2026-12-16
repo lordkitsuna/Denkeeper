@@ -1354,3 +1354,9 @@ mapping, finding the series by id before name (Jellyfin's string ids
 too), and a fake server taking a notification and a library update of
 the mapped folder, and refusing the test's API key. The host and URL base
 rules moved to sonarr-provider for both crates.
+
+## 2026-12-15: Renamed to Denkeeper (cloud session)
+sonarr-rs is now Denkeeper (D85): crates, binary, files, environment
+variables and wording. Old environment variable names, log files, log
+archives and backup dumps still work. Tests: the old variable names as a
+fallback, old log file names.

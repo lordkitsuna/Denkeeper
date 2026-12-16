@@ -464,6 +464,216 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
+name = "denkeeper-api"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "denkeeper-db",
+ "denkeeper-parser",
+ "denkeeper-profiles",
+ "denkeeper-provider",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "denkeeper-db"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "denkeeper-matching",
+ "denkeeper-organizer",
+ "denkeeper-parser",
+ "denkeeper-profiles",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "denkeeper-download"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "denkeeper-provider",
+ "reqwest",
+ "roxmltree",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "denkeeper-importlists"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "denkeeper-provider",
+ "reqwest",
+ "roxmltree",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "denkeeper-indexers"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "denkeeper-parser",
+ "denkeeper-provider",
+ "reqwest",
+ "roxmltree",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "denkeeper-matching"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "denkeeper-parser",
+ "tracing",
+]
+
+[[package]]
+name = "denkeeper-metadata"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "denkeeper-db",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "denkeeper-notifications"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "denkeeper-provider",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "denkeeper-organizer"
+version = "0.1.0"
+dependencies = [
+ "denkeeper-parser",
+]
+
+[[package]]
+name = "denkeeper-parser"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "fancy-regex 0.21.0",
+ "md-5",
+ "serde",
+ "serde_json",
+ "tracing",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "denkeeper-profiles"
+version = "0.1.0"
+dependencies = [
+ "denkeeper-parser",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "denkeeper-provider"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "denkeeper-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "askama",
+ "axum",
+ "chrono",
+ "denkeeper-api",
+ "denkeeper-db",
+ "denkeeper-download",
+ "denkeeper-importlists",
+ "denkeeper-indexers",
+ "denkeeper-matching",
+ "denkeeper-metadata",
+ "denkeeper-notifications",
+ "denkeeper-organizer",
+ "denkeeper-parser",
+ "denkeeper-profiles",
+ "denkeeper-provider",
+ "form_urlencoded",
+ "getrandom 0.4.4",
+ "ipnet",
+ "jsonschema",
+ "percent-encoding",
+ "rustix",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "sha1",
+ "sha2",
+ "sqlx",
+ "subtle",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
+ "toml",
+ "toml_edit",
+ "tower",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+ "zip",
+]
+
+[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2038,216 +2248,6 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "sonarr-api"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "serde",
- "serde_json",
- "sonarr-db",
- "sonarr-parser",
- "sonarr-profiles",
- "sonarr-provider",
-]
-
-[[package]]
-name = "sonarr-db"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "serde",
- "serde_json",
- "sonarr-matching",
- "sonarr-organizer",
- "sonarr-parser",
- "sonarr-profiles",
- "sqlx",
- "thiserror",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "sonarr-download"
-version = "0.1.0"
-dependencies = [
- "axum",
- "reqwest",
- "roxmltree",
- "rustls",
- "serde",
- "serde_json",
- "sha1",
- "sonarr-provider",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "sonarr-importlists"
-version = "0.1.0"
-dependencies = [
- "axum",
- "reqwest",
- "roxmltree",
- "rustls",
- "serde",
- "serde_json",
- "sonarr-provider",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "sonarr-indexers"
-version = "0.1.0"
-dependencies = [
- "axum",
- "chrono",
- "reqwest",
- "roxmltree",
- "rustls",
- "serde",
- "serde_json",
- "sonarr-parser",
- "sonarr-provider",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "sonarr-matching"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "sonarr-parser",
- "tracing",
-]
-
-[[package]]
-name = "sonarr-metadata"
-version = "0.1.0"
-dependencies = [
- "axum",
- "chrono",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sonarr-db",
- "sqlx",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "sonarr-notifications"
-version = "0.1.0"
-dependencies = [
- "axum",
- "chrono",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sonarr-provider",
- "thiserror",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "sonarr-organizer"
-version = "0.1.0"
-dependencies = [
- "sonarr-parser",
-]
-
-[[package]]
-name = "sonarr-parser"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "fancy-regex 0.21.0",
- "md-5",
- "serde",
- "serde_json",
- "tracing",
- "unicode-normalization",
-]
-
-[[package]]
-name = "sonarr-profiles"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "sonarr-parser",
-]
-
-[[package]]
-name = "sonarr-provider"
-version = "0.1.0"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "sonarr-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "argon2",
- "askama",
- "axum",
- "chrono",
- "form_urlencoded",
- "getrandom 0.4.4",
- "ipnet",
- "jsonschema",
- "percent-encoding",
- "rustix",
- "ruzstd",
- "serde",
- "serde_json",
- "serde_urlencoded",
- "sha1",
- "sha2",
- "sonarr-api",
- "sonarr-db",
- "sonarr-download",
- "sonarr-importlists",
- "sonarr-indexers",
- "sonarr-matching",
- "sonarr-metadata",
- "sonarr-notifications",
- "sonarr-organizer",
- "sonarr-parser",
- "sonarr-profiles",
- "sonarr-provider",
- "sqlx",
- "subtle",
- "tempfile",
- "thiserror",
- "tokio",
- "tokio-stream",
- "toml",
- "toml_edit",
- "tower",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "url",
- "uuid",
- "zip",
 ]
 
 [[package]]

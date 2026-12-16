@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Times the same read queries on Sonarr (API v3) and sonarr-rs (API v5).
+"""Times the same read queries on Sonarr (API v3) and Denkeeper (API v5).
 
 Usage: bench.py <name> <base-url> <api-key> <v3|v5> <series-path>
 

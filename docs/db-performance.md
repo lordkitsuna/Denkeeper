@@ -8,8 +8,8 @@ results first in each table; the baseline stays for comparison.
 (`tools/db-perf/seed.sql`: 3,000 series, 197,986 episodes numbered by two
 orderings each, 145,205 files, 1,000,000 history rows, 20,000 blocklist
 rows, 50,000 commands, 300 tracked downloads) and runs
-`crates/sonarr-server/tests/db_bench.rs` (`db-bench` feature). The bench
-sends each request through the real API router, or calls the `sonarr-db`
+`crates/denkeeper-server/tests/db_bench.rs` (`db-bench` feature). The bench
+sends each request through the real API router, or calls the `denkeeper-db`
 function the server calls, once to warm up and then seven times; the
 median counts. Budgets: 50 ms for a page read, 20 ms for what the download
 poll and RSS sync read every run. `PERF_EXPLAIN=1` turns on

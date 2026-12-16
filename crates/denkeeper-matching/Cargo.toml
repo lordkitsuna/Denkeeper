@@ -1,0 +1,16 @@
+[package]
+name = "denkeeper-matching"
+description = "Matching parsed releases to series and episodes for Denkeeper"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+denkeeper-parser = { version = "0.1.0", path = "../denkeeper-parser" }
+tracing = "0.1.44"

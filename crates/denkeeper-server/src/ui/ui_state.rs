@@ -1,0 +1,48 @@
+//! [`UiState`]: what the web UI's handlers share.
+
+use std::sync::Arc;
+
+use denkeeper_db::sqlx::PgPool;
+
+use crate::logs::log_files::LogFiles;
+use crate::ui::api_client::ApiClient;
+use crate::ui::live_events::LiveEvents;
+use crate::ui::login_lockout::LoginLockout;
+
+#[derive(Debug, Clone)]
+pub struct UiState {
+    pub pool: PgPool,
+    /// Prefix for links and redirects: `ServerConfig::url_base`, set by
+    /// `app::router`.
+    pub url_base: Arc<str>,
+    pub lockout: Arc<LoginLockout>,
+    /// Database notifications for `/events`; `main` runs its listener.
+    pub live: Arc<LiveEvents>,
+    /// The API v5 routes in process (D30); set by `app::router`.
+    pub api: Option<ApiClient>,
+    /// The log folder (D33), from the API state; set by `app::router`.
+    pub log_files: Option<LogFiles>,
+}
+
+impl UiState {
+    pub fn new(pool: PgPool) -> Self {
+        Self {
+            pool,
+            url_base: "".into(),
+            lockout: Arc::default(),
+            live: Arc::default(),
+            api: None,
+            log_files: None,
+        }
+    }
+
+    /// The API client.
+    ///
+    /// # Panics
+    /// Before `app::router` has set it: a wiring bug.
+    pub fn api(&self) -> &ApiClient {
+        self.api
+            .as_ref()
+            .expect("app::router sets the UI's API client")
+    }
+}
