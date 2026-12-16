@@ -1,0 +1,548 @@
+//! The movie API (`/api/v3`, Radarr's; D98, D101) against a real
+//! PostgreSQL 19, every response checked against Radarr's vendored OpenAPI
+//! spec (`crates/denkeeper-api/openapi/radarr-v3.json`).
+//! Run: DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test api_v3
+#![cfg(feature = "db-tests")]
+// Test code, which STYLE.md exempts from `expect` over `unwrap`; clippy's
+// in-test allowance doesn't reach helper functions outside `#[test]`.
+#![allow(clippy::unwrap_used)]
+
+// The fake TMDB lives with the metadata crate's tests.
+#[path = "../../denkeeper-metadata/tests/support/mod.rs"]
+mod support;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{self, Body};
+use axum::http::{Request, StatusCode, header};
+use denkeeper_db::Secret;
+use denkeeper_db::commands::Registry;
+use denkeeper_metadata::tmdb::TmdbClient;
+use denkeeper_server::api::ApiState;
+use denkeeper_server::app_state::AppState;
+use denkeeper_server::config::Config;
+use denkeeper_server::lifecycle::Lifecycle;
+use denkeeper_server::ping::FixedHealth;
+use denkeeper_server::ui::ui_state::UiState;
+use serde_json::{Map, Value, json};
+use sqlx::PgPool;
+use support::FakeTmdb;
+use tower::ServiceExt;
+
+const KEY: &str = "0123456789abcdef0123456789abcdef";
+
+/// The routes this build serves under `/api/v3`; each must exist in
+/// Radarr's spec.
+const ROUTES: &[(&str, &str)] = &[
+    ("get", "/api/v3/system/status"),
+    ("get", "/api/v3/command"),
+    ("post", "/api/v3/command"),
+    ("get", "/api/v3/command/{id}"),
+    ("delete", "/api/v3/command/{id}"),
+    ("get", "/api/v3/movie"),
+    ("post", "/api/v3/movie"),
+    ("get", "/api/v3/movie/{id}"),
+    ("put", "/api/v3/movie/{id}"),
+    ("delete", "/api/v3/movie/{id}"),
+    ("get", "/api/v3/movie/lookup"),
+    ("get", "/api/v3/movie/lookup/tmdb"),
+    ("get", "/api/v3/movie/lookup/imdb"),
+    ("get", "/api/v3/rootfolder"),
+    ("post", "/api/v3/rootfolder"),
+    ("get", "/api/v3/rootfolder/{id}"),
+    ("delete", "/api/v3/rootfolder/{id}"),
+    ("get", "/api/v3/tag"),
+    ("post", "/api/v3/tag"),
+    ("get", "/api/v3/tag/{id}"),
+    ("put", "/api/v3/tag/{id}"),
+    ("delete", "/api/v3/tag/{id}"),
+    ("get", "/api/v3/tag/detail"),
+    ("get", "/api/v3/tag/detail/{id}"),
+    ("get", "/api/v3/qualitydefinition"),
+    ("get", "/api/v3/qualitydefinition/{id}"),
+    ("get", "/api/v3/qualityprofile"),
+    ("get", "/api/v3/qualityprofile/{id}"),
+];
+
+struct Spec {
+    document: Value,
+}
+
+impl Spec {
+    fn load() -> Self {
+        Self {
+            document: serde_json::from_str(denkeeper_api::OPENAPI_RADARR_V3).unwrap(),
+        }
+    }
+
+    fn has_operation(&self, method: &str, path: &str) -> bool {
+        self.document["paths"][path][method].is_object()
+    }
+
+    /// Checks `body` against the spec's JSON schema for this response.
+    fn check(&self, method: &str, path: &str, status: StatusCode, body: &Value) {
+        let response = &self.document["paths"][path][method]["responses"][status.as_str()];
+        assert!(
+            response.is_object(),
+            "spec has no {status} response for {method} {path}"
+        );
+        let Some(schema) = response["content"]["application/json"]["schema"].as_object() else {
+            assert!(
+                body.is_null(),
+                "{method} {path} {status}: spec says no body, got {body}"
+            );
+            return;
+        };
+        let mut root = schema.clone();
+        let mut components = self.document["components"].clone();
+        to_json_schema(&mut components);
+        components["schemas"]["Command"]["additionalProperties"] = Value::Bool(true);
+        root.insert("components".to_owned(), components);
+        let mut root = Value::Object(root);
+        to_json_schema(&mut root);
+        let validator = jsonschema::draft202012::new(&root).unwrap();
+        let errors: Vec<String> = validator
+            .iter_errors(body)
+            .map(|error| format!("{error} at {}", error.instance_path()))
+            .collect();
+        assert!(
+            errors.is_empty(),
+            "{method} {path} {status} breaks the spec:\n{}\nbody: {body}",
+            errors.join("\n")
+        );
+    }
+}
+
+/// OpenAPI 3.0 `nullable: true` → JSON Schema's `null` type, everywhere.
+fn to_json_schema(value: &mut Value) {
+    match value {
+        Value::Object(object) => {
+            for child in object.values_mut() {
+                to_json_schema(child);
+            }
+            if object.remove("nullable") != Some(Value::Bool(true)) {
+                return;
+            }
+            if let Some(Value::String(kind)) = object.get("type").cloned() {
+                object.insert("type".to_owned(), json!([kind, "null"]));
+            } else {
+                let inner = Value::Object(std::mem::take(object));
+                let mut either = Map::new();
+                either.insert("anyOf".to_owned(), json!([inner, {"type": "null"}]));
+                *object = either;
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                to_json_schema(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn app(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
+    let mut registry = Registry::new();
+    registry.register(
+        "RefreshMovie",
+        denkeeper_db::commands::CommandFlags::default(),
+        |_| async { Ok(None) },
+    );
+    let config = Config::from_sources(None, |_| None).unwrap();
+    denkeeper_server::app::router(
+        &config.server,
+        AppState {
+            health: Arc::new(FixedHealth::Healthy),
+            ui: UiState::new(pool.clone()),
+            api: ApiState {
+                api_key: Arc::new(Secret::new(KEY.to_owned())),
+                pool,
+                registry: Arc::new(registry),
+                url_base: "".into(),
+                tmdb,
+                releases: Arc::default(),
+                log_files: None,
+                lifecycle: Lifecycle::default(),
+            },
+        },
+    )
+}
+
+struct Reply {
+    status: StatusCode,
+    location: Option<String>,
+    body: Value,
+}
+
+async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> Reply {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("X-Api-Key", KEY);
+    let body = match body {
+        Some(json) => {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+            Body::from(json.to_string())
+        }
+        None => Body::empty(),
+    };
+    let response = app
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let location = response
+        .headers()
+        .get(header::LOCATION)
+        .map(|value| value.to_str().unwrap().to_owned());
+    let bytes = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    Reply {
+        status,
+        location,
+        body,
+    }
+}
+
+fn tmdb_client(fake: &FakeTmdb) -> Arc<TmdbClient> {
+    Arc::new(
+        TmdbClient::with_base_url(
+            Secret::new("test-key".to_owned()),
+            fake.base_url.clone(),
+            Duration::ZERO,
+        )
+        .unwrap(),
+    )
+}
+
+/// A fictional movie; nothing here is real TMDB data.
+const MOVIE: i64 = 910_001;
+
+fn movie_details() -> Value {
+    json!({
+        "id": MOVIE, "imdb_id": "tt9100010", "title": "Possible Heist",
+        "original_title": "Possible Heist", "original_language": "en",
+        "overview": "A crew plans one last job.", "release_date": "2021-03-05",
+        "runtime": 118, "popularity": 3.5, "vote_average": 6.8, "vote_count": 210,
+        "poster_path": "/poster.jpg", "genres": [{"id": 80, "name": "Crime"}],
+        "belongs_to_collection": {"id": 920_001, "name": "Possible Heist Collection"},
+        "alternative_titles": {"titles": [{"iso_3166_1": "DE", "title": "Der letzte Coup"}]},
+        "release_dates": {"results": [{"iso_3166_1": "US", "release_dates": [
+            {"type": 3, "release_date": "2021-03-05T00:00:00.000Z", "certification": "PG-13"},
+            {"type": 4, "release_date": "2021-04-20T00:00:00.000Z", "certification": ""}
+        ]}]}
+    })
+}
+
+#[test]
+fn every_route_served_exists_in_the_spec() {
+    let spec = Spec::load();
+    for (method, path) in ROUTES {
+        assert!(
+            spec.has_operation(method, path),
+            "{method} {path} is not in Radarr's v3 spec"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn status_says_radarr_and_the_qualities_are_radarrs(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool, None);
+    let status = send(&app, "GET", "/api/v3/system/status", None).await;
+    assert_eq!(status.status, StatusCode::OK);
+    spec.check("get", "/api/v3/system/status", status.status, &status.body);
+    assert_eq!(status.body["appName"], "Radarr");
+    assert_eq!(status.body["version"], "7.1.2.0");
+    let shows = send(&app, "GET", "/api/v5/system/status", None).await;
+    assert_eq!(
+        shows.body["appName"], "Sonarr",
+        "the shows' API is untouched"
+    );
+
+    let definitions = send(&app, "GET", "/api/v3/qualitydefinition", None).await;
+    spec.check(
+        "get",
+        "/api/v3/qualitydefinition",
+        definitions.status,
+        &definitions.body,
+    );
+    let list = definitions.body.as_array().unwrap();
+    assert_eq!(list.len(), 30);
+    assert_eq!(list[2]["quality"]["name"], "CAM");
+    let first = list[0]["id"].as_i64().unwrap();
+    let one = send(
+        &app,
+        "GET",
+        &format!("/api/v3/qualitydefinition/{first}"),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v3/qualitydefinition/{id}",
+        one.status,
+        &one.body,
+    );
+
+    let profiles = send(&app, "GET", "/api/v3/qualityprofile", None).await;
+    spec.check(
+        "get",
+        "/api/v3/qualityprofile",
+        profiles.status,
+        &profiles.body,
+    );
+    let names: Vec<&str> = profiles
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|profile| profile["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Any",
+            "SD",
+            "HD-720p",
+            "HD-1080p",
+            "Ultra-HD",
+            "HD - 720p/1080p"
+        ]
+    );
+    let hd = send(&app, "GET", "/api/v3/qualityprofile/4", None).await;
+    spec.check("get", "/api/v3/qualityprofile/{id}", hd.status, &hd.body);
+    assert_eq!(hd.body["cutoff"], 7);
+    assert_eq!(hd.body["language"]["name"], "Original");
+    assert_eq!(
+        send(&app, "GET", "/api/v3/qualityprofile/99", None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movies_are_looked_up_added_edited_and_deleted(pool: PgPool) {
+    let spec = Spec::load();
+    let fake = FakeTmdb::start().await;
+    fake.serve(&format!("/movie/{MOVIE}"), movie_details());
+    fake.serve(
+        "/search/movie",
+        json!({"results": [{"id": MOVIE, "title": "Possible Heist", "release_date": "2021-03-05"}]}),
+    );
+    fake.serve(
+        "/find/tt9100010",
+        json!({"tv_results": [], "movie_results": [{"id": MOVIE}]}),
+    );
+    let app = app(pool.clone(), Some(tmdb_client(&fake)));
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+
+    // Root folders are the movies' own.
+    let root = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
+    spec.check("post", "/api/v3/rootfolder", root.status, &root.body);
+    assert_eq!(
+        root.location.as_deref(),
+        Some(format!("/api/v3/rootfolder/{}", root.body["id"]).as_str())
+    );
+    let listed = send(&app, "GET", "/api/v3/rootfolder", None).await;
+    spec.check("get", "/api/v3/rootfolder", listed.status, &listed.body);
+    assert_eq!(listed.body.as_array().unwrap().len(), 1);
+    let shows = send(&app, "GET", "/api/v5/rootfolder", None).await;
+    assert_eq!(shows.body, json!([]), "not a shows' root folder");
+    let again = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST);
+
+    let found = send(
+        &app,
+        "GET",
+        "/api/v3/movie/lookup?term=Possible%20Heist%202021",
+        None,
+    )
+    .await;
+    assert_eq!(found.status, StatusCode::OK);
+    spec.check("get", "/api/v3/movie/lookup", found.status, &found.body);
+    assert_eq!(found.body[0]["folder"], "Possible Heist (2021)");
+    let by_imdb = send(
+        &app,
+        "GET",
+        "/api/v3/movie/lookup/imdb?imdbId=tt9100010",
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v3/movie/lookup/imdb",
+        by_imdb.status,
+        &by_imdb.body,
+    );
+    assert_eq!(by_imdb.body["certification"], "PG-13");
+
+    let tag = send(&app, "POST", "/api/v3/tag", Some(json!({"label": "films"}))).await;
+    assert_eq!(tag.status, StatusCode::CREATED);
+    assert!(tag.location.unwrap().starts_with("/api/v3/tag/"));
+    let tag_id = tag.body["id"].as_i64().unwrap();
+
+    // Adding validates, then writes TMDB's details at once.
+    let refused = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(json!({"tmdbId": MOVIE, "qualityProfileId": 99, "rootFolderPath": "/nowhere"})),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let properties: Vec<&str> = refused
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["propertyName"].as_str().unwrap())
+        .collect();
+    assert_eq!(properties, ["RootFolderPath", "QualityProfileId"]);
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "minimumAvailability": "inCinemas", "tags": [tag_id],
+                    "addOptions": {"searchForMovie": false, "monitor": "movieOnly"}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    spec.check("post", "/api/v3/movie", added.status, &added.body);
+    let id = added.body["id"].as_i64().unwrap();
+    assert_eq!(
+        added.location.as_deref(),
+        Some(format!("/api/v3/movie/{id}").as_str())
+    );
+    assert_eq!(
+        added.body["path"],
+        format!("{movies_path}/Possible Heist (2021)")
+    );
+    assert_eq!(added.body["rootFolderPath"], movies_path);
+    assert_eq!(added.body["titleSlug"], format!("possible-heist-{MOVIE}"));
+    assert_eq!(added.body["status"], "released");
+    assert_eq!(added.body["isAvailable"], true);
+    assert_eq!(
+        added.body["collection"]["title"],
+        "Possible Heist Collection"
+    );
+    assert_eq!(added.body["alternateTitles"][0]["title"], "Der letzte Coup");
+    assert_eq!(added.body["originalLanguage"]["name"], "English");
+    let twice = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(json!({"tmdbId": MOVIE, "qualityProfileId": 4, "rootFolderPath": movies_path})),
+    )
+    .await;
+    assert_eq!(twice.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        twice.body[0]["errorMessage"],
+        "This movie has already been added"
+    );
+
+    let listed = send(&app, "GET", "/api/v3/movie", None).await;
+    spec.check("get", "/api/v3/movie", listed.status, &listed.body);
+    assert_eq!(listed.body.as_array().unwrap().len(), 1);
+    let filtered = send(&app, "GET", &format!("/api/v3/movie?tmdbId={MOVIE}"), None).await;
+    assert_eq!(filtered.body.as_array().unwrap().len(), 1);
+    let one = send(&app, "GET", &format!("/api/v3/movie/{id}"), None).await;
+    spec.check("get", "/api/v3/movie/{id}", one.status, &one.body);
+    let in_library = send(
+        &app,
+        "GET",
+        &format!("/api/v3/movie/lookup/tmdb?tmdbId={MOVIE}"),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v3/movie/lookup/tmdb",
+        in_library.status,
+        &in_library.body,
+    );
+    assert_eq!(
+        in_library.body["id"], id,
+        "the library's movie, as upstream"
+    );
+
+    let details = send(&app, "GET", &format!("/api/v3/tag/detail/{tag_id}"), None).await;
+    spec.check(
+        "get",
+        "/api/v3/tag/detail/{id}",
+        details.status,
+        &details.body,
+    );
+    assert_eq!(details.body["movieIds"], json!([id]));
+    let in_use = send(&app, "DELETE", &format!("/api/v3/tag/{tag_id}"), None).await;
+    assert_eq!(in_use.status, StatusCode::CONFLICT, "a movie uses it");
+
+    let mut edit = one.body.clone();
+    edit["monitored"] = json!(false);
+    edit["minimumAvailability"] = json!("released");
+    edit["qualityProfileId"] = json!(5);
+    edit["tags"] = json!([]);
+    let edited = send(&app, "PUT", &format!("/api/v3/movie/{id}"), Some(edit)).await;
+    assert_eq!(edited.status, StatusCode::ACCEPTED, "{}", edited.body);
+    spec.check("put", "/api/v3/movie/{id}", edited.status, &edited.body);
+    assert_eq!(edited.body["monitored"], false);
+    assert_eq!(edited.body["qualityProfileId"], 5);
+    assert_eq!(edited.body["tags"], json!([]));
+
+    let command = send(
+        &app,
+        "POST",
+        "/api/v3/command",
+        Some(json!({"name": "RefreshMovie", "movieIds": [id]})),
+    )
+    .await;
+    assert_eq!(command.status, StatusCode::CREATED, "{}", command.body);
+    spec.check("post", "/api/v3/command", command.status, &command.body);
+    assert!(command.location.unwrap().starts_with("/api/v3/command/"));
+
+    let deleted = send(&app, "DELETE", &format!("/api/v3/movie/{id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert_eq!(
+        send(&app, "GET", &format!("/api/v3/movie/{id}"), None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let tag_gone = send(&app, "DELETE", &format!("/api/v3/tag/{tag_id}"), None).await;
+    assert_eq!(tag_gone.status, StatusCode::OK);
+    let root_id = root.body["id"].as_i64().unwrap();
+    let root_gone = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/rootfolder/{root_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(root_gone.status, StatusCode::OK);
+}

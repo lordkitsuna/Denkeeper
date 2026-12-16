@@ -1,0 +1,162 @@
+//! Radarr API v3 movie resources (`Radarr.Api.V3/Movies`; D98, D101).
+//! Upstream's serializer leaves out nulls, so optional objects are skipped
+//! when absent.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// `MovieResource`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovieResource {
+    pub id: i32,
+    pub title: String,
+    pub original_title: Option<String>,
+    /// `{id, name}`.
+    pub original_language: Value,
+    pub alternate_titles: Vec<AlternativeTitleResource>,
+    pub secondary_year: Option<i32>,
+    pub secondary_year_source_id: i32,
+    pub sort_title: String,
+    /// Bytes.
+    pub size_on_disk: i64,
+    pub status: String,
+    pub overview: Option<String>,
+    pub in_cinemas: Option<DateTime<Utc>>,
+    pub physical_release: Option<DateTime<Utc>>,
+    pub digital_release: Option<DateTime<Utc>>,
+    pub release_date: Option<DateTime<Utc>>,
+    pub physical_release_note: Option<String>,
+    /// `MediaCover` objects.
+    pub images: Value,
+    pub website: Option<String>,
+    pub remote_poster: Option<String>,
+    pub year: i32,
+    pub you_tube_trailer_id: Option<String>,
+    pub studio: Option<String>,
+    pub path: Option<String>,
+    pub quality_profile_id: i32,
+    pub has_file: bool,
+    pub movie_file_id: i32,
+    pub monitored: bool,
+    pub minimum_availability: String,
+    pub is_available: bool,
+    pub folder_name: Option<String>,
+    /// Minutes.
+    pub runtime: i32,
+    pub clean_title: String,
+    pub imdb_id: Option<String>,
+    pub tmdb_id: i32,
+    pub title_slug: String,
+    pub root_folder_path: Option<String>,
+    pub folder: Option<String>,
+    pub certification: Option<String>,
+    pub genres: Vec<String>,
+    pub keywords: Vec<String>,
+    pub tags: Vec<i32>,
+    pub added: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub add_options: Option<Value>,
+    pub ratings: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub movie_file: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collection: Option<MovieCollectionResource>,
+    pub popularity: f32,
+    pub last_search_time: Option<DateTime<Utc>>,
+    pub statistics: MovieStatisticsResource,
+}
+
+/// `AlternativeTitleResource`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlternativeTitleResource {
+    pub id: i32,
+    /// `tmdb`, `mappings`, `user` or `indexer`.
+    pub source_type: String,
+    /// The movie's id: Denkeeper keeps no separate metadata rows.
+    pub movie_metadata_id: i32,
+    pub title: String,
+    pub clean_title: String,
+}
+
+/// `MovieCollectionResource`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovieCollectionResource {
+    pub title: String,
+    pub tmdb_id: i32,
+}
+
+/// `MovieStatisticsResource`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovieStatisticsResource {
+    pub movie_file_count: i32,
+    /// Bytes.
+    pub size_on_disk: i64,
+    pub release_groups: Vec<String>,
+}
+
+/// What `POST` and `PUT /api/v3/movie` read; other fields are ignored, as
+/// upstream's mapping ignores the read-only ones.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovieRequest {
+    #[serde(default)]
+    pub id: Option<i32>,
+    #[serde(default)]
+    pub tmdb_id: Option<i32>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub root_folder_path: Option<String>,
+    #[serde(default)]
+    pub quality_profile_id: Option<i32>,
+    #[serde(default)]
+    pub monitored: Option<bool>,
+    #[serde(default)]
+    pub minimum_availability: Option<String>,
+    #[serde(default)]
+    pub tags: Option<Vec<i32>>,
+    #[serde(default)]
+    pub add_options: Option<AddMovieOptions>,
+}
+
+/// `AddMovieOptions`; `monitor` and `addMethod` default as upstream's
+/// (`movieOnly`, `manual`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddMovieOptions {
+    #[serde(default)]
+    pub ignore_episodes_with_files: bool,
+    #[serde(default)]
+    pub ignore_episodes_without_files: bool,
+    /// `movieOnly`, `movieAndCollection` or `none`.
+    #[serde(default = "movie_only")]
+    pub monitor: String,
+    #[serde(default)]
+    pub search_for_movie: bool,
+    /// `manual`, `list` or `collection`.
+    #[serde(default = "manual")]
+    pub add_method: String,
+}
+
+fn movie_only() -> String {
+    "movieOnly".to_owned()
+}
+
+fn manual() -> String {
+    "manual".to_owned()
+}
+
+/// The API v3 statuses a movie's minimum availability may take.
+#[must_use]
+pub fn parse_minimum_availability(text: &str) -> Option<&'static str> {
+    ["tba", "announced", "inCinemas", "released"]
+        .into_iter()
+        .find(|status| status.eq_ignore_ascii_case(text))
+}

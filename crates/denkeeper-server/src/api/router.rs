@@ -16,11 +16,11 @@ use crate::api::{
     client_settings_routes, command_routes, custom_format_routes, delay_profile_routes,
     episode_file_routes, episode_routes, filesystem_routes, general_settings_routes, health_routes,
     history_routes, import_list_exclusion_routes, import_list_settings_routes, language_routes,
-    log_routes, manual_import_routes, media_cover_routes, media_management_routes, naming_routes,
-    parse_routes, provider_routes, quality_routes, queue_routes, release_profile_routes,
-    release_push, release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
-    series_add, series_edit, series_editor_routes, series_routes, system_routes, tag_routes,
-    ui_settings_routes, wanted_routes,
+    log_routes, manual_import_routes, media_cover_routes, media_management_routes, movie_routes,
+    naming_routes, parse_routes, provider_routes, quality_routes, queue_routes, radarr_routes,
+    release_profile_routes, release_push, release_routes, remote_path_mapping_routes,
+    rename_routes, root_folder_routes, series_add, series_edit, series_editor_routes,
+    series_routes, system_routes, tag_routes, ui_settings_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -59,6 +59,81 @@ fn provider_router<K: ProviderKind>(base: &str) -> Router<ApiState> {
         &format!("{base}/bulk"),
         routing::put(provider_routes::bulk_update::<K>).delete(provider_routes::bulk_delete::<K>),
     )
+}
+
+/// The movie routes under `/api/v3`, Radarr's API (D98, D101).
+fn radarr_router() -> Router<ApiState> {
+    Router::new()
+        .route("/api/v3/system/status", routing::get(radarr_routes::status))
+        .route(
+            "/api/v3/command",
+            routing::get(command_routes::list).post(radarr_routes::create_command),
+        )
+        .route(
+            "/api/v3/command/{id}",
+            routing::get(command_routes::get).delete(command_routes::cancel),
+        )
+        .route(
+            "/api/v3/movie",
+            routing::get(movie_routes::list).post(movie_routes::create),
+        )
+        .route("/api/v3/movie/lookup", routing::get(movie_routes::lookup))
+        .route(
+            "/api/v3/movie/lookup/tmdb",
+            routing::get(movie_routes::lookup_tmdb),
+        )
+        .route(
+            "/api/v3/movie/lookup/imdb",
+            routing::get(movie_routes::lookup_imdb),
+        )
+        .route(
+            "/api/v3/movie/{id}",
+            routing::get(movie_routes::get)
+                .put(movie_routes::update)
+                .delete(movie_routes::delete),
+        )
+        .route(
+            "/api/v3/rootfolder",
+            routing::get(radarr_routes::list_root_folders).post(radarr_routes::create_root_folder),
+        )
+        .route(
+            "/api/v3/rootfolder/{id}",
+            routing::get(radarr_routes::get_root_folder).delete(radarr_routes::delete_root_folder),
+        )
+        .route(
+            "/api/v3/tag",
+            routing::get(tag_routes::list).post(radarr_routes::create_tag),
+        )
+        .route(
+            "/api/v3/tag/detail",
+            routing::get(radarr_routes::list_tag_details),
+        )
+        .route(
+            "/api/v3/tag/detail/{id}",
+            routing::get(radarr_routes::get_tag_details),
+        )
+        .route(
+            "/api/v3/tag/{id}",
+            routing::get(tag_routes::get)
+                .put(tag_routes::update)
+                .delete(radarr_routes::delete_tag),
+        )
+        .route(
+            "/api/v3/qualitydefinition",
+            routing::get(radarr_routes::list_definitions),
+        )
+        .route(
+            "/api/v3/qualitydefinition/{id}",
+            routing::get(radarr_routes::get_definition),
+        )
+        .route(
+            "/api/v3/qualityprofile",
+            routing::get(radarr_routes::list_profiles),
+        )
+        .route(
+            "/api/v3/qualityprofile/{id}",
+            routing::get(radarr_routes::get_profile),
+        )
 }
 
 /// Every `/api` route, behind the API key. Unknown `/api` paths fall through to
@@ -422,6 +497,7 @@ pub fn router(state: ApiState) -> Router {
             "/api/v5/episode/{id}",
             routing::get(episode_routes::get).put(series_edit::update_episode),
         )
+        .merge(radarr_router())
         .route_layer(middleware::from_fn_with_state(
             state.api_key.clone(),
             api_key::require,

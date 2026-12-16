@@ -2,3 +2,7 @@
 
 /// The OpenAPI 3.0 document the v5 routes are tested against.
 pub const OPENAPI_V5: &str = include_str!("../openapi/v5.json");
+
+/// Radarr's API v3 OpenAPI document, the contract of the movie routes
+/// under `/api/v3` (D98).
+pub const OPENAPI_RADARR_V3: &str = include_str!("../openapi/radarr-v3.json");

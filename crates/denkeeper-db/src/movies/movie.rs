@@ -302,6 +302,59 @@ pub async fn alternative_titles(
         .collect())
 }
 
+/// The settings a movie edit changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovieSettings {
+    pub monitored: bool,
+    pub minimum_availability: String,
+    pub quality_profile_id: i32,
+    pub path: String,
+    pub tags: Vec<i32>,
+}
+
+/// Writes a movie's settings and replaces its tags, in one transaction;
+/// `false` if the movie is gone.
+pub async fn update_movie_settings(
+    pool: &PgPool,
+    id: i32,
+    settings: &MovieSettings,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let done = sqlx::query!(
+        r#"
+        UPDATE movies SET monitored = $2, minimum_availability = $3, quality_profile_id = $4,
+                          path = $5
+        WHERE id = $1
+        "#,
+        id,
+        settings.monitored,
+        settings.minimum_availability,
+        settings.quality_profile_id,
+        settings.path,
+    )
+    .execute(&mut *transaction)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Ok(false);
+    }
+    sqlx::query!(
+        "DELETE FROM movie_tags WHERE movie_id = $1 AND NOT (tag_id = ANY($2))",
+        id,
+        &settings.tags,
+    )
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO movie_tags (movie_id, tag_id) SELECT $1, unnest($2::integer[]) ON CONFLICT DO NOTHING",
+        id,
+        &settings.tags,
+    )
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(true)
+}
+
 /// Sets a movie's status alone (TMDB no longer knows it: `deleted`).
 pub async fn set_movie_status(pool: &PgPool, id: i32, status: &str) -> Result<(), sqlx::Error> {
     sqlx::query!("UPDATE movies SET status = $2 WHERE id = $1", id, status)

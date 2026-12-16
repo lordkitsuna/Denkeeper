@@ -9,7 +9,7 @@ use std::path::Path;
 
 use denkeeper_db::commands::{Command, CommandError, HandlerResult};
 use denkeeper_db::library;
-use denkeeper_db::sqlx::PgPool;
+use denkeeper_db::sqlx::{self, PgPool};
 use serde_json::Value;
 
 use crate::disk;
@@ -201,20 +201,34 @@ pub fn kept_because(
     None
 }
 
-/// Deletes a deleted series' folder (`deleteFiles=true`) unless
-/// [`kept_because`] says not to: into the recycle bin when the settings
-/// name one, else permanently (D54). Run after the delete is committed;
-/// failures are logged.
+/// Every series and movie folder.
+async fn folders_in_use(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    let mut paths = library::series_paths(pool).await?;
+    paths.extend(library::movie_paths(pool).await?);
+    Ok(paths)
+}
+
+/// Both libraries' root folders.
+async fn all_root_folders(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    let mut roots = library::root_folders(pool).await?;
+    roots.extend(library::movie_root_folders(pool).await?);
+    Ok(roots.into_iter().map(|root| root.path).collect())
+}
+
+/// Deletes a deleted series' or movie's folder (`deleteFiles=true`)
+/// unless [`kept_because`] says not to, minding both libraries' folders:
+/// into the recycle bin when the settings name one, else permanently
+/// (D54). Run after the delete is committed; failures are logged.
 pub async fn delete_series_folder(pool: &PgPool, path: String) {
-    let others = match library::series_paths(pool).await {
+    let others = match folders_in_use(pool).await {
         Ok(paths) => paths,
         Err(error) => {
             tracing::error!(%path, %error, "series folder not deleted: can't read the other series");
             return;
         }
     };
-    let roots: Vec<String> = match library::root_folders(pool).await {
-        Ok(roots) => roots.into_iter().map(|root| root.path).collect(),
+    let roots: Vec<String> = match all_root_folders(pool).await {
+        Ok(roots) => roots,
         Err(error) => {
             tracing::error!(%path, %error, "series folder not deleted: can't read the root folders");
             return;

@@ -22,6 +22,7 @@ mod language_resource;
 mod log_file_resource;
 mod manual_import_resource;
 mod media_management_settings_resource;
+mod movie_resource;
 mod naming_settings_resource;
 mod paging_resource;
 mod parse_resource;
@@ -74,6 +75,10 @@ pub use manual_import_resource::{
     ImportRejectionResource, ManualImportReprocessRequest, ManualImportResource,
 };
 pub use media_management_settings_resource::MediaManagementSettingsResource;
+pub use movie_resource::{
+    AddMovieOptions, AlternativeTitleResource, MovieCollectionResource, MovieRequest,
+    MovieResource, MovieStatisticsResource, parse_minimum_availability,
+};
 pub use naming_settings_resource::{NamingExampleResource, NamingSettingsResource};
 pub use paging_resource::PagingResource;
 pub use parse_resource::{ParseResource, ParsedEpisodeInfoResource, SeriesTitleInfoResource};
@@ -105,7 +110,7 @@ pub use series_resource::{
     SeasonResource, SeasonStatisticsResource, SeasonTypeResource, SeriesResource,
     SeriesStatisticsResource, at_midnight, poster_url, series_status, series_type,
 };
-pub use spec::OPENAPI_V5;
+pub use spec::{OPENAPI_RADARR_V3, OPENAPI_V5};
 pub use system_resource::{
     SystemResource, SystemRestartResource, SystemShutdownResource, TaskResource,
 };

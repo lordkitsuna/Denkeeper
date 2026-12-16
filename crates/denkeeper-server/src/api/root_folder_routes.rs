@@ -116,7 +116,7 @@ fn resource(folder: &RootFolder, details: FolderDetails) -> RootFolderResource {
 /// Upstream's rules, stopping at the first failure: valid path, not already a
 /// root folder, not the start-up folder, exists, not a system folder,
 /// writable. Returns the cleaned path.
-async fn validate_path(api: &ApiState, raw: String) -> Result<String, ApiError> {
+pub(crate) async fn validate_path(api: &ApiState, raw: String) -> Result<String, ApiError> {
     let fail = |code: &str, message: String| {
         ApiError::Validation(vec![ValidationFailure::rule(
             "Path",
