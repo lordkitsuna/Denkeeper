@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE movie_release_profiles\n        SET name = $2, enabled = $3, required = $4, ignored = $5, indexer_id = $6\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Bool",
+        "TextArray",
+        "TextArray",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "df3a7d01544c82f3d93833511b96fe04ec37e6bd4fd153eb41c0cab6a6365291"
+}

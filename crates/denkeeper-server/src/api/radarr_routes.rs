@@ -82,10 +82,12 @@ pub async fn delete_tag(state: State<ApiState>, id: Path<i32>) -> Result<StatusC
 }
 
 fn tag_details(usage: &library::TagUsage) -> Value {
-    // The other kinds come with the movie library's own (17d, 17f, 17i).
+    // The other kinds come with the movie library's own (17f, 17i).
     json!({
-        "id": usage.id, "label": usage.label, "delayProfileIds": [], "importListIds": [],
-        "notificationIds": [], "releaseProfileIds": [], "indexerIds": [],
+        "id": usage.id, "label": usage.label,
+        "delayProfileIds": usage.movie_delay_profile_ids, "importListIds": [],
+        "notificationIds": [], "releaseProfileIds": usage.movie_release_profile_ids,
+        "indexerIds": [],
         "downloadClientIds": [], "autoTagIds": [], "movieIds": usage.movie_ids,
     })
 }

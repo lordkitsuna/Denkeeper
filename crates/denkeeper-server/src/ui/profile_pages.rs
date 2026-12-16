@@ -24,10 +24,10 @@ use crate::ui::ui_state::UiState;
 /// or the movies' through `/api/v3` under Settings > Movies (D103).
 #[derive(Debug, Clone, Copy)]
 pub struct Library {
-    api: &'static str,
-    profiles: &'static str,
+    pub(crate) api: &'static str,
+    pub(crate) profiles: &'static str,
     quality: &'static str,
-    movies: bool,
+    pub(crate) movies: bool,
 }
 
 pub const SHOWS: Library = Library {
@@ -174,18 +174,13 @@ async fn profiles_page(
     } else {
         StatusCode::OK
     };
-    let (delay_rows, release_rows) = if library.movies {
-        (Vec::new(), Vec::new())
-    } else {
-        let delay_rows = match crate::ui::delay_profile_pages::delay_rows(ui).await {
-            Ok(rows) => rows,
-            Err(error) => return page_frame::server_error(&error),
-        };
-        let release_rows = match crate::ui::release_profile_pages::release_rows(ui).await {
-            Ok(rows) => rows,
-            Err(error) => return page_frame::server_error(&error),
-        };
-        (delay_rows, release_rows)
+    let delay_rows = match crate::ui::delay_profile_pages::delay_rows(ui, &library).await {
+        Ok(rows) => rows,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let release_rows = match crate::ui::release_profile_pages::release_rows(ui, &library).await {
+        Ok(rows) => rows,
+        Err(error) => return page_frame::server_error(&error),
     };
     let title = if library.movies {
         "Movie Profiles"

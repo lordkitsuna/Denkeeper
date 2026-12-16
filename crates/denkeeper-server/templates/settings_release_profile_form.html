@@ -23,6 +23,7 @@
         <textarea id="ignored" name="ignored" rows="4">{{ ignored }}</textarea>
         <span class="help">One term per line. The release is rejected if it contains any of them.</span>
       </div>
+      {% if shows %}
       <label class="checkbox"><input type="checkbox" name="airDateRestriction" value="on"{% if air_date_restriction %} checked{% endif %}> Air Date Restriction</label>
       <div class="field">
         <label for="airDateGracePeriod">Air Date Grace Period</label>
@@ -37,16 +38,27 @@
         {% endfor %}
         <span class="help">None checked: every indexer.</span>
       </fieldset>
+      {% else %}
+      <div class="field">
+        <label for="indexerId">Indexer</label>
+        <select id="indexerId" name="indexerId">
+          <option value="0">Any</option>
+          {% for indexer in indexers %}<option value="{{ indexer.id }}"{% if indexer.chosen %} selected{% endif %}>{{ indexer.name }}</option>{% endfor %}
+        </select>
+      </div>
+      {% endif %}
       <div class="field">
         <label for="tags">Tags</label>
         <input id="tags" type="text" name="tags" value="{{ tags }}" placeholder="anime, kids">
-        <span class="help">Comma separated; applies to series with any of these tags, or every series if blank. New labels become tags.</span>
+        <span class="help">Comma separated; applies to {% if shows %}series{% else %}movies{% endif %} with any of these tags, or every {% if shows %}series{% else %}movie{% endif %} if blank. New labels become tags.</span>
       </div>
+      {% if shows %}
       <div class="field">
         <label for="excludedTags">Excluded Tags</label>
         <input id="excludedTags" type="text" name="excludedTags" value="{{ excluded_tags }}">
         <span class="help">Never applies to series with any of these tags.</span>
       </div>
+      {% endif %}
     </div>
     <div class="form-actions form-page">
       <a class="button" href="{{ back }}">Cancel</a>

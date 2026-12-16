@@ -2463,3 +2463,30 @@ serves the movies', both from the one `custom_formats` table.
   `Library` choosing the API and path. The schema marks Year's fields as
   ints (`isFloat` false, as Radarr's int properties) so the form posts
   whole numbers.
+
+## D105. Movie delay and release profiles (2026-12-16)
+Step 17d3. Radarr's `/api/v3/delayprofile` and `/api/v3/releaseprofile`
+on tables of their own (migration 53), apart from the shows' (owner:
+profiles per library).
+- Own tables rather than a library column: each library keeps its
+  default delay profile as id 1 (upstream's frontend and API treat id 1
+  as the default), and a tag may pick one delay profile in each library
+  (the one-profile-per-tag rule holds within a library).
+- Delay profiles are the shows' code, validation and ordering
+  (`renumber`, `reorder` shared); Radarr's controller differs only in
+  answering `DELETE` with 200.
+- Release profiles are Radarr's: name, enabled, required, ignored, one
+  `indexerId` (0 for any) and tags; no air date or season pack rules and
+  no excluded tags. `required` and `ignored` may come as one
+  comma-separated string (upstream's `ParseArray`); any other type is a
+  400 with upstream's message. The validators are Radarr's, in its order.
+  The indexer check uses the one indexer list until 17f gives each
+  library its view.
+- Tags stay shared: their details and in-use check count the movies'
+  profiles; `/api/v3/tag/detail` reports them.
+- `denkeeper_profiles::Library` replaces `FormatLibrary` for the
+  formats, delay and release profiles alike.
+- Settings > Movies > Profiles now lists the movies' delay and release
+  profiles; the forms are the shows', the release form with one indexer
+  and without the shows-only fields. Matching releases against them
+  comes with search (17g).

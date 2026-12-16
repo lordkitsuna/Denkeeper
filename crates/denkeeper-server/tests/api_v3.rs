@@ -79,6 +79,17 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v3/customformat/bulk"),
     ("delete", "/api/v3/customformat/bulk"),
     ("get", "/api/v3/customformat/schema"),
+    ("get", "/api/v3/delayprofile"),
+    ("post", "/api/v3/delayprofile"),
+    ("get", "/api/v3/delayprofile/{id}"),
+    ("put", "/api/v3/delayprofile/{id}"),
+    ("delete", "/api/v3/delayprofile/{id}"),
+    ("put", "/api/v3/delayprofile/reorder/{id}"),
+    ("get", "/api/v3/releaseprofile"),
+    ("post", "/api/v3/releaseprofile"),
+    ("get", "/api/v3/releaseprofile/{id}"),
+    ("put", "/api/v3/releaseprofile/{id}"),
+    ("delete", "/api/v3/releaseprofile/{id}"),
 ];
 
 struct Spec {
@@ -917,4 +928,188 @@ async fn movie_custom_formats_are_their_own_and_score_in_movie_profiles(pool: Pg
         1,
         "the series format stays"
     );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_delay_and_release_profiles_are_their_own(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool, None);
+    let tag = send(&app, "POST", "/api/v3/tag", Some(json!({"label": "kids"}))).await;
+    let tag_id = tag.body["id"].as_i64().unwrap();
+
+    // Each library has its own default, id 1.
+    let defaults = send(&app, "GET", "/api/v3/delayprofile", None).await;
+    spec.check(
+        "get",
+        "/api/v3/delayprofile",
+        defaults.status,
+        &defaults.body,
+    );
+    assert_eq!(defaults.body.as_array().unwrap().len(), 1);
+    assert_eq!(defaults.body[0]["id"], 1);
+    assert_eq!(defaults.body[0]["order"], i32::MAX);
+    let refused = send(&app, "DELETE", "/api/v3/delayprofile/1", None).await;
+    assert_eq!(refused.status, StatusCode::METHOD_NOT_ALLOWED);
+
+    // A tag may pick one delay profile in each library.
+    let delay = json!({"enableUsenet": true, "enableTorrent": false, "preferredProtocol": "usenet",
+        "usenetDelay": 60, "torrentDelay": 0, "tags": [tag_id]});
+    let shows = send(&app, "POST", "/api/v5/delayprofile", Some(delay.clone())).await;
+    assert_eq!(shows.status, StatusCode::CREATED, "{}", shows.body);
+    let first = send(&app, "POST", "/api/v3/delayprofile", Some(delay.clone())).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+    spec.check("post", "/api/v3/delayprofile", first.status, &first.body);
+    let first_id = first.body["id"].as_i64().unwrap();
+    assert_eq!(first.body["order"], 1);
+    let taken = send(&app, "POST", "/api/v3/delayprofile", Some(delay)).await;
+    assert_eq!(taken.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        taken.body[0]["errorMessage"],
+        "One or more tags is used in another profile"
+    );
+    let other = send(&app, "POST", "/api/v3/tag", Some(json!({"label": "4k"}))).await;
+    let second = send(
+        &app,
+        "POST",
+        "/api/v3/delayprofile",
+        Some(
+            json!({"enableUsenet": false, "enableTorrent": true, "preferredProtocol": "torrent",
+            "usenetDelay": 0, "torrentDelay": 30, "tags": [other.body["id"]]}),
+        ),
+    )
+    .await;
+    let second_id = second.body["id"].as_i64().unwrap();
+    let reordered = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/delayprofile/reorder/{second_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(reordered.status, StatusCode::OK);
+    spec.check(
+        "put",
+        "/api/v3/delayprofile/reorder/{id}",
+        reordered.status,
+        &reordered.body,
+    );
+    let order_of = |body: &Value, id: i64| {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .find(|profile| profile["id"] == id)
+            .unwrap()["order"]
+            .clone()
+    };
+    assert_eq!(order_of(&reordered.body, second_id), 1);
+    assert_eq!(order_of(&reordered.body, first_id), 2);
+    let mut edited = first.body.clone();
+    edited["usenetDelay"] = json!(120);
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/delayprofile/{first_id}"),
+        Some(edited),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v3/delayprofile/{id}",
+        saved.status,
+        &saved.body,
+    );
+    let shows_list = send(&app, "GET", "/api/v5/delayprofile", None).await.body;
+    assert_eq!(
+        shows_list.as_array().unwrap().len(),
+        2,
+        "the shows' stay apart"
+    );
+
+    // Release profiles: Radarr's shape, terms as a list or one string.
+    let created = send(
+        &app,
+        "POST",
+        "/api/v3/releaseprofile",
+        Some(
+            json!({"enabled": true, "required": "x265, HEVC", "ignored": [],
+            "indexerId": 0, "tags": [tag_id]}),
+        ),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v3/releaseprofile",
+        created.status,
+        &created.body,
+    );
+    assert_eq!(created.body["required"], json!(["x265", "HEVC"]));
+    assert!(
+        created.body.get("name").is_none(),
+        "a null name is left out"
+    );
+    let release_id = created.body["id"].as_i64().unwrap();
+    let empty = send(
+        &app,
+        "POST",
+        "/api/v3/releaseprofile",
+        Some(json!({"enabled": true, "required": [], "ignored": []})),
+    )
+    .await;
+    assert_eq!(empty.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        empty.body[0]["errorMessage"],
+        "'Must contain' or 'Must not contain' is required"
+    );
+    let no_indexer = send(
+        &app,
+        "POST",
+        "/api/v3/releaseprofile",
+        Some(json!({"enabled": true, "ignored": ["cam"], "indexerId": 99})),
+    )
+    .await;
+    assert_eq!(no_indexer.status, StatusCode::BAD_REQUEST);
+    assert_eq!(no_indexer.body[0]["propertyName"], "IndexerId");
+    let bad = send(
+        &app,
+        "POST",
+        "/api/v3/releaseprofile",
+        Some(json!({"enabled": true, "ignored": 5})),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    let list = send(&app, "GET", "/api/v3/releaseprofile", None).await;
+    spec.check("get", "/api/v3/releaseprofile", list.status, &list.body);
+    assert_eq!(list.body.as_array().unwrap().len(), 1);
+    assert_eq!(
+        send(&app, "GET", "/api/v5/releaseprofile", None).await.body,
+        json!([])
+    );
+
+    // The tag's details name the movies' profiles; it can't go while used.
+    let details = send(&app, "GET", &format!("/api/v3/tag/detail/{tag_id}"), None).await;
+    assert_eq!(details.body["delayProfileIds"], json!([first_id]));
+    assert_eq!(details.body["releaseProfileIds"], json!([release_id]));
+    let in_use = send(&app, "DELETE", &format!("/api/v3/tag/{tag_id}"), None).await;
+    assert_eq!(in_use.status, StatusCode::CONFLICT, "{}", in_use.body);
+
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/releaseprofile/{release_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/delayprofile/{second_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    let left = send(&app, "GET", "/api/v3/delayprofile", None).await.body;
+    assert_eq!(order_of(&left, first_id), 1);
 }

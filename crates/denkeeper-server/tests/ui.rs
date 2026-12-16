@@ -3436,8 +3436,9 @@ async fn movie_profiles_and_quality_sizes_save_through_the_api(pool: PgPool) {
     assert!(list.body.contains("<h1>Movie Profiles</h1>"));
     assert!(list.body.contains("Ultra-HD"));
     assert!(
-        !list.body.contains("Delay Profiles"),
-        "the shows' only, for now"
+        list.body
+            .contains(r#"href="/settings/movies/profiles/delay/1""#),
+        "the movies' own delay profiles (D105)"
     );
 
     let form = signed_in(&app, "GET", "/settings/movies/profiles/4", &cookie, None).await;
@@ -3650,4 +3651,86 @@ async fn movie_custom_formats_have_their_own_pages(pool: PgPool) {
         deleted.body
     );
     assert_eq!(api_json(&app, "/api/v3/customformat").await, json!([]));
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_delay_and_release_profiles_have_their_own_forms(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings/movies/profiles", &cookie, None).await;
+    assert!(
+        page.body.contains("/settings/movies/profiles/delay/1")
+            && page.body.contains("/settings/movies/profiles/release/new"),
+        "{}",
+        page.body
+    );
+
+    let saved = signed_in(&app, "POST", "/settings/movies/profiles/delay/save", &cookie,
+        Some("id=0&enableUsenet=on&preferredProtocol=usenet&usenetDelay=90&torrentDelay=0&minimumCustomFormatScore=0&tags=kids")).await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/movies/profiles?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let delays = api_json(&app, "/api/v3/delayprofile").await;
+    assert_eq!(delays.as_array().unwrap().len(), 2);
+    assert_eq!(delays[1]["usenetDelay"], 90);
+    assert_eq!(
+        api_json(&app, "/api/v5/delayprofile")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let form = signed_in(
+        &app,
+        "GET",
+        "/settings/movies/profiles/release/new",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        form.body.contains(r#"name="indexerId""#) && !form.body.contains("airDateRestriction"),
+        "{}",
+        form.body
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/movies/profiles/release/save",
+        &cookie,
+        Some("id=0&name=No+cams&enabled=on&required=&ignored=cam%0Ats&indexerId=0&tags=kids"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/movies/profiles?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let releases = api_json(&app, "/api/v3/releaseprofile").await;
+    assert_eq!(releases[0]["ignored"], json!(["cam", "ts"]));
+    assert_eq!(releases[0]["tags"], delays[1]["tags"]);
+    let page = signed_in(&app, "GET", "/settings/movies/profiles", &cookie, None).await;
+    assert!(page.body.contains("No cams"), "{}", page.body);
+
+    let id = releases[0]["id"].as_i64().unwrap();
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/movies/profiles/release/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        deleted.location.as_deref(),
+        Some("/settings/movies/profiles?notice=deleted")
+    );
+    assert_eq!(api_json(&app, "/api/v3/releaseprofile").await, json!([]));
 }

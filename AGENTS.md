@@ -184,7 +184,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `profile_pages.rs` (quality profiles, quality titles; the shows' or
     the movies' by `Library`, D103),
     `delay_profile_pages.rs` (delay profiles with tags; D38),
-    `release_profile_pages.rs` (release profiles; D40),
+    `release_profile_pages.rs` (release profiles; D40; both also the
+    movies' by `Library`, D105),
     `remote_path_pages.rs` (remote path mappings; D41), `exclusion_pages.rs`
     (import list exclusions; D46), `list_sync_pages.rs` (the list sync
     options and Sync Now; D47), `options_pages.rs` (the indexer, download
@@ -250,6 +251,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (formats and scores for history and queue resources),
     `movie_routes.rs` and `radarr_routes.rs` (Radarr's `/api/v3`: movies,
     status, root folders, tags, qualities; D101),
+    `movie_release_profile_routes.rs` (Radarr's release profiles; the
+    custom format and delay profile routes serve both libraries; D104,
+    D105),
     `wanted_routes.rs` (missing and cutoff unmet), `system_routes.rs`
     (status, tasks, restart, shutdown; D32, D59), `health_routes.rs` (D36), `calendar_routes.rs`, `log_routes.rs` (log
     files, archived days included; D33).

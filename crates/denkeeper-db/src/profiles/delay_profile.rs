@@ -224,12 +224,7 @@ pub async fn delete_delay_profile(pool: &PgPool, id: i32) -> Result<bool, sqlx::
         .rows_affected()
         > 0;
     let mut all = delay_profiles(&mut *transaction).await?;
-    all.sort_by_key(|profile| profile.order);
-    for (index, profile) in (1..).zip(all.iter_mut()) {
-        if profile.id != DEFAULT_DELAY_PROFILE {
-            profile.order = index;
-        }
-    }
+    renumber(&mut all);
     set_orders(&mut transaction, &all).await?;
     transaction.commit().await?;
     Ok(deleted)
@@ -251,8 +246,18 @@ pub async fn reorder_delay_profiles(
     delay_profiles(pool).await
 }
 
+/// Orders the profiles from 1 after a delete, the default staying last.
+pub(crate) fn renumber(all: &mut [DelayProfile]) {
+    all.sort_by_key(|profile| profile.order);
+    for (index, profile) in (1..).zip(all.iter_mut()) {
+        if profile.id != DEFAULT_DELAY_PROFILE {
+            profile.order = index;
+        }
+    }
+}
+
 /// The reordering itself, on profiles sorted by order.
-fn reorder(all: &mut [DelayProfile], id: i32, after_id: Option<i32>) {
+pub(crate) fn reorder(all: &mut [DelayProfile], id: i32, after_id: Option<i32>) {
     let Some(moving_order) = all.iter().find(|p| p.id == id).map(|p| p.order) else {
         return;
     };
