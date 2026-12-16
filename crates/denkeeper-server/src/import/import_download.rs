@@ -15,7 +15,7 @@ use denkeeper_organizer::file_name_builder::{self, NameInput};
 use denkeeper_organizer::{
     NamingConfig, NamingEpisode, NamingFile, NamingFormat, NamingFormatError,
 };
-use denkeeper_parser::language::Language;
+use denkeeper_parser::language::{IsoLanguage, Language};
 use denkeeper_parser::parsed_episode_info::ParsedEpisodeInfo;
 use denkeeper_parser::title_parser::parse_title;
 use serde_json::{Map, Value, json};
@@ -24,6 +24,7 @@ use crate::import::import_decision::{FileDecision, ImportContext, Outcome, decid
 use crate::import::media_files::{FoundFile, list_other_files, list_video_files};
 use crate::import::rejected_files;
 use crate::import::scene_name;
+use crate::import::script_import::{self, ScriptDecision, ScriptOutput};
 use crate::import::transfer::{self, Mode};
 use crate::naming_inputs;
 use crate::notifications::notice_builder;
@@ -497,6 +498,37 @@ impl Placement<'_> {
         let bin = media.recycle_bin.clone();
         let series_folder = std::path::PathBuf::from(&self.series_path);
         let source = decision.file.path.clone();
+        // Upstream's script import (D96): the script may place the file
+        // itself; `None` when it isn't used or deferred the move.
+        let script = match media
+            .script_import_path
+            .as_deref()
+            .filter(|path| media.use_script_import && !path.trim().is_empty())
+        {
+            None => None,
+            Some(script) => {
+                let environment = self
+                    .script_environment(pool, decision, &source, &destination, &replaced)
+                    .await?;
+                let (script, script_source, script_destination) =
+                    (PathBuf::from(script), source.clone(), destination.clone());
+                let ran = tokio::task::spawn_blocking(move || {
+                    script_import::run(&script, &script_source, &script_destination, &environment)
+                })
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()));
+                match ran {
+                    Ok(output) if output.decision == ScriptDecision::DeferMove => None,
+                    Ok(output) => Some(output),
+                    Err(error) => return Ok(Err(error)),
+                }
+            }
+        };
+        if let Some(output) = &script {
+            return self
+                .import_scripted(pool, decision, output, &relative_path, &replaced)
+                .await;
+        }
         let placed = {
             let (source, destination) = (source.clone(), destination.clone());
             let series_folder = series_folder.clone();
@@ -625,6 +657,390 @@ impl Placement<'_> {
             tracing::warn!(%error, "metadata files not written");
         }
         Ok(Ok(file_id))
+    }
+
+    /// The file the script placed (upstream's `MoveComplete`), renamed to
+    /// the naming settings' path when it asked (`RenameRequested`), then
+    /// recorded as any import. Its extras: those the script named are found
+    /// by a look at the series folder (D87); the source's are imported
+    /// unless it said `[PreventExtraImport]`.
+    async fn import_scripted(
+        &self,
+        pool: &PgPool,
+        decision: &FileDecision,
+        output: &ScriptOutput,
+        named_path: &str,
+        replaced: &[&StoredFile],
+    ) -> Result<Result<i32, String>, sqlx::Error> {
+        let series_folder = PathBuf::from(self.series_path);
+        let destination = series_folder.join(named_path);
+        let mut placed = output
+            .media_file
+            .clone()
+            .unwrap_or_else(|| destination.clone());
+        if output.decision == ScriptDecision::RenameRequested && placed != destination {
+            let (from, to) = (placed.clone(), destination.clone());
+            let renamed = tokio::task::spawn_blocking(move || {
+                transfer::place(&from, &to, Mode::Move)
+                    .and_then(|temporary| transfer::finish(&temporary, &to, &from, Mode::Move))
+            })
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error)));
+            if let Err(error) = renamed {
+                return Ok(Err(format!(
+                    "Couldn't rename {} to {}: {error}",
+                    placed.display(),
+                    destination.display()
+                )));
+            }
+            placed = destination;
+        }
+        let Ok(relative) = placed.strip_prefix(&series_folder) else {
+            return Ok(Err(format!(
+                "Script output media file is outside the series folder: {}",
+                placed.display()
+            )));
+        };
+        let relative_path = relative.to_string_lossy().into_owned();
+        let media = crate::media_settings::media_management(pool).await?;
+        let replaced_ids: Vec<i32> = replaced.iter().map(|file| file.id).collect();
+        let old_extras = if replaced_ids.is_empty() {
+            Vec::new()
+        } else {
+            library::episode_files_extras(pool, &replaced_ids).await?
+        };
+        let file_id = self
+            .record(pool, decision, &relative_path, replaced)
+            .await?;
+        let old: Vec<PathBuf> = replaced
+            .iter()
+            .filter(|file| file.relative_path != relative_path)
+            .map(|file| series_folder.join(&file.relative_path))
+            .collect();
+        let air_date_utc = decision
+            .episode_ids()
+            .iter()
+            .filter_map(|id| self.judge.episodes.get(id))
+            .min_by_key(|episode| (episode.season_number, episode.episode_number))
+            .and_then(|episode| episode.air_date_utc);
+        {
+            let (series_folder, settings) = (series_folder.clone(), media.clone());
+            let _ = tokio::task::spawn_blocking(move || {
+                for path in old {
+                    let relative = path
+                        .strip_prefix(&series_folder)
+                        .map(|relative| relative.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let subfolder =
+                        crate::import::recycle_bin::subfolder(&series_folder, &relative);
+                    if let Err(error) = crate::import::recycle_bin::recycle_file(
+                        &settings.recycle_bin,
+                        &path,
+                        &subfolder,
+                    ) {
+                        tracing::warn!(path = %path.display(), %error, "replaced file not deleted");
+                    }
+                }
+                crate::import::file_attributes::after_placing(
+                    &settings,
+                    &placed,
+                    air_date_utc,
+                    &[],
+                );
+                crate::import::extra_files::recycle_extras(
+                    &settings.recycle_bin,
+                    &series_folder,
+                    &old_extras,
+                );
+            })
+            .await;
+        }
+        if !output.extra_files.is_empty()
+            && let Err(error) = crate::import::existing_extras::import_existing_extras(
+                pool,
+                self.judge.info.id,
+                &series_folder,
+            )
+            .await
+        {
+            tracing::warn!(%error, "script's extra files not recorded");
+        }
+        if output.import_extras {
+            let season_number = decision
+                .episode_ids()
+                .first()
+                .and_then(|id| self.judge.episodes.get(id))
+                .map(|episode| episode.season_number);
+            let extras = crate::import::extra_files::ExtrasSource {
+                series_id: self.judge.info.id,
+                series_path: self.series_path,
+                episode_file_id: file_id,
+                episode_relative_path: &relative_path,
+                season_number,
+                source_video: &decision.file.path,
+                recursive: self.extras_recursive,
+                read_only: self.mode != Mode::Move,
+                copy_using_hardlinks: media.copy_using_hardlinks,
+                file_info: decision.parsed.as_ref(),
+            };
+            if let Err(error) = crate::import::extra_files::import_extras(pool, &extras).await {
+                tracing::warn!(%error, "extra files not recorded");
+            }
+        }
+        if let Err(error) =
+            crate::metadata_files::write_imported(pool, self.judge.info.id, file_id).await
+        {
+            tracing::warn!(%error, "metadata files not written");
+        }
+        Ok(Ok(file_id))
+    }
+
+    /// Upstream's `Sonarr_*` script environment. Without media info the
+    /// `MediaInfo` variables are left out, as upstream does when it has
+    /// none; the recycle bin paths are empty (files are recycled after
+    /// the script here).
+    async fn script_environment(
+        &self,
+        pool: &PgPool,
+        decision: &FileDecision,
+        source: &Path,
+        destination: &Path,
+        replaced: &[&StoredFile],
+    ) -> Result<Vec<(String, String)>, sqlx::Error> {
+        let episode_ids = decision.episode_ids();
+        let mut connection = pool.acquire().await?;
+        let notice = notice_builder::series_notice(
+            &mut connection,
+            Event::Download,
+            self.judge.info.id,
+            &episode_ids,
+        )
+        .await?;
+        drop(connection);
+        let series = notice.series.unwrap_or_default();
+        let episodes: Vec<_> = episode_ids
+            .iter()
+            .filter_map(|id| self.judge.episodes.get(id))
+            .collect();
+        let joined = |separator: &str, values: Vec<String>| values.join(separator);
+        let (client_name, client_type, download_id) = match self.tracked {
+            Some(tracked) => (
+                tracked.download_client_name.clone(),
+                downloads::download_clients(pool)
+                    .await?
+                    .into_iter()
+                    .find(|client| client.id == tracked.download_client_id)
+                    .map(|client| client.definition.implementation)
+                    .unwrap_or_default(),
+                tracked.view.download_id.clone(),
+            ),
+            None => (String::new(), String::new(), String::new()),
+        };
+        let mode = match self.mode {
+            Mode::Move => "Move",
+            Mode::Copy => "Copy",
+            Mode::HardlinkOrCopy => "HardLinkOrCopy",
+        };
+        let mut environment = vec![
+            ("Sonarr_SourcePath", source.to_string_lossy().into_owned()),
+            (
+                "Sonarr_DestinationPath",
+                destination.to_string_lossy().into_owned(),
+            ),
+            (
+                "Sonarr_InstanceName",
+                crate::notifications::delivery::INSTANCE_NAME.to_owned(),
+            ),
+            ("Sonarr_ApplicationUrl", String::new()),
+            ("Sonarr_TransferMode", mode.to_owned()),
+            ("Sonarr_Series_Id", self.judge.info.id.to_string()),
+            ("Sonarr_Series_Title", self.judge.info.title.clone()),
+            ("Sonarr_Series_TitleSlug", series.title_slug.clone()),
+            ("Sonarr_Series_Path", self.series_path.to_owned()),
+            (
+                "Sonarr_Series_TvdbId",
+                self.judge.info.tvdb_id.unwrap_or(0).to_string(),
+            ),
+            (
+                "Sonarr_Series_TvMazeId",
+                self.judge.info.tvmaze_id.unwrap_or(0).to_string(),
+            ),
+            (
+                "Sonarr_Series_TmdbId",
+                self.judge.info.tmdb_id.unwrap_or(0).to_string(),
+            ),
+            (
+                "Sonarr_Series_ImdbId",
+                self.judge.info.imdb_id.clone().unwrap_or_default(),
+            ),
+            ("Sonarr_Series_Type", series_type_name(&series.series_type)),
+            (
+                "Sonarr_Series_OriginalLanguage",
+                self.judge
+                    .info
+                    .original_language
+                    .as_deref()
+                    .and_then(IsoLanguage::find)
+                    .map(|language| language.three_letter_code.to_owned())
+                    .unwrap_or_default(),
+            ),
+            ("Sonarr_Series_Genres", series.genres.join("|")),
+            ("Sonarr_Series_Tags", series.tags.join("|")),
+            (
+                "Sonarr_EpisodeFile_EpisodeCount",
+                episodes.len().to_string(),
+            ),
+            (
+                "Sonarr_EpisodeFile_EpisodeIds",
+                joined(
+                    ",",
+                    episodes
+                        .iter()
+                        .map(|episode| episode.id.to_string())
+                        .collect(),
+                ),
+            ),
+            (
+                "Sonarr_EpisodeFile_SeasonNumber",
+                episodes
+                    .first()
+                    .map(|episode| episode.season_number.to_string())
+                    .unwrap_or_default(),
+            ),
+            (
+                "Sonarr_EpisodeFile_EpisodeNumbers",
+                joined(
+                    ",",
+                    episodes
+                        .iter()
+                        .map(|episode| episode.episode_number.to_string())
+                        .collect(),
+                ),
+            ),
+            (
+                "Sonarr_EpisodeFile_EpisodeAirDates",
+                joined(
+                    ",",
+                    episodes
+                        .iter()
+                        .map(|episode| {
+                            episode
+                                .air_date
+                                .map(|date| date.to_string())
+                                .unwrap_or_default()
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "Sonarr_EpisodeFile_EpisodeAirDatesUtc",
+                joined(
+                    ",",
+                    episodes
+                        .iter()
+                        .map(|episode| {
+                            episode
+                                .air_date_utc
+                                .map(|date| date.to_rfc3339())
+                                .unwrap_or_default()
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "Sonarr_EpisodeFile_EpisodeTitles",
+                joined(
+                    "|",
+                    episodes
+                        .iter()
+                        .map(|episode| episode.title.clone().unwrap_or_default())
+                        .collect(),
+                ),
+            ),
+            (
+                "Sonarr_EpisodeFile_EpisodeOverviews",
+                joined(
+                    "|",
+                    episodes
+                        .iter()
+                        .map(|episode| episode.overview.clone().unwrap_or_default())
+                        .collect(),
+                ),
+            ),
+            (
+                "Sonarr_EpisodeFile_Quality",
+                decision.quality.quality.name.to_owned(),
+            ),
+            (
+                "Sonarr_EpisodeFile_QualityVersion",
+                decision.quality.revision.version.to_string(),
+            ),
+            (
+                "Sonarr_EpisodeFile_ReleaseGroup",
+                decision
+                    .parsed
+                    .as_ref()
+                    .and_then(|parsed| parsed.release_group.clone())
+                    .unwrap_or_default(),
+            ),
+            (
+                "Sonarr_EpisodeFile_SceneName",
+                self.scene_name(decision).unwrap_or_default(),
+            ),
+            ("Sonarr_Download_Client", client_name),
+            ("Sonarr_Download_Client_Type", client_type),
+            ("Sonarr_Download_Id", download_id),
+            (
+                "Sonarr_EpisodeFile_CustomFormat",
+                joined(
+                    "|",
+                    decision
+                        .custom_formats
+                        .iter()
+                        .map(|(_, name)| name.clone())
+                        .collect(),
+                ),
+            ),
+            (
+                "Sonarr_EpisodeFile_CustomFormatScore",
+                decision.format_score.to_string(),
+            ),
+        ];
+        if !replaced.is_empty() {
+            environment.push((
+                "Sonarr_DeletedRelativePaths",
+                joined(
+                    "|",
+                    replaced
+                        .iter()
+                        .map(|file| file.relative_path.clone())
+                        .collect(),
+                ),
+            ));
+            environment.push((
+                "Sonarr_DeletedPaths",
+                joined(
+                    "|",
+                    replaced
+                        .iter()
+                        .map(|file| {
+                            Path::new(self.series_path)
+                                .join(&file.relative_path)
+                                .to_string_lossy()
+                                .into_owned()
+                        })
+                        .collect(),
+                ),
+            ));
+            environment.push((
+                "Sonarr_DeletedRecycleBinPaths",
+                vec![""; replaced.len()].join("|"),
+            ));
+        }
+        Ok(environment
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect())
     }
 
     fn scene_name(&self, decision: &FileDecision) -> Option<String> {
@@ -888,6 +1304,14 @@ impl Placement<'_> {
         transaction.commit().await?;
         Ok(file_id)
     }
+}
+
+/// Upstream's `SeriesTypes` names (`Standard`, `Daily`, `Anime`).
+fn series_type_name(series_type: &str) -> String {
+    let mut chars = series_type.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 pub(crate) fn release_type_name(

@@ -1422,3 +1422,9 @@ grab (D95). New `import/rejected_files.rs`; `file_names_from_torrent` in
 `denkeeper-download`. Tests: the extension rules, torrent file lists, a
 torrent with an executable blocklisted at grab, and downloads failed or
 blocked at import.
+
+## 2026-12-16: Script import (cloud session)
+`useScriptImport` runs the configured script for each imported file with
+upstream's environment and reads its output (D96). New
+`import/script_import.rs`. Tests: the output rules, and a script that
+places a file (renamed by the naming settings) and one that fails.
