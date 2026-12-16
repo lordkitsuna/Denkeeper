@@ -32,6 +32,7 @@ use crate::import::import_download::{
     Placement, download_mode, free_space, import_complete_notice, release_type_name,
 };
 use crate::import::media_files::{FoundFile, list_video_files};
+use crate::import::source_folder;
 use crate::import::transfer::Mode;
 use crate::notifications::notice_builder;
 use crate::search::languages::original_language;
@@ -997,6 +998,13 @@ async fn import_files(pool: &PgPool, files: &[ImportFile], mode: Option<Mode>) -
     }
     for entry in by_download {
         finish_download(pool, &entry).await.map_err(database)?;
+        // Upstream: a download's folder goes once only samples are left,
+        // when the client lets its files move (D89).
+        if entry.tracked.view.can_move_files {
+            source_folder::delete_if_done(pool, Path::new(&entry.tracked.view.output_path))
+                .await
+                .map_err(database)?;
+        }
     }
     let total = files.len();
     if imported == 0 {
@@ -1118,7 +1126,23 @@ pub async fn run_downloaded_episodes_scan(pool: &PgPool, command: &Command) -> H
             format!("Nothing imported: {}", rejected.join(" | "))
         }));
     }
-    let message = import_files(pool, &files, import_mode(body.import_mode.as_deref())).await?;
+    let mode = import_mode(body.import_mode.as_deref());
+    let message = import_files(pool, &files, mode).await?;
+    // Upstream's `ProcessFolder`: a folder imported by moving (`auto`
+    // moves unless the download's client can't let go of its files) goes
+    // once only samples are left (D89).
+    let moving = match mode {
+        Some(Mode::Move) => true,
+        Some(_) => false,
+        None => tracked
+            .as_ref()
+            .is_none_or(|tracked| tracked.view.can_move_files),
+    };
+    if moving {
+        source_folder::delete_if_done(pool, Path::new(&path))
+            .await
+            .map_err(database)?;
+    }
     Ok(Some(match (message, rejected.is_empty()) {
         (Some(message), true) => message,
         (Some(message), false) => format!("{message}; not imported: {}", rejected.join(" | ")),

@@ -1376,3 +1376,9 @@ with no episode file, then forgetting a deleted one.
 A disk scan that finds an episode file gone sends its extras to the
 recycle bin (D88). Test: a subtitle follows its vanished video into the
 bin and its row goes.
+
+## 2026-12-15: Deleting source folders after imports (cloud session)
+Manual imports of a download and downloads-folder scans delete the
+source folder once only samples are left (D89). Tests: the folder rule
+(samples, small rars, featurettes, unreadable), library folders guarded,
+and a scan that copies (folder kept) and one that moves (folder gone).
