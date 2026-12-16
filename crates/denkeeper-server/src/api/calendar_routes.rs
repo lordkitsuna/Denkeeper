@@ -54,10 +54,8 @@ pub async fn list(
         .split(',')
         .filter_map(|tag| tag.trim().parse().ok())
         .collect();
-    let include_series = query
-        .texts("includeSubresources")
-        .iter()
-        .any(|name| name.trim().eq_ignore_ascii_case("series"));
+    let include_series = query.includes("series");
+    let include_images = query.includes("images");
     let ids: Vec<i32> = library::calendar_entries(&api.pool, start, end)
         .await?
         .into_iter()
@@ -69,15 +67,17 @@ pub async fn list(
         .map(|entry| entry.episode_id)
         .collect();
     Ok(Json(
-        wanted_routes::resources(&api, &ids, include_series).await?,
+        wanted_routes::resources(&api, &ids, include_series, include_images).await?,
     ))
 }
 
+/// One calendar episode, with its images as upstream's base controller
+/// gives them.
 pub async fn get(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
 ) -> Result<Json<EpisodeResource>, ApiError> {
-    wanted_routes::resources(&api, &[id], false)
+    wanted_routes::resources(&api, &[id], false, true)
         .await?
         .pop()
         .map(Json)

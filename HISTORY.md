@@ -1382,3 +1382,9 @@ Manual imports of a download and downloads-folder scans delete the
 source folder once only samples are left (D89). Tests: the folder rule
 (samples, small rars, featurettes, unreadable), library folders guarded,
 and a scan that copies (folder kept) and one that moves (folder gone).
+
+## 2026-12-15: Season and episode images in the API (cloud session)
+v5's season and episode `images` (D90). Test: season posters with
+`seasonImages` on the series list and item, episode stills with `images`
+on the episode list and always on one episode, absent otherwise, all
+checked against the spec.

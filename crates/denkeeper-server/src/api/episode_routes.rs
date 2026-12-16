@@ -12,8 +12,9 @@ use crate::api::api_state::ApiState;
 use crate::api::query::Query;
 
 /// Upstream's precedence: `seriesId` (with an optional `seasonNumber`), else
-/// `episodeIds`, else `episodeFileId`, else 400. `includeSubresources` is
-/// accepted and ignored for now.
+/// `episodeIds`, else `episodeFileId`, else 400. Of `includeSubresources`,
+/// `images` adds each episode's images (D90); `series` and `episodeFile`
+/// are accepted and ignored for now.
 pub async fn list(
     State(api): State<ApiState>,
     RawQuery(raw): RawQuery,
@@ -45,9 +46,15 @@ pub async fn list(
         ));
     };
     let views = library::episode_views(&api.pool, &filter).await?;
-    Ok(Json(views.iter().map(EpisodeResource::from_view).collect()))
+    let resource = if query.includes("images") {
+        EpisodeResource::with_images
+    } else {
+        EpisodeResource::from_view
+    };
+    Ok(Json(views.iter().map(resource).collect()))
 }
 
+/// One episode, always with its images, as upstream.
 pub async fn get(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
@@ -59,6 +66,6 @@ pub async fn get(
     library::episode_views(&api.pool, &filter)
         .await?
         .first()
-        .map(|view| Json(EpisodeResource::from_view(view)))
+        .map(|view| Json(EpisodeResource::with_images(view)))
         .ok_or(ApiError::NotFound)
 }

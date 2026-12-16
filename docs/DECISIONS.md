@@ -2103,3 +2103,19 @@ Upstream's `ShouldDeleteFolder` and the deletes after `ManualImport` and
 - Deleted for good, not to the recycle bin, as upstream. Never a root or
   series folder, or one holding or inside one (a guard of our own; upstream
   refuses to import from series folders instead).
+
+## D90. Season and episode images in the v5 API (2026-12-15)
+From the owner's list (2026-12-15), fourth; D73 stored them. As upstream's
+v5 controllers:
+- `GET /series` and `/series/{id}` with `includeSubresources=seasonImages`:
+  each season's `images` (TMDB's poster, from the display ordering's
+  seasons); absent otherwise.
+- `GET /episode`, `/calendar` and `/wanted/{missing,cutoff}` with
+  `includeSubresources=images`: each episode's `images` (TMDB's still as a
+  `screenshot`); `GET /episode/{id}` and the calendar and wanted items by id
+  always have them.
+- Only remote URLs: upstream caches series covers locally but not season
+  or episode images either.
+- Subresource names are read case-insensitively and unknown ones are still
+  ignored (upstream answers 400); `series` and `episodeFile` on `/episode`
+  stay unimplemented.

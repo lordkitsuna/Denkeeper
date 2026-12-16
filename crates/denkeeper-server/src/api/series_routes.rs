@@ -15,15 +15,16 @@ use crate::naming_inputs;
 use denkeeper_organizer::file_name_builder;
 
 /// Every series, or with `tvdbId` the one with that TVDB id (an empty list when
-/// none has it). `includeSubresources` (season images) is accepted and ignored:
-/// season images aren't stored (D16).
+/// none has it). `includeSubresources=seasonImages` adds each season's
+/// poster (D90).
 pub async fn list(
     State(api): State<ApiState>,
     RawQuery(raw): RawQuery,
 ) -> Result<Json<Vec<SeriesResource>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
     let tvdb_id = query.int("tvdbId")?;
-    let mut resources = series_resources(&api.pool, None).await?;
+    let mut resources =
+        series_resources_with(&api.pool, None, query.includes("seasonImages")).await?;
     if let Some(tvdb_id) = tvdb_id {
         resources.retain(|series| series.tvdb_id == tvdb_id);
     }
@@ -51,8 +52,11 @@ async fn with_local_covers(
 pub async fn get(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Json<SeriesResource>, ApiError> {
-    let resources = series_resources(&api.pool, Some(&[id])).await?;
+    let query = Query::parse(raw.as_deref())?;
+    let resources =
+        series_resources_with(&api.pool, Some(&[id]), query.includes("seasonImages")).await?;
     with_local_covers(&api, resources)
         .await?
         .into_iter()
@@ -135,6 +139,16 @@ pub async fn series_resources(
     pool: &PgPool,
     ids: Option<&[i32]>,
 ) -> Result<Vec<SeriesResource>, ApiError> {
+    series_resources_with(pool, ids, false).await
+}
+
+/// [`series_resources`], with each season's images when
+/// `include_season_images` (upstream's `SeriesSubresource.SeasonImages`).
+pub async fn series_resources_with(
+    pool: &PgPool,
+    ids: Option<&[i32]>,
+    include_season_images: bool,
+) -> Result<Vec<SeriesResource>, ApiError> {
     let today = Utc::now().date_naive();
     let views = library::series_views(pool, ids).await?;
     let seasons = library::season_views(pool, ids).await?;
@@ -146,12 +160,22 @@ pub async fn series_resources(
     Ok(views
         .iter()
         .map(|view| {
-            SeriesResource::from_views(
+            let own_seasons = rows_of(&seasons, view.id, |row| row.series_id);
+            let mut resource = SeriesResource::from_views(
                 view,
-                rows_of(&seasons, view.id, |row| row.series_id),
+                own_seasons,
                 rows_of(&statistics, view.id, |row| row.series_id),
                 rows_of(&season_types, view.id, |row| row.series_id),
-            )
+            );
+            if include_season_images {
+                for season in &mut resource.seasons {
+                    season.images = own_seasons
+                        .iter()
+                        .find(|row| row.season_number == season.season_number)
+                        .map(|row| row.images.clone());
+                }
+            }
+            resource
         })
         .collect())
 }

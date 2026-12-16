@@ -3,6 +3,7 @@
 use chrono::{DateTime, TimeDelta, Utc};
 use denkeeper_db::library::EpisodeView;
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::series_resource::SeriesResource;
 
@@ -50,6 +51,10 @@ pub struct EpisodeResource {
     /// With `includeSubresources=series` (the Wanted lists).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub series: Option<Box<SeriesResource>>,
+    /// With `includeSubresources=images`, and always on `GET /episode/{id}`:
+    /// TMDB's still as a `screenshot` (D90).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub images: Option<Value>,
 }
 
 impl EpisodeResource {
@@ -87,6 +92,17 @@ impl EpisodeResource {
                 .air_date_utc
                 .map(|start| start + TimeDelta::minutes(i64::from(runtime))),
             series: None,
+            images: None,
+        }
+    }
+
+    /// [`Self::from_view`] with the episode's images (upstream's
+    /// `includeImages`).
+    #[must_use]
+    pub fn with_images(view: &EpisodeView) -> Self {
+        Self {
+            images: Some(view.images.clone()),
+            ..Self::from_view(view)
         }
     }
 }
