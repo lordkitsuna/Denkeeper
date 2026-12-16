@@ -2343,3 +2343,24 @@ Denkeeper asks TMDB directly with the user's key (D13), so upstream's
 - Movies are their own tables (`movies`, `movie_tags`,
   `movie_alternative_titles`), not series rows; `root_folders` gains a
   `library` column (`series` or `movies`).
+
+## D100. Movie qualities (2026-12-16)
+Step 17b2. Radarr's qualities are not the shows' with extras: the ids
+differ (Radarr's Bluray-480p is 20, Sonarr's 13; Remux-1080p is 30, not
+Sonarr's 20), there are sources and modifiers Sonarr lacks (CAM,
+Telesync, Telecine, Workprint; Regional, Screener, BR-DISK, Remux), and
+the weights and default sizes differ. So movies get their own quality
+table (`denkeeper_parser::movie_quality`, ported exactly), their own
+definitions and profiles (`denkeeper_profiles::movie_profiles`,
+`movie_quality_definitions`, `movie_quality_profiles`; migration 51),
+seeded with Radarr's defaults and kept equal to the Rust defaults by a
+test, as the shows' are.
+- Radarr's profile items carry no sizes (they live on the definitions),
+  and its profiles have a `language` (default -2, Original); both are
+  kept as Radarr has them.
+- Definitions keep Radarr's weight as a column (the API shows it); only
+  titles and sizes are the user's.
+- `movies.quality_profile_id` now references the movie profiles.
+- The judging logic (`QualityProfile`, the upgrade rules) is still the
+  shows'; it is made to work over either quality table when movies are
+  searched (17d, 17g).

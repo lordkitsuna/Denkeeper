@@ -955,11 +955,13 @@ its own PR, in this order:
 - 17b: the movie library, in two parts:
   - 17b1 (D99): the movie tables (movies, tags, alternative titles; root
     folders per library), TMDB movie details, lookup and refresh.
-  - 17b2: the first `/api/v3` routes: `system/status` (`appName`
+  - 17b2 (D100): Radarr's qualities (their own ids), its default
+    quality definitions and profiles, seeded, so a movie can have a
+    profile (edited in 17d).
+  - 17b3: the first `/api/v3` routes: `system/status` (`appName`
     "Radarr"), `movie` (list, get, lookup, add, edit, delete),
-    `rootfolder`, `tag`, the `RefreshMovie` command, and Radarr's
-    default quality definitions and profiles so a movie can be added
-    (edited in 17d).
+    `rootfolder`, `tag`, `qualityprofile` and `qualitydefinition` (read),
+    the `RefreshMovie` command.
   Collections, credits and movie files come with the parts that use
     them (17h, 17i).
 - 17c: the Movies pages: index, details, add from TMDB, edit, delete;
