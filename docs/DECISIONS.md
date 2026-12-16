@@ -2195,3 +2195,24 @@ and folders, as upstream uses them.
   always scanned.
 - Not covered: extra files keep their own permissions (upstream sets them
   on subtitles).
+
+## D94. Media management: decisions (2026-12-16)
+The owner's leftovers, third: D54's stored-only fields that decide.
+- `seasonPackUpgrade` and `seasonPackUpgradeThreshold` (upstream's
+  `UpgradeDiskSpecification`): a season pack replacing files is taken when
+  `all` its episodes are upgradable (missing ones count), when `any` is,
+  or when the `threshold` percentage is reached; the rejection names the
+  mode and the configured threshold, as upstream's does.
+- `skipFreeSpaceCheckWhenGrabbing` (upstream's `FreeSpaceSpecification`):
+  unless skipped, a release must fit in the series folder's free space
+  (its nearest existing folder) leaving `minimumFreeSpaceWhenImporting`;
+  read once per decision batch, as upstream caches it briefly.
+- `episodeTitleRequired` (upstream's `EpisodeTitleSpecification`): when
+  renaming names the episode title, a file whose episodes aired in the last
+  48 hours (or have no air time) without a title, or titled "TBA", isn't
+  imported yet (a temporary rejection, so the download is tried again).
+  "Only for Bulk Season Releases" applies it only when four or more of the
+  season's episodes air at the same time; upstream counts by the episode
+  number there, a slip; the season is used here. Files already in the
+  series folder aren't exempt here (upstream exempts them; this check
+  doesn't run on rescans anyway).

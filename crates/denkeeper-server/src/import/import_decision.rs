@@ -4,7 +4,9 @@
 
 use std::cmp::Ordering;
 
-use denkeeper_db::library::StoredFile;
+use chrono::{DateTime, Utc};
+
+use denkeeper_db::library::{EpisodeView, StoredFile};
 use denkeeper_matching::episode_match::{MatchedEpisode, match_episodes};
 use denkeeper_parser::parsed_episode_info::ParsedEpisodeInfo;
 use denkeeper_parser::quality::{Quality, QualityModel};
@@ -281,7 +283,17 @@ pub fn decide_chosen(
 /// whether the rejection is temporary (`RejectionType`).
 #[must_use]
 pub fn rejection_reason(message: &str) -> (&'static str, bool) {
-    const REASONS: [(&str, &str, bool); 17] = [
+    const REASONS: [(&str, &str, bool); 19] = [
+        (
+            "Episode does not have a title and recently aired",
+            "titleMissing",
+            true,
+        ),
+        (
+            "Episode has a TBA title and recently aired",
+            "titleTba",
+            true,
+        ),
         ("File is still being unpacked", "unpacking", true),
         ("Unable to parse file", "unableToParse", false),
         ("Invalid season or episode", "invalidSeasonOrEpisode", false),
@@ -448,6 +460,9 @@ fn judge_file(context: &ImportContext<'_>, file: &FoundFile, candidate: &Candida
             )]);
         }
     }
+    if let Some(reason) = episode_title_missing(judge, episode_ids, Utc::now()) {
+        return Outcome::Rejected(vec![reason]);
+    }
     if let Some(free) = context.free_space
         && let Some(minimum) = context.minimum_free_space
         && free < file.size + minimum
@@ -455,6 +470,67 @@ fn judge_file(context: &ImportContext<'_>, file: &FoundFile, candidate: &Candida
         return rejected("Not enough free space".to_owned());
     }
     Outcome::Approved
+}
+
+/// Upstream's `EpisodeTitleSpecification`: while the naming format names
+/// the episode title, an episode that aired in the last 48 hours (or has
+/// no air time) without a title, or titled "TBA", isn't imported yet.
+/// "Only for Bulk Season Releases" applies it only when four or more
+/// episodes of the season air at once (upstream counts the season by the
+/// episode number, a slip; the season is used here).
+fn episode_title_missing(
+    judge: &SeriesJudge,
+    episode_ids: &[i32],
+    now: DateTime<Utc>,
+) -> Option<String> {
+    let rule = judge.episode_title.as_ref()?;
+    let episodes: Vec<&EpisodeView> = episode_ids
+        .iter()
+        .filter_map(|id| judge.episodes.get(id))
+        .collect();
+    let first = episodes.first()?;
+    let naming_episodes: Vec<_> = episodes
+        .iter()
+        .map(|episode| crate::naming_inputs::naming_episode(episode))
+        .collect();
+    if !denkeeper_organizer::file_name_builder::requires_episode_title(
+        &rule.naming,
+        &crate::naming_inputs::naming_series(&judge.info),
+        &naming_episodes,
+    ) {
+        return None;
+    }
+    let same_time = |episode: &EpisodeView| {
+        episode.air_date_utc.is_none() || episode.air_date_utc == first.air_date_utc
+    };
+    if rule.bulk_only
+        && first.air_date_utc.is_some()
+        && episodes.iter().all(|episode| same_time(episode))
+        && judge
+            .episodes
+            .values()
+            .filter(|episode| episode.season_number == first.season_number && same_time(episode))
+            .count()
+            < 4
+    {
+        return None;
+    }
+    for episode in &episodes {
+        if episode
+            .air_date_utc
+            .is_some_and(|aired| aired < now - chrono::Duration::hours(48))
+        {
+            continue;
+        }
+        let title = episode.title.as_deref().unwrap_or_default();
+        if title.trim().is_empty() {
+            return Some("Episode does not have a title and recently aired".to_owned());
+        }
+        if title == "TBA" {
+            return Some("Episode has a TBA title and recently aired".to_owned());
+        }
+    }
+    None
 }
 
 #[cfg(test)]

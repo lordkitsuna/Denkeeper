@@ -905,6 +905,7 @@ fn judge_release(
         release_profiles: &release_profiles,
         usenet: decision.release.protocol == denkeeper_indexers::DownloadProtocol::Usenet,
         indexer_settings: context.indexer_settings,
+        free_space: judge.free_space,
     };
     let mut input =
         denkeeper_profiles::custom_format::FormatInput::from_parsed(parsed, decision.release.size);

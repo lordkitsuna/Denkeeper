@@ -30,6 +30,8 @@ pub struct SeriesJudge {
     file_qualities: HashMap<i32, QualityModel>,
     /// The media management settings' propers and repacks (D54).
     propers: ProperDownloadTypes,
+    /// The season pack upgrade rule (D94).
+    season_pack_upgrade: crate::media_settings::SeasonPackUpgrade,
     file_release_groups: HashMap<i32, String>,
     queued: Vec<Queued>,
     history: HashMap<i32, LatestEvent>,
@@ -43,6 +45,20 @@ pub struct SeriesJudge {
     pub pending: Vec<denkeeper_db::downloads::PendingRelease>,
     /// Every release profile (D40); which apply depends on the indexer.
     pub release_profiles: Vec<denkeeper_profiles::release_profile::ReleaseProfile>,
+    /// The series folder's free space and the minimum to keep, unless the
+    /// check is skipped or the space unknown (D94).
+    pub free_space: Option<crate::search::release_specs::FreeSpace>,
+    /// "Episode Title Required" with the naming settings it reads; `None`
+    /// when it is "never" (D94).
+    pub episode_title: Option<EpisodeTitleRule>,
+}
+
+/// Upstream's `EpisodeTitleSpecification` settings.
+#[derive(Debug, Clone)]
+pub struct EpisodeTitleRule {
+    /// "Only for Bulk Season Releases".
+    pub bulk_only: bool,
+    pub naming: denkeeper_organizer::naming_config::NamingConfig,
 }
 
 impl SeriesJudge {
@@ -153,10 +169,37 @@ impl SeriesJudge {
             .ok_or(denkeeper_db::sqlx::Error::RowNotFound)?;
         let pending = denkeeper_db::downloads::series_pending_releases(pool, series_id).await?;
         let release_profiles = profiles::release_profiles(pool).await?;
-        let propers =
-            crate::media_settings::propers(&crate::media_settings::media_management(pool).await?);
+        let media = crate::media_settings::media_management(pool).await?;
+        let propers = crate::media_settings::propers(&media);
+        let season_pack_upgrade = crate::media_settings::season_pack_upgrade(&media);
+        let free_space = if media.skip_free_space_check_when_grabbing {
+            None
+        } else if let Some((path, _)) = library::series_location(pool, series_id).await? {
+            let available = tokio::task::spawn_blocking(move || {
+                crate::import::import_download::free_space(&path)
+            })
+            .await
+            .ok()
+            .flatten();
+            available.map(|available| crate::search::release_specs::FreeSpace {
+                available,
+                minimum: i64::from(media.minimum_free_space_when_importing) * 1024 * 1024,
+            })
+        } else {
+            None
+        };
+        let episode_title = match media.episode_title_required.as_str() {
+            "never" => None,
+            required => Some(EpisodeTitleRule {
+                bulk_only: required == "bulkSeasonReleases",
+                naming: denkeeper_db::naming_settings::naming_config(pool).await?,
+            }),
+        };
         Ok(Some(Self {
+            episode_title,
+            free_space,
             propers,
+            season_pack_upgrade,
             pending,
             release_profiles,
             delay_profile,
@@ -186,6 +229,7 @@ impl SeriesJudge {
             queued: &self.queued,
             history: &self.history,
             propers: self.propers,
+            season_pack_upgrade: self.season_pack_upgrade,
         }
     }
 

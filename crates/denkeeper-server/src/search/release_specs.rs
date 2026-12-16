@@ -8,7 +8,7 @@ use denkeeper_db::client_settings::IndexerSettings;
 use denkeeper_db::library::{EpisodeView, SeriesType};
 use denkeeper_profiles::release_profile::{self, ReleaseProfile};
 
-use crate::search::profile_specs::Failure;
+use crate::search::profile_specs::{Failure, size_suffix};
 
 /// Bytes below which a release named "sample" is one (upstream: 70 MB).
 const SAMPLE_SIZE: i64 = 70 * 1024 * 1024;
@@ -59,6 +59,16 @@ pub struct ReleaseFacts<'a> {
     pub release_profiles: &'a [&'a ReleaseProfile],
     pub usenet: bool,
     pub indexer_settings: IndexerSettings,
+    /// `None` when "Skip Free Space Check When Grabbing" is on or the
+    /// space is unknown.
+    pub free_space: Option<FreeSpace>,
+}
+
+/// The series folder's free space and the minimum to leave, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FreeSpace {
+    pub available: i64,
+    pub minimum: i64,
 }
 
 /// Every rejection, in upstream's order.
@@ -75,6 +85,7 @@ pub fn release_rejections(facts: &ReleaseFacts<'_>) -> Vec<Failure> {
         air_date(facts),
         maximum_size(facts),
         retention(facts),
+        free_space(facts),
     ]
     .into_iter()
     .flatten()
@@ -120,6 +131,29 @@ fn air_date(facts: &ReleaseFacts<'_>) -> Option<Failure> {
         }
     }
     None
+}
+
+/// Upstream's `FreeSpaceSpecification`: the release must fit, leaving the
+/// media management settings' minimum free space.
+fn free_space(facts: &ReleaseFacts<'_>) -> Option<Failure> {
+    let space = facts.free_space?;
+    let remaining = space.available - facts.size;
+    if remaining <= 0 {
+        return Some((
+            "minimumFreeSpace",
+            "Importing after download will exceed available disk space".to_owned(),
+        ));
+    }
+    (remaining < space.minimum).then(|| {
+        (
+            "minimumFreeSpace",
+            format!(
+                "Not enough free space ({}) to import after download: {}. (Settings: Media Management: Minimum Free Space)",
+                size_suffix(space.minimum),
+                size_suffix(remaining)
+            ),
+        )
+    })
 }
 
 fn not_sample(facts: &ReleaseFacts<'_>) -> Option<Failure> {
@@ -322,7 +356,35 @@ mod tests {
             release_profiles: &[],
             usenet: false,
             indexer_settings: IndexerSettings::default(),
+            free_space: None,
         }
+    }
+
+    #[test]
+    fn releases_must_leave_the_minimum_free_space() {
+        let mut release = facts(Mode::Rss, &[], &[]);
+        release.size = 900;
+        release.free_space = Some(FreeSpace {
+            available: 1000,
+            minimum: 50,
+        });
+        assert!(release_rejections(&release).is_empty());
+        release.free_space = Some(FreeSpace {
+            available: 1000,
+            minimum: 200,
+        });
+        let failures = release_rejections(&release);
+        assert_eq!(failures[0].0, "minimumFreeSpace");
+        assert!(
+            failures[0].1.starts_with("Not enough free space (200.0 B)"),
+            "{}",
+            failures[0].1
+        );
+        release.size = 1000;
+        assert_eq!(
+            release_rejections(&release)[0].1,
+            "Importing after download will exceed available disk space"
+        );
     }
 
     #[test]
