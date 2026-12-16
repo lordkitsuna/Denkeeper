@@ -1,0 +1,22 @@
+[package]
+name = "denkeeper-http"
+description = "Outbound HTTP settings shared by Denkeeper's clients: the proxy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# `socks` adds no crates: SOCKS4 and SOCKS5 proxies (D97). They need a
+# TLS build (its connector lets the proxy's own scheme through), as every
+# client here is.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "socks"] }
+url = "2.5.9"
+
+[dev-dependencies]
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "io-util"] }

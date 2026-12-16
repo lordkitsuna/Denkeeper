@@ -1428,3 +1428,10 @@ blocked at import.
 upstream's environment and reads its output (D96). New
 `import/script_import.rs`. Tests: the output rules, and a script that
 places a file (renamed by the naming settings) and one that fails.
+
+## 2026-12-16: The outbound proxy (cloud session)
+The general settings' proxy (HTTP, SOCKS4, SOCKS5, bypass rules) is used by
+every outbound client, applied at start and on save (D97). New crate
+`denkeeper-http`. Tests: proxy URLs and bypass rules, requests through a
+fake HTTP proxy and a fake SOCKS5 proxy, the settings mapping, and saving
+applying it.

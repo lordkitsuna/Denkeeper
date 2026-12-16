@@ -499,6 +499,7 @@ name = "denkeeper-download"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "denkeeper-http",
  "denkeeper-provider",
  "reqwest",
  "roxmltree",
@@ -512,10 +513,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "denkeeper-http"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "denkeeper-importlists"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "denkeeper-http",
  "denkeeper-provider",
  "reqwest",
  "roxmltree",
@@ -533,6 +545,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "chrono",
+ "denkeeper-http",
  "denkeeper-parser",
  "denkeeper-provider",
  "reqwest",
@@ -561,6 +574,7 @@ dependencies = [
  "axum",
  "chrono",
  "denkeeper-db",
+ "denkeeper-http",
  "reqwest",
  "rustls",
  "serde",
@@ -577,6 +591,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "chrono",
+ "denkeeper-http",
  "denkeeper-provider",
  "reqwest",
  "rustls",
@@ -635,6 +650,7 @@ dependencies = [
  "denkeeper-api",
  "denkeeper-db",
  "denkeeper-download",
+ "denkeeper-http",
  "denkeeper-importlists",
  "denkeeper-indexers",
  "denkeeper-matching",

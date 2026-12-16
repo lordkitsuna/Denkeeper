@@ -118,6 +118,7 @@ impl TransmissionRpc {
     pub(crate) fn new(settings: &TransmissionSettings) -> Result<Self, DownloadClientError> {
         install_ring_provider();
         let http = reqwest::Client::builder()
+            .proxy(denkeeper_http::proxy())
             .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())

@@ -8170,6 +8170,9 @@ async fn general_settings_follow_option_b(pool: PgPool) {
     chosen["instanceName"] = json!("Home");
     chosen["proxyEnabled"] = json!(true);
     chosen["proxyHostname"] = json!("proxy.local");
+    // The proxy is process-wide (D97): bypassed for every host, so the
+    // tests running beside this one go direct.
+    chosen["proxyBypassFilter"] = json!("*");
     chosen["password"] = json!("new secret");
     chosen["passwordConfirmation"] = json!("new secret");
     chosen["updateAutomatically"] = json!(true);
@@ -8186,6 +8189,11 @@ async fn general_settings_follow_option_b(pool: PgPool) {
         "disabledForLocalAddresses"
     );
     assert_eq!(saved.body["password"], "", "never sent back");
+    let proxy = denkeeper_http::current().expect("the proxy applies at once");
+    assert_eq!(
+        (proxy.host.as_str(), proxy.bypass_filter.as_str()),
+        ("proxy.local", "*")
+    );
     let again = send(&app, "GET", "/api/v5/settings/general/3", None).await;
     spec.check(
         "get",

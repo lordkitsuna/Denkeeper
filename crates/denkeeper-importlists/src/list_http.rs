@@ -13,6 +13,7 @@ pub(crate) fn client(follow_redirects: bool) -> Result<reqwest::Client, ImportLi
         reqwest::redirect::Policy::none()
     };
     reqwest::Client::builder()
+        .proxy(denkeeper_http::proxy())
         .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(100))
         .redirect(policy)

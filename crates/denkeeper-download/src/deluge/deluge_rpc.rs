@@ -122,6 +122,7 @@ impl DelugeRpc {
     pub(crate) fn new(settings: &DelugeSettings) -> Result<Self, DownloadClientError> {
         install_ring_provider();
         let http = reqwest::Client::builder()
+            .proxy(denkeeper_http::proxy())
             .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
             // Upstream's `RequestTimeout`.
             .timeout(Duration::from_secs(15))

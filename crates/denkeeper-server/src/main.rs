@@ -226,6 +226,10 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
             Err(error) => return Err(error).context("opening the database"),
         };
 
+        denkeeper_server::outbound_proxy::apply_stored(database.pool())
+            .await
+            .context("reading the proxy settings")?;
+
         // Also creates the settings row the UI's settings live in.
         let stored_key = denkeeper_db::host_settings::api_key(database.pool())
             .await

@@ -101,6 +101,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     their settings change (D48).
   - `src/media_settings.rs`: the media management settings over upstream's
     defaults (D54).
+  - `src/outbound_proxy.rs`: the general settings' proxy put in use (D97).
   - `src/client_info.rs`: connection peer and trusted `X-Forwarded-*` → `ClientInfo`.
   - `src/ping.rs`: `GET`/`HEAD /ping`, database health cached 5 s.
   - `src/disk.rs`: path rules and root folder disk details (D17).
@@ -318,6 +319,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   (the list enum: fetch, test, actions), `src/sonarr_list.rs`,
   `src/custom_list.rs`, `src/plex_rss_list.rs`, `src/list_http.rs`,
   `src/import_list_item.rs` (what a list gives).
+- `crates/denkeeper-http/`: outbound HTTP settings every client shares:
+  `src/outbound_proxy.rs` (the proxy in use, bypass rules; D97);
+  `tests/proxied.rs` (fake HTTP and SOCKS5 proxies).
 - `crates/denkeeper-provider/`: provider settings as upstream's field lists
   (`FieldDefinition`, masking, `read_fields`), shared by download clients and
   indexers; `src/settings_rules.rs` (upstream's host and URL base rules).

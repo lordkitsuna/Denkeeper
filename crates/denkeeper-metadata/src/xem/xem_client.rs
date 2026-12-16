@@ -117,6 +117,7 @@ impl XemClient {
     pub fn with_base_url(base_url: String) -> Result<Self, XemError> {
         install_ring_provider();
         let http = reqwest::Client::builder()
+            .proxy(denkeeper_http::proxy())
             .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(30))
             .build()

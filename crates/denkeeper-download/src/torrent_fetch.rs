@@ -14,6 +14,7 @@ const MAX_REDIRECTS: usize = 5;
 pub async fn fetch_torrent(url: &str) -> Result<DownloadSource, String> {
     crate::transmission::install_ring_provider();
     let http = reqwest::Client::builder()
+        .proxy(denkeeper_http::proxy())
         .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::none())

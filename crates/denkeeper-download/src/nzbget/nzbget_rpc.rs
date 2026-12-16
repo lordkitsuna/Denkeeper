@@ -84,6 +84,7 @@ impl NzbgetRpc {
     pub(crate) fn new(settings: &NzbgetSettings) -> Result<Self, DownloadClientError> {
         crate::transmission::install_ring_provider();
         let http = reqwest::Client::builder()
+            .proxy(denkeeper_http::proxy())
             .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(30))
             .build()

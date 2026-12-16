@@ -41,6 +41,7 @@ sha2 = "0.11.3"
 denkeeper-api = { version = "0.1.0", path = "../denkeeper-api" }
 denkeeper-db = { version = "0.1.0", path = "../denkeeper-db" }
 denkeeper-download = { version = "0.1.0", path = "../denkeeper-download" }
+denkeeper-http = { version = "0.1.0", path = "../denkeeper-http" }
 denkeeper-notifications = { version = "0.1.0", path = "../denkeeper-notifications" }
 denkeeper-importlists = { version = "0.1.0", path = "../denkeeper-importlists" }
 denkeeper-indexers = { version = "0.1.0", path = "../denkeeper-indexers" }
