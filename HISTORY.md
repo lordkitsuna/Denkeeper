@@ -1435,3 +1435,10 @@ every outbound client, applied at start and on save (D97). New crate
 `denkeeper-http`. Tests: proxy URLs and bypass rules, requests through a
 fake HTTP proxy and a fake SOCKS5 proxy, the settings mapping, and saving
 applying it.
+
+## 2026-12-16: Movies planned (cloud session)
+The owner asked for Radarr's features beside Sonarr's. Plan in PLAN.md
+step 17 and the owner's choices in D98 (API v3 at `/api/v3`, same key,
+separate profiles, providers entered once with linked copies per library,
+Radarr import last). Radarr's `develop` branch is the reference
+(`6aaf5d3880c5a8bf090c00e437ac3b313c8f2425`, 2026-12-14).
