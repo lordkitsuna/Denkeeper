@@ -126,6 +126,39 @@ pub fn list_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
     Ok(files)
 }
 
+/// The files under the series folder that aren't videos, `/`-separated
+/// relative paths, sorted (upstream's `GetNonVideoFiles` with
+/// `FilterPaths`: the same folders and files left out as for videos).
+/// Blocking.
+///
+/// # Errors
+/// `root` can't be read.
+pub fn list_other_files(root: &Path) -> io::Result<Vec<String>> {
+    let mut files = Vec::new();
+    let mut folders = vec![(root.to_path_buf(), String::new())];
+    while let Some((folder, prefix)) = folders.pop() {
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let relative = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                if !excluded_folder(&name) {
+                    folders.push((entry.path(), relative));
+                }
+            } else if kind.is_file() && !excluded_file(&name) && !is_video(&entry.path()) {
+                files.push(relative);
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
 /// D28: without media info, a file is a sample when a word of its name or
 /// of its folders is "sample". Specials never are, as upstream.
 #[must_use]

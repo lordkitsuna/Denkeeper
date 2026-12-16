@@ -19,7 +19,7 @@ use crate::import::recycle_bin;
 use crate::import::transfer::{self, Mode};
 
 /// Upstream's `SubtitleFileExtensions`.
-const SUBTITLE_EXTENSIONS: [&str; 15] = [
+pub(crate) const SUBTITLE_EXTENSIONS: [&str; 15] = [
     ".aqt", ".ass", ".idx", ".jss", ".psb", ".rt", ".smi", ".srt", ".ssa", ".sub", ".txt", ".utf",
     ".utf8", ".utf-8", ".vtt",
 ];
@@ -63,7 +63,7 @@ fn wanted_extensions(setting: &str) -> Vec<String> {
         .collect()
 }
 
-fn extension_of(path: &Path) -> String {
+pub(crate) fn extension_of(path: &Path) -> String {
     path.extension()
         .map(|extension| format!(".{}", extension.to_string_lossy()))
         .unwrap_or_default()

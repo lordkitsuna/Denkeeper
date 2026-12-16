@@ -1365,3 +1365,9 @@ fallback, old log file names.
 The web UI takes Foxden's Ember theme and a Denkeeper mark (D86). Checked
 by eye: the sign-in, settings and general settings pages rendered in
 Chrome, and the mark at 16, 32 and 256 px.
+
+## 2026-12-15: Existing extra files (cloud session)
+A disk scan now takes in the extras already in the series folder (D87).
+Tests: Kodi file names, and a scan finding a subtitle, an other file, an
+episode NFO and thumb, the show NFO and a season poster, leaving out files
+with no episode file, then forgetting a deleted one.

@@ -353,6 +353,81 @@ pub fn season_poster_path(season_number: i32) -> String {
     }
 }
 
+/// A Kodi file found in a series folder (upstream's `FindMetadataFile`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoundMetadata {
+    SeriesImage,
+    SeasonImage(i32),
+    EpisodeImage,
+    SeriesMetadata,
+    EpisodeMetadata,
+}
+
+fn image_after(name: &str, prefix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .is_some_and(|rest| rest.starts_with(".png") || rest.starts_with(".jpg"))
+}
+
+/// Upstream's `FindMetadataFile`, by the file's name; an `.nfo` that could
+/// be an episode's counts only when `is_kodi_nfo` says it holds Kodi's
+/// tags.
+pub fn find_metadata_file(
+    file_name: &str,
+    is_kodi_nfo: impl FnOnce() -> bool,
+) -> Option<FoundMetadata> {
+    let name = file_name.to_lowercase();
+    if ["poster", "banner", "fanart"]
+        .iter()
+        .any(|kind| image_after(&name, kind))
+    {
+        return Some(FoundMetadata::SeriesImage);
+    }
+    if let Some(rest) = name.strip_prefix("season") {
+        let (season, rest) = if let Some(rest) = rest.strip_prefix("-specials") {
+            (Some(0), rest)
+        } else {
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            (
+                (digits >= 2).then(|| rest[..digits].parse().ok()).flatten(),
+                &rest[digits..],
+            )
+        };
+        let image = rest.strip_prefix('-').is_some_and(|rest| {
+            ["poster", "banner", "fanart"]
+                .iter()
+                .any(|kind| image_after(rest, kind))
+        });
+        if image {
+            return season.map(FoundMetadata::SeasonImage);
+        }
+    }
+    if name.contains("-thumb.png") || name.contains("-thumb.jpg") {
+        return Some(FoundMetadata::EpisodeImage);
+    }
+    if name == SERIES_NFO {
+        return Some(FoundMetadata::SeriesMetadata);
+    }
+    let episode_like = denkeeper_parser::title_parser::parse_title(file_name)
+        .is_some_and(|parsed| !parsed.full_season);
+    (episode_like && name.ends_with(".nfo") && is_kodi_nfo())
+        .then_some(FoundMetadata::EpisodeMetadata)
+}
+
+/// Upstream's `XbmcNfoDetector`: the text holds one of Kodi's root tags.
+#[must_use]
+pub fn holds_kodi_tags(text: &str) -> bool {
+    [
+        "movie",
+        "tvshow",
+        "episodedetails",
+        "artist",
+        "album",
+        "musicvideo",
+    ]
+    .iter()
+    .any(|tag| text.contains(&format!("<{tag}>")))
+}
+
 /// A season's name worth a `namedseason`: not TMDB's generic one.
 #[must_use]
 pub fn own_season_name(season_number: i32, name: &str) -> bool {
@@ -363,6 +438,46 @@ pub fn own_season_name(season_number: i32, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kodi_files_are_recognized_by_name() {
+        let never = || false;
+        assert_eq!(
+            find_metadata_file("Poster.JPG", never),
+            Some(FoundMetadata::SeriesImage)
+        );
+        assert_eq!(
+            find_metadata_file("season02-fanart.png", never),
+            Some(FoundMetadata::SeasonImage(2))
+        );
+        assert_eq!(
+            find_metadata_file("season-specials-poster.jpg", never),
+            Some(FoundMetadata::SeasonImage(0))
+        );
+        assert_eq!(find_metadata_file("season-all-poster.jpg", never), None);
+        assert_eq!(find_metadata_file("season2-poster.jpg", never), None);
+        assert_eq!(
+            find_metadata_file("Show - S01E02-thumb.jpg", never),
+            Some(FoundMetadata::EpisodeImage)
+        );
+        assert_eq!(
+            find_metadata_file("tvshow.nfo", never),
+            Some(FoundMetadata::SeriesMetadata)
+        );
+        assert_eq!(
+            find_metadata_file("Show - S01E02.nfo", || true),
+            Some(FoundMetadata::EpisodeMetadata)
+        );
+        assert_eq!(
+            find_metadata_file("Show - S01E02.nfo", never),
+            None,
+            "not Kodi's"
+        );
+        assert!(holds_kodi_tags(
+            "<?xml?><episodedetails><title>x</title></episodedetails>"
+        ));
+        assert!(!holds_kodi_tags("Release notes"));
+    }
 
     fn settings() -> KodiSettings {
         KodiSettings::from_settings(&Map::new())

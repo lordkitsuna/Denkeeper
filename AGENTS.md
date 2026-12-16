@@ -152,7 +152,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     settings; D8, D28, D43), `manual_import.rs` (manual import's listing,
     reprocessing, the `ManualImport` and `DownloadedEpisodesScan`
     commands; D62, D63, D68), `extra_files.rs` (subtitles and other extras
-    with their episode; D69), `disk_scan.rs`
+    with their episode; D69), `existing_extras.rs` (extras already in a
+    series folder, after a scan; D87), `disk_scan.rs`
     (`RescanSeries`: files added and removed).
   - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a
     viewer), `ui_access.rs` (sessions, local addresses, external sign-in,
@@ -311,7 +312,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   `src/import_list_item.rs` (what a list gives).
 - `crates/denkeeper-provider/`: provider settings as upstream's field lists
   (`FieldDefinition`, masking, `read_fields`), shared by download clients and
-  indexers.
+  indexers; `src/settings_rules.rs` (upstream's host and URL base rules).
 - `crates/denkeeper-download/`: download clients (D22). `src/download_client.rs`
   (the client enum), `src/implementation.rs` (what `schema` lists),
   `src/transmission/` (RPC, settings and validator, item mapping),
@@ -323,7 +324,6 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   mapping; D81), `src/blackhole/` (torrent and usenet blackholes, the
   watch folder scan; D82), `src/nzb_fetch.rs` (fetching and checking NZBs),
   `src/remote_path.rs` (remote path mappings; D41),
-  `src/settings_rules.rs` (shared host and URL base rules),
   `src/torrent_info.rs` (info hashes), `src/torrent_fetch.rs`;
   `tests/support/` is the fake Transmission, `tests/qbittorrent.rs`,
   `tests/sabnzbd.rs`, `tests/nzbget.rs`, `tests/deluge.rs` and

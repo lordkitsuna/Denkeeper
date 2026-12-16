@@ -2057,3 +2057,22 @@ the two projects look like one family.
   square, cream accent, dark `on-accent` detail) with its own silhouette, a
   den with fox ears and a keyhole in the entrance. It is also the favicon.
   The final mark, wordmark and favicon set are still to be designed.
+
+## D87. Extra files already on disk (2026-12-15)
+From the owner's list (2026-12-15), first. Upstream's
+`ExistingExtraFileService` with its metadata, subtitle and other
+importers, run after each `RescanSeries` of a series whose folder exists.
+- The candidates are the folder's files that aren't videos, with the disk
+  scan's folder and file exclusions, and no row yet. Rows whose file is no
+  longer there are forgotten first (upstream's `Clean`).
+- In upstream's order: Kodi's files by name (`poster|banner|fanart`
+  images, `seasonNN-` and `season-specials-` images, `-thumb` images,
+  `tvshow.nfo`, and an episode-like `.nfo` holding Kodi's tags, read up to
+  10 MB), whether or not the Kodi consumer is on, as upstream; then
+  subtitles (upstream's 15 extensions; language and tags from the name);
+  then any other file with an extension.
+- Episode extras need their name to parse and match episodes that all
+  share one episode file; otherwise they're skipped (upstream stores a 0
+  file id, which our foreign key can't hold).
+- Unlike imports, this ignores "Import Extra Files" and its extension
+  list, as upstream does.

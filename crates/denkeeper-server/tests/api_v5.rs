@@ -10492,3 +10492,70 @@ async fn a_torrent_blackhole_takes_magnets_as_files_and_tracks_nothing(pool: PgP
     assert_eq!(history.body[0]["eventType"], "grabbed", "{}", history.body);
     assert!(history.body[0]["downloadId"].is_null(), "{}", history.body);
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_disk_scan_takes_in_the_extras_already_there(pool: PgPool) {
+    let show = library_with_show(&pool).await;
+    let folder = tempfile::tempdir().unwrap();
+    let series = folder.path().join("Possible Agents");
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(series.to_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let video = "Season 1/Possible.Agents.S01E03.720p.HDTV.x264-OLD";
+    write_file(&series.join(format!("{video}.mkv")), 1024);
+    std::fs::write(series.join(format!("{video}.en.forced.srt")), "1\n").unwrap();
+    std::fs::write(series.join(format!("{video}.sfv")), "x").unwrap();
+    std::fs::write(
+        series.join(format!("{video}.nfo")),
+        "<episodedetails><title>Three</title></episodedetails>",
+    )
+    .unwrap();
+    std::fs::write(series.join(format!("{video}-thumb.jpg")), "jpg").unwrap();
+    std::fs::write(series.join("tvshow.nfo"), "<tvshow></tvshow>").unwrap();
+    std::fs::write(series.join("season01-poster.jpg"), "jpg").unwrap();
+    std::fs::write(series.join("readme.md"), "about").unwrap();
+    std::fs::write(
+        series.join("Season 1/Possible.Agents.S01E05.sfv"),
+        "no file",
+    )
+    .unwrap();
+
+    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    assert_eq!(scanned.added, 1, "the video");
+    // path | kind | metadata type | has an episode file | language | tags
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' | ', relative_path, kind, coalesce(metadata_type, '-'),
+                (episode_file_id IS NOT NULL)::text, coalesce(language_id::text, '-'),
+                array_to_string(language_tags, ','))
+         FROM extra_files ORDER BY relative_path",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [
+            format!("{video}-thumb.jpg | metadata | EpisodeImage | true | - | "),
+            format!("{video}.en.forced.srt | subtitle | - | true | 1 | forced"),
+            format!("{video}.nfo | metadata | EpisodeMetadata | true | - | "),
+            format!("{video}.sfv | other | - | true | - | "),
+            "season01-poster.jpg | metadata | SeasonImage | false | - | ".to_owned(),
+            "tvshow.nfo | metadata | SeriesMetadata | false | - | ".to_owned(),
+        ],
+        "readme.md and the S01E05 file (no episode file) are left out"
+    );
+
+    std::fs::remove_file(series.join(format!("{video}.sfv"))).unwrap();
+    denkeeper_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM extra_files")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 5, "the gone file's row is forgotten, nothing doubled");
+}
