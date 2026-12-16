@@ -11,6 +11,7 @@ mod nzbget;
 mod os_path;
 mod qbittorrent;
 mod remote_path;
+mod rtorrent;
 mod sabnzbd;
 mod settings_rules;
 mod torrent_fetch;
@@ -21,6 +22,7 @@ pub use deluge::Deluge;
 pub use nzb_fetch::{fetch_nzb, validate_nzb};
 pub use nzbget::Nzbget;
 pub use qbittorrent::QBittorrent;
+pub use rtorrent::RTorrent;
 pub use sabnzbd::Sabnzbd;
 pub use transmission::Transmission;
 

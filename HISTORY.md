@@ -1327,3 +1327,10 @@ Deluge as a download client (D80). Tests against a fake web JSON RPC:
 adding a magnet with label, seed goal and priority; listing and removing;
 a lost session and daemon reconnected; the test adding labels and
 needing the Label plugin; marking imported; upstream's item states.
+
+## 2026-12-15: rTorrent (cloud session)
+rTorrent as a download client (D81). Tests: XML-RPC calls and responses,
+settings, items with upstream's states and the kept seed goal, and a fake
+XML-RPC endpoint: loading a magnet with label, priority, directory and
+goal; removal once past the goal; the imported view; other labels left
+out; the test with and without credentials.

@@ -316,13 +316,14 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   D39), `src/sabnzbd/` (JSON API, settings and validator, item mapping;
   D39), `src/nzbget/` (JSON-RPC, settings and validator, item mapping;
   D39), `src/deluge/` (web JSON RPC, settings and validator, item
-  mapping; D80), `src/nzb_fetch.rs` (fetching and checking NZBs),
+  mapping; D80), `src/rtorrent/` (XML-RPC, settings and validator, item
+  mapping; D81), `src/nzb_fetch.rs` (fetching and checking NZBs),
   `src/remote_path.rs` (remote path mappings; D41),
   `src/settings_rules.rs` (shared host and URL base rules),
   `src/torrent_info.rs` (info hashes), `src/torrent_fetch.rs`;
   `tests/support/` is the fake Transmission, `tests/qbittorrent.rs`,
-  `tests/sabnzbd.rs`, `tests/nzbget.rs` and `tests/deluge.rs` have their
-  own fakes.
+  `tests/sabnzbd.rs`, `tests/nzbget.rs`, `tests/deluge.rs` and
+  `tests/rtorrent.rs` have their own fakes.
 - `crates/sonarr-notifications/`: connections (D37). `src/implementation.rs`
   (what `schema` lists, supported events), `src/discord.rs`,
   `src/webhook.rs` (fields, validators, payloads, sending),

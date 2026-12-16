@@ -11,6 +11,7 @@ use crate::deluge::Deluge;
 use crate::nzbget::Nzbget;
 use crate::qbittorrent::QBittorrent;
 use crate::remote_path::{RemotePathMapping, remap_remote_to_local};
+use crate::rtorrent::RTorrent;
 use crate::sabnzbd::Sabnzbd;
 use crate::transmission::Transmission;
 use crate::{ClientFolders, DownloadClientItem};
@@ -30,6 +31,7 @@ enum Inner {
     Deluge(Deluge),
     Transmission(Transmission),
     QBittorrent(QBittorrent),
+    RTorrent(RTorrent),
     Sabnzbd(Sabnzbd),
     Nzbget(Nzbget),
 }
@@ -119,6 +121,7 @@ impl DownloadClient {
             Inner::Deluge(client) => client.items().await,
             Inner::Transmission(client) => client.items().await,
             Inner::QBittorrent(client) => client.items().await,
+            Inner::RTorrent(client) => client.items().await,
             Inner::Sabnzbd(client) => client.items().await,
             Inner::Nzbget(client) => client.items().await,
         }
@@ -139,6 +142,7 @@ impl DownloadClient {
             Inner::Deluge(client) => client.folders().await,
             Inner::Transmission(client) => client.folders().await,
             Inner::QBittorrent(client) => client.folders().await,
+            Inner::RTorrent(client) => client.folders().await,
             Inner::Sabnzbd(client) => client.folders().await,
             Inner::Nzbget(client) => client.folders().await,
         }
@@ -155,6 +159,7 @@ impl DownloadClient {
             Inner::Deluge(client) => client.add(request).await,
             Inner::Transmission(client) => client.add(request).await,
             Inner::QBittorrent(client) => client.add(request).await,
+            Inner::RTorrent(client) => client.add(request).await,
             Inner::Sabnzbd(client) => client.add(request).await,
             Inner::Nzbget(client) => client.add(request).await,
         }
@@ -173,9 +178,44 @@ impl DownloadClient {
             Inner::QBittorrent(client) => {
                 client.remove(download_id, data == RemoveData::Delete).await
             }
+            Inner::RTorrent(client) => {
+                // rTorrent never deletes data (upstream's `DeleteItemData`).
+                if data == RemoveData::Delete {
+                    self.delete_item_data(download_id).await?;
+                }
+                client.remove(download_id).await
+            }
             Inner::Sabnzbd(client) => client.remove(download_id, data == RemoveData::Delete).await,
             Inner::Nzbget(client) => client.remove(download_id, data == RemoveData::Delete).await,
         }
+    }
+
+    /// Deletes a download's files here (its output path, remapped), for
+    /// clients that don't (upstream's `DeleteItemData`).
+    async fn delete_item_data(&self, download_id: &str) -> Result<(), DownloadClientError> {
+        let Some(item) = self
+            .items()
+            .await?
+            .into_iter()
+            .find(|item| item.download_id.eq_ignore_ascii_case(download_id))
+        else {
+            return Ok(());
+        };
+        let path = std::path::PathBuf::from(item.output_path);
+        let outcome = tokio::task::spawn_blocking(move || {
+            if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else if path.exists() {
+                std::fs::remove_file(&path)
+            } else {
+                Ok(())
+            }
+        })
+        .await;
+        if let Ok(Err(error)) = outcome {
+            tracing::warn!(%error, "couldn't delete the download's data");
+        }
+        Ok(())
     }
 
     /// Moves the download to the post-import category, where the client has one.
@@ -184,6 +224,7 @@ impl DownloadClient {
             Inner::Deluge(client) => client.mark_imported(download_id).await,
             Inner::Transmission(client) => client.mark_imported(download_id).await,
             Inner::QBittorrent(client) => client.mark_imported(download_id).await,
+            Inner::RTorrent(client) => client.mark_imported(download_id).await,
             // No post-import category: never asked.
             Inner::Sabnzbd(_) | Inner::Nzbget(_) => Ok(()),
         }
@@ -196,6 +237,7 @@ impl DownloadClient {
             Inner::Deluge(client) => client.test().await,
             Inner::Transmission(client) => client.test().await,
             Inner::QBittorrent(client) => client.test().await,
+            Inner::RTorrent(client) => client.test().await,
             Inner::Sabnzbd(client) => client.test().await,
             Inner::Nzbget(client) => client.test().await,
         }
@@ -222,6 +264,12 @@ impl Inner {
         }
         if implementation.eq_ignore_ascii_case("Nzbget") {
             return Ok(Self::Nzbget(Nzbget::new(settings)?));
+        }
+        if implementation.eq_ignore_ascii_case("RTorrent") {
+            return Ok(Self::RTorrent(RTorrent::new(
+                settings,
+                remove_completed_downloads,
+            )?));
         }
         if implementation.eq_ignore_ascii_case("Sabnzbd") {
             return Ok(Self::Sabnzbd(Sabnzbd::new(settings)?));
