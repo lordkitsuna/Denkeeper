@@ -11269,6 +11269,12 @@ async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
     .await;
     assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
 
+    sqlx::query(
+        r#"UPDATE general_config SET settings = '{"applicationUrl": "https://tv.example"}'"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let scripted = "Possible.Agents.S01E03.720p.HDTV.x264-GRP";
     let refused = "Possible.Agents.S02E01.720p.HDTV.x264-GRP";
     fake.with(|state| {
@@ -11316,6 +11322,7 @@ async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
         "Sonarr_EpisodeFile_SeasonNumber=1",
         "Sonarr_EpisodeFile_EpisodeNumbers=3",
         "Sonarr_Download_Client_Type=Transmission",
+        "Sonarr_ApplicationUrl=https://tv.example",
     ] {
         assert!(seen.lines().any(|seen| seen == line), "{line} in {seen}");
     }

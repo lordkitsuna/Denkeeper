@@ -836,6 +836,12 @@ impl Placement<'_> {
             ),
             None => (String::new(), String::new(), String::new()),
         };
+        let general = denkeeper_db::client_settings::general_settings(pool).await?;
+        let application_url = general
+            .get("applicationUrl")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let mode = match self.mode {
             Mode::Move => "Move",
             Mode::Copy => "Copy",
@@ -851,7 +857,7 @@ impl Placement<'_> {
                 "Sonarr_InstanceName",
                 crate::notifications::delivery::INSTANCE_NAME.to_owned(),
             ),
-            ("Sonarr_ApplicationUrl", String::new()),
+            ("Sonarr_ApplicationUrl", application_url),
             ("Sonarr_TransferMode", mode.to_owned()),
             ("Sonarr_Series_Id", self.judge.info.id.to_string()),
             ("Sonarr_Series_Title", self.judge.info.title.clone()),

@@ -2242,8 +2242,9 @@ The owner's leftovers, fifth: `useScriptImport` and `scriptImportPath`
 or manual import) runs the script with the source and destination as
 arguments and upstream's `Sonarr_*` environment: the names scripts
 written for Sonarr read, kept as D85 keeps such names
-(`Sonarr_InstanceName` is "Denkeeper", `Sonarr_ApplicationUrl` empty as
-the setting isn't stored, air dates in UTC are RFC 3339). Its stdout and
+(`Sonarr_InstanceName` is "Denkeeper", as the connections send;
+`Sonarr_ApplicationUrl` the stored general setting; air dates in UTC are
+RFC 3339). Its stdout and
 stderr lines are read as upstream's: `[MediaFile]`, `[ExtraFile]`,
 `[PreventExtraImport]`, `[MoveStatus] MoveComplete | RenameRequested |
 DeferMove`.
