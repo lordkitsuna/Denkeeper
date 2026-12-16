@@ -12,6 +12,7 @@ pub mod recycle_bin;
 pub mod rejected_files;
 pub mod rename;
 pub mod scene_name;
+pub mod script_import;
 pub mod series_folder;
 pub mod source_folder;
 pub mod transfer;

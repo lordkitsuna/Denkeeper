@@ -158,7 +158,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     with their episode; D69), `existing_extras.rs` (extras already in a
     series folder, after a scan; D87), `file_attributes.rs` (permissions,
     file dates, empty folders; D93), `rejected_files.rs` (dangerous,
-    executable and user-rejected files, Fail Downloads; D95), `source_folder.rs` (deleting a
+    executable and user-rejected files, Fail Downloads; D95),
+    `script_import.rs` (the import script and its output; D96), `source_folder.rs` (deleting a
     download folder once only samples are left; D89), `disk_scan.rs`
     (`RescanSeries`: files added and removed).
   - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a

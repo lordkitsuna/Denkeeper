@@ -2235,3 +2235,30 @@ user's extensions; Torznab defaults to 0 and 1), as upstream.
   `TorrentFileValidation` and not sent (409 for an interactive grab).
   Magnets carry no file list and aren't checked, as upstream; a file list
   that doesn't read is let through.
+
+## D96. Script import (2026-12-16)
+The owner's leftovers, fifth: `useScriptImport` and `scriptImportPath`
+(D54), as upstream's `ImportScriptService`. Each imported file (download
+or manual import) runs the script with the source and destination as
+arguments and upstream's `Sonarr_*` environment: the names scripts
+written for Sonarr read, kept as D85 keeps such names
+(`Sonarr_InstanceName` is "Denkeeper", as the connections send;
+`Sonarr_ApplicationUrl` the stored general setting; air dates in UTC are
+RFC 3339). Its stdout and
+stderr lines are read as upstream's: `[MediaFile]`, `[ExtraFile]`,
+`[PreventExtraImport]`, `[MoveStatus] MoveComplete | RenameRequested |
+DeferMove`.
+- `DeferMove`: imported as without a script.
+- `MoveComplete`: the file the script named (else the destination) is
+  recorded; it must be in the series folder. `RenameRequested` moves it
+  to the naming settings' path first.
+- A non-zero exit or wrong output blocks the import with upstream's
+  message. The script runs with no time limit, as upstream.
+- Named extra files are picked up by a look at the series folder (D87),
+  not one by one; the source's extras are imported unless
+  `[PreventExtraImport]`.
+- Without media info (not supported; `enableMediaInfo` stays stored
+  only), the `MediaInfo` variables are left out, as upstream does when it
+  has none. Replaced files are recycled after the script here, so
+  `Sonarr_DeletedRecycleBinPaths` is empty and `Sonarr_DeletedDateAdded`
+  is not set.

@@ -11233,3 +11233,113 @@ async fn rejected_files_fail_or_block_a_download_with_nothing_to_import(pool: Pg
         "Caution: Found executable file with extension: .exe"
     );
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let folders = import_folders(&pool, show.series).await;
+    let scripts = tempfile::tempdir().unwrap();
+    let script = scripts.path().join("import.sh");
+    let seen = scripts.path().join("seen.txt");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in *S02E01*) echo refused; exit 3;; esac\n\
+             env | grep ^Sonarr_ | sort > '{seen}'\n\
+             placed=\"$(dirname \"$2\")/scripted.mkv\"\n\
+             mkdir -p \"$(dirname \"$2\")\" && cp \"$1\" \"$placed\"\n\
+             echo \"[MediaFile] $placed\"\necho '[MoveStatus] RenameRequested'\n",
+            seen = seen.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = send(&app, "GET", "/api/v5/settings/mediamanagement", None).await;
+    let mut settings = settings.body;
+    settings["useScriptImport"] = json!(true);
+    settings["scriptImportPath"] = json!(script.to_string_lossy());
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(settings),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+
+    sqlx::query(
+        r#"UPDATE general_config SET settings = '{"applicationUrl": "https://tv.example"}'"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let scripted = "Possible.Agents.S01E03.720p.HDTV.x264-GRP";
+    let refused = "Possible.Agents.S02E01.720p.HDTV.x264-GRP";
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            magnet_item("one", scripted, 7),
+            magnet_item("two", refused, 8),
+        ]);
+    });
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(transmission.calls("torrent-add").len(), 2);
+    for name in [scripted, refused] {
+        write_file(
+            &folders.downloads.join(name).join(format!("{name}.mkv")),
+            2048,
+        );
+    }
+    transmission.with(|state| {
+        state.torrents = vec![
+            finished_torrent(&format!("{:040x}", 7), scripted, &folders.downloads),
+            finished_torrent(&format!("{:040x}", 8), refused, &folders.downloads),
+        ];
+    });
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+
+    // The script's file was renamed to the naming settings' path.
+    assert!(episode_has_file(&app, show.series, 1, 3).await);
+    let season = folders.series.join("Season 1");
+    let names: Vec<String> = std::fs::read_dir(&season)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert!(
+        names[0] != "scripted.mkv" && names[0].ends_with(".mkv"),
+        "{names:?}"
+    );
+    let seen = std::fs::read_to_string(&seen).unwrap();
+    for line in [
+        "Sonarr_Series_Title=Possible Agents",
+        "Sonarr_TransferMode=HardLinkOrCopy",
+        "Sonarr_EpisodeFile_SeasonNumber=1",
+        "Sonarr_EpisodeFile_EpisodeNumbers=3",
+        "Sonarr_Download_Client_Type=Transmission",
+        "Sonarr_ApplicationUrl=https://tv.example",
+    ] {
+        assert!(seen.lines().any(|seen| seen == line), "{line} in {seen}");
+    }
+
+    // A script that fails blocks the import.
+    assert!(!episode_has_file(&app, show.series, 2, 1).await);
+    let (state, messages): (String, Value) =
+        sqlx::query_as("SELECT state, status_messages FROM tracked_downloads WHERE title = $1")
+            .bind(refused)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(state, "importBlocked");
+    assert!(
+        messages
+            .to_string()
+            .contains("Script exited with non-zero exit code: 3"),
+        "{messages}"
+    );
+}
