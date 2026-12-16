@@ -3,6 +3,7 @@
 pub mod disk_scan;
 pub mod existing_extras;
 pub mod extra_files;
+pub mod file_attributes;
 pub mod import_decision;
 pub mod import_download;
 pub mod manual_import;

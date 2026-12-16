@@ -389,6 +389,15 @@ async fn delete_files(pool: &PgPool, rows: &[EpisodeFileRow]) -> Result<(), ApiE
         if media.auto_unmonitor_previously_downloaded_episodes {
             library::set_episodes_monitored(pool, &row.episode_ids, false).await?;
         }
+        // Upstream's `MediaFileDeletionService` on `EpisodeFileDeletedEvent`:
+        // folders left empty go, the series folder too (D93).
+        if media.delete_empty_folders {
+            let folder = FilePath::new(&view.path).to_path_buf();
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::import::file_attributes::remove_empty_series_folder(&folder);
+            })
+            .await;
+        }
     }
     Ok(())
 }

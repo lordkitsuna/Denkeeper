@@ -10917,3 +10917,129 @@ fn walk(root: &std::path::Path) -> Vec<String> {
     found.sort();
     found
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn media_management_shapes_files_and_folders(pool: PgPool) {
+    use chrono::TimeZone;
+    use denkeeper_server::import::manual_import::run_manual_import;
+    use std::os::unix::fs::PermissionsExt;
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("tv");
+    let series = root.join("Possible Agents");
+    std::fs::create_dir_all(root.join("Another Show")).unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(series.to_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut settings = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    settings["createEmptySeriesFolders"] = json!(true);
+    settings["setPermissionsLinux"] = json!(true);
+    settings["chmodFolder"] = json!("750");
+    settings["fileDate"] = json!("localAirDate");
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(settings.clone()),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+
+    // A scan makes the missing series folder, with the permissions.
+    denkeeper_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    assert!(series.is_dir(), "Create Empty Series Folders");
+    assert_eq!(
+        std::fs::metadata(&series).unwrap().permissions().mode() & 0o777,
+        0o750
+    );
+
+    // An import: the file dated from the air time, without execute bits.
+    let aired = chrono::Utc.with_ymd_and_hms(2003, 1, 25, 20, 0, 0).unwrap();
+    let episode: i32 = sqlx::query_scalar(
+        "UPDATE episodes SET air_date_utc = $2 WHERE series_id = $1
+           AND display_season_number = 1 AND display_episode_number = 3 RETURNING id",
+    )
+    .bind(show.series)
+    .bind(aired)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let source = folder
+        .path()
+        .join("downloads/Possible.Agents.S01E03.720p.HDTV.x264-GRP.mkv");
+    write_file(&source, 64);
+    run_manual_import(
+        &pool,
+        &command(
+            "ManualImport",
+            json!({"importMode": "move", "files": [{
+                "path": source.to_str().unwrap(), "seriesId": show.series, "episodeIds": [episode],
+            }]}),
+        ),
+    )
+    .await
+    .unwrap();
+    let relative: String = sqlx::query_scalar(
+        "SELECT relative_path FROM episode_files WHERE relative_path LIKE '%S01E03%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let imported = series.join(&relative);
+    let metadata = std::fs::metadata(&imported).unwrap();
+    assert_eq!(
+        metadata.permissions().mode() & 0o777,
+        0o640,
+        "the folder mask without x"
+    );
+    assert_eq!(
+        chrono::DateTime::<chrono::Utc>::from(metadata.modified().unwrap()).timestamp(),
+        aired.timestamp()
+    );
+    let season = imported.parent().unwrap().to_path_buf();
+    assert_eq!(
+        std::fs::metadata(&season).unwrap().permissions().mode() & 0o777,
+        0o750
+    );
+
+    // Empty folders go after a scan, and after a delete the emptied season.
+    settings["deleteEmptyFolders"] = json!(true);
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(settings),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    std::fs::create_dir_all(series.join("Season 9/Empty")).unwrap();
+    denkeeper_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    assert!(!series.join("Season 9").exists());
+    let file_id: i64 =
+        sqlx::query_scalar("SELECT id::bigint FROM episode_files WHERE relative_path = $1")
+            .bind(&relative)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/episodefile/{file_id}"),
+        None,
+    )
+    .await;
+    assert!(deleted.status.is_success(), "{}", deleted.body);
+    assert!(
+        !season.exists(),
+        "the season folder emptied by the delete goes"
+    );
+}

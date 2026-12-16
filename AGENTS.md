@@ -156,7 +156,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     reprocessing, the `ManualImport` and `DownloadedEpisodesScan`
     commands; D62, D63, D68), `extra_files.rs` (subtitles and other extras
     with their episode; D69), `existing_extras.rs` (extras already in a
-    series folder, after a scan; D87), `source_folder.rs` (deleting a
+    series folder, after a scan; D87), `file_attributes.rs` (permissions,
+    file dates, empty folders; D93), `source_folder.rs` (deleting a
     download folder once only samples are left; D89), `disk_scan.rs`
     (`RescanSeries`: files added and removed).
   - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a

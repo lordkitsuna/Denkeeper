@@ -2169,3 +2169,29 @@ The owner's leftovers (2026-12-15), first: the UI for D53, D54 and D55.
   posted.
 - Settings the server doesn't act on yet show anyway (as stored for API
   clients, D54, D55).
+
+## D93. Media management: folders, dates, permissions, rescans (2026-12-16)
+The owner's leftovers, second: D54's stored-only fields that shape files
+and folders, as upstream uses them.
+- `createEmptySeriesFolders`: a scan of a series whose folder is missing
+  makes it (unless `deleteEmptyFolders` is on, as upstream). A scan whose
+  root folder is empty now changes nothing, as upstream (an unmounted
+  share): before, its files were forgotten.
+- `deleteEmptyFolders`: after a scan, empty subfolders go and the series
+  folder too when nothing is left (`RemoveEmptySeriesFolder`); the same
+  after an episode file is deleted through the API.
+- `fileDate` (`localAirDate`, `utcAirDate`): an imported or renamed file,
+  and every file on each scan, gets its first episode's air time as its
+  modification time (UTC air date: the UTC wall time read as local, as
+  upstream), keeping its fraction of a second; before 1970 sets the epoch.
+- `setPermissionsLinux` with `chmodFolder` and `chownGroup`: imported and
+  renamed files get the mask without execute bits, the folders an import
+  or rename makes (and a created series folder) the mask itself; a
+  three-digit mask keeps setuid/setgid/sticky bits already there, a
+  four-digit one sets them. The group is a gid or a name from
+  `/etc/group` (std's `chown`, no libc).
+- `rescanAfterRefresh`: `never` skips the scan after a refresh, and
+  `afterManual` scans only after a refresh a user started; a new series is
+  always scanned.
+- Not covered: extra files keep their own permissions (upstream sets them
+  on subtitles).

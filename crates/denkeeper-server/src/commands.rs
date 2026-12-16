@@ -424,6 +424,16 @@ async fn rescan(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) -> 
     Ok(Some(format!("{added} file(s) found, {removed} removed")))
 }
 
+/// Upstream's `RescanAfterRefreshType`: `always`, `afterManual` (a refresh
+/// a user started) or `never`.
+fn rescan_after_refresh(setting: &str, trigger: denkeeper_db::commands::Trigger) -> bool {
+    match setting {
+        "never" => false,
+        "afterManual" => trigger == denkeeper_db::commands::Trigger::Manual,
+        _ => true,
+    }
+}
+
 async fn refresh(
     pool: &PgPool,
     tmdb: Option<&TmdbClient>,
@@ -467,8 +477,22 @@ async fn refresh(
         {
             tracing::warn!(series_id = id, %error, "scene numbering not updated");
         }
-        // Upstream rescans the folder after every refresh (D28).
-        if let Err(error) = crate::import::disk_scan::scan_series(pool, *id).await {
+        // Upstream's `RescanSeries` after a refresh: always for a new
+        // series, else as "Rescan Series Folder after Refresh" says (D93).
+        let rescan = report.applied_add.is_some()
+            || match crate::media_settings::media_management(pool).await {
+                Ok(media) => rescan_after_refresh(&media.rescan_after_refresh, command.trigger),
+                Err(error) => {
+                    tracing::warn!(%error, "media management settings unreadable");
+                    true
+                }
+            };
+        if !rescan {
+            tracing::debug!(
+                series_id = id,
+                "rescan after refresh skipped by the settings"
+            );
+        } else if let Err(error) = crate::import::disk_scan::scan_series(pool, *id).await {
             tracing::warn!(series_id = id, %error, "series scan failed");
         }
         // Upstream's `MediaCoverService` on `SeriesUpdatedEvent` (D67).
@@ -506,6 +530,14 @@ mod tests {
     use denkeeper_db::commands::{CommandResult, Priority, Status, Trigger};
     use denkeeper_db::sqlx::postgres::PgPoolOptions;
     use serde_json::json;
+
+    #[test]
+    fn rescans_after_refresh_follow_the_setting() {
+        assert!(rescan_after_refresh("always", Trigger::Scheduled));
+        assert!(rescan_after_refresh("afterManual", Trigger::Manual));
+        assert!(!rescan_after_refresh("afterManual", Trigger::Scheduled));
+        assert!(!rescan_after_refresh("never", Trigger::Manual));
+    }
 
     #[test]
     fn series_ids_come_from_either_upstream_spelling() {
