@@ -944,3 +944,42 @@ In the owner's order:
     clean library levels, list items and status.
   - Not ported (owner, 2026-12-09): AniList, MyAnimeList and other lists
     that need a sign-in or ids TMDB can't map.
+
+## Step 17: movies (Radarr) (D98)
+The owner (2026-12-16): Denkeeper does what Radarr does too, beside the
+shows. Radarr's API v3 is served at `/api/v3` with the same API key; the
+UI gets Movies under Series and the movie settings. Reference: Radarr's
+`develop` branch, cloned read-only beside upstream Sonarr. Each part is
+its own PR, in this order:
+- 17a (this plan, D98).
+- 17b: the movie library: tables (movies, alternative titles,
+  collections, credits, movie files), TMDB movie lookup and refresh,
+  movie root folders, and the first `/api/v3` routes: `system/status`
+  (`appName` "Radarr"), `movie` (list, get, lookup, add, edit, delete),
+  `rootfolder`, `tag`, the movie `RefreshMovie` command.
+- 17c: the Movies pages: index, details, add from TMDB, edit, delete;
+  Movies in the sidebar under Series.
+- 17d: movie qualities and profiles, separate from the shows' (owner):
+  Radarr's quality definitions (CAM, Telesync, BR-DISK and the rest),
+  quality profiles, custom formats, delay and release profiles; their
+  `/api/v3` routes and settings pages.
+- 17e: the movie parser: Radarr's `Parser` ported with its test cases
+  beside the shows' (title, year, edition, IMDb/TMDB ids), and matching
+  a release to a movie.
+- 17f: indexers, download clients and connections for both libraries
+  (owner): one entry in the UI with a checkbox per library; stored as a
+  linked copy per library so each API shows an exact record, the shared
+  fields kept in step, the library fields (categories) per copy; `/api/v3`
+  provider routes.
+- 17g: finding movies: Radarr's decision specifications (minimum
+  availability and the rest), interactive search, RSS sync, the movie
+  search commands, grabs, the queue, tracked downloads, history,
+  blocklist and failed downloads for movies.
+- 17h: importing movies: movie files placed and named by Radarr's naming
+  settings, media management, rename, disk scan, extras and metadata
+  files; manual import.
+- 17i: the rest of `/api/v3`: calendar and its iCal feed, wanted
+  (missing, cutoff unmet), collections, credits, alternative titles,
+  import lists and exclusions, connection events for movies, health,
+  and what the two APIs share (logs, backups, system).
+- 17j: import from Radarr, like the Sonarr import (owner).

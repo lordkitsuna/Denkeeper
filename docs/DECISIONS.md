@@ -2284,3 +2284,30 @@ proxy, as upstream's `HttpProxySettingsProvider`.
 - Without a proxy, reqwest's own `*_PROXY` environment variables still
   apply, as before.
 - `certificateValidation` is still stored only.
+
+## D98. Movies beside shows (Radarr) (2026-12-16)
+The owner: much of what Sonarr and Radarr do is the same, so Denkeeper
+does both. Plan: PLAN.md step 17. The owner's choices:
+- **API**: Radarr's API v3 at `/api/v3`, beside Sonarr's v5 (Denkeeper
+  serves no Sonarr v3, D6, so the paths don't clash). The same API key.
+  `/api/v3/system/status` says `appName` "Radarr" so clients (Overseerr,
+  Prowlarr) see a Radarr; each client adds Denkeeper twice, once as
+  Sonarr and once as Radarr, with the same URL and key.
+- **Profiles**: quality definitions, quality profiles, custom formats,
+  delay and release profiles are separate per library, as in the two
+  apps: movies have qualities shows don't, and each API numbers its own.
+- **Providers**: indexers, download clients and connections are entered
+  once in the UI with a checkbox per library. Behind it, each library
+  has its own copy (its own id and fields, so each API matches upstream
+  exactly and Prowlarr can sync each), linked to the others; a change to
+  the shared fields (name, host, credentials, priority, enabled) through
+  either API or the UI updates every copy, while library fields
+  (categories, the movie or TV category) stay per copy. Downloads are
+  told apart by what was grabbed, so a client shared by both is polled
+  once.
+- **Shared as one**: tags (labels, one id in both APIs), the account and
+  sign-in, general settings, backups, logs, the command queue.
+- **Separate per library**: root folders, naming, media management,
+  quality and profile settings, import lists, the library itself (movies
+  get their own tables, not series rows).
+- **Radarr import**: last, like the Sonarr import (step 17j).

@@ -416,11 +416,16 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
 
 Planned crates are listed in `PLAN.md`; add each to this map when it exists.
 
-## Reference: upstream Sonarr
+## Reference: upstream Sonarr and Radarr
 - Behaviour and the API contract come from Sonarr's `develop` branch (v5).
   Reference commit: `03f822c78293981e6e1459fbce59d11476b2107f` (2026-11-22).
 - Get it read-only: `git clone --depth 1 --branch develop https://github.com/Sonarr/Sonarr ../sonarr-ref`
   (outside this repo; never vendor the whole tree).
+- Movies (D98) follow Radarr's `develop` branch, API v3. Reference commit:
+  `6aaf5d3880c5a8bf090c00e437ac3b313c8f2425` (2026-12-14). Get it read-only:
+  `git clone --depth 1 --branch develop https://github.com/Radarr/Radarr ../radarr-ref`.
+  Its contract: `src/Radarr.Api.V3/openapi.json` (166 paths, 239
+  operations, 160 schemas). Radarr is GPLv3 too.
 - The v5 contract: `src/Sonarr.Api.V5/openapi.json` (169 paths, 241 operations,
   183 schemas at the reference commit).
 - Sonarr is GPLv3, as is this repo, so porting logic and test cases is allowed.
