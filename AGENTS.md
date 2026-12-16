@@ -261,7 +261,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/lookup.rs`: `lookup_series` (search terms and id prefixes, D16).
   - `src/refresh.rs`: `refresh_series`: fetch everything, then one
     transaction (metadata, external ids, episodes, aired + episode-group orderings).
-  - `tests/support/`: fake TMDB server; `tests/refresh.rs` (`db-tests`).
+  - `src/xem/`: TheXEM client, `scene_entries` (upstream's mapping and
+    extrapolation, pure) and `update_scene_numbering` (the scene ordering,
+    run after each refresh; D77).
+  - `tests/support/`: fake TMDB server (also serves as a fake XEM); `tests/refresh.rs` (`db-tests`).
 - `crates/sonarr-parser/`: release and file name parsing, ported from
   upstream (D20). Pure functions, no I/O.
   - `src/upstream_regex.rs`: upstream's .NET patterns on fancy-regex, with

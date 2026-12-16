@@ -9,6 +9,7 @@ use sonarr_db::commands::{self, Command, CommandError, CommandFlags, HandlerResu
 use sonarr_db::library::{self, MetadataProvider};
 use sonarr_db::sqlx::PgPool;
 use sonarr_metadata::tmdb::TmdbClient;
+use sonarr_metadata::xem::XemClient;
 
 use crate::downloads;
 use crate::import_lists;
@@ -23,7 +24,13 @@ const NO_TMDB_KEY: &str =
 
 /// The registry of every command this build can run. `tmdb` is `None` when no
 /// TMDB key is configured; refreshes then fail with a message saying so.
-pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
+/// `xem` is TheXEM for scene numbering after a refresh (D77); `None` skips
+/// it.
+pub fn registry(
+    pool: PgPool,
+    tmdb: Option<Arc<TmdbClient>>,
+    xem: Option<Arc<XemClient>>,
+) -> Registry {
     crate::search::indexer_health::mark_started();
     let mut registry = Registry::new();
     // Sonarr's `MessagingCleanupCommand`. Sonarr schedules it every 5 minutes;
@@ -48,7 +55,8 @@ pub fn registry(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Registry {
     registry.register("RefreshSeries", refresh_flags, move |command| {
         let pool = refresh_pool.clone();
         let tmdb = refresh_tmdb.clone();
-        async move { refresh(&pool, tmdb.as_deref(), &command).await }
+        let xem = xem.clone();
+        async move { refresh(&pool, tmdb.as_deref(), xem.as_deref(), &command).await }
     });
     // D35: importing a Sonarr database; the report is the message.
     // Upstream's `ImportListSyncCommand` (D47): every list due, or the
@@ -413,7 +421,12 @@ async fn rescan(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) -> 
     Ok(Some(format!("{added} file(s) found, {removed} removed")))
 }
 
-async fn refresh(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) -> HandlerResult {
+async fn refresh(
+    pool: &PgPool,
+    tmdb: Option<&TmdbClient>,
+    xem: Option<&XemClient>,
+    command: &Command,
+) -> HandlerResult {
     let Some(tmdb) = tmdb else {
         return Err(CommandError::new(NO_TMDB_KEY.to_owned()));
     };
@@ -443,6 +456,12 @@ async fn refresh(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) ->
             && let Err(error) = queue_series_added(pool, *id).await
         {
             tracing::warn!(series_id = id, %error, "series add notification not queued");
+        }
+        // Upstream's `XemService` on `SeriesUpdatedEvent` (D77).
+        if let Some(xem) = xem
+            && let Err(error) = sonarr_metadata::xem::update_scene_numbering(pool, xem, *id).await
+        {
+            tracing::warn!(series_id = id, %error, "scene numbering not updated");
         }
         // Upstream rescans the folder after every refresh (D28).
         if let Err(error) = crate::import::disk_scan::scan_series(pool, *id).await {
@@ -504,7 +523,7 @@ mod tests {
         let pool = PgPoolOptions::new()
             .connect_lazy("postgres://127.0.0.1:1/unused")
             .unwrap();
-        let registry = registry(pool, None);
+        let registry = registry(pool, None, None);
         let command = Command {
             id: 1,
             name: "RefreshSeries".to_owned(),

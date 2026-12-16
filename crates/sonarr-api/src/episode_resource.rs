@@ -36,6 +36,13 @@ pub struct EpisodeResource {
     pub monitored: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub absolute_episode_number: Option<i32>,
+    /// XEM's scene numbers (D77), as upstream absent without a mapping.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene_absolute_episode_number: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene_episode_number: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene_season_number: Option<i32>,
     pub unverified_scene_numbering: bool,
     /// `airDateUtc` plus the runtime, as upstream.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -72,7 +79,10 @@ impl EpisodeResource {
             has_file: view.episode_file_id.is_some(),
             monitored: view.monitored,
             absolute_episode_number: view.absolute_number,
-            unverified_scene_numbering: false,
+            scene_absolute_episode_number: view.scene_absolute_number,
+            scene_episode_number: view.scene_episode_number,
+            scene_season_number: view.scene_season_number,
+            unverified_scene_numbering: view.unverified_scene_numbering,
             end_time: view
                 .air_date_utc
                 .map(|start| start + TimeDelta::minutes(i64::from(runtime))),

@@ -564,3 +564,104 @@ async fn refresh_keeps_the_cast_season_posters_and_episode_stills(pool: PgPool) 
     assert_eq!(episodes[1].images, json!([]));
     assert_eq!(episodes[1].ratings, None);
 }
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn xem_mappings_become_the_scene_ordering(pool: PgPool) {
+    use sonarr_metadata::xem::{SceneUpdate, XemClient, update_scene_numbering};
+
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    refresh_series(&pool, &client(&fake), series).await.unwrap();
+
+    let xem_server = FakeTmdb::start().await;
+    let xem = XemClient::with_base_url(xem_server.base_url.clone()).unwrap();
+    xem_server.serve(
+        "/havemap",
+        json!({"result": "success", "data": ["70001", "5"]}),
+    );
+    // The scene splits TVDB's season 1 after its second episode.
+    xem_server.serve(
+        "/all",
+        json!({"result": "success", "data": [
+            {"scene": {"season": 1, "episode": 1, "absolute": 1}, "tvdb": {"season": 1, "episode": 1, "absolute": 1}},
+            {"scene": {"season": 1, "episode": 2, "absolute": 2}, "tvdb": {"season": 1, "episode": 2, "absolute": 2}},
+            {"scene": {"season": 2, "episode": 1, "absolute": 3}, "tvdb": {"season": 1, "episode": 3, "absolute": 3}}
+        ]}),
+    );
+    let update = update_scene_numbering(&pool, &xem, series).await.unwrap();
+    assert_eq!(update, SceneUpdate::Updated(7));
+    let seen = xem_server.seen();
+    assert!(
+        seen.iter().any(|seen| seen.path == "/all"
+            && seen.query.contains("id=70001")
+            && seen.query.contains("origin=tvdb")),
+        "{seen:?}"
+    );
+
+    let scene = |tmdb_episode: i64| {
+        let pool = pool.clone();
+        async move {
+            let id = ours(&pool, series, tmdb_episode).await;
+            let filter = library::EpisodeFilter {
+                episode_ids: Some(vec![id]),
+                ..library::EpisodeFilter::default()
+            };
+            let view = library::episode_views(&pool, &filter)
+                .await
+                .unwrap()
+                .remove(0);
+            (
+                view.scene_season_number,
+                view.scene_episode_number,
+                view.scene_absolute_number,
+                view.unverified_scene_numbering,
+            )
+        }
+    };
+    assert_eq!(scene(1103).await, (Some(2), Some(1), Some(3), false));
+    assert_eq!(
+        scene(1104).await,
+        (Some(2), Some(2), Some(4), true),
+        "extrapolated"
+    );
+    assert_eq!(
+        scene(1201).await,
+        (Some(3), Some(1), None, true),
+        "a season on"
+    );
+    assert_eq!(scene(1000).await, (None, None, None, false), "not on XEM");
+    let flag: bool = sqlx::query_scalar("SELECT use_scene_numbering FROM series WHERE id = $1")
+        .bind(series)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(flag);
+    // Matching reads releases in the scene ordering too: its seasons exist.
+    let seasons: Vec<i32> = sqlx::query_scalar(
+        "SELECT s.season_number FROM ordering_seasons s JOIN orderings o ON o.id = s.ordering_id
+         WHERE o.series_id = $1 AND o.provider = 'scene' ORDER BY 1",
+    )
+    .bind(series)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(seasons, [0, 1, 2, 3]);
+
+    // XEM drops the series: the scene ordering goes with it.
+    xem_server.serve(
+        "/all",
+        json!({"result": "failure", "message": "no show with the tvdb_id 70001 found", "data": []}),
+    );
+    let update = update_scene_numbering(&pool, &xem, series).await.unwrap();
+    assert_eq!(update, SceneUpdate::Cleared);
+    let orderings: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM orderings WHERE series_id = $1 AND provider = 'scene'",
+    )
+    .bind(series)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(orderings, 0);
+    assert_eq!(scene(1103).await, (None, None, None, false));
+}

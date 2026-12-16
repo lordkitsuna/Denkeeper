@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT e.id, e.series_id, e.title, e.overview, e.air_date, e.air_date_utc, e.runtime,\n               e.finale_type, e.monitored, e.last_search_time,\n               e.display_season_number AS \"season_number!\",\n               e.display_episode_number AS \"episode_number!\",\n               e.display_absolute_number AS absolute_number,\n               (SELECT x.external_id FROM episode_external_ids x\n                WHERE x.episode_id = e.id AND x.provider = 'tvdb') AS tvdb_id,\n               (SELECT x.external_id FROM episode_external_ids x\n                WHERE x.episode_id = e.id AND x.provider = 'tmdb') AS tmdb_id,\n               e.episode_file_id, e.images, e.ratings\n        FROM episodes e\n        WHERE e.display_season_number IS NOT NULL\n          AND ($1::int4[] IS NULL OR e.series_id = ANY($1))\n          AND ($2::int4 IS NULL OR e.display_season_number = $2)\n          AND ($3::int4[] IS NULL OR e.id = ANY($3))\n          AND ($4::int4 IS NULL OR e.episode_file_id = $4)\n        ORDER BY e.series_id, e.display_season_number, e.display_episode_number, e.id\n        ",
+  "query": "\n        SELECT e.id, e.series_id, e.title, e.overview, e.air_date, e.air_date_utc, e.runtime,\n               e.finale_type, e.monitored, e.last_search_time,\n               e.display_season_number AS \"season_number!\",\n               e.display_episode_number AS \"episode_number!\",\n               e.display_absolute_number AS absolute_number,\n               (SELECT x.external_id FROM episode_external_ids x\n                WHERE x.episode_id = e.id AND x.provider = 'tvdb') AS tvdb_id,\n               (SELECT x.external_id FROM episode_external_ids x\n                WHERE x.episode_id = e.id AND x.provider = 'tmdb') AS tmdb_id,\n               e.episode_file_id, e.images, e.ratings,\n               scene.season_number AS \"scene_season_number?\",\n               scene.episode_number AS \"scene_episode_number?\",\n               scene.absolute_number AS \"scene_absolute_number?\",\n               coalesce(scene.scene_source = 'extrapolated', false)\n                   AS \"unverified_scene_numbering!\"\n        FROM episodes e\n        LEFT JOIN LATERAL (\n            SELECT x.season_number, x.episode_number, x.absolute_number, x.scene_source\n            FROM ordering_entries x JOIN orderings o ON o.id = x.ordering_id\n            WHERE x.episode_id = e.id AND o.provider = 'scene' AND x.part = 0\n              AND x.scene_source IN ('mapped', 'extrapolated')\n            ORDER BY o.id LIMIT 1\n        ) scene ON true\n        WHERE e.display_season_number IS NOT NULL\n          AND ($1::int4[] IS NULL OR e.series_id = ANY($1))\n          AND ($2::int4 IS NULL OR e.display_season_number = $2)\n          AND ($3::int4[] IS NULL OR e.id = ANY($3))\n          AND ($4::int4 IS NULL OR e.episode_file_id = $4)\n        ORDER BY e.series_id, e.display_season_number, e.display_episode_number, e.id\n        ",
   "describe": {
     "columns": [
       {
@@ -190,6 +190,45 @@
             "name": "ratings"
           }
         }
+      },
+      {
+        "ordinal": 18,
+        "name": "scene_season_number?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "season_number"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "scene_episode_number?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "episode_number"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "scene_absolute_number?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "ordering_entries",
+            "name": "absolute_number"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "unverified_scene_numbering!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -218,8 +257,12 @@
       null,
       true,
       false,
-      true
+      true,
+      false,
+      false,
+      true,
+      null
     ]
   },
-  "hash": "9936bb6f7f30c9894f39f96d43f80b7415e746261dcc741e17b69899bc23df7e"
+  "hash": "2ebea970928f328a04777e01e60e028f0f87114a42cbb48d7d74f349decf9628"
 }

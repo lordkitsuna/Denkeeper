@@ -10,6 +10,7 @@ mod monitoring;
 mod ordering;
 mod pending_add;
 mod root_folder;
+mod scene_numbering;
 mod series;
 mod tag;
 mod wanted;
@@ -53,6 +54,10 @@ pub use pending_add::{
 pub use root_folder::{
     AddRootFolderError, RootFolder, delete_root_folder, insert_root_folder, root_folder,
     root_folders, series_paths,
+};
+pub use scene_numbering::{
+    OrderingNumber, SceneEntry, SceneSource, ordering_numbers, replace_scene_entries,
+    set_use_scene_numbering,
 };
 pub use series::{
     ExternalProvider, MetadataProvider, NewSeries, Series, SeriesChoices, SeriesEdit,

@@ -713,6 +713,10 @@ mod tests {
             tmdb_id: None,
             images: serde_json::Value::Array(Vec::new()),
             ratings: None,
+            scene_season_number: None,
+            scene_episode_number: None,
+            scene_absolute_number: None,
+            unverified_scene_numbering: false,
             episode_file_id: file,
         }
     }
