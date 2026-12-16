@@ -21,7 +21,8 @@ use denkeeper_parser::title_parser::parse_title;
 use serde_json::{Map, Value, json};
 
 use crate::import::import_decision::{FileDecision, ImportContext, Outcome, decide_file};
-use crate::import::media_files::{FoundFile, list_video_files};
+use crate::import::media_files::{FoundFile, list_other_files, list_video_files};
+use crate::import::rejected_files;
 use crate::import::scene_name;
 use crate::import::transfer::{self, Mode};
 use crate::naming_inputs;
@@ -74,6 +75,57 @@ async fn block(
     Ok(false)
 }
 
+/// Upstream's `ProcessRejectedDownloadClientFiles`, when a download has
+/// no videos to import: a dangerous, executable or user-rejected file
+/// fails the download (`failedPending`) if the grab's indexer fails that
+/// kind, else blocks it with the reason. False when nothing was found
+/// (or the download wasn't grabbed), for the plain "no files" warning.
+/// Upstream asks the client for the files; this reads the output folder.
+async fn handle_rejected_files(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+    root: &Path,
+) -> Result<bool, sqlx::Error> {
+    let grabbed = history::grabbed_history(pool, &tracked.view.download_id).await?;
+    let Some(indexer) = grabbed
+        .first()
+        .and_then(|grab| grab.data.get("indexer")?.as_str().map(str::to_owned))
+    else {
+        return Ok(false);
+    };
+    let files = {
+        let root = root.to_path_buf();
+        tokio::task::spawn_blocking(move || list_other_files(&root))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default()
+    };
+    let settings = crate::media_settings::media_management(pool).await?;
+    let user_rejected = crate::media_settings::rejected_extensions(&settings);
+    let Some(found) = rejected_files::rejection(files.iter().map(String::as_str), &user_rejected)
+    else {
+        return Ok(false);
+    };
+    let fail_downloads = denkeeper_db::indexers::indexers(pool)
+        .await?
+        .into_iter()
+        .find(|row| row.definition.name == indexer)
+        .map(|row| rejected_files::fail_downloads(&row.definition.settings));
+    let messages = vec![StatusMessage {
+        title: tracked.view.title.clone(),
+        messages: vec![found.message.clone()],
+    }];
+    if fail_downloads.is_some_and(|fail| rejected_files::fails(found.kind, &fail)) {
+        tracing::info!(title = %tracked.view.title, reason = %found.message, "download holds a rejected file, failing it");
+        downloads::set_import_outcome(pool, tracked.id, "failedPending", "warning", &messages)
+            .await?;
+        return Ok(true);
+    }
+    block(pool, tracked, messages).await?;
+    Ok(true)
+}
+
 /// Imports one download. True when it is done (`imported`).
 ///
 /// # Errors
@@ -120,6 +172,9 @@ pub async fn import_download(
         }
     };
     if found.is_empty() {
+        if handle_rejected_files(pool, tracked, &root).await? {
+            return Ok(false);
+        }
         let message = format!(
             "No files found are eligible for import in {}",
             root.display()

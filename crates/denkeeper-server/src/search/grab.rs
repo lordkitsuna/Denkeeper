@@ -7,13 +7,14 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+use denkeeper_db::blocklist::NewBlocklist;
 use denkeeper_db::downloads::{self, DownloadClientRow, Grab};
 use denkeeper_db::history::NewHistory;
 use denkeeper_db::indexers;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{
-    AddRequest, DownloadSource, SeedGoal, fetch_nzb, fetch_torrent, info_hash_from_magnet,
-    info_hash_from_torrent, validate_nzb,
+    AddRequest, DownloadSource, SeedGoal, fetch_nzb, fetch_torrent, file_names_from_torrent,
+    info_hash_from_magnet, info_hash_from_torrent, validate_nzb,
 };
 use denkeeper_indexers::NewznabSettings;
 use denkeeper_parser::language::Language;
@@ -22,6 +23,7 @@ use serde_json::{Map, Value, json};
 use denkeeper_notifications::{Event, Notice, NoticeDownload, NoticeRelease};
 
 use crate::client_cache;
+use crate::import::rejected_files;
 use crate::notifications::notice_builder;
 use crate::search::release_search::ReleaseDecision;
 
@@ -128,6 +130,9 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
                 DownloadSource::Nzb(_) => unreachable!("torrents only here"),
             }
             .map_err(|error| GrabError::Release(error.to_string()))?;
+            if let DownloadSource::TorrentFile(data) = &source {
+                check_torrent_files(pool, request, data, &hash).await?;
+            }
             (source, hash, format!("{title}.torrent"))
         };
     let series_tag_labels = denkeeper_db::library::tags(pool)
@@ -180,6 +185,67 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
         "All '{protocol}' download clients failed: {}",
         failures.join("; ")
     )))
+}
+
+/// Upstream's `ValidateTorrentFileExtensions` (D95): a torrent file whose
+/// files the indexer's `failDownloads` rejects is blocklisted (source
+/// `TorrentFileValidation`) and not sent. A torrent whose file list
+/// doesn't read goes on, as upstream.
+async fn check_torrent_files(
+    pool: &PgPool,
+    request: &GrabRequest,
+    data: &[u8],
+    hash: &str,
+) -> Result<(), GrabError> {
+    let decision = &request.decision;
+    let Some(indexer) = indexers::indexer(pool, decision.indexer_id).await? else {
+        return Ok(());
+    };
+    let fail_downloads = rejected_files::fail_downloads(&indexer.definition.settings);
+    if fail_downloads.is_empty() {
+        return Ok(());
+    }
+    let names = match file_names_from_torrent(data) {
+        Ok(names) => names,
+        Err(error) => {
+            tracing::warn!(title = %decision.release.title, %error, "torrent file list unreadable, skipping file extension check");
+            return Ok(());
+        }
+    };
+    let settings = crate::media_settings::media_management(pool).await?;
+    let user_rejected = crate::media_settings::rejected_extensions(&settings);
+    let Some(message) = rejected_files::torrent_rejection(&names, &fail_downloads, &user_rejected)
+    else {
+        return Ok(());
+    };
+    tracing::warn!(title = %decision.release.title, %message, "torrent rejected, blocklisting the release");
+    let release = &decision.release;
+    let parsed = decision.parsed.as_ref();
+    let blocked = NewBlocklist {
+        series_id: request.series_id,
+        episode_ids: request.episode_ids.clone(),
+        source_title: release.title.clone(),
+        quality: parsed.map_or_else(|| json!({}), |parsed| json!(parsed.quality)),
+        languages: if decision.languages.is_empty() {
+            json!([Language::UNKNOWN])
+        } else {
+            json!(decision.languages)
+        },
+        published_date: Some(release.publish_date),
+        size: Some(release.size),
+        protocol: release.protocol.as_str().to_owned(),
+        indexer: Some(decision.indexer.clone()),
+        indexer_flags: release.indexer_flags.0,
+        release_type: parsed.map(|parsed| {
+            crate::import::import_download::release_type_name(parsed.release_type()).to_owned()
+        }),
+        message: Some(message.clone()),
+        source: Some("TorrentFileValidation".to_owned()),
+        torrent_info_hash: Some(hash.to_owned()),
+    };
+    let mut connection = pool.acquire().await?;
+    blocked.insert(&mut connection).await?;
+    Err(GrabError::Release(message))
 }
 
 /// Upstream's `GetDownloadClients`: the user's pick; else the indexer's
