@@ -1395,3 +1395,9 @@ Tests: the XML, `.plexmatch` and file names, recognising their files, and
 writing all of them for a series with a cover, a season poster and a
 still, following a rename and switching from Roksbox to WDTV. Gotcha G5
 (new migrations need the migrator rebuilt).
+
+## 2026-12-16: Settings options pages (cloud session)
+Indexers, Download Clients and Media Management get Options pages, and
+Settings > UI is built (D92). Tests: posted values over saved ones,
+choices shown, and through the pages: a refused save shown by its field,
+saves reaching each settings resource.

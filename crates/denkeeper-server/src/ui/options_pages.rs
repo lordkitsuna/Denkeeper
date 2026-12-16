@@ -1,0 +1,785 @@
+//! The options sections of Settings (D92): Indexers > Options, Download
+//! Clients > Options, Media Management > Options and the UI page, each a
+//! form over its `/api/v5/settings/...` resource. Upstream:
+//! `frontend/src/Settings/{Indexers,DownloadClients}/Options`,
+//! `Settings/MediaManagement` and `Settings/UI`, with their English labels.
+
+use askama::Template;
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::{Query, State};
+use axum::http::{Method, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::client_info::ClientInfo;
+use crate::ui::api_client::ApiCallError;
+use crate::ui::delay_profile_pages::{field, posted};
+use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::ui_access::Viewer;
+use crate::ui::ui_state::UiState;
+
+/// How a setting is edited.
+#[derive(Debug, Clone, Copy)]
+enum Kind {
+    Toggle,
+    /// A whole number, with its unit.
+    Number(&'static str),
+    /// A number with decimals (a percentage).
+    Decimal(&'static str),
+    Text,
+    /// Choices: the API's value and the label.
+    Select(&'static [(&'static str, &'static str)]),
+    /// Choices whose API values are numbers.
+    NumberSelect(&'static [(i64, &'static str)]),
+}
+
+/// One setting: its API name, label, help and kind.
+struct Setting {
+    name: &'static str,
+    label: &'static str,
+    help: &'static str,
+    kind: Kind,
+}
+
+const fn setting(
+    name: &'static str,
+    label: &'static str,
+    help: &'static str,
+    kind: Kind,
+) -> Setting {
+    Setting {
+        name,
+        label,
+        help,
+        kind,
+    }
+}
+
+/// A group of settings under a heading.
+struct Group {
+    title: &'static str,
+    settings: &'static [Setting],
+}
+
+/// One settings resource with its page.
+struct Section {
+    title: &'static str,
+    /// Where the page is, under the URL base.
+    page: &'static str,
+    /// The page it belongs to, for the sidebar and the way back.
+    parent: &'static str,
+    api: &'static str,
+    groups: &'static [Group],
+}
+
+const INDEXER_OPTIONS: Section = Section {
+    title: "Indexer Options",
+    page: "/settings/indexers/options",
+    parent: "/settings/indexers",
+    api: "/api/v5/settings/indexer",
+    groups: &[Group {
+        title: "Options",
+        settings: &[
+            setting(
+                "minimumAge",
+                "Minimum Age",
+                "Usenet only: Minimum age in minutes of NZBs before they are grabbed. Use this to give new releases time to propagate to your usenet provider.",
+                Kind::Number("minutes"),
+            ),
+            setting(
+                "retention",
+                "Retention",
+                "Usenet only: Set to zero to set for unlimited retention",
+                Kind::Number("days"),
+            ),
+            setting(
+                "maximumSize",
+                "Maximum Size",
+                "Maximum size for a release to be grabbed in MB. Set to zero to set to unlimited",
+                Kind::Number("MB"),
+            ),
+            setting(
+                "rssSyncInterval",
+                "RSS Sync Interval",
+                "Interval in minutes. Set to zero to disable (this will stop all automatic release grabbing)",
+                Kind::Number("minutes"),
+            ),
+        ],
+    }],
+};
+
+const DOWNLOAD_CLIENT_OPTIONS: Section = Section {
+    title: "Download Client Options",
+    page: "/settings/downloadclients/options",
+    parent: "/settings/downloadclients",
+    api: "/api/v5/settings/downloadclient",
+    groups: &[
+        Group {
+            title: "Completed Download Handling",
+            settings: &[
+                setting(
+                    "enableCompletedDownloadHandling",
+                    "Enable",
+                    "Automatically import completed downloads from download client",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "downloadClientWorkingFolders",
+                    "Download Client Working Folders",
+                    "Files under folders whose name starts with one of these (separated by |) aren't imported yet: the client is still unpacking them.",
+                    Kind::Text,
+                ),
+            ],
+        },
+        Group {
+            title: "Failed Download Handling",
+            settings: &[
+                setting(
+                    "autoRedownloadFailed",
+                    "Redownload Failed",
+                    "Automatically search for and attempt to download a different release",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "autoRedownloadFailedFromInteractiveSearch",
+                    "Redownload Failed from Interactive Search",
+                    "Automatically search for and attempt to download a different release when failed release was grabbed from interactive search",
+                    Kind::Toggle,
+                ),
+            ],
+        },
+    ],
+};
+
+const PROPERS: &[(&str, &str)] = &[
+    ("preferAndUpgrade", "Prefer and Upgrade"),
+    ("doNotUpgrade", "Do not Upgrade Automatically"),
+    ("doNotPrefer", "Do not Prefer"),
+];
+const EPISODE_TITLE_REQUIRED: &[(&str, &str)] = &[
+    ("always", "Always"),
+    ("bulkSeasonReleases", "Only for Bulk Season Releases"),
+    ("never", "Never"),
+];
+const RESCAN_AFTER_REFRESH: &[(&str, &str)] = &[
+    ("always", "Always"),
+    ("afterManual", "After Manual Refresh"),
+    ("never", "Never"),
+];
+const FILE_DATE: &[(&str, &str)] = &[
+    ("none", "None"),
+    ("localAirDate", "Local Air Date"),
+    ("utcAirDate", "UTC Air Date"),
+];
+const SEASON_PACK_UPGRADE: &[(&str, &str)] = &[
+    ("all", "All episodes"),
+    ("threshold", "Threshold percentage"),
+    ("any", "Any episode"),
+];
+
+const MEDIA_MANAGEMENT_OPTIONS: Section = Section {
+    title: "Media Management Options",
+    page: "/settings/mediamanagement/options",
+    parent: "/settings/mediamanagement",
+    api: "/api/v5/settings/mediamanagement",
+    groups: &[
+        Group {
+            title: "Folders",
+            settings: &[
+                setting(
+                    "createEmptySeriesFolders",
+                    "Create Empty Series Folders",
+                    "Create missing series folders during disk scan",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "deleteEmptyFolders",
+                    "Delete Empty Folders",
+                    "Delete empty series and season folders during disk scan and when episode files are deleted",
+                    Kind::Toggle,
+                ),
+            ],
+        },
+        Group {
+            title: "Importing",
+            settings: &[
+                setting(
+                    "episodeTitleRequired",
+                    "Episode Title Required",
+                    "Prevent importing for up to 48 hours if the episode title is in the naming format and the episode title is TBA",
+                    Kind::Select(EPISODE_TITLE_REQUIRED),
+                ),
+                setting(
+                    "skipFreeSpaceCheckWhenImporting",
+                    "Skip Free Space Check",
+                    "Use when the root folder's free space can't be detected",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "minimumFreeSpaceWhenImporting",
+                    "Minimum Free Space",
+                    "Prevent import if it would leave less than this amount of disk space available",
+                    Kind::Number("MB"),
+                ),
+                setting(
+                    "copyUsingHardlinks",
+                    "Use Hardlinks instead of Copy",
+                    "Hardlinks let torrents keep seeding without taking extra space",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "useScriptImport",
+                    "Import Using Script",
+                    "Copy files for importing using a script (ex. for transcoding)",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "scriptImportPath",
+                    "Import Script Path",
+                    "The path to the script to use for importing",
+                    Kind::Text,
+                ),
+                setting(
+                    "importExtraFiles",
+                    "Import Extra Files",
+                    "Import matching extra files (subtitles, nfo, etc) after importing an episode file",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "extraFileExtensions",
+                    "Import Extra Files Extensions",
+                    "Comma separated list of extra files to import (.nfo will be imported as .nfo-orig)",
+                    Kind::Text,
+                ),
+            ],
+        },
+        Group {
+            title: "File Management",
+            settings: &[
+                setting(
+                    "autoUnmonitorPreviouslyDownloadedEpisodes",
+                    "Unmonitor Deleted Episodes",
+                    "Episodes deleted from disk are automatically unmonitored",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "downloadPropersAndRepacks",
+                    "Propers and Repacks",
+                    "Whether to automatically upgrade to Propers/Repacks",
+                    Kind::Select(PROPERS),
+                ),
+                setting(
+                    "enableMediaInfo",
+                    "Analyse video files",
+                    "Extract video information such as resolution, runtime and codec information from files",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "rescanAfterRefresh",
+                    "Rescan Series Folder after Refresh",
+                    "Rescan the series folder after refreshing the series",
+                    Kind::Select(RESCAN_AFTER_REFRESH),
+                ),
+                setting(
+                    "fileDate",
+                    "Change File Date",
+                    "Change file date on import/rescan",
+                    Kind::Select(FILE_DATE),
+                ),
+                setting(
+                    "recycleBin",
+                    "Recycling Bin",
+                    "Episode files will go here when deleted instead of being permanently deleted",
+                    Kind::Text,
+                ),
+                setting(
+                    "recycleBinCleanupDays",
+                    "Recycling Bin Cleanup",
+                    "Set to 0 to disable automatic cleanup",
+                    Kind::Number("days"),
+                ),
+                setting(
+                    "userRejectedExtensions",
+                    "Rejected File Extensions",
+                    "Comma separated list of file extensions that should be rejected",
+                    Kind::Text,
+                ),
+                setting(
+                    "skipFreeSpaceCheckWhenGrabbing",
+                    "Skip Free Space Check When Grabbing",
+                    "Grab releases without checking that the root folder has room for them",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "seasonPackUpgrade",
+                    "Season Pack Upgrade",
+                    "When a season pack may replace the files already there",
+                    Kind::Select(SEASON_PACK_UPGRADE),
+                ),
+                setting(
+                    "seasonPackUpgradeThreshold",
+                    "Season Pack Upgrade Threshold",
+                    "With \"Threshold percentage\": the share of the season's episodes the pack must upgrade",
+                    Kind::Decimal("%"),
+                ),
+            ],
+        },
+        Group {
+            title: "Permissions",
+            settings: &[
+                setting(
+                    "setPermissionsLinux",
+                    "Set Permissions",
+                    "Should chmod be run when files are imported/renamed?",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "chmodFolder",
+                    "chmod Folder",
+                    "Octal, applied during import/rename to media folders and files (without execute bits)",
+                    Kind::Text,
+                ),
+                setting(
+                    "chownGroup",
+                    "chown Group",
+                    "Group name or gid. Use gid for remote file systems.",
+                    Kind::Text,
+                ),
+            ],
+        },
+    ],
+};
+
+const FIRST_DAY: &[(i64, &str)] = &[(0, "Sunday"), (1, "Monday")];
+const WEEK_COLUMN: &[(&str, &str)] = &[
+    ("ddd M/D", "Tue 3/25"),
+    ("ddd MM/DD", "Tue 03/25"),
+    ("ddd D/M", "Tue 25/3"),
+    ("ddd DD/MM", "Tue 25/03"),
+];
+const SHORT_DATE: &[(&str, &str)] = &[
+    ("MMM D YYYY", "Mar 25 2014"),
+    ("DD MMM YYYY", "25 Mar 2014"),
+    ("MM/D/YYYY", "03/25/2014"),
+    ("MM/DD/YYYY", "03/25/2014"),
+    ("DD/MM/YYYY", "25/03/2014"),
+    ("YYYY-MM-DD", "2014-03-25"),
+];
+const LONG_DATE: &[(&str, &str)] = &[
+    ("dddd, MMMM D YYYY", "Tuesday, March 25 2014"),
+    ("dddd, D MMMM YYYY", "Tuesday, 25 March 2014"),
+];
+const TIME_FORMAT: &[(&str, &str)] = &[("h(:mm)a", "5pm/5:30pm"), ("HH:mm", "17:00/17:30")];
+const THEMES: &[(&str, &str)] = &[("auto", "Auto"), ("light", "Light"), ("dark", "Dark")];
+const HEADER_COLORS: &[(&str, &str)] = &[("fullColor", "Full Color"), ("gradient", "Gradient")];
+
+const UI_SETTINGS: Section = Section {
+    title: "UI",
+    page: "/settings/ui",
+    parent: "/settings/ui",
+    api: "/api/v5/settings/ui",
+    groups: &[
+        Group {
+            title: "Calendar",
+            settings: &[
+                setting(
+                    "firstDayOfWeek",
+                    "First Day of Week",
+                    "",
+                    Kind::NumberSelect(FIRST_DAY),
+                ),
+                setting(
+                    "calendarWeekColumnHeader",
+                    "Week Column Header",
+                    "Shown above each column when week is the active view",
+                    Kind::Select(WEEK_COLUMN),
+                ),
+            ],
+        },
+        Group {
+            title: "Dates",
+            settings: &[
+                setting(
+                    "shortDateFormat",
+                    "Short Date Format",
+                    "",
+                    Kind::Select(SHORT_DATE),
+                ),
+                setting(
+                    "longDateFormat",
+                    "Long Date Format",
+                    "",
+                    Kind::Select(LONG_DATE),
+                ),
+                setting("timeFormat", "Time Format", "", Kind::Select(TIME_FORMAT)),
+                setting(
+                    "timeZone",
+                    "Time Zone",
+                    "An IANA name (America/Los_Angeles); empty for the server's",
+                    Kind::Text,
+                ),
+                setting(
+                    "showRelativeDates",
+                    "Show Relative Dates",
+                    "Show relative (Today/Yesterday/etc) or absolute dates",
+                    Kind::Toggle,
+                ),
+            ],
+        },
+        Group {
+            title: "Style",
+            settings: &[
+                setting(
+                    "theme",
+                    "Theme",
+                    "For apps that read it: this UI is dark only (Ember, D86)",
+                    Kind::Select(THEMES),
+                ),
+                setting(
+                    "enableColorImpairedMode",
+                    "Enable Color-Impaired Mode",
+                    "Altered style to allow color-impaired users to better distinguish color coded information",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "headerColor",
+                    "Header Color",
+                    "For apps that read it",
+                    Kind::Select(HEADER_COLORS),
+                ),
+            ],
+        },
+    ],
+};
+
+/// A setting as the template shows it.
+struct Shown {
+    name: &'static str,
+    label: &'static str,
+    help: &'static str,
+    /// `toggle`, `number`, `text` or `select`.
+    control: &'static str,
+    unit: &'static str,
+    /// Step for numbers: `1`, or `any` with decimals.
+    step: &'static str,
+    value: String,
+    checked: bool,
+    /// Value, label, whether chosen.
+    options: Vec<(String, &'static str, bool)>,
+    error: Option<String>,
+}
+
+struct ShownGroup {
+    title: &'static str,
+    settings: Vec<Shown>,
+}
+
+#[derive(Template)]
+#[template(path = "settings_options.html")]
+struct OptionsPage {
+    frame: PageFrame,
+    action: String,
+    back: Option<String>,
+    notice: Option<&'static str>,
+    error: Option<String>,
+    groups: Vec<ShownGroup>,
+}
+
+fn text_of(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn shown(section: &Section, saved: &Value, errors: &[(String, String)]) -> Vec<ShownGroup> {
+    section
+        .groups
+        .iter()
+        .map(|group| ShownGroup {
+            title: group.title,
+            settings: group
+                .settings
+                .iter()
+                .map(|setting| {
+                    let value = &saved[setting.name];
+                    let (control, unit, step, options) = match setting.kind {
+                        Kind::Toggle => ("toggle", "", "1", Vec::new()),
+                        Kind::Number(unit) => ("number", unit, "1", Vec::new()),
+                        Kind::Decimal(unit) => ("number", unit, "any", Vec::new()),
+                        Kind::Text => ("text", "", "1", Vec::new()),
+                        Kind::Select(choices) => (
+                            "select",
+                            "",
+                            "1",
+                            choices
+                                .iter()
+                                .map(|(key, label)| {
+                                    ((*key).to_owned(), *label, value.as_str() == Some(key))
+                                })
+                                .collect(),
+                        ),
+                        Kind::NumberSelect(choices) => (
+                            "select",
+                            "",
+                            "1",
+                            choices
+                                .iter()
+                                .map(|(key, label)| {
+                                    (key.to_string(), *label, value.as_i64() == Some(*key))
+                                })
+                                .collect(),
+                        ),
+                    };
+                    Shown {
+                        name: setting.name,
+                        label: setting.label,
+                        help: setting.help,
+                        control,
+                        unit,
+                        step,
+                        value: text_of(value),
+                        checked: value.as_bool() == Some(true),
+                        options,
+                        error: errors
+                            .iter()
+                            .find(|(property, _)| property.eq_ignore_ascii_case(setting.name))
+                            .map(|(_, message)| message.clone()),
+                    }
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OptionsQuery {
+    notice: Option<String>,
+}
+
+async fn render(
+    ui: &UiState,
+    viewer: &Viewer,
+    section: &Section,
+    shown_values: &Value,
+    notice: Option<&'static str>,
+    errors: &[(String, String)],
+    unplaced: Option<String>,
+) -> Response {
+    let page = OptionsPage {
+        frame: PageFrame::new(ui, viewer, section.title, section.parent),
+        action: format!("{}{}", ui.url_base, section.page),
+        back: (section.page != section.parent)
+            .then(|| format!("{}{}", ui.url_base, section.parent)),
+        notice,
+        error: unplaced,
+        groups: shown(section, shown_values, errors),
+    };
+    let status = if errors.is_empty() {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    page_frame::render(&page, status)
+}
+
+async fn show(ui: &UiState, viewer: &Viewer, section: &Section, query: &OptionsQuery) -> Response {
+    let saved: Value = match ui.api().get(section.api).await {
+        Ok(saved) => saved,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let notice = (query.notice.as_deref() == Some("saved")).then_some("Settings saved.");
+    render(ui, viewer, section, &saved, notice, &[], None).await
+}
+
+/// The saved resource with the posted values over it: an unticked box
+/// isn't posted, so a toggle missing from the form is off.
+fn merged(section: &Section, mut saved: Value, posted: &[(String, String)]) -> Value {
+    for setting in section.groups.iter().flat_map(|group| group.settings) {
+        let posted_text = field(posted, setting.name).map(str::trim);
+        saved[setting.name] = match setting.kind {
+            Kind::Toggle => json!(posted_text.is_some()),
+            Kind::Number(_) | Kind::NumberSelect(_) => match posted_text {
+                Some(text) => text
+                    .parse::<i64>()
+                    .map_or_else(|_| json!(text), |number| json!(number)),
+                None => continue,
+            },
+            Kind::Decimal(_) => match posted_text {
+                Some(text) => text
+                    .parse::<f64>()
+                    .map_or_else(|_| json!(text), |number| json!(number)),
+                None => continue,
+            },
+            Kind::Text | Kind::Select(_) => match posted_text {
+                Some(text) => json!(text),
+                None => continue,
+            },
+        };
+    }
+    saved
+}
+
+async fn save(
+    ui: &UiState,
+    viewer: &Viewer,
+    client: &ClientInfo,
+    section: &Section,
+    body: &Bytes,
+) -> Response {
+    let saved: Value = match ui.api().get(section.api).await {
+        Ok(saved) => saved,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let id = saved["id"].as_i64().unwrap_or(1);
+    let changed = merged(section, saved, &posted(body));
+    match ui
+        .api()
+        .send(
+            Method::PUT,
+            &format!("{}/{id}", section.api),
+            Some(&changed),
+            Some(client),
+        )
+        .await
+    {
+        Ok(_) => {
+            Redirect::to(&format!("{}{}?notice=saved", ui.url_base, section.page)).into_response()
+        }
+        Err(ApiCallError::Validation(failures)) => {
+            let errors: Vec<(String, String)> = failures
+                .into_iter()
+                .map(|failure| (failure.property, failure.message))
+                .collect();
+            let known = |property: &str| {
+                section
+                    .groups
+                    .iter()
+                    .flat_map(|group| group.settings)
+                    .any(|setting| setting.name.eq_ignore_ascii_case(property))
+            };
+            let unplaced: Vec<&str> = errors
+                .iter()
+                .filter(|(property, _)| !known(property))
+                .map(|(_, message)| message.as_str())
+                .collect();
+            let unplaced = (!unplaced.is_empty()).then(|| unplaced.join(" "));
+            render(ui, viewer, section, &changed, None, &errors, unplaced).await
+        }
+        Err(error @ ApiCallError::Refused { .. }) => {
+            render(
+                ui,
+                viewer,
+                section,
+                &changed,
+                None,
+                &[],
+                Some(error.summary()),
+            )
+            .await
+        }
+        Err(error) => page_frame::server_error(&error),
+    }
+}
+
+macro_rules! options_routes {
+    ($show:ident, $save:ident, $section:expr, $doc:literal) => {
+        #[doc = concat!("`GET ", $doc, "`.")]
+        pub async fn $show(
+            State(ui): State<UiState>,
+            Extension(viewer): Extension<Viewer>,
+            Query(query): Query<OptionsQuery>,
+        ) -> Response {
+            show(&ui, &viewer, &$section, &query).await
+        }
+
+        #[doc = concat!("`POST ", $doc, "`: saved through the API, its errors shown.")]
+        pub async fn $save(
+            State(ui): State<UiState>,
+            Extension(viewer): Extension<Viewer>,
+            Extension(client): Extension<ClientInfo>,
+            body: Bytes,
+        ) -> Response {
+            save(&ui, &viewer, &client, &$section, &body).await
+        }
+    };
+}
+
+options_routes!(
+    indexer_options,
+    save_indexer_options,
+    INDEXER_OPTIONS,
+    "/settings/indexers/options"
+);
+options_routes!(
+    download_client_options,
+    save_download_client_options,
+    DOWNLOAD_CLIENT_OPTIONS,
+    "/settings/downloadclients/options"
+);
+options_routes!(
+    media_management_options,
+    save_media_management_options,
+    MEDIA_MANAGEMENT_OPTIONS,
+    "/settings/mediamanagement/options"
+);
+options_routes!(ui_settings, save_ui_settings, UI_SETTINGS, "/settings/ui");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn posted_values_go_over_the_saved_ones() {
+        let saved = json!({"id": 1, "enableCompletedDownloadHandling": true,
+            "autoRedownloadFailed": true, "downloadClientWorkingFolders": "_UNPACK_|_FAILED_",
+            "autoRedownloadFailedFromInteractiveSearch": true});
+        let posted = vec![
+            ("autoRedownloadFailed".to_owned(), "on".to_owned()),
+            (
+                "downloadClientWorkingFolders".to_owned(),
+                " _UNPACK_ ".to_owned(),
+            ),
+        ];
+        let changed = merged(&DOWNLOAD_CLIENT_OPTIONS, saved, &posted);
+        assert_eq!(
+            changed["enableCompletedDownloadHandling"], false,
+            "unticked"
+        );
+        assert_eq!(changed["autoRedownloadFailed"], true);
+        assert_eq!(changed["downloadClientWorkingFolders"], "_UNPACK_");
+        assert_eq!(changed["id"], 1);
+
+        let numbers = merged(
+            &INDEXER_OPTIONS,
+            json!({"retention": 0}),
+            &[
+                ("retention".to_owned(), "30".to_owned()),
+                ("maximumSize".to_owned(), "x".to_owned()),
+            ],
+        );
+        assert_eq!(numbers["retention"], 30);
+        assert_eq!(numbers["maximumSize"], "x", "left for the API to refuse");
+    }
+
+    #[test]
+    fn choices_show_the_saved_one() {
+        let groups = shown(
+            &UI_SETTINGS,
+            &json!({"firstDayOfWeek": 1, "theme": "dark"}),
+            &[],
+        );
+        let day = &groups[0].settings[0];
+        assert_eq!(day.options[1], ("1".to_owned(), "Monday", true));
+        let theme = &groups[2].settings[0];
+        assert!(
+            theme
+                .options
+                .iter()
+                .any(|(key, _, chosen)| key == "dark" && *chosen)
+        );
+    }
+}

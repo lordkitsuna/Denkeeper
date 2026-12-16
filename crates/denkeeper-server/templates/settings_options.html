@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>{{ frame.title }}</h1>{% if let Some(back) = back %}<span class="toolbar-gap"></span><a class="tool-button" href="{{ back }}">Back</a>{% endif %}</div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+  <form action="{{ action }}" method="post">
+    {% for group in groups %}
+    <section class="settings-section form-page">
+      <h2>{{ group.title }}</h2>
+      {% for setting in group.settings %}
+      {% if setting.control == "toggle" %}
+      <label class="checkbox"><input type="checkbox" name="{{ setting.name }}" value="on"{% if setting.checked %} checked{% endif %}> {{ setting.label }}</label>
+      {% if !setting.help.is_empty() %}<p class="help field-help">{{ setting.help }}</p>{% endif %}
+      {% if let Some(error) = setting.error %}<p class="danger-text field-help">{{ error }}</p>{% endif %}
+      {% else %}
+      <div class="field">
+        <label for="{{ setting.name }}">{{ setting.label }}{% if !setting.unit.is_empty() %} <span class="muted">({{ setting.unit }})</span>{% endif %}</label>
+        {% if setting.control == "select" %}
+        <select id="{{ setting.name }}" name="{{ setting.name }}">
+          {% for (value, label, chosen) in setting.options %}<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        {% else if setting.control == "number" %}
+        <input id="{{ setting.name }}" type="number" step="{{ setting.step }}" name="{{ setting.name }}" value="{{ setting.value }}">
+        {% else %}
+        <input id="{{ setting.name }}" type="text" name="{{ setting.name }}" value="{{ setting.value }}">
+        {% endif %}
+        {% if !setting.help.is_empty() %}<span class="help">{{ setting.help }}</span>{% endif %}
+        {% if let Some(error) = setting.error %}<span class="danger-text">{{ error }}</span>{% endif %}
+      </div>
+      {% endif %}
+      {% endfor %}
+    </section>
+    {% endfor %}
+    <div class="form-actions form-page"><button class="button primary" type="submit">Save</button></div>
+  </form>
+</div>
+{% endblock %}

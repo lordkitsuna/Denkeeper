@@ -181,7 +181,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `release_profile_pages.rs` (release profiles; D40),
     `remote_path_pages.rs` (remote path mappings; D41), `exclusion_pages.rs`
     (import list exclusions; D46), `list_sync_pages.rs` (the list sync
-    options and Sync Now; D47), `naming_form.rs`
+    options and Sync Now; D47), `options_pages.rs` (the indexer, download
+    client and media management options and the UI page; D92), `naming_form.rs`
     (the Episode Naming section; D42), `series_organize_page.rs` (Organize;
     D44),
     `custom_format_pages.rs` (formats and their conditions),

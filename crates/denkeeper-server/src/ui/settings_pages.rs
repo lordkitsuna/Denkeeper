@@ -56,7 +56,7 @@ pub async fn index(State(ui): State<UiState>, Extension(viewer): Extension<Viewe
         (
             "Media Management",
             "/settings/mediamanagement",
-            "Root folders",
+            "Root folders, naming and file handling",
         ),
         ("Profiles", "/settings/profiles", "Quality profiles"),
         ("Quality", "/settings/quality", "Quality sizes"),
@@ -95,6 +95,7 @@ pub async fn index(State(ui): State<UiState>, Extension(viewer): Extension<Viewe
             "/settings/general",
             "Sign-in, account and API key",
         ),
+        ("UI", "/settings/ui", "Dates, times and calendar"),
         (
             "Import from Sonarr",
             "/settings/import",
@@ -118,6 +119,8 @@ pub async fn index(State(ui): State<UiState>, Extension(viewer): Extension<Viewe
 struct MediaManagementPage {
     frame: PageFrame,
     action: String,
+    /// Media Management > Options (D92).
+    options: String,
     notice: Option<&'static str>,
     error: Option<String>,
     path: String,
@@ -188,6 +191,7 @@ async fn media_management_render(
         naming,
         frame: PageFrame::new(ui, viewer, "Media Management", "/settings/mediamanagement"),
         action: format!("{}/settings/mediamanagement/rootfolder", ui.url_base),
+        options: format!("{}/settings/mediamanagement/options", ui.url_base),
         notice,
         error,
         path,
