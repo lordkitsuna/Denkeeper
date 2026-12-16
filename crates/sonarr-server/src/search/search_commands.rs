@@ -594,6 +594,8 @@ fn counts_as_aired(episode: &EpisodeView, season: &[&EpisodeView], now: DateTime
 
 #[cfg(test)]
 mod tests {
+    use sonarr_db::library::SeriesSearchInfo;
+
     use super::*;
 
     fn episode(number: i32, aired_days_ago: Option<i64>) -> EpisodeView {
@@ -621,6 +623,116 @@ mod tests {
             unverified_scene_numbering: false,
             episode_file_id: None,
         }
+    }
+
+    fn series(series_type: SeriesType) -> SeriesSearchInfo {
+        SeriesSearchInfo {
+            id: 1,
+            title: "Show".to_owned(),
+            series_type,
+            tags: Vec::new(),
+            alternate_titles: Vec::new(),
+            tvdb_id: Some(70001),
+            tmdb_id: None,
+            tvrage_id: None,
+            tvmaze_id: None,
+            imdb_id: None,
+            quality_profile_id: 1,
+            runtime: 0,
+            monitored: true,
+            original_language: None,
+            year: None,
+        }
+    }
+
+    /// Episode `number` of season 1, which XEM puts at `scene`.
+    fn scene(number: i32, scene: Option<(i32, i32, i32)>) -> EpisodeView {
+        let mut episode = episode(number, Some(10));
+        if let Some((season, number, absolute)) = scene {
+            episode.scene_season_number = Some(season);
+            episode.scene_episode_number = Some(number);
+            episode.scene_absolute_number = Some(absolute);
+        }
+        episode.absolute_number = Some(number);
+        episode
+    }
+
+    #[test]
+    fn searches_use_scene_numbers_where_xem_has_them() {
+        let standard = series(SeriesType::Standard);
+        let mapped = scene(3, Some((2, 1, 3)));
+        let searches = episode_searches(&standard, &mapped).unwrap();
+        assert_eq!(
+            searches[0].criteria.kind,
+            SearchKind::SingleEpisode {
+                season: 2,
+                episode: 1
+            }
+        );
+        let plain = scene(2, None);
+        assert_eq!(
+            episode_searches(&standard, &plain).unwrap()[0]
+                .criteria
+                .kind,
+            SearchKind::SingleEpisode {
+                season: 1,
+                episode: 2
+            }
+        );
+        let anime = series(SeriesType::Anime);
+        assert_eq!(
+            episode_searches(&anime, &scene(4, Some((2, 2, 14)))).unwrap()[0]
+                .criteria
+                .kind,
+            SearchKind::AnimeEpisode {
+                absolute: 14,
+                season: 2,
+                episode: 2
+            }
+        );
+
+        // XEM splits season 1: one search per scene season, each for its
+        // own episodes; a lone episode is searched as itself.
+        let season = [
+            scene(1, Some((1, 1, 1))),
+            scene(2, Some((1, 2, 2))),
+            scene(3, Some((2, 1, 3))),
+        ];
+        let searches = season_searches(&standard, &season);
+        let kinds: Vec<(&SearchKind, &[i32])> = searches
+            .iter()
+            .map(|search| (&search.criteria.kind, search.episode_ids.as_slice()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (&SearchKind::Season { season: 1 }, &[1, 2][..]),
+                (
+                    &SearchKind::SingleEpisode {
+                        season: 2,
+                        episode: 1
+                    },
+                    &[3][..]
+                ),
+            ]
+        );
+        let anime_seasons: Vec<SearchKind> = season_searches(&anime, &season)
+            .into_iter()
+            .map(|search| search.criteria.kind)
+            .collect();
+        assert_eq!(
+            anime_seasons,
+            [
+                SearchKind::AnimeSeason {
+                    season: 1,
+                    packs_first: false
+                },
+                SearchKind::AnimeSeason {
+                    season: 2,
+                    packs_first: false
+                },
+            ]
+        );
     }
 
     #[test]

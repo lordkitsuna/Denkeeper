@@ -292,7 +292,25 @@ pub async fn run_search(
         .collect()
 }
 
-/// Upstream's `EpisodeSearch` branching, without scene numbering.
+/// The numbers indexers know an episode by: XEM's scene numbers where
+/// there are some, else the display ordering's (upstream's
+/// `SceneSeasonNumber ?? SeasonNumber`; D78).
+fn search_season(episode: &EpisodeView) -> i32 {
+    episode.scene_season_number.unwrap_or(episode.season_number)
+}
+
+fn search_episode(episode: &EpisodeView) -> i32 {
+    episode
+        .scene_episode_number
+        .unwrap_or(episode.episode_number)
+}
+
+fn search_absolute(episode: &EpisodeView) -> Option<i32> {
+    episode.scene_absolute_number.or(episode.absolute_number)
+}
+
+/// Upstream's `EpisodeSearch` branching, by scene numbers where XEM has
+/// them (D78).
 pub fn episode_searches(
     series: &SeriesSearchInfo,
     episode: &EpisodeView,
@@ -309,27 +327,43 @@ pub fn episode_searches(
                 .ok_or_else(|| SearchError::Failed("Air date is missing".to_owned()))?;
             Ok(vec![one(SearchKind::DailyEpisode { air_date })])
         }
-        SeriesType::Anime if episode.season_number == 0 && episode.absolute_number.is_none() => {
+        SeriesType::Anime if episode.season_number == 0 && search_absolute(episode).is_none() => {
             Ok(special_searches(series, std::slice::from_ref(episode)))
         }
         SeriesType::Anime => Ok(vec![one(SearchKind::AnimeEpisode {
-            absolute: episode.absolute_number.unwrap_or(0),
-            season: episode.season_number,
-            episode: episode.episode_number,
+            absolute: search_absolute(episode).unwrap_or(0),
+            season: search_season(episode),
+            episode: search_episode(episode),
         })]),
         SeriesType::Standard if episode.season_number == 0 => {
             Ok(special_searches(series, std::slice::from_ref(episode)))
         }
         SeriesType::Standard => Ok(vec![one(SearchKind::SingleEpisode {
-            season: episode.season_number,
-            episode: episode.episode_number,
+            season: search_season(episode),
+            episode: search_episode(episode),
         })]),
     }
 }
 
+/// The episodes grouped by the season indexers know them by (upstream's
+/// `GetSceneSeasonMappings`, without scene titles): one group unless XEM
+/// splits the season.
+fn scene_seasons(episodes: &[EpisodeView]) -> Vec<(i32, Vec<&EpisodeView>)> {
+    let mut groups: Vec<(i32, Vec<&EpisodeView>)> = Vec::new();
+    for episode in episodes {
+        let season = search_season(episode);
+        match groups.iter_mut().find(|(known, _)| *known == season) {
+            Some((_, group)) => group.push(episode),
+            None => groups.push((season, vec![episode])),
+        }
+    }
+    groups
+}
+
 /// Upstream's `SeasonSearch` branching: anime by season (and by episode
 /// while the season is still airing), daily by year, specials by title,
-/// one episode as itself, else the season.
+/// one episode as itself, else the season. Seasons and numbers are the
+/// scene's where XEM has them (D78).
 pub fn season_searches(series: &SeriesSearchInfo, episodes: &[EpisodeView]) -> Vec<Search> {
     let ids: Vec<i32> = episodes.iter().map(|episode| episode.id).collect();
     let season = episodes[0].season_number;
@@ -347,10 +381,14 @@ pub fn season_searches(series: &SeriesSearchInfo, episodes: &[EpisodeView]) -> V
                 .collect();
             let mut searches = Vec::new();
             if season > 0 {
-                searches.push(whole(SearchKind::AnimeSeason {
-                    season,
-                    packs_first: false,
-                }));
+                for (scene_season, _) in scene_seasons(episodes) {
+                    if scene_season > 0 {
+                        searches.push(whole(SearchKind::AnimeSeason {
+                            season: scene_season,
+                            packs_first: false,
+                        }));
+                    }
+                }
             }
             let soon = now + chrono::Duration::hours(24);
             let all_aired = episodes
@@ -362,9 +400,9 @@ pub fn season_searches(series: &SeriesSearchInfo, episodes: &[EpisodeView]) -> V
                         criteria: criteria(
                             series,
                             SearchKind::AnimeEpisode {
-                                absolute: episode.absolute_number.unwrap_or(0),
-                                season: episode.season_number,
-                                episode: episode.episode_number,
+                                absolute: search_absolute(episode).unwrap_or(0),
+                                season: search_season(episode),
+                                episode: search_episode(episode),
                             },
                         ),
                         episode_ids: ids.clone(),
@@ -387,11 +425,34 @@ pub fn season_searches(series: &SeriesSearchInfo, episodes: &[EpisodeView]) -> V
                 .collect()
         }
         SeriesType::Standard if season == 0 => special_searches(series, episodes),
-        SeriesType::Standard if episodes.len() == 1 => vec![whole(SearchKind::SingleEpisode {
-            season,
-            episode: episodes[0].episode_number,
-        })],
-        SeriesType::Standard => vec![whole(SearchKind::Season { season })],
+        SeriesType::Standard => {
+            let mut searches = Vec::new();
+            for (scene_season, group) in scene_seasons(episodes) {
+                if scene_season == 0 {
+                    // The scene counts them as specials (upstream's
+                    // `mapping.SeasonNumber == 0`).
+                    let specials: Vec<EpisodeView> = group.into_iter().cloned().collect();
+                    searches.extend(special_searches(series, &specials));
+                    continue;
+                }
+                let ids: Vec<i32> = group.iter().map(|episode| episode.id).collect();
+                let kind = match group.as_slice() {
+                    [one] => SearchKind::SingleEpisode {
+                        season: scene_season,
+                        episode: search_episode(one),
+                    },
+                    _ => SearchKind::Season {
+                        season: scene_season,
+                    },
+                };
+                searches.push(Search {
+                    criteria: criteria(series, kind),
+                    episode_ids: ids,
+                    season: Some(season),
+                });
+            }
+            searches
+        }
     }
 }
 
