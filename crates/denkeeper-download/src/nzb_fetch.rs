@@ -8,6 +8,7 @@ use std::time::Duration;
 pub async fn fetch_nzb(url: &str) -> Result<Vec<u8>, String> {
     crate::transmission::install_ring_provider();
     let http = reqwest::Client::builder()
+        .proxy(denkeeper_http::proxy())
         .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::limited(5))

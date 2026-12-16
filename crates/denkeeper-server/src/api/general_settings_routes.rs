@@ -353,6 +353,8 @@ pub async fn update(
     let stored =
         serde_json::to_value(&kept).map_err(|error| ApiError::Internal(error.to_string()))?;
     client_settings::save_general_settings(&api.pool, &stored).await?;
+    // The proxy applies at once (D97), unlike the config file's fields.
+    crate::outbound_proxy::apply(&kept);
     crate::scheduler::apply_backup_interval(&api.pool, request.backup_interval).await?;
 
     let mut answer = current(&api, id).await?;

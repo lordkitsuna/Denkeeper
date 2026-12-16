@@ -24,6 +24,7 @@ pub mod metadata_files;
 pub mod naming;
 pub mod naming_inputs;
 pub mod notifications;
+pub mod outbound_proxy;
 pub mod ping;
 pub mod scheduler;
 pub mod search;

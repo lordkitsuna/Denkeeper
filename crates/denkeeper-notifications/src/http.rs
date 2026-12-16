@@ -8,6 +8,7 @@ use crate::ConnectionError;
 pub(crate) fn client() -> Result<reqwest::Client, ConnectionError> {
     install_ring_provider();
     reqwest::Client::builder()
+        .proxy(denkeeper_http::proxy())
         .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(100))
         .build()

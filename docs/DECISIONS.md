@@ -2262,3 +2262,25 @@ DeferMove`.
   has none. Replaced files are recycled after the script here, so
   `Sonarr_DeletedRecycleBinPaths` is empty and `Sonarr_DeletedDateAdded`
   is not set.
+
+## D97. The outbound proxy (2026-12-16)
+The owner's leftovers, last: D56 kept the proxy settings without using
+them. Now every outbound client (TMDB, XEM, indexers, download clients,
+torrent and NZB fetches, import lists, connections) goes through the
+proxy, as upstream's `HttpProxySettingsProvider`.
+- New crate `denkeeper-http`: the proxy in use, process-wide, read per
+  request through `reqwest::Proxy::custom`, so saving `/settings/general`
+  applies it at once, to cached clients too. It is read from the database
+  at start.
+- Types: HTTP, SOCKS4 and SOCKS5 (host names resolved by the proxy, as
+  upstream's SOCKS5). Credentials when a username is set. An empty host is
+  127.0.0.1, as upstream. reqwest's `socks` feature adds no crates; SOCKS
+  needs its TLS build, which every client here has.
+- Bypass: "Bypass for local addresses" sends loopback addresses,
+  `localhost` and names without a dot direct (.NET's `WebProxy` rule; the
+  machine's own other addresses aren't looked up). The filter is
+  comma-separated: host patterns where `*` matches anything, matched
+  against the host only, and address ranges (`10.0.0.0/8`).
+- Without a proxy, reqwest's own `*_PROXY` environment variables still
+  apply, as before.
+- `certificateValidation` is still stored only.
