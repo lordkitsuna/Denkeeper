@@ -480,9 +480,16 @@ async fn process(
     source: ReleaseSource,
     already_grabbed: &HashSet<i32>,
 ) -> Result<Processed, CommandError> {
-    process_decisions(pool, dedupe(decisions), judges, source, already_grabbed)
-        .await
-        .map_err(database)
+    process_decisions(
+        pool,
+        dedupe(decisions),
+        judges,
+        source,
+        already_grabbed,
+        None,
+    )
+    .await
+    .map_err(database)
 }
 
 /// D10: pack queries first unless the season is still airing; then one

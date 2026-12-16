@@ -143,6 +143,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v5/indexer/{id}"),
     ("delete", "/api/v5/indexer/{id}"),
     ("get", "/api/v5/release"),
+    ("post", "/api/v5/release/push"),
     ("post", "/api/v5/release"),
     ("get", "/api/v5/history"),
     ("get", "/api/v5/history/since"),
@@ -10217,4 +10218,135 @@ async fn calendar_feed_is_icalendar_behind_the_api_key(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn pushed_releases_are_judged_grabbed_or_held(pool: PgPool) {
+    let spec = Spec::load();
+    let (show, app, transmission, _fake) = automatic_setup(&pool).await;
+    let push = |title: &str, hash: u32| {
+        json!({
+            "title": title,
+            "magnetUrl": format!("magnet:?xt=urn:btih:{hash:040x}&dn=x"),
+            "protocol": "torrent",
+            "publishDate": "2026-12-15T09:00:00Z",
+            "seeders": 20,
+            "leechers": 3,
+            "indexer": "Jackett tracker",
+        })
+    };
+
+    let empty = send(&app, "POST", "/api/v5/release/push", Some(json!({}))).await;
+    assert_eq!(empty.status, StatusCode::BAD_REQUEST, "{}", empty.body);
+    let properties: Vec<&str> = empty
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["propertyName"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        properties,
+        [
+            "Title",
+            "DownloadUrl",
+            "MagnetUrl",
+            "Protocol",
+            "PublishDate"
+        ]
+    );
+    let garbage = send(
+        &app,
+        "POST",
+        "/api/v5/release/push",
+        Some(push("not a release", 1)),
+    )
+    .await;
+    assert_eq!(garbage.status, StatusCode::BAD_REQUEST, "{}", garbage.body);
+    assert_eq!(garbage.body[0]["errorMessage"], "Unable to parse");
+    let mut wrong_indexer = push("Possible.Agents.S01E03.720p.HDTV.x264-GRP", 1);
+    wrong_indexer["indexerId"] = json!(999);
+    let refused = send(&app, "POST", "/api/v5/release/push", Some(wrong_indexer)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+
+    // Approved: grabbed through the client, recorded as a push.
+    let grabbed = send(
+        &app,
+        "POST",
+        "/api/v5/release/push",
+        Some(push("Possible.Agents.S01E03.1080p.WEB-DL-GRP", 2)),
+    )
+    .await;
+    assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
+    spec.check(
+        "post",
+        "/api/v5/release/push",
+        grabbed.status,
+        &grabbed.body,
+    );
+    assert_eq!(
+        grabbed.body["decision"]["approved"], true,
+        "{}",
+        grabbed.body
+    );
+    assert_eq!(grabbed.body["release"]["indexer"], "Jackett tracker");
+    assert_eq!(transmission.calls("torrent-add").len(), 1);
+    let history = send(
+        &app,
+        "GET",
+        &format!("/api/v5/history/series?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(
+        history.body[0]["data"]["releaseSource"], "ReleasePush",
+        "{}",
+        history.body
+    );
+
+    // Rejected: the same episode again is already queued.
+    let again = send(
+        &app,
+        "POST",
+        "/api/v5/release/push",
+        Some(push("Possible.Agents.S01E03.720p.HDTV.x264-GRP", 3)),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(again.body["decision"]["approved"], false, "{}", again.body);
+    assert_eq!(transmission.calls("torrent-add").len(), 1);
+
+    // Delayed, from an indexer Sonarr doesn't have: held all the same.
+    let delayed = send(
+        &app,
+        "PUT",
+        "/api/v5/delayprofile/1",
+        Some(delay_profile(&[], 120)),
+    )
+    .await;
+    assert_eq!(delayed.status, StatusCode::ACCEPTED, "{}", delayed.body);
+    let mut elsewhere = push("Possible.Agents.S01E02.720p.HDTV.x264-GRP", 4);
+    elsewhere["indexer"] = json!("autobrr feed");
+    elsewhere["publishDate"] = json!(chrono::Utc::now().to_rfc3339());
+    let held = send(&app, "POST", "/api/v5/release/push", Some(elsewhere)).await;
+    assert_eq!(held.status, StatusCode::OK, "{}", held.body);
+    assert_eq!(held.body["release"]["indexer"], "autobrr feed");
+    assert_eq!(
+        transmission.calls("torrent-add").len(),
+        1,
+        "delayed, not grabbed"
+    );
+    let pending: Vec<(Option<i32>, String)> =
+        sqlx::query_as("SELECT indexer_id, reason FROM pending_releases")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(pending, [(None, "delay".to_owned())]);
+    // Judged again with the next sync, under its own name.
+    let available = sonarr_db::indexers::indexers(&pool).await.unwrap();
+    let sources = sonarr_server::search::pending::pending_sources(&pool, &available)
+        .await
+        .unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].0.name, "autobrr feed");
 }

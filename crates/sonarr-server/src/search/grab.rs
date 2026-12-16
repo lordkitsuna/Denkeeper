@@ -50,6 +50,8 @@ pub enum ReleaseSource {
     Search,
     UserInvokedSearch,
     InteractiveSearch,
+    /// `POST /api/v5/release/push` (D76).
+    ReleasePush,
 }
 
 impl ReleaseSource {
@@ -59,6 +61,7 @@ impl ReleaseSource {
             ReleaseSource::Search => "Search",
             ReleaseSource::UserInvokedSearch => "UserInvokedSearch",
             ReleaseSource::InteractiveSearch => "InteractiveSearch",
+            ReleaseSource::ReleasePush => "ReleasePush",
         }
     }
 }

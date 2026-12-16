@@ -504,6 +504,21 @@ impl Source {
                 .season_search_maximum_single_episode_age,
         }
     }
+
+    /// A pushed release's source when its indexer isn't one Sonarr has
+    /// (upstream's `IndexerId` 0): upstream's default priority, no tags
+    /// (D76).
+    #[must_use]
+    pub fn pushed(name: &str) -> Self {
+        Self {
+            id: 0,
+            name: name.to_owned(),
+            priority: 25,
+            minimum_seeders: None,
+            tags: Vec::new(),
+            season_search_maximum_single_episode_age: 0,
+        }
+    }
 }
 
 /// Every indexer at once; one failing is logged and contributes nothing,

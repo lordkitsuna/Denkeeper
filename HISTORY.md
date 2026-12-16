@@ -1296,3 +1296,10 @@ episode file's NFO and still passed; it now renames the imported one's.
 upstream's filters, and the calendar page links to it (D75). Tests: the
 text format (escaping, folding), a feed with timed, all-day and confirmed
 events, the premieres and tags filters, and refusal without the key.
+
+## 2026-12-15: Pushed releases (cloud session)
+`POST /api/v5/release/push` judges a pushed release and grabs or holds it
+(D76); migration 47 lets a held release have no indexer. Test: validation,
+an unparseable title, an unknown indexer id, a grab recorded as a push, a
+rejection, and a delayed release from an unknown indexer held and judged
+again under its name.

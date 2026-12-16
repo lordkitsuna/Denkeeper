@@ -75,6 +75,7 @@ pub async fn rss_sync(pool: &PgPool) -> HandlerResult {
         &judges,
         ReleaseSource::Rss,
         &HashSet::new(),
+        None,
     )
     .await
     .map_err(database)?;

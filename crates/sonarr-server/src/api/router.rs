@@ -18,8 +18,8 @@ use crate::api::{
     history_routes, import_list_exclusion_routes, import_list_settings_routes, language_routes,
     log_routes, manual_import_routes, media_cover_routes, media_management_routes, naming_routes,
     parse_routes, provider_routes, quality_routes, queue_routes, release_profile_routes,
-    release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes, series_add,
-    series_edit, series_editor_routes, series_routes, system_routes, tag_routes,
+    release_push, release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
+    series_add, series_edit, series_editor_routes, series_routes, system_routes, tag_routes,
     ui_settings_routes, wanted_routes,
 };
 
@@ -84,6 +84,7 @@ pub fn router(state: ApiState) -> Router {
             "/api/v5/release",
             routing::get(release_routes::search).post(release_routes::grab_release),
         )
+        .route("/api/v5/release/push", routing::post(release_push::push))
         .route("/api/v5/blocklist", routing::get(blocklist_routes::list))
         .route(
             "/api/v5/wanted/missing",

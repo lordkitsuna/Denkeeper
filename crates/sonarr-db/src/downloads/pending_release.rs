@@ -8,7 +8,9 @@ use sqlx::PgExecutor;
 pub struct PendingRelease {
     pub id: i32,
     pub series_id: i32,
-    pub indexer_id: i32,
+    /// `None` for a pushed release from an indexer Sonarr doesn't have
+    /// (migration 47).
+    pub indexer_id: Option<i32>,
     pub title: String,
     pub publish_date: DateTime<Utc>,
     pub added: DateTime<Utc>,
@@ -22,7 +24,7 @@ pub struct PendingRelease {
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewPendingRelease<'a> {
     pub series_id: i32,
-    pub indexer_id: i32,
+    pub indexer_id: Option<i32>,
     pub title: &'a str,
     pub publish_date: DateTime<Utc>,
     pub reason: &'a str,
@@ -67,7 +69,7 @@ pub async fn hold_release(
 ) -> Result<(), sqlx::Error> {
     let matching = sqlx::query!(
         "SELECT id, reason FROM pending_releases
-         WHERE series_id = $1 AND title = $2 AND publish_date = $3 AND indexer_id = $4
+         WHERE series_id = $1 AND title = $2 AND publish_date = $3 AND indexer_id IS NOT DISTINCT FROM $4
          ORDER BY id",
         new.series_id,
         new.title,
