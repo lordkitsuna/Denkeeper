@@ -2076,3 +2076,12 @@ importers, run after each `RescanSeries` of a series whose folder exists.
   file id, which our foreign key can't hold).
 - Unlike imports, this ignores "Import Extra Files" and its extension
   list, as upstream does.
+
+## D88. Extras of episode files gone from disk (2026-12-15)
+From the owner's list (2026-12-15), second. Upstream's `ExtraFileService`
+on `EpisodeFileDeletedEvent` with reason `MissingFromDisk`: when
+`RescanSeries` finds an episode file gone, the extras still on disk with
+it (subtitles, other files, Kodi's episode NFO and thumb) go to the
+recycle bin, or are deleted when there is none; their rows go with the
+file's row, as before. Upstream's `NoLinkedEpisodes` cleanup, which keeps
+the files, has no counterpart here: rows are never removed that way.

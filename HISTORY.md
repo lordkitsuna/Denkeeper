@@ -1371,3 +1371,8 @@ A disk scan now takes in the extras already in the series folder (D87).
 Tests: Kodi file names, and a scan finding a subtitle, an other file, an
 episode NFO and thumb, the show NFO and a season poster, leaving out files
 with no episode file, then forgetting a deleted one.
+
+## 2026-12-15: Recycling extras of vanished episode files (cloud session)
+A disk scan that finds an episode file gone sends its extras to the
+recycle bin (D88). Test: a subtitle follows its vanished video into the
+bin and its row goes.

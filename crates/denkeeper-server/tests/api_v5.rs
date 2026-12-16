@@ -10559,3 +10559,59 @@ async fn a_disk_scan_takes_in_the_extras_already_there(pool: PgPool) {
         .unwrap();
     assert_eq!(left, 5, "the gone file's row is forgotten, nothing doubled");
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn extras_of_a_vanished_episode_file_go_to_the_recycle_bin(pool: PgPool) {
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let series = folder.path().join("Possible Agents");
+    let bin = folder.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(series.to_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut settings = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    settings["recycleBin"] = json!(bin.to_str().unwrap());
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(settings),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let video = "Season 1/Possible.Agents.S01E03.720p.HDTV.x264-OLD";
+    write_file(&series.join(format!("{video}.mkv")), 1024);
+    std::fs::write(series.join(format!("{video}.en.srt")), "1\n").unwrap();
+    denkeeper_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    let count = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM extra_files")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(count().await, 1, "the subtitle is known");
+
+    std::fs::remove_file(series.join(format!("{video}.mkv"))).unwrap();
+    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    assert_eq!(scanned.removed, 1);
+    assert!(
+        !series.join(format!("{video}.en.srt")).exists(),
+        "the subtitle leaves the series folder"
+    );
+    assert!(
+        bin.join("Possible Agents/Season 1/Possible.Agents.S01E03.720p.HDTV.x264-OLD.en.srt")
+            .exists(),
+        "into the recycle bin"
+    );
+    assert_eq!(count().await, 0);
+}
