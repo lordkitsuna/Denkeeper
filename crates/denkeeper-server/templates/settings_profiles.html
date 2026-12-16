@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="toolbar"><h1>Profiles</h1><span class="count">{{ rows.len() }}</span><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/new">Add Profile</a></div>
+<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/new">Add Profile</a></div>
 <div class="content">
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
   {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
@@ -24,6 +24,7 @@
   </table>
   </div>
 
+  {% if shows %}
   <section class="settings-section">
     <div class="toolbar"><h2>Delay Profiles</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/delay/new">Add Delay Profile</a></div>
     <p class="help">The first profile whose tags a series has applies; the default applies to the rest.</p>
@@ -73,5 +74,6 @@
     </table>
     </div>
   </section>
+  {% endif %}
 </div>
 {% endblock %}

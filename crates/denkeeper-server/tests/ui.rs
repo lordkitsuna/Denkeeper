@@ -3418,3 +3418,141 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     let gone = signed_in(&app, "GET", &format!("/movies/{slug}"), &cookie, None).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_profiles_and_quality_sizes_save_through_the_api(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let settings = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
+    assert!(
+        settings
+            .body
+            .contains(r#"href="/settings/movies/profiles""#)
+    );
+
+    let list = signed_in(&app, "GET", "/settings/movies/profiles", &cookie, None).await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    assert!(list.body.contains("<h1>Movie Profiles</h1>"));
+    assert!(list.body.contains("Ultra-HD"));
+    assert!(
+        !list.body.contains("Delay Profiles"),
+        "the shows' only, for now"
+    );
+
+    let form = signed_in(&app, "GET", "/settings/movies/profiles/4", &cookie, None).await;
+    assert_eq!(form.status, StatusCode::OK);
+    assert!(form.body.contains("Remux-1080p"));
+    assert!(
+        !form.body.contains("Preferred</th>"),
+        "Radarr's profiles carry no sizes"
+    );
+
+    // A new profile: nothing allowed is refused with upstream's messages.
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/movies/profiles/save",
+        &cookie,
+        Some("id=0&name=Remux&cutoff=30"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused
+            .body
+            .contains("Must contain at least one allowed quality"),
+        "{}",
+        refused.body
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/movies/profiles/save",
+        &cookie,
+        Some("id=0&name=Remux&upgradeAllowed=on&cutoff=31&q30.allowed=on&q31.allowed=on&minUpgradeFormatScore=1"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/movies/profiles?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let profiles = api_json(&app, "/api/v3/qualityprofile").await;
+    let remux = profiles
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|profile| profile["name"] == "Remux")
+        .unwrap();
+    assert_eq!(remux["cutoff"], 31);
+    assert_eq!(remux["upgradeAllowed"], true);
+    let id = remux["id"].as_i64().unwrap();
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/movies/profiles/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/settings/movies/profiles?notice=deleted")
+    );
+
+    // Quality titles and sizes.
+    let quality = signed_in(&app, "GET", "/settings/movies/quality", &cookie, None).await;
+    assert!(quality.body.contains("TELESYNC"));
+    let definitions = api_json(&app, "/api/v3/qualitydefinition").await;
+    let cam = definitions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["quality"]["name"] == "CAM")
+        .unwrap();
+    let cam_id = cam["id"].as_i64().unwrap();
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/movies/quality",
+        &cookie,
+        Some(&format!(
+            "title.{cam_id}=Camcorder&min.{cam_id}=1&preferred.{cam_id}=20&max.{cam_id}="
+        )),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/movies/quality?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let definitions = api_json(&app, "/api/v3/qualitydefinition").await;
+    let cam = definitions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == cam_id)
+        .unwrap();
+    assert_eq!(cam["title"], "Camcorder");
+    assert_eq!(cam["preferredSize"], 20.0);
+    assert!(cam.get("maxSize").is_none(), "empty is no limit");
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/movies/quality",
+        &cookie,
+        Some(&format!("min.{cam_id}=50&preferred.{cam_id}=20")),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused
+            .body
+            .contains("&#39;Min Size&#39; must be less than or equal to"),
+        "{}",
+        refused.body
+    );
+}

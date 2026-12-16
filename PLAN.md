@@ -966,10 +966,13 @@ its own PR, in this order:
     them (17h, 17i).
 - 17c (D102): the Movies pages: index, details, add from TMDB, edit, delete;
   Movies in the sidebar under Series.
-- 17d: movie qualities and profiles, separate from the shows' (owner):
-  Radarr's quality definitions (CAM, Telesync, BR-DISK and the rest),
-  quality profiles, custom formats, delay and release profiles; their
-  `/api/v3` routes and settings pages.
+- 17d: movie qualities and profiles, separate from the shows' (owner),
+  in three parts:
+  - 17d1 (D103): editing movie quality definitions (titles, sizes) and
+    profiles through `/api/v3` and Settings > Movies.
+  - 17d2: movie custom formats (Radarr's conditions, edition and year
+    included) and the profiles' format scores.
+  - 17d3: movie delay and release profiles.
 - 17e: the movie parser: Radarr's `Parser` ported with its test cases
   beside the shows' (title, year, edition, IMDb/TMDB ids), and matching
   a release to a movie.

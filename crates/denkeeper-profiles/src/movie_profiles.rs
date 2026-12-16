@@ -262,9 +262,147 @@ pub fn movie_default_profiles() -> Vec<MovieDefaultProfile> {
     ]
 }
 
+/// Upstream Radarr's `QualityItemsValidator` and `ValidCutoffValidator`,
+/// in their order: each failure as (property, message). Group items are
+/// those with no quality.
+#[must_use]
+pub fn validate_movie_profile(
+    items: &[MovieProfileItem],
+    cutoff: i32,
+) -> Vec<(&'static str, &'static str)> {
+    let mut failures = Vec::new();
+    let mut fail = |message| failures.push(("Items", message));
+    if items.is_empty() {
+        fail("'Items' must not be empty.");
+    }
+    if !items.iter().any(|item| item.allowed) {
+        fail("Must contain at least one allowed quality");
+    }
+    let named = |item: &MovieProfileItem| {
+        item.name
+            .as_deref()
+            .is_some_and(|name| !name.trim().is_empty())
+    };
+    if items
+        .iter()
+        .any(|item| named(item) && item.quality.is_some())
+    {
+        fail("Individual qualities should not be named");
+    }
+    if items
+        .iter()
+        .any(|item| named(item) && item.items.len() <= 1)
+    {
+        fail("Groups must contain multiple qualities");
+    }
+    if items
+        .iter()
+        .any(|item| item.quality.is_none() && item.id == 0)
+    {
+        fail("Groups must have an ID");
+    }
+    let group_ids: Vec<i32> = items
+        .iter()
+        .map(|item| item.id)
+        .filter(|id| *id > 0)
+        .collect();
+    if group_ids
+        .iter()
+        .enumerate()
+        .any(|(at, id)| group_ids[..at].contains(id))
+    {
+        fail("Groups must have a unique ID");
+    }
+    let qualities: Vec<i32> = items
+        .iter()
+        .flat_map(|item| {
+            if item.id > 0 {
+                item.items
+                    .iter()
+                    .filter_map(|member| member.quality)
+                    .collect::<Vec<_>>()
+            } else {
+                item.quality.into_iter().collect()
+            }
+        })
+        .collect();
+    if qualities
+        .iter()
+        .enumerate()
+        .any(|(at, id)| qualities[..at].contains(id))
+    {
+        fail("Qualities can only be used once");
+    }
+    if MovieQuality::ALL
+        .iter()
+        .any(|quality| !qualities.contains(&quality.id))
+    {
+        fail("Must contain all qualities");
+    }
+    if items
+        .iter()
+        .any(|item| item.quality.is_none() && !named(item))
+    {
+        fail("Groups must have a name");
+    }
+    let cutoff_item: Vec<&MovieProfileItem> = items
+        .iter()
+        .filter(|item| {
+            (item.quality.is_none() && item.id == cutoff) || item.quality == Some(cutoff)
+        })
+        .collect();
+    if !matches!(cutoff_item.as_slice(), [item] if item.allowed) {
+        failures.push(("Cutoff", "Cutoff must be an allowed quality or group"));
+    }
+    failures
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profiles_are_checked_as_upstream() {
+        let default = movie_default_profile("x", Q::BLURAY_1080P, &[Q::BLURAY_1080P]);
+        assert!(validate_movie_profile(&default.items, default.cutoff).is_empty());
+        assert_eq!(
+            validate_movie_profile(&default.items, Q::BLURAY_720P.id),
+            [("Cutoff", "Cutoff must be an allowed quality or group")]
+        );
+        let mut missing = default.items.clone();
+        missing.remove(0);
+        assert_eq!(
+            validate_movie_profile(&missing, default.cutoff),
+            [("Items", "Must contain all qualities")]
+        );
+        let mut doubled = default.items.clone();
+        doubled.push(doubled[0].clone());
+        assert_eq!(
+            validate_movie_profile(&doubled, default.cutoff),
+            [("Items", "Qualities can only be used once")]
+        );
+        let mut none_allowed = default.items.clone();
+        for item in &mut none_allowed {
+            item.allowed = false;
+        }
+        assert_eq!(
+            validate_movie_profile(&none_allowed, default.cutoff),
+            [
+                ("Items", "Must contain at least one allowed quality"),
+                ("Cutoff", "Cutoff must be an allowed quality or group"),
+            ]
+        );
+        let mut unnamed_group = default.items.clone();
+        let group = unnamed_group
+            .iter_mut()
+            .find(|item| item.quality.is_none())
+            .unwrap();
+        group.name = None;
+        assert_eq!(
+            validate_movie_profile(&unnamed_group, default.cutoff),
+            [("Items", "Groups must have a name")]
+        );
+    }
 
     #[test]
     fn every_quality_has_one_definition() {
