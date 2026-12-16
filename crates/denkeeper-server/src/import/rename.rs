@@ -288,6 +288,7 @@ pub async fn rename_series_files(
     };
     let config = denkeeper_db::naming_settings::naming_config(pool).await?;
     let titles = naming_inputs::quality_titles(pool).await?;
+    let media = crate::media_settings::media_management(pool).await?;
     let root = PathBuf::from(&series.path);
     let mut renamed = Vec::new();
     for file in &series.files {
@@ -308,15 +309,21 @@ pub async fn rename_series_files(
         }
         let (from, to) = (root.join(&file.relative_path), root.join(&new_path));
         let moved = {
-            let (from, to) = (from.clone(), to.clone());
-            tokio::task::spawn_blocking(move || move_file(&from, &to))
-                .await
-                .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+            let (from, to, root) = (from.clone(), to.clone(), root.clone());
+            tokio::task::spawn_blocking(move || {
+                let made = crate::import::file_attributes::missing_folders(&root, &to);
+                move_file(&from, &to).map(|()| made)
+            })
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
         };
-        if let Err(error) = moved {
-            tracing::warn!(from = %from.display(), to = %to.display(), %error, "file not renamed");
-            continue;
-        }
+        let made_folders = match moved {
+            Ok(made) => made,
+            Err(error) => {
+                tracing::warn!(from = %from.display(), to = %to.display(), %error, "file not renamed");
+                continue;
+            }
+        };
         if let Err(error) = record(pool, &series, file, &episodes, &new_path).await {
             // The row still names the old path: put the file back.
             if let Err(back) = std::fs::rename(&to, &from) {
@@ -324,6 +331,19 @@ pub async fn rename_series_files(
             }
             return Err(error);
         }
+        // Upstream's file date and permissions after the move (D93).
+        let air_date_utc = episodes.first().and_then(|episode| episode.air_date_utc);
+        let settings = media.clone();
+        let placed = to.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::import::file_attributes::after_placing(
+                &settings,
+                &placed,
+                air_date_utc,
+                &made_folders,
+            );
+        })
+        .await;
         // Its extras follow its new name (D69).
         crate::import::extra_files::move_extras_after_rename(pool, &root, file.id, &new_path)
             .await?;

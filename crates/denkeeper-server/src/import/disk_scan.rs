@@ -11,6 +11,12 @@ use denkeeper_parser::language::Language;
 use denkeeper_parser::title_parser::parse_path;
 use serde_json::json;
 
+use std::collections::HashMap;
+
+use denkeeper_api::MediaManagementSettingsResource;
+use denkeeper_db::library::EpisodeFilter;
+
+use crate::import::file_attributes;
 use crate::import::media_files::list_video_files;
 use crate::notifications::notice_builder;
 use crate::search::languages::{file_languages, original_language};
@@ -35,12 +41,36 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         return Ok(result);
     };
     let folder = Path::new(&path).to_path_buf();
+    let media = crate::media_settings::media_management(pool).await?;
     let listed = {
         let folder = folder.clone();
+        let settings = media.clone();
         tokio::task::spawn_blocking(move || {
             if folder.is_dir() {
                 list_video_files(&folder).map(Some)
-            } else if folder.parent().is_some_and(Path::is_dir) {
+            } else if let Some(root) = folder.parent().filter(|root| root.is_dir()) {
+                if file_attributes::is_empty(root) {
+                    // Upstream: an empty root folder is likely an unmounted
+                    // share; change nothing (D93).
+                    tracing::warn!(root = %root.display(), "series' root folder is empty; not scanned");
+                    return Ok(None);
+                }
+                // Upstream's "Create Empty Series Folders", unless empty
+                // folders are being deleted (D93).
+                if settings.create_empty_series_folders && !settings.delete_empty_folders {
+                    match std::fs::create_dir(&folder) {
+                        Ok(()) => {
+                            if let Some(permissions) =
+                                file_attributes::Permissions::from_settings(&settings)
+                            {
+                                permissions.apply(&folder);
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(folder = %folder.display(), %error, "series folder not created");
+                        }
+                    }
+                }
                 // Upstream: the series folder is gone, so are its files.
                 Ok(Some(Vec::new()))
             } else {
@@ -78,7 +108,6 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         // Upstream's `MediaFileTableCleanupService`: each file goes with
         // reason `MissingFromDisk`, and connections hear of it.
         let extras = library::episode_files_extras(pool, &gone).await?;
-        let media = crate::media_settings::media_management(pool).await?;
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
         result.removed =
@@ -180,6 +209,11 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         held.extend(ids);
         result.added += 1;
     }
+    if folder.is_dir() {
+        // Upstream's `RemoveEmptySeriesFolder` and `UpdateEpisodeFileService`
+        // after a scan (D93).
+        apply_settings_after_scan(pool, series_id, &folder, &media).await?;
+    }
     // Upstream's `SeriesScannedEvent`: extras already in the folder (D87).
     if folder.is_dir() {
         crate::import::existing_extras::import_existing_extras(pool, series_id, &folder).await?;
@@ -191,4 +225,50 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         "series scanned"
     );
     Ok(result)
+}
+
+/// After a scan: empty folders deleted when the settings say so, and each
+/// file's date set from its first episode's air time.
+async fn apply_settings_after_scan(
+    pool: &PgPool,
+    series_id: i32,
+    folder: &Path,
+    media: &MediaManagementSettingsResource,
+) -> Result<(), sqlx::Error> {
+    let mut dates = Vec::new();
+    if media.file_date != "none" {
+        let filter = EpisodeFilter {
+            series_ids: Some(vec![series_id]),
+            ..EpisodeFilter::default()
+        };
+        let episodes: HashMap<i32, _> = library::episode_views(pool, &filter)
+            .await?
+            .into_iter()
+            .map(|episode| (episode.id, episode))
+            .collect();
+        for file in library::series_files(pool, series_id).await? {
+            let first = file
+                .episode_ids
+                .iter()
+                .filter_map(|id| episodes.get(id))
+                .min_by_key(|episode| (episode.season_number, episode.episode_number));
+            if let Some(when) = first.and_then(|episode| {
+                file_attributes::file_date(&media.file_date, episode.air_date_utc)
+            }) {
+                dates.push((folder.join(&file.relative_path), when));
+            }
+        }
+    }
+    let delete_empty = media.delete_empty_folders;
+    let folder = folder.to_path_buf();
+    let _ = tokio::task::spawn_blocking(move || {
+        for (path, when) in dates {
+            file_attributes::set_file_date(&path, when);
+        }
+        if delete_empty {
+            file_attributes::remove_empty_series_folder(&folder);
+        }
+    })
+    .await;
+    Ok(())
 }

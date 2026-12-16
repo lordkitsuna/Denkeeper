@@ -444,12 +444,18 @@ impl Placement<'_> {
         let source = decision.file.path.clone();
         let placed = {
             let (source, destination) = (source.clone(), destination.clone());
-            tokio::task::spawn_blocking(move || transfer::place(&source, &destination, mode))
-                .await
-                .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+            let series_folder = series_folder.clone();
+            tokio::task::spawn_blocking(move || {
+                // The folders this import makes get the permissions (D93).
+                let made =
+                    crate::import::file_attributes::missing_folders(&series_folder, &destination);
+                transfer::place(&source, &destination, mode).map(|temporary| (temporary, made))
+            })
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
         };
-        let temporary = match placed {
-            Ok(temporary) => temporary,
+        let (temporary, made_folders) = match placed {
+            Ok(placed) => placed,
             Err(error) => {
                 return Ok(Err(format!(
                     "Couldn't place the file in {}: {error}",
@@ -507,6 +513,25 @@ impl Placement<'_> {
         .unwrap_or_else(|error| Err(error.to_string()));
         if let Err(error) = finished {
             tracing::error!(%error, "imported file recorded but not in place");
+        } else {
+            // Upstream's file date and permissions after the move (D93).
+            let air_date_utc = decision
+                .episode_ids()
+                .iter()
+                .filter_map(|id| self.judge.episodes.get(id))
+                .min_by_key(|episode| (episode.season_number, episode.episode_number))
+                .and_then(|episode| episode.air_date_utc);
+            let placed_file = Path::new(self.series_path).join(&relative_path);
+            let settings = media.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::import::file_attributes::after_placing(
+                    &settings,
+                    &placed_file,
+                    air_date_utc,
+                    &made_folders,
+                );
+            })
+            .await;
         }
         if !old_extras.is_empty() {
             let _ = tokio::task::spawn_blocking(move || {

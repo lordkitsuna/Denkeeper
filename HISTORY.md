@@ -1401,3 +1401,10 @@ Indexers, Download Clients and Media Management get Options pages, and
 Settings > UI is built (D92). Tests: posted values over saved ones,
 choices shown, and through the pages: a refused save shown by its field,
 saves reaching each settings resource.
+
+## 2026-12-16: Media management folders and files (cloud session)
+Create and delete empty folders, change file dates, set permissions and
+rescan after refresh as the settings say (D93). Tests: permissions,
+groups, dates, missing and empty folders, the rescan rule, and through the
+API a scan making the series folder, an import dated and chmodded, and
+empty folders removed by a scan and a delete.
