@@ -24,6 +24,11 @@ const NAV: &[NavSection] = &[
         children: &[("Add New", "/add/new"), ("Library Import", "/add/import")],
     },
     NavSection {
+        title: "Movies",
+        path: "/movies",
+        children: &[("Add New", "/movies/add")],
+    },
+    NavSection {
         title: "Calendar",
         path: "/calendar",
         children: &[],
@@ -52,6 +57,7 @@ const NAV: &[NavSection] = &[
         path: "/settings",
         children: &[
             ("Media Management", "/settings/mediamanagement"),
+            ("Movies", "/settings/movies"),
             ("Profiles", "/settings/profiles"),
             ("Quality", "/settings/quality"),
             ("Custom Formats", "/settings/customformats"),
@@ -125,7 +131,8 @@ impl PageFrame {
                 .collect();
             let active = section.path == path
                 || children.iter().any(|child| child.active)
-                || (section.path == "/series" && path.starts_with("/series"));
+                || (section.path == "/series" && path.starts_with("/series"))
+                || (section.path == "/movies" && path.starts_with("/movies/"));
             nav.push(NavEntry {
                 title: section.title,
                 path: section.path,

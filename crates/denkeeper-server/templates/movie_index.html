@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <h1>Movies</h1>
+  <span class="count">{{ rows.len() }}</span>
+  <span class="toolbar-gap"></span>
+  <a class="tool-button" href="{{ frame.base }}/movies/add">Add New</a>
+</div>
+<div class="content">
+  {% if total == 0 %}
+  <div class="empty">
+    <h2>No movies yet</h2>
+    <p><a class="button primary" href="{{ frame.base }}/movies/add">Add New Movie</a></p>
+  </div>
+  {% else %}
+  {% if rows.is_empty() %}
+  <div class="empty"><p>No movies match &ldquo;{{ frame.search }}&rdquo;.</p></div>
+  {% endif %}
+  <div class="table-scroll">
+  <table class="list" id="movie-table">
+    <thead>
+      <tr>
+        <th>Movie Title</th>
+        <th class="numeric">Year</th>
+        <th class="hide-small">Studio</th>
+        <th class="hide-small">Quality Profile</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr data-title="{{ row.search_text }}"{% if !row.monitored %} class="unmonitored"{% endif %}>
+        <td class="title"><span class="status-dot status-{{ row.status_class }}" title="{{ row.status }}"></span><a href="{{ frame.base }}/movies/{{ row.slug }}">{{ row.title }}</a></td>
+        <td class="numeric">{{ row.year }}</td>
+        <td class="hide-small">{{ row.studio }}</td>
+        <td class="hide-small">{{ row.quality_profile }}</td>
+        <td>{{ row.status }}{% if row.monitored && !row.available %} <span class="muted">(not available yet)</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

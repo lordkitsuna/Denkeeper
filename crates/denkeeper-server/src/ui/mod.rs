@@ -17,6 +17,7 @@ pub mod list_sync_pages;
 pub mod live_events;
 pub mod login_lockout;
 pub mod manual_import_page;
+pub mod movie_pages;
 pub mod naming_form;
 pub mod options_pages;
 pub mod other_pages;

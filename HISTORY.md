@@ -1467,3 +1467,10 @@ per library, movies in tag usage, Radarr's spec vendored. Tests:
 `tests/api_v3.rs` (every route in Radarr's spec; status and qualities;
 a movie looked up, added, edited, refreshed and deleted, responses
 checked against the spec).
+
+## 2026-12-16: The Movies pages (cloud session)
+Step 17c (D102): `ui/movie_pages.rs` and its templates (index, details,
+add, edit, delete, Settings > Movies), Movies under Series in the
+sidebar, Movies in the settings index. Test: a movie's root folder
+added, the movie looked up, added, viewed, monitored, refreshed, edited
+and deleted through the pages.
