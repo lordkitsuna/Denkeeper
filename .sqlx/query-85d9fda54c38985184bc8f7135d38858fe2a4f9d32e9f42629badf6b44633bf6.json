@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO movie_tags (movie_id, tag_id) SELECT $1, unnest($2::integer[]) ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "85d9fda54c38985184bc8f7135d38858fe2a4f9d32e9f42629badf6b44633bf6"
+}

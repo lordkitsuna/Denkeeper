@@ -1,0 +1,319 @@
+//! `movies` rows: TMDB's metadata cached beside the user's settings.
+
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+use sqlx::{PgConnection, PgPool};
+
+/// What a refresh writes: everything TMDB says about a movie.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MovieMetadata {
+    pub tmdb_id: i32,
+    pub imdb_id: Option<String>,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub sort_title: String,
+    /// Upstream's `CleanTitle`, for matching release names.
+    pub clean_title: String,
+    pub clean_original_title: Option<String>,
+    /// API v3 `MovieStatusType`: `tba`, `announced`, `inCinemas`,
+    /// `released` or `deleted`.
+    pub status: String,
+    pub overview: Option<String>,
+    /// 0 when TMDB has no release date.
+    pub year: i32,
+    pub secondary_year: Option<i32>,
+    pub in_cinemas: Option<DateTime<Utc>>,
+    pub physical_release: Option<DateTime<Utc>>,
+    pub digital_release: Option<DateTime<Utc>>,
+    /// Minutes.
+    pub runtime: i32,
+    pub certification: Option<String>,
+    pub studio: Option<String>,
+    pub website: Option<String>,
+    pub youtube_trailer_id: Option<String>,
+    pub genres: Vec<String>,
+    pub keywords: Vec<String>,
+    /// ISO 639-1.
+    pub original_language: Option<String>,
+    /// API v3 `MediaCover` objects.
+    pub images: Value,
+    /// API v3 `Ratings`.
+    pub ratings: Value,
+    pub popularity: f32,
+    pub collection_tmdb_id: Option<i32>,
+    pub collection_title: Option<String>,
+    /// TMDB's titles in other countries, with their clean forms.
+    pub alternative_titles: Vec<(String, String)>,
+}
+
+/// A movie being added.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewMovie {
+    pub metadata: MovieMetadata,
+    pub title_slug: String,
+    /// Absolute folder of the movie on disk.
+    pub path: String,
+    pub monitored: bool,
+    /// As [`MovieMetadata::status`], `deleted` excepted.
+    pub minimum_availability: String,
+    pub quality_profile_id: i32,
+    pub tags: Vec<i32>,
+    /// Upstream's `AddMovieOptions`, kept until the search after adding.
+    pub add_options: Option<Value>,
+}
+
+/// A row of `movies` with its tags.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MovieRow {
+    pub id: i32,
+    pub tmdb_id: i32,
+    pub imdb_id: Option<String>,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub sort_title: String,
+    pub clean_title: String,
+    pub clean_original_title: Option<String>,
+    pub title_slug: String,
+    pub status: String,
+    pub overview: Option<String>,
+    pub year: i32,
+    pub secondary_year: Option<i32>,
+    pub in_cinemas: Option<DateTime<Utc>>,
+    pub physical_release: Option<DateTime<Utc>>,
+    pub digital_release: Option<DateTime<Utc>>,
+    pub runtime: i32,
+    pub certification: Option<String>,
+    pub studio: Option<String>,
+    pub website: Option<String>,
+    pub youtube_trailer_id: Option<String>,
+    pub genres: Vec<String>,
+    pub keywords: Vec<String>,
+    pub original_language: Option<String>,
+    pub images: Value,
+    pub ratings: Value,
+    pub popularity: f32,
+    pub collection_tmdb_id: Option<i32>,
+    pub collection_title: Option<String>,
+    pub last_refreshed: Option<DateTime<Utc>>,
+    pub path: String,
+    pub monitored: bool,
+    pub minimum_availability: String,
+    pub quality_profile_id: i32,
+    pub added: DateTime<Utc>,
+    pub last_search_time: Option<DateTime<Utc>>,
+    pub add_options: Option<Value>,
+    pub tags: Vec<i32>,
+}
+
+/// Adds a movie with its tags and alternative titles; returns its id.
+pub async fn insert_movie(
+    connection: &mut PgConnection,
+    new: &NewMovie,
+) -> Result<i32, sqlx::Error> {
+    let meta = &new.metadata;
+    let id = sqlx::query_scalar!(
+        r#"
+        INSERT INTO movies (tmdb_id, title, sort_title, clean_title, title_slug, path, monitored,
+                            minimum_availability, quality_profile_id, add_options)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        RETURNING id
+        "#,
+        meta.tmdb_id,
+        meta.title,
+        meta.sort_title,
+        meta.clean_title,
+        new.title_slug,
+        new.path,
+        new.monitored,
+        new.minimum_availability,
+        new.quality_profile_id,
+        new.add_options,
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    write_metadata(connection, id, meta, false).await?;
+    sqlx::query!(
+        "INSERT INTO movie_tags (movie_id, tag_id) SELECT $1, unnest($2::integer[]) ON CONFLICT DO NOTHING",
+        id,
+        &new.tags,
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(id)
+}
+
+/// Writes refreshed metadata and stamps `last_refreshed`; `false` if the
+/// movie is gone. TMDB's alternative titles are replaced; the user's stay.
+pub async fn update_movie_metadata(
+    connection: &mut PgConnection,
+    movie_id: i32,
+    metadata: &MovieMetadata,
+) -> Result<bool, sqlx::Error> {
+    write_metadata(connection, movie_id, metadata, true).await
+}
+
+async fn write_metadata(
+    connection: &mut PgConnection,
+    movie_id: i32,
+    meta: &MovieMetadata,
+    refreshed: bool,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        r#"
+        UPDATE movies SET
+            imdb_id = $2, title = $3, original_title = $4, sort_title = $5, clean_title = $6,
+            clean_original_title = $7, status = $8, overview = $9, year = $10, secondary_year = $11,
+            in_cinemas = $12, physical_release = $13, digital_release = $14, runtime = $15,
+            certification = $16, studio = $17, website = $18, youtube_trailer_id = $19,
+            genres = $20, keywords = $21, original_language = $22, images = $23, ratings = $24,
+            popularity = $25, collection_tmdb_id = $26, collection_title = $27,
+            last_refreshed = CASE WHEN $28 THEN now() ELSE last_refreshed END
+        WHERE id = $1
+        "#,
+        movie_id,
+        meta.imdb_id,
+        meta.title,
+        meta.original_title,
+        meta.sort_title,
+        meta.clean_title,
+        meta.clean_original_title,
+        meta.status,
+        meta.overview,
+        meta.year,
+        meta.secondary_year,
+        meta.in_cinemas,
+        meta.physical_release,
+        meta.digital_release,
+        meta.runtime,
+        meta.certification,
+        meta.studio,
+        meta.website,
+        meta.youtube_trailer_id,
+        &meta.genres,
+        &meta.keywords,
+        meta.original_language,
+        meta.images,
+        meta.ratings,
+        meta.popularity,
+        meta.collection_tmdb_id,
+        meta.collection_title,
+        refreshed,
+    )
+    .execute(&mut *connection)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Ok(false);
+    }
+    let (titles, clean): (Vec<String>, Vec<String>) =
+        meta.alternative_titles.iter().cloned().unzip();
+    sqlx::query!(
+        "DELETE FROM movie_alternative_titles WHERE movie_id = $1 AND source_type = 'tmdb'",
+        movie_id,
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        r#"
+        INSERT INTO movie_alternative_titles (movie_id, title, clean_title)
+        SELECT $1, title, clean FROM unnest($2::text[], $3::text[]) AS t (title, clean)
+        WHERE clean <> ''
+        ON CONFLICT (movie_id, clean_title) DO NOTHING
+        "#,
+        movie_id,
+        &titles,
+        &clean,
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(true)
+}
+
+macro_rules! movie_rows {
+    ($condition:literal, $($argument:expr),*) => {
+        sqlx::query_as!(
+            MovieRow,
+            r#"
+            SELECT m.id, m.tmdb_id, m.imdb_id, m.title, m.original_title, m.sort_title,
+                   m.clean_title, m.clean_original_title, m.title_slug, m.status, m.overview,
+                   m.year, m.secondary_year, m.in_cinemas, m.physical_release, m.digital_release,
+                   m.runtime, m.certification, m.studio, m.website, m.youtube_trailer_id,
+                   m.genres, m.keywords, m.original_language, m.images, m.ratings, m.popularity,
+                   m.collection_tmdb_id, m.collection_title, m.last_refreshed, m.path,
+                   m.monitored, m.minimum_availability, m.quality_profile_id, m.added,
+                   m.last_search_time, m.add_options,
+                   array(SELECT t.tag_id FROM movie_tags t WHERE t.movie_id = m.id
+                         ORDER BY t.tag_id) AS "tags!"
+            FROM movies m
+            "# + $condition,
+            $($argument),*
+        )
+    };
+}
+
+/// Every movie, by sort title.
+pub async fn movies(pool: &PgPool) -> Result<Vec<MovieRow>, sqlx::Error> {
+    movie_rows!("ORDER BY m.sort_title, m.id",)
+        .fetch_all(pool)
+        .await
+}
+
+pub async fn movie(pool: &PgPool, id: i32) -> Result<Option<MovieRow>, sqlx::Error> {
+    movie_rows!("WHERE m.id = $1", id)
+        .fetch_optional(pool)
+        .await
+}
+
+pub async fn movie_by_tmdb_id(
+    pool: &PgPool,
+    tmdb_id: i32,
+) -> Result<Option<MovieRow>, sqlx::Error> {
+    movie_rows!("WHERE m.tmdb_id = $1", tmdb_id)
+        .fetch_optional(pool)
+        .await
+}
+
+/// Alternative titles of the movies, as `(movie id, title id, title,
+/// clean title, source type)`, by movie and title.
+pub async fn alternative_titles(
+    pool: &PgPool,
+    movie_ids: &[i32],
+) -> Result<Vec<(i32, i32, String, String, String)>, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT movie_id, id, title, clean_title, source_type
+        FROM movie_alternative_titles WHERE movie_id = ANY($1)
+        ORDER BY movie_id, id
+        "#,
+        movie_ids,
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.movie_id,
+                row.id,
+                row.title,
+                row.clean_title,
+                row.source_type,
+            )
+        })
+        .collect())
+}
+
+/// Sets a movie's status alone (TMDB no longer knows it: `deleted`).
+pub async fn set_movie_status(pool: &PgPool, id: i32, status: &str) -> Result<(), sqlx::Error> {
+    sqlx::query!("UPDATE movies SET status = $2 WHERE id = $1", id, status)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Deletes a movie (its tags and titles go with it); `false` if it was gone.
+pub async fn delete_movie(pool: &PgPool, id: i32) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!("DELETE FROM movies WHERE id = $1", id)
+        .execute(pool)
+        .await?;
+    Ok(done.rows_affected() > 0)
+}

@@ -1,0 +1,465 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT m.id, m.tmdb_id, m.imdb_id, m.title, m.original_title, m.sort_title,\n                   m.clean_title, m.clean_original_title, m.title_slug, m.status, m.overview,\n                   m.year, m.secondary_year, m.in_cinemas, m.physical_release, m.digital_release,\n                   m.runtime, m.certification, m.studio, m.website, m.youtube_trailer_id,\n                   m.genres, m.keywords, m.original_language, m.images, m.ratings, m.popularity,\n                   m.collection_tmdb_id, m.collection_title, m.last_refreshed, m.path,\n                   m.monitored, m.minimum_availability, m.quality_profile_id, m.added,\n                   m.last_search_time, m.add_options,\n                   array(SELECT t.tag_id FROM movie_tags t WHERE t.movie_id = m.id\n                         ORDER BY t.tag_id) AS \"tags!\"\n            FROM movies m\n            ORDER BY m.sort_title, m.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tmdb_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "tmdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "imdb_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "imdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "original_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "original_title"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "sort_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "sort_title"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "clean_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "clean_title"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "clean_original_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "clean_original_title"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "title_slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "title_slug"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "overview",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "overview"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "year",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "year"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "secondary_year",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "secondary_year"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "in_cinemas",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "in_cinemas"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "physical_release",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "physical_release"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "digital_release",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "digital_release"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "runtime",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "runtime"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "certification",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "certification"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "studio",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "studio"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "website",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "website"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "youtube_trailer_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "youtube_trailer_id"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "genres",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "genres"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
+        "name": "keywords",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "keywords"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "original_language",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "original_language"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
+        "name": "images",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "images"
+          }
+        }
+      },
+      {
+        "ordinal": 25,
+        "name": "ratings",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "ratings"
+          }
+        }
+      },
+      {
+        "ordinal": 26,
+        "name": "popularity",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "popularity"
+          }
+        }
+      },
+      {
+        "ordinal": 27,
+        "name": "collection_tmdb_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "collection_tmdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 28,
+        "name": "collection_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "collection_title"
+          }
+        }
+      },
+      {
+        "ordinal": 29,
+        "name": "last_refreshed",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "last_refreshed"
+          }
+        }
+      },
+      {
+        "ordinal": 30,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 31,
+        "name": "monitored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "monitored"
+          }
+        }
+      },
+      {
+        "ordinal": 32,
+        "name": "minimum_availability",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "minimum_availability"
+          }
+        }
+      },
+      {
+        "ordinal": 33,
+        "name": "quality_profile_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "quality_profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 34,
+        "name": "added",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "added"
+          }
+        }
+      },
+      {
+        "ordinal": 35,
+        "name": "last_search_time",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "last_search_time"
+          }
+        }
+      },
+      {
+        "ordinal": 36,
+        "name": "add_options",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "add_options"
+          }
+        }
+      },
+      {
+        "ordinal": 37,
+        "name": "tags!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "7da04efef358c373247be85bddaa58ee06ffd4c1f3fbdb8df64abdab2656a1af"
+}

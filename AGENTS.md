@@ -274,10 +274,13 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/lookup.rs`: `lookup_series` (search terms and id prefixes, D16).
   - `src/refresh.rs`: `refresh_series`: fetch everything, then one
     transaction (metadata, external ids, episodes, aired + episode-group orderings).
+  - `src/movie_metadata.rs`: movies from TMDB (upstream Radarr's
+    `MapMovie`), `lookup_movies`, `refresh_movie` (D99).
   - `src/xem/`: TheXEM client, `scene_entries` (upstream's mapping and
     extrapolation, pure) and `update_scene_numbering` (the scene ordering,
     run after each refresh; D77).
-  - `tests/support/`: fake TMDB server (also serves as a fake XEM); `tests/refresh.rs` (`db-tests`).
+  - `tests/support/`: fake TMDB server (also serves as a fake XEM); `tests/refresh.rs`
+    and `tests/movies.rs` (`db-tests`).
 - `crates/denkeeper-parser/`: release and file name parsing, ported from
   upstream (D20). Pure functions, no I/O.
   - `src/upstream_regex.rs`: upstream's .NET patterns on fancy-regex, with
@@ -376,6 +379,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     episode flags and the display ordering by kind (D19); `match_data.rs`
     loads what matching reads (D21); `wanted.rs` the Wanted lists' pages
     (filtered, sorted and paged in SQL); `calendar.rs` episodes airing in a window.
+  - `src/movies/`: the movie library (D98, D99): `movie.rs` (movie rows,
+    tags, alternative titles).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

@@ -1,0 +1,150 @@
+//! Movies end to end (D99): a fake TMDB serving a fictional movie, looked
+//! up, added and refreshed into a real PostgreSQL 19. Run:
+//! DATABASE_URL=postgres://... cargo test -p denkeeper-metadata --features db-tests
+#![cfg(feature = "db-tests")]
+// Test code, which STYLE.md exempts from `expect` over `unwrap`; clippy's
+// in-test allowance doesn't reach helper functions outside `#[test]`.
+#![allow(clippy::unwrap_used)]
+
+mod support;
+
+use std::time::Duration;
+
+use denkeeper_db::Secret;
+use denkeeper_db::movies::{self, NewMovie};
+use denkeeper_metadata::tmdb::TmdbClient;
+use denkeeper_metadata::{MovieRefreshError, lookup_movies, refresh_movie};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use support::FakeTmdb;
+
+/// A fictional movie; nothing here is real TMDB data.
+const MOVIE: i64 = 910_001;
+
+fn details(title: &str) -> Value {
+    json!({
+        "id": MOVIE, "imdb_id": "tt9100010", "title": title, "original_title": "Possible Heist",
+        "original_language": "en", "overview": "A crew plans one last job.",
+        "release_date": "2021-03-05", "runtime": 118, "homepage": "https://example.invalid/heist",
+        "popularity": 3.5, "vote_average": 6.8, "vote_count": 210,
+        "poster_path": "/poster.jpg", "backdrop_path": "/fanart.jpg",
+        "genres": [{"id": 80, "name": "Crime"}],
+        "production_companies": [{"name": "Imaginary Pictures"}],
+        "belongs_to_collection": {"id": 920_001, "name": "Possible Heist Collection"},
+        "alternative_titles": {"titles": [{"iso_3166_1": "DE", "title": "Der letzte Coup"}]},
+        "release_dates": {"results": [{"iso_3166_1": "US", "release_dates": [
+            {"type": 3, "release_date": "2021-03-05T00:00:00.000Z", "certification": "PG-13"},
+            {"type": 4, "release_date": "2021-04-20T00:00:00.000Z", "certification": ""}
+        ]}]},
+        "videos": {"results": [{"key": "trailer1", "site": "YouTube", "type": "Trailer", "official": true}]},
+        "keywords": {"keywords": [{"id": 1, "name": "heist"}]}
+    })
+}
+
+fn client(fake: &FakeTmdb) -> TmdbClient {
+    TmdbClient::with_base_url(
+        Secret::new("test-key".to_owned()),
+        fake.base_url.clone(),
+        Duration::ZERO,
+    )
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movies_are_looked_up_added_and_refreshed(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    let tmdb = client(&fake);
+    fake.serve(&format!("/movie/{MOVIE}"), details("Possible Heist"));
+    fake.serve(
+        "/find/tt9100010",
+        json!({"tv_results": [], "movie_results": [{"id": MOVIE, "title": "Possible Heist"}]}),
+    );
+    fake.serve(
+        "/search/movie",
+        json!({"results": [{"id": MOVIE, "title": "Possible Heist", "release_date": "2021-03-05",
+                            "poster_path": "/poster.jpg"}]}),
+    );
+
+    let by_id = lookup_movies(&tmdb, "imdb:tt9100010", "US").await.unwrap();
+    assert_eq!(by_id.len(), 1);
+    let found = &by_id[0];
+    assert_eq!(found.title_slug, format!("possible-heist-{MOVIE}"));
+    assert_eq!(found.metadata.certification.as_deref(), Some("PG-13"));
+    assert_eq!(found.metadata.status, "released");
+    let by_title = lookup_movies(&tmdb, "Possible Heist (2021)", "US")
+        .await
+        .unwrap();
+    assert_eq!(by_title[0].metadata.year, 2021);
+    let searched = fake
+        .seen()
+        .into_iter()
+        .find(|seen| seen.path == "/search/movie")
+        .unwrap();
+    assert!(searched.query.contains("year=2021"), "{}", searched.query);
+    assert!(
+        lookup_movies(&tmdb, "tmdb:1", "US")
+            .await
+            .unwrap()
+            .is_empty(),
+        "unknown id"
+    );
+
+    let mut connection = pool.acquire().await.unwrap();
+    let tag: i32 = sqlx::query_scalar("INSERT INTO tags (label) VALUES ('films') RETURNING id")
+        .fetch_one(&mut *connection)
+        .await
+        .unwrap();
+    let id = movies::insert_movie(
+        &mut connection,
+        &NewMovie {
+            metadata: found.metadata.clone(),
+            title_slug: found.title_slug.clone(),
+            path: "/movies/Possible Heist (2021)".to_owned(),
+            monitored: true,
+            minimum_availability: "released".to_owned(),
+            quality_profile_id: 1,
+            tags: vec![tag],
+            add_options: Some(json!({"searchForMovie": false})),
+        },
+    )
+    .await
+    .unwrap();
+    drop(connection);
+    let added = movies::movie(&pool, id).await.unwrap().unwrap();
+    assert_eq!(added.tags, [tag]);
+    assert_eq!(
+        added.collection_title.as_deref(),
+        Some("Possible Heist Collection")
+    );
+    assert_eq!(added.last_refreshed, None, "adding isn't a refresh");
+    let titles = movies::alternative_titles(&pool, &[id]).await.unwrap();
+    assert_eq!(titles.len(), 1);
+    assert_eq!(titles[0].2, "Der letzte Coup");
+
+    // A refresh writes TMDB's changes; the user's settings stay.
+    fake.serve(&format!("/movie/{MOVIE}"), details("Possible Heist: Redux"));
+    refresh_movie(&pool, &tmdb, id, "US").await.unwrap();
+    let refreshed = movies::movie(&pool, id).await.unwrap().unwrap();
+    assert_eq!(refreshed.title, "Possible Heist: Redux");
+    assert_eq!(refreshed.sort_title, "possible heist redux");
+    assert_eq!(refreshed.path, "/movies/Possible Heist (2021)");
+    assert!(refreshed.last_refreshed.is_some());
+    assert_eq!(refreshed.youtube_trailer_id.as_deref(), Some("trailer1"));
+
+    // Gone from TMDB: kept, marked deleted.
+    fake.forget(&format!("/movie/{MOVIE}"));
+    refresh_movie(&pool, &tmdb, id, "US").await.unwrap();
+    let gone = movies::movie(&pool, id).await.unwrap().unwrap();
+    assert_eq!(gone.status, "deleted");
+    assert!(matches!(
+        refresh_movie(&pool, &tmdb, id + 1, "US").await,
+        Err(MovieRefreshError::MissingMovie(_))
+    ));
+    assert!(movies::delete_movie(&pool, id).await.unwrap());
+    assert!(
+        movies::alternative_titles(&pool, &[id])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE movies SET\n            imdb_id = $2, title = $3, original_title = $4, sort_title = $5, clean_title = $6,\n            clean_original_title = $7, status = $8, overview = $9, year = $10, secondary_year = $11,\n            in_cinemas = $12, physical_release = $13, digital_release = $14, runtime = $15,\n            certification = $16, studio = $17, website = $18, youtube_trailer_id = $19,\n            genres = $20, keywords = $21, original_language = $22, images = $23, ratings = $24,\n            popularity = $25, collection_tmdb_id = $26, collection_title = $27,\n            last_refreshed = CASE WHEN $28 THEN now() ELSE last_refreshed END\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "Text",
+        "Jsonb",
+        "Jsonb",
+        "Float4",
+        "Int4",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "477669beb3558f3f3b7b18de1c29e2217479b3919829729cb210c29b3126e976"
+}

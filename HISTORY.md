@@ -1442,3 +1442,11 @@ step 17 and the owner's choices in D98 (API v3 at `/api/v3`, same key,
 separate profiles, providers entered once with linked copies per library,
 Radarr import last). Radarr's `develop` branch is the reference
 (`6aaf5d3880c5a8bf090c00e437ac3b313c8f2425`, 2026-12-14).
+
+## 2026-12-16: Movie library tables and TMDB movies (cloud session)
+Step 17b1 (D99): migration 50 (`movies`, `movie_tags`,
+`movie_alternative_titles`, `root_folders.library`), `denkeeper_db::movies`,
+TMDB movie details and search, `movie_metadata` (upstream's `MapMovie`),
+`lookup_movies` and `refresh_movie`. Tests: the mapping, statuses, sort
+titles, lookup terms, and a fake-TMDB movie looked up, added, refreshed
+and marked deleted.

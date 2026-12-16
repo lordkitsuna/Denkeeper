@@ -233,11 +233,170 @@ pub struct SearchResults {
     pub results: Vec<SearchResult>,
 }
 
-/// `GET /find/{external_id}`: only the series part is read.
+/// `GET /find/{external_id}`: the series and movie parts.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct FindResults {
     #[serde(default, deserialize_with = "null_as_default")]
     pub tv_results: Vec<SearchResult>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub movie_results: Vec<MovieSearchResult>,
+}
+
+/// `GET /movie/{id}?append_to_response=alternative_titles,release_dates,videos,keywords`
+/// (D99).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct MovieDetails {
+    pub id: i64,
+    #[serde(default)]
+    pub imdb_id: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub original_title: Option<String>,
+    #[serde(default)]
+    pub original_language: Option<String>,
+    #[serde(default)]
+    pub overview: Option<String>,
+    /// `YYYY-MM-DD`; may be empty.
+    #[serde(default)]
+    pub release_date: Option<String>,
+    /// Minutes.
+    #[serde(default)]
+    pub runtime: Option<i32>,
+    #[serde(default)]
+    pub homepage: Option<String>,
+    #[serde(default)]
+    pub popularity: Option<f64>,
+    #[serde(default)]
+    pub vote_average: Option<f64>,
+    #[serde(default)]
+    pub vote_count: Option<i64>,
+    #[serde(default)]
+    pub poster_path: Option<String>,
+    #[serde(default)]
+    pub backdrop_path: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub genres: Vec<Named>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub production_companies: Vec<Named>,
+    #[serde(default)]
+    pub belongs_to_collection: Option<CollectionSummary>,
+    /// Present when requested through `append_to_response`.
+    #[serde(default)]
+    pub alternative_titles: Option<AlternativeTitles>,
+    /// Present when requested through `append_to_response`.
+    #[serde(default)]
+    pub release_dates: Option<ReleaseDatesByCountry>,
+    /// Present when requested through `append_to_response`.
+    #[serde(default)]
+    pub videos: Option<Videos>,
+    /// Present when requested through `append_to_response`.
+    #[serde(default)]
+    pub keywords: Option<Keywords>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CollectionSummary {
+    pub id: i64,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct AlternativeTitles {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub titles: Vec<AlternativeTitle>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AlternativeTitle {
+    #[serde(default)]
+    pub iso_3166_1: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct ReleaseDatesByCountry {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub results: Vec<CountryReleaseDates>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CountryReleaseDates {
+    pub iso_3166_1: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub release_dates: Vec<ReleaseDate>,
+}
+
+/// One release in a country.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReleaseDate {
+    #[serde(default)]
+    pub certification: Option<String>,
+    /// ISO 8601 date and time.
+    #[serde(default)]
+    pub release_date: Option<String>,
+    /// 1 premiere, 2 limited theatrical, 3 theatrical, 4 digital,
+    /// 5 physical, 6 TV.
+    #[serde(rename = "type")]
+    pub release_type: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Videos {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub results: Vec<Video>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Video {
+    #[serde(default)]
+    pub key: Option<String>,
+    #[serde(default)]
+    pub site: Option<String>,
+    #[serde(rename = "type", default)]
+    pub video_type: Option<String>,
+    #[serde(default)]
+    pub official: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Keywords {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub keywords: Vec<Named>,
+}
+
+/// `GET /search/movie`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct MovieSearchResults {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub results: Vec<MovieSearchResult>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct MovieSearchResult {
+    pub id: i64,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub original_title: Option<String>,
+    #[serde(default)]
+    pub original_language: Option<String>,
+    #[serde(default)]
+    pub overview: Option<String>,
+    #[serde(default)]
+    pub release_date: Option<String>,
+    #[serde(default)]
+    pub poster_path: Option<String>,
+    #[serde(default)]
+    pub backdrop_path: Option<String>,
+    #[serde(default)]
+    pub popularity: Option<f64>,
+    #[serde(default)]
+    pub vote_average: Option<f64>,
+    #[serde(default)]
+    pub vote_count: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
