@@ -1360,3 +1360,8 @@ sonarr-rs is now Denkeeper (D85): crates, binary, files, environment
 variables and wording. Old environment variable names, log files, log
 archives and backup dumps still work. Tests: the old variable names as a
 fallback, old log file names.
+
+## 2026-12-15: Ember theme (cloud session)
+The web UI takes Foxden's Ember theme and a Denkeeper mark (D86). Checked
+by eye: the sign-in, settings and general settings pages rendered in
+Chrome, and the mark at 16, 32 and 256 px.
