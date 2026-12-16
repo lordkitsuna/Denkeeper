@@ -171,6 +171,10 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         held.extend(ids);
         result.added += 1;
     }
+    // Upstream's `SeriesScannedEvent`: extras already in the folder (D87).
+    if folder.is_dir() {
+        crate::import::existing_extras::import_existing_extras(pool, series_id, &folder).await?;
+    }
     tracing::info!(
         series_id,
         added = result.added,

@@ -1,0 +1,215 @@
+//! Extra files already in a series folder (upstream's
+//! `ExistingExtraFileService` and its three importers; D87): after a disk
+//! scan, Kodi's files, subtitles and other files beside the series'
+//! episode files get rows, and rows whose file is gone are forgotten.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+
+use denkeeper_db::library::{self, NewExtraFile};
+use denkeeper_db::sqlx::{self, PgPool};
+use denkeeper_matching::episode_match::match_episodes;
+use denkeeper_parser::language_parser::{parse_language_tags, parse_subtitle_language};
+use denkeeper_parser::title_parser::parse_path;
+
+use crate::import::extra_files::{SUBTITLE_EXTENSIONS, extension_of};
+use crate::import::media_files::list_other_files;
+use crate::metadata_files::kodi::{self, FoundMetadata};
+
+/// Upstream reads no `.nfo` over 10 MB when looking for Kodi's tags.
+const LARGEST_NFO: u64 = 10 * 1024 * 1024;
+
+/// What a look at the series folder changed.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ExistingExtras {
+    pub added: usize,
+    pub forgotten: usize,
+}
+
+/// A file not known yet, as its name and contents show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Candidate {
+    Metadata(FoundMetadata),
+    Subtitle,
+    Other,
+}
+
+/// The folder's other files, and what each one not known yet is.
+struct Look {
+    on_disk: Vec<String>,
+    candidates: Vec<(String, Candidate)>,
+}
+
+/// Blocking: [`Look`] at the series folder.
+fn look(folder: &Path, known: &BTreeSet<String>) -> std::io::Result<Look> {
+    let on_disk = list_other_files(folder)?;
+    let candidates = on_disk
+        .iter()
+        .filter(|relative| !known.contains(*relative))
+        .filter_map(|relative| {
+            let path = folder.join(relative);
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            let extension = extension_of(&path);
+            if extension.is_empty() {
+                return None;
+            }
+            let subtitle = SUBTITLE_EXTENSIONS.contains(&extension.to_lowercase().as_str());
+            if !subtitle && let Some(found) = kodi::find_metadata_file(&name, || is_kodi_nfo(&path))
+            {
+                return Some((relative.clone(), Candidate::Metadata(found)));
+            }
+            let kind = if subtitle {
+                Candidate::Subtitle
+            } else {
+                Candidate::Other
+            };
+            Some((relative.clone(), kind))
+        })
+        .collect();
+    Ok(Look {
+        on_disk,
+        candidates,
+    })
+}
+
+fn is_kodi_nfo(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|metadata| metadata.len() <= LARGEST_NFO)
+        && std::fs::read_to_string(path).is_ok_and(|text| kodi::holds_kodi_tags(&text))
+}
+
+/// Upstream's `ImportExtraFiles` after a scan: forgets rows whose file is
+/// gone, then adds rows for Kodi's files, subtitles and other files whose
+/// name points at episodes that share one episode file.
+///
+/// # Errors
+/// The database's.
+pub async fn import_existing_extras(
+    pool: &PgPool,
+    series_id: i32,
+    series_path: &Path,
+) -> Result<ExistingExtras, sqlx::Error> {
+    let mut result = ExistingExtras::default();
+    let stored = library::series_extra_files(pool, series_id).await?;
+    let known: BTreeSet<String> = stored
+        .iter()
+        .map(|extra| extra.relative_path.clone())
+        .collect();
+    let folder = series_path.to_path_buf();
+    let looked = tokio::task::spawn_blocking(move || look(&folder, &known))
+        .await
+        .unwrap_or_else(|error| Err(std::io::Error::other(error)));
+    let Look {
+        on_disk,
+        candidates,
+    } = match looked {
+        Ok(looked) => looked,
+        Err(error) => {
+            tracing::warn!(path = %series_path.display(), %error, "series folder unreadable; extra files not scanned");
+            return Ok(result);
+        }
+    };
+
+    let on_disk: BTreeSet<String> = on_disk.into_iter().collect();
+    let gone: Vec<i32> = stored
+        .iter()
+        .filter(|extra| !on_disk.contains(&extra.relative_path))
+        .map(|extra| extra.id)
+        .collect();
+    if !gone.is_empty() {
+        library::delete_extra_files(pool, &gone).await?;
+        result.forgotten = gone.len();
+    }
+    if candidates.is_empty() {
+        return Ok(result);
+    }
+
+    let Some(series_library) = library::series_library(pool, series_id).await? else {
+        return Ok(result);
+    };
+    let file_of: HashMap<i32, i32> = library::series_files(pool, series_id)
+        .await?
+        .into_iter()
+        .flat_map(|file| {
+            file.episode_ids
+                .into_iter()
+                .map(move |episode| (episode, file.id))
+        })
+        .collect();
+    // The one episode file the name's episodes share, and their season.
+    let episode_file = |relative: &str| -> Option<(i32, Option<i32>)> {
+        let path = PathBuf::from(series_path).join(relative);
+        let parsed = parse_path(&path.to_string_lossy())?;
+        let matched = match_episodes(&series_library, &parsed);
+        let ids = matched.episode_ids();
+        if ids.is_empty() || matched.is_ambiguous() {
+            return None;
+        }
+        let files: BTreeSet<Option<i32>> = ids.iter().map(|id| file_of.get(id).copied()).collect();
+        match files.into_iter().collect::<Vec<_>>().as_slice() {
+            [Some(file)] => Some((*file, parsed.season_numbers.first().copied())),
+            _ => None,
+        }
+    };
+
+    for (relative, candidate) in candidates {
+        let extension = extension_of(Path::new(&relative));
+        let mut row = NewExtraFile {
+            series_id,
+            relative_path: relative.clone(),
+            extension,
+            ..NewExtraFile::default()
+        };
+        match candidate {
+            Candidate::Metadata(found) => {
+                let metadata_type = match found {
+                    FoundMetadata::SeriesImage => "SeriesImage",
+                    FoundMetadata::SeasonImage(season) => {
+                        row.season_number = Some(season);
+                        "SeasonImage"
+                    }
+                    FoundMetadata::EpisodeImage => "EpisodeImage",
+                    FoundMetadata::SeriesMetadata => "SeriesMetadata",
+                    FoundMetadata::EpisodeMetadata => "EpisodeMetadata",
+                };
+                if matches!(
+                    found,
+                    FoundMetadata::EpisodeImage | FoundMetadata::EpisodeMetadata
+                ) {
+                    let Some((file, season)) = episode_file(&relative) else {
+                        tracing::debug!(file = %relative, "metadata file matches no episode file");
+                        continue;
+                    };
+                    row.episode_file_id = Some(file);
+                    row.season_number = season;
+                }
+                row.kind = "metadata".to_owned();
+                row.consumer = Some(kodi::CONSUMER.to_owned());
+                row.metadata_type = Some(metadata_type.to_owned());
+            }
+            Candidate::Subtitle | Candidate::Other => {
+                let Some((file, season)) = episode_file(&relative) else {
+                    tracing::debug!(file = %relative, "extra file matches no episode file");
+                    continue;
+                };
+                row.episode_file_id = Some(file);
+                row.season_number = season;
+                if candidate == Candidate::Subtitle {
+                    row.kind = "subtitle".to_owned();
+                    row.language_id = Some(parse_subtitle_language(&relative).id);
+                    row.language_tags = parse_language_tags(&relative);
+                } else {
+                    row.kind = "other".to_owned();
+                }
+            }
+        }
+        library::upsert_extra_file(pool, &row).await?;
+        result.added += 1;
+    }
+    tracing::info!(
+        series_id,
+        added = result.added,
+        forgotten = result.forgotten,
+        "existing extra files scanned"
+    );
+    Ok(result)
+}
