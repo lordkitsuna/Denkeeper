@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Edit - {{ title }}</h1></div>
+<div class="content">
+  <form class="form-page" action="{{ action }}" method="post">
+    {% if let Some(error) = error %}
+    <div class="alert danger" role="alert">{{ error }}</div>
+    {% endif %}
+    <label class="checkbox"><input type="checkbox" name="monitored" value="on"{% if monitored %} checked{% endif %}> Monitored</label>
+    <div class="field">
+      <label for="minimumAvailability">Minimum Availability</label>
+      <select id="minimumAvailability" name="minimumAvailability">
+        {% for choice in availability %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+      </select>
+      <span class="help">When the movie counts as available to search for.</span>
+    </div>
+    <div class="field">
+      <label for="qualityProfileId">Quality Profile</label>
+      <select id="qualityProfileId" name="qualityProfileId">
+        {% for choice in profiles %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="path">Path</label>
+      <input id="path" type="text" name="path" value="{{ path }}">
+      <span class="help">Only the path changes: moving the folder comes with movie files.</span>
+    </div>
+    <div class="form-actions">
+      <a class="button" href="{{ cancel }}">Cancel</a>
+      <button class="button primary" type="submit">Save</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

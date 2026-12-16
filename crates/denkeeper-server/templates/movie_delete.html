@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Delete - {{ title }}</h1></div>
+<div class="content">
+  <form class="form-page" action="{{ action }}" method="post">
+    <p>Remove <strong>{{ title }}</strong> from the library?</p>
+    <p class="muted">Folder: {{ path }}</p>
+    <label class="checkbox"><input type="checkbox" name="deleteFiles" value="on"> Delete Movie Folder</label>
+    <p class="help">Deletes the folder and everything in it: into the recycle bin when one is set (Settings > Media Management), otherwise permanently. A folder that holds another movie, a series or a root folder is kept.</p>
+    <div class="form-actions">
+      <a class="button" href="{{ cancel }}">Cancel</a>
+      <button class="button danger" type="submit">Delete</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

@@ -19,6 +19,7 @@ use crate::ui::import_page;
 use crate::ui::list_sync_pages;
 use crate::ui::live_events;
 use crate::ui::manual_import_page;
+use crate::ui::movie_pages;
 use crate::ui::naming_form;
 use crate::ui::options_pages;
 use crate::ui::other_pages;
@@ -41,6 +42,9 @@ use crate::ui::wanted_pages;
 /// Sidebar pages with their own handlers.
 const BUILT: &[&str] = &[
     "/series",
+    "/movies",
+    "/movies/add",
+    "/settings/movies",
     "/add/new",
     "/add/import",
     "/activity/queue",
@@ -75,6 +79,37 @@ const BUILT: &[&str] = &[
 pub fn router(ui: UiState) -> Router {
     let mut pages = Router::new()
         .route("/series", routing::get(series_index_page::show))
+        .route("/movies", routing::get(movie_pages::index))
+        .route(
+            "/movies/add",
+            routing::get(movie_pages::show_add).post(movie_pages::add),
+        )
+        .route("/movies/{slug}", routing::get(movie_pages::details))
+        .route(
+            "/movies/{slug}/monitor",
+            routing::post(movie_pages::monitor),
+        )
+        .route(
+            "/movies/{slug}/command",
+            routing::post(movie_pages::command),
+        )
+        .route(
+            "/movies/{slug}/edit",
+            routing::get(movie_pages::show_edit).post(movie_pages::save_edit),
+        )
+        .route(
+            "/movies/{slug}/delete",
+            routing::get(movie_pages::show_delete).post(movie_pages::delete),
+        )
+        .route("/settings/movies", routing::get(movie_pages::settings))
+        .route(
+            "/settings/movies/rootfolder",
+            routing::post(movie_pages::add_root_folder),
+        )
+        .route(
+            "/settings/movies/rootfolder/{id}/delete",
+            routing::post(movie_pages::delete_root_folder),
+        )
         .route("/series/{slug}", routing::get(series_details_page::show))
         .route(
             "/series/{slug}/monitor",

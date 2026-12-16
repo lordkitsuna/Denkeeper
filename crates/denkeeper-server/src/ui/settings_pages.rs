@@ -58,6 +58,11 @@ pub async fn index(State(ui): State<UiState>, Extension(viewer): Extension<Viewe
             "/settings/mediamanagement",
             "Root folders, naming and file handling",
         ),
+        (
+            "Movies",
+            "/settings/movies",
+            "Movie root folders and quality profiles",
+        ),
         ("Profiles", "/settings/profiles", "Quality profiles"),
         ("Quality", "/settings/quality", "Quality sizes"),
         (

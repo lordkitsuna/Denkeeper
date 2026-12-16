@@ -272,6 +272,13 @@ pub async fn movie_by_tmdb_id(
         .await
 }
 
+/// The movie whose `title_slug` is `slug` (unique).
+pub async fn movie_by_slug(pool: &PgPool, slug: &str) -> Result<Option<MovieRow>, sqlx::Error> {
+    movie_rows!("WHERE m.title_slug = $1", slug)
+        .fetch_optional(pool)
+        .await
+}
+
 /// Alternative titles of the movies, as `(movie id, title id, title,
 /// clean title, source type)`, by movie and title.
 pub async fn alternative_titles(

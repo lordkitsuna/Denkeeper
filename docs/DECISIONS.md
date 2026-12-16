@@ -2394,3 +2394,22 @@ against Radarr's vendored spec (`openapi/radarr-v3.json`, `tests/api_v3.rs`).
 - `qualitydefinition`, `qualityprofile`: read only until 17d; profiles
   carry no format items yet.
 - Images use TMDB's URLs until local movie covers (17c).
+
+## D102. The Movies pages (2026-12-16)
+Step 17c. Movies sits under Series in the sidebar (the owner), with Add
+New; Settings gains a Movies page. Every page goes through `/api/v3` in
+process (D30), as the series pages go through `/api/v5`.
+- `/movies`: the index (title, year, studio, profile, status; movies
+  whose minimum availability isn't reached say so), `?q=` filters.
+- `/movies/{titleSlug}`: details (facts, path, profile, minimum
+  availability, collection, TMDB and IMDb links) with the monitoring
+  toggle, Refresh (`RefreshMovie`), Edit (monitored, minimum
+  availability, profile, path) and Delete (optionally the folder).
+- `/movies/add`: TMDB lookup and an add form per result (root folder,
+  minimum availability, profile, starting on HD-1080p as Radarr's form
+  does, monitored); a result already in the library links to it.
+- `/settings/movies`: the movie root folders (added and removed through
+  `/api/v3/rootfolder`) and the movie quality profiles' names. It grows
+  with each movie step (naming, profiles, formats).
+- Posters come from TMDB as the lookup's do; movie files, searches and
+  the rest of the details page come with their steps.

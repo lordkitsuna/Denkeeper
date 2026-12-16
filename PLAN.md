@@ -964,7 +964,7 @@ its own PR, in this order:
     the `RefreshMovie` command.
   Collections, credits and movie files come with the parts that use
     them (17h, 17i).
-- 17c: the Movies pages: index, details, add from TMDB, edit, delete;
+- 17c (D102): the Movies pages: index, details, add from TMDB, edit, delete;
   Movies in the sidebar under Series.
 - 17d: movie qualities and profiles, separate from the shows' (owner):
   Radarr's quality definitions (CAM, Telesync, BR-DISK and the rest),

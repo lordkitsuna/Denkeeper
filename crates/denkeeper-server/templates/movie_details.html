@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <form action="{{ here }}/command" method="post">
+    <input type="hidden" name="name" value="RefreshMovie">
+    <button class="tool-button" type="submit">Refresh</button>
+  </form>
+  <span class="toolbar-gap"></span>
+  <a class="tool-button" href="{{ here }}/edit">Edit</a>
+  <a class="tool-button" href="{{ here }}/delete">Delete</a>
+</div>
+<div class="content">
+  {% if let Some(notice) = notice %}
+  <div class="alert info" role="status">{{ notice }}</div>
+  {% endif %}
+  <section class="series-header">
+    {% if let Some(poster) = poster %}
+    <img class="poster" src="{{ poster }}" alt="" width="140" height="210">
+    {% endif %}
+    <div class="series-info">
+      <div class="series-title-line">
+        <form action="{{ here }}/monitor" method="post">
+          <button class="monitor-toggle{% if monitored %} on{% endif %}" type="submit" title="{% if monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if monitored %}Unmonitor movie{% else %}Monitor movie{% endif %}"></button>
+        </form>
+        <h1>{{ title }}</h1>
+      </div>
+      <ul class="facts">
+        {% if year > 0 %}<li>{{ year }}</li>{% endif %}
+        {% if runtime > 0 %}<li>{{ runtime }} min</li>{% endif %}
+        {% if !certification.is_empty() %}<li>{{ certification }}</li>{% endif %}
+        {% if !studio.is_empty() %}<li>{{ studio }}</li>{% endif %}
+        <li>{{ status }}</li>
+        {% if !genres.is_empty() %}<li>{{ genres }}</li>{% endif %}
+      </ul>
+      <dl class="labels">
+        <div><dt>Path</dt><dd>{{ path }}</dd></div>
+        <div><dt>Quality Profile</dt><dd>{{ quality_profile }}</dd></div>
+        <div><dt>Minimum Availability</dt><dd>{{ availability }}{% if !available %} <span class="muted">(not reached)</span>{% endif %}</dd></div>
+        {% if !collection.is_empty() %}<div><dt>Collection</dt><dd>{{ collection }}</dd></div>{% endif %}
+        <div><dt>Links</dt><dd><a href="{{ tmdb_link }}" rel="noreferrer">TMDB</a>{% if let Some(imdb) = imdb_link %} &middot; <a href="{{ imdb }}" rel="noreferrer">IMDb</a>{% endif %}</dd></div>
+      </dl>
+      {% if !overview.is_empty() %}
+      <p class="overview">{{ overview }}</p>
+      {% endif %}
+    </div>
+  </section>
+  <p class="muted">Movie files, searches and grabs come with the next movie steps.</p>
+</div>
+{% endblock %}

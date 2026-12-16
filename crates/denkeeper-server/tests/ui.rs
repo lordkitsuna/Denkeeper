@@ -82,6 +82,7 @@ fn app_with_ui(
         "ImportListSync",
         "MoveSeries",
         "ManualImport",
+        "RefreshMovie",
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
     }
@@ -3239,4 +3240,181 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
     let stored = api_json(&app, "/api/v5/settings/ui").await;
     assert_eq!(stored["firstDayOfWeek"], 1);
     assert_eq!(stored["shortDateFormat"], "YYYY-MM-DD");
+}
+
+/// A fictional movie; nothing here is real TMDB data.
+const MOVIE: i64 = 910_001;
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPool) {
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    fake.serve(
+        &format!("/movie/{MOVIE}"),
+        json!({"id": MOVIE, "imdb_id": "tt9100010", "title": "Possible Heist",
+               "release_date": "2021-03-05", "runtime": 118, "overview": "One last job.",
+               "poster_path": "/poster.jpg", "genres": [{"id": 80, "name": "Crime"}],
+               "release_dates": {"results": [{"iso_3166_1": "US", "release_dates": [
+                   {"type": 3, "release_date": "2021-03-05T00:00:00.000Z", "certification": "PG-13"}]}]}}),
+    );
+    fake.serve(
+        "/search/movie",
+        json!({"results": [{"id": MOVIE, "title": "Possible Heist", "release_date": "2021-03-05",
+                            "poster_path": "/poster.jpg"}]}),
+    );
+    let app = app_with_tmdb(&pool, "", Some(tmdb_client(&fake)));
+    let cookie = sign_in(&app, false).await;
+
+    // Movies sits under Series in the sidebar.
+    let index = signed_in(&app, "GET", "/movies", &cookie, None).await;
+    assert_eq!(index.status, StatusCode::OK, "{}", index.body);
+    assert!(index.body.contains("No movies yet"), "{}", index.body);
+    let series_at = index.body.find(r#"href="/series""#).unwrap();
+    let movies_at = index.body.find(r#"href="/movies""#).unwrap();
+    let calendar_at = index.body.find(r#"href="/calendar""#).unwrap();
+    assert!(
+        series_at < movies_at && movies_at < calendar_at,
+        "Series, Movies, Calendar"
+    );
+
+    // Settings > Movies holds the movie root folders.
+    let settings = signed_in(&app, "GET", "/settings", &cookie, None).await;
+    assert!(settings.body.contains(r#"href="/settings/movies""#));
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    let added_root = signed_in(
+        &app,
+        "POST",
+        "/settings/movies/rootfolder",
+        &cookie,
+        Some(&format!("path={}", root.replace('/', "%2F"))),
+    )
+    .await;
+    assert_eq!(
+        added_root.location.as_deref(),
+        Some("/settings/movies?notice=added")
+    );
+    let settings = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
+    assert!(settings.body.contains(&root), "{}", settings.body);
+    assert!(settings.body.contains("HD-1080p"), "the movie profiles");
+    let shows = signed_in(&app, "GET", "/settings/mediamanagement", &cookie, None).await;
+    assert!(!shows.body.contains(&root), "not a series root folder");
+
+    // Look up, then add.
+    let page = signed_in(
+        &app,
+        "GET",
+        "/movies/add?term=possible+heist",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("Possible Heist"), "{}", page.body);
+    assert!(
+        page.body.contains(r#"selected>HD-1080p</option>"#),
+        "Radarr's starting profile"
+    );
+    let form = format!(
+        "term=possible&tmdbId={MOVIE}&title=Possible+Heist&rootFolderPath={}&qualityProfileId=4&minimumAvailability=released&monitored=on",
+        root.replace('/', "%2F")
+    );
+    let added = signed_in(&app, "POST", "/movies/add", &cookie, Some(&form)).await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    let slug = format!("possible-heist-{MOVIE}");
+    assert_eq!(added.location, Some(format!("/movies/{slug}?notice=added")));
+    let twice = signed_in(&app, "POST", "/movies/add", &cookie, Some(&form)).await;
+    assert_eq!(twice.status, StatusCode::BAD_REQUEST);
+    assert!(
+        twice.body.contains("Already in your library"),
+        "the result now links to the library: {}",
+        twice.body
+    );
+
+    let details = signed_in(
+        &app,
+        "GET",
+        &format!("/movies/{slug}?notice=added"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(details.status, StatusCode::OK);
+    assert!(details.body.contains("Movie added."));
+    assert!(details.body.contains("PG-13"));
+    assert!(
+        details
+            .body
+            .contains(&format!("{root}/Possible Heist (2021)"))
+    );
+    let index = signed_in(&app, "GET", "/movies", &cookie, None).await;
+    assert!(index.body.contains("Possible Heist"));
+    assert!(index.body.contains("HD-1080p"));
+
+    // Monitoring, refresh, edit.
+    let toggled = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/monitor"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(toggled.status, StatusCode::SEE_OTHER, "{}", toggled.body);
+    assert_eq!(api_json(&app, "/api/v3/movie").await[0]["monitored"], false);
+    let refreshed = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/command"),
+        &cookie,
+        Some("name=RefreshMovie"),
+    )
+    .await;
+    assert_eq!(
+        refreshed.location,
+        Some(format!("/movies/{slug}?notice=RefreshMovie"))
+    );
+    let edit = signed_in(&app, "GET", &format!("/movies/{slug}/edit"), &cookie, None).await;
+    assert!(edit.body.contains("Minimum Availability"));
+    let saved = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/edit"),
+        &cookie,
+        Some(&format!(
+            "monitored=on&minimumAvailability=announced&qualityProfileId=5&path={}",
+            format!("{root}/Possible Heist (2021)")
+                .replace('/', "%2F")
+                .replace(' ', "+")
+        )),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    let movie = api_json(&app, "/api/v3/movie").await;
+    assert_eq!(movie[0]["minimumAvailability"], "announced");
+    assert_eq!(movie[0]["qualityProfileId"], 5);
+    assert_eq!(movie[0]["monitored"], true);
+
+    // Delete.
+    let confirm = signed_in(
+        &app,
+        "GET",
+        &format!("/movies/{slug}/delete"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(confirm.body.contains("Delete Movie Folder"));
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(deleted.location.as_deref(), Some("/movies"));
+    assert_eq!(api_json(&app, "/api/v3/movie").await, json!([]));
+    let gone = signed_in(&app, "GET", &format!("/movies/{slug}"), &cookie, None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }

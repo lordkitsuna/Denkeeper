@@ -1,0 +1,883 @@
+//! The Movies pages (D98, D102): the index, a movie's details with its
+//! monitoring and refresh, edit and delete, Add New from TMDB, and
+//! Settings > Movies (movie root folders, the movie quality profiles).
+//! Every change goes through Radarr's `/api/v3` in process (D30).
+
+use askama::Template;
+use axum::Extension;
+use axum::Form;
+use axum::extract::{Path, Query, State};
+use axum::http::{Method, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::client_info::ClientInfo;
+use crate::ui::api_client::ApiCallError;
+use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::series_edit_page::{self, Choice};
+use crate::ui::series_summary::{self, NamedItem};
+use crate::ui::ui_access::{self, Viewer};
+use crate::ui::ui_state::UiState;
+
+/// Radarr's minimum availability options, in its order.
+const AVAILABILITY: &[(&str, &str)] = &[
+    ("announced", "Announced"),
+    ("inCinemas", "In Cinemas"),
+    ("released", "Released"),
+];
+
+/// The fields of `MovieResource` the pages read.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MovieSummary {
+    id: i32,
+    title: String,
+    #[serde(default)]
+    title_slug: String,
+    sort_title: String,
+    #[serde(default)]
+    year: i32,
+    #[serde(default)]
+    overview: Option<String>,
+    status: String,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    studio: Option<String>,
+    #[serde(default)]
+    certification: Option<String>,
+    #[serde(default)]
+    runtime: i32,
+    #[serde(default)]
+    genres: Vec<String>,
+    monitored: bool,
+    minimum_availability: String,
+    quality_profile_id: i32,
+    is_available: bool,
+    #[serde(default)]
+    remote_poster: Option<String>,
+    #[serde(default)]
+    imdb_id: Option<String>,
+    tmdb_id: i32,
+    #[serde(default)]
+    collection: Option<Value>,
+}
+
+/// Radarr's `MovieStatusType` labels.
+fn status_label(status: &str) -> &'static str {
+    match status {
+        "tba" => "TBA",
+        "announced" => "Announced",
+        "inCinemas" => "In Cinemas",
+        "released" => "Released",
+        _ => "Deleted from TMDB",
+    }
+}
+
+fn availability_label(value: &str) -> &'static str {
+    AVAILABILITY
+        .iter()
+        .find(|(key, _)| *key == value)
+        .map_or("Released", |(_, label)| label)
+}
+
+async fn movie_profiles(ui: &UiState) -> Result<Vec<NamedItem>, ApiCallError> {
+    ui.api().get("/api/v3/qualityprofile").await
+}
+
+fn profile_name(profiles: &[NamedItem], id: i32) -> String {
+    profiles
+        .iter()
+        .find(|profile| profile.id == id)
+        .map(|profile| profile.name.clone())
+        .unwrap_or_default()
+}
+
+/// The movie with this slug, with its raw resource for a `PUT`.
+async fn movie_by_slug(
+    ui: &UiState,
+    slug: &str,
+) -> Result<Option<(MovieSummary, Value)>, ApiCallError> {
+    let row = denkeeper_db::movies::movie_by_slug(&ui.pool, slug)
+        .await
+        .map_err(|error| ApiCallError::Refused {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            message: format!("Database error: {error}"),
+        })?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let raw: Value = match ui.api().get(&format!("/api/v3/movie/{}", row.id)).await {
+        Ok(raw) => raw,
+        Err(ApiCallError::NotFound) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let summary: MovieSummary = serde_json::from_value(raw.clone())
+        .map_err(|error| ApiCallError::Unreadable(error.to_string()))?;
+    Ok(Some((summary, raw)))
+}
+
+// ---- Index ----
+
+#[derive(Template)]
+#[template(path = "movie_index.html")]
+struct MovieIndexPage {
+    frame: PageFrame,
+    total: usize,
+    rows: Vec<MovieRowView>,
+}
+
+struct MovieRowView {
+    title: String,
+    slug: String,
+    search_text: String,
+    year: String,
+    studio: String,
+    quality_profile: String,
+    status: &'static str,
+    status_class: &'static str,
+    monitored: bool,
+    available: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IndexQuery {
+    q: Option<String>,
+}
+
+/// `GET /movies`, by sort title; `?q=` keeps titles containing it.
+pub async fn index(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<IndexQuery>,
+) -> Response {
+    let movies: Vec<MovieSummary> = match ui.api().get("/api/v3/movie").await {
+        Ok(movies) => movies,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let profiles = match movie_profiles(&ui).await {
+        Ok(profiles) => profiles,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let search = query.q.unwrap_or_default().trim().to_owned();
+    let needle = search.to_lowercase();
+    let total = movies.len();
+    let mut movies: Vec<MovieSummary> = movies
+        .into_iter()
+        .filter(|movie| needle.is_empty() || movie.title.to_lowercase().contains(&needle))
+        .collect();
+    movies.sort_by(|a, b| a.sort_title.cmp(&b.sort_title));
+    let rows = movies
+        .iter()
+        .map(|movie| MovieRowView {
+            title: movie.title.clone(),
+            slug: movie.title_slug.clone(),
+            search_text: movie.title.to_lowercase(),
+            year: if movie.year > 0 {
+                movie.year.to_string()
+            } else {
+                String::new()
+            },
+            studio: movie.studio.clone().unwrap_or_default(),
+            quality_profile: profile_name(&profiles, movie.quality_profile_id),
+            status: status_label(&movie.status),
+            status_class: if movie.status == "released" {
+                "ended"
+            } else {
+                "upcoming"
+            },
+            monitored: movie.monitored,
+            available: movie.is_available,
+        })
+        .collect();
+    let mut frame = PageFrame::new(&ui, &viewer, "Movies", "/movies");
+    frame.search = search;
+    page_frame::render(&MovieIndexPage { frame, total, rows }, StatusCode::OK)
+}
+
+// ---- Details ----
+
+#[derive(Template)]
+#[template(path = "movie_details.html")]
+struct MovieDetailsPage {
+    frame: PageFrame,
+    title: String,
+    year: i32,
+    overview: String,
+    here: String,
+    poster: Option<String>,
+    status: &'static str,
+    availability: &'static str,
+    available: bool,
+    monitored: bool,
+    path: String,
+    studio: String,
+    certification: String,
+    runtime: i32,
+    genres: String,
+    collection: String,
+    quality_profile: String,
+    tmdb_link: String,
+    imdb_link: Option<String>,
+    notice: Option<&'static str>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DetailsQuery {
+    notice: Option<String>,
+}
+
+fn notice(key: Option<&str>) -> Option<&'static str> {
+    match key? {
+        "added" => Some("Movie added."),
+        "saved" => Some("Movie saved."),
+        "RefreshMovie" => Some("Refresh queued."),
+        "monitor" => Some("Monitoring changed."),
+        _ => None,
+    }
+}
+
+/// `GET /movies/{slug}`.
+pub async fn details(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(slug): Path<String>,
+    Query(query): Query<DetailsQuery>,
+) -> Response {
+    let movie = match movie_by_slug(&ui, &slug).await {
+        Ok(Some((movie, _))) => movie,
+        Ok(None) => {
+            return crate::ui::other_pages::not_found_page(
+                &ui,
+                &viewer,
+                &format!("/movies/{slug}"),
+            );
+        }
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let profiles = match movie_profiles(&ui).await {
+        Ok(profiles) => profiles,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let page = MovieDetailsPage {
+        frame: PageFrame::new(&ui, &viewer, &movie.title, "/movies"),
+        here: format!("{}/movies/{slug}", ui.url_base),
+        poster: series_summary::small_poster(movie.remote_poster.as_deref()),
+        status: status_label(&movie.status),
+        availability: availability_label(&movie.minimum_availability),
+        available: movie.is_available,
+        monitored: movie.monitored,
+        path: movie.path.clone().unwrap_or_default(),
+        studio: movie.studio.clone().unwrap_or_default(),
+        certification: movie.certification.clone().unwrap_or_default(),
+        runtime: movie.runtime,
+        genres: movie.genres.join(", "),
+        collection: movie
+            .collection
+            .as_ref()
+            .and_then(|collection| collection["title"].as_str())
+            .unwrap_or_default()
+            .to_owned(),
+        quality_profile: profile_name(&profiles, movie.quality_profile_id),
+        tmdb_link: format!("https://www.themoviedb.org/movie/{}", movie.tmdb_id),
+        imdb_link: movie
+            .imdb_id
+            .as_ref()
+            .map(|id| format!("https://www.imdb.com/title/{id}/")),
+        notice: notice(query.notice.as_deref()),
+        title: movie.title,
+        year: movie.year,
+        overview: movie.overview.unwrap_or_default(),
+    };
+    page_frame::render(&page, StatusCode::OK)
+}
+
+fn back(ui: &UiState, slug: &str, sent: Result<Value, ApiCallError>, notice: &str) -> Response {
+    match sent {
+        Ok(_) => {
+            Redirect::to(&format!("{}/movies/{slug}?notice={notice}", ui.url_base)).into_response()
+        }
+        Err(ApiCallError::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
+    }
+}
+
+/// `POST /movies/{slug}/monitor`: flips monitoring.
+pub async fn monitor(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(slug): Path<String>,
+) -> Response {
+    let (movie, mut raw) = match movie_by_slug(&ui, &slug).await {
+        Ok(Some(found)) => found,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    raw["monitored"] = json!(!movie.monitored);
+    let sent = ui
+        .api()
+        .send(
+            Method::PUT,
+            &format!("/api/v3/movie/{}", movie.id),
+            Some(&raw),
+            Some(&client),
+        )
+        .await;
+    back(&ui, &slug, sent, "monitor")
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CommandForm {
+    name: String,
+}
+
+/// `POST /movies/{slug}/command`: `RefreshMovie` for this movie (the
+/// search comes with 17g).
+pub async fn command(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(slug): Path<String>,
+    Form(form): Form<CommandForm>,
+) -> Response {
+    let movie = match movie_by_slug(&ui, &slug).await {
+        Ok(Some((movie, _))) => movie,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    if form.name != "RefreshMovie" {
+        return (StatusCode::BAD_REQUEST, "Unknown command").into_response();
+    }
+    let body = json!({"name": "RefreshMovie", "movieIds": [movie.id]});
+    let sent = ui
+        .api()
+        .send(Method::POST, "/api/v3/command", Some(&body), Some(&client))
+        .await;
+    back(&ui, &slug, sent, "RefreshMovie")
+}
+
+// ---- Edit and delete ----
+
+#[derive(Template)]
+#[template(path = "movie_edit.html")]
+struct MovieEditPage {
+    frame: PageFrame,
+    title: String,
+    action: String,
+    cancel: String,
+    error: Option<String>,
+    monitored: bool,
+    path: String,
+    profiles: Vec<Choice>,
+    availability: Vec<Choice>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditForm {
+    monitored: Option<String>,
+    minimum_availability: String,
+    quality_profile_id: i32,
+    path: String,
+}
+
+async fn edit_page(
+    ui: &UiState,
+    viewer: &Viewer,
+    slug: &str,
+    movie: &MovieSummary,
+    error: Option<String>,
+) -> Response {
+    let profiles = match movie_profiles(ui).await {
+        Ok(profiles) => profiles,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let status = if error.is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    };
+    let page = MovieEditPage {
+        frame: PageFrame::new(ui, viewer, &format!("Edit {}", movie.title), "/movies"),
+        title: movie.title.clone(),
+        action: format!("{}/movies/{slug}/edit", ui.url_base),
+        cancel: format!("{}/movies/{slug}", ui.url_base),
+        error,
+        monitored: movie.monitored,
+        path: movie.path.clone().unwrap_or_default(),
+        profiles: series_edit_page::profile_choices(profiles, movie.quality_profile_id),
+        availability: series_edit_page::choices(AVAILABILITY, &movie.minimum_availability),
+    };
+    page_frame::render(&page, status)
+}
+
+pub async fn show_edit(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(slug): Path<String>,
+) -> Response {
+    match movie_by_slug(&ui, &slug).await {
+        Ok(Some((movie, _))) => edit_page(&ui, &viewer, &slug, &movie, None).await,
+        Ok(None) => {
+            crate::ui::other_pages::not_found_page(&ui, &viewer, &format!("/movies/{slug}"))
+        }
+        Err(error) => page_frame::server_error(&error),
+    }
+}
+
+/// `POST /movies/{slug}/edit`: `PUT /api/v3/movie/{id}`, its validation
+/// shown on the form.
+pub async fn save_edit(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Path(slug): Path<String>,
+    Form(form): Form<EditForm>,
+) -> Response {
+    let (movie, mut raw) = match movie_by_slug(&ui, &slug).await {
+        Ok(Some(found)) => found,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    raw["monitored"] = json!(form.monitored.is_some());
+    raw["minimumAvailability"] = json!(form.minimum_availability);
+    raw["qualityProfileId"] = json!(form.quality_profile_id);
+    raw["path"] = json!(form.path.trim());
+    let sent = ui
+        .api()
+        .send(
+            Method::PUT,
+            &format!("/api/v3/movie/{}", movie.id),
+            Some(&raw),
+            Some(&client),
+        )
+        .await;
+    match sent {
+        Ok(_) => {
+            Redirect::to(&format!("{}/movies/{slug}?notice=saved", ui.url_base)).into_response()
+        }
+        Err(error @ (ApiCallError::Validation(_) | ApiCallError::Refused { .. })) => {
+            edit_page(&ui, &viewer, &slug, &movie, Some(error.summary())).await
+        }
+        Err(error) => page_frame::server_error(&error),
+    }
+}
+
+#[derive(Template)]
+#[template(path = "movie_delete.html")]
+struct MovieDeletePage {
+    frame: PageFrame,
+    title: String,
+    path: String,
+    action: String,
+    cancel: String,
+}
+
+pub async fn show_delete(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(slug): Path<String>,
+) -> Response {
+    let movie = match movie_by_slug(&ui, &slug).await {
+        Ok(Some((movie, _))) => movie,
+        Ok(None) => {
+            return crate::ui::other_pages::not_found_page(
+                &ui,
+                &viewer,
+                &format!("/movies/{slug}"),
+            );
+        }
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let page = MovieDeletePage {
+        frame: PageFrame::new(&ui, &viewer, &format!("Delete {}", movie.title), "/movies"),
+        action: format!("{}/movies/{slug}/delete", ui.url_base),
+        cancel: format!("{}/movies/{slug}", ui.url_base),
+        path: movie.path.clone().unwrap_or_default(),
+        title: movie.title,
+    };
+    page_frame::render(&page, StatusCode::OK)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteForm {
+    delete_files: Option<String>,
+}
+
+/// `POST /movies/{slug}/delete`: `DELETE /api/v3/movie/{id}`, then the index.
+pub async fn delete(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(slug): Path<String>,
+    Form(form): Form<DeleteForm>,
+) -> Response {
+    let movie = match movie_by_slug(&ui, &slug).await {
+        Ok(Some((movie, _))) => movie,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let path = format!(
+        "/api/v3/movie/{}?deleteFiles={}",
+        movie.id,
+        form.delete_files.is_some()
+    );
+    match ui
+        .api()
+        .send(Method::DELETE, &path, None, Some(&client))
+        .await
+    {
+        Ok(_) | Err(ApiCallError::NotFound) => {
+            Redirect::to(&format!("{}/movies", ui.url_base)).into_response()
+        }
+        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
+    }
+}
+
+// ---- Add New ----
+
+#[derive(Template)]
+#[template(path = "add_movie.html")]
+struct AddMoviePage {
+    frame: PageFrame,
+    action: String,
+    settings: String,
+    term: String,
+    message: Option<String>,
+    results: Vec<LookupRow>,
+    root_folders: Vec<Choice>,
+    profiles: Vec<Choice>,
+    availability: Vec<Choice>,
+}
+
+struct LookupRow {
+    tmdb_id: i32,
+    title: String,
+    year: i32,
+    studio: String,
+    overview: String,
+    poster: Option<String>,
+    existing: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AddQuery {
+    term: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RootFolderPath {
+    path: String,
+}
+
+pub async fn show_add(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<AddQuery>,
+) -> Response {
+    let term = query.term.unwrap_or_default().trim().to_owned();
+    add_page(&ui, &viewer, &term, None).await
+}
+
+async fn add_page(
+    ui: &UiState,
+    viewer: &Viewer,
+    term: &str,
+    failed: Option<(i32, String)>,
+) -> Response {
+    let api = ui.api();
+    let mut message = None;
+    let mut results = Vec::new();
+    if !term.is_empty() {
+        let path = format!(
+            "/api/v3/movie/lookup?term={}",
+            ui_access::percent_encode(term)
+        );
+        match api.get::<Vec<MovieSummary>>(&path).await {
+            Ok(found) if found.is_empty() => {
+                message = Some(format!("No results for \u{201c}{term}\u{201d}."));
+            }
+            Ok(found) => {
+                for result in found {
+                    let error = failed
+                        .as_ref()
+                        .filter(|(id, _)| *id == result.tmdb_id)
+                        .map(|(_, error)| error.clone());
+                    results.push(LookupRow {
+                        tmdb_id: result.tmdb_id,
+                        existing: (result.id > 0)
+                            .then(|| format!("{}/movies/{}", ui.url_base, result.title_slug)),
+                        poster: series_summary::small_poster(result.remote_poster.as_deref()),
+                        studio: result.studio.unwrap_or_default(),
+                        overview: result.overview.unwrap_or_default(),
+                        title: result.title,
+                        year: result.year,
+                        error,
+                    });
+                }
+            }
+            Err(error) => message = Some(error.summary()),
+        }
+    }
+    let roots: Vec<RootFolderPath> = match api.get("/api/v3/rootfolder").await {
+        Ok(roots) => roots,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let profiles = match movie_profiles(ui).await {
+        Ok(profiles) => profiles,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    // Radarr's add form starts on HD-1080p when it exists.
+    let start = profiles
+        .iter()
+        .find(|profile| profile.name == "HD-1080p")
+        .or(profiles.first())
+        .map_or(0, |profile| profile.id);
+    let page = AddMoviePage {
+        frame: PageFrame::new(ui, viewer, "Add New Movie", "/movies/add"),
+        action: format!("{}/movies/add", ui.url_base),
+        settings: format!("{}/settings/movies", ui.url_base),
+        term: term.to_owned(),
+        message,
+        results,
+        root_folders: roots
+            .into_iter()
+            .enumerate()
+            .map(|(index, root)| Choice {
+                selected: index == 0,
+                label: root.path.clone(),
+                value: root.path,
+            })
+            .collect(),
+        profiles: series_edit_page::profile_choices(profiles, start),
+        availability: series_edit_page::choices(AVAILABILITY, "released"),
+    };
+    let status = if failed.is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    };
+    page_frame::render(&page, status)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddForm {
+    term: String,
+    tmdb_id: i32,
+    title: String,
+    #[serde(default)]
+    root_folder_path: String,
+    quality_profile_id: i32,
+    minimum_availability: String,
+    monitored: Option<String>,
+}
+
+/// `POST /movies/add`: `POST /api/v3/movie`, then the movie's page.
+pub async fn add(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Form(form): Form<AddForm>,
+) -> Response {
+    let monitored = form.monitored.is_some();
+    let body = json!({
+        "title": form.title,
+        "tmdbId": form.tmdb_id,
+        "rootFolderPath": form.root_folder_path,
+        "qualityProfileId": form.quality_profile_id,
+        "minimumAvailability": form.minimum_availability,
+        "monitored": monitored,
+        "addOptions": {
+            "monitor": if monitored { "movieOnly" } else { "none" },
+            "searchForMovie": false,
+        },
+    });
+    let sent = ui
+        .api()
+        .send(Method::POST, "/api/v3/movie", Some(&body), Some(&client))
+        .await;
+    match sent {
+        Ok(created) => {
+            let slug = created["titleSlug"].as_str().unwrap_or_default();
+            Redirect::to(&format!("{}/movies/{slug}?notice=added", ui.url_base)).into_response()
+        }
+        Err(error @ (ApiCallError::Validation(_) | ApiCallError::Refused { .. })) => {
+            add_page(
+                &ui,
+                &viewer,
+                &form.term,
+                Some((form.tmdb_id, error.summary())),
+            )
+            .await
+        }
+        Err(error) => page_frame::server_error(&error),
+    }
+}
+
+// ---- Settings > Movies ----
+
+#[derive(Template)]
+#[template(path = "settings_movies.html")]
+struct MovieSettingsPage {
+    frame: PageFrame,
+    action: String,
+    notice: Option<&'static str>,
+    error: Option<String>,
+    path: String,
+    folders: Vec<FolderRow>,
+    profiles: Vec<String>,
+}
+
+struct FolderRow {
+    id: i32,
+    path: String,
+    accessible: bool,
+    free_space: String,
+    unmapped: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MovieRootFolder {
+    id: i32,
+    path: String,
+    accessible: bool,
+    #[serde(default)]
+    free_space: Option<i64>,
+    #[serde(default)]
+    unmapped_folders: Vec<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SettingsQuery {
+    notice: Option<String>,
+}
+
+pub async fn settings(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<SettingsQuery>,
+) -> Response {
+    let notice = match query.notice.as_deref() {
+        Some("added") => Some("Root folder added."),
+        Some("deleted") => Some("Root folder removed."),
+        _ => None,
+    };
+    settings_page(&ui, &viewer, notice, None, String::new()).await
+}
+
+async fn settings_page(
+    ui: &UiState,
+    viewer: &Viewer,
+    notice: Option<&'static str>,
+    error: Option<String>,
+    path: String,
+) -> Response {
+    let folders: Vec<MovieRootFolder> = match ui.api().get("/api/v3/rootfolder").await {
+        Ok(folders) => folders,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let profiles = match movie_profiles(ui).await {
+        Ok(profiles) => profiles,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let status = if error.is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    };
+    let page = MovieSettingsPage {
+        frame: PageFrame::new(ui, viewer, "Movies", "/settings/movies"),
+        action: format!("{}/settings/movies/rootfolder", ui.url_base),
+        notice,
+        error,
+        path,
+        folders: folders
+            .into_iter()
+            .map(|folder| FolderRow {
+                id: folder.id,
+                accessible: folder.accessible,
+                free_space: folder
+                    .free_space
+                    .map(crate::ui::series_index_page::format_bytes)
+                    .unwrap_or_default(),
+                unmapped: folder.unmapped_folders.len(),
+                path: folder.path,
+            })
+            .collect(),
+        profiles: profiles.into_iter().map(|profile| profile.name).collect(),
+    };
+    page_frame::render(&page, status)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RootFolderForm {
+    path: String,
+}
+
+/// `POST /settings/movies/rootfolder`: `POST /api/v3/rootfolder`.
+pub async fn add_root_folder(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Form(form): Form<RootFolderForm>,
+) -> Response {
+    let body = json!({"path": form.path.trim()});
+    match ui
+        .api()
+        .send(
+            Method::POST,
+            "/api/v3/rootfolder",
+            Some(&body),
+            Some(&client),
+        )
+        .await
+    {
+        Ok(_) => {
+            Redirect::to(&format!("{}/settings/movies?notice=added", ui.url_base)).into_response()
+        }
+        Err(error @ (ApiCallError::Validation(_) | ApiCallError::Refused { .. })) => {
+            settings_page(&ui, &viewer, None, Some(error.summary()), form.path).await
+        }
+        Err(error) => page_frame::server_error(&error),
+    }
+}
+
+/// `POST /settings/movies/rootfolder/{id}/delete`.
+pub async fn delete_root_folder(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i32>,
+) -> Response {
+    let path = format!("/api/v3/rootfolder/{id}");
+    match ui
+        .api()
+        .send(Method::DELETE, &path, None, Some(&client))
+        .await
+    {
+        Ok(_) => {
+            Redirect::to(&format!("{}/settings/movies?notice=deleted", ui.url_base)).into_response()
+        }
+        Err(error) => settings_page(&ui, &viewer, None, Some(error.summary()), String::new()).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels() {
+        assert_eq!(status_label("inCinemas"), "In Cinemas");
+        assert_eq!(status_label("deleted"), "Deleted from TMDB");
+        assert_eq!(availability_label("announced"), "Announced");
+        assert_eq!(
+            availability_label("tba"),
+            "Released",
+            "not offered: the default"
+        );
+    }
+}
