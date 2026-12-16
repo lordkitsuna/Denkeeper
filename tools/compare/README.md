@@ -1,7 +1,7 @@
 # Comparing with upstream Sonarr
 
 Two scripts that time and measure the same reads on Sonarr (API v3) and
-sonarr-rs (API v5) against the same library. Results and method:
+Denkeeper (API v5) against the same library. Results and method:
 `docs/upstream-comparison.md`.
 
 - `bench.py <name> <base-url> <api-key> <v3|v5> <series-path>`: 19 read
@@ -14,11 +14,11 @@ sonarr-rs (API v5) against the same library. Results and method:
   times, 16 concurrent full-library requests (5 each), then settled
   (`MEM_SETTLE` seconds, default 10). Processes are found by matching
   `/proc/*/cmdline` against the patterns; pass `postgres` as `db-pattern`
-  to count sonarr-rs' PostgreSQL processes too (Sonarr's SQLite runs in
+  to count Denkeeper's PostgreSQL processes too (Sonarr's SQLite runs in
   its own process).
 
 Run one server at a time on the same machine, with the same data:
-sonarr-rs on its import of the Sonarr database (`--import-sonarr`), and
+Denkeeper on its import of the Sonarr database (`--import-sonarr`), and
 Sonarr on a copy of that database with its indexers, download clients,
 import lists and notifications turned off and its scheduled tasks marked
 as just run, so neither reaches the network or starts work mid-run. Give

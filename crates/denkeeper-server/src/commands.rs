@@ -1,0 +1,563 @@
+//! Commands built into the server. Later steps register theirs here too.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use denkeeper_db::commands::{self, Command, CommandError, CommandFlags, HandlerResult, Registry};
+use denkeeper_db::library::{self, MetadataProvider};
+use denkeeper_db::sqlx::PgPool;
+use denkeeper_metadata::tmdb::TmdbClient;
+use denkeeper_metadata::xem::XemClient;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::downloads;
+use crate::import_lists;
+use crate::logs::log_files::LogFiles;
+use crate::search::{rss_sync, search_commands};
+
+/// How long finished commands are kept (Sonarr: one day).
+const KEEP_FINISHED: Duration = Duration::from_secs(24 * 60 * 60);
+
+const NO_TMDB_KEY: &str =
+    "No TMDB API key configured: set [metadata] tmdb_api_key or DENKEEPER_TMDB_API_KEY";
+
+/// The registry of every command this build can run. `tmdb` is `None` when no
+/// TMDB key is configured; refreshes then fail with a message saying so.
+/// `xem` is TheXEM for scene numbering after a refresh (D77); `None` skips
+/// it.
+pub fn registry(
+    pool: PgPool,
+    tmdb: Option<Arc<TmdbClient>>,
+    xem: Option<Arc<XemClient>>,
+) -> Registry {
+    crate::search::indexer_health::mark_started();
+    let mut registry = Registry::new();
+    // Sonarr's `MessagingCleanupCommand`. Sonarr schedules it every 5 minutes;
+    // the scheduler arrives in a later step, until then it runs when pushed.
+    let cleanup_pool = pool.clone();
+    registry.register("MessagingCleanup", CommandFlags::default(), move |_| {
+        let pool = cleanup_pool.clone();
+        async move {
+            let removed = commands::trim(&pool, KEEP_FINISHED)
+                .await
+                .map_err(|error| CommandError::new(format!("Could not trim commands: {error}")))?;
+            Ok(Some(format!("Removed {removed} finished commands")))
+        }
+    });
+    // Sonarr's `RefreshSeriesCommand`: long running, so exclusive commands wait.
+    let refresh_flags = CommandFlags {
+        is_long_running: true,
+        ..CommandFlags::default()
+    };
+    let refresh_pool = pool.clone();
+    let refresh_tmdb = tmdb.clone();
+    registry.register("RefreshSeries", refresh_flags, move |command| {
+        let pool = refresh_pool.clone();
+        let tmdb = refresh_tmdb.clone();
+        let xem = xem.clone();
+        async move { refresh(&pool, tmdb.as_deref(), xem.as_deref(), &command).await }
+    });
+    // D35: importing a Sonarr database; the report is the message.
+    // Upstream's `ImportListSyncCommand` (D47): every list due, or the
+    // one named by `definitionId`.
+    let list_pool = pool.clone();
+    let list_tmdb = tmdb.clone();
+    registry.register("ImportListSync", CommandFlags::default(), move |command| {
+        let pool = list_pool.clone();
+        let tmdb = list_tmdb.clone();
+        async move {
+            import_lists::list_sync::import_list_sync(&pool, tmdb.as_deref(), &command).await
+        }
+    });
+    let rescan_tmdb = tmdb.clone();
+    let import_pool = pool.clone();
+    registry.register("ImportSonarr", refresh_flags, move |command| {
+        let pool = import_pool.clone();
+        let tmdb = tmdb.clone();
+        async move { import_sonarr(&pool, tmdb.as_deref(), &command).await }
+    });
+    // Sonarr's `RefreshMonitoredDownloadsCommand`, and the deprecated
+    // `CheckForFinishedDownload` that third-party apps still send.
+    for name in ["RefreshMonitoredDownloads", "CheckForFinishedDownload"] {
+        let pool = pool.clone();
+        registry.register(name, CommandFlags::default(), move |_| {
+            let pool = pool.clone();
+            async move { downloads::monitor::refresh_monitored_downloads(&pool).await }
+        });
+    }
+    // Upstream's `RescanSeriesCommand`: one series, or all (D28).
+    let rescan_pool = pool.clone();
+    registry.register("RescanSeries", refresh_flags, move |command| {
+        let pool = rescan_pool.clone();
+        let tmdb = rescan_tmdb.clone();
+        async move { rescan(&pool, tmdb.as_deref(), &command).await }
+    });
+    // Upstream's `RenameFilesCommand` and `RenameSeriesCommand` (D44).
+    let disk = CommandFlags {
+        requires_disk_access: true,
+        ..CommandFlags::default()
+    };
+    let rename_pool = pool.clone();
+    registry.register("RenameFiles", disk, move |command| {
+        let pool = rename_pool.clone();
+        async move { rename_files(&pool, &command).await }
+    });
+    // Upstream's `MoveSeriesCommand`, queued by a series PUT with
+    // `moveFiles=true` (D49).
+    let move_pool = pool.clone();
+    registry.register("MoveSeries", disk, move |command| {
+        let pool = move_pool.clone();
+        async move { crate::import::series_folder::move_series(&pool, &command).await }
+    });
+    // Upstream's `ManualImportCommand` (D63).
+    let manual_pool = pool.clone();
+    registry.register("ManualImport", disk, move |command| {
+        let pool = manual_pool.clone();
+        async move { crate::import::manual_import::run_manual_import(&pool, &command).await }
+    });
+    // Upstream's `DownloadedEpisodesScanCommand` (D68), as scripts send it.
+    let scan_pool = pool.clone();
+    let scan_flags = CommandFlags {
+        requires_disk_access: true,
+        is_long_running: true,
+        ..CommandFlags::default()
+    };
+    registry.register("DownloadedEpisodesScan", scan_flags, move |command| {
+        let pool = scan_pool.clone();
+        async move { crate::import::manual_import::run_downloaded_episodes_scan(&pool, &command).await }
+    });
+    // Upstream's `CleanUpRecycleBinCommand`, daily (D54).
+    let recycle_pool = pool.clone();
+    registry.register("CleanUpRecycleBin", disk, move |_| {
+        let pool = recycle_pool.clone();
+        async move { crate::import::recycle_bin::clean_up_recycle_bin(&pool).await }
+    });
+    // Upstream's `BackupCommand` (D60).
+    let backup_pool = pool.clone();
+    registry.register("Backup", disk, move |command| {
+        let pool = backup_pool.clone();
+        async move { crate::backup::run_backup(&pool, &command).await }
+    });
+    let rename_series_pool = pool.clone();
+    registry.register("RenameSeries", disk, move |command| {
+        let pool = rename_series_pool.clone();
+        async move { rename_series(&pool, &command).await }
+    });
+    // Upstream's `RssSyncCommand` and the search commands (D25).
+    let rss_pool = pool.clone();
+    registry.register("RssSync", CommandFlags::default(), move |_| {
+        let pool = rss_pool.clone();
+        async move { rss_sync::rss_sync(&pool).await }
+    });
+    let episode_pool = pool.clone();
+    registry.register("EpisodeSearch", CommandFlags::default(), move |command| {
+        let pool = episode_pool.clone();
+        async move { search_commands::episode_search(&pool, &command).await }
+    });
+    let season_pool = pool.clone();
+    registry.register("SeasonSearch", CommandFlags::default(), move |command| {
+        let pool = season_pool.clone();
+        async move { search_commands::season_search(&pool, &command).await }
+    });
+    let series_pool = pool.clone();
+    registry.register("SeriesSearch", CommandFlags::default(), move |command| {
+        let pool = series_pool.clone();
+        async move { search_commands::series_search(&pool, &command).await }
+    });
+    // Upstream's `ClearBlocklistCommand` (D26).
+    let clear_pool = pool.clone();
+    registry.register("ClearBlocklist", CommandFlags::default(), move |_| {
+        let pool = clear_pool.clone();
+        async move {
+            let removed = denkeeper_db::blocklist::clear_blocklist(&pool)
+                .await
+                .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
+            Ok(Some(format!("{removed} blocklist item(s) removed")))
+        }
+    });
+    let missing_pool = pool.clone();
+    registry.register(
+        "MissingEpisodeSearch",
+        CommandFlags::default(),
+        move |command| {
+            let pool = missing_pool.clone();
+            async move { search_commands::missing_episode_search(&pool, &command).await }
+        },
+    );
+    registry.register(
+        "CutoffUnmetEpisodeSearch",
+        CommandFlags::default(),
+        move |command| {
+            let pool = pool.clone();
+            async move { search_commands::cutoff_unmet_episode_search(&pool, &command).await }
+        },
+    );
+    registry
+}
+
+/// Registers `ArchiveLogFiles` (D33): moves daily log files past their
+/// retention into `archive.log.zst`. Without a log folder it does nothing.
+pub fn register_log_archive(registry: &mut Registry, log_files: Option<LogFiles>) {
+    registry.register("ArchiveLogFiles", CommandFlags::default(), move |_| {
+        let log_files = log_files.clone();
+        async move {
+            let Some(files) = log_files else {
+                return Ok(Some("Log files are off".to_owned()));
+            };
+            let report = files
+                .archive_old(chrono::Utc::now().date_naive())
+                .await
+                .map_err(|error| CommandError::new(format!("Archiving log files failed: {error}")))?;
+            Ok(Some(match report.fallback {
+                0 => format!("{} log file(s) archived", report.archived),
+                fallback => format!(
+                    "{} log file(s) archived ({fallback} with the built-in compressor: install zstd for smaller archives)",
+                    report.archived
+                ),
+            }))
+        }
+    });
+}
+
+/// Registers `ArchiveHistory` (D34, migration 24): packs history older
+/// than `archive_after_days` into the compressed archive; 0 turns it off.
+pub fn register_history_archive(registry: &mut Registry, pool: PgPool, archive_after_days: u32) {
+    registry.register("ArchiveHistory", CommandFlags::default(), move |_| {
+        let pool = pool.clone();
+        async move {
+            if archive_after_days == 0 {
+                return Ok(Some("History archiving is off".to_owned()));
+            }
+            let cutoff = chrono::Utc::now() - chrono::Days::new(u64::from(archive_after_days));
+            let moved = denkeeper_db::history::archive_history(&pool, cutoff)
+                .await
+                .map_err(|error| CommandError::new(format!("Archiving history failed: {error}")))?;
+            Ok(Some(format!("{moved} history event(s) archived")))
+        }
+    });
+}
+
+/// Registers `CheckHealth` (upstream's `CheckHealthCommand`). Checks run
+/// on every `GET /api/v5/health`; this one also tells connections about
+/// issues that started or ended since the last run (D37).
+pub fn register_health_check(registry: &mut Registry, pool: PgPool, api_key_length: usize) {
+    registry.register("CheckHealth", CommandFlags::default(), move |_| {
+        let pool = pool.clone();
+        async move {
+            let database = |error: denkeeper_db::sqlx::Error| {
+                CommandError::new(format!("Database error: {error}"))
+            };
+            let issues = crate::health::health_checks::health_report(&pool, api_key_length)
+                .await
+                .map_err(database)?;
+            let in_grace = chrono::Utc::now() - crate::api::system_routes::started()
+                < chrono::Duration::minutes(crate::notifications::health_announce::GRACE_MINUTES);
+            let (started, ended) =
+                crate::notifications::health_announce::announce(&pool, &issues, in_grace)
+                    .await
+                    .map_err(database)?;
+            for issue in &issues {
+                tracing::debug!(
+                    source = issue.source,
+                    reason = issue.reason,
+                    "{}",
+                    issue.message
+                );
+            }
+            if started + ended > 0 {
+                tracing::info!(started, ended, "health changed");
+            }
+            Ok(Some(format!("{} health issue(s)", issues.len())))
+        }
+    });
+}
+
+async fn queue_series_added(
+    pool: &PgPool,
+    series_id: i32,
+) -> Result<(), denkeeper_db::sqlx::Error> {
+    use crate::notifications::notice_builder;
+    let mut transaction = pool.begin().await?;
+    let notice = notice_builder::series_notice(
+        &mut transaction,
+        denkeeper_notifications::Event::SeriesAdd,
+        series_id,
+        &[],
+    )
+    .await?;
+    notice_builder::queue(&mut transaction, &notice).await?;
+    transaction.commit().await
+}
+
+/// `ImportSonarr`'s arguments: `path` to `sonarr.db` and `dryRun`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportArguments {
+    path: String,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// Runs the import (D35); its report is the command's message. A report
+/// with failed items is still a result: the report says which.
+async fn import_sonarr(
+    pool: &PgPool,
+    tmdb: Option<&TmdbClient>,
+    command: &Command,
+) -> HandlerResult {
+    let arguments: ImportArguments = serde_json::from_value(command.body.clone())
+        .map_err(|error| CommandError::new(format!("ImportSonarr needs a path: {error}")))?;
+    let report = crate::sonarr_import::import_run::run_import(
+        pool,
+        tmdb,
+        std::path::Path::new(&arguments.path),
+        "sqlite3",
+        arguments.dry_run,
+    )
+    .await
+    .map_err(|error| CommandError::new(format!("Importing from Sonarr failed: {error}")))?;
+    Ok(Some(report.text()))
+}
+
+/// `RefreshSeriesCommand`'s arguments: `seriesIds`, or the older single
+/// `seriesId`, in any letter case. Neither means every series.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RefreshArguments {
+    #[serde(default)]
+    series_ids: Vec<i32>,
+    #[serde(default)]
+    series_id: Option<i32>,
+}
+
+fn series_to_refresh(body: &Value) -> Result<Vec<i32>, CommandError> {
+    let arguments = denkeeper_api::case_insensitive::from_value::<RefreshArguments>(body.clone())
+        .map_err(|error| {
+        CommandError::new(format!("Invalid RefreshSeries arguments: {error}"))
+    })?;
+    let mut ids = arguments.series_ids;
+    if ids.is_empty() {
+        ids.extend(arguments.series_id.filter(|id| *id > 0));
+    }
+    Ok(ids)
+}
+
+/// `RenameFilesCommand`'s arguments.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenameFilesArguments {
+    #[serde(default)]
+    series_id: i32,
+    #[serde(default)]
+    files: Vec<i32>,
+}
+
+async fn rename_files(pool: &PgPool, command: &Command) -> HandlerResult {
+    let arguments =
+        denkeeper_api::case_insensitive::from_value::<RenameFilesArguments>(command.body.clone())
+            .map_err(|error| CommandError::new(format!("Invalid RenameFiles arguments: {error}")))?;
+    let result = crate::import::rename::rename_series_files(
+        pool,
+        arguments.series_id,
+        Some(&arguments.files),
+    )
+    .await
+    .map_err(|error| CommandError::new(format!("Database error: {error}")))?
+    .ok_or_else(|| CommandError::new(format!("Series {} doesn't exist", arguments.series_id)))?;
+    Ok(Some(format!(
+        "{} selected episode files renamed for {}",
+        result.renamed, result.title
+    )))
+}
+
+/// Upstream's message is the last series' count.
+async fn rename_series(pool: &PgPool, command: &Command) -> HandlerResult {
+    let ids = series_to_refresh(&command.body)?;
+    let mut message = None;
+    for id in ids {
+        let result = crate::import::rename::rename_series_files(pool, id, None)
+            .await
+            .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
+        if let Some(result) = result {
+            message = Some(format!(
+                "{} episode files renamed for {}",
+                result.renamed, result.title
+            ));
+        }
+    }
+    Ok(message)
+}
+
+/// Scans one series' folder (the `RescanSeries` work for one series).
+///
+/// # Errors
+/// A database error.
+pub async fn rescan_series(
+    pool: &PgPool,
+    series_id: i32,
+) -> Result<crate::import::disk_scan::ScanResult, denkeeper_db::sqlx::Error> {
+    crate::import::disk_scan::scan_series(pool, series_id).await
+}
+
+async fn rescan(pool: &PgPool, tmdb: Option<&TmdbClient>, command: &Command) -> HandlerResult {
+    let database =
+        |error: denkeeper_db::sqlx::Error| CommandError::new(format!("Database error: {error}"));
+    let mut ids = series_to_refresh(&command.body)?;
+    if ids.is_empty() {
+        ids = library::series_ids_by_provider(pool, MetadataProvider::Tmdb)
+            .await
+            .map_err(database)?;
+    }
+    let (mut added, mut removed) = (0, 0);
+    for id in ids {
+        let result = crate::import::disk_scan::scan_series(pool, id)
+            .await
+            .map_err(database)?;
+        added += result.added;
+        removed += result.removed;
+        // Upstream's `MetadataService.CreateAfterSeriesScan` (D71).
+        crate::metadata_files::write_series(pool, id, tmdb)
+            .await
+            .map_err(database)?;
+    }
+    Ok(Some(format!("{added} file(s) found, {removed} removed")))
+}
+
+async fn refresh(
+    pool: &PgPool,
+    tmdb: Option<&TmdbClient>,
+    xem: Option<&XemClient>,
+    command: &Command,
+) -> HandlerResult {
+    let Some(tmdb) = tmdb else {
+        return Err(CommandError::new(NO_TMDB_KEY.to_owned()));
+    };
+    let mut ids = series_to_refresh(&command.body)?;
+    if ids.is_empty() {
+        ids = library::series_ids_by_provider(pool, MetadataProvider::Tmdb)
+            .await
+            .map_err(|error| CommandError::new(format!("Could not list series: {error}")))?;
+    }
+    // One series failing doesn't stop the others; the command fails at the end
+    // if any did, naming them.
+    let mut failures = Vec::new();
+    for id in &ids {
+        let report = match denkeeper_metadata::refresh_series(pool, tmdb, *id).await {
+            Ok(report) => report,
+            Err(error) => {
+                tracing::warn!(series_id = id, %error, "series refresh failed");
+                failures.push(format!("series {id}: {error}"));
+                continue;
+            }
+        };
+        // The first refresh completes an add (upstream's
+        // `SeriesAddCompletedEvent`): connections hear of it now, with the
+        // series' details filled in. Queued after the refresh's own
+        // transaction, so a crash between the two loses this one notice.
+        if report.applied_add.is_some()
+            && let Err(error) = queue_series_added(pool, *id).await
+        {
+            tracing::warn!(series_id = id, %error, "series add notification not queued");
+        }
+        // Upstream's `XemService` on `SeriesUpdatedEvent` (D77).
+        if let Some(xem) = xem
+            && let Err(error) =
+                denkeeper_metadata::xem::update_scene_numbering(pool, xem, *id).await
+        {
+            tracing::warn!(series_id = id, %error, "scene numbering not updated");
+        }
+        // Upstream rescans the folder after every refresh (D28).
+        if let Err(error) = crate::import::disk_scan::scan_series(pool, *id).await {
+            tracing::warn!(series_id = id, %error, "series scan failed");
+        }
+        // Upstream's `MediaCoverService` on `SeriesUpdatedEvent` (D67).
+        match library::series_views(pool, Some(&[*id])).await {
+            Ok(views) => {
+                if let Some(view) = views.first() {
+                    let root = crate::media_cover::root_folder();
+                    crate::media_cover::ensure_covers(tmdb, &root, *id, &view.images).await;
+                }
+            }
+            Err(error) => tracing::warn!(series_id = id, %error, "covers not checked"),
+        }
+        // Upstream's `MetadataService.CreateAfterSeriesScan` (D71).
+        if let Err(error) = crate::metadata_files::write_series(pool, *id, Some(tmdb)).await {
+            tracing::warn!(series_id = id, %error, "metadata files not written");
+        }
+    }
+    if failures.is_empty() {
+        return Ok(Some("Completed".to_owned()));
+    }
+    Err(CommandError {
+        message: format!(
+            "Refreshed {} of {} series",
+            ids.len() - failures.len(),
+            ids.len()
+        ),
+        detail: Some(failures.join("\n")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use denkeeper_db::commands::{CommandResult, Priority, Status, Trigger};
+    use denkeeper_db::sqlx::postgres::PgPoolOptions;
+    use serde_json::json;
+
+    #[test]
+    fn series_ids_come_from_either_upstream_spelling() {
+        assert_eq!(
+            series_to_refresh(&json!({"seriesIds": [3, 1]})).unwrap(),
+            vec![3, 1]
+        );
+        assert_eq!(series_to_refresh(&json!({"SeriesId": 7})).unwrap(), vec![7]);
+        assert_eq!(
+            series_to_refresh(&json!({"seriesId": 0})).unwrap(),
+            Vec::<i32>::new()
+        );
+        assert_eq!(series_to_refresh(&json!({})).unwrap(), Vec::<i32>::new());
+        assert!(series_to_refresh(&json!({"seriesIds": "all"})).is_err());
+    }
+
+    #[tokio::test]
+    async fn refresh_without_a_tmdb_key_fails_with_instructions() {
+        let pool = PgPoolOptions::new()
+            .connect_lazy("postgres://127.0.0.1:1/unused")
+            .unwrap();
+        let registry = registry(pool, None, None);
+        let command = Command {
+            id: 1,
+            name: "RefreshSeries".to_owned(),
+            body: json!({}),
+            priority: Priority::Normal,
+            trigger: Trigger::Manual,
+            status: Status::Started,
+            result: CommandResult::Unknown,
+            message: None,
+            exception: None,
+            requires_disk_access: false,
+            is_exclusive: false,
+            is_long_running: true,
+            send_updates_to_client: true,
+            update_scheduled_task: true,
+            client_user_agent: None,
+            queued_at: Utc::now(),
+            started_at: None,
+            ended_at: None,
+            state_changed_at: Utc::now(),
+            attempts: 1,
+            max_attempts: 2,
+            suppress_messages: false,
+        };
+        let definition = registry.get("refreshseries").unwrap();
+        assert!(
+            definition.flags.is_long_running,
+            "long running, as upstream"
+        );
+        let error = definition.start(command).await.unwrap_err();
+        assert!(error.message.contains("tmdb_api_key"), "{}", error.message);
+    }
+}

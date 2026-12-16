@@ -1,0 +1,383 @@
+//! `/api/v5/settings/general` (upstream's v5 `HostConfigController`;
+//! D56). The owner's option B: listening, the URL base, trusted networks
+//! and the log level are written to the config file and apply after a
+//! restart (`GET` shows what runs); sign-in settings and the account
+//! change at once; instance name, application URL, proxy and certificate
+//! validation are kept for clients; the backup folder, interval and
+//! retention drive backups (D60); updates, SSL, OIDC and analytics are
+//! accepted and ignored. The API key can't be changed here
+//! (D11).
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use denkeeper_api::{GeneralSettingsResource, ValidationFailure};
+use denkeeper_db::Secret;
+use denkeeper_db::auth::{self, AuthSettings};
+use denkeeper_db::client_settings;
+use serde_json::json;
+
+use crate::api::api_error::ApiError;
+use crate::api::api_state::ApiState;
+use crate::api::series_edit::read_body;
+use crate::config::normalize_url_base;
+use crate::config_file::{self, GeneralChange, RunningGeneral, SaveError};
+use crate::ui::credentials;
+
+/// Upstream's log levels, as Denkeeper's `log.level` takes them.
+const LOG_LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
+
+fn running(api: &ApiState) -> RunningGeneral {
+    config_file::running().unwrap_or_else(|| RunningGeneral {
+        tcp_bind: None,
+        url_base: api.url_base.to_string(),
+        trusted_networks: Vec::new(),
+        log_level: "info".to_owned(),
+    })
+}
+
+async fn current(api: &ApiState, id: i32) -> Result<GeneralSettingsResource, ApiError> {
+    let stored = client_settings::general_settings(&api.pool).await?;
+    let mut settings: GeneralSettingsResource = denkeeper_api::case_insensitive::from_value(stored)
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "general settings unreadable; upstream's defaults used");
+            GeneralSettingsResource::default()
+        });
+    let running = running(api);
+    match running.tcp_bind {
+        Some(bind) => {
+            settings.bind_address = Some(if bind.ip().is_unspecified() {
+                "*".to_owned()
+            } else {
+                bind.ip().to_string()
+            });
+            settings.port = i32::from(bind.port());
+        }
+        None => {
+            settings.bind_address = Some("*".to_owned());
+            settings.port = 0;
+        }
+    }
+    settings.url_base = Some(running.url_base);
+    settings.trusted_networks = Some(running.trusted_networks.join(","));
+    settings.log_level = Some(running.log_level);
+    let sign_in = auth::auth_settings(&api.pool).await?;
+    settings.authentication_method = sign_in.method;
+    settings.authentication_required = sign_in.required;
+    settings.username = Some(
+        auth::first_user(&api.pool)
+            .await?
+            .map(|user| user.username)
+            .unwrap_or_default(),
+    );
+    settings.password = Some(String::new());
+    settings.password_confirmation = Some(String::new());
+    settings.api_key = Some(api.api_key.expose().to_owned());
+    settings.id = id;
+    Ok(settings)
+}
+
+pub async fn get(State(api): State<ApiState>) -> Result<Json<GeneralSettingsResource>, ApiError> {
+    get_by_id(State(api), Path(1)).await
+}
+
+/// Upstream answers with the id asked (`GetResourceById`).
+pub async fn get_by_id(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<GeneralSettingsResource>, ApiError> {
+    Ok(Json(current(&api, id).await?))
+}
+
+fn rule(
+    property: &str,
+    code: &str,
+    message: impl Into<String>,
+    attempted: serde_json::Value,
+) -> ValidationFailure {
+    ValidationFailure::rule(property, code, message.into(), attempted)
+}
+
+/// The config file change the request asks for, against what runs; the
+/// failures of the values it can't take.
+fn config_change(
+    request: &GeneralSettingsResource,
+    running: &RunningGeneral,
+    failures: &mut Vec<ValidationFailure>,
+) -> GeneralChange {
+    let mut change = GeneralChange::default();
+    let bind = request
+        .bind_address
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("*");
+    let ip: Option<IpAddr> = if bind.is_empty() || bind == "*" {
+        Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+    } else {
+        bind.parse().ok()
+    };
+    match (ip, u16::try_from(request.port)) {
+        (None, _) => failures.push(rule(
+            "BindAddress",
+            "IpValidation",
+            "Enter a valid IP address or '*' for all interfaces",
+            json!(request.bind_address),
+        )),
+        (_, Err(_)) => failures.push(rule(
+            "Port",
+            "InclusiveBetweenValidator",
+            format!(
+                "'Port' must be between 0 and 65535. You entered {}.",
+                request.port
+            ),
+            json!(request.port),
+        )),
+        (Some(ip), Ok(port)) => {
+            let wanted = (port != 0).then_some(SocketAddr::new(ip, port));
+            if wanted != running.tcp_bind {
+                change.tcp_bind = Some(wanted);
+            }
+        }
+    }
+    match normalize_url_base(request.url_base.as_deref().unwrap_or_default()) {
+        Ok(url_base) if url_base != running.url_base => change.url_base = Some(url_base),
+        Ok(_) => {}
+        Err(error) => failures.push(rule(
+            "UrlBase",
+            "",
+            error.to_string(),
+            json!(request.url_base),
+        )),
+    }
+    let networks: Vec<String> = request
+        .trusted_networks
+        .as_deref()
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|network| !network.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let bad: Vec<&str> = networks
+        .iter()
+        .filter(|network| {
+            network.parse::<ipnet::IpNet>().is_err() && network.parse::<IpAddr>().is_err()
+        })
+        .map(String::as_str)
+        .collect();
+    if bad.is_empty() {
+        if networks != running.trusted_networks {
+            change.trusted_networks = Some(networks);
+        }
+    } else {
+        failures.push(rule(
+            "TrustedNetworks",
+            "",
+            format!("Invalid network: {}", bad.join(", ")),
+            json!(request.trusted_networks),
+        ));
+    }
+    let level = request
+        .log_level
+        .as_deref()
+        .unwrap_or("info")
+        .trim()
+        .to_lowercase();
+    if LOG_LEVELS.contains(&level.as_str()) {
+        if level != running.log_level.to_lowercase() {
+            change.log_level = Some(level);
+        }
+    } else {
+        failures.push(rule(
+            "LogLevel",
+            "",
+            format!("Log level must be one of {}", LOG_LEVELS.join(", ")),
+            json!(request.log_level),
+        ));
+    }
+    change
+}
+
+/// 202 with the settings as they will be once the server restarts.
+/// Upstream's backup rules (`GeneralSettingsController`).
+fn backup_rules(request: &GeneralSettingsResource, failures: &mut Vec<ValidationFailure>) {
+    let folder = request.backup_folder.as_deref().unwrap_or_default().trim();
+    if folder.split(['/', '\\']).any(|segment| segment == "..") {
+        failures.push(rule(
+            "BackupFolder",
+            "",
+            "Must not contain parent directory traversal",
+            json!(request.backup_folder),
+        ));
+    } else if folder.starts_with('/') && !crate::disk::is_valid_path(folder) {
+        failures.push(rule(
+            "BackupFolder",
+            "",
+            "Invalid Path",
+            json!(request.backup_folder),
+        ));
+    }
+    if !(1..=7).contains(&request.backup_interval) {
+        failures.push(rule(
+            "BackupInterval",
+            "InclusiveBetweenValidator",
+            "'Backup Interval' must be between 1 and 7.",
+            json!(request.backup_interval),
+        ));
+    }
+    if !(1..=90).contains(&request.backup_retention) {
+        failures.push(rule(
+            "BackupRetention",
+            "InclusiveBetweenValidator",
+            "'Backup Retention' must be between 1 and 90.",
+            json!(request.backup_retention),
+        ));
+    }
+}
+
+pub async fn update(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let request: GeneralSettingsResource = read_body(&headers, &body, "general settings")?;
+    let mut failures = Vec::new();
+    if let Some(key) = request.api_key.as_deref().filter(|key| !key.is_empty())
+        && key != api.api_key.expose()
+    {
+        failures.push(rule(
+            "ApiKey",
+            "",
+            "The API key can't be changed here; set [auth] api_key in the config file",
+            serde_json::Value::Null,
+        ));
+    }
+    let method = request.authentication_method.trim();
+    if !["forms", "external"]
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(method))
+    {
+        failures.push(rule(
+            "AuthenticationMethod",
+            "",
+            "Denkeeper signs in with forms or behind an external sign-in only",
+            json!(request.authentication_method),
+        ));
+    }
+    let required = request.authentication_required.trim();
+    if !["enabled", "disabledForLocalAddresses"]
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(required))
+    {
+        failures.push(rule(
+            "AuthenticationRequired",
+            "",
+            "Authentication Required must be enabled or disabledForLocalAddresses",
+            json!(request.authentication_required),
+        ));
+    }
+    let password = request.password.as_deref().unwrap_or_default();
+    let username = request
+        .username
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    if !password.is_empty() && request.password_confirmation.as_deref() != Some(password) {
+        failures.push(rule(
+            "PasswordConfirmation",
+            "EqualValidator",
+            "Must match Password",
+            serde_json::Value::Null,
+        ));
+    }
+    backup_rules(&request, &mut failures);
+    let running = running(&api);
+    let change = config_change(&request, &running, &mut failures);
+    if !failures.is_empty() {
+        return Err(ApiError::Validation(failures));
+    }
+
+    if !change.is_empty() {
+        let saving = change.clone();
+        let saved = tokio::task::spawn_blocking(move || config_file::save(&saving))
+            .await
+            .map_err(|error| ApiError::Internal(error.to_string()))?;
+        match saved {
+            Ok(()) => tracing::info!(?change, "config file updated; applies after a restart"),
+            Err(error @ SaveError::NoFile) => return Err(ApiError::BadRequest(error.to_string())),
+            Err(error) => return Err(ApiError::Internal(error.to_string())),
+        }
+    }
+    let sign_in = AuthSettings {
+        method: if method.eq_ignore_ascii_case("external") {
+            "external"
+        } else {
+            "forms"
+        }
+        .to_owned(),
+        required: if required.eq_ignore_ascii_case("enabled") {
+            "enabled"
+        } else {
+            "disabledForLocalAddresses"
+        }
+        .to_owned(),
+    };
+    auth::set_auth_settings(&api.pool, &sign_in).await?;
+    if let Some(user) = auth::first_user(&api.pool).await?
+        && (!password.is_empty() || (!username.is_empty() && username != user.username))
+    {
+        let hash = if password.is_empty() {
+            user.password_hash.clone()
+        } else {
+            credentials::hash_password(Secret::new(password.to_owned()))
+                .await
+                .map_err(|error| ApiError::Internal(error.to_string()))?
+        };
+        let name = if username.is_empty() {
+            user.username.clone()
+        } else {
+            username
+        };
+        auth::update_user(&api.pool, user.id, &name, &hash, None).await?;
+    }
+    let mut kept = request.clone();
+    kept.password = None;
+    kept.password_confirmation = None;
+    kept.api_key = None;
+    let stored =
+        serde_json::to_value(&kept).map_err(|error| ApiError::Internal(error.to_string()))?;
+    client_settings::save_general_settings(&api.pool, &stored).await?;
+    crate::scheduler::apply_backup_interval(&api.pool, request.backup_interval).await?;
+
+    let mut answer = current(&api, id).await?;
+    // The config file's values as saved, not yet running.
+    if let Some(bind) = change.tcp_bind {
+        match bind {
+            Some(bind) => {
+                answer.bind_address = Some(if bind.ip().is_unspecified() {
+                    "*".to_owned()
+                } else {
+                    bind.ip().to_string()
+                });
+                answer.port = i32::from(bind.port());
+            }
+            None => answer.port = 0,
+        }
+    }
+    if let Some(url_base) = change.url_base {
+        answer.url_base = Some(url_base);
+    }
+    if let Some(networks) = change.trusted_networks {
+        answer.trusted_networks = Some(networks.join(","));
+    }
+    if let Some(level) = change.log_level {
+        answer.log_level = Some(level);
+    }
+    Ok((StatusCode::ACCEPTED, Json(answer)).into_response())
+}

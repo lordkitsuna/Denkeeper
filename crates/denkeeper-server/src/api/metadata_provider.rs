@@ -1,0 +1,246 @@
+//! [`MetadataConsumers`]: `/api/v5/metadata` as a provider kind (upstream's
+//! `Sonarr.Api.V5/Metadata`: `MetadataController`, `MetadataResource`; D70).
+//! Upstream's v5 controller has no bulk routes; neither has this.
+
+use denkeeper_db::SaveProviderError;
+use denkeeper_db::metadata::{self, MetadataDefinition};
+use denkeeper_db::sqlx::PgPool;
+use denkeeper_provider::{FieldDefinition, FieldType, SettingsFailure, ValueKind};
+use serde_json::{Map, Value, json};
+
+use crate::api::api_error::ApiError;
+use crate::api::api_state::ApiState;
+use crate::api::provider_routes::{Definition, ProviderImplementation, ProviderKind};
+use crate::api::series_add::Failures;
+
+pub(crate) struct MetadataConsumers;
+
+/// `MetadataResource`'s own property.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct MetadataOptions {
+    pub enable: bool,
+}
+
+/// Upstream's Kodi consumer class name, also its files' `consumer`.
+pub(crate) const KODI: &str = "XbmcMetadata";
+
+/// A checkbox field, as upstream's `XbmcMetadataSettings` declares them.
+fn checkbox(name: &'static str, label: &str, help_text: &str, default: bool) -> FieldDefinition {
+    FieldDefinition::new(
+        name,
+        label,
+        FieldType::Checkbox,
+        ValueKind::Bool,
+        json!(default),
+    )
+    .with_help_text(help_text)
+}
+
+/// Upstream's `XbmcMetadataSettings`, with its English labels.
+fn kodi_fields() -> Vec<FieldDefinition> {
+    vec![
+        checkbox(
+            "seriesMetadata",
+            "Series Metadata",
+            "tvshow.nfo with full series metadata",
+            true,
+        ),
+        checkbox(
+            "seriesMetadataEpisodeGuide",
+            "Series Metadata Episode Guide",
+            "Include JSON formatted episode guide element in tvshow.nfo (Requires 'Series Metadata')",
+            false,
+        ),
+        checkbox(
+            "seriesMetadataUrl",
+            "Series Metadata URL",
+            "Include TheTVDB show URL in tvshow.nfo (can be combined with 'Series Metadata')",
+            false,
+        ),
+        checkbox(
+            "episodeMetadata",
+            "Episode Metadata",
+            "<filename>.nfo",
+            true,
+        ),
+        checkbox(
+            "episodeImageThumb",
+            "Episode Metadata Image Thumbs",
+            "Include image thumb tags in <filename>.nfo (Requires 'Episode Metadata')",
+            false,
+        ),
+        checkbox(
+            "seriesImages",
+            "Series Images",
+            "fanart.jpg, poster.jpg, banner.jpg",
+            true,
+        ),
+        checkbox(
+            "seasonImages",
+            "Season Images",
+            "season##-poster.jpg, season##-banner.jpg, season-specials-poster.jpg, season-specials-banner.jpg",
+            true,
+        ),
+        checkbox(
+            "episodeImages",
+            "Episode Images",
+            "<filename>-thumb.jpg",
+            true,
+        ),
+    ]
+}
+
+fn to_definition(row: MetadataDefinition) -> Definition<MetadataOptions> {
+    Definition {
+        name: row.name,
+        implementation: row.implementation,
+        config_contract: row.config_contract,
+        settings: row.settings,
+        tags: row.tags,
+        options: MetadataOptions { enable: row.enable },
+    }
+}
+
+fn to_row(definition: &Definition<MetadataOptions>) -> MetadataDefinition {
+    MetadataDefinition {
+        name: definition.name.clone(),
+        implementation: definition.implementation.clone(),
+        config_contract: definition.config_contract.clone(),
+        settings: definition.settings.clone(),
+        enable: definition.options.enable,
+        tags: definition.tags.clone(),
+    }
+}
+
+impl ProviderKind for MetadataConsumers {
+    type Options = MetadataOptions;
+
+    const PATH: &'static str = "metadata";
+    const NOUN: &'static str = "metadata";
+    const BULK: bool = false;
+
+    /// Kodi only for now; upstream also has Roksbox, WDTV and Plex.
+    fn implementations() -> Vec<ProviderImplementation> {
+        vec![ProviderImplementation {
+            implementation: KODI,
+            implementation_name: "Kodi (XBMC) / Emby",
+            config_contract: "XbmcMetadataSettings",
+            protocol: "",
+            fields: kodi_fields(),
+            info_link: format!(
+                "https://wiki.servarr.com/sonarr/supported#{}",
+                KODI.to_lowercase()
+            ),
+            presets: Vec::new(),
+            validate: Box::new(|_| Vec::new()),
+        }]
+    }
+
+    /// Upstream's `MetadataDefinition` default: off.
+    fn default_options(_implementation: &ProviderImplementation) -> MetadataOptions {
+        MetadataOptions::default()
+    }
+
+    fn options_from_body(
+        body: &Value,
+        _implementation: &ProviderImplementation,
+    ) -> Result<MetadataOptions, ApiError> {
+        let enable = body.as_object().and_then(|object| {
+            object
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("enable"))
+                .map(|(_, value)| value)
+        });
+        match enable {
+            None | Some(Value::Null) => Ok(MetadataOptions { enable: false }),
+            Some(Value::Bool(enable)) => Ok(MetadataOptions { enable: *enable }),
+            Some(other) => Err(ApiError::BadRequest(format!(
+                "Invalid metadata: 'enable' must be true or false, not {other}"
+            ))),
+        }
+    }
+
+    async fn validate_options(
+        _api: &ApiState,
+        _options: &MetadataOptions,
+        _failures: &mut Failures,
+    ) -> Result<(), ApiError> {
+        Ok(())
+    }
+
+    fn options_json(
+        options: &MetadataOptions,
+        _implementation: Option<&ProviderImplementation>,
+    ) -> Map<String, Value> {
+        let mut map = Map::new();
+        map.insert("enable".to_owned(), Value::Bool(options.enable));
+        map
+    }
+
+    fn is_enabled(options: &MetadataOptions) -> bool {
+        options.enable
+    }
+
+    /// No bulk routes (`BULK` is false).
+    fn apply_bulk(_options: &mut MetadataOptions, _body: &Value) -> Result<(), ApiError> {
+        Ok(())
+    }
+
+    async fn list(pool: &PgPool) -> Result<Vec<(i32, Definition<MetadataOptions>)>, ApiError> {
+        Ok(metadata::metadata_consumers(pool)
+            .await?
+            .into_iter()
+            .map(|row| (row.id, to_definition(row.definition)))
+            .collect())
+    }
+
+    async fn get(pool: &PgPool, id: i32) -> Result<Option<Definition<MetadataOptions>>, ApiError> {
+        Ok(metadata::metadata_consumer(pool, id)
+            .await?
+            .map(|row| to_definition(row.definition)))
+    }
+
+    async fn insert(
+        pool: &PgPool,
+        definition: &Definition<MetadataOptions>,
+    ) -> Result<i32, SaveProviderError> {
+        metadata::insert_metadata_consumer(pool, &to_row(definition)).await
+    }
+
+    async fn update(
+        pool: &PgPool,
+        id: i32,
+        definition: &Definition<MetadataOptions>,
+    ) -> Result<bool, SaveProviderError> {
+        metadata::update_metadata_consumer(pool, id, &to_row(definition)).await
+    }
+
+    async fn delete(pool: &PgPool, ids: &[i32]) -> Result<(), ApiError> {
+        metadata::delete_metadata_consumers(pool, ids).await?;
+        Ok(())
+    }
+
+    /// Upstream's `MetadataBase.Test()`: nothing to reach.
+    async fn test(_definition: &Definition<MetadataOptions>) -> Vec<SettingsFailure> {
+        Vec::new()
+    }
+
+    async fn action(_name: &str, _definition: &Definition<MetadataOptions>) -> Value {
+        Value::Null
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enable_is_read_in_any_case_and_must_be_a_boolean() {
+        let implementation = &MetadataConsumers::implementations()[0];
+        let read = |body| MetadataConsumers::options_from_body(&body, implementation);
+        assert!(read(json!({"ENABLE": true})).unwrap().enable);
+        assert!(!read(json!({})).unwrap().enable);
+        assert!(read(json!({"enable": "yes"})).is_err());
+        assert_eq!(implementation.fields.len(), 8);
+    }
+}

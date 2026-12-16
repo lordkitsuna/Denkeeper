@@ -1,12 +1,12 @@
 # Progress
 
 ## State
-Steps 0 to 7h and 8a to 8f are done: the web UI covers every sidebar page but System > Events. Step 9: daily log files, archived after 7 days into `log/archive.log.zst` (one zstd frame per day; D33). `sonarr-rs` needs PostgreSQL 19 and serves, behind
+Steps 0 to 7h and 8a to 8f are done: the web UI covers every sidebar page but System > Events. Step 9: daily log files, archived after 7 days into `log/archive.log.zst` (one zstd frame per day; D33). `denkeeper` needs PostgreSQL 19 and serves, behind
 API key auth: `/ping`, commands, root folders, series (list, get, lookup,
 add, edit, delete, season monitoring), episodes (list, get, monitoring),
 `/api/v5/parse`, download clients, indexers, the queue, interactive release
 search and grabbing, history, quality definitions and quality profiles. It refreshes series from TMDB with the
-user's own key. `sonarr-parser` ports upstream's parser; `sonarr-matching`
+user's own key. `denkeeper-parser` ports upstream's parser; `denkeeper-matching`
 reads a release in every ordering (D21). Transmission is polled every minute
 into `tracked_downloads` (D22). Newznab and Torznab indexers (the owner's
 Jackett) answer searches; a grab goes to Transmission and is recorded with
@@ -27,7 +27,7 @@ from TMDB, the queue (live progress, remove and blocklist), history and
 blocklist, the Wanted lists (missing, cutoff unmet; with their API
 routes), settings for root folders, sign-in, the account, the API key, indexers,
 download clients, quality profiles, quality titles and custom formats; pages go through the API in process where it has a shape (D30); other pages show "not built
-yet" (D29, D30). Decisions D1 to D84, gotchas G1 to G4.
+yet" (D29, D30). Decisions D1 to D85, gotchas G1 to G4.
 
 ## Next
 The owner's review list (2026-12-09) is done: import list sync fixes,
@@ -38,7 +38,7 @@ client settings (D53), media management with the recycle bin (D54), UI
 settings (D55), general settings (D56), disk space and file system browsing (D57), languages (D58), episode history, restart and shutdown (D59), backups with an optional
 `pg_dump` (D60) and restoring them (D61), manual import's listing and
 reprocessing (D62), its command (D63) and its page (D64), importing series on disk
-(D65, D66), series images (D67), the downloads-folder scan (D68): extra files (D69), the metadata consumers' API (D70), Kodi NFOs and series images (D71) with their settings page (D72), TMDB's cast, season posters and episode stills and ratings kept (D73) and written into the NFOs and images (D74), the calendar feed (D75), pushed releases (D76), XEM scene numbering (D77), searching by it (D78) and XEM's scene names (D79), the Deluge (D80), rTorrent (D81) and blackhole (D82) clients, Telegram (D83) and Emby / Jellyfin (D84). Next, in the owner's order (2026-12-15): more download clients and
+(D65, D66), series images (D67), the downloads-folder scan (D68): extra files (D69), the metadata consumers' API (D70), Kodi NFOs and series images (D71) with their settings page (D72), TMDB's cast, season posters and episode stills and ratings kept (D73) and written into the NFOs and images (D74), the calendar feed (D75), pushed releases (D76), XEM scene numbering (D77), searching by it (D78) and XEM's scene names (D79), the Deluge (D80), rTorrent (D81) and blackhole (D82) clients, Telegram (D83) and Emby / Jellyfin (D84); renamed to Denkeeper (D85). Next, in the owner's order (2026-12-15): more download clients and
 connections. No v3 layer (D2: v5 only, by the owner's choice).
 Smaller gaps left by this round: UI option sections for the indexer,
 download client, media management and UI settings; the stored-only media

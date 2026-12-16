@@ -1,0 +1,685 @@
+//! The Sonarr import (D35) against PostgreSQL and the fake TMDB
+//! (`db-tests`). Needs the `sqlite3` program; each test passes without it.
+#![cfg(feature = "db-tests")]
+// Unwrapping is fine in tests; clippy's in-test allowance doesn't reach
+// helper functions or the shared fake TMDB.
+#![allow(clippy::unwrap_used)]
+
+#[path = "../../denkeeper-metadata/tests/support/mod.rs"]
+mod support;
+
+use std::time::Duration;
+
+use denkeeper_db::Secret;
+use denkeeper_metadata::tmdb::TmdbClient;
+use denkeeper_server::sonarr_import::dry_run::dry_run;
+use denkeeper_server::sonarr_import::import_plan::Action;
+use denkeeper_server::sonarr_import::test_fixture::sonarr_database;
+use serde_json::json;
+use sqlx::PgPool;
+use support::FakeTmdb;
+
+fn tmdb_client(fake: &FakeTmdb) -> TmdbClient {
+    TmdbClient::with_base_url(
+        Secret::new("test-key".to_owned()),
+        fake.base_url.clone(),
+        Duration::ZERO,
+    )
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_dry_run_finds_series_on_tmdb_and_writes_nothing(pool: PgPool) {
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(folder.path(), "") else {
+        return;
+    };
+    let fake = FakeTmdb::start().await;
+    // One Piece has no TMDB id in Sonarr: found from its TVDB id.
+    fake.serve(
+        "/find/81797",
+        json!({"tv_results": [{"id": 37854, "name": "One Piece", "first_air_date": "1999-10-20"}]}),
+    );
+    let tmdb = tmdb_client(&fake);
+    let before: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM series) + (SELECT count(*) FROM tags)
+              + (SELECT count(*) FROM indexers) + (SELECT count(*) FROM download_clients)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let (data, plan) = dry_run(&pool, Some(&tmdb), &path, "sqlite3").await.unwrap();
+    assert_eq!(data.series.len(), 2);
+    assert_eq!(plan.series[0].tmdb_id, Some(2045), "Sonarr's own TMDB id");
+    assert_eq!(
+        plan.series[1].tmdb_id,
+        Some(37854),
+        "found from the TVDB id"
+    );
+    assert!(
+        plan.series
+            .iter()
+            .all(|series| series.item.action == Action::Create)
+    );
+    // A fresh Denkeeper has upstream's quality definitions (titles as
+    // Sonarr's here: nothing to rename) and default profiles: Sonarr's
+    // same-named profile replaces the default.
+    assert!(plan.quality_definitions.is_empty());
+    assert_eq!(plan.quality_profiles[0].action, Action::Update);
+    let seen = fake.seen();
+    assert_eq!(
+        seen.len(),
+        1,
+        "one lookup, for the series without a TMDB id: {seen:?}"
+    );
+
+    let after: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM series) + (SELECT count(*) FROM tags)
+              + (SELECT count(*) FROM indexers) + (SELECT count(*) FROM download_clients)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(after, before, "a dry run writes nothing");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn without_a_tmdb_key_only_series_with_tmdb_ids_can_come(pool: PgPool) {
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(folder.path(), "") else {
+        return;
+    };
+    let (_, plan) = dry_run(&pool, None, &path, "sqlite3").await.unwrap();
+    assert_eq!(plan.series[0].item.action, Action::Create);
+    assert_eq!(plan.series[1].item.action, Action::Skip);
+    assert_eq!(
+        plan.series[1].item.note.as_deref(),
+        Some("finding it on TMDB needs a TMDB key ([metadata] tmdb_api_key)")
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn settings_come_over_and_a_second_run_changes_nothing(pool: PgPool) {
+    use denkeeper_server::sonarr_import::apply_settings::{ImportLog, apply_settings};
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(
+        folder.path(),
+        "UPDATE QualityDefinitions SET Title = 'Web 1080' WHERE Quality = 3;",
+    ) else {
+        return;
+    };
+    let mut log = ImportLog::default();
+    let (data, plan) = dry_run(&pool, None, &path, "sqlite3").await.unwrap();
+    let ids = apply_settings(&pool, &data, &plan, &mut log).await.unwrap();
+    assert_eq!(log.failures, 0, "{:#?}", log.lines);
+
+    let tags: Vec<String> = sqlx::query_scalar("SELECT label FROM tags ORDER BY label")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tags, ["anime", "cartoons"]);
+    assert_eq!(ids.tags.len(), 2);
+    let folders: Vec<String> = sqlx::query_scalar("SELECT path FROM root_folders")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(folders, ["/tv"]);
+    let title: String =
+        sqlx::query_scalar("SELECT title FROM quality_definitions WHERE quality = 3")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(title, "Web 1080");
+
+    let format = denkeeper_db::profiles::custom_formats(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|format| format.name == "x265")
+        .unwrap();
+    assert_eq!(format.specifications.len(), 2);
+    assert_eq!(ids.custom_formats[&1], format.id);
+    let profiles = denkeeper_db::profiles::quality_profiles(&pool)
+        .await
+        .unwrap();
+    let hd: Vec<_> = profiles.iter().filter(|p| p.name == "HD-1080p").collect();
+    assert_eq!(
+        hd.len(),
+        1,
+        "Sonarr's replaces the default of the same name"
+    );
+    let hd = hd[0];
+    assert_eq!(ids.quality_profiles[&1], hd.id);
+    assert_eq!((hd.cutoff, hd.cutoff_format_score), (1000, 50));
+    assert_eq!(hd.format_items.len(), 1);
+    assert_eq!(
+        (hd.format_items[0].format_id, hd.format_items[0].score),
+        (format.id, -100)
+    );
+    let sdtv = hd
+        .items
+        .iter()
+        .find(|item| item.quality.is_some_and(|quality| quality.id == 1))
+        .unwrap();
+    assert_eq!(
+        sdtv.max_size,
+        Some(100.0),
+        "v4's sizes came with the profile"
+    );
+
+    let counts = |pool: PgPool| async move {
+        sqlx::query_as::<_, (i64, i64, i64, i64)>(
+            "SELECT (SELECT count(*) FROM tags), (SELECT count(*) FROM root_folders),
+                    (SELECT count(*) FROM custom_formats), (SELECT count(*) FROM quality_profiles)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let first = counts(pool.clone()).await;
+    let mut again = ImportLog::default();
+    let (data, plan) = dry_run(&pool, None, &path, "sqlite3").await.unwrap();
+    apply_settings(&pool, &data, &plan, &mut again)
+        .await
+        .unwrap();
+    assert_eq!(again.failures, 0, "{:#?}", again.lines);
+    assert_eq!(counts(pool).await, first, "a second import adds nothing");
+}
+
+/// TMDB's side of the fixture's two series (fictional data shaped like
+/// TMDB's): Kim Possible (2045) with seasons 0 and 1, One Piece (37854,
+/// found from TVDB id 81797) with one episode.
+fn serve_series(fake: &FakeTmdb) {
+    let episode = |id: i64, season: i32, number: i32, date: &str| {
+        json!({"id": id, "season_number": season, "episode_number": number,
+               "name": format!("Episode {id}"), "air_date": date, "runtime": 22})
+    };
+    fake.serve(
+        "/tv/2045",
+        json!({"id": 2045, "name": "Kim Possible", "original_name": "Kim Possible",
+               "status": "Ended", "first_air_date": "2002-06-07",
+               "seasons": [{"season_number": 0}, {"season_number": 1}],
+               "external_ids": {"tvdb_id": 77808}, "episode_groups": {"results": []}}),
+    );
+    fake.serve(
+        "/tv/2045/season/0",
+        json!({"season_number": 0, "episodes": [episode(5000, 0, 1, "2003-01-01")]}),
+    );
+    fake.serve(
+        "/tv/2045/season/1",
+        json!({"season_number": 1, "episodes": [
+            episode(5101, 1, 1, "2002-06-07"), episode(5102, 1, 2, "2002-06-14"),
+            episode(5103, 1, 3, "2002-06-21")]}),
+    );
+    fake.serve(
+        "/find/81797",
+        json!({"tv_results": [{"id": 37854, "name": "One Piece", "first_air_date": "1999-10-20"}]}),
+    );
+    fake.serve(
+        "/tv/37854",
+        json!({"id": 37854, "name": "One Piece", "original_name": "One Piece",
+               "status": "Returning Series", "first_air_date": "1999-10-20",
+               "seasons": [{"season_number": 1}],
+               "external_ids": {"tvdb_id": 81797}, "episode_groups": {"results": []}}),
+    );
+    fake.serve(
+        "/tv/37854/season/1",
+        json!({"season_number": 1, "episodes": [episode(6101, 1, 1, "1999-10-20")]}),
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn series_come_over_with_monitoring_and_files(pool: PgPool) {
+    use denkeeper_server::sonarr_import::apply_library::apply_library;
+    use denkeeper_server::sonarr_import::apply_settings::{ImportLog, apply_settings};
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(folder.path(), "") else {
+        return;
+    };
+    let fake = FakeTmdb::start().await;
+    serve_series(&fake);
+    let tmdb = tmdb_client(&fake);
+    let mut log = ImportLog::default();
+    let (data, plan) = dry_run(&pool, Some(&tmdb), &path, "sqlite3").await.unwrap();
+    let ids = apply_settings(&pool, &data, &plan, &mut log).await.unwrap();
+    apply_library(&pool, Some(&tmdb), &data, &plan, &ids, &mut log)
+        .await
+        .unwrap();
+    assert_eq!(log.failures, 0, "{:#?}", log.lines);
+    assert!(
+        log.lines.contains(
+            &"Kim Possible added: 3 of 3 episodes matched, 1 of 1 files linked".to_owned()
+        ),
+        "{:#?}",
+        log.lines
+    );
+
+    let (kim, kim_path, kim_profile): (i32, String, String) = sqlx::query_as(
+        "SELECT s.id, s.path, p.name FROM series s JOIN quality_profiles p ON p.id = s.quality_profile_id
+         WHERE s.title = 'Kim Possible'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (kim_path.as_str(), kim_profile.as_str()),
+        ("/tv/Kim Possible", "HD-1080p")
+    );
+    let tags: Vec<String> = sqlx::query_scalar(
+        "SELECT t.label FROM series_tags st JOIN tags t ON t.id = st.tag_id WHERE st.series_id = $1",
+    )
+    .bind(kim)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(tags, ["cartoons"]);
+
+    // Sonarr: season 0 unmonitored, S01E03 unmonitored, the rest monitored.
+    let monitored: Vec<(i32, i32, bool)> = sqlx::query_as(
+        "SELECT display_season_number, display_episode_number, monitored FROM episodes
+         WHERE series_id = $1 ORDER BY 1, 2",
+    )
+    .bind(kim)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        monitored,
+        [(0, 1, false), (1, 1, true), (1, 2, true), (1, 3, false)]
+    );
+
+    // One file holding S01E01 and S01E02, with Sonarr's quality.
+    let files: Vec<(String, i64, serde_json::Value, Option<String>)> = sqlx::query_as(
+        "SELECT relative_path, size, quality, release_group FROM episode_files WHERE series_id = $1",
+    )
+    .bind(kim)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].0, "Season 01/Kim Possible - S01E01-E02.mkv");
+    assert_eq!(files[0].1, 734_003_200);
+    assert_eq!(files[0].2["quality"]["name"], "WEBDL-1080p");
+    assert_eq!(files[0].2["revision"]["version"], 2);
+    assert_eq!(files[0].2["revision"]["isRepack"], true);
+    assert_eq!(files[0].3.as_deref(), Some("GRP"));
+    let with_file: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM episodes WHERE series_id = $1 AND episode_file_id IS NOT NULL",
+    )
+    .bind(kim)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(with_file, 2);
+
+    let (piece_type, piece_new): (String, String) = sqlx::query_as(
+        "SELECT series_type::text, monitor_new_items FROM series WHERE title = 'One Piece'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((piece_type.as_str(), piece_new.as_str()), ("anime", "none"));
+
+    // Again: both series are there now, so nothing is added.
+    let mut again = ImportLog::default();
+    let (data, plan) = dry_run(&pool, Some(&tmdb), &path, "sqlite3").await.unwrap();
+    assert!(
+        plan.series
+            .iter()
+            .all(|series| series.item.action == Action::Skip)
+    );
+    let ids = apply_settings(&pool, &data, &plan, &mut again)
+        .await
+        .unwrap();
+    apply_library(&pool, Some(&tmdb), &data, &plan, &ids, &mut again)
+        .await
+        .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM series")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgPool) {
+    use denkeeper_server::sonarr_import::apply_providers::apply_providers;
+    use denkeeper_server::sonarr_import::apply_settings::{ImportLog, apply_settings};
+    let folder = tempfile::tempdir().unwrap();
+    let mapped = tempfile::tempdir().unwrap();
+    let local = mapped.path().to_str().unwrap().to_owned();
+    let Some(path) = sonarr_database(
+        folder.path(),
+        &r#"INSERT INTO Indexers (Id, Name, Implementation, Settings, ConfigContract, EnableRss,
+                                 EnableAutomaticSearch, EnableInteractiveSearch, Priority, Tags,
+                                 DownloadClientId)
+           VALUES (2, 'Jackett anime', 'Torznab',
+             '{"baseUrl":"http://jackett:9117/api/v2.0/indexers/nyaa/results/torznab/","apiPath":"/api","apiKey":"not-a-real-key","categories":[],"animeCategories":[5070]}',
+             'TorznabSettings', 1, 0, 1, 10, '[1]', 1);
+           INSERT INTO DelayProfiles (Id, EnableUsenet, EnableTorrent, PreferredProtocol,
+                                      UsenetDelay, TorrentDelay, "Order", Tags,
+                                      BypassIfHighestQuality, BypassIfAboveCustomFormatScore,
+                                      MinimumCustomFormatScore)
+           VALUES (3, 0, 1, 2, 0, 60, 0, '[1]', 1, 1, 25);
+           INSERT INTO ReleaseProfiles (Id, Required, Ignored, Tags, Enabled, IndexerId, Name)
+           VALUES (1, '["720p","/\\b1080p\\b/i"]', '["CAM"]', '[2]', 1, 2, 'HD only'),
+                  (2, '[]', '[]', '[]', 1, 0, NULL),
+                  (3, '[]', '["HDTV"]', '[]', 1, 9, 'Gone indexer');
+           INSERT INTO RemotePathMappings (Id, Host, RemotePath, LocalPath)
+           VALUES (1, 'transmission', '/downloads/', 'LOCAL'),
+                  (2, 'transmission', '/other/', '/no/such/folder/');
+           INSERT INTO NamingConfig (Id, MultiEpisodeStyle, RenameEpisodes, StandardEpisodeFormat,
+                                     DailyEpisodeFormat, SeasonFolderFormat, SeriesFolderFormat,
+                                     AnimeEpisodeFormat, ReplaceIllegalCharacters,
+                                     SpecialsFolderFormat, ColonReplacementFormat,
+                                     CustomColonReplacementFormat)
+           VALUES (1, 2, 1, '{Series.Title}.S{season:00}E{episode:00}.{Episode.Title}',
+                   '{Series Title} - {Air-Date}', 'S{season:00}', '{Series TitleYear}',
+                   '{Series Title} - {absolute:000}', 1, 'Specials', 0, '');
+           INSERT INTO ImportLists (Id, Name, Implementation, Settings, ConfigContract,
+                                    EnableAutomaticAdd, RootFolderPath, ShouldMonitor,
+                                    QualityProfileId, Tags, SeriesType, SeasonFolder,
+                                    SearchForMissingEpisodes, MonitorNewItems)
+           VALUES (1, 'My list', 'CustomImport', '{"baseUrl":"https://list.invalid/shows"}',
+                   'CustomSettings', 1, '/tv', 8, 1, '[2]', 2, 1, 0, 1),
+                  (2, 'Trakt', 'TraktListImport', '{}', 'TraktListSettings', 1, '/tv', 1, 1,
+                   '[]', 0, 1, 1, 0);
+           INSERT INTO ImportListExclusions (Id, TvdbId, Title)
+           VALUES (1, 81189, 'Breaking Bad'), (2, 0, 'Nothing');"#.replace("LOCAL", &local),
+    ) else {
+        return;
+    };
+    let mut log = ImportLog::default();
+    let (data, plan) = dry_run(&pool, None, &path, "sqlite3").await.unwrap();
+    let ids = apply_settings(&pool, &data, &plan, &mut log).await.unwrap();
+    apply_providers(&pool, &data, &plan, &ids, &mut log)
+        .await
+        .unwrap();
+    assert_eq!(log.failures, 0, "{:#?}", log.lines);
+
+    let clients = denkeeper_db::downloads::download_clients(&pool)
+        .await
+        .unwrap();
+    assert_eq!(clients.len(), 1);
+    let transmission = &clients[0].definition;
+    assert_eq!(
+        transmission.settings["recentTvPriority"], 0,
+        "\"last\" is option 0"
+    );
+    assert_eq!(
+        transmission.settings["olderTvPriority"], 1,
+        "\"first\" is option 1"
+    );
+    assert_eq!(transmission.settings["password"], "not-a-real-password");
+    assert!(transmission.remove_completed_downloads && !transmission.remove_failed_downloads);
+
+    let indexers = denkeeper_db::indexers::indexers(&pool).await.unwrap();
+    assert_eq!(indexers.len(), 2);
+    let jackett = &indexers[0].definition;
+    assert_eq!(jackett.settings["apiKey"], "not-a-real-key");
+    assert_eq!(jackett.settings["seedCriteria.seedRatio"], 1.5);
+    assert_eq!(jackett.download_client_id, None);
+    let anime = &indexers[1].definition;
+    assert_eq!(
+        anime.download_client_id,
+        Some(clients[0].id),
+        "Sonarr's client 1 is ours"
+    );
+    assert_eq!(anime.tags, [ids.tags[&1]]);
+    assert!(!anime.enable_automatic_search);
+    assert_eq!(anime.priority, 10);
+
+    // Delay profiles: Sonarr's default updates ours, a tagged one is added
+    // after it in Sonarr's order; the untagged extra is skipped.
+    let delays = denkeeper_db::profiles::delay_profiles(&pool).await.unwrap();
+    #[expect(clippy::type_complexity, reason = "a test's summary")]
+    let summary: Vec<(i32, bool, &str, i32, i32, Vec<i32>)> = delays
+        .iter()
+        .map(|p| {
+            (
+                p.id,
+                p.enable_usenet,
+                p.preferred_protocol.as_str(),
+                p.torrent_delay,
+                p.minimum_custom_format_score,
+                p.tags.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (1, true, "usenet", 120, 0, vec![]),
+            (2, false, "torrent", 60, 25, vec![ids.tags[&1]]),
+        ]
+    );
+    assert_eq!(
+        plan.delay_profiles
+            .iter()
+            .map(|item| item.action)
+            .collect::<Vec<_>>(),
+        [Action::Create, Action::Skip, Action::Update]
+    );
+
+    // Discord comes over with its events and tag; Plex isn't ported.
+    assert_eq!(plan.connections[1].action, Action::Skip);
+    let connections = denkeeper_db::connections::connections(&pool).await.unwrap();
+    assert_eq!(connections.len(), 1);
+    let discord = &connections[0].definition;
+    assert_eq!(discord.implementation, "Discord");
+    assert_eq!(
+        discord.events,
+        ["Grab", "Download", "Upgrade", "HealthIssue"]
+    );
+    assert!(!discord.include_health_warnings);
+    assert_eq!(discord.tags, [ids.tags[&2]]);
+    assert_eq!(discord.settings["grabFields"], json!([0, 1, 2]));
+    assert_eq!(
+        discord.settings["webHookUrl"],
+        "https://discord.invalid/api/webhooks/1/not-a-real-token"
+    );
+    assert!(
+        log.lines.iter().all(|line| !line.contains("not-a-real")),
+        "keys never reach the log"
+    );
+
+    // Release profiles (D40): Sonarr's indexer 2 is ours; an empty one
+    // restricts nothing; one for an indexer that didn't come is disabled.
+    assert_eq!(
+        plan.release_profiles
+            .iter()
+            .map(|item| item.action)
+            .collect::<Vec<_>>(),
+        [Action::Create, Action::Skip, Action::Create]
+    );
+    let releases = denkeeper_db::profiles::release_profiles(&pool)
+        .await
+        .unwrap();
+    assert_eq!(releases.len(), 2);
+    let hd = &releases[0];
+    assert_eq!(hd.name.as_deref(), Some("HD only"));
+    assert_eq!(hd.required, ["720p", "/\\b1080p\\b/i"]);
+    assert_eq!(hd.ignored, ["CAM"]);
+    assert_eq!(hd.tags, [ids.tags[&2]]);
+    assert_eq!(hd.indexer_ids, [indexers[1].id]);
+    assert!(hd.enabled);
+    let gone = &releases[1];
+    assert!(!gone.enabled && gone.indexer_ids.is_empty());
+
+    // Naming settings (D42): Sonarr's replace ours.
+    let naming = denkeeper_db::naming_settings::naming_config(&pool)
+        .await
+        .unwrap();
+    assert!(naming.rename_episodes);
+    assert_eq!(
+        naming.standard_episode_format,
+        "{Series.Title}.S{season:00}E{episode:00}.{Episode.Title}"
+    );
+    assert_eq!(naming.season_folder_format, "S{season:00}");
+    assert_eq!(
+        naming.multi_episode_style,
+        denkeeper_organizer::MultiEpisodeStyle::Repeat
+    );
+    assert_eq!(
+        naming.colon_replacement,
+        denkeeper_organizer::ColonReplacement::Delete
+    );
+
+    // Import lists (D45): Trakt isn't ported.
+    assert_eq!(
+        plan.import_lists
+            .iter()
+            .map(|item| item.action)
+            .collect::<Vec<_>>(),
+        [Action::Create, Action::Skip]
+    );
+    let lists = denkeeper_db::import_lists::import_lists(&pool)
+        .await
+        .unwrap();
+    assert_eq!(lists.len(), 1);
+    let list = &lists[0].definition;
+    assert_eq!(list.settings["baseUrl"], "https://list.invalid/shows");
+    assert_eq!(
+        (
+            list.should_monitor.as_str(),
+            list.series_type.as_str(),
+            list.monitor_new_items.as_str()
+        ),
+        ("pilot", "anime", "none")
+    );
+    assert!(list.enable_automatic_add && !list.search_for_missing_episodes);
+    assert_eq!(list.tags, [ids.tags[&2]]);
+
+    // Import list exclusions (D46): by TVDB id, once.
+    assert_eq!(
+        plan.import_list_exclusions
+            .iter()
+            .map(|item| item.action)
+            .collect::<Vec<_>>(),
+        [Action::Create, Action::Skip]
+    );
+    let exclusions = denkeeper_db::import_lists::exclusions(&pool).await.unwrap();
+    assert_eq!(
+        exclusions
+            .iter()
+            .map(|row| (row.tvdb_id, row.title.as_str()))
+            .collect::<Vec<_>>(),
+        [(Some(81189), "Breaking Bad")]
+    );
+
+    // Remote path mappings (D41): a local folder missing here is skipped.
+    assert_eq!(
+        plan.remote_path_mappings
+            .iter()
+            .map(|item| item.action)
+            .collect::<Vec<_>>(),
+        [Action::Create, Action::Skip]
+    );
+    let mappings = denkeeper_db::downloads::remote_path_mappings(&pool)
+        .await
+        .unwrap();
+    assert_eq!(mappings.len(), 1);
+    assert_eq!(
+        (
+            mappings[0].remote_path.as_str(),
+            mappings[0].local_path.clone()
+        ),
+        ("/downloads/", format!("{local}/"))
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_import_command_reports_as_its_message(pool: PgPool) {
+    use denkeeper_db::commands::{self, Priority, Trigger};
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = sonarr_database(folder.path(), "") else {
+        return;
+    };
+    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let new = registry
+        .new_command(
+            "ImportSonarr",
+            json!({"path": path, "dryRun": true}),
+            Priority::Normal,
+            Trigger::Manual,
+        )
+        .unwrap();
+    let command = commands::push(&pool, &new).await.unwrap().command().clone();
+    let message = registry
+        .get("ImportSonarr")
+        .unwrap()
+        .start(command)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(message.contains("Series: 1 to create"), "{message}");
+    assert!(
+        message.ends_with("Dry run: nothing was written."),
+        "{message}"
+    );
+
+    let missing = registry
+        .new_command(
+            "ImportSonarr",
+            json!({"path": "/nowhere/sonarr.db"}),
+            Priority::Normal,
+            Trigger::Manual,
+        )
+        .unwrap();
+    let command = commands::push(&pool, &missing)
+        .await
+        .unwrap()
+        .command()
+        .clone();
+    let error = registry
+        .get("ImportSonarr")
+        .unwrap()
+        .start(command)
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("doesn't exist"), "{}", error.message);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_stale_tmdb_id_is_found_again_by_tvdb_id(pool: PgPool) {
+    use denkeeper_server::sonarr_import::apply_library::apply_library;
+    use denkeeper_server::sonarr_import::apply_settings::{ImportLog, apply_settings};
+    let folder = tempfile::tempdir().unwrap();
+    // TMDB merged Kim Possible into 2045; Sonarr still has 9999.
+    let Some(path) = sonarr_database(
+        folder.path(),
+        "UPDATE Series SET TmdbId = 9999 WHERE Id = 1;",
+    ) else {
+        return;
+    };
+    let fake = FakeTmdb::start().await;
+    serve_series(&fake);
+    fake.serve(
+        "/find/77808",
+        json!({"tv_results": [{"id": 2045, "name": "Kim Possible", "first_air_date": "2002-06-07"}]}),
+    );
+    let tmdb = tmdb_client(&fake);
+    let mut log = ImportLog::default();
+    let (data, plan) = dry_run(&pool, Some(&tmdb), &path, "sqlite3").await.unwrap();
+    let ids = apply_settings(&pool, &data, &plan, &mut log).await.unwrap();
+    apply_library(&pool, Some(&tmdb), &data, &plan, &ids, &mut log)
+        .await
+        .unwrap();
+    assert_eq!(log.failures, 0, "{:#?}", log.lines);
+    assert!(
+        log.lines.contains(
+            &"Kim Possible: TMDB no longer has 9999; using 2045, found by its TVDB id".to_owned()
+        ),
+        "{:#?}",
+        log.lines
+    );
+    let tmdb_ids: Vec<String> = sqlx::query_scalar(
+        "SELECT x.external_id FROM series_external_ids x JOIN series s ON s.id = x.series_id
+         WHERE s.title = 'Kim Possible' AND x.provider = 'tmdb'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(tmdb_ids, ["2045"]);
+}

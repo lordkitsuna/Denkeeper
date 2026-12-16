@@ -18,7 +18,7 @@ step=${1:-all}
 if [ "$step" = seed ] || [ "$step" = all ]; then
     DATABASE_URL=$PERF_DATABASE_URL sqlx database drop -y
     DATABASE_URL=$PERF_DATABASE_URL sqlx database create
-    DATABASE_URL=$PERF_DATABASE_URL sqlx migrate run --source "$root/crates/sonarr-db/migrations"
+    DATABASE_URL=$PERF_DATABASE_URL sqlx migrate run --source "$root/crates/denkeeper-db/migrations"
     psql -X -q "$PERF_DATABASE_URL" -f "$here/seed.sql"
     if [ "${PERF_EXPLAIN:-0}" = 1 ]; then
         psql -X -q "$PERF_DATABASE_URL" <<'SQL'
@@ -34,5 +34,5 @@ fi
 
 if [ "$step" = bench ] || [ "$step" = all ]; then
     cd "$root"
-    cargo test --release -p sonarr-server --features db-bench --test db_bench -- --nocapture
+    cargo test --release -p denkeeper-server --features db-bench --test db_bench -- --nocapture
 fi

@@ -1,0 +1,540 @@
+//! Wanted > Manual Import (upstream's `InteractiveImport` modal; D64): a
+//! folder's or a download's files with their decisions, each row's
+//! series, episodes, quality, language and group editable, checked again
+//! with Recheck and imported with the `ManualImport` command. Over
+//! `/api/v5/manualimport` (D62, D63).
+
+use std::collections::HashMap;
+
+use askama::Template;
+use axum::extract::{Query, State};
+use axum::http::{Method, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::{Extension, Form};
+use denkeeper_parser::language::Language;
+use denkeeper_profiles::quality_definition::default_definitions;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::client_info::ClientInfo;
+use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::series_index_page::format_bytes;
+use crate::ui::ui_access::Viewer;
+use crate::ui::ui_state::UiState;
+
+const PATH: &str = "/wanted/import";
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportQuery {
+    folder: Option<String>,
+    download_id: Option<String>,
+}
+
+/// One file's row; `index` names its form fields.
+struct ImportRow {
+    index: usize,
+    path: String,
+    relative_path: String,
+    folder_name: String,
+    download_id: String,
+    size: String,
+    checked: bool,
+    series_id: i64,
+    /// `1x02 1x03`.
+    episodes: String,
+    quality_id: i64,
+    revision_version: i64,
+    revision_real: i64,
+    language_id: i64,
+    release_group: String,
+    rejections: Vec<String>,
+}
+
+struct Choice {
+    value: i64,
+    label: String,
+}
+
+#[derive(Template)]
+#[template(path = "manual_import.html")]
+struct ImportPage {
+    frame: PageFrame,
+    here: String,
+    folder: String,
+    download_id: String,
+    error: Option<String>,
+    rows: Vec<ImportRow>,
+    series: Vec<Choice>,
+    qualities: Vec<Choice>,
+    languages: Vec<Choice>,
+    mode: String,
+}
+
+fn encode(text: &str) -> String {
+    url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
+}
+
+fn episode_codes(item: &Value) -> String {
+    item["episodes"]
+        .as_array()
+        .map(|episodes| {
+            episodes
+                .iter()
+                .map(|episode| {
+                    format!(
+                        "{}x{:02}",
+                        episode["seasonNumber"].as_i64().unwrap_or_default(),
+                        episode["episodeNumber"].as_i64().unwrap_or_default()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default()
+}
+
+fn row_of(index: usize, item: &Value) -> ImportRow {
+    let text = |key: &str| item[key].as_str().unwrap_or_default().to_owned();
+    let rejections: Vec<String> = item["rejections"]
+        .as_array()
+        .map(|rejections| {
+            rejections
+                .iter()
+                .filter_map(|rejection| rejection["message"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    ImportRow {
+        index,
+        path: text("path"),
+        relative_path: text("relativePath"),
+        folder_name: text("folderName"),
+        download_id: text("downloadId"),
+        size: format_bytes(item["size"].as_i64().unwrap_or_default()),
+        checked: rejections.is_empty() && item["series"]["id"].is_i64(),
+        series_id: item["series"]["id"].as_i64().unwrap_or_default(),
+        episodes: episode_codes(item),
+        quality_id: item["quality"]["quality"]["id"]
+            .as_i64()
+            .unwrap_or_default(),
+        revision_version: item["quality"]["revision"]["version"].as_i64().unwrap_or(1),
+        revision_real: item["quality"]["revision"]["real"]
+            .as_i64()
+            .unwrap_or_default(),
+        language_id: item["languages"][0]["id"].as_i64().unwrap_or_default(),
+        release_group: text("releaseGroup"),
+        rejections,
+    }
+}
+
+async fn render(
+    ui: &UiState,
+    viewer: &Viewer,
+    query: &ImportQuery,
+    rows: Vec<ImportRow>,
+    error: Option<String>,
+    mode: &str,
+) -> Response {
+    let series: Vec<Value> = match ui.api().get("/api/v5/series").await {
+        Ok(series) => series,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let mut series: Vec<Choice> = series
+        .iter()
+        .map(|series| Choice {
+            value: series["id"].as_i64().unwrap_or_default(),
+            label: series["title"].as_str().unwrap_or_default().to_owned(),
+        })
+        .collect();
+    series.sort_by_key(|choice| choice.label.to_lowercase());
+    let qualities = default_definitions()
+        .iter()
+        .map(|definition| Choice {
+            value: i64::from(definition.quality.id),
+            label: definition.quality.name.to_owned(),
+        })
+        .collect();
+    let mut languages: Vec<Language> = Language::ALL.to_vec();
+    languages.sort_by_key(|language| (language.id > 0, language.name.to_lowercase()));
+    let page = ImportPage {
+        frame: PageFrame::new(ui, viewer, "Manual Import", PATH),
+        here: format!("{}{PATH}", ui.url_base),
+        folder: query.folder.clone().unwrap_or_default(),
+        download_id: query.download_id.clone().unwrap_or_default(),
+        error,
+        rows,
+        series,
+        qualities,
+        languages: languages
+            .into_iter()
+            .map(|language| Choice {
+                value: i64::from(language.id),
+                label: language.name.to_owned(),
+            })
+            .collect(),
+        mode: mode.to_owned(),
+    };
+    page_frame::render(&page, StatusCode::OK)
+}
+
+/// `GET /wanted/import`: the folder form, and with `folder` or
+/// `downloadId`, its files.
+pub async fn page(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<ImportQuery>,
+) -> Response {
+    let path = match (
+        query.download_id.as_deref().filter(|id| !id.is_empty()),
+        query
+            .folder
+            .as_deref()
+            .filter(|folder| !folder.trim().is_empty()),
+    ) {
+        (Some(id), _) => Some(format!("/api/v5/manualimport?downloadIds={}", encode(id))),
+        (None, Some(folder)) => Some(format!(
+            "/api/v5/manualimport?folder={}&filterExistingFiles=true",
+            encode(folder.trim())
+        )),
+        (None, None) => None,
+    };
+    let items: Vec<Value> = match path {
+        Some(path) => match ui.api().get(&path).await {
+            Ok(items) => items,
+            Err(error) => return page_frame::server_error(&error),
+        },
+        None => Vec::new(),
+    };
+    let rows = items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| row_of(index, item))
+        .collect();
+    render(&ui, &viewer, &query, rows, None, "auto").await
+}
+
+/// A posted row, read back from its indexed fields.
+#[derive(Debug, Default, Clone)]
+struct PostedRow {
+    path: String,
+    relative_path: String,
+    folder_name: String,
+    download_id: String,
+    checked: bool,
+    series_id: i64,
+    episodes: String,
+    quality_id: i64,
+    revision_version: i64,
+    revision_real: i64,
+    language_id: i64,
+    release_group: String,
+}
+
+fn posted_rows(fields: &[(String, String)]) -> Vec<PostedRow> {
+    let mut rows: HashMap<usize, PostedRow> = HashMap::new();
+    for (name, value) in fields {
+        let Some((field, index)) = name.rsplit_once('_') else {
+            continue;
+        };
+        let Ok(index) = index.parse::<usize>() else {
+            continue;
+        };
+        let row = rows.entry(index).or_default();
+        let number = || value.trim().parse::<i64>().unwrap_or_default();
+        match field {
+            "path" => row.path = value.clone(),
+            "relativePath" => row.relative_path = value.clone(),
+            "folderName" => row.folder_name = value.clone(),
+            "downloadId" => row.download_id = value.clone(),
+            "import" => row.checked = true,
+            "series" => row.series_id = number(),
+            "episodes" => row.episodes = value.clone(),
+            "quality" => row.quality_id = number(),
+            "revisionVersion" => row.revision_version = number(),
+            "revisionReal" => row.revision_real = number(),
+            "language" => row.language_id = number(),
+            "releaseGroup" => row.release_group = value.trim().to_owned(),
+            _ => {}
+        }
+    }
+    let mut indexed: Vec<(usize, PostedRow)> = rows.into_iter().collect();
+    indexed.sort_by_key(|(index, _)| *index);
+    indexed.into_iter().map(|(_, row)| row).collect()
+}
+
+/// `1x02`, `S01E02` or `s1e2`, separated by spaces or commas.
+fn parse_codes(text: &str) -> Result<Vec<(i64, i64)>, String> {
+    text.split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|code| !code.is_empty())
+        .map(|code| {
+            let lower = code.to_ascii_lowercase();
+            let (season, episode) = lower
+                .split_once('x')
+                .or_else(|| {
+                    lower
+                        .strip_prefix('s')
+                        .and_then(|rest| rest.split_once('e'))
+                })
+                .ok_or_else(|| format!("'{code}' isn't an episode (1x02 or S01E02)"))?;
+            match (season.parse(), episode.parse()) {
+                (Ok(season), Ok(episode)) => Ok((season, episode)),
+                _ => Err(format!("'{code}' isn't an episode (1x02 or S01E02)")),
+            }
+        })
+        .collect()
+}
+
+/// Each posted row's episode codes as ids of its series; the reason a
+/// row's can't be read.
+async fn episode_ids(ui: &UiState, rows: &[PostedRow]) -> Result<Vec<Vec<i64>>, String> {
+    let mut episodes_of: HashMap<i64, Vec<Value>> = HashMap::new();
+    let mut all = Vec::with_capacity(rows.len());
+    for row in rows {
+        let codes = parse_codes(&row.episodes)
+            .map_err(|error| format!("{}: {error}", row.relative_path))?;
+        if codes.is_empty() || row.series_id <= 0 {
+            all.push(Vec::new());
+            continue;
+        }
+        let episodes = match episodes_of.entry(row.series_id) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let episodes: Vec<Value> = ui
+                    .api()
+                    .get(&format!("/api/v5/episode?seriesId={}", row.series_id))
+                    .await
+                    .map_err(|error| error.summary())?;
+                entry.insert(episodes)
+            }
+        };
+        let mut ids = Vec::new();
+        for (season, number) in codes {
+            let id = episodes
+                .iter()
+                .find(|episode| {
+                    episode["seasonNumber"].as_i64() == Some(season)
+                        && episode["episodeNumber"].as_i64() == Some(number)
+                })
+                .and_then(|episode| episode["id"].as_i64())
+                .ok_or_else(|| {
+                    format!(
+                        "{}: the series has no episode {season}x{number:02}",
+                        row.relative_path
+                    )
+                })?;
+            ids.push(id);
+        }
+        all.push(ids);
+    }
+    Ok(all)
+}
+
+fn quality_of(row: &PostedRow) -> Value {
+    json!({
+        "quality": {"id": row.quality_id},
+        "revision": {"version": row.revision_version.max(1), "real": row.revision_real},
+    })
+}
+
+/// `POST /wanted/import`: Recheck judges the rows again with what was
+/// changed; Import queues `ManualImport` with the checked rows.
+pub async fn submit(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Form(fields): Form<Vec<(String, String)>>,
+) -> Response {
+    let value = |name: &str| {
+        fields
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+    };
+    let query = ImportQuery {
+        folder: value("folder"),
+        download_id: value("downloadId"),
+    };
+    let mode = match value("importMode").as_deref() {
+        Some("move") => "move",
+        Some("copy") => "copy",
+        _ => "auto",
+    };
+    let rows = posted_rows(&fields);
+    let shown = |error: Option<String>| {
+        let rows: Vec<ImportRow> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| ImportRow {
+                index,
+                path: row.path.clone(),
+                relative_path: row.relative_path.clone(),
+                folder_name: row.folder_name.clone(),
+                download_id: row.download_id.clone(),
+                size: String::new(),
+                checked: row.checked,
+                series_id: row.series_id,
+                episodes: row.episodes.clone(),
+                quality_id: row.quality_id,
+                revision_version: row.revision_version,
+                revision_real: row.revision_real,
+                language_id: row.language_id,
+                release_group: row.release_group.clone(),
+                rejections: Vec::new(),
+            })
+            .collect();
+        (rows, error)
+    };
+    let ids = match episode_ids(&ui, &rows).await {
+        Ok(ids) => ids,
+        Err(error) => {
+            let (rows, error) = shown(Some(error));
+            return render(&ui, &viewer, &query, rows, error, mode).await;
+        }
+    };
+    if value("action").as_deref() == Some("import") {
+        let picked: Vec<(&PostedRow, &Vec<i64>)> = rows
+            .iter()
+            .zip(&ids)
+            .filter(|(row, _)| row.checked)
+            .collect();
+        let missing: Vec<&str> = picked
+            .iter()
+            .filter(|(row, ids)| row.series_id <= 0 || ids.is_empty())
+            .map(|(row, _)| row.relative_path.as_str())
+            .collect();
+        let error = if picked.is_empty() {
+            Some("Pick at least one file to import.".to_owned())
+        } else if !missing.is_empty() {
+            Some(format!(
+                "Choose a series and episodes for: {}",
+                missing.join(", ")
+            ))
+        } else {
+            None
+        };
+        if let Some(error) = error {
+            let (rows, error) = shown(Some(error));
+            return render(&ui, &viewer, &query, rows, error, mode).await;
+        }
+        let files: Vec<Value> = picked
+            .iter()
+            .map(|(row, ids)| {
+                json!({
+                    "path": row.path,
+                    "folderName": row.folder_name,
+                    "seriesId": row.series_id,
+                    "episodeIds": ids,
+                    "quality": quality_of(row),
+                    "languages": [{"id": row.language_id}],
+                    "releaseGroup": row.release_group,
+                    "downloadId": (!row.download_id.is_empty()).then_some(&row.download_id),
+                })
+            })
+            .collect();
+        let body = json!({"name": "ManualImport", "files": files, "importMode": mode});
+        return match ui
+            .api()
+            .send(Method::POST, "/api/v5/command", Some(&body), Some(&client))
+            .await
+        {
+            Ok(_) => Redirect::to(&format!("{}/system/tasks?queued=ManualImport", ui.url_base))
+                .into_response(),
+            Err(error) => {
+                let (rows, error) = shown(Some(error.summary()));
+                render(&ui, &viewer, &query, rows, error, mode).await
+            }
+        };
+    }
+    // Recheck: rows with a series, judged again.
+    let items: Vec<Value> = rows
+        .iter()
+        .zip(&ids)
+        .filter(|(row, _)| row.series_id > 0)
+        .map(|(row, ids)| {
+            json!({
+                "path": row.path,
+                "relativePath": row.relative_path,
+                "seriesId": row.series_id,
+                "episodeIds": ids,
+                "quality": quality_of(row),
+                "languages": [{"id": row.language_id}],
+                "releaseGroup": (!row.release_group.is_empty()).then_some(&row.release_group),
+                "downloadId": (!row.download_id.is_empty()).then_some(&row.download_id),
+            })
+        })
+        .collect();
+    let rechecked: Vec<Value> = if items.is_empty() {
+        Vec::new()
+    } else {
+        match ui
+            .api()
+            .send(
+                Method::POST,
+                "/api/v5/manualimport",
+                Some(&json!(items)),
+                Some(&client),
+            )
+            .await
+        {
+            Ok(Value::Array(items)) => items,
+            Ok(_) => Vec::new(),
+            Err(error) => {
+                let (rows, error) = shown(Some(error.summary()));
+                return render(&ui, &viewer, &query, rows, error, mode).await;
+            }
+        }
+    };
+    // Rows without a series stay as posted, still unknown.
+    let mut rechecked = rechecked.into_iter();
+    let (posted, _) = shown(None);
+    let mut out = Vec::with_capacity(rows.len());
+    for ((index, row), mut kept) in rows.iter().enumerate().zip(posted) {
+        if row.series_id > 0
+            && let Some(item) = rechecked.next()
+        {
+            let mut fresh = row_of(index, &item);
+            fresh.folder_name.clone_from(&row.folder_name);
+            out.push(fresh);
+        } else {
+            kept.checked = false;
+            kept.rejections = vec!["Unknown Series".to_owned()];
+            out.push(kept);
+        }
+    }
+    render(&ui, &viewer, &query, out, None, mode).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn episode_codes_are_read() {
+        assert_eq!(
+            parse_codes("1x02 S01E03, s2e1"),
+            Ok(vec![(1, 2), (1, 3), (2, 1)])
+        );
+        assert_eq!(parse_codes("  "), Ok(Vec::new()));
+        assert!(parse_codes("one").is_err());
+    }
+
+    #[test]
+    fn rows_are_read_back_by_index() {
+        let fields = vec![
+            ("path_1".to_owned(), "/b.mkv".to_owned()),
+            ("path_0".to_owned(), "/a.mkv".to_owned()),
+            ("import_0".to_owned(), "on".to_owned()),
+            ("series_0".to_owned(), "7".to_owned()),
+            ("episodes_0".to_owned(), "1x01".to_owned()),
+            ("folder".to_owned(), "/downloads".to_owned()),
+        ];
+        let rows = posted_rows(&fields);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].path, "/a.mkv");
+        assert!(rows[0].checked);
+        assert_eq!(rows[0].series_id, 7);
+        assert_eq!(rows[1].path, "/b.mkv");
+        assert!(!rows[1].checked);
+    }
+}

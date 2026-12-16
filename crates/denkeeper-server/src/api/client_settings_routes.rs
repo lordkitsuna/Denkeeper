@@ -1,0 +1,142 @@
+//! `/api/v5/settings/indexer` and `/api/v5/settings/downloadclient`
+//! (upstream's v5 `IndexerSettingsController` and
+//! `DownloadClientSettingsController`; D53). Each is one row; `GET /{id}`
+//! answers with the id asked, as upstream's `GetResourceById`.
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use denkeeper_api::{DownloadClientSettingsResource, IndexerSettingsResource, ValidationFailure};
+use denkeeper_db::client_settings::{self, DownloadClientSettings, IndexerSettings};
+use serde_json::json;
+
+use crate::api::api_error::ApiError;
+use crate::api::api_state::ApiState;
+use crate::api::series_edit::read_body;
+
+fn indexer_resource(id: i32, settings: IndexerSettings) -> IndexerSettingsResource {
+    IndexerSettingsResource {
+        id,
+        minimum_age: settings.minimum_age,
+        retention: settings.retention,
+        maximum_size: settings.maximum_size,
+        rss_sync_interval: settings.rss_sync_interval,
+    }
+}
+
+pub async fn get_indexer(
+    State(api): State<ApiState>,
+) -> Result<Json<IndexerSettingsResource>, ApiError> {
+    get_indexer_by_id(State(api), Path(1)).await
+}
+
+pub async fn get_indexer_by_id(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<IndexerSettingsResource>, ApiError> {
+    let settings = client_settings::indexer_settings(&api.pool).await?;
+    Ok(Json(indexer_resource(id, settings)))
+}
+
+fn at_least_zero(property: &str, label: &str, value: i32) -> Option<ValidationFailure> {
+    (value < 0).then(|| {
+        ValidationFailure::rule(
+            property,
+            "GreaterThanOrEqualValidator",
+            format!("'{label}' must be greater than or equal to '0'."),
+            json!(value),
+        )
+    })
+}
+
+/// 202 with the settings saved; the RSS sync is scheduled anew at once.
+/// Upstream's rules, and a maximum size of at least 0 (upstream doesn't
+/// check it).
+pub async fn update_indexer(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let request: IndexerSettingsResource = read_body(&headers, &body, "indexer settings")?;
+    let mut failures: Vec<ValidationFailure> = [
+        at_least_zero("MinimumAge", "Minimum Age", request.minimum_age),
+        at_least_zero("Retention", "Retention", request.retention),
+        at_least_zero("MaximumSize", "Maximum Size", request.maximum_size),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let interval = request.rss_sync_interval;
+    if interval != 0 && !(10..=120).contains(&interval) {
+        failures.push(ValidationFailure::rule(
+            "RssSyncInterval",
+            "RssSyncIntervalValidator",
+            "Must be between 10 and 120 or 0 to disable".to_owned(),
+            json!(interval),
+        ));
+    }
+    if !failures.is_empty() {
+        return Err(ApiError::Validation(failures));
+    }
+    let settings = IndexerSettings {
+        minimum_age: request.minimum_age,
+        retention: request.retention,
+        maximum_size: request.maximum_size,
+        rss_sync_interval: interval,
+    };
+    client_settings::save_indexer_settings(&api.pool, &settings).await?;
+    crate::scheduler::apply_rss_interval(&api.pool, interval).await?;
+    Ok((StatusCode::ACCEPTED, Json(indexer_resource(id, settings))).into_response())
+}
+
+fn client_resource(id: i32, settings: DownloadClientSettings) -> DownloadClientSettingsResource {
+    DownloadClientSettingsResource {
+        id,
+        download_client_working_folders: Some(settings.download_client_working_folders),
+        enable_completed_download_handling: settings.enable_completed_download_handling,
+        auto_redownload_failed: settings.auto_redownload_failed,
+        auto_redownload_failed_from_interactive_search: settings
+            .auto_redownload_failed_from_interactive_search,
+    }
+}
+
+pub async fn get_download_client(
+    State(api): State<ApiState>,
+) -> Result<Json<DownloadClientSettingsResource>, ApiError> {
+    get_download_client_by_id(State(api), Path(1)).await
+}
+
+pub async fn get_download_client_by_id(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<DownloadClientSettingsResource>, ApiError> {
+    let settings = client_settings::download_client_settings(&api.pool).await?;
+    Ok(Json(client_resource(id, settings)))
+}
+
+/// 202 with the settings saved. Upstream has no rules here; a missing
+/// working folders value keeps the stored one.
+pub async fn update_download_client(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let request: DownloadClientSettingsResource =
+        read_body(&headers, &body, "download client settings")?;
+    let stored = client_settings::download_client_settings(&api.pool).await?;
+    let settings = DownloadClientSettings {
+        download_client_working_folders: request
+            .download_client_working_folders
+            .unwrap_or(stored.download_client_working_folders),
+        enable_completed_download_handling: request.enable_completed_download_handling,
+        auto_redownload_failed: request.auto_redownload_failed,
+        auto_redownload_failed_from_interactive_search: request
+            .auto_redownload_failed_from_interactive_search,
+    };
+    client_settings::save_download_client_settings(&api.pool, &settings).await?;
+    Ok((StatusCode::ACCEPTED, Json(client_resource(id, settings))).into_response())
+}

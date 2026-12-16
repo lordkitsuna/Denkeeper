@@ -1,0 +1,645 @@
+//! Backups (upstream's `BackupService`; D60): a zip of the config file
+//! and, when `backup.database_dump` is on, a `pg_dump` of the database.
+//! Upstream backs up only its config when the database is PostgreSQL; the
+//! dump is Denkeeper's addition, optional because it needs a program
+//! outside Denkeeper. A dump that can't be made never fails the backup:
+//! the zip is written without it and a health warning says why.
+
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command as Process, Stdio};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
+
+use chrono::{DateTime, Local, Utc};
+use denkeeper_api::GeneralSettingsResource;
+use denkeeper_db::Secret;
+use denkeeper_db::client_settings;
+use denkeeper_db::commands::{Command, CommandError, HandlerResult, Trigger};
+use denkeeper_db::sqlx::PgPool;
+
+use crate::config::BackupConfig;
+use crate::config_file;
+
+/// Upstream's default `BackupFolder`, used when the setting is empty.
+const DEFAULT_FOLDER: &str = "Backups";
+/// The dump's name inside the zip.
+pub const DUMP_NAME: &str = "denkeeper.dump";
+/// The dump's name in backups made before the rename (D85), still restored.
+pub const OLD_DUMP_NAME: &str = "sonarr-rs.dump";
+/// The version in backup names; the one `/system/status` reports.
+const VERSION: &str = "5.0.0.0";
+
+/// Upstream's `BackupType`: the subfolder and the API's `type`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackupKind {
+    Scheduled,
+    Manual,
+    Update,
+}
+
+impl BackupKind {
+    pub const ALL: [Self; 3] = [Self::Scheduled, Self::Manual, Self::Update];
+
+    /// The API's value and the subfolder's name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Scheduled => "scheduled",
+            Self::Manual => "manual",
+            Self::Update => "update",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == text)
+    }
+
+    /// .NET's `ToString`, which upstream's ids hash.
+    fn enum_name(self) -> &'static str {
+        match self {
+            Self::Scheduled => "Scheduled",
+            Self::Manual => "Manual",
+            Self::Update => "Update",
+        }
+    }
+}
+
+/// A backup on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Backup {
+    pub name: String,
+    pub kind: BackupKind,
+    pub size: i64,
+    pub time: DateTime<Utc>,
+}
+
+impl Backup {
+    /// Upstream's `HashConverter.GetHashInt31($"backup-{type}-{name}")`.
+    #[must_use]
+    pub fn id(&self) -> i32 {
+        crate::upstream_hash::hash_int31(&format!("backup-{}-{}", self.kind.enum_name(), self.name))
+    }
+}
+
+/// How to dump the database.
+#[derive(Debug, Clone)]
+pub struct DumpSetup {
+    pub pg_dump_command: String,
+    pub database_url: Option<Secret>,
+}
+
+/// The dump setup when `backup.database_dump` is on; `None` when it's off.
+static SETUP: OnceLock<Option<DumpSetup>> = OnceLock::new();
+/// Why the last dump wasn't made; cleared by one that was.
+static DUMP_FAILURE: Mutex<Option<String>> = Mutex::new(None);
+
+/// Keeps the backup settings for [`create`]; `main` calls it once.
+pub fn record(config: &BackupConfig, database_url: Option<Secret>) {
+    let _ = SETUP.set(config.database_dump.then(|| DumpSetup {
+        pg_dump_command: config.pg_dump_command.clone(),
+        database_url,
+    }));
+}
+
+fn remember_dump_failure(failure: Option<String>) {
+    if let Ok(mut slot) = DUMP_FAILURE.lock() {
+        *slot = failure;
+    }
+}
+
+/// The backup folder: the setting, `Backups` when empty; a relative one
+/// is under the config file's folder (upstream's app data folder), or the
+/// working directory without a config file.
+#[must_use]
+pub fn root_folder(setting: Option<&str>) -> PathBuf {
+    let setting = setting
+        .map(str::trim)
+        .filter(|folder| !folder.is_empty())
+        .unwrap_or(DEFAULT_FOLDER);
+    let folder = Path::new(setting);
+    if folder.is_absolute() {
+        return folder.to_path_buf();
+    }
+    config_file::path()
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map_or_else(|| folder.to_path_buf(), |parent| parent.join(folder))
+}
+
+/// Upstream's `BackupFileRegex`:
+/// `(nzbdrone|sonarr)_backup_(v[0-9.]+_)?[._0-9]+\.zip`, ignoring case.
+#[must_use]
+pub fn is_backup_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let Some(rest) = lower
+        .strip_prefix("sonarr_backup_")
+        .or_else(|| lower.strip_prefix("nzbdrone_backup_"))
+    else {
+        return false;
+    };
+    let Some(rest) = rest.strip_suffix(".zip") else {
+        return false;
+    };
+    let digits = |text: &str| {
+        !text.is_empty()
+            && text
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '.' || c == '_')
+    };
+    if digits(rest) {
+        return true;
+    }
+    // `v1.2.3_` then the date.
+    rest.strip_prefix('v')
+        .and_then(|rest| rest.split_once('_'))
+        .is_some_and(|(version, date)| {
+            !version.is_empty()
+                && version.chars().all(|c| c.is_ascii_digit() || c == '.')
+                && digits(date)
+        })
+}
+
+/// Blocking: the backups under `root`, newest first.
+#[must_use]
+pub fn list(root: &Path) -> Vec<Backup> {
+    let mut backups = Vec::new();
+    for kind in BackupKind::ALL {
+        let Ok(entries) = fs::read_dir(root.join(kind.as_str())) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if !metadata.is_file() || !is_backup_name(&name) {
+                continue;
+            }
+            backups.push(Backup {
+                name,
+                kind,
+                size: i64::try_from(metadata.len()).unwrap_or(i64::MAX),
+                time: metadata
+                    .modified()
+                    .map_or_else(|_| Utc::now(), DateTime::<Utc>::from),
+            });
+        }
+    }
+    backups.sort_by_key(|backup| std::cmp::Reverse(backup.time));
+    backups
+}
+
+/// The file of a backup.
+#[must_use]
+pub fn file(root: &Path, backup: &Backup) -> PathBuf {
+    root.join(backup.kind.as_str()).join(&backup.name)
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum BackupError {
+    #[error("Backup folder {0} is not writable: {1}")]
+    Folder(String, io::Error),
+    #[error("Unable to write backup {0}: {1}")]
+    Write(String, io::Error),
+    #[error(
+        "Nothing to back up: Denkeeper was started without a config file and backup.database_dump is off"
+    )]
+    Nothing,
+    #[error(
+        "Nothing to back up: Denkeeper was started without a config file and the database dump failed: {0}"
+    )]
+    DumpFailed(String),
+}
+
+/// What [`create`] made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Created {
+    pub path: PathBuf,
+    /// Why the zip has no database dump, when one was asked for.
+    pub dump_failure: Option<String>,
+}
+
+/// What goes in a backup.
+#[derive(Debug, Clone, Default)]
+pub struct Sources {
+    /// The config file.
+    pub config: Option<PathBuf>,
+    /// Set when the database is to be dumped.
+    pub dump: Option<DumpSetup>,
+}
+
+impl Sources {
+    /// The running server's: its config file and the dump setup.
+    #[must_use]
+    pub fn running() -> Self {
+        Self {
+            config: config_file::path().filter(|path| path.is_file()),
+            dump: SETUP.get().cloned().flatten(),
+        }
+    }
+}
+
+/// Blocking: writes a backup of `kind` under `root`, first removing
+/// backups of the same kind older than `retention_days` (not manual ones,
+/// as upstream).
+///
+/// # Errors
+/// The folder or the zip can't be written, or there is nothing to put in it.
+pub fn create(
+    root: &Path,
+    kind: BackupKind,
+    retention_days: i32,
+    now: DateTime<Local>,
+    sources: &Sources,
+) -> Result<Created, BackupError> {
+    let folder = root.join(kind.as_str());
+    fs::create_dir_all(&folder)
+        .map_err(|error| BackupError::Folder(folder.display().to_string(), error))?;
+    if kind != BackupKind::Manual {
+        clean_up(&folder, retention_days, SystemTime::now());
+    }
+    let name = format!(
+        "sonarr_backup_v{VERSION}_{}.zip",
+        now.format("%Y.%m.%d_%H.%M.%S")
+    );
+    let path = folder.join(&name);
+    let partial = folder.join(format!("{name}.partial~"));
+    let config = sources.config.as_deref();
+    let (dump, dump_failure) = match &sources.dump {
+        Some(setup) => match dump_database(setup, &folder) {
+            Ok(dump) => (Some(dump), None),
+            Err(failure) => (None, Some(failure)),
+        },
+        None => (None, None),
+    };
+    if config.is_none() && dump.is_none() {
+        return Err(dump_failure.map_or(BackupError::Nothing, BackupError::DumpFailed));
+    }
+    let written =
+        write_zip(&partial, config, dump.as_deref()).and_then(|()| fs::rename(&partial, &path));
+    if let Some(dump) = &dump {
+        let _ = fs::remove_file(dump);
+    }
+    if let Err(error) = written {
+        let _ = fs::remove_file(&partial);
+        return Err(BackupError::Write(path.display().to_string(), error));
+    }
+    Ok(Created { path, dump_failure })
+}
+
+/// Upstream's `CleanupOldBackups`: by the file's last write.
+fn clean_up(folder: &Path, retention_days: i32, now: SystemTime) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    let keep = Duration::from_secs(u64::try_from(retention_days.max(0)).unwrap_or(0) * 86_400);
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_backup_name(&name) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|modified| modified + keep < now);
+        if old {
+            tracing::debug!(backup = %name, "deleting old backup");
+            if let Err(error) = fs::remove_file(entry.path()) {
+                tracing::warn!(backup = %name, %error, "could not delete old backup");
+            }
+        }
+    }
+}
+
+/// Owner-only: a backup holds the database URL and the API key.
+pub(crate) fn private_file(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+}
+
+fn write_zip(path: &Path, config: Option<&Path>, dump: Option<&Path>) -> io::Result<()> {
+    let mut zip = zip::ZipWriter::new(private_file(path)?);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored)
+        .large_file(true)
+        .unix_permissions(0o600);
+    let entries = config
+        .map(|config| {
+            let name = config.file_name().map_or_else(
+                || "config.toml".into(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            (name, config)
+        })
+        .into_iter()
+        .chain(dump.map(|dump| (DUMP_NAME.to_owned(), dump)));
+    for (name, source) in entries {
+        zip.start_file(name, options).map_err(io::Error::other)?;
+        io::copy(&mut File::open(source)?, &mut zip)?;
+    }
+    zip.finish().map_err(io::Error::other)?.sync_all()
+}
+
+/// A `postgres://` URL as `pg_dump` takes it: without the password (it
+/// goes through `PGPASSWORD`, kept out of the process list) and with
+/// sqlx's spellings of libpq's parameters. Parameters only sqlx knows are
+/// left out.
+pub(crate) fn libpq_url(url: &str) -> Option<(String, Option<String>)> {
+    let mut parsed = url::Url::parse(url).ok()?;
+    let password = parsed.password().map(|password| {
+        percent_encoding::percent_decode_str(password)
+            .decode_utf8_lossy()
+            .into_owned()
+    });
+    parsed.set_password(None).ok()?;
+    let pairs: Vec<(String, String)> = parsed
+        .query_pairs()
+        .filter_map(|(key, value)| {
+            let key = match key.as_ref() {
+                "ssl-mode" => "sslmode",
+                "ssl-root-cert" => "sslrootcert",
+                "ssl-cert" => "sslcert",
+                "ssl-key" => "sslkey",
+                "application-name" => "application_name",
+                "statement-cache-capacity" | "extra-float-digits" => return None,
+                other => other,
+            };
+            Some((key.to_owned(), value.into_owned()))
+        })
+        .collect();
+    parsed.set_query(None);
+    if !pairs.is_empty() {
+        parsed.query_pairs_mut().extend_pairs(pairs);
+    }
+    Some((parsed.to_string(), password))
+}
+
+/// Runs `pg_dump` into `folder`; the reason when it can't.
+fn dump_database(setup: &DumpSetup, folder: &Path) -> Result<PathBuf, String> {
+    let url = setup
+        .database_url
+        .as_ref()
+        .ok_or_else(|| "no database URL".to_owned())?;
+    let (url, password) =
+        libpq_url(url.expose()).ok_or_else(|| "the database URL can't be read".to_owned())?;
+    let dump = folder.join(format!("{DUMP_NAME}.partial~"));
+    // Created first so the dump is owner-only from the start.
+    private_file(&dump).map_err(|error| format!("{}: {error}", dump.display()))?;
+    let mut process = Process::new(&setup.pg_dump_command);
+    process
+        .arg("--format=custom")
+        .arg("--file")
+        .arg(&dump)
+        .arg("--dbname")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    if let Some(password) = password {
+        process.env("PGPASSWORD", password);
+    }
+    let output = process.output().map_err(|error| {
+        let _ = fs::remove_file(&dump);
+        format!("{} can't run: {error}", setup.pg_dump_command)
+    })?;
+    if !output.status.success() {
+        let _ = fs::remove_file(&dump);
+        let detail = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "{} failed ({}): {}",
+            setup.pg_dump_command,
+            output.status,
+            detail.trim()
+        ));
+    }
+    Ok(dump)
+}
+
+/// Why database dumps aren't being made, when they are asked for: the
+/// program can't run, or the last dump failed. `None` when dumps are off.
+pub async fn dump_problem() -> Option<String> {
+    let setup = SETUP.get()?.as_ref()?;
+    let command = setup.pg_dump_command.clone();
+    let runs = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::process::Command::new(&command)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .status(),
+    )
+    .await;
+    match runs {
+        Ok(Ok(status)) if status.success() => {}
+        Ok(Ok(status)) => return Some(format!("{command} --version failed ({status})")),
+        Ok(Err(error)) => return Some(format!("{command} can't run: {error}")),
+        Err(_) => return Some(format!("{command} --version did not answer")),
+    }
+    DUMP_FAILURE.lock().ok().and_then(|failure| failure.clone())
+}
+
+/// The `Backup` command: scheduled runs make scheduled backups, the rest
+/// manual ones (upstream's `BackupCommand.Type`).
+///
+/// # Errors
+/// The settings can't be read, or [`create`] fails.
+pub async fn run_backup(pool: &PgPool, command: &Command) -> HandlerResult {
+    let kind = if command.trigger == Trigger::Scheduled {
+        BackupKind::Scheduled
+    } else {
+        BackupKind::Manual
+    };
+    let settings = settings(pool)
+        .await
+        .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
+    let root = root_folder(settings.backup_folder.as_deref());
+    let retention = settings.backup_retention;
+    let sources = Sources::running();
+    let dumping = sources.dump.is_some();
+    let created =
+        tokio::task::spawn_blocking(move || create(&root, kind, retention, Local::now(), &sources))
+            .await
+            .map_err(|error| CommandError::new(format!("Backup task failed: {error}")))?
+            .map_err(|error| CommandError::new(error.to_string()))?;
+    if dumping {
+        remember_dump_failure(created.dump_failure.clone());
+    }
+    let name = created
+        .path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(Some(match created.dump_failure {
+        Some(failure) => {
+            tracing::warn!(%failure, "backup written without the database dump");
+            format!("Backup {name} written without the database dump: {failure}")
+        }
+        None => format!("Backup {name} written"),
+    }))
+}
+
+/// The general settings' backup folder, interval and retention.
+///
+/// # Errors
+/// The database.
+pub async fn settings(pool: &PgPool) -> Result<GeneralSettingsResource, denkeeper_db::sqlx::Error> {
+    let stored = client_settings::general_settings(pool).await?;
+    Ok(denkeeper_api::case_insensitive::from_value(stored).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_match_upstreams_pattern() {
+        assert!(is_backup_name(
+            "sonarr_backup_v5.0.0.0_2026.12.14_02.30.00.zip"
+        ));
+        assert!(is_backup_name("Sonarr_Backup_2024.01.01_00.00.00.zip"));
+        assert!(is_backup_name("nzbdrone_backup_2019.01.01.zip"));
+        assert!(!is_backup_name(
+            "sonarr_backup_v5.0.0.0_2026.12.14_02.30.00.zip.partial~"
+        ));
+        assert!(!is_backup_name("sonarr_backup_vX_2026.zip"));
+        assert!(!is_backup_name("notes.zip"));
+    }
+
+    #[test]
+    fn ids_are_upstreams_hash() {
+        use sha1::{Digest, Sha1};
+        let backup = Backup {
+            name: "sonarr_backup_v5.0.0.0_2026.12.14_02.30.00.zip".to_owned(),
+            kind: BackupKind::Manual,
+            size: 0,
+            time: Utc::now(),
+        };
+        let hash = Sha1::digest(b"backup-Manual-sonarr_backup_v5.0.0.0_2026.12.14_02.30.00.zip");
+        let expected = i32::from_le_bytes([hash[0], hash[1], hash[2], hash[3]]) & 0x7fff_ffff;
+        assert_eq!(backup.id(), expected);
+        assert!(backup.id() >= 0);
+    }
+
+    #[test]
+    fn urls_lose_the_password_and_sqlx_only_parameters() {
+        let (url, password) = libpq_url(
+            "postgres://sonarr:p%40ss@db:5432/sonarr?ssl-mode=require&statement-cache-capacity=5",
+        )
+        .unwrap();
+        assert_eq!(url, "postgres://sonarr@db:5432/sonarr?sslmode=require");
+        assert_eq!(password.as_deref(), Some("p@ss"));
+        let (url, password) =
+            libpq_url("postgres://postgres@localhost:5439/sonarr?host=%2Ftmp%2Fpg").unwrap();
+        assert_eq!(
+            url,
+            "postgres://postgres@localhost:5439/sonarr?host=%2Ftmp%2Fpg"
+        );
+        assert_eq!(password, None);
+    }
+
+    #[test]
+    fn old_scheduled_backups_are_cleaned_up() {
+        let folder = tempfile::tempdir().unwrap();
+        let old = folder
+            .path()
+            .join("sonarr_backup_v5.0.0.0_2020.01.01_00.00.00.zip");
+        let new = folder
+            .path()
+            .join("sonarr_backup_v5.0.0.0_2026.12.14_00.00.00.zip");
+        let other = folder.path().join("keep.txt");
+        for path in [&old, &new, &other] {
+            fs::write(path, b"x").unwrap();
+        }
+        let later = SystemTime::now() + Duration::from_secs(10 * 86_400);
+        File::options()
+            .write(true)
+            .open(&new)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        clean_up(folder.path(), 7, later);
+        assert!(!old.exists());
+        assert!(new.exists());
+        assert!(other.exists());
+    }
+
+    fn unzip_names(path: &Path) -> Vec<String> {
+        let archive = zip::ZipArchive::new(File::open(path).unwrap()).unwrap();
+        let mut names: Vec<String> = archive
+            .file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_backup_holds_the_config_and_a_dump_when_asked() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let config = folder.path().join("denkeeper.toml");
+        fs::write(&config, b"[server]\n").unwrap();
+        // A stand-in for pg_dump: writes its --file argument, and fails
+        // when PGPASSWORD isn't what the URL held.
+        let program = folder.path().join("fake_pg_dump");
+        fs::write(
+            &program,
+            "#!/bin/sh\n[ \"$PGPASSWORD\" = \"secret\" ] || exit 3\nwhile [ \"$1\" != --file ]; do shift; done\necho dump > \"$2\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        let root = folder.path().join("Backups");
+        let now = Local::now();
+        let sources = Sources {
+            config: Some(config),
+            dump: Some(DumpSetup {
+                pg_dump_command: program.display().to_string(),
+                database_url: Some(Secret::new("postgres://u:secret@localhost/db".to_owned())),
+            }),
+        };
+        let created = create(&root, BackupKind::Manual, 7, now, &sources).unwrap();
+        assert_eq!(created.dump_failure, None);
+        assert!(created.path.starts_with(root.join("manual")));
+        assert_eq!(unzip_names(&created.path), [DUMP_NAME, "denkeeper.toml"]);
+        let mode = fs::metadata(&created.path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let listed = list(&root);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].kind, BackupKind::Manual);
+        // Nothing but the backup is left in the folder.
+        assert_eq!(fs::read_dir(root.join("manual")).unwrap().count(), 1);
+
+        // A dump that fails leaves the config backup and says why.
+        let failing = Sources {
+            dump: Some(DumpSetup {
+                pg_dump_command: folder.path().join("missing").display().to_string(),
+                database_url: Some(Secret::new("postgres://u@localhost/db".to_owned())),
+            }),
+            ..sources
+        };
+        let created = create(
+            &root,
+            BackupKind::Scheduled,
+            7,
+            now + chrono::TimeDelta::seconds(1),
+            &failing,
+        )
+        .unwrap();
+        assert!(created.dump_failure.unwrap().contains("can't run"));
+        assert_eq!(unzip_names(&created.path), ["denkeeper.toml"]);
+        assert_eq!(fs::read_dir(root.join("scheduled")).unwrap().count(), 1);
+
+        let nothing = create(&root, BackupKind::Manual, 7, now, &Sources::default());
+        assert!(matches!(nothing, Err(BackupError::Nothing)));
+    }
+}

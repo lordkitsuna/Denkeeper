@@ -1,0 +1,303 @@
+//! A tracked download's state after a poll: upstream's `TrackDownload`
+//! warnings with `FailedDownloadService.Check` and
+//! `CompletedDownloadService.Check`, before any import (that is step 7d).
+
+use denkeeper_db::downloads::StatusMessage;
+use denkeeper_download::DownloadClientItem;
+use denkeeper_download::DownloadItemStatus;
+
+use crate::downloads::release_match::ReleaseMatch;
+use crate::downloads::release_match::SeriesFound;
+
+/// What a poll decided for one download.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Evaluation {
+    pub state: &'static str,
+    pub status: &'static str,
+    pub messages: Vec<StatusMessage>,
+}
+
+/// What is already known about the download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Known<'a> {
+    /// The stored state; `downloading` for a new row.
+    pub state: &'a str,
+    /// Denkeeper grabbed it (it has a grab time).
+    pub grabbed: bool,
+}
+
+/// The state for `item` given the stored state and the title's match.
+/// `None` keeps the stored state and messages: the download is past the
+/// checks (`importPending`, `importing`, finished or ignored).
+pub fn evaluate(
+    known: Known<'_>,
+    item: &DownloadClientItem,
+    matched: &ReleaseMatch,
+) -> Option<Evaluation> {
+    if !matches!(known.state, "downloading" | "importBlocked") {
+        return None;
+    }
+    let mut warnings = Vec::new();
+    let ambiguous_series = match &matched.series {
+        SeriesFound::Ambiguous(titles) => Some(format!(
+            "Unable to import automatically. Matches multiple series: {}",
+            titles.join(", ")
+        )),
+        _ => None,
+    };
+    let mut state = if known.state == "importBlocked" {
+        "importBlocked"
+    } else {
+        "downloading"
+    };
+
+    match item.status {
+        DownloadItemStatus::Failed if !known.grabbed => {
+            warnings.push(
+                "Download has failed wasn't grabbed by Denkeeper, skipping automatic download handling"
+                    .to_owned(),
+            );
+        }
+        // Upstream's `FailedDownloadService.Check`: the failure is handled
+        // right after the poll (`failed::process_failed`).
+        DownloadItemStatus::Failed => state = "failedPending",
+        DownloadItemStatus::Completed => {
+            if !known.grabbed
+                && item
+                    .category
+                    .as_deref()
+                    .is_none_or(|category| category.trim().is_empty())
+            {
+                warnings.extend(ambiguous_series);
+                warnings.push(
+                    "Download wasn't grabbed by Denkeeper and not in a category, Skipping."
+                        .to_owned(),
+                );
+            } else if let Some(warning) = ambiguous_series {
+                warnings.push(warning);
+                state = "importBlocked";
+            } else if matched.series_id().is_none() {
+                warnings.push(
+                    "Series title mismatch; automatic import is not possible. Check the download troubleshooting entry on the wiki for common causes."
+                        .to_owned(),
+                );
+                state = "importBlocked";
+            } else if matched.episodes_ambiguous {
+                // D14, D21: a default chose between orderings that disagree.
+                warnings.push(
+                    "Episode numbering differs between orderings; import needs a review."
+                        .to_owned(),
+                );
+                state = "importBlocked";
+            } else {
+                state = "importPending";
+            }
+        }
+        _ => warnings.extend(ambiguous_series),
+    }
+
+    let messages = if warnings.is_empty() {
+        Vec::new()
+    } else {
+        vec![StatusMessage {
+            title: item.title.clone(),
+            messages: warnings,
+        }]
+    };
+    Some(Evaluation {
+        state,
+        status: if messages.is_empty() { "ok" } else { "warning" },
+        messages,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(status: DownloadItemStatus, category: Option<&str>) -> DownloadClientItem {
+        DownloadClientItem {
+            download_id: "HASH".to_owned(),
+            title: "Droned.S01E01.1080p".to_owned(),
+            category: category.map(str::to_owned),
+            output_path: "/downloads/Droned.S01E01.1080p".to_owned(),
+            total_size: 1000,
+            remaining_size: 0,
+            remaining_time: None,
+            seed_ratio: None,
+            added: None,
+            seeding_time: None,
+            status,
+            message: None,
+            can_be_removed: false,
+            can_move_files: false,
+            has_post_import_category: false,
+        }
+    }
+
+    fn matched(series: SeriesFound, episodes_ambiguous: bool) -> ReleaseMatch {
+        ReleaseMatch {
+            series,
+            episode_ids: vec![1],
+            episodes_ambiguous,
+        }
+    }
+
+    const NEW: Known<'static> = Known {
+        state: "downloading",
+        grabbed: false,
+    };
+
+    fn only_message(evaluation: &Evaluation) -> &str {
+        assert_eq!(evaluation.messages.len(), 1, "{evaluation:?}");
+        assert_eq!(evaluation.messages[0].messages.len(), 1, "{evaluation:?}");
+        &evaluation.messages[0].messages[0]
+    }
+
+    #[test]
+    fn a_completed_matched_download_waits_for_import() {
+        let evaluation = evaluate(
+            NEW,
+            &item(DownloadItemStatus::Completed, Some("tv-sonarr")),
+            &matched(SeriesFound::Found(3), false),
+        )
+        .expect("checked");
+        assert_eq!(evaluation.state, "importPending", "{evaluation:?}");
+        assert_eq!(evaluation.status, "ok", "{evaluation:?}");
+    }
+
+    #[test]
+    fn completed_downloads_that_cannot_import_are_blocked_with_a_reason() {
+        let completed = item(DownloadItemStatus::Completed, Some("tv-sonarr"));
+        let cases = [
+            (SeriesFound::NotFound, false, "Series title mismatch"),
+            (SeriesFound::Unparsed, false, "Series title mismatch"),
+            (
+                SeriesFound::Ambiguous(vec!["Droned".to_owned(), "Droned (2020)".to_owned()]),
+                false,
+                "Matches multiple series: Droned, Droned (2020)",
+            ),
+            (SeriesFound::Found(3), true, "differs between orderings"),
+        ];
+        for (series, ambiguous, expected) in cases {
+            let evaluation =
+                evaluate(NEW, &completed, &matched(series.clone(), ambiguous)).expect("checked");
+            assert_eq!(evaluation.state, "importBlocked", "{series:?}");
+            assert_eq!(evaluation.status, "warning", "{series:?}");
+            assert!(
+                only_message(&evaluation).contains(expected),
+                "{evaluation:?}"
+            );
+            assert_eq!(
+                evaluation.messages[0].title, completed.title,
+                "titled by the download"
+            );
+        }
+    }
+
+    #[test]
+    fn downloads_outside_a_category_are_skipped() {
+        let evaluation = evaluate(
+            NEW,
+            &item(DownloadItemStatus::Completed, None),
+            &matched(SeriesFound::Found(3), false),
+        )
+        .expect("checked");
+        assert_eq!(
+            evaluation.state, "downloading",
+            "upstream skips, state unchanged"
+        );
+        assert!(
+            only_message(&evaluation).contains("not in a category"),
+            "{evaluation:?}"
+        );
+    }
+
+    #[test]
+    fn failed_downloads_denkeeper_did_not_grab_are_only_warned_about() {
+        let evaluation = evaluate(
+            NEW,
+            &item(DownloadItemStatus::Failed, Some("tv-sonarr")),
+            &matched(SeriesFound::Found(3), false),
+        )
+        .expect("checked");
+        assert_eq!(evaluation.state, "downloading", "{evaluation:?}");
+        assert!(
+            only_message(&evaluation).contains("wasn't grabbed"),
+            "{evaluation:?}"
+        );
+    }
+
+    #[test]
+    fn a_blocked_download_is_checked_again_and_can_unblock() {
+        let blocked = Known {
+            state: "importBlocked",
+            grabbed: false,
+        };
+        let evaluation = evaluate(
+            blocked,
+            &item(DownloadItemStatus::Completed, Some("tv-sonarr")),
+            &matched(SeriesFound::Found(3), false),
+        )
+        .expect("checked");
+        assert_eq!(
+            evaluation.state, "importPending",
+            "the series was added since"
+        );
+        assert!(evaluation.messages.is_empty(), "old warnings dropped");
+    }
+
+    #[test]
+    fn downloads_past_the_checks_keep_their_state() {
+        for state in [
+            "importPending",
+            "importing",
+            "imported",
+            "failed",
+            "ignored",
+            "failedPending",
+        ] {
+            let known = Known {
+                state,
+                grabbed: true,
+            };
+            let result = evaluate(
+                known,
+                &item(DownloadItemStatus::Completed, Some("tv-sonarr")),
+                &matched(SeriesFound::NotFound, false),
+            );
+            assert_eq!(result, None, "{state}");
+        }
+    }
+
+    #[test]
+    fn an_ambiguous_series_warns_while_downloading() {
+        let evaluation = evaluate(
+            NEW,
+            &item(DownloadItemStatus::Downloading, Some("tv-sonarr")),
+            &matched(
+                SeriesFound::Ambiguous(vec!["A".to_owned(), "B".to_owned()]),
+                false,
+            ),
+        )
+        .expect("checked");
+        assert_eq!(evaluation.state, "downloading", "{evaluation:?}");
+        assert_eq!(
+            only_message(&evaluation),
+            "Unable to import automatically. Matches multiple series: A, B",
+            "upstream's WarnIfAmbiguous"
+        );
+    }
+
+    #[test]
+    fn failures_of_grabbed_downloads_are_handled() {
+        let failed = item(DownloadItemStatus::Failed, Some("tv-sonarr"));
+        let grabbed = Known {
+            state: "downloading",
+            grabbed: true,
+        };
+        let evaluation =
+            evaluate(grabbed, &failed, &matched(SeriesFound::Found(1), false)).expect("checked");
+        assert_eq!(evaluation.state, "failedPending");
+    }
+}

@@ -112,6 +112,6 @@ and `:225-296` (completion judged by episodes parsed from the title),
   episode info, so in a season pack it is rejected with "Single episode file
   contains all episodes in seasons" rather than "Unable to parse"
   (`EpisodeImport/Aggregation/Aggregators/AggregateEpisodes.cs`,
-  `Specifications/FullSeasonSpecification.cs`). sonarr-rs keeps this; the
+  `Specifications/FullSeasonSpecification.cs`). Denkeeper keeps this; the
   file blocks the download until the user deals with it, while the pack's
   good files are imported (D8, D28).

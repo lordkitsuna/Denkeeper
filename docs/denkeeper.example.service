@@ -1,0 +1,26 @@
+# Example systemd unit for Denkeeper. Copy to /etc/systemd/system/denkeeper.service,
+# adjust paths, then `systemctl daemon-reload && systemctl enable --now denkeeper`.
+# Socket and nginx: see nginx.example.conf.
+
+[Unit]
+Description=Denkeeper
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=denkeeper
+Group=denkeeper
+ExecStart=/usr/local/bin/denkeeper --config /etc/denkeeper/config.toml
+RuntimeDirectory=denkeeper
+RuntimeDirectoryMode=2750
+Environment=DENKEEPER_SOCKET_PATH=/run/denkeeper/denkeeper.sock
+# glibc's allocator keeps one heap per thread and hands little of it back
+# after a burst of large responses. Two arenas and earlier trimming cut what
+# stays resident after 16 concurrent full-library requests from about 104 MB
+# to 64 MB, for about a third more time on that burst
+# (docs/upstream-comparison.md). Remove the line to use glibc's defaults.
+Environment=GLIBC_TUNABLES=glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=131072
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

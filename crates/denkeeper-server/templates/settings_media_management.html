@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Media Management</h1></div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+  <section class="settings-section">
+    <h2>Root Folders</h2>
+    {% if folders.is_empty() %}
+    <p class="muted">No root folders yet. Series are added into one.</p>
+    {% else %}
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>Path</th><th class="numeric">Free Space</th><th class="numeric">Unmapped Folders</th><th></th></tr></thead>
+      <tbody>
+        {% for folder in folders %}
+        <tr>
+          <td>{{ folder.path }}{% if !folder.accessible %} <span class="badge danger">Not accessible</span>{% endif %}</td>
+          <td class="numeric">{{ folder.free_space }}</td>
+          <td class="numeric">{{ folder.unmapped }}</td>
+          <td class="narrow">
+            <form action="{{ action }}/{{ folder.id }}/delete" method="post">
+              <button class="icon-button" type="submit" title="Remove root folder" aria-label="Remove {{ folder.path }}">&#10005;</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% endif %}
+    <form class="inline-form" action="{{ action }}" method="post">
+      <div class="field grow">
+        <label for="path">Add Root Folder</label>
+        <input id="path" type="text" name="path" value="{{ path }}" placeholder="/data/tv" required>
+      </div>
+      <button class="button primary" type="submit">Add</button>
+    </form>
+    <p class="help">Removing a root folder leaves its series and files alone.</p>
+  </section>
+  <section class="settings-section">
+    <h2>Episode Naming</h2>
+    {% if !naming.errors.is_empty() %}
+    <div class="alert danger" role="alert">{% for error in naming.errors %}<div>{{ error }}</div>{% endfor %}</div>
+    {% endif %}
+    <form action="{{ naming.action }}" method="post">
+      <div class="form-page">
+        <label class="checkbox"><input type="checkbox" name="renameEpisodes" value="on"{% if naming.rename_episodes %} checked{% endif %}> Rename Episodes</label>
+        <p class="help">Off: imported files keep their names.</p>
+        <label class="checkbox"><input type="checkbox" name="replaceIllegalCharacters" value="on"{% if naming.replace_illegal_characters %} checked{% endif %}> Replace Illegal Characters</label>
+        <div class="field">
+          <label for="colonReplacementFormat">Colon Replacement</label>
+          <select id="colonReplacementFormat" name="colonReplacementFormat">
+            {% for choice in naming.colon_replacements %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="customColonReplacementFormat">Custom Colon Replacement</label>
+          <input id="customColonReplacementFormat" type="text" name="customColonReplacementFormat" value="{{ naming.custom_colon_replacement }}">
+          <span class="help">Used when Colon Replacement is Custom.</span>
+        </div>
+        <div class="field">
+          <label for="multiEpisodeStyle">Multi-Episode Style</label>
+          <select id="multiEpisodeStyle" name="multiEpisodeStyle">
+            {% for choice in naming.multi_episode_styles %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+          </select>
+        </div>
+        {% for format in naming.formats %}
+        <div class="field">
+          <label for="{{ format.name }}">{{ format.label }}</label>
+          <input id="{{ format.name }}" type="text" name="{{ format.name }}" value="{{ format.value }}">
+          {% if format.examples.is_empty() %}<span class="help danger-text">No valid example</span>{% else %}{% for example in format.examples %}<span class="help">Example: <code>{{ example }}</code></span>{% endfor %}{% endif %}
+        </div>
+        {% endfor %}
+        <p class="help">Tokens as upstream's: <code>{Series Title}</code>, <code>{season:00}</code>, <code>{episode:00}</code>, <code>{Episode Title}</code>, <code>{Quality Full}</code>, <code>{Release Group}</code>, <code>{absolute:000}</code>, <code>{Air-Date}</code>, <code>{Original Title}</code>. Media info tokens stay empty: Denkeeper reads no media info.</p>
+      </div>
+      <div class="form-actions form-page">
+        <button class="button primary" type="submit">Save Naming</button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}
