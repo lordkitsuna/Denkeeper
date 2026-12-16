@@ -958,7 +958,7 @@ its own PR, in this order:
   - 17b2 (D100): Radarr's qualities (their own ids), its default
     quality definitions and profiles, seeded, so a movie can have a
     profile (edited in 17d).
-  - 17b3: the first `/api/v3` routes: `system/status` (`appName`
+  - 17b3 (D101): the first `/api/v3` routes: `system/status` (`appName`
     "Radarr"), `movie` (list, get, lookup, add, edit, delete),
     `rootfolder`, `tag`, `qualityprofile` and `qualitydefinition` (read),
     the `RefreshMovie` command.

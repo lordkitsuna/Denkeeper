@@ -245,6 +245,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
     (formats and scores for history and queue resources),
+    `movie_routes.rs` and `radarr_routes.rs` (Radarr's `/api/v3`: movies,
+    status, root folders, tags, qualities; D101),
     `wanted_routes.rs` (missing and cutoff unmet), `system_routes.rs`
     (status, tasks, restart, shutdown; D32, D59), `health_routes.rs` (D36), `calendar_routes.rs`, `log_routes.rs` (log
     files, archived days included; D33).
@@ -259,8 +261,11 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     feature, opt-in; `tools/db-perf/run.sh`, `docs/db-performance.md`).
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
     spec (`db-tests` feature); its `ROUTES` list must name every served route.
+    `tests/api_v3.rs`: the same for Radarr's `/api/v3` (D101).
 - `crates/denkeeper-api/`: API v5 resources and JSON rules.
-  - `openapi/v5.json`: Sonarr's spec, vendored (see `openapi/README.md`).
+  - `openapi/v5.json`: Sonarr's spec, vendored (see `openapi/README.md`);
+    `openapi/radarr-v3.json`: Radarr's (D101). `src/movie_resource.rs`:
+    the movie resources.
   - `src/case_insensitive.rs`: case-insensitive JSON input, as Sonarr's STJson.
   - `src/command_resource.rs`, `error_model.rs`, `validation_failure.rs`,
     `api_info_resource.rs`, `series_resource.rs`, `episode_resource.rs`,

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO root_folders (path) VALUES ($1) RETURNING id, path",
+  "query": "SELECT id, path FROM root_folders WHERE library = $1 ORDER BY path, id",
   "describe": {
     "columns": [
       {
@@ -36,5 +36,5 @@
       false
     ]
   },
-  "hash": "0fc3b53bd145a8c41ffd26e2f00e70b9f8aaf6482113ff782ac3d31bff80f6c0"
+  "hash": "61c07e30f255957b5f537e2a7c0d1d9877d1bf953840d220f18aa79aed37ae2f"
 }

@@ -58,6 +58,14 @@ pub fn registry(
         let xem = xem.clone();
         async move { refresh(&pool, tmdb.as_deref(), xem.as_deref(), &command).await }
     });
+    // Radarr's `RefreshMovieCommand` (D101): `movieIds`, or every movie.
+    let movie_pool = pool.clone();
+    let movie_tmdb = tmdb.clone();
+    registry.register("RefreshMovie", refresh_flags, move |command| {
+        let pool = movie_pool.clone();
+        let tmdb = movie_tmdb.clone();
+        async move { refresh_movies(&pool, tmdb.as_deref(), &command).await }
+    });
     // D35: importing a Sonarr database; the report is the message.
     // Upstream's `ImportListSyncCommand` (D47): every list due, or the
     // one named by `definitionId`.
@@ -341,6 +349,62 @@ fn series_to_refresh(body: &Value) -> Result<Vec<i32>, CommandError> {
         ids.extend(arguments.series_id.filter(|id| *id > 0));
     }
     Ok(ids)
+}
+
+/// `RefreshMovieCommand`'s arguments, in any letter case.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RefreshMovieArguments {
+    #[serde(default)]
+    movie_ids: Vec<i32>,
+}
+
+/// Refreshes the movies named, or every movie; one failing doesn't stop
+/// the others, and the command fails at the end naming them.
+async fn refresh_movies(
+    pool: &PgPool,
+    tmdb: Option<&TmdbClient>,
+    command: &Command,
+) -> HandlerResult {
+    let Some(tmdb) = tmdb else {
+        return Err(CommandError::new(NO_TMDB_KEY.to_owned()));
+    };
+    let arguments =
+        denkeeper_api::case_insensitive::from_value::<RefreshMovieArguments>(command.body.clone())
+            .map_err(|error| {
+                CommandError::new(format!("Invalid RefreshMovie arguments: {error}"))
+            })?;
+    let mut ids = arguments.movie_ids;
+    if ids.is_empty() {
+        ids = denkeeper_db::movies::movies(pool)
+            .await
+            .map_err(|error| CommandError::new(format!("Could not list movies: {error}")))?
+            .iter()
+            .map(|movie| movie.id)
+            .collect();
+    }
+    let mut failures = Vec::new();
+    for id in &ids {
+        if let Err(error) = denkeeper_metadata::refresh_movie(
+            pool,
+            tmdb,
+            *id,
+            denkeeper_metadata::DEFAULT_CERTIFICATION_COUNTRY,
+        )
+        .await
+        {
+            tracing::warn!(movie_id = id, %error, "movie refresh failed");
+            failures.push(format!("movie {id}: {error}"));
+        }
+    }
+    if failures.is_empty() {
+        Ok(Some(format!("Refreshed {} movies", ids.len())))
+    } else {
+        Err(CommandError::new(format!(
+            "Refresh failed for {}",
+            failures.join("; ")
+        )))
+    }
 }
 
 /// `RenameFilesCommand`'s arguments.

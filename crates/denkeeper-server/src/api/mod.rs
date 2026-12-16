@@ -1,4 +1,5 @@
-//! `/api`: Sonarr API v5 routes (docs/DECISIONS.md D2, D11, D12).
+//! `/api`: Sonarr API v5 routes (docs/DECISIONS.md D2, D11, D12), and
+//! Radarr API v3 routes for movies (D98, D101).
 
 mod api_error;
 mod api_info;
@@ -32,12 +33,14 @@ mod manual_import_routes;
 pub(crate) mod media_cover_routes;
 mod media_management_routes;
 pub(crate) mod metadata_provider;
+mod movie_routes;
 mod naming_routes;
 mod parse_routes;
 mod provider_routes;
 mod quality_routes;
 mod query;
 mod queue_routes;
+mod radarr_routes;
 mod release_profile_routes;
 mod release_push;
 mod release_routes;

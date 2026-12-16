@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, path FROM root_folders WHERE id = $1",
+  "query": "SELECT id, path FROM root_folders WHERE id = $1 AND library = $2",
   "describe": {
     "columns": [
       {
@@ -28,7 +28,8 @@
     ],
     "parameters": {
       "Left": [
-        "Int4"
+        "Int4",
+        "Text"
       ]
     },
     "nullable": [
@@ -36,5 +37,5 @@
       false
     ]
   },
-  "hash": "5d6eec2dacff2ef020e3b19e391cce2dac5bdf43ab760beab4e048a5e2a06780"
+  "hash": "01249a2259ce82453b1b4945ee3004248bb588c6bb39a4f6d1dec92a47b5540b"
 }

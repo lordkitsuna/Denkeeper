@@ -5,8 +5,9 @@ mod movie;
 mod movie_quality;
 
 pub use movie::{
-    MovieMetadata, MovieRow, NewMovie, alternative_titles, delete_movie, insert_movie, movie,
-    movie_by_tmdb_id, movies, set_movie_status, update_movie_metadata,
+    MovieMetadata, MovieRow, MovieSettings, NewMovie, alternative_titles, delete_movie,
+    insert_movie, movie, movie_by_tmdb_id, movies, set_movie_status, update_movie_metadata,
+    update_movie_settings,
 };
 pub use movie_quality::{
     MovieQualityDefinitionRow, MovieQualityProfileRow, movie_quality_definitions,

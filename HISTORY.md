@@ -1458,3 +1458,12 @@ qualities with sources and modifiers), `denkeeper_profiles::movie_profiles`
 `movie_quality_definitions` and `movie_quality_profiles`, their rows in
 `denkeeper_db::movies`. Tests: ids, grouping and cutoffs, and the seed
 equal to the Rust defaults.
+
+## 2026-12-16: The first Radarr API v3 routes (cloud session)
+Step 17b3 (D101): `api/movie_routes.rs` (movies: list, get, lookup,
+add, edit, delete) and `api/radarr_routes.rs` (status, root folders,
+tags, quality definitions and profiles), `RefreshMovie`, root folders
+per library, movies in tag usage, Radarr's spec vendored. Tests:
+`tests/api_v3.rs` (every route in Radarr's spec; status and qualities;
+a movie looked up, added, edited, refreshed and deleted, responses
+checked against the spec).

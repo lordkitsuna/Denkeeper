@@ -2364,3 +2364,33 @@ test, as the shows' are.
 - The judging logic (`QualityProfile`, the upgrade rules) is still the
   shows'; it is made to work over either quality table when movies are
   searched (17d, 17g).
+
+## D101. The first Radarr API v3 routes (2026-12-16)
+Step 17b3. `/api/v3` beside `/api/v5`, behind the same key, tested
+against Radarr's vendored spec (`openapi/radarr-v3.json`, `tests/api_v3.rs`).
+- `system/status` is the shows' with `appName` "Radarr", Radarr's
+  version at the reference commit (7.1.2.0, for clients that check it)
+  and `isContainerized`.
+- `movie`: list (and `tmdbId`), get, lookup (`term`, `lookup/tmdb`,
+  `lookup/imdb`; a movie already in the library comes as the library has
+  it, as upstream), add, edit, delete. Adding follows
+  `AddMovieValidator`'s rules (path or root folder, profile, TMDB id,
+  "This movie has already been added"), across both libraries' root
+  folders, and writes TMDB's details at once (no separate refresh).
+  New folders use Radarr's default format, `{Movie Title} ({Release
+  Year})` (the movie naming settings come in 17h); without a year the
+  brackets are left out. Edits change the settings and path but don't
+  move the folder (`moveFiles` comes with movie files, 17h); delete
+  with `deleteFiles` recycles the folder as a series' (D54);
+  `addImportExclusion` waits for movie import lists (17i).
+- `rootfolder`: the movie root folders (`root_folders.library`), with
+  the shows' path rules; a path can be a root folder of one library
+  only. Radarr's resource has no `isEmpty` or `totalSpace`.
+- `tag`: the shared tags. A tag a movie uses can't be deleted in either
+  API; `tag/detail` lists `movieIds` (the movie library's own delay
+  profiles, lists, indexers and the rest come with their steps).
+- `command`: the shared queue, with `RefreshMovie` (`movieIds`, or
+  every movie). The list shows every command, the shows' too.
+- `qualitydefinition`, `qualityprofile`: read only until 17d; profiles
+  carry no format items yet.
+- Images use TMDB's URLs until local movie covers (17c).

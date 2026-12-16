@@ -174,7 +174,8 @@ pub async fn series_views(
                s.status AS "status: SeriesStatus", s.overview, s.network, s.air_time, s.year, s.runtime,
                s.first_aired, s.last_aired, s.certification, s.genres, s.original_country,
                s.original_language, s.images, s.ratings, s.path, s.pending_path,
-               (SELECT r.path FROM root_folders r WHERE starts_with(s.path, r.path || '/')
+               (SELECT r.path FROM root_folders r
+                WHERE r.library = 'series' AND starts_with(s.path, r.path || '/')
                 ORDER BY length(r.path) DESC LIMIT 1) AS root_folder,
                s.series_type AS "series_type: SeriesType", s.season_folder, s.monitored,
                s.monitor_new_items, s.use_scene_numbering, s.quality_profile_id, s.added,
