@@ -2085,3 +2085,21 @@ it (subtitles, other files, Kodi's episode NFO and thumb) go to the
 recycle bin, or are deleted when there is none; their rows go with the
 file's row, as before. Upstream's `NoLinkedEpisodes` cleanup, which keeps
 the files, has no counterpart here: rows are never removed that way.
+
+## D89. Deleting source folders after an import (2026-12-15)
+From the owner's list (2026-12-15), third; what D63 and D68 left out.
+Upstream's `ShouldDeleteFolder` and the deletes after `ManualImport` and
+`DownloadedEpisodesScan`.
+- The rule: every video left in the folder (all subfolders, none
+  skipped) has a name that parses and is a sample (D28's name rule), and
+  no `.rar` over 10 MB is left. An unreadable folder stays.
+- `ManualImport`: for each download a file came from, once its files are
+  imported, the download's output folder goes when its client lets files
+  move (`canMoveFiles`), as upstream. Files no download holds leave their
+  folder, as upstream.
+- `DownloadedEpisodesScan`: a folder that imported something goes when the
+  mode moves (`move`, or `auto` with no download or one whose client lets
+  files move). A `copy` leaves it.
+- Deleted for good, not to the recycle bin, as upstream. Never a root or
+  series folder, or one holding or inside one (a guard of our own; upstream
+  refuses to import from series folders instead).

@@ -10615,3 +10615,56 @@ async fn extras_of_a_vanished_episode_file_go_to_the_recycle_bin(pool: PgPool) {
     );
     assert_eq!(count().await, 0);
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_scanned_folder_goes_once_only_samples_are_left(pool: PgPool) {
+    use denkeeper_server::import::manual_import::run_downloaded_episodes_scan;
+    library_with_show(&pool).await;
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    let library_folder = format!("{root}/tv/Possible Agents");
+    std::fs::create_dir_all(&library_folder).unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(&library_folder)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let scan = |path: String, mode: &str| {
+        let pool = pool.clone();
+        let mode = mode.to_owned();
+        async move {
+            run_downloaded_episodes_scan(
+                &pool,
+                &command(
+                    "DownloadedEpisodesScan",
+                    json!({"path": path, "importMode": mode}),
+                ),
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    let copied = "Possible.Agents.S02E01.720p.HDTV.x264-GRP";
+    let copied_folder = format!("{root}/downloads/{copied}");
+    std::fs::create_dir_all(&copied_folder).unwrap();
+    std::fs::write(format!("{copied_folder}/{copied}.mkv"), b"video").unwrap();
+    scan(copied_folder.clone(), "copy").await;
+    assert!(
+        std::path::Path::new(&copied_folder).is_dir(),
+        "a copy leaves the folder"
+    );
+
+    let release = "Possible.Agents.S01E03.720p.HDTV.x264-GRP";
+    let source = format!("{root}/downloads/{release}");
+    std::fs::create_dir_all(format!("{source}/Sample")).unwrap();
+    std::fs::write(format!("{source}/{release}.mkv"), b"video").unwrap();
+    std::fs::write(format!("{source}/Sample/{release}.sample.mkv"), b"x").unwrap();
+    std::fs::write(format!("{source}/{release}.nfo"), b"info").unwrap();
+    scan(source.clone(), "auto").await;
+    assert!(
+        !std::path::Path::new(&source).exists(),
+        "moved, with only a sample and an nfo left: the folder goes"
+    );
+    assert!(std::path::Path::new(&format!("{root}/downloads")).is_dir());
+}

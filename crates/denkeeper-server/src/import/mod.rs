@@ -11,4 +11,5 @@ pub mod recycle_bin;
 pub mod rename;
 pub mod scene_name;
 pub mod series_folder;
+pub mod source_folder;
 pub mod transfer;
