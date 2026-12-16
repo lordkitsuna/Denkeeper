@@ -77,6 +77,8 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
     if !gone.is_empty() {
         // Upstream's `MediaFileTableCleanupService`: each file goes with
         // reason `MissingFromDisk`, and connections hear of it.
+        let extras = library::episode_files_extras(pool, &gone).await?;
+        let media = crate::media_settings::media_management(pool).await?;
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
         result.removed =
@@ -98,11 +100,18 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
             notice_builder::queue(&mut transaction, &notice).await?;
         }
         transaction.commit().await?;
+        // Upstream's `ExtraFileService` on `EpisodeFileDeletedEvent`: the
+        // gone files' extras go to the recycle bin (D88); their rows went
+        // with the files'.
+        if !extras.is_empty() {
+            let (bin, series_folder) = (media.recycle_bin.clone(), folder.clone());
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::import::extra_files::recycle_extras(&bin, &series_folder, &extras);
+            })
+            .await;
+        }
         // Upstream's `AutoUnmonitorPreviouslyDownloadedEpisodes` (D54).
-        if crate::media_settings::media_management(pool)
-            .await?
-            .auto_unmonitor_previously_downloaded_episodes
-        {
+        if media.auto_unmonitor_previously_downloaded_episodes {
             let episodes: Vec<i32> = stored
                 .iter()
                 .filter(|file| gone.contains(&file.id))
