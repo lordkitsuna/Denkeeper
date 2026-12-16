@@ -233,6 +233,7 @@ pub async fn update_season(
         monitored: season.monitored,
         title: season.title,
         statistics: None,
+        images: None,
     }))
 }
 

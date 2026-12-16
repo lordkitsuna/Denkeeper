@@ -51,6 +51,7 @@ struct WantedQuery {
     series_types: Vec<String>,
     qualities: Vec<i32>,
     include_series: bool,
+    include_images: bool,
 }
 
 impl WantedQuery {
@@ -86,10 +87,8 @@ impl WantedQuery {
                 .map(|kind| kind.trim().to_ascii_lowercase())
                 .collect(),
             qualities: query.ints("quality")?,
-            include_series: query
-                .texts("includeSubresources")
-                .iter()
-                .any(|name| name.trim().eq_ignore_ascii_case("series")),
+            include_series: query.includes("series"),
+            include_images: query.includes("images"),
         })
     }
 
@@ -155,7 +154,13 @@ async fn page(
         List::Missing => library::missing_page(&api.pool, &filter, order, Utc::now()).await?,
         List::Cutoff => library::cutoff_page(&api.pool, &filter, &below, order).await?,
     };
-    let records = resources(api, &found.episode_ids, query.include_series).await?;
+    let records = resources(
+        api,
+        &found.episode_ids,
+        query.include_series,
+        query.include_images,
+    )
+    .await?;
     Ok(PagingResource {
         page: query.page,
         page_size: query.page_size,
@@ -176,6 +181,7 @@ pub(crate) async fn resources(
     api: &ApiState,
     ids: &[i32],
     include_series: bool,
+    include_images: bool,
 ) -> Result<Vec<EpisodeResource>, ApiError> {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -187,7 +193,14 @@ pub(crate) async fn resources(
     let views = library::episode_views(&api.pool, &filter).await?;
     let mut by_id: HashMap<i32, EpisodeResource> = views
         .iter()
-        .map(|view| (view.id, EpisodeResource::from_view(view)))
+        .map(|view| {
+            let resource = if include_images {
+                EpisodeResource::with_images(view)
+            } else {
+                EpisodeResource::from_view(view)
+            };
+            (view.id, resource)
+        })
         .collect();
     if include_series {
         let mut series_ids: Vec<i32> = by_id.values().map(|episode| episode.series_id).collect();
@@ -222,12 +235,12 @@ pub async fn cutoff(
 }
 
 /// `GET /api/v5/wanted/{missing,cutoff}/{id}`: upstream returns the episode
-/// whether or not it is in the list.
+/// whether or not it is in the list, with its images.
 pub async fn episode(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
 ) -> Result<Json<EpisodeResource>, ApiError> {
-    resources(&api, &[id], false)
+    resources(&api, &[id], false, true)
         .await?
         .pop()
         .map(Json)

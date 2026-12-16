@@ -952,7 +952,13 @@ async fn episode_reads_match_the_spec_and_follow_the_display_ordering(pool: PgPo
     .await;
     assert_eq!(one.status, StatusCode::OK);
     spec.check("get", "/api/v5/episode/{id}", one.status, &one.body);
-    assert_eq!(&one.body, first);
+    // One episode always carries its images, as upstream (D90).
+    let mut without_images = one.body.clone();
+    assert_eq!(
+        without_images.as_object_mut().unwrap().remove("images"),
+        Some(json!([]))
+    );
+    assert_eq!(&without_images, first);
     let missing = send(&app, "GET", "/api/v5/episode/999999", None).await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
 
@@ -10667,4 +10673,102 @@ async fn a_scanned_folder_goes_once_only_samples_are_left(pool: PgPool) {
         "moved, with only a sample and an nfo left: the folder goes"
     );
     assert!(std::path::Path::new(&format!("{root}/downloads")).is_dir());
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn season_and_episode_images_come_when_asked_for(pool: PgPool) {
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let spec = Spec::load();
+    let poster =
+        json!([{"coverType": "poster", "remoteUrl": "https://image.tmdb.org/t/p/original/s1.jpg"}]);
+    let still = json!([{"coverType": "screenshot", "remoteUrl": "https://image.tmdb.org/t/p/original/e1.jpg"}]);
+    sqlx::query(
+        "UPDATE ordering_seasons SET images = $1 WHERE season_number = 1
+           AND ordering_id IN (SELECT id FROM orderings WHERE series_id = $2)",
+    )
+    .bind(&poster)
+    .bind(show.series)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE episodes SET images = $1 WHERE id = $2")
+        .bind(&still)
+        .bind(show.first)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let season_one = |body: &serde_json::Value| {
+        body["seasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|season| season["seasonNumber"] == 1)
+            .unwrap()
+            .clone()
+    };
+    let plain = send(
+        &app,
+        "GET",
+        &format!("/api/v5/series/{}", show.series),
+        None,
+    )
+    .await;
+    assert!(
+        season_one(&plain.body).get("images").is_none(),
+        "only when asked"
+    );
+    let path = format!(
+        "/api/v5/series/{}?includeSubresources=seasonImages",
+        show.series
+    );
+    let with = send(&app, "GET", &path, None).await;
+    spec.check("get", "/api/v5/series/{id}", with.status, &with.body);
+    assert_eq!(season_one(&with.body)["images"], poster);
+    let listed = send(
+        &app,
+        "GET",
+        "/api/v5/series?includeSubresources=SeasonImages",
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/series", listed.status, &listed.body);
+    assert_eq!(season_one(&listed.body[0])["images"], poster);
+
+    let first = |body: &serde_json::Value| {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .find(|episode| episode["id"] == show.first)
+            .unwrap()
+            .clone()
+    };
+    let episodes = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    assert!(
+        first(&episodes.body).get("images").is_none(),
+        "only when asked"
+    );
+    let path = format!(
+        "/api/v5/episode?seriesId={}&includeSubresources=images",
+        show.series
+    );
+    let episodes = send(&app, "GET", &path, None).await;
+    spec.check("get", "/api/v5/episode", episodes.status, &episodes.body);
+    assert_eq!(first(&episodes.body)["images"], still);
+    let one = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episode/{}", show.first),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v5/episode/{id}", one.status, &one.body);
+    assert_eq!(one.body["images"], still, "always on a single episode");
 }

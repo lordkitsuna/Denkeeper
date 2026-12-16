@@ -54,6 +54,14 @@ impl Query {
     }
 
     /// Every value of a repeated text parameter; commas also separate values.
+    /// Whether `includeSubresources` names `subresource` (case ignored, as
+    /// ASP.NET binds enums).
+    pub fn includes(&self, subresource: &str) -> bool {
+        self.texts("includeSubresources")
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(subresource))
+    }
+
     pub fn texts<'a>(&'a self, name: &'a str) -> Vec<&'a str> {
         let mut texts = Vec::new();
         for value in self.values(name) {

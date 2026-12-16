@@ -97,6 +97,9 @@ pub struct SeasonResource {
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub statistics: Option<SeasonStatisticsResource>,
+    /// With `includeSubresources=seasonImages`: TMDB's season poster (D90).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub images: Option<Value>,
 }
 
 /// An ordering of the series; `type` is its kind (`official`, `dvd`, ...).
@@ -302,6 +305,7 @@ impl SeriesResource {
                 monitored: season.monitored,
                 title: season.title.clone(),
                 statistics: Some(SeasonStatisticsResource::from_statistics(stats)),
+                images: None,
             });
         }
         let mut type_resources = Vec::new();
@@ -506,18 +510,21 @@ mod tests {
                 monitored: false,
                 title: None,
                 statistics: None,
+                images: None,
             },
             SeasonResource {
                 season_number: 1,
                 monitored: true,
                 title: None,
                 statistics: None,
+                images: None,
             },
             SeasonResource {
                 season_number: 2,
                 monitored: true,
                 title: None,
                 statistics: None,
+                images: None,
             },
         ];
         let one = stats(1, 2, 4, 100, &["GRP", "ABC"]);
