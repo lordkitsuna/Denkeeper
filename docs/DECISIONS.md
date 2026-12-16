@@ -2311,3 +2311,35 @@ does both. Plan: PLAN.md step 17. The owner's choices:
   quality and profile settings, import lists, the library itself (movies
   get their own tables, not series rows).
 - **Radarr import**: last, like the Sonarr import (step 17j).
+
+## D99. Movie metadata from TMDB (2026-12-16)
+Step 17b1. Radarr asks its own metadata server, which reads TMDB;
+Denkeeper asks TMDB directly with the user's key (D13), so upstream's
+`SkyHookProxy.MapMovie` is followed over TMDB's
+`/movie/{id}?append_to_response=alternative_titles,release_dates,videos,keywords`.
+- Release dates come from the certification country (Radarr's
+  `CertificationCountry`, default US; a setting with the movie media
+  management, 17h), else the earliest anywhere: in cinemas from the
+  theatrical releases (TMDB types 3 and 2), digital (4), physical (5).
+  The year is TMDB's release date's; the secondary year the premiere's
+  when it differs. The status follows `MapMovie` exactly (announced, in
+  cinemas, released 90 days after cinemas without a home release, or
+  once digital or physical has passed).
+- The certification is the country's first non-empty one; the studio
+  the first production company; the trailer the first official YouTube
+  trailer, else the first one. Ratings carry TMDB's only: IMDb, Rotten
+  Tomatoes, Metacritic and Trakt come from Radarr's server and aren't
+  in TMDB.
+- Not kept: translations and recommendations (no consumer yet).
+- Clean titles use the shows' approximation until the movie parser
+  (17e) ports `CleanMovieTitle`; sort titles follow
+  `MovieTitleNormalizer`. Title slugs are the title's slug and the TMDB
+  id (`the-matrix-603`), as Radarr.
+- Lookup terms: `tmdb:`/`tmdbid:`, `imdb:`/`imdbid:`, a bare IMDb id,
+  IMDb and TMDB links, or a title with an optional trailing year; the
+  parser (17e) takes over reading titles.
+- A refresh of a movie TMDB no longer has marks it `deleted` and keeps
+  it, as upstream.
+- Movies are their own tables (`movies`, `movie_tags`,
+  `movie_alternative_titles`), not series rows; `root_folders` gains a
+  `library` column (`series` or `movies`).

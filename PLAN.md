@@ -952,11 +952,16 @@ UI gets Movies under Series and the movie settings. Reference: Radarr's
 `develop` branch, cloned read-only beside upstream Sonarr. Each part is
 its own PR, in this order:
 - 17a (this plan, D98).
-- 17b: the movie library: tables (movies, alternative titles,
-  collections, credits, movie files), TMDB movie lookup and refresh,
-  movie root folders, and the first `/api/v3` routes: `system/status`
-  (`appName` "Radarr"), `movie` (list, get, lookup, add, edit, delete),
-  `rootfolder`, `tag`, the movie `RefreshMovie` command.
+- 17b: the movie library, in two parts:
+  - 17b1 (D99): the movie tables (movies, tags, alternative titles; root
+    folders per library), TMDB movie details, lookup and refresh.
+  - 17b2: the first `/api/v3` routes: `system/status` (`appName`
+    "Radarr"), `movie` (list, get, lookup, add, edit, delete),
+    `rootfolder`, `tag`, the `RefreshMovie` command, and Radarr's
+    default quality definitions and profiles so a movie can be added
+    (edited in 17d).
+  Collections, credits and movie files come with the parts that use
+    them (17h, 17i).
 - 17c: the Movies pages: index, details, add from TMDB, edit, delete;
   Movies in the sidebar under Series.
 - 17d: movie qualities and profiles, separate from the shows' (owner):

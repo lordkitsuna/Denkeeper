@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM movie_alternative_titles WHERE movie_id = $1 AND source_type = 'tmdb'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "08450e49172e053b39e5c4fd3129065581a2b4e6547d02d9b9ef2ec6c676e546"
+}

@@ -6,7 +6,10 @@ use denkeeper_db::Secret;
 use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 
-use crate::tmdb::models::{EpisodeGroup, FindResults, SearchResults, SeasonDetails, TvDetails};
+use crate::tmdb::models::{
+    EpisodeGroup, FindResults, MovieDetails, MovieSearchResults, SearchResults, SeasonDetails,
+    TvDetails,
+};
 
 pub const TMDB_API_BASE: &str = "https://api.themoviedb.org/3";
 /// TMDB's image server; a size (`w342`, `original`) and the image's path
@@ -187,6 +190,35 @@ impl TmdbClient {
         let page = page.to_string();
         self.get("/search/tv", &[("query", query), ("page", &page)])
             .await
+    }
+
+    /// A movie with its alternative titles, release dates per country,
+    /// videos and keywords (D99).
+    pub async fn movie_details(&self, movie_id: i64) -> Result<MovieDetails, TmdbError> {
+        self.get(
+            &format!("/movie/{movie_id}"),
+            &[(
+                "append_to_response",
+                "alternative_titles,release_dates,videos,keywords",
+            )],
+        )
+        .await
+    }
+
+    /// The first page of movies matching `query`, of `year` when given.
+    pub async fn search_movie(
+        &self,
+        query: &str,
+        year: Option<i32>,
+    ) -> Result<MovieSearchResults, TmdbError> {
+        match year {
+            Some(year) => {
+                let year = year.to_string();
+                self.get("/search/movie", &[("query", query), ("year", &year)])
+                    .await
+            }
+            None => self.get("/search/movie", &[("query", query)]).await,
+        }
     }
 
     /// Series known to TMDB under another provider's id; `source` is TMDB's
