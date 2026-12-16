@@ -3117,3 +3117,126 @@ async fn kodi_metadata_is_turned_on_from_the_metadata_page(pool: PgPool) {
     assert_eq!(value("seriesMetadata"), Some(json!(true)));
     assert_eq!(value("seriesImages"), Some(json!(false)), "unchecked");
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn options_pages_save_through_the_settings_api(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+
+    let indexers = signed_in(&app, "GET", "/settings/indexers", &cookie, None).await;
+    assert!(
+        indexers
+            .body
+            .contains(r#"href="/settings/indexers/options">Options</a>"#),
+        "{}",
+        indexers.body
+    );
+    let page = signed_in(&app, "GET", "/settings/indexers/options", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body.contains("Minimum Age")
+            && page.body.contains(r#"name="rssSyncInterval" value="15""#),
+        "{}",
+        page.body
+    );
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/indexers/options",
+        &cookie,
+        Some("minimumAge=0&retention=30&maximumSize=0&rssSyncInterval=5"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused.body.contains("danger-text"),
+        "the error by its field: {}",
+        refused.body
+    );
+    assert!(
+        refused.body.contains(r#"name="retention" value="30""#),
+        "what was posted stays"
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/indexers/options",
+        &cookie,
+        Some("minimumAge=0&retention=30&maximumSize=0&rssSyncInterval=60"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/indexers/options?notice=saved")
+    );
+    let stored = api_json(&app, "/api/v5/settings/indexer").await;
+    assert_eq!(
+        (
+            stored["retention"].clone(),
+            stored["rssSyncInterval"].clone()
+        ),
+        (json!(30), json!(60))
+    );
+
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/downloadclients/options",
+        &cookie,
+        Some("downloadClientWorkingFolders=_UNPACK_&autoRedownloadFailed=on"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/downloadclients/options?notice=saved")
+    );
+    let stored = api_json(&app, "/api/v5/settings/downloadclient").await;
+    assert_eq!(stored["enableCompletedDownloadHandling"], false, "unticked");
+    assert_eq!(stored["downloadClientWorkingFolders"], "_UNPACK_");
+
+    let media = signed_in(
+        &app,
+        "GET",
+        "/settings/mediamanagement/options",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        media.body.contains("Rescan Series Folder after Refresh"),
+        "{}",
+        media.body
+    );
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/options",
+        &cookie,
+        Some(
+            "recycleBin=%2Fnowhere%2Fbin&recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100",
+        ),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+
+    let ui = signed_in(&app, "GET", "/settings/ui", &cookie, None).await;
+    assert_eq!(ui.status, StatusCode::OK);
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/ui",
+        &cookie,
+        Some("firstDayOfWeek=1&shortDateFormat=YYYY-MM-DD&longDateFormat=dddd%2C+D+MMMM+YYYY&timeFormat=HH%3Amm&theme=dark&headerColor=gradient&calendarWeekColumnHeader=ddd+D%2FM"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/ui?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let stored = api_json(&app, "/api/v5/settings/ui").await;
+    assert_eq!(stored["firstDayOfWeek"], 1);
+    assert_eq!(stored["shortDateFormat"], "YYYY-MM-DD");
+}

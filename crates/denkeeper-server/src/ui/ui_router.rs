@@ -20,6 +20,7 @@ use crate::ui::list_sync_pages;
 use crate::ui::live_events;
 use crate::ui::manual_import_page;
 use crate::ui::naming_form;
+use crate::ui::options_pages;
 use crate::ui::other_pages;
 use crate::ui::page_frame;
 use crate::ui::profile_pages;
@@ -61,6 +62,7 @@ const BUILT: &[&str] = &[
     "/settings/quality",
     "/settings/customformats",
     "/settings/import",
+    "/settings/ui",
     "/system/status",
     "/system/tasks",
     "/system/backup",
@@ -145,6 +147,24 @@ pub fn router(ui: UiState) -> Router {
             routing::get(manual_import_page::page).post(manual_import_page::submit),
         )
         .route("/settings", routing::get(settings_pages::index))
+        .route(
+            "/settings/indexers/options",
+            routing::get(options_pages::indexer_options).post(options_pages::save_indexer_options),
+        )
+        .route(
+            "/settings/downloadclients/options",
+            routing::get(options_pages::download_client_options)
+                .post(options_pages::save_download_client_options),
+        )
+        .route(
+            "/settings/mediamanagement/options",
+            routing::get(options_pages::media_management_options)
+                .post(options_pages::save_media_management_options),
+        )
+        .route(
+            "/settings/ui",
+            routing::get(options_pages::ui_settings).post(options_pages::save_ui_settings),
+        )
         .route(
             "/settings/mediamanagement",
             routing::get(settings_pages::media_management),

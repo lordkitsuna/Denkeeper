@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span></div>
+<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span>{% if let Some(options) = options %}<span class="toolbar-gap"></span><a class="tool-button" href="{{ options }}">Options</a>{% endif %}</div>
 <div class="content">
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
   {% if rows.is_empty() %}

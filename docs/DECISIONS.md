@@ -2155,3 +2155,17 @@ From the owner's list (2026-12-15), last. Upstream's `RoksboxMetadata`,
 - The extras scan (D87) recognises their files too, after Kodi's, as
   upstream's `FindMetadataFile`s do (an `.xml`'s root element tells
   Roksbox's from WDTV's).
+
+## D92. Options pages for the settings resources (2026-12-16)
+The owner's leftovers (2026-12-15), first: the UI for D53, D54 and D55.
+- `/settings/indexers/options`, `/settings/downloadclients/options`,
+  `/settings/mediamanagement/options` (linked as "Options" from their
+  pages) and `/settings/ui`: one form each over its
+  `/api/v5/settings/...` resource, with upstream's labels, help and
+  choices, grouped as upstream's pages group them.
+- Saving reads the resource, puts the posted values over it (an unticked
+  box is off) and `PUT`s it through the API, so the API's validation
+  applies; its failures show by their field, the form keeping what was
+  posted.
+- Settings the server doesn't act on yet show anyway (as stored for API
+  clients, D54, D55).

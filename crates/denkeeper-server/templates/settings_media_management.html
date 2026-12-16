@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="toolbar"><h1>Media Management</h1></div>
+<div class="toolbar"><h1>Media Management</h1><span class="toolbar-gap"></span><a class="tool-button" href="{{ options }}">Options</a></div>
 <div class="content">
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
   {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}

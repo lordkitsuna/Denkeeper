@@ -18,6 +18,7 @@ pub mod live_events;
 pub mod login_lockout;
 pub mod manual_import_page;
 pub mod naming_form;
+pub mod options_pages;
 pub mod other_pages;
 pub mod page_frame;
 pub mod profile_pages;

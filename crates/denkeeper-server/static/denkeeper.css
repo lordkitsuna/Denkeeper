@@ -276,7 +276,7 @@ table.list .title a { color: var(--ink); font-weight: 500; }
 /* Forms */
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
 .field label { font-weight: 600; color: var(--ink); }
-.field input[type=text], .field input[type=password], .field select {
+.field input[type=text], .field input[type=password], .field input[type=number], .field select {
   height: 38px;
   padding: 0 10px;
   border: 1px solid var(--inputBorderColor);

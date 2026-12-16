@@ -169,6 +169,8 @@ struct ProvidersPage {
     exclusions: Option<Vec<crate::ui::exclusion_pages::ExclusionRow>>,
     /// Import lists only (D47).
     list_sync: Option<crate::ui::list_sync_pages::ListSyncSection>,
+    /// Indexers and download clients: their options page (D92).
+    options: Option<String>,
 }
 
 struct ProviderRow {
@@ -240,7 +242,10 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
     } else {
         None
     };
+    let options = matches!(kind, ProviderKind::Indexers | ProviderKind::DownloadClients)
+        .then(|| format!("{}{}/options", ui.url_base, kind.page()));
     let page = ProvidersPage {
+        options,
         list_sync,
         mappings,
         exclusions,
