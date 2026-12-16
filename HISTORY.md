@@ -1450,3 +1450,11 @@ TMDB movie details and search, `movie_metadata` (upstream's `MapMovie`),
 `lookup_movies` and `refresh_movie`. Tests: the mapping, statuses, sort
 titles, lookup terms, and a fake-TMDB movie looked up, added, refreshed
 and marked deleted.
+
+## 2026-12-16: Movie qualities (cloud session)
+Step 17b2 (D100): `denkeeper_parser::movie_quality` (Radarr's 30
+qualities with sources and modifiers), `denkeeper_profiles::movie_profiles`
+(default definitions and the six default profiles), migration 51 seeding
+`movie_quality_definitions` and `movie_quality_profiles`, their rows in
+`denkeeper_db::movies`. Tests: ids, grouping and cutoffs, and the seed
+equal to the Rust defaults.

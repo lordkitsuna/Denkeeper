@@ -1,0 +1,98 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, quality, title, weight, min_size, max_size, preferred_size\n        FROM movie_quality_definitions ORDER BY weight, id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_quality_definitions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "quality",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_quality_definitions",
+            "name": "quality"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_quality_definitions",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "weight",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_quality_definitions",
+            "name": "weight"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "min_size",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "movie_quality_definitions",
+            "name": "min_size"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "max_size",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "movie_quality_definitions",
+            "name": "max_size"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "preferred_size",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "movie_quality_definitions",
+            "name": "preferred_size"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "8c921a9826f90600f9530ade0a2e18a9799c5d8b0f68fd3ad60bdedab5c0e368"
+}

@@ -1,8 +1,14 @@
-//! The movie library (D98, D99): movies, their tags and alternative titles.
+//! The movie library (D98, D99, D100): movies, their tags and alternative
+//! titles, movie quality definitions and profiles.
 
 mod movie;
+mod movie_quality;
 
 pub use movie::{
     MovieMetadata, MovieRow, NewMovie, alternative_titles, delete_movie, insert_movie, movie,
     movie_by_tmdb_id, movies, set_movie_status, update_movie_metadata,
+};
+pub use movie_quality::{
+    MovieQualityDefinitionRow, MovieQualityProfileRow, movie_quality_definitions,
+    movie_quality_profiles,
 };
