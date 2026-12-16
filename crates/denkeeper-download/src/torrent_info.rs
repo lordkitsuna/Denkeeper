@@ -36,6 +36,96 @@ pub fn info_hash_from_torrent(data: &[u8]) -> Result<String, TorrentInfoError> {
     Err(TorrentInfoError::NoInfo)
 }
 
+/// The torrent's file paths (upstream's `GetFileNamesFromTorrentFile`):
+/// `name` for a single-file torrent, else `name/path…` for each of
+/// `files`. Names that aren't UTF-8 are read lossily.
+pub fn file_names_from_torrent(data: &[u8]) -> Result<Vec<String>, TorrentInfoError> {
+    let (start, _) = info_bounds(data)?;
+    let mut name = String::new();
+    let mut files = Vec::new();
+    let mut position = start + 1;
+    while data.get(position) != Some(&b'e') {
+        let (key, after_key) = read_string(data, position)?;
+        let end = skip_value(data, after_key)?;
+        match key {
+            b"name" => {
+                name = String::from_utf8_lossy(read_string(data, after_key)?.0).into_owned();
+            }
+            b"files" => files = file_paths(data, after_key)?,
+            _ => {}
+        }
+        position = end;
+    }
+    if files.is_empty() {
+        return Ok(vec![name]);
+    }
+    Ok(files
+        .into_iter()
+        .map(|path| {
+            if name.is_empty() {
+                path
+            } else {
+                format!("{name}/{path}")
+            }
+        })
+        .collect())
+}
+
+/// The `info` dictionary's start and end.
+fn info_bounds(data: &[u8]) -> Result<(usize, usize), TorrentInfoError> {
+    if data.first() != Some(&b'd') {
+        return Err(TorrentInfoError::Bencode(
+            "the top level is not a dictionary",
+        ));
+    }
+    let mut position = 1;
+    while data.get(position) != Some(&b'e') {
+        let (key, after_key) = read_string(data, position)?;
+        let end = skip_value(data, after_key)?;
+        if key == b"info" {
+            if data.get(after_key) != Some(&b'd') {
+                return Err(TorrentInfoError::Bencode("info is not a dictionary"));
+            }
+            return Ok((after_key, end));
+        }
+        position = end;
+    }
+    Err(TorrentInfoError::NoInfo)
+}
+
+/// `files`: a list of dictionaries whose `path` is a list of strings.
+fn file_paths(data: &[u8], list: usize) -> Result<Vec<String>, TorrentInfoError> {
+    if data.get(list) != Some(&b'l') {
+        return Err(TorrentInfoError::Bencode("files is not a list"));
+    }
+    let mut paths = Vec::new();
+    let mut entry = list + 1;
+    while data.get(entry) != Some(&b'e') {
+        if data.get(entry) != Some(&b'd') {
+            return Err(TorrentInfoError::Bencode("a file is not a dictionary"));
+        }
+        let entry_end = skip_value(data, entry)?;
+        let mut position = entry + 1;
+        while data.get(position) != Some(&b'e') {
+            let (key, after_key) = read_string(data, position)?;
+            let end = skip_value(data, after_key)?;
+            if key == b"path" && data.get(after_key) == Some(&b'l') {
+                let mut parts = Vec::new();
+                let mut part = after_key + 1;
+                while data.get(part) != Some(&b'e') {
+                    let (text, next) = read_string(data, part)?;
+                    parts.push(String::from_utf8_lossy(text).into_owned());
+                    part = next;
+                }
+                paths.push(parts.join("/"));
+            }
+            position = end;
+        }
+        entry = entry_end;
+    }
+    Ok(paths)
+}
+
 /// The upper-case hex v1 info hash of a magnet link (40 hex digits or 32
 /// base32 characters after `xt=urn:btih:`).
 pub fn info_hash_from_magnet(url: &str) -> Result<String, TorrentInfoError> {
@@ -159,6 +249,21 @@ mod tests {
             Err(TorrentInfoError::NoMagnetHash),
             "none"
         );
+    }
+
+    #[test]
+    fn torrent_file_names_single_and_multi() {
+        let single = b"d4:infod6:lengthi12e4:name5:a.mkvee";
+        assert_eq!(
+            file_names_from_torrent(single),
+            Ok(vec!["a.mkv".to_owned()])
+        );
+        let multi = b"d4:infod5:filesld6:lengthi1e4:pathl4:Subs5:a.srteed6:lengthi2e4:pathl5:b.exeeee4:name4:Showee";
+        assert_eq!(
+            file_names_from_torrent(multi),
+            Ok(vec!["Show/Subs/a.srt".to_owned(), "Show/b.exe".to_owned()])
+        );
+        assert!(file_names_from_torrent(b"d3:fooi1ee").is_err());
     }
 
     #[test]

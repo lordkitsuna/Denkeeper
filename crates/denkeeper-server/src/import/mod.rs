@@ -9,6 +9,7 @@ pub mod import_download;
 pub mod manual_import;
 pub mod media_files;
 pub mod recycle_bin;
+pub mod rejected_files;
 pub mod rename;
 pub mod scene_name;
 pub mod series_folder;

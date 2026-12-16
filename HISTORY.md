@@ -1414,3 +1414,11 @@ Season pack upgrades, the free space check when grabbing and "Episode
 Title Required" follow the media management settings (D94). Tests: the
 season pack modes, the free space rule and its messages, and a TBA title
 holding an import while the naming format needs the title.
+
+## 2026-12-16: Rejected extensions and Fail Downloads (cloud session)
+Downloads holding dangerous, executable or user-rejected files fail or are
+blocked by the indexer's Fail Downloads, and torrent files are checked at
+grab (D95). New `import/rejected_files.rs`; `file_names_from_torrent` in
+`denkeeper-download`. Tests: the extension rules, torrent file lists, a
+torrent with an executable blocklisted at grab, and downloads failed or
+blocked at import.

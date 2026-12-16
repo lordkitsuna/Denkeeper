@@ -2216,3 +2216,22 @@ The owner's leftovers, third: D54's stored-only fields that decide.
   number there, a slip; the season is used here. Files already in the
   series folder aren't exempt here (upstream exempts them; this check
   doesn't run on rescans anyway).
+
+## D95. Rejected file extensions and Fail Downloads (2026-12-16)
+The owner's leftovers, fourth: `userRejectedExtensions` (D54) with the
+indexers' `failDownloads` (0 executables, 1 potentially dangerous, 2 the
+user's extensions; Torznab defaults to 0 and 1), as upstream.
+- At import: a download with no video to import is checked for
+  dangerous (`.arj .lnk .lzh .ps1 .scr .vbs .zipx`), executable
+  (`.bat .cmd .exe .sh`) and user-rejected files, in that order. If the
+  grab's indexer fails that kind, the download goes to `failedPending`
+  and is failed, blocklisted and searched again; otherwise it is blocked
+  with upstream's "Caution: Found ..." message. Upstream asks the client
+  for the files; the output folder is read here. The indexer is found by
+  the name the grab recorded; a download not grabbed gets the plain "No
+  files found" warning, as upstream.
+- At grab (`ValidateFileNames`): a torrent file's file list is checked
+  against the kinds the indexer fails; a match is blocklisted with source
+  `TorrentFileValidation` and not sent (409 for an interactive grab).
+  Magnets carry no file list and aren't checked, as upstream; a file list
+  that doesn't read is let through.

@@ -157,7 +157,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     commands; D62, D63, D68), `extra_files.rs` (subtitles and other extras
     with their episode; D69), `existing_extras.rs` (extras already in a
     series folder, after a scan; D87), `file_attributes.rs` (permissions,
-    file dates, empty folders; D93), `source_folder.rs` (deleting a
+    file dates, empty folders; D93), `rejected_files.rs` (dangerous,
+    executable and user-rejected files, Fail Downloads; D95), `source_folder.rs` (deleting a
     download folder once only samples are left; D89), `disk_scan.rs`
     (`RescanSeries`: files added and removed).
   - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a
@@ -330,7 +331,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   mapping; D81), `src/blackhole/` (torrent and usenet blackholes, the
   watch folder scan; D82), `src/nzb_fetch.rs` (fetching and checking NZBs),
   `src/remote_path.rs` (remote path mappings; D41),
-  `src/torrent_info.rs` (info hashes), `src/torrent_fetch.rs`;
+  `src/torrent_info.rs` (info hashes, file names), `src/torrent_fetch.rs`;
   `tests/support/` is the fake Transmission, `tests/qbittorrent.rs`,
   `tests/sabnzbd.rs`, `tests/nzbget.rs`, `tests/deluge.rs` and
   `tests/rtorrent.rs` have their own fakes.

@@ -33,4 +33,6 @@ pub use download_client_item::{ClientFolders, DownloadClientItem, DownloadItemSt
 pub use implementation::{DownloadProtocol, Implementation, find_implementation, implementations};
 pub use remote_path::{RemotePathMapping, as_directory, remap_remote_to_local};
 pub use torrent_fetch::fetch_torrent;
-pub use torrent_info::{TorrentInfoError, info_hash_from_magnet, info_hash_from_torrent};
+pub use torrent_info::{
+    TorrentInfoError, file_names_from_torrent, info_hash_from_magnet, info_hash_from_torrent,
+};

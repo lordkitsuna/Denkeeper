@@ -11121,3 +11121,115 @@ async fn a_tba_episode_title_holds_the_import_while_the_name_needs_it(pool: PgPo
         "one episode airing alone isn't a bulk release"
     );
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_torrent_holding_an_executable_is_blocklisted_at_grab(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let torrent: &[u8] = b"d8:announce5:dummy4:infod5:filesld6:lengthi1e4:pathl5:a.mkveed6:lengthi1e4:pathl9:setup.exeeee4:name4:Show12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
+    let item = format!(
+        r#"<item><title>Possible.Agents.S01E03.720p.HDTV.x264-GRP</title><guid>file</guid>
+<pubDate>Sat, 14 Mar 2015 17:10:42 -0400</pubDate>
+<enclosure url="{}/download/a.torrent" length="1000" type="application/x-bittorrent"/>
+<torznab:attr name="seeders" value="9"/></item>"#,
+        fake.base_url()
+    );
+    fake.with(|state| {
+        state.feed = torznab_feed(&[item]);
+        state.files = vec![("a.torrent".to_owned(), torrent.to_vec())];
+    });
+    let indexer: i64 = sqlx::query_scalar("SELECT id::bigint FROM indexers")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let episode = episode_id(&app, show.series, 1, 3).await;
+    let search = send(
+        &app,
+        "GET",
+        &format!("/api/v5/release?episodeId={episode}"),
+        None,
+    )
+    .await;
+    assert_eq!(search.status, StatusCode::OK, "{}", search.body);
+    let body = json!({"guid": "file", "indexerId": indexer, "searchInfo": {"episodeId": episode}});
+    let refused = send(&app, "POST", "/api/v5/release", Some(body)).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert!(
+        refused.body["message"].as_str().is_some_and(
+            |message| message.ends_with("Caution:\nFound executables with extensions: .exe")
+        ),
+        "{}",
+        refused.body
+    );
+    assert!(transmission.calls("torrent-add").is_empty());
+    let (source, message): (String, String) =
+        sqlx::query_as("SELECT source, message FROM blocklist")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(source, "TorrentFileValidation");
+    assert_eq!(message, "Caution:\nFound executables with extensions: .exe");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn rejected_files_fail_or_block_a_download_with_nothing_to_import(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let folders = import_folders(&pool, show.series).await;
+    let settings = send(&app, "GET", "/api/v5/settings/mediamanagement", None).await;
+    let mut settings = settings.body;
+    settings["userRejectedExtensions"] = json!("txt");
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(settings),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let executable = "Possible.Agents.S01E03.720p.HDTV.x264-GRP";
+    let notes = "Possible.Agents.S02E01.720p.HDTV.x264-GRP";
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            magnet_item("exe", executable, 7),
+            magnet_item("txt", notes, 8),
+        ]);
+    });
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(transmission.calls("torrent-add").len(), 2);
+    write_file(&folders.downloads.join(executable).join("setup.exe"), 10);
+    write_file(&folders.downloads.join(notes).join("notes.txt"), 10);
+    transmission.with(|state| {
+        state.torrents = vec![
+            finished_torrent(&format!("{:040x}", 7), executable, &folders.downloads),
+            finished_torrent(&format!("{:040x}", 8), notes, &folders.downloads),
+        ];
+    });
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let states: Vec<(String, String, Value)> = sqlx::query_as(
+        "SELECT title, state, status_messages FROM tracked_downloads ORDER BY title",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let message = |messages: &Value| messages[0]["messages"][0].as_str().unwrap_or("").to_owned();
+    // Torznab fails executables and dangerous files by default, not the
+    // user's extensions.
+    assert_eq!(states[1].0, notes);
+    assert_eq!(states[1].1, "importBlocked");
+    assert_eq!(
+        message(&states[1].2),
+        "Caution: Found file with user defined rejected extension: .txt"
+    );
+    assert_eq!(states[0].0, executable);
+    assert!(
+        ["failedPending", "failed"].contains(&states[0].1.as_str()),
+        "{states:?}"
+    );
+    assert_eq!(
+        message(&states[0].2),
+        "Caution: Found executable file with extension: .exe"
+    );
+}
