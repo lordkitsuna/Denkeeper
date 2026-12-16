@@ -12,6 +12,7 @@ use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::provider_routes::{Definition, ProviderImplementation, ProviderKind};
 use crate::api::series_add::Failures;
+use crate::metadata_files::other_consumers::{PLEX, ROKSBOX, WDTV};
 
 pub(crate) struct MetadataConsumers;
 
@@ -90,6 +91,49 @@ fn kodi_fields() -> Vec<FieldDefinition> {
     ]
 }
 
+/// Help texts of Roksbox's and WDTV's four fields: where each file goes.
+type PlayerHelp = [&'static str; 4];
+const ROKSBOX_HELP: PlayerHelp = [
+    "Season##\\filename.xml",
+    "Series Title.jpg",
+    "Season ##.jpg",
+    "Season##\\filename.jpg",
+];
+const WDTV_HELP: PlayerHelp = [
+    "Season##\\filename.xml",
+    "folder.jpg",
+    "Season##\\folder.jpg",
+    "Season##\\filename.metathumb",
+];
+
+/// Upstream's `RoksboxMetadataSettings` and `WdtvMetadataSettings`.
+fn player_fields(help: &PlayerHelp) -> Vec<FieldDefinition> {
+    vec![
+        checkbox("episodeMetadata", "Episode Metadata", help[0], true),
+        checkbox("seriesImages", "Series Images", help[1], true),
+        checkbox("seasonImages", "Season Images", help[2], true),
+        checkbox("episodeImages", "Episode Images", help[3], true),
+    ]
+}
+
+/// Upstream's `PlexMetadataSettings`.
+fn plex_fields() -> Vec<FieldDefinition> {
+    vec![
+        checkbox(
+            "seriesPlexMatchFile",
+            "Series Plex Match File",
+            "Creates a .plexmatch file in the series folder",
+            true,
+        ),
+        checkbox(
+            "episodeMappings",
+            "Episode Mappings",
+            "Include episode mappings for all files in .plexmatch file",
+            false,
+        ),
+    ]
+}
+
 fn to_definition(row: MetadataDefinition) -> Definition<MetadataOptions> {
     Definition {
         name: row.name,
@@ -119,21 +163,48 @@ impl ProviderKind for MetadataConsumers {
     const NOUN: &'static str = "metadata";
     const BULK: bool = false;
 
-    /// Kodi only for now; upstream also has Roksbox, WDTV and Plex.
+    /// Upstream's four consumers (D70, D91).
     fn implementations() -> Vec<ProviderImplementation> {
-        vec![ProviderImplementation {
-            implementation: KODI,
-            implementation_name: "Kodi (XBMC) / Emby",
-            config_contract: "XbmcMetadataSettings",
-            protocol: "",
-            fields: kodi_fields(),
-            info_link: format!(
-                "https://wiki.servarr.com/sonarr/supported#{}",
-                KODI.to_lowercase()
+        [
+            (
+                KODI,
+                "Kodi (XBMC) / Emby",
+                "XbmcMetadataSettings",
+                kodi_fields(),
             ),
-            presets: Vec::new(),
-            validate: Box::new(|_| Vec::new()),
-        }]
+            (
+                ROKSBOX,
+                "Roksbox",
+                "RoksboxMetadataSettings",
+                player_fields(&ROKSBOX_HELP),
+            ),
+            (
+                WDTV,
+                "WDTV",
+                "WdtvMetadataSettings",
+                player_fields(&WDTV_HELP),
+            ),
+            (PLEX, "Plex", "PlexMetadataSettings", plex_fields()),
+        ]
+        .into_iter()
+        .map(
+            |(implementation, implementation_name, config_contract, fields)| {
+                ProviderImplementation {
+                    implementation,
+                    implementation_name,
+                    config_contract,
+                    protocol: "",
+                    fields,
+                    info_link: format!(
+                        "https://wiki.servarr.com/sonarr/supported#{}",
+                        implementation.to_lowercase()
+                    ),
+                    presets: Vec::new(),
+                    validate: Box::new(|_| Vec::new()),
+                }
+            },
+        )
+        .collect()
     }
 
     /// Upstream's `MetadataDefinition` default: off.

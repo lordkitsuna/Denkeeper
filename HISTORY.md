@@ -1388,3 +1388,10 @@ v5's season and episode `images` (D90). Test: season posters with
 `seasonImages` on the series list and item, episode stills with `images`
 on the episode list and always on one episode, absent otherwise, all
 checked against the spec.
+
+## 2026-12-16: Roksbox, WDTV and Plex metadata (cloud session)
+The three other metadata consumers (D91), finishing the owner's list.
+Tests: the XML, `.plexmatch` and file names, recognising their files, and
+writing all of them for a series with a cover, a season poster and a
+still, following a rename and switching from Roksbox to WDTV. Gotcha G5
+(new migrations need the migrator rebuilt).

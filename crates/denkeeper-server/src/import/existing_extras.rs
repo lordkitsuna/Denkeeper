@@ -15,6 +15,7 @@ use denkeeper_parser::title_parser::parse_path;
 use crate::import::extra_files::{SUBTITLE_EXTENSIONS, extension_of};
 use crate::import::media_files::list_other_files;
 use crate::metadata_files::kodi::{self, FoundMetadata};
+use crate::metadata_files::other_consumers;
 
 /// Upstream reads no `.nfo` over 10 MB when looking for Kodi's tags.
 const LARGEST_NFO: u64 = 10 * 1024 * 1024;
@@ -29,7 +30,8 @@ pub struct ExistingExtras {
 /// A file not known yet, as its name and contents show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Candidate {
-    Metadata(FoundMetadata),
+    /// A consumer's file: its class name and what it is.
+    Metadata(&'static str, FoundMetadata),
     Subtitle,
     Other,
 }
@@ -54,9 +56,15 @@ fn look(folder: &Path, known: &BTreeSet<String>) -> std::io::Result<Look> {
                 return None;
             }
             let subtitle = SUBTITLE_EXTENSIONS.contains(&extension.to_lowercase().as_str());
-            if !subtitle && let Some(found) = kodi::find_metadata_file(&name, || is_kodi_nfo(&path))
-            {
-                return Some((relative.clone(), Candidate::Metadata(found)));
+            if !subtitle {
+                if let Some(found) = kodi::find_metadata_file(&name, || is_kodi_nfo(&path)) {
+                    return Some((relative.clone(), Candidate::Metadata(kodi::CONSUMER, found)));
+                }
+                if let Some((consumer, found)) =
+                    other_consumers::find_metadata_file(relative, || xml_root(&path))
+                {
+                    return Some((relative.clone(), Candidate::Metadata(consumer, found)));
+                }
             }
             let kind = if subtitle {
                 Candidate::Subtitle
@@ -70,6 +78,15 @@ fn look(folder: &Path, known: &BTreeSet<String>) -> std::io::Result<Look> {
         on_disk,
         candidates,
     })
+}
+
+/// An `.xml`'s root element, read up to the same 10 MB.
+fn xml_root(path: &Path) -> Option<String> {
+    if std::fs::metadata(path).ok()?.len() > LARGEST_NFO {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    other_consumers::xml_root_name(&text).map(str::to_owned)
 }
 
 fn is_kodi_nfo(path: &Path) -> bool {
@@ -160,7 +177,7 @@ pub async fn import_existing_extras(
             ..NewExtraFile::default()
         };
         match candidate {
-            Candidate::Metadata(found) => {
+            Candidate::Metadata(consumer, found) => {
                 let metadata_type = match found {
                     FoundMetadata::SeriesImage => "SeriesImage",
                     FoundMetadata::SeasonImage(season) => {
@@ -183,7 +200,7 @@ pub async fn import_existing_extras(
                     row.season_number = season;
                 }
                 row.kind = "metadata".to_owned();
-                row.consumer = Some(kodi::CONSUMER.to_owned());
+                row.consumer = Some(consumer.to_owned());
                 row.metadata_type = Some(metadata_type.to_owned());
             }
             Candidate::Subtitle | Candidate::Other => {

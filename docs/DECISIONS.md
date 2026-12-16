@@ -594,6 +594,13 @@ doesn't get the setting; the bench (`tests/db_bench.rs`) does. Planning is
 well under a millisecond for these queries; if one ever plans slowly, give
 it a fixed shape instead of dropping the setting.
 
+### G5. A new migration file doesn't rebuild the migrator (2026-12-16)
+`denkeeper_db::MIGRATOR` is `sqlx::migrate!("./migrations")`, embedded at
+compile time, and cargo doesn't watch the folder: after adding a migration,
+the `#[sqlx::test]` databases kept the old set until
+`crates/denkeeper-db/src/database.rs` was touched (D91's seed rows were
+missing). Touch it, or anything in the crate, after adding a migration.
+
 ## D29. Web UI: askama, forms sign-in, sessions in the database (2026-12-07)
 Settles what D5 left open.
 - Templates: askama (Jinja-like files under `crates/sonarr-server/templates`,
@@ -2119,3 +2126,32 @@ v5 controllers:
 - Subresource names are read case-insensitively and unknown ones are still
   ignored (upstream answers 400); `series` and `episodeFile` on `/episode`
   stay unimplemented.
+
+## D91. Roksbox, WDTV and Plex metadata (2026-12-16)
+From the owner's list (2026-12-15), last. Upstream's `RoksboxMetadata`,
+`WdtvMetadata` and `PlexMetadata`, beside Kodi (D70, D71).
+- Migration 49 adds their definitions, off, with upstream's defaults (as
+  Kodi's in migration 45); `/api/v5/metadata/schema` lists all four.
+- Written when Kodi's are (after a refresh or rescan, after an import,
+  moved after a rename), tracked in `extra_files` the same way: XML and
+  `.plexmatch` rewritten only when their hash changes, images only when not
+  there yet.
+- Roksbox: `<episode>.xml` (a `<video>` per episode: title, air date,
+  genres, three actors, overview, runtime, `mpaa` from upstream's list
+  else `UNRATED`), `<series folder>.jpg`, `Season N/Season N.jpg`,
+  `<episode>.jpg`. WDTV: `<episode>.xml` (a `<details>` per episode),
+  `folder.jpg`, `Season N/folder.jpg`, `<episode>.metathumb`. The series
+  image is the poster cover (D67); season and episode images are TMDB's
+  season poster and still, fetched as Kodi's are. Season images go only
+  into existing `Season N` folders; as upstream, `Specials` folders get
+  none.
+- Both write `<episode>.xml`: with both on, the last one wins, as upstream.
+- Plex: `.plexmatch` with title, year, TVDB and IMDb ids, and with
+  "Episode Mappings" a line per episode file (`S01E01-E02`, `SP05` for
+  specials).
+- An extra of another kind (a release's own file) at one of these paths is
+  left alone and nothing is written there; Kodi moves such files aside
+  instead (D71).
+- The extras scan (D87) recognises their files too, after Kodi's, as
+  upstream's `FindMetadataFile`s do (an `.xml`'s root element tells
+  Roksbox's from WDTV's).

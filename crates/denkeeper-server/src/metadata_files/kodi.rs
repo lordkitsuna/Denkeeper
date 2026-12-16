@@ -334,7 +334,7 @@ pub fn episode_thumb_path(episode_relative_path: &str) -> String {
     format!("{}-thumb.jpg", without_extension(episode_relative_path))
 }
 
-fn without_extension(path: &str) -> &str {
+pub(crate) fn without_extension(path: &str) -> &str {
     let name_start = path.rfind('/').map_or(0, |slash| slash + 1);
     match path[name_start..].rfind('.') {
         Some(dot) if dot > 0 => &path[..name_start + dot],

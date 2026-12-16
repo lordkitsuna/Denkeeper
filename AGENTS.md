@@ -65,7 +65,9 @@ Each `#[sqlx::test]` creates and drops its own database, so the role needs
 is skipped without them. In a cloud session, install `postgresql-19` from apt.postgresql.org
 and start a throwaway cluster with `initdb -A trust` on a spare port.
 
-After changing any `sqlx::query!` / `query_as!` or a migration, regenerate the
+After adding a migration, touch `crates/denkeeper-db/src/database.rs` so
+the embedded migrator is rebuilt (G5). After changing any `sqlx::query!` /
+`query_as!` or a migration, regenerate the
 offline data against a migrated database and commit `.sqlx/`:
 ```
 cargo install sqlx-cli --no-default-features --features rustls,postgres --locked
@@ -90,7 +92,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `MediaCover/` (D67).
   - `src/metadata_files/`: the Kodi (XBMC) / Emby consumer's NFOs and
     images in series folders (`kodi.rs` renders, `writer.rs` writes and
-    tracks them in `extra_files`; D71).
+    tracks them in `extra_files`; D71), and the Roksbox, WDTV and Plex
+    consumers' files (`other_consumers.rs`; D91).
   - `src/upstream_hash.rs`: upstream's `GetHashInt31` ids.
   - `src/lifecycle.rs`: the stop switch the API's shutdown and restart flip
     (D59).

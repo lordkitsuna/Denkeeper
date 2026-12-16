@@ -128,6 +128,15 @@ pub async fn write_series(
     series_id: i32,
     tmdb: Option<&TmdbClient>,
 ) -> Result<(), sqlx::Error> {
+    kodi_series(pool, series_id, tmdb).await?;
+    super::other_consumers::write_series(pool, series_id, tmdb).await
+}
+
+async fn kodi_series(
+    pool: &PgPool,
+    series_id: i32,
+    tmdb: Option<&TmdbClient>,
+) -> Result<(), sqlx::Error> {
     let Some(mut context) = load(pool, series_id).await? else {
         return Ok(());
     };
@@ -157,6 +166,15 @@ pub async fn write_imported(
     series_id: i32,
     episode_file_id: i32,
 ) -> Result<(), sqlx::Error> {
+    kodi_imported(pool, series_id, episode_file_id).await?;
+    super::other_consumers::write_imported(pool, series_id, episode_file_id).await
+}
+
+async fn kodi_imported(
+    pool: &PgPool,
+    series_id: i32,
+    episode_file_id: i32,
+) -> Result<(), sqlx::Error> {
     let Some(mut context) = load(pool, series_id).await? else {
         return Ok(());
     };
@@ -180,7 +198,8 @@ pub async fn write_imported(
 }
 
 /// Upstream's `MoveFilesAfterRename` for metadata: the episode file's NFO
-/// and thumb take its new name, whether or not the consumer is on.
+/// and thumb (and other consumers' episode files, D91) take its new name,
+/// whether or not the consumer is on.
 ///
 /// # Errors
 /// The database's.
@@ -212,7 +231,13 @@ pub async fn move_after_rename(
         }
         library::move_extra_file(pool, extra.id, &target, extra.copy).await?;
     }
-    Ok(())
+    super::other_consumers::move_after_rename(
+        pool,
+        series_folder,
+        episode_file_id,
+        episode_relative_path,
+    )
+    .await
 }
 
 fn is_kodi(extra: &ExtraFile, metadata_type: &str) -> bool {
@@ -221,7 +246,7 @@ fn is_kodi(extra: &ExtraFile, metadata_type: &str) -> bool {
         && extra.metadata_type.as_deref() == Some(metadata_type)
 }
 
-fn hash(contents: &str) -> String {
+pub(super) fn hash(contents: &str) -> String {
     Sha256::digest(contents.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -238,7 +263,7 @@ fn status_name(status: SeriesStatus) -> &'static str {
 }
 
 /// The `remoteUrl` of the first `MediaCover` of `cover_type`.
-fn cover_url(images: &Value, cover_type: &str) -> Option<String> {
+pub(super) fn cover_url(images: &Value, cover_type: &str) -> Option<String> {
     images.as_array()?.iter().find_map(|image| {
         (image.get("coverType")?.as_str()? == cover_type)
             .then(|| image.get("remoteUrl")?.as_str().map(str::to_owned))
@@ -370,7 +395,7 @@ async fn move_other_aside(
     Ok(())
 }
 
-async fn write_file(path: &Path, contents: &[u8]) -> bool {
+pub(super) async fn write_file(path: &Path, contents: &[u8]) -> bool {
     match tokio::fs::write(path, contents).await {
         Ok(()) => true,
         Err(error) => {
@@ -540,7 +565,7 @@ async fn episode_metadata(
 }
 
 /// Fetches TMDB's image at `url` into the series folder.
-async fn download(tmdb: &TmdbClient, url: &str, target: &Path) -> bool {
+pub(super) async fn download(tmdb: &TmdbClient, url: &str, target: &Path) -> bool {
     let Some(path) = crate::media_cover::tmdb_path(url) else {
         tracing::debug!(url, "not a TMDB image");
         return false;

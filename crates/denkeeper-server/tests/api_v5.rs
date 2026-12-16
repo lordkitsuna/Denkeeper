@@ -10772,3 +10772,148 @@ async fn season_and_episode_images_come_when_asked_for(pool: PgPool) {
     spec.check("get", "/api/v5/episode/{id}", one.status, &one.body);
     assert_eq!(one.body["images"], still, "always on a single episode");
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn roksbox_wdtv_and_plex_files_are_written(pool: PgPool) {
+    use denkeeper_server::metadata_files::{move_after_rename, write_series};
+    // A series id no other test's covers use: the covers folder is shared.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('series', 'id'), 72000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let covers = tempfile::tempdir().unwrap().keep();
+    denkeeper_server::media_cover::use_root(covers);
+    let show = library_with_show(&pool).await;
+    let cover_folder = denkeeper_server::media_cover::root_folder().join(show.series.to_string());
+    std::fs::create_dir_all(&cover_folder).unwrap();
+    std::fs::write(cover_folder.join("poster.jpg"), b"poster").unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let series_folder = folder.path().join("Possible Agents");
+    std::fs::create_dir_all(series_folder.join("Season 1")).unwrap();
+    sqlx::query("UPDATE series SET path = $1")
+        .bind(series_folder.to_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let image = |name: &str| json!([{"coverType": name, "remoteUrl": format!("https://image.tmdb.org/t/p/original/{name}.jpg")}]);
+    sqlx::query("UPDATE episodes SET images = $2 WHERE id = $1")
+        .bind(show.first)
+        .bind(image("screenshot"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE ordering_seasons SET images = $1 WHERE season_number = 1")
+        .bind(image("poster"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    show.fake
+        .serve("/t/p/original/screenshot.jpg", json!("still"));
+    show.fake
+        .serve("/t/p/original/poster.jpg", json!("season poster"));
+    let tmdb = tmdb_client(&show.fake);
+    let enable = |implementation: &'static str, on: bool| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("UPDATE metadata_consumers SET enable = $2 WHERE implementation = $1")
+                .bind(implementation)
+                .bind(on)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    enable("RoksboxMetadata", true).await;
+    enable("PlexMetadata", true).await;
+    sqlx::query(
+        "UPDATE metadata_consumers SET settings = settings || '{\"episodeMappings\": true}'
+         WHERE implementation = 'PlexMetadata'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    write_series(&pool, show.series, Some(&tmdb)).await.unwrap();
+    let read = |relative: &str| {
+        std::fs::read_to_string(series_folder.join(relative)).unwrap_or_else(|error| {
+            let listing: Vec<_> = walk(&series_folder);
+            panic!("{relative}: {error}; folder holds {listing:?}")
+        })
+    };
+    assert_eq!(read("Possible Agents.jpg"), "poster");
+    assert_eq!(read("Season 1/Season 1.jpg"), "\"season poster\"");
+    assert_eq!(read("Season 1/s01e01.jpg"), "\"still\"");
+    let xml = read("Season 1/s01e01.xml");
+    assert!(
+        xml.starts_with("<video>\n  <title>Possible Agents - 1x1 - Episode 1101</title>"),
+        "{xml}"
+    );
+    let plexmatch = read(".plexmatch");
+    assert!(
+        plexmatch.starts_with("Title: Possible Agents\nYear: 2002\n"),
+        "{plexmatch}"
+    );
+    assert!(
+        plexmatch.contains("Episode: S01E01: Season 1/s01e01.mkv\n"),
+        "{plexmatch}"
+    );
+
+    move_after_rename(
+        &pool,
+        &series_folder,
+        show.file,
+        "Season 1/Possible Agents - S01E01.mkv",
+    )
+    .await
+    .unwrap();
+    for moved in [
+        "Possible Agents - S01E01.xml",
+        "Possible Agents - S01E01.jpg",
+    ] {
+        assert!(
+            series_folder.join("Season 1").join(moved).exists(),
+            "{moved}"
+        );
+    }
+
+    // WDTV instead: its own names, and the episode XML becomes its own.
+    enable("RoksboxMetadata", false).await;
+    enable("WdtvMetadata", true).await;
+    sqlx::query("UPDATE episode_files SET relative_path = 'Season 1/Possible Agents - S01E01.mkv'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    write_series(&pool, show.series, Some(&tmdb)).await.unwrap();
+    assert_eq!(read("folder.jpg"), "poster");
+    assert_eq!(read("Season 1/folder.jpg"), "\"season poster\"");
+    assert_eq!(
+        read("Season 1/Possible Agents - S01E01.metathumb"),
+        "\"still\""
+    );
+    let xml = read("Season 1/Possible Agents - S01E01.xml");
+    assert!(xml.starts_with("<details>\n  <id>"), "{xml}");
+}
+
+/// Every file under `root`, relative, for failure messages.
+fn walk(root: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            if entry.path().is_dir() {
+                folders.push(entry.path());
+            } else {
+                found.push(
+                    entry
+                        .path()
+                        .strip_prefix(root)
+                        .unwrap()
+                        .display()
+                        .to_string(),
+                );
+            }
+        }
+    }
+    found.sort();
+    found
+}
