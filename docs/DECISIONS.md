@@ -2490,3 +2490,21 @@ profiles per library).
   profiles; the forms are the shows', the release form with one indexer
   and without the shows-only fields. Matching releases against them
   comes with search (17g).
+
+## D106. Radarr's quality parser (2026-12-16)
+Step 17e1. `movie_quality_parser.rs` in denkeeper-parser ports Radarr's
+`QualityParser`, `QualityFinder.FindBySourceAndResolution` and
+`MediaFileExtensions` beside the shows' parser, returning a
+`MovieQualityModel` (Radarr's `QualityModel`, with its modifier
+detection source).
+- A port of its own, not a mode of the shows' parser: Radarr's source
+  pattern, remux and BR-DISK rules, version pattern, codec and
+  resolution patterns and extension table all differ in places, and the
+  two upstreams move separately.
+- Upstream's BR-DISK pattern has `(?<!HD[._ -]|HD)`, a lookbehind of two
+  lengths that `fancy-regex` refuses; it is written as two lookbehinds,
+  which test the same thing.
+- Upstream sets a telesync's parsed resolution on the shared TELESYNC
+  quality; here the returned copy carries it, nothing shared changes.
+- Radarr's fixtures are converted with the same `convert.py` into
+  `corpus/radarr/` (GPLv3, Copyright Team Radarr); all 312 cases run.
