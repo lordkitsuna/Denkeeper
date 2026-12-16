@@ -1,0 +1,218 @@
+//! Upstream's plain notification text (`NotificationBase` titles and
+//! `NotificationService.GetMessage`), for connections that send a title
+//! and a line rather than an embed (Telegram, Emby / Jellyfin; D83).
+// Ported from Sonarr's NotificationService.cs and NotificationBase.cs
+// (Copyright (c) Team Sonarr, GPLv3).
+
+use crate::events::Event;
+use crate::notice::{Notice, NoticeSeries};
+
+/// Upstream's titles (`EPISODE_GRABBED_TITLE` and so on); `None` for
+/// events without one.
+#[must_use]
+pub fn title(event: Event) -> Option<&'static str> {
+    Some(match event {
+        Event::Grab => "Episode Grabbed",
+        Event::Download | Event::Upgrade => "Episode Downloaded",
+        Event::ImportComplete => "Import Complete",
+        Event::EpisodeFileDelete | Event::EpisodeFileDeleteForUpgrade => "Episode Deleted",
+        Event::SeriesAdd => "Series Added",
+        Event::SeriesDelete => "Series Deleted",
+        Event::HealthIssue => "Health Check Failure",
+        Event::HealthRestored => "Health Check Restored",
+        Event::ApplicationUpdate => "Application Updated",
+        Event::ManualInteractionRequired => "Manual Interaction",
+        Event::Rename => return None,
+    })
+}
+
+/// Upstream's `GetQualityString`: `v2` for anime, `Proper` otherwise.
+fn quality_string(series: &NoticeSeries, quality: &str, version: i32) -> String {
+    if version > 1 {
+        if series.series_type == "anime" {
+            format!("{quality} v{version}")
+        } else {
+            format!("{quality} Proper")
+        }
+    } else {
+        quality.to_owned()
+    }
+}
+
+/// Upstream's `SeasonNumbersFormatter`.
+fn seasons_text(mut seasons: Vec<i32>) -> String {
+    seasons.sort_unstable();
+    seasons.dedup();
+    match seasons.as_slice() {
+        [one] => format!("Season {one}"),
+        [first, .., last] if last - first + 1 == i32::try_from(seasons.len()).unwrap_or(0) => {
+            format!("Seasons {first}-{last}")
+        }
+        _ => format!(
+            "Seasons {}",
+            seasons
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// Upstream's `GetMessage`: `Title - 1x02x03 - Name + Name [quality]`, the
+/// air date for daily series, the seasons when they span several.
+fn episodes_message(notice: &Notice, series: &NoticeSeries, quality: &str, version: i32) -> String {
+    let quality = quality_string(series, quality, version);
+    let episodes = &notice.episodes;
+    let Some(first) = episodes.first() else {
+        return format!("{} - [{quality}]", series.title);
+    };
+    if series.series_type == "daily" {
+        return format!(
+            "{} - {} - {} [{quality}]",
+            series.title,
+            first.air_date.as_deref().unwrap_or_default(),
+            first.title.as_deref().unwrap_or_default()
+        );
+    }
+    let seasons: Vec<i32> = episodes
+        .iter()
+        .map(|episode| episode.season_number)
+        .collect();
+    if seasons.iter().any(|season| *season != first.season_number) {
+        return format!("{} - {} [{quality}]", series.title, seasons_text(seasons));
+    }
+    let numbers: String = episodes
+        .iter()
+        .map(|episode| format!("x{:02}", episode.episode_number))
+        .collect();
+    let titles = episodes
+        .iter()
+        .map(|episode| episode.title.as_deref().unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join(" + ");
+    format!(
+        "{} - {}{numbers} - {titles} [{quality}]",
+        series.title, first.season_number
+    )
+}
+
+/// Upstream's message line for the notice; `None` when there's nothing
+/// to say (an event upstream has no message for).
+#[must_use]
+pub fn message(notice: &Notice) -> Option<String> {
+    let series = notice.series.as_ref();
+    let release_quality = notice
+        .release
+        .as_ref()
+        .map(|release| (release.quality.as_str(), release.quality_version));
+    let file_quality = notice
+        .file
+        .as_ref()
+        .map(|file| (file.quality.as_str(), file.quality_version));
+    let with = |quality: Option<(&str, i32)>| {
+        let series = series?;
+        let (quality, version) = quality.unwrap_or(("Unknown", 1));
+        Some(episodes_message(notice, series, quality, version))
+    };
+    match notice.event {
+        Event::Grab => with(release_quality),
+        Event::Download
+        | Event::Upgrade
+        | Event::EpisodeFileDelete
+        | Event::EpisodeFileDeleteForUpgrade => with(file_quality.or(release_quality)),
+        Event::ImportComplete => with(release_quality.or(file_quality).or_else(|| {
+            notice
+                .files
+                .first()
+                .map(|file| (file.quality.as_str(), file.quality_version))
+        })),
+        Event::SeriesAdd => series.map(|series| series.title.clone()),
+        Event::SeriesDelete => series.map(|series| {
+            format!(
+                "{} - {}",
+                series.title,
+                if notice.deleted_files {
+                    "Series removed and all files were deleted"
+                } else {
+                    "Series removed, files were not deleted"
+                }
+            )
+        }),
+        Event::HealthIssue => notice.health.as_ref().map(|health| health.message.clone()),
+        Event::HealthRestored => notice
+            .health
+            .as_ref()
+            .map(|health| format!("The following issue is now resolved: {}", health.message)),
+        Event::ManualInteractionRequired => with(release_quality)
+            .filter(|_| !notice.episodes.is_empty())
+            .or_else(|| notice.download_title.clone())
+            .filter(|text| !text.trim().is_empty()),
+        Event::Rename | Event::ApplicationUpdate => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notice::{NoticeEpisode, NoticeRelease};
+
+    fn grab(series_type: &str, episodes: &[(i32, i32, &str)], version: i32) -> Notice {
+        let mut notice = Notice::new(Event::Grab);
+        notice.series = Some(NoticeSeries {
+            title: "Show".to_owned(),
+            series_type: series_type.to_owned(),
+            ..NoticeSeries::default()
+        });
+        notice.episodes = episodes
+            .iter()
+            .map(|(season, number, title)| NoticeEpisode {
+                season_number: *season,
+                episode_number: *number,
+                title: Some((*title).to_owned()),
+                air_date: Some("2026-12-15".to_owned()),
+                ..NoticeEpisode::default()
+            })
+            .collect();
+        notice.release = Some(NoticeRelease {
+            quality: "WEBDL-1080p".to_owned(),
+            quality_version: version,
+            ..NoticeRelease::default()
+        });
+        notice
+    }
+
+    #[test]
+    fn messages_follow_upstream() {
+        assert_eq!(
+            message(&grab("standard", &[(1, 2, "Two"), (1, 3, "Three")], 2)).unwrap(),
+            "Show - 1x02x03 - Two + Three [WEBDL-1080p Proper]"
+        );
+        assert_eq!(
+            message(&grab("anime", &[(1, 2, "Two")], 2)).unwrap(),
+            "Show - 1x02 - Two [WEBDL-1080p v2]"
+        );
+        assert_eq!(
+            message(&grab("daily", &[(2026, 1, "News")], 1)).unwrap(),
+            "Show - 2026-12-15 - News [WEBDL-1080p]"
+        );
+        assert_eq!(
+            message(&grab(
+                "standard",
+                &[(1, 1, "a"), (2, 1, "b"), (3, 1, "c")],
+                1
+            ))
+            .unwrap(),
+            "Show - Seasons 1-3 [WEBDL-1080p]"
+        );
+        assert_eq!(seasons_text(vec![1, 3]), "Seasons 1, 3");
+        let mut deleted = grab("standard", &[], 1);
+        deleted.event = Event::SeriesDelete;
+        assert_eq!(
+            message(&deleted).unwrap(),
+            "Show - Series removed, files were not deleted"
+        );
+        assert_eq!(title(Event::Upgrade), Some("Episode Downloaded"));
+        assert_eq!(title(Event::Rename), None);
+    }
+}

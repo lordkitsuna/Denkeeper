@@ -132,12 +132,21 @@ pub type Resolved = Result<i64, String>;
 
 /// Indexer implementations sonarr-rs has (D23).
 pub const INDEXERS: &[&str] = &["Newznab", "Torznab"];
-/// Download client implementations sonarr-rs has (D22).
-pub const DOWNLOAD_CLIENTS: &[&str] = &["Nzbget", "QBittorrent", "Sabnzbd", "Transmission"];
+/// Download client implementations sonarr-rs has (D22, D80–D82).
+pub const DOWNLOAD_CLIENTS: &[&str] = &[
+    "Deluge",
+    "Nzbget",
+    "QBittorrent",
+    "RTorrent",
+    "Sabnzbd",
+    "TorrentBlackhole",
+    "Transmission",
+    "UsenetBlackhole",
+];
 /// Import list implementations sonarr-rs has (D45).
 pub const IMPORT_LISTS: &[&str] = &["CustomImport", "PlexRssImport", "SonarrImport"];
-/// Connection implementations sonarr-rs has (D37).
-pub const CONNECTIONS: &[&str] = &["Discord", "Webhook"];
+/// Connection implementations sonarr-rs has (D37, D83).
+pub const CONNECTIONS: &[&str] = &["Discord", "Telegram", "Webhook"];
 
 /// The plan for `data` against `existing`, with each series' TMDB id as
 /// `resolved` found it (keyed by Sonarr's series id).
@@ -582,7 +591,7 @@ mod tests {
     async fn an_empty_sonarr_rs_gets_everything_supported() {
         let Some(data) = fixture(
             "INSERT INTO DownloadClients (Id, Enable, Name, Implementation, Settings, ConfigContract)
-             VALUES (2, 1, 'Deluge', 'Deluge', '{}', 'DelugeSettings');",
+             VALUES (2, 1, 'uTorrent', 'UTorrent', '{}', 'UTorrentSettings');",
         )
         .await
         else {
@@ -624,7 +633,7 @@ mod tests {
         );
         assert_eq!(
             plan.download_clients[1].note.as_deref(),
-            Some("sonarr-rs has no Deluge download client yet")
+            Some("sonarr-rs has no UTorrent download client yet")
         );
         assert!(plan.not_imported.is_empty());
         assert_eq!(

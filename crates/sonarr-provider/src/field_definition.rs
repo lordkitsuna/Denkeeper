@@ -59,6 +59,12 @@ impl FieldDefinition {
     }
 
     #[must_use]
+    pub fn with_help_link(mut self, help_link: &'static str) -> Self {
+        self.help_link = Some(help_link);
+        self
+    }
+
+    #[must_use]
     pub fn with_privacy(mut self, privacy: Privacy) -> Self {
         self.privacy = privacy;
         self

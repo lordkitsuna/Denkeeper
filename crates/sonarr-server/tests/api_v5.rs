@@ -5891,7 +5891,7 @@ async fn connections_are_validated_tested_and_saved(pool: PgPool) {
         .iter()
         .map(|template| template["implementation"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["Discord", "Webhook"]);
+    assert_eq!(names, ["Discord", "Telegram", "Webhook"]);
     assert_eq!(schema.body[0]["supportsOnGrab"], true);
     assert_eq!(schema.body[0]["onGrab"], false, "templates start off");
     assert!(

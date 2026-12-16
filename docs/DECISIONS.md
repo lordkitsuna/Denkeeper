@@ -1974,3 +1974,23 @@ Upstream's `TorrentBlackhole`, `UsenetBlackhole` and `ScanWatchFolder`.
 - Removing deletes the item's files (the only way, as upstream); the torrent
   blackhole moves files only when "Read Only" is off.
 - The test: both folders exist and take a file.
+
+## D83. Telegram (2026-12-15)
+Upstream's `Notifications/Telegram`, sending through the Bot API's
+`sendMessage` with upstream's HTML text: the bold title, the message line,
+then the selected metadata links (IMDb, TVDb, TVMaze, Trakt).
+- Titles and message lines are upstream's (`NotificationBase` titles,
+  `NotificationService.GetMessage`), in `upstream_message.rs` so later
+  plain-text connections (Emby / Jellyfin) share them. Telegram titles
+  Import Complete "Episode Downloaded", as upstream's does.
+- "Include App Name in Title" prefixes `sonarr-rs - ` rather than
+  upstream's `Sonarr - `; the test message says it's from sonarr-rs and
+  links the repository instead of sonarr.tv.
+- Every event but Rename, as upstream. Health messages carry no links.
+- Settings, labels, help and the validator are upstream's (bot token and
+  chat id required, topic id above 1 or empty, the link preview one of the
+  selected links). A failed test names the field the Bot API's error
+  points at (chat id, topic id, else the bot token).
+- Errors never carry the request URL, which holds the bot token.
+- The Sonarr import takes Telegram connections, and the Deluge, rTorrent
+  and blackhole clients (D80–D82), which it had been skipping.
