@@ -1334,3 +1334,9 @@ settings, items with upstream's states and the kept seed goal, and a fake
 XML-RPC endpoint: loading a magnet with label, priority, directory and
 goal; removal once past the goal; the imported view; other labels left
 out; the test with and without credentials.
+
+## 2026-12-15: Torrent and Usenet Blackhole (cloud session)
+The blackhole download clients (D82). Tests: settings and validators, the
+watch folder scan (filters, waiting for changes to stop), and an RSS grab
+saving a magnet file with nothing tracked and the history without a
+download id.

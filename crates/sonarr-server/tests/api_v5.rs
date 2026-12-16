@@ -2138,16 +2138,19 @@ async fn download_clients_are_validated_tested_and_masked(pool: PgPool) {
             "QBittorrent",
             "RTorrent",
             "Sabnzbd",
-            "Transmission"
+            "TorrentBlackhole",
+            "Transmission",
+            "UsenetBlackhole"
         ]
     );
+    assert_eq!(schema.body[7]["protocol"], "usenet");
     assert_eq!(field(&schema.body[0], "port"), &json!(8112));
     assert_eq!(schema.body[2]["implementationName"], "qBittorrent");
     assert_eq!(field(&schema.body[2], "port"), &json!(8080));
     assert_eq!(schema.body[3]["implementationName"], "rTorrent");
     assert_eq!(schema.body[1]["protocol"], "usenet");
     assert_eq!(schema.body[4]["protocol"], "usenet");
-    let template = &schema.body[5];
+    let template = &schema.body[6];
     assert_eq!(template["implementation"], "Transmission");
     assert_eq!(template["protocol"], "torrent");
     assert_eq!(field(template, "port"), &json!(9091), "{template}");
@@ -10410,4 +10413,82 @@ async fn xem_names_are_the_series_alternate_titles(pool: PgPool) {
     )
     .await;
     assert_eq!(parsed.body["series"]["id"], show.series, "{}", parsed.body);
+}
+
+#[sqlx::test(migrator = "sonarr_db::MIGRATOR")]
+async fn a_torrent_blackhole_takes_magnets_as_files_and_tracks_nothing(pool: PgPool) {
+    let show = library_with_show(&pool).await;
+    sqlx::query("UPDATE episodes SET monitored = true WHERE series_id = $1")
+        .bind(show.series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = app(pool.clone());
+    let fake = indexer_support::FakeIndexer::start().await;
+    let indexer = send(
+        &app,
+        "POST",
+        "/api/v5/indexer?skipTesting=true",
+        Some(torznab_indexer(&fake.base_url())),
+    )
+    .await;
+    assert_eq!(indexer.status, StatusCode::CREATED, "{}", indexer.body);
+    let folders = tempfile::tempdir().unwrap();
+    let drop_folder = folders.path().join("drop");
+    let watch_folder = folders.path().join("watch");
+    std::fs::create_dir_all(&drop_folder).unwrap();
+    std::fs::create_dir_all(&watch_folder).unwrap();
+    let body = json!({
+        "name": "Blackhole",
+        "implementation": "TorrentBlackhole",
+        "configContract": "TorrentBlackholeSettings",
+        "enable": true,
+        "priority": 1,
+        "removeCompletedDownloads": false,
+        "removeFailedDownloads": true,
+        "tags": [],
+        "fields": [
+            {"name": "torrentFolder", "value": drop_folder},
+            {"name": "watchFolder", "value": watch_folder},
+            {"name": "saveMagnetFiles", "value": true}
+        ]
+    });
+    let client = send(&app, "POST", "/api/v5/downloadclient", Some(body)).await;
+    assert_eq!(client.status, StatusCode::CREATED, "{}", client.body);
+
+    fake.with(|state| {
+        state.feed = torznab_feed(&[magnet_item(
+            "web",
+            "Possible.Agents.S01E03.1080p.WEB-DL-GRP",
+            2,
+        )]);
+    });
+    let message = sonarr_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        message.as_deref(),
+        Some("RSS Sync Completed. Reports found: 1, Reports grabbed: 1")
+    );
+    let saved = drop_folder.join("Possible.Agents.S01E03.1080p.WEB-DL-GRP.magnet");
+    assert!(
+        std::fs::read_to_string(&saved)
+            .unwrap()
+            .starts_with("magnet:?xt=urn:btih:"),
+        "the magnet is saved as a file"
+    );
+    let tracked: i64 = sqlx::query_scalar("SELECT count(*) FROM tracked_downloads")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tracked, 0, "no download id: nothing tracked yet");
+    let history = send(
+        &app,
+        "GET",
+        &format!("/api/v5/history/series?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(history.body[0]["eventType"], "grabbed", "{}", history.body);
+    assert!(history.body[0]["downloadId"].is_null(), "{}", history.body);
 }

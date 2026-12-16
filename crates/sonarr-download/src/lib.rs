@@ -1,6 +1,7 @@
 //! Download clients (D22): what a client holds, adding and removing
 //! downloads, and each implementation's settings fields.
 
+mod blackhole;
 mod deluge;
 mod download_client;
 mod download_client_error;
@@ -18,6 +19,7 @@ mod torrent_fetch;
 mod torrent_info;
 mod transmission;
 
+pub use blackhole::{Blackhole, BlackholeKind};
 pub use deluge::Deluge;
 pub use nzb_fetch::{fetch_nzb, validate_nzb};
 pub use nzbget::Nzbget;
