@@ -589,8 +589,39 @@ async fn xem_mappings_become_the_scene_ordering(pool: PgPool) {
             {"scene": {"season": 2, "episode": 1, "absolute": 3}, "tvdb": {"season": 1, "episode": 3, "absolute": 3}}
         ]}),
     );
+    xem_server.serve(
+        "/allNames",
+        json!({"result": "success", "data": {
+            "70001": [{"Possible Agents": -1}, {"Possible Agents Part Two": 2}, {"Odd": "x"}],
+            "5": [{"Someone Else": -1}]
+        }}),
+    );
     let update = update_scene_numbering(&pool, &xem, series).await.unwrap();
     assert_eq!(update, SceneUpdate::Updated(7));
+    let titles: Vec<(String, String, Option<i32>)> = sqlx::query_as(
+        "SELECT title, clean_title, scene_season_number FROM alternate_titles
+         WHERE series_id = $1 ORDER BY id",
+    )
+    .bind(series)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        titles,
+        [
+            (
+                "Possible Agents".to_owned(),
+                "possibleagents".to_owned(),
+                None
+            ),
+            (
+                "Possible Agents Part Two".to_owned(),
+                "possibleagentsparttwo".to_owned(),
+                Some(2)
+            ),
+        ],
+        "XEM's names, a season's own, one without a season number skipped"
+    );
     let seen = xem_server.seen();
     assert!(
         seen.iter().any(|seen| seen.path == "/all"

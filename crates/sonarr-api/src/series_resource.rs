@@ -335,7 +335,11 @@ impl SeriesResource {
         Self {
             id: view.id,
             title: view.title.clone(),
-            alternate_titles: Vec::new(),
+            alternate_titles: view
+                .alternate_titles
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
             sort_title: view.sort_title.clone(),
             status,
             ended: view.status == SeriesStatus::Ended,

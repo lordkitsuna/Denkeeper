@@ -56,8 +56,8 @@ pub use root_folder::{
     root_folders, series_paths,
 };
 pub use scene_numbering::{
-    OrderingNumber, SceneEntry, SceneSource, ordering_numbers, replace_scene_entries,
-    set_use_scene_numbering,
+    OrderingNumber, SceneEntry, SceneSource, SceneTitle, ordering_numbers, replace_scene_entries,
+    replace_scene_titles, set_use_scene_numbering,
 };
 pub use series::{
     ExternalProvider, MetadataProvider, NewSeries, Series, SeriesChoices, SeriesEdit,

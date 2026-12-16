@@ -159,8 +159,11 @@ pub struct SeriesSearchInfo {
     pub title: String,
     pub series_type: SeriesType,
     pub tags: Vec<i32>,
-    /// Alternate titles, in the order stored.
+    /// Alternate titles for every season, in the order stored.
     pub alternate_titles: Vec<String>,
+    /// Titles the scene uses for one season (XEM's, D79): the scene
+    /// season and the title.
+    pub season_titles: Vec<(i32, String)>,
     pub tvdb_id: Option<i32>,
     pub tmdb_id: Option<i32>,
     pub tvrage_id: Option<i32>,
@@ -186,7 +189,12 @@ pub async fn series_search_info(
                s.quality_profile_id, COALESCE(s.runtime, 0) AS "runtime!", s.monitored,
                s.original_language, s.year,
                array(SELECT t.tag_id FROM series_tags t WHERE t.series_id = s.id ORDER BY t.tag_id) AS "tags!",
-               array(SELECT a.title FROM alternate_titles a WHERE a.series_id = s.id ORDER BY a.id) AS "alternate_titles!",
+               array(SELECT a.title FROM alternate_titles a
+                     WHERE a.series_id = s.id AND a.scene_season_number IS NULL ORDER BY a.id) AS "alternate_titles!",
+               array(SELECT a.scene_season_number FROM alternate_titles a
+                     WHERE a.series_id = s.id AND a.scene_season_number IS NOT NULL ORDER BY a.id) AS "season_title_seasons!: Vec<i32>",
+               array(SELECT a.title FROM alternate_titles a
+                     WHERE a.series_id = s.id AND a.scene_season_number IS NOT NULL ORDER BY a.id) AS "season_titles!",
                (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,
                (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tmdb') AS tmdb_id,
                (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvrage') AS tvrage_id,
@@ -206,6 +214,11 @@ pub async fn series_search_info(
         series_type: row.series_type,
         tags: row.tags,
         alternate_titles: row.alternate_titles,
+        season_titles: row
+            .season_title_seasons
+            .into_iter()
+            .zip(row.season_titles)
+            .collect(),
         tvdb_id: number(row.tvdb_id),
         tmdb_id: number(row.tmdb_id),
         tvrage_id: number(row.tvrage_id),

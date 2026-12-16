@@ -8,4 +8,4 @@ mod xem_client;
 
 pub use scene_numbers::{OfficialNumber, scene_entries};
 pub use update::{SceneUpdate, update_scene_numbering};
-pub use xem_client::{XEM_BASE, XemClient, XemError, XemMapping, XemNumbers};
+pub use xem_client::{XEM_BASE, XemClient, XemError, XemMapping, XemName, XemNames, XemNumbers};

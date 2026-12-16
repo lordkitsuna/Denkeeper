@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT s.id, s.title, s.sort_title, s.clean_title, s.original_title, s.title_slug,\n               s.status AS \"status: SeriesStatus\", s.overview, s.network, s.air_time, s.year, s.runtime,\n               s.first_aired, s.last_aired, s.certification, s.genres, s.original_country,\n               s.original_language, s.images, s.ratings, s.path, s.pending_path,\n               (SELECT r.path FROM root_folders r WHERE starts_with(s.path, r.path || '/')\n                ORDER BY length(r.path) DESC LIMIT 1) AS root_folder,\n               s.series_type AS \"series_type: SeriesType\", s.season_folder, s.monitored,\n               s.monitor_new_items, s.use_scene_numbering, s.quality_profile_id, s.added,\n               coalesce(t.tags, '{}') AS \"tags!\",\n               o.kind AS \"season_type?\",\n               x.tmdb_id, x.tvdb_id, x.imdb_id, x.tvrage_id, x.tvmaze_id,\n               coalesce(x.mal_ids, '{}') AS \"mal_ids!\",\n               coalesce(x.anilist_ids, '{}') AS \"anilist_ids!\",\n               s.actors\n        FROM series s\n        -- Grouped once each rather than looked up per series (D34).\n        LEFT JOIN (\n            SELECT series_id, array_agg(tag_id ORDER BY tag_id) AS tags\n            FROM series_tags\n            WHERE $1::int4[] IS NULL OR series_id = ANY($1)\n            GROUP BY series_id\n        ) t ON t.series_id = s.id\n        LEFT JOIN orderings o ON o.series_id = s.id AND o.is_display\n        LEFT JOIN (\n            SELECT series_id,\n                   min(external_id) FILTER (WHERE provider = 'tmdb') AS tmdb_id,\n                   min(external_id) FILTER (WHERE provider = 'tvdb') AS tvdb_id,\n                   min(external_id) FILTER (WHERE provider = 'imdb') AS imdb_id,\n                   min(external_id) FILTER (WHERE provider = 'tvrage') AS tvrage_id,\n                   min(external_id) FILTER (WHERE provider = 'tvmaze') AS tvmaze_id,\n                   array_agg(external_id ORDER BY external_id) FILTER (WHERE provider = 'mal')\n                       AS mal_ids,\n                   array_agg(external_id ORDER BY external_id) FILTER (WHERE provider = 'anilist')\n                       AS anilist_ids\n            FROM series_external_ids\n            WHERE $1::int4[] IS NULL OR series_id = ANY($1)\n            GROUP BY series_id\n        ) x ON x.series_id = s.id\n        WHERE $1::int4[] IS NULL OR s.id = ANY($1)\n        ORDER BY s.sort_title, s.id\n        ",
+  "query": "\n        SELECT s.id, s.title, s.sort_title, s.clean_title, s.original_title, s.title_slug,\n               s.status AS \"status: SeriesStatus\", s.overview, s.network, s.air_time, s.year, s.runtime,\n               s.first_aired, s.last_aired, s.certification, s.genres, s.original_country,\n               s.original_language, s.images, s.ratings, s.path, s.pending_path,\n               (SELECT r.path FROM root_folders r WHERE starts_with(s.path, r.path || '/')\n                ORDER BY length(r.path) DESC LIMIT 1) AS root_folder,\n               s.series_type AS \"series_type: SeriesType\", s.season_folder, s.monitored,\n               s.monitor_new_items, s.use_scene_numbering, s.quality_profile_id, s.added,\n               coalesce(t.tags, '{}') AS \"tags!\",\n               o.kind AS \"season_type?\",\n               x.tmdb_id, x.tvdb_id, x.imdb_id, x.tvrage_id, x.tvmaze_id,\n               coalesce(x.mal_ids, '{}') AS \"mal_ids!\",\n               coalesce(x.anilist_ids, '{}') AS \"anilist_ids!\",\n               s.actors,\n               coalesce((SELECT jsonb_agg(jsonb_build_object(\n                             'title', a.title, 'sceneSeasonNumber', a.scene_season_number)\n                             ORDER BY a.id)\n                         FROM alternate_titles a WHERE a.series_id = s.id), '[]'::jsonb)\n                   AS \"alternate_titles!\"\n        FROM series s\n        -- Grouped once each rather than looked up per series (D34).\n        LEFT JOIN (\n            SELECT series_id, array_agg(tag_id ORDER BY tag_id) AS tags\n            FROM series_tags\n            WHERE $1::int4[] IS NULL OR series_id = ANY($1)\n            GROUP BY series_id\n        ) t ON t.series_id = s.id\n        LEFT JOIN orderings o ON o.series_id = s.id AND o.is_display\n        LEFT JOIN (\n            SELECT series_id,\n                   min(external_id) FILTER (WHERE provider = 'tmdb') AS tmdb_id,\n                   min(external_id) FILTER (WHERE provider = 'tvdb') AS tvdb_id,\n                   min(external_id) FILTER (WHERE provider = 'imdb') AS imdb_id,\n                   min(external_id) FILTER (WHERE provider = 'tvrage') AS tvrage_id,\n                   min(external_id) FILTER (WHERE provider = 'tvmaze') AS tvmaze_id,\n                   array_agg(external_id ORDER BY external_id) FILTER (WHERE provider = 'mal')\n                       AS mal_ids,\n                   array_agg(external_id ORDER BY external_id) FILTER (WHERE provider = 'anilist')\n                       AS anilist_ids\n            FROM series_external_ids\n            WHERE $1::int4[] IS NULL OR series_id = ANY($1)\n            GROUP BY series_id\n        ) x ON x.series_id = s.id\n        WHERE $1::int4[] IS NULL OR s.id = ANY($1)\n        ORDER BY s.sort_title, s.id\n        ",
   "describe": {
     "columns": [
       {
@@ -397,6 +397,12 @@
             "name": "actors"
           }
         }
+      },
+      {
+        "ordinal": 40,
+        "name": "alternate_titles!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -444,8 +450,9 @@
       null,
       null,
       null,
-      false
+      false,
+      null
     ]
   },
-  "hash": "7359c275044caeea970897a6f969962d5913912f695d9daeda758d34a24018fd"
+  "hash": "81a5d80b6e7e75593da6f165165952d5ca730015f0a2ba08b5c111e22faad27b"
 }

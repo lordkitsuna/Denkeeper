@@ -460,7 +460,7 @@ pub fn season_searches(series: &SeriesSearchInfo, episodes: &[EpisodeView]) -> V
 /// episode by its numbers.
 fn special_searches(series: &SeriesSearchInfo, episodes: &[EpisodeView]) -> Vec<Search> {
     let ids: Vec<i32> = episodes.iter().map(|episode| episode.id).collect();
-    let titles = scene_titles(series);
+    let titles = scene_titles(series, None);
     let mut queries: Vec<String> = Vec::new();
     for episode in episodes {
         let Some(title) = episode
@@ -510,10 +510,16 @@ fn special_searches(series: &SeriesSearchInfo, episodes: &[EpisodeView]) -> Vec<
     searches
 }
 
-/// The series' title first, then its alternate titles.
-fn scene_titles(series: &SeriesSearchInfo) -> Vec<String> {
+/// The series' title first, then its alternate titles, then the scene's
+/// names for `season` (XEM's, D79).
+fn scene_titles(series: &SeriesSearchInfo, season: Option<i32>) -> Vec<String> {
     let mut titles = vec![series.title.clone()];
-    for title in &series.alternate_titles {
+    let for_season = series
+        .season_titles
+        .iter()
+        .filter(|(title_season, _)| Some(*title_season) == season)
+        .map(|(_, title)| title);
+    for title in series.alternate_titles.iter().chain(for_season) {
         if !titles.iter().any(|known| known.eq_ignore_ascii_case(title)) {
             titles.push(title.clone());
         }
@@ -521,7 +527,35 @@ fn scene_titles(series: &SeriesSearchInfo) -> Vec<String> {
     titles
 }
 
+/// Upstream's `SeasonSceneTitles`: the scene's names for `season` that
+/// aren't the series' own title (anime season aliases).
+fn season_scene_titles(series: &SeriesSearchInfo, season: Option<i32>) -> Vec<String> {
+    let own = clean_scene_title(&series.title).to_lowercase();
+    let mut titles: Vec<String> = Vec::new();
+    for (title_season, title) in &series.season_titles {
+        if Some(*title_season) == season
+            && clean_scene_title(title).to_lowercase() != own
+            && !titles.iter().any(|known| known.eq_ignore_ascii_case(title))
+        {
+            titles.push(title.clone());
+        }
+    }
+    titles
+}
+
+/// The scene season a search asks for, if it asks for one.
+fn searched_season(kind: &SearchKind) -> Option<i32> {
+    match kind {
+        SearchKind::SingleEpisode { season, .. }
+        | SearchKind::Season { season }
+        | SearchKind::AnimeEpisode { season, .. }
+        | SearchKind::AnimeSeason { season, .. } => Some(*season),
+        _ => None,
+    }
+}
+
 pub fn criteria(series: &SeriesSearchInfo, kind: SearchKind) -> SearchCriteria {
+    let season = searched_season(&kind);
     SearchCriteria {
         series: SeriesIds {
             tvdb_id: series.tvdb_id.unwrap_or(0),
@@ -531,8 +565,8 @@ pub fn criteria(series: &SeriesSearchInfo, kind: SearchKind) -> SearchCriteria {
             tmdb_id: series.tmdb_id.unwrap_or(0),
         },
         is_anime: series.series_type == SeriesType::Anime,
-        scene_titles: scene_titles(series),
-        season_scene_titles: Vec::new(),
+        scene_titles: scene_titles(series, season),
+        season_scene_titles: season_scene_titles(series, season),
         kind,
     }
 }

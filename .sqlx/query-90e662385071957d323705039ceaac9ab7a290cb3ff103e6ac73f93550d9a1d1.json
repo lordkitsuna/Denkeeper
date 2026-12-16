@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT s.id, s.title, s.series_type AS \"series_type: SeriesType\",\n               s.quality_profile_id, COALESCE(s.runtime, 0) AS \"runtime!\", s.monitored,\n               s.original_language, s.year,\n               array(SELECT t.tag_id FROM series_tags t WHERE t.series_id = s.id ORDER BY t.tag_id) AS \"tags!\",\n               array(SELECT a.title FROM alternate_titles a WHERE a.series_id = s.id ORDER BY a.id) AS \"alternate_titles!\",\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tmdb') AS tmdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvrage') AS tvrage_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvmaze') AS tvmaze_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'imdb') AS imdb_id\n        FROM series s\n        WHERE s.id = $1\n        ",
+  "query": "\n        SELECT s.id, s.title, s.series_type AS \"series_type: SeriesType\",\n               s.quality_profile_id, COALESCE(s.runtime, 0) AS \"runtime!\", s.monitored,\n               s.original_language, s.year,\n               array(SELECT t.tag_id FROM series_tags t WHERE t.series_id = s.id ORDER BY t.tag_id) AS \"tags!\",\n               array(SELECT a.title FROM alternate_titles a\n                     WHERE a.series_id = s.id AND a.scene_season_number IS NULL ORDER BY a.id) AS \"alternate_titles!\",\n               array(SELECT a.scene_season_number FROM alternate_titles a\n                     WHERE a.series_id = s.id AND a.scene_season_number IS NOT NULL ORDER BY a.id) AS \"season_title_seasons!: Vec<i32>\",\n               array(SELECT a.title FROM alternate_titles a\n                     WHERE a.series_id = s.id AND a.scene_season_number IS NOT NULL ORDER BY a.id) AS \"season_titles!\",\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvdb') AS tvdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tmdb') AS tmdb_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvrage') AS tvrage_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'tvmaze') AS tvmaze_id,\n               (SELECT x.external_id FROM series_external_ids x WHERE x.series_id = s.id AND x.provider = 'imdb') AS imdb_id\n        FROM series s\n        WHERE s.id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -100,30 +100,42 @@
       },
       {
         "ordinal": 10,
+        "name": "season_title_seasons!: Vec<i32>",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "season_titles!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
         "name": "tvdb_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 11,
+        "ordinal": 13,
         "name": "tmdb_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 12,
+        "ordinal": 14,
         "name": "tvrage_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 13,
+        "ordinal": 15,
         "name": "tvmaze_id",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 14,
+        "ordinal": 16,
         "name": "imdb_id",
         "type_info": "Text",
         "origin": "Expression"
@@ -149,8 +161,10 @@
       null,
       null,
       null,
+      null,
+      null,
       null
     ]
   },
-  "hash": "335921cf5a57a62e15942d68914eb8379dab69997bffa8c007fc70cd0be445de"
+  "hash": "90e662385071957d323705039ceaac9ab7a290cb3ff103e6ac73f93550d9a1d1"
 }

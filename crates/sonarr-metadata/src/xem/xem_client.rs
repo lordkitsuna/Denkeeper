@@ -3,7 +3,8 @@
 // Ported from Sonarr's XemProxy.cs and XemService.cs
 // (Copyright (c) Team Sonarr, GPLv3).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -75,6 +76,20 @@ struct RawMapping {
     tvdb: Option<XemNumbers>,
 }
 
+/// A name the scene uses for a series (upstream's XEM `SceneMapping`):
+/// for one scene season, or every season (`None`; XEM's -1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XemName {
+    pub title: String,
+    pub season: Option<i32>,
+}
+
+/// Every series' names, by TVDB id.
+pub type XemNames = Arc<HashMap<i32, Vec<XemName>>>;
+
+/// TheXEM's Fate/Zero, whose later "seasons" upstream ignores.
+const FATE_ZERO: i32 = 79151;
+
 /// A client for TheXEM. Cheap to share behind an `Arc`.
 #[derive(Debug)]
 pub struct XemClient {
@@ -82,6 +97,8 @@ pub struct XemClient {
     base_url: String,
     /// TVDB ids XEM maps, and when they were fetched.
     mapped: Mutex<Option<(Instant, HashSet<i32>)>>,
+    /// Every series' scene names, and when they were fetched.
+    names: Mutex<Option<(Instant, XemNames)>>,
 }
 
 impl XemClient {
@@ -108,6 +125,7 @@ impl XemClient {
             http,
             base_url: base_url.trim_end_matches('/').to_owned(),
             mapped: Mutex::new(None),
+            names: Mutex::new(None),
         })
     }
 
@@ -223,5 +241,81 @@ impl XemClient {
                 })
             })
             .collect())
+    }
+
+    /// Upstream's `GetSceneTvdbNames`: `/allNames?seasonNumbers=1`, every
+    /// series' names with their scene season.
+    ///
+    /// # Errors
+    /// XEM can't be reached or answers with a failure.
+    pub async fn all_names(&self) -> Result<HashMap<i32, Vec<XemName>>, XemError> {
+        let result: XemResult<HashMap<String, Vec<Value>>> = self
+            .get("/allNames", &[("seasonNumbers", "1".to_owned())])
+            .await?;
+        let mut all = HashMap::new();
+        for (id, entries) in result.data.unwrap_or_default() {
+            let Ok(tvdb_id) = id.parse::<i32>() else {
+                continue;
+            };
+            let mut names = Vec::new();
+            for entry in entries {
+                let pairs: Vec<(String, Option<i64>)> = match entry {
+                    Value::Object(object) => object
+                        .into_iter()
+                        .map(|(title, season)| {
+                            let season = season
+                                .as_i64()
+                                .or_else(|| season.as_str().and_then(|text| text.parse().ok()));
+                            (title, season)
+                        })
+                        .collect(),
+                    Value::String(title) => vec![(title, Some(-1))],
+                    _ => Vec::new(),
+                };
+                for (title, season) in pairs {
+                    // Upstream skips names whose season isn't a number.
+                    let Some(season) = season.and_then(|season| i32::try_from(season).ok()) else {
+                        continue;
+                    };
+                    if tvdb_id == FATE_ZERO && season > 1 {
+                        continue;
+                    }
+                    names.push(XemName {
+                        title,
+                        season: (season >= 0).then_some(season),
+                    });
+                }
+            }
+            all.insert(tvdb_id, names);
+        }
+        Ok(all)
+    }
+
+    /// The names, from the cache when under three hours old (upstream
+    /// refreshes its scene mappings every three hours). A failed fetch
+    /// keeps the old names, and is logged; `None` when there never were
+    /// any.
+    pub async fn names(&self) -> Option<XemNames> {
+        let mut names = self.names.lock().await;
+        if let Some((fetched, all)) = names.as_ref()
+            && fetched.elapsed() < MAPPED_FOR
+        {
+            return Some(Arc::clone(all));
+        }
+        match self.all_names().await {
+            Ok(all) => {
+                let all = Arc::new(all);
+                *names = Some((Instant::now(), Arc::clone(&all)));
+                Some(all)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "failed to update the XEM scene names");
+                let kept = names.as_ref().map(|(_, all)| Arc::clone(all));
+                if let Some(kept) = &kept {
+                    *names = Some((Instant::now(), Arc::clone(kept)));
+                }
+                kept
+            }
+        }
     }
 }

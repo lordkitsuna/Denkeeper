@@ -1315,3 +1315,9 @@ XEM dropping the series.
 Episode and season searches use XEM's scene numbers where there are some
 (D78). Tests: episode searches (standard and anime) by scene numbers or
 the display ones, and a season XEM splits searched per scene season.
+
+## 2026-12-15: XEM scene names (cloud session)
+XEM's names become the series' alternate titles, used by matching and
+searches and shown by the API (D79). Tests: names from a fake XEM stored
+with their seasons, a season's name in that season's searches only, and
+the API with a release parsed under a season's name.
