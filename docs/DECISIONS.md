@@ -653,6 +653,22 @@ query and the `denkeeper-series-index` cookie; the menu's form posts to
   `episodeFileQualities` are left out: the series resource leaves them
   empty here.
 
+## D112. Series details: files, seasons and links (2026-12-16)
+Step 18c1. The details page reads `/api/v5/episodefile?seriesId=` and
+shows each episode's file as upstream's `EpisodeStatus` does: a quality
+badge (amber when `qualityCutoffNotMet`), with the languages, release
+group, formats and relative path in its title. A Size column shows too
+(upstream hides it by default; the owner's audit asked for it).
+- Seasons fold (`<details>`), open at first as upstream's
+  `SeriesDetailsSeason`: a season other than specials with an episode
+  airing after 30 days ago, or with no dated episode. TMDB gives dates
+  only, so the air date counts where upstream reads `airDateUtc`.
+  Each season shows its files' size.
+- The header adds certification, TMDB's rating (when it has votes),
+  tags, alternate titles (folded) and upstream's `SeriesDetailsLinks`
+  for the ids the series has (TheTVDB, TV Maze, IMDb, Trakt, MDBList,
+  TMDB).
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

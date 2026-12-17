@@ -34,7 +34,9 @@
         {% if series.year > 0 %}<li>{{ series.year }}</li>{% endif %}
         {% if series.runtime > 0 %}<li>{{ series.runtime }} min</li>{% endif %}
         {% if let Some(network) = series.network %}<li>{{ network }}</li>{% endif %}
+        {% if let Some(certification) = series.certification %}{% if !certification.is_empty() %}<li>{{ certification }}</li>{% endif %}{% endif %}
         <li>{{ status }}</li>
+        {% if !rating.is_empty() %}<li title="TMDB rating">&#9733; {{ rating }}</li>{% endif %}
         {% if !series.genres.is_empty() %}<li>{{ series.genres.join(", ") }}</li>{% endif %}
       </ul>
       <dl class="labels">
@@ -43,7 +45,15 @@
         <div><dt>Series Type</dt><dd>{{ series_type }}</dd></div>
         <div><dt>Episodes</dt><dd>{{ series.statistics.episode_file_count }} / {{ series.statistics.episode_count }}</dd></div>
         <div><dt>Size</dt><dd>{{ size }}</dd></div>
+        {% if !tags.is_empty() %}<div><dt>Tags</dt><dd>{% for tag in tags %}<span class="badge info">{{ tag }}</span> {% endfor %}</dd></div>{% endif %}
+        {% if !links.is_empty() %}<div><dt>Links</dt><dd class="series-links">{% for (link_name, link_url) in links %}<a href="{{ link_url }}" rel="noreferrer noopener" target="_blank">{{ link_name }}</a>{% endfor %}</dd></div>{% endif %}
       </dl>
+      {% if !alternate_titles.is_empty() %}
+      <details class="alternate-titles">
+        <summary>Alternate titles ({{ alternate_titles.len() }})</summary>
+        <ul>{% for alternate in alternate_titles %}<li>{{ alternate }}</li>{% endfor %}</ul>
+      </details>
+      {% endif %}
       {% if let Some(overview) = series.overview %}
       <p class="overview">{{ overview }}</p>
       {% endif %}
@@ -51,27 +61,28 @@
   </section>
 
   {% for season in seasons %}
-  <section class="season" id="season-{{ season.number }}">
-    <header class="season-header">
+  <details class="season" id="season-{{ season.number }}"{% if season.expanded %} open{% endif %}>
+    <summary class="season-header">
       <form action="{{ here }}/season/{{ season.number }}/monitor" method="post">
         <input type="hidden" name="monitored" value="{% if season.monitored %}false{% else %}true{% endif %}">
         <button class="monitor-toggle{% if season.monitored %} on{% endif %}" type="submit" aria-label="{% if season.monitored %}Unmonitor{% else %}Monitor{% endif %} {{ season.title }}"></button>
       </form>
       <h2>{{ season.title }}</h2>
       <span class="count">{{ season.with_files }} / {{ season.total }}</span>
+      {% if season.with_files > 0 %}<span class="muted">{{ season.size }}</span>{% endif %}
       <form class="push-right" action="{{ here }}/command" method="post">
         <input type="hidden" name="name" value="SeasonSearch">
         <input type="hidden" name="seasonNumber" value="{{ season.number }}">
         <button class="tool-button" type="submit">Search Season</button>
       </form>
-    </header>
+    </summary>
     {% if season.episodes.is_empty() %}
     <p class="muted">No episodes.</p>
     {% else %}
     <div class="table-scroll">
     <table class="list episodes">
       <thead>
-        <tr><th></th><th class="numeric">#</th><th>Title</th><th>Air Date</th><th>Status</th><th></th></tr>
+        <tr><th></th><th class="numeric">#</th><th>Title</th><th>Air Date</th><th class="numeric hide-small">Size</th><th>Status</th><th></th></tr>
       </thead>
       <tbody>
         {% for episode in season.episodes %}
@@ -85,7 +96,8 @@
           <td class="numeric">{{ episode.number }}</td>
           <td>{{ episode.title }}</td>
           <td>{{ episode.air_date }}</td>
-          <td><span class="episode-state {{ episode.state }}">{{ episode.state_label }}</span></td>
+          <td class="numeric hide-small">{% if let Some(file) = episode.file %}{{ file.size }}{% endif %}</td>
+          <td>{% if let Some(file) = episode.file %}<span class="badge {% if file.cutoff_not_met %}warning{% else %}success{% endif %}" title="{{ file.details }}{% if file.cutoff_not_met %}&#10;Below the profile's cutoff{% endif %}">{{ file.quality }}</span>{% else %}<span class="episode-state {{ episode.state }}">{{ episode.state_label }}</span>{% endif %}</td>
           <td class="narrow">
             <form action="{{ here }}/command" method="post">
               <input type="hidden" name="name" value="EpisodeSearch">
@@ -99,7 +111,7 @@
     </table>
     </div>
     {% endif %}
-  </section>
+  </details>
   {% endfor %}
 </div>
 {% endblock %}

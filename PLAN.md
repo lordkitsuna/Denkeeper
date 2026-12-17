@@ -1018,10 +1018,13 @@ reference commit. Each part is its own PR:
 - 18b3 (D111): the series table's column options (which columns show, and
   upstream's other columns: type, previous airing, added, latest season,
   year, path, genres, rating, certification, release groups, tags).
-- 18c: series details: each episode's file (quality, size, languages,
-  formats), episode details (summary, file, history), interactive search
-  per episode and season, series history, Preview Rename per season,
-  collapsible seasons, tags, alternate titles, genres, ratings and links.
+- 18c1 (D112): series details: each episode's file (quality, size;
+  languages, release group and formats on hover), collapsible seasons
+  with their size, tags, alternate titles, certification, rating and
+  links.
+- 18c2: episode details (summary, file, history), series history and
+  Preview Rename per season.
+- 18c3: interactive search per episode and season.
 - 18d: select mode on the series index: bulk edit, delete, organize,
   tags (`/series/editor`, D52) and Season Pass.
 - 18e: the calendar: Month, Day, Forecast and Agenda views beside the
