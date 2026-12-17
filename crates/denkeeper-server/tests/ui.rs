@@ -826,6 +826,68 @@ async fn the_series_index_views_filters_and_sorts(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_series_table_columns_can_be_chosen(pool: PgPool) {
+    setup(&pool).await;
+    add_series(&pool, "Zebra Show", true).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+
+    let head = |body: &str| {
+        let start = body.find("<thead>").expect("a table");
+        body[start..body[start..].find("</thead>").unwrap() + start].to_owned()
+    };
+    let page = signed_in(&app, "GET", "/series", &cookie, None).await;
+    let columns = head(&page.body);
+    assert!(columns.contains("Size on Disk") && !columns.contains("Path"));
+    assert!(
+        page.body.contains(r#"name="col" value="path">"#),
+        "offered, off"
+    );
+
+    let form =
+        "options=view%3Dtable%26filter%3Dmonitored%26sort%3Dyear%26dir%3Ddesc&col=path&col=network";
+    let reply = signed_in(&app, "POST", "/series/columns", &cookie, Some(form)).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let back = reply.location.unwrap();
+    assert_eq!(
+        back, "/series?view=table&filter=monitored&sort=year&dir=desc&cols=network,path",
+        "the other options kept"
+    );
+    let page = signed_in(&app, "GET", &back, &cookie, None).await;
+    let columns = head(&page.body);
+    assert!(
+        columns.contains(">Path</a>"),
+        "a sortable header: {columns}"
+    );
+    assert!(
+        page.body.contains("<td>/tv/Zebra Show</td>"),
+        "{}",
+        page.body
+    );
+    assert!(!columns.contains("Size on Disk"), "turned off");
+    assert!(
+        page.set_cookie
+            .iter()
+            .any(|value| value.contains("cols=network,path")),
+        "kept for next time"
+    );
+
+    // None at all leaves the title.
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/series/columns",
+        &cookie,
+        Some("options=view%3Dtable"),
+    )
+    .await;
+    let back = reply.location.unwrap();
+    assert!(back.ends_with("&cols="), "{back}");
+    let page = signed_in(&app, "GET", &back, &cookie, None).await;
+    assert!(page.body.contains("Zebra Show") && !head(&page.body).contains("Network"));
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_custom_filters_are_built_and_applied(pool: PgPool) {
     setup(&pool).await;
     add_series(&pool, "Zebra Show", true).await;

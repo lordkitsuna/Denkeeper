@@ -636,6 +636,23 @@ from the `custom_filters` table (migration 54): `type`, `label` and
   `episodeFileQualities` and `originalLanguage`, which the series
   resource leaves empty here.
 
+## D111. The series table's columns (2026-12-16)
+Step 18b3. The table's Options menu turns upstream's columns on and off
+(`Column` in `ui/series_index_options.rs`, upstream's order); the title
+and status always show. The choice rides with the other options as
+`cols=` (comma-separated keys, left out when it is the default) in the
+query and the `denkeeper-series-index` cookie; the menu's form posts to
+`POST /series/columns`, which redirects back with it.
+- The default stays the table the owner kept (network, quality profile,
+  next airing, seasons, episodes, size on disk); upstream hides size.
+- Columns with one of the index's sort keys sort from their header;
+  the rest (type, country, season folder, latest season, genres,
+  certification, release groups, tags, scene numbering, monitor new
+  seasons) have plain headers. No reordering (upstream drags them).
+- Upstream's `originalLanguage`, `releaseTypes` and
+  `episodeFileQualities` are left out: the series resource leaves them
+  empty here.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

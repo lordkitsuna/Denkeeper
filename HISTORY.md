@@ -1530,3 +1530,9 @@ predicates) and their builder (`ui/series_filter_pages.rs`,
 `/series/filters`). Tests: the API against the spec, the predicates and
 the builder's value reading (unit), and a filter built, applied, edited
 and deleted through the pages. Column options moved to 18b3.
+
+## 2026-12-16: The series table's columns
+Step 18b3 (D111): `Column` and `Columns` in `ui/series_index_options.rs`,
+the cells in `series_index_page.rs`, the table's Options menu and
+`POST /series/columns`. Tests: the columns read and written back (unit),
+and chosen through the page with the other options and the cookie kept.

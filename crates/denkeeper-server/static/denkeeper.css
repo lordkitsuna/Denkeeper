@@ -619,3 +619,10 @@ table.list td select { height: 30px; max-width: 220px; padding: 0 6px; border: 1
 .filter-row { display: grid; grid-template-columns: minmax(10rem, 1fr) minmax(10rem, 1fr) minmax(12rem, 2fr); gap: 0.5rem; }
 .filter-rows > .button { justify-self: start; }
 @media (max-width: 40rem) { .filter-row { grid-template-columns: 1fr; } }
+
+/* Series table column options (D111). */
+.column-options { width: 240px; max-height: 70vh; overflow-y: auto; gap: 6px; }
+.column-options fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 2px; }
+.column-options legend { font-weight: 600; padding: 4px 10px; }
+.column-options label { display: flex; gap: 8px; align-items: center; padding: 4px 10px; cursor: pointer; }
+.column-options .button { margin: 4px 10px; }
