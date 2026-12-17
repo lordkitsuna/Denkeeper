@@ -972,7 +972,7 @@ its own PR, in this order:
     profiles through `/api/v3` and Settings > Movies.
   - 17d2 (D104): movie custom formats (Radarr's conditions, edition and
     year included) and the profiles' format scores.
-  - 17d3: movie delay and release profiles.
+  - 17d3 (D105): movie delay and release profiles.
 - 17e: the movie parser: Radarr's `Parser` ported with its test cases
   beside the shows' (title, year, edition, IMDb/TMDB ids), and matching
   a release to a movie.

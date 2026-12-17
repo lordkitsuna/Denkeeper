@@ -87,6 +87,9 @@ pub struct TagUsage {
     pub series_ids: Vec<i32>,
     /// Movies with the tag (D98): tags are shared by both libraries.
     pub movie_ids: Vec<i32>,
+    /// The movies' delay and release profiles (D105).
+    pub movie_delay_profile_ids: Vec<i32>,
+    pub movie_release_profile_ids: Vec<i32>,
 }
 
 impl TagUsage {
@@ -100,7 +103,9 @@ impl TagUsage {
             && self.indexer_ids.is_empty()
             && self.download_client_ids.is_empty()
             && self.series_ids.is_empty()
-            && self.movie_ids.is_empty())
+            && self.movie_ids.is_empty()
+            && self.movie_delay_profile_ids.is_empty()
+            && self.movie_release_profile_ids.is_empty())
     }
 }
 
@@ -129,7 +134,11 @@ pub async fn tag_usage(pool: &PgPool) -> Result<Vec<TagUsage>, sqlx::Error> {
                array(SELECT series_id FROM series_tags x WHERE x.tag_id = t.id
                      ORDER BY 1) AS "series_ids!",
                array(SELECT movie_id FROM movie_tags x WHERE x.tag_id = t.id
-                     ORDER BY 1) AS "movie_ids!"
+                     ORDER BY 1) AS "movie_ids!",
+               array(SELECT delay_profile_id FROM movie_delay_profile_tags x
+                     WHERE x.tag_id = t.id ORDER BY 1) AS "movie_delay_profile_ids!",
+               array(SELECT release_profile_id FROM movie_release_profile_tags x
+                     WHERE x.tag_id = t.id ORDER BY 1) AS "movie_release_profile_ids!"
         FROM tags t ORDER BY t.id
         "#
     )

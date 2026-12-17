@@ -1487,3 +1487,10 @@ condition kinds (Edition, Quality Modifier, Year; its sources and
 indexer flags), `/api/v3/customformat`, movie profile format scores,
 Settings > Movies > Custom Formats. Tests: the conditions, the routes
 against Radarr's spec, and the pages.
+
+## 2026-12-16: Movie delay and release profiles (cloud session)
+Step 17d3 (D105): the movies' delay and release profile tables
+(migration 53), `/api/v3/delayprofile` and `/api/v3/releaseprofile`,
+the tags' details counting them, and their sections and forms under
+Settings > Movies > Profiles. Tests: the routes against Radarr's spec
+and the pages.

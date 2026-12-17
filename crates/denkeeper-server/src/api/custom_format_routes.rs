@@ -11,9 +11,10 @@ use denkeeper_api::{
     CustomFormatSpecificationSchema, FieldResource, SelectOptionResource, ValidationFailure,
 };
 use denkeeper_db::profiles::{self, SaveFormatError};
+use denkeeper_profiles::Library::{self, Movies, Series};
 use denkeeper_profiles::custom_format::{
-    Condition, CustomFormat, FormatLibrary, PRESETS, Pattern, Specification, StoredSpecification,
-    fields_of, movie_fields_of,
+    Condition, CustomFormat, PRESETS, Pattern, Specification, StoredSpecification, fields_of,
+    movie_fields_of,
 };
 use serde_json::{Map, Value, json};
 
@@ -24,9 +25,7 @@ use crate::api::series_edit::read_body;
 const INFO_LINK: &str = "https://wiki.servarr.com/sonarr/settings#custom-formats-2";
 const MOVIE_INFO_LINK: &str = "https://wiki.servarr.com/radarr/settings#custom-formats-2";
 
-use FormatLibrary::{Movies, Series};
-
-fn api_path(library: FormatLibrary) -> &'static str {
+fn api_path(library: Library) -> &'static str {
     match library {
         Series => "/api/v5",
         Movies => "/api/v3",
@@ -35,10 +34,7 @@ fn api_path(library: FormatLibrary) -> &'static str {
 
 /// One condition in upstream's schema shape; `stored` holds its values (an
 /// empty schema entry has none).
-fn schema_of(
-    stored: &StoredSpecification,
-    library: FormatLibrary,
-) -> CustomFormatSpecificationSchema {
+fn schema_of(stored: &StoredSpecification, library: Library) -> CustomFormatSpecificationSchema {
     let implementation_name = library
         .implementations()
         .iter()
@@ -109,7 +105,7 @@ fn schema_of(
     }
 }
 
-fn resource(format: &CustomFormat, library: FormatLibrary) -> CustomFormatResource {
+fn resource(format: &CustomFormat, library: Library) -> CustomFormatResource {
     CustomFormatResource {
         id: format.id,
         name: format.name.clone(),
@@ -124,7 +120,7 @@ fn resource(format: &CustomFormat, library: FormatLibrary) -> CustomFormatResour
 
 async fn list_in(
     api: &ApiState,
-    library: FormatLibrary,
+    library: Library,
 ) -> Result<Json<Vec<CustomFormatResource>>, ApiError> {
     let formats = profiles::formats_in(&api.pool, library).await?;
     Ok(Json(
@@ -149,7 +145,7 @@ pub async fn list_movie(
 
 async fn get_in(
     api: &ApiState,
-    library: FormatLibrary,
+    library: Library,
     id: i32,
 ) -> Result<Json<CustomFormatResource>, ApiError> {
     let format = profiles::format_in(&api.pool, library, id)
@@ -188,7 +184,7 @@ pub async fn schema_movie(
 
 async fn schema_in(
     api: &ApiState,
-    library: FormatLibrary,
+    library: Library,
 ) -> Result<Json<Vec<CustomFormatSpecificationSchema>>, ApiError> {
     let formats = profiles::formats_in(&api.pool, library).await?;
     let mut presets: Vec<StoredSpecification> = PRESETS
@@ -249,7 +245,7 @@ fn failure(property: &str, code: &str, message: &str, attempted: Value) -> ApiEr
 fn valid_format(
     request: &CustomFormatRequest,
     id: i32,
-    library: FormatLibrary,
+    library: Library,
 ) -> Result<CustomFormat, ApiError> {
     let name = request.name.clone().unwrap_or_default();
     if name.trim().is_empty() {
@@ -340,7 +336,7 @@ fn save_error(error: SaveFormatError, name: &str) -> ApiError {
 
 async fn create_in(
     api: &ApiState,
-    library: FormatLibrary,
+    library: Library,
     headers: &HeaderMap,
     body: &Bytes,
 ) -> Result<Response, ApiError> {
@@ -380,7 +376,7 @@ pub async fn create_movie(
 
 async fn update_in(
     api: &ApiState,
-    library: FormatLibrary,
+    library: Library,
     id: i32,
     headers: &HeaderMap,
     body: &Bytes,
@@ -438,7 +434,7 @@ pub async fn delete_movie(
 
 async fn bulk_update_in(
     api: &ApiState,
-    library: FormatLibrary,
+    library: Library,
     headers: &HeaderMap,
     body: &Bytes,
 ) -> Result<Json<Vec<CustomFormatResource>>, ApiError> {

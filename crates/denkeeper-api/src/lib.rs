@@ -93,7 +93,10 @@ pub use quality_profile_resource::{
 pub use queue_resource::{
     QueueResource, QueueSeasonResource, QueueStatusResource, StatusMessageResource, time_span,
 };
-pub use release_profile_resource::{ReleaseProfileRequest, ReleaseProfileResource};
+pub use release_profile_resource::{
+    MovieReleaseProfileRequest, MovieReleaseProfileResource, ReleaseProfileRequest,
+    ReleaseProfileResource, parse_terms,
+};
 pub use release_resource::{
     DownloadRejectionResource, OverrideReleaseResource, ReleaseDecisionResource,
     ReleaseEpisodeResource, ReleaseGrabResource, ReleaseHistoryResource, ReleaseInfoResource,

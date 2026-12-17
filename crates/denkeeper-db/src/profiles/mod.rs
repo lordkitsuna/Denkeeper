@@ -2,7 +2,7 @@
 //! delay profiles (D38) and release profiles (D40).
 
 mod custom_format;
-mod delay_profile;
+pub(crate) mod delay_profile;
 mod quality_definition;
 mod quality_profile;
 mod release_profile;

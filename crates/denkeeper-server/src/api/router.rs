@@ -16,11 +16,12 @@ use crate::api::{
     client_settings_routes, command_routes, custom_format_routes, delay_profile_routes,
     episode_file_routes, episode_routes, filesystem_routes, general_settings_routes, health_routes,
     history_routes, import_list_exclusion_routes, import_list_settings_routes, language_routes,
-    log_routes, manual_import_routes, media_cover_routes, media_management_routes, movie_routes,
-    naming_routes, parse_routes, provider_routes, quality_routes, queue_routes, radarr_routes,
-    release_profile_routes, release_push, release_routes, remote_path_mapping_routes,
-    rename_routes, root_folder_routes, series_add, series_edit, series_editor_routes,
-    series_routes, system_routes, tag_routes, ui_settings_routes, wanted_routes,
+    log_routes, manual_import_routes, media_cover_routes, media_management_routes,
+    movie_release_profile_routes, movie_routes, naming_routes, parse_routes, provider_routes,
+    quality_routes, queue_routes, radarr_routes, release_profile_routes, release_push,
+    release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes, series_add,
+    series_edit, series_editor_routes, series_routes, system_routes, tag_routes,
+    ui_settings_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -121,6 +122,31 @@ fn radarr_router() -> Router<ApiState> {
         .route(
             "/api/v3/qualitydefinition",
             routing::get(radarr_routes::list_definitions),
+        )
+        .route(
+            "/api/v3/delayprofile",
+            routing::get(delay_profile_routes::list_movie).post(delay_profile_routes::create_movie),
+        )
+        .route(
+            "/api/v3/delayprofile/reorder/{id}",
+            routing::put(delay_profile_routes::reorder_movie),
+        )
+        .route(
+            "/api/v3/delayprofile/{id}",
+            routing::get(delay_profile_routes::get_movie)
+                .put(delay_profile_routes::update_movie)
+                .delete(delay_profile_routes::delete_movie),
+        )
+        .route(
+            "/api/v3/releaseprofile",
+            routing::get(movie_release_profile_routes::list)
+                .post(movie_release_profile_routes::create),
+        )
+        .route(
+            "/api/v3/releaseprofile/{id}",
+            routing::get(movie_release_profile_routes::get)
+                .put(movie_release_profile_routes::update)
+                .delete(movie_release_profile_routes::delete),
         )
         .route(
             "/api/v3/customformat",

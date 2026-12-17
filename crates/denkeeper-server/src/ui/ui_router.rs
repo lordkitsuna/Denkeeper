@@ -444,6 +444,42 @@ pub fn router(ui: UiState) -> Router {
             routing::post(custom_format_pages::delete),
         )
         .route(
+            "/settings/movies/profiles/delay/new",
+            routing::get(delay_profile_pages::new_movie_delay_profile),
+        )
+        .route(
+            "/settings/movies/profiles/delay/save",
+            routing::post(delay_profile_pages::save_movie_delay_profile),
+        )
+        .route(
+            "/settings/movies/profiles/delay/{id}",
+            routing::get(delay_profile_pages::edit_movie_delay_profile),
+        )
+        .route(
+            "/settings/movies/profiles/delay/{id}/delete",
+            routing::post(delay_profile_pages::delete_movie_delay_profile),
+        )
+        .route(
+            "/settings/movies/profiles/release/new",
+            routing::get(release_profile_pages::new_movie_release_profile),
+        )
+        .route(
+            "/settings/movies/profiles/release/save",
+            routing::post(release_profile_pages::save_movie_release_profile),
+        )
+        .route(
+            "/settings/movies/profiles/release/{id}",
+            routing::get(release_profile_pages::edit_movie_release_profile),
+        )
+        .route(
+            "/settings/movies/profiles/release/{id}/delete",
+            routing::post(release_profile_pages::delete_movie_release_profile),
+        )
+        .route(
+            "/settings/movies/profiles/delay/{id}/{direction}",
+            routing::post(delay_profile_pages::move_movie_delay_profile),
+        )
+        .route(
             "/settings/movies/customformats",
             routing::get(custom_format_pages::movie_list),
         )

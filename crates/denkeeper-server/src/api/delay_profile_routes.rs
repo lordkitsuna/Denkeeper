@@ -1,4 +1,5 @@
-//! `/api/v5/delayprofile` (upstream's v5 `DelayProfileController`; D38).
+//! `/api/v5/delayprofile` (upstream's v5 `DelayProfileController`; D38),
+//! and Radarr's `/api/v3/delayprofile` on the movies' own (D105).
 
 use axum::Json;
 use axum::body::Bytes;
@@ -6,13 +7,36 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use denkeeper_api::{DelayProfileRequest, DelayProfileResource, ValidationFailure};
+use denkeeper_db::movies;
 use denkeeper_db::profiles::{self, DEFAULT_DELAY_PROFILE, DelayProfile, SaveDelayProfileError};
+use denkeeper_profiles::Library::{self, Movies, Series};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::series_edit::read_body;
+
+async fn all(api: &ApiState, library: Library) -> Result<Vec<DelayProfile>, ApiError> {
+    Ok(match library {
+        Series => profiles::delay_profiles(&api.pool).await?,
+        Movies => movies::movie_delay_profiles(&api.pool).await?,
+    })
+}
+
+async fn one(api: &ApiState, library: Library, id: i32) -> Result<Option<DelayProfile>, ApiError> {
+    Ok(match library {
+        Series => profiles::delay_profile(&api.pool, id).await?,
+        Movies => movies::movie_delay_profile(&api.pool, id).await?,
+    })
+}
+
+fn api_path(library: Library) -> &'static str {
+    match library {
+        Series => "/api/v5",
+        Movies => "/api/v3",
+    }
+}
 
 fn resource(profile: &DelayProfile) -> DelayProfileResource {
     DelayProfileResource {
@@ -34,6 +58,7 @@ fn resource(profile: &DelayProfile) -> DelayProfileResource {
 /// (0 for a new one).
 async fn validate(
     api: &ApiState,
+    library: Library,
     id: i32,
     request: &DelayProfileRequest,
 ) -> Result<DelayProfile, ApiError> {
@@ -53,7 +78,7 @@ async fn validate(
         ));
     }
     if !tags.is_empty()
-        && profiles::delay_profiles(&api.pool)
+        && all(api, library)
             .await?
             .iter()
             .any(|other| other.id != id && other.tags.iter().any(|tag| tags.contains(tag)))
@@ -120,31 +145,73 @@ fn save_error(error: SaveDelayProfileError) -> ApiError {
     }
 }
 
-async fn stored(api: &ApiState, id: i32) -> Result<DelayProfileResource, ApiError> {
-    profiles::delay_profile(&api.pool, id)
+async fn stored(
+    api: &ApiState,
+    library: Library,
+    id: i32,
+) -> Result<DelayProfileResource, ApiError> {
+    one(api, library, id)
         .await?
         .as_ref()
         .map(resource)
         .ok_or(ApiError::NotFound)
 }
 
+async fn list_in(
+    api: &ApiState,
+    library: Library,
+) -> Result<Json<Vec<DelayProfileResource>>, ApiError> {
+    Ok(Json(
+        all(api, library).await?.iter().map(resource).collect(),
+    ))
+}
+
 pub async fn list(
     State(api): State<ApiState>,
 ) -> Result<Json<Vec<DelayProfileResource>>, ApiError> {
-    Ok(Json(
-        profiles::delay_profiles(&api.pool)
-            .await?
-            .iter()
-            .map(resource)
-            .collect(),
-    ))
+    list_in(&api, Series).await
+}
+
+pub async fn list_movie(
+    State(api): State<ApiState>,
+) -> Result<Json<Vec<DelayProfileResource>>, ApiError> {
+    list_in(&api, Movies).await
 }
 
 pub async fn get(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
 ) -> Result<Json<DelayProfileResource>, ApiError> {
-    Ok(Json(stored(&api, id).await?))
+    Ok(Json(stored(&api, Series, id).await?))
+}
+
+pub async fn get_movie(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<DelayProfileResource>, ApiError> {
+    Ok(Json(stored(&api, Movies, id).await?))
+}
+
+async fn create_in(
+    api: &ApiState,
+    library: Library,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Result<Response, ApiError> {
+    let request: DelayProfileRequest = read_body(headers, body, "delay profile")?;
+    let profile = validate(api, library, 0, &request).await?;
+    let id = match library {
+        Series => profiles::insert_delay_profile(&api.pool, &profile).await,
+        Movies => movies::insert_movie_delay_profile(&api.pool, &profile).await,
+    }
+    .map_err(save_error)?;
+    let location = format!("{}{}/delayprofile/{id}", api.url_base, api_path(library));
+    Ok((
+        StatusCode::CREATED,
+        [(header::LOCATION, location)],
+        Json(stored(api, library, id).await?),
+    )
+        .into_response())
 }
 
 /// 201 with the new profile, ordered after the others.
@@ -153,18 +220,35 @@ pub async fn create(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let request: DelayProfileRequest = read_body(&headers, &body, "delay profile")?;
-    let profile = validate(&api, 0, &request).await?;
-    let id = profiles::insert_delay_profile(&api.pool, &profile)
-        .await
-        .map_err(save_error)?;
-    let location = format!("{}/api/v5/delayprofile/{id}", api.url_base);
-    Ok((
-        StatusCode::CREATED,
-        [(header::LOCATION, location)],
-        Json(stored(&api, id).await?),
-    )
-        .into_response())
+    create_in(&api, Series, &headers, &body).await
+}
+
+pub async fn create_movie(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    create_in(&api, Movies, &headers, &body).await
+}
+
+async fn update_in(
+    api: &ApiState,
+    library: Library,
+    id: i32,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Result<Response, ApiError> {
+    let request: DelayProfileRequest = read_body(headers, body, "delay profile")?;
+    let profile = validate(api, library, id, &request).await?;
+    let updated = match library {
+        Series => profiles::update_delay_profile(&api.pool, &profile).await,
+        Movies => movies::update_movie_delay_profile(&api.pool, &profile).await,
+    }
+    .map_err(save_error)?;
+    if !updated {
+        return Err(ApiError::NotFound);
+    }
+    Ok((StatusCode::ACCEPTED, Json(stored(api, library, id).await?)).into_response())
 }
 
 /// 202; the route's id names the profile.
@@ -174,15 +258,25 @@ pub async fn update(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let request: DelayProfileRequest = read_body(&headers, &body, "delay profile")?;
-    let profile = validate(&api, id, &request).await?;
-    if !profiles::update_delay_profile(&api.pool, &profile)
-        .await
-        .map_err(save_error)?
-    {
-        return Err(ApiError::NotFound);
+    update_in(&api, Series, id, &headers, &body).await
+}
+
+pub async fn update_movie(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    update_in(&api, Movies, id, &headers, &body).await
+}
+
+fn refuse_default(id: i32) -> Result<(), ApiError> {
+    if id == DEFAULT_DELAY_PROFILE {
+        return Err(ApiError::MethodNotAllowed(
+            "Cannot delete global delay profile".to_owned(),
+        ));
     }
-    Ok((StatusCode::ACCEPTED, Json(stored(&api, id).await?)).into_response())
+    Ok(())
 }
 
 /// 204; the default profile can't go (405).
@@ -190,18 +284,40 @@ pub async fn delete(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
 ) -> Result<StatusCode, ApiError> {
-    if id == DEFAULT_DELAY_PROFILE {
-        return Err(ApiError::MethodNotAllowed(
-            "Cannot delete global delay profile".to_owned(),
-        ));
-    }
+    refuse_default(id)?;
     profiles::delete_delay_profile(&api.pool, id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// 200, as Radarr; the default profile can't go (405).
+pub async fn delete_movie(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<StatusCode, ApiError> {
+    refuse_default(id)?;
+    movies::delete_movie_delay_profile(&api.pool, id).await?;
+    Ok(StatusCode::OK)
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ReorderQuery {
     after: Option<i32>,
+}
+
+async fn reorder_in(
+    api: &ApiState,
+    library: Library,
+    id: i32,
+    after: Option<i32>,
+) -> Result<Json<Vec<DelayProfileResource>>, ApiError> {
+    if one(api, library, id).await?.is_none() {
+        return Err(ApiError::NotFound);
+    }
+    let all = match library {
+        Series => profiles::reorder_delay_profiles(&api.pool, id, after).await?,
+        Movies => movies::reorder_movie_delay_profiles(&api.pool, id, after).await?,
+    };
+    Ok(Json(all.iter().map(resource).collect()))
 }
 
 /// Moves a profile after another (to the top without `after`); every
@@ -211,14 +327,13 @@ pub async fn reorder(
     Path(id): Path<i32>,
     Query(query): Query<ReorderQuery>,
 ) -> Result<Json<Vec<DelayProfileResource>>, ApiError> {
-    if profiles::delay_profile(&api.pool, id).await?.is_none() {
-        return Err(ApiError::NotFound);
-    }
-    Ok(Json(
-        profiles::reorder_delay_profiles(&api.pool, id, query.after)
-            .await?
-            .iter()
-            .map(resource)
-            .collect(),
-    ))
+    reorder_in(&api, Series, id, query.after).await
+}
+
+pub async fn reorder_movie(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    Query(query): Query<ReorderQuery>,
+) -> Result<Json<Vec<DelayProfileResource>>, ApiError> {
+    reorder_in(&api, Movies, id, query.after).await
 }

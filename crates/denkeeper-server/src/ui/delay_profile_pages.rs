@@ -1,5 +1,6 @@
 //! Delay profiles on `/settings/profiles` (D38), through
-//! `/api/v5/delayprofile` and `/api/v5/tag`. Upstream:
+//! `/api/v5/delayprofile` and `/api/v5/tag`, and the movies' on
+//! `/settings/movies/profiles` through `/api/v3/delayprofile` (D105). Upstream:
 //! `frontend/src/Settings/Profiles/Delay`. Tags are typed as labels; a
 //! new label becomes a tag when the profile is saved.
 
@@ -17,6 +18,7 @@ use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::profile_pages::{Library, MOVIES, SHOWS};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
@@ -79,8 +81,11 @@ pub(crate) async fn tag_labels(ui: &UiState) -> Result<HashMap<i64, String>, Api
         .collect())
 }
 
-async fn sorted_profiles(ui: &UiState) -> Result<Vec<Value>, ApiCallError> {
-    let mut profiles: Vec<Value> = ui.api().get("/api/v5/delayprofile").await?;
+async fn sorted_profiles(ui: &UiState, library: &Library) -> Result<Vec<Value>, ApiCallError> {
+    let mut profiles: Vec<Value> = ui
+        .api()
+        .get(&format!("{}/delayprofile", library.api))
+        .await?;
     profiles.sort_by_key(|profile| profile["order"].as_i64().unwrap_or(i64::MAX));
     Ok(profiles)
 }
@@ -89,8 +94,8 @@ async fn sorted_profiles(ui: &UiState) -> Result<Vec<Value>, ApiCallError> {
 ///
 /// # Errors
 /// The API's answer.
-pub async fn delay_rows(ui: &UiState) -> Result<Vec<DelayRow>, ApiCallError> {
-    let profiles = sorted_profiles(ui).await?;
+pub async fn delay_rows(ui: &UiState, library: &Library) -> Result<Vec<DelayRow>, ApiCallError> {
+    let profiles = sorted_profiles(ui, library).await?;
     let labels = tag_labels(ui).await?;
     let movable = profiles.iter().filter(|p| p["id"] != 1).count();
     let mut rows = Vec::with_capacity(profiles.len());
@@ -174,15 +179,16 @@ fn blank_profile() -> Value {
 async fn form(
     ui: &UiState,
     viewer: &Viewer,
+    library: &Library,
     profile: &Value,
     tags: String,
     errors: Vec<String>,
 ) -> Response {
     let id = profile["id"].as_i64().unwrap_or_default();
     let path = if id > 0 {
-        format!("/settings/profiles/delay/{id}")
+        format!("{}/delay/{id}", library.profiles)
     } else {
-        "/settings/profiles/delay/new".to_owned()
+        format!("{}/delay/new", library.profiles)
     };
     let page = DelayFormPage {
         frame: PageFrame::new(
@@ -195,8 +201,8 @@ async fn form(
             },
             &path,
         ),
-        back: format!("{}/settings/profiles", ui.url_base),
-        action: format!("{}/settings/profiles/delay/save", ui.url_base),
+        back: format!("{}{}", ui.url_base, library.profiles),
+        action: format!("{}{}/delay/save", ui.url_base, library.profiles),
         id,
         is_default: id == 1,
         enable_usenet: profile["enableUsenet"] == true,
@@ -224,7 +230,30 @@ pub async fn new_delay_profile(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
 ) -> Response {
-    form(&ui, &viewer, &blank_profile(), String::new(), Vec::new()).await
+    form(
+        &ui,
+        &viewer,
+        &SHOWS,
+        &blank_profile(),
+        String::new(),
+        Vec::new(),
+    )
+    .await
+}
+
+pub async fn new_movie_delay_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+) -> Response {
+    form(
+        &ui,
+        &viewer,
+        &MOVIES,
+        &blank_profile(),
+        String::new(),
+        Vec::new(),
+    )
+    .await
 }
 
 pub async fn edit_delay_profile(
@@ -232,18 +261,30 @@ pub async fn edit_delay_profile(
     Extension(viewer): Extension<Viewer>,
     Path(id): Path<i32>,
 ) -> Response {
+    edit_in(&ui, &viewer, &SHOWS, id).await
+}
+
+pub async fn edit_movie_delay_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<i32>,
+) -> Response {
+    edit_in(&ui, &viewer, &MOVIES, id).await
+}
+
+async fn edit_in(ui: &UiState, viewer: &Viewer, library: &Library, id: i32) -> Response {
     let profile = match ui
         .api()
-        .get::<Value>(&format!("/api/v5/delayprofile/{id}"))
+        .get::<Value>(&format!("{}/delayprofile/{id}", library.api))
         .await
     {
         Ok(profile) => profile,
         Err(ApiCallError::NotFound) => {
-            return other_pages::not_found_page(&ui, &viewer, "/settings/profiles");
+            return other_pages::not_found_page(ui, viewer, library.profiles);
         }
         Err(error) => return page_frame::server_error(&error),
     };
-    let labels = match tag_labels(&ui).await {
+    let labels = match tag_labels(ui).await {
         Ok(labels) => labels,
         Err(error) => return page_frame::server_error(&error),
     };
@@ -255,7 +296,7 @@ pub async fn edit_delay_profile(
         .filter_map(|tag| labels.get(&tag).cloned())
         .collect::<Vec<_>>()
         .join(", ");
-    form(&ui, &viewer, &profile, tags, Vec::new()).await
+    form(ui, viewer, library, &profile, tags, Vec::new()).await
 }
 
 pub(crate) fn posted(body: &Bytes) -> Vec<(String, String)> {
@@ -318,7 +359,27 @@ pub async fn save_delay_profile(
     Extension(client): Extension<ClientInfo>,
     body: Bytes,
 ) -> Response {
-    let posted = posted(&body);
+    save_in(&ui, &viewer, &client, &SHOWS, &body).await
+}
+
+/// `POST /settings/movies/profiles/delay/save`.
+pub async fn save_movie_delay_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    save_in(&ui, &viewer, &client, &MOVIES, &body).await
+}
+
+async fn save_in(
+    ui: &UiState,
+    viewer: &Viewer,
+    client: &ClientInfo,
+    library: &Library,
+    body: &Bytes,
+) -> Response {
+    let posted = posted(body);
     let id = number(&posted, "id");
     let tag_text = field(&posted, "tags").unwrap_or_default().to_owned();
     let mut profile = json!({
@@ -333,30 +394,56 @@ pub async fn save_delay_profile(
         "minimumCustomFormatScore": number(&posted, "minimumCustomFormatScore"),
         "tags": []
     });
-    let tag_ids = match tag_ids_for(&ui, &client, &tag_text).await {
+    let tag_ids = match tag_ids_for(ui, client, &tag_text).await {
         Ok(ids) => ids,
-        Err(messages) => return form(&ui, &viewer, &profile, tag_text, messages).await,
+        Err(messages) => return form(ui, viewer, library, &profile, tag_text, messages).await,
     };
     profile["tags"] = Value::Array(tag_ids);
     let (method, path) = if id > 0 {
-        (Method::PUT, format!("/api/v5/delayprofile/{id}"))
+        (Method::PUT, format!("{}/delayprofile/{id}", library.api))
     } else {
-        (Method::POST, "/api/v5/delayprofile".to_owned())
+        (Method::POST, format!("{}/delayprofile", library.api))
     };
     match ui
         .api()
-        .send(method, &path, Some(&profile), Some(&client))
+        .send(method, &path, Some(&profile), Some(client))
         .await
     {
-        Ok(_) => {
-            Redirect::to(&format!("{}/settings/profiles?notice=saved", ui.url_base)).into_response()
-        }
+        Ok(_) => Redirect::to(&format!("{}{}?notice=saved", ui.url_base, library.profiles))
+            .into_response(),
         Err(ApiCallError::Validation(errors)) => {
             let messages = errors.into_iter().map(|error| error.message).collect();
-            form(&ui, &viewer, &profile, tag_text, messages).await
+            form(ui, viewer, library, &profile, tag_text, messages).await
         }
-        Err(error) => form(&ui, &viewer, &profile, tag_text, vec![error.summary()]).await,
+        Err(error) => {
+            form(
+                ui,
+                viewer,
+                library,
+                &profile,
+                tag_text,
+                vec![error.summary()],
+            )
+            .await
+        }
     }
+}
+
+async fn delete_in(ui: &UiState, client: &ClientInfo, library: &Library, id: i32) -> Response {
+    let path = format!("{}/delayprofile/{id}", library.api);
+    let notice = match ui
+        .api()
+        .send(Method::DELETE, &path, None, Some(client))
+        .await
+    {
+        Ok(_) => "deleted",
+        Err(_) => "notdeleted",
+    };
+    Redirect::to(&format!(
+        "{}{}?notice={notice}",
+        ui.url_base, library.profiles
+    ))
+    .into_response()
 }
 
 /// `POST /settings/profiles/delay/{id}/delete`.
@@ -365,20 +452,16 @@ pub async fn delete_delay_profile(
     Extension(client): Extension<ClientInfo>,
     Path(id): Path<i32>,
 ) -> Response {
-    let path = format!("/api/v5/delayprofile/{id}");
-    let notice = match ui
-        .api()
-        .send(Method::DELETE, &path, None, Some(&client))
-        .await
-    {
-        Ok(_) => "deleted",
-        Err(_) => "notdeleted",
-    };
-    Redirect::to(&format!(
-        "{}/settings/profiles?notice={notice}",
-        ui.url_base
-    ))
-    .into_response()
+    delete_in(&ui, &client, &SHOWS, id).await
+}
+
+/// `POST /settings/movies/profiles/delay/{id}/delete`.
+pub async fn delete_movie_delay_profile(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i32>,
+) -> Response {
+    delete_in(&ui, &client, &MOVIES, id).await
 }
 
 /// `POST /settings/profiles/delay/{id}/up` and `/down`: upstream's reorder,
@@ -388,7 +471,27 @@ pub async fn move_delay_profile(
     Extension(client): Extension<ClientInfo>,
     Path((id, direction)): Path<(i64, String)>,
 ) -> Response {
-    let profiles = match sorted_profiles(&ui).await {
+    move_in(&ui, &client, &SHOWS, id, &direction).await
+}
+
+/// `POST /settings/movies/profiles/delay/{id}/up` and `/down`.
+pub async fn move_movie_delay_profile(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path((id, direction)): Path<(i64, String)>,
+) -> Response {
+    move_in(&ui, &client, &MOVIES, id, &direction).await
+}
+
+async fn move_in(
+    ui: &UiState,
+    client: &ClientInfo,
+    library: &Library,
+    id: i64,
+    direction: &str,
+) -> Response {
+    let back = format!("{}{}", ui.url_base, library.profiles);
+    let profiles = match sorted_profiles(ui, library).await {
         Ok(profiles) => profiles,
         Err(error) => return page_frame::server_error(&error),
     };
@@ -398,23 +501,23 @@ pub async fn move_delay_profile(
         .filter(|profile| *profile != 1)
         .collect();
     let Some(at) = ids.iter().position(|known| *known == id) else {
-        return Redirect::to(&format!("{}/settings/profiles", ui.url_base)).into_response();
+        return Redirect::to(&back).into_response();
     };
     // `after` names the profile it should follow; none means first.
-    let after = match direction.as_str() {
+    let after = match direction {
         "up" if at >= 2 => Some(ids[at - 2]),
         "up" => None,
         "down" if at + 1 < ids.len() => Some(ids[at + 1]),
-        _ => return Redirect::to(&format!("{}/settings/profiles", ui.url_base)).into_response(),
+        _ => return Redirect::to(&back).into_response(),
     };
     let path = match after {
-        Some(after) => format!("/api/v5/delayprofile/reorder/{id}?after={after}"),
-        None => format!("/api/v5/delayprofile/reorder/{id}"),
+        Some(after) => format!("{}/delayprofile/reorder/{id}?after={after}", library.api),
+        None => format!("{}/delayprofile/reorder/{id}", library.api),
     };
-    if let Err(error) = ui.api().send(Method::PUT, &path, None, Some(&client)).await {
+    if let Err(error) = ui.api().send(Method::PUT, &path, None, Some(client)).await {
         return page_frame::server_error(&error);
     }
-    Redirect::to(&format!("{}/settings/profiles", ui.url_base)).into_response()
+    Redirect::to(&back).into_response()
 }
 
 #[cfg(test)]

@@ -1,17 +1,28 @@
 //! The movie library (D98, D99, D100): movies, their tags and alternative
-//! titles, movie quality definitions and profiles.
+//! titles, movie quality definitions and profiles, delay and release
+//! profiles (D105).
 
 mod movie;
+mod movie_delay_profile;
 mod movie_quality;
+mod movie_release_profile;
 
 pub use movie::{
     MovieMetadata, MovieRow, MovieSettings, NewMovie, alternative_titles, delete_movie,
     insert_movie, movie, movie_by_slug, movie_by_tmdb_id, movies, set_movie_status,
     update_movie_metadata, update_movie_settings,
 };
+pub use movie_delay_profile::{
+    delete_movie_delay_profile, insert_movie_delay_profile, movie_delay_profile,
+    movie_delay_profiles, reorder_movie_delay_profiles, update_movie_delay_profile,
+};
 pub use movie_quality::{
     DeleteMovieProfileError, MovieQualityDefinitionInput, MovieQualityDefinitionRow,
     MovieQualityProfileInput, MovieQualityProfileRow, delete_movie_quality_profile,
     insert_movie_quality_profile, movie_quality_definitions, movie_quality_profiles,
     update_movie_quality_definitions, update_movie_quality_profile,
+};
+pub use movie_release_profile::{
+    MovieReleaseProfile, delete_movie_release_profile, insert_movie_release_profile,
+    movie_release_profile, movie_release_profiles, update_movie_release_profile,
 };
