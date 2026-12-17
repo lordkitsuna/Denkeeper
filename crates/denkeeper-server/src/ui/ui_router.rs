@@ -79,6 +79,10 @@ const BUILT: &[&str] = &[
 pub fn router(ui: UiState) -> Router {
     let mut pages = Router::new()
         .route("/series", routing::get(series_index_page::show))
+        .route(
+            "/series/command",
+            routing::post(series_index_page::run_command),
+        )
         .route("/movies", routing::get(movie_pages::index))
         .route(
             "/movies/add",

@@ -733,6 +733,99 @@ async fn the_series_index_lists_and_searches(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_series_index_views_filters_and_sorts(pool: PgPool) {
+    setup(&pool).await;
+    add_series(&pool, "Zebra Show", true).await;
+    add_series(&pool, "Alpha Show", false).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let get = |uri: &'static str, cookie: String| {
+        let app = app.clone();
+        async move { signed_in(&app, "GET", uri, &cookie, None).await }
+    };
+
+    let page = get("/series?filter=unmonitored", cookie.clone()).await;
+    assert!(page.body.contains("Alpha Show") && !page.body.contains("Zebra Show"));
+    assert!(page.body.contains("Filter: Unmonitored Only"));
+    let page = get("/series?filter=monitored", cookie.clone()).await;
+    assert!(page.body.contains("Zebra Show") && !page.body.contains("Alpha Show"));
+    assert!(
+        page.body.contains("<dt>Series</dt><dd>1</dd>"),
+        "the footer counts what is shown: {}",
+        page.body
+    );
+
+    let page = get("/series?sort=sortTitle&dir=desc", cookie.clone()).await;
+    assert!(
+        page.body.find("Zebra Show").unwrap() < page.body.find("Alpha Show").unwrap(),
+        "descending"
+    );
+    assert!(
+        page.body.contains("▼"),
+        "the sorted column shows its direction"
+    );
+
+    // Choosing a view keeps it (all four options) for the next visit.
+    let page = get("/series?view=posters", cookie.clone()).await;
+    assert!(page.body.contains("poster-card"), "{}", page.body);
+    let kept = page
+        .set_cookie
+        .iter()
+        .find(|value| value.starts_with("denkeeper-series-index="))
+        .expect("the choice is kept")
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        kept,
+        "denkeeper-series-index=view=posters&filter=all&sort=sortTitle&dir=asc"
+    );
+    let page = get("/series", format!("{cookie}; {kept}")).await;
+    assert!(page.body.contains("poster-card"), "the kept view");
+    assert!(page.set_cookie.is_empty(), "nothing new to keep");
+    let page = get("/series?view=overview", cookie.clone()).await;
+    assert!(page.body.contains("overview-item"));
+    let page = get("/series?view=nonsense", cookie.clone()).await;
+    assert!(
+        page.body.contains(r#"id="series-table""#),
+        "unknown views fall back"
+    );
+
+    for (name, notice) in [
+        ("RssSync", "RSS sync queued."),
+        ("RefreshSeries", "Update of every series queued."),
+    ] {
+        let reply = signed_in(
+            &app,
+            "POST",
+            "/series/command",
+            &cookie,
+            Some(&format!("name={name}")),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+        let back = reply.location.unwrap();
+        assert_eq!(back, format!("/series?notice={name}"));
+        let page = signed_in(&app, "GET", &back, &cookie, None).await;
+        assert!(page.body.contains(notice), "{name}");
+    }
+    let commands = api_json(&app, "/api/v5/command").await;
+    for name in ["RssSync", "RefreshSeries"] {
+        assert!(
+            commands
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["name"] == name),
+            "{name} queued: {commands}"
+        );
+    }
+    let reply = signed_in(&app, "POST", "/series/command", &cookie, Some("name=Nope")).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_pages_render(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");

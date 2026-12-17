@@ -1,28 +1,71 @@
-//! `/series`: the series index as upstream's table view (`Series/Index`).
+//! `/series`: the series index (`Series/Index`): upstream's table,
+//! posters and overview views, its filters, sorting and footer.
 
 use std::collections::HashMap;
 
 use askama::Template;
-use axum::Extension;
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
-use axum::response::Response;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::{Extension, Form};
 use chrono::{DateTime, Local, Utc};
 use denkeeper_api::SeriesResource;
 use serde::Deserialize;
+use serde_json::json;
 
 use crate::api::series_resources;
+use crate::client_info::ClientInfo;
 use crate::ui::page_frame::{self, PageFrame};
-use crate::ui::ui_access::Viewer;
+use crate::ui::series_index_options::{
+    Filter, IndexOptions, OPTIONS_COOKIE, RawOptions, SortKey, View, compare, from_cookie,
+};
+use crate::ui::series_summary;
+use crate::ui::ui_access::{Viewer, cookie};
 use crate::ui::ui_state::UiState;
 
 #[derive(Template)]
 #[template(path = "series_index.html")]
 struct SeriesIndexPage {
     frame: PageFrame,
-    /// Series in the library, before the search.
+    /// Series in the library, before the filter and search.
     total: usize,
     rows: Vec<SeriesRow>,
+    view: &'static str,
+    views: Vec<MenuItem>,
+    filters: Vec<MenuItem>,
+    sorts: Vec<MenuItem>,
+    headers: Vec<Header>,
+    filter_label: &'static str,
+    footer: Footer,
+    notice: Option<&'static str>,
+}
+
+/// A menu entry: a link to the index with one option changed.
+struct MenuItem {
+    label: &'static str,
+    href: String,
+    active: bool,
+}
+
+/// A sortable table column.
+struct Header {
+    label: &'static str,
+    href: String,
+    arrow: &'static str,
+    class: &'static str,
+}
+
+/// Upstream's `SeriesIndexFooter`, over the series shown.
+#[derive(Default)]
+struct Footer {
+    series: usize,
+    ended: usize,
+    continuing: usize,
+    monitored: usize,
+    unmonitored: usize,
+    episodes: i64,
+    files: i64,
+    size: String,
 }
 
 struct SeriesRow {
@@ -42,19 +85,55 @@ struct SeriesRow {
     progress_percent: i64,
     progress_kind: &'static str,
     size: String,
+    poster: Option<String>,
+    overview: String,
+    year: i32,
+    path: String,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct IndexQuery {
     q: Option<String>,
+    view: Option<String>,
+    filter: Option<String>,
+    sort: Option<String>,
+    dir: Option<String>,
+    notice: Option<String>,
 }
 
-/// `GET /series`, sorted by sort title; `?q=` keeps titles containing it.
+/// Messages a redirect back may ask for; anything else shows nothing.
+fn notice(key: Option<&str>) -> Option<&'static str> {
+    Some(match key? {
+        "RefreshSeries" => "Update of every series queued.",
+        "RssSync" => "RSS sync queued.",
+        _ => return None,
+    })
+}
+
+/// `GET /series`: the index in the chosen view, filter and order
+/// (sort title by default); `?q=` keeps titles containing it. Without
+/// options in the query, the last choice (its cookie) applies; with them,
+/// they become the last choice.
 pub async fn show(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    headers: HeaderMap,
     Query(query): Query<IndexQuery>,
 ) -> Response {
+    let asked = RawOptions {
+        view: query.view.as_deref(),
+        filter: query.filter.as_deref(),
+        sort: query.sort.as_deref(),
+        direction: query.dir.as_deref(),
+    };
+    let options = if asked.is_empty() {
+        cookie(&headers, OPTIONS_COOKIE)
+            .map(|value| from_cookie(value).resolve())
+            .unwrap_or_default()
+    } else {
+        asked.resolve()
+    };
     let series = match series_resources(&ui.pool, None).await {
         Ok(series) => series,
         Err(error) => return page_frame::server_error(&format!("{error:?}")),
@@ -72,17 +151,150 @@ pub async fn show(
     let total = series.len();
     let mut series: Vec<SeriesResource> = series
         .into_iter()
+        .filter(|series| options.filter.keeps(series))
         .filter(|series| needle.is_empty() || series.title.to_lowercase().contains(&needle))
         .collect();
-    series.sort_by(|a, b| a.sort_title.cmp(&b.sort_title));
+    let profile_name = |id: i32| profile_names.get(&id).cloned().unwrap_or_default();
+    series.sort_by(|a, b| compare(options, profile_name, a, b));
     let now = Utc::now();
     let rows = series
         .iter()
         .map(|series| row(series, &profile_names, now))
         .collect();
+
+    let base = format!("{}/series", ui.url_base);
+    let link = |query: String| format!("{base}?{query}");
+    let views = View::ALL
+        .into_iter()
+        .map(|view| MenuItem {
+            label: view.label(),
+            href: link(options.with_view(view)),
+            active: view == options.view,
+        })
+        .collect();
+    let filters = Filter::ALL
+        .into_iter()
+        .map(|filter| MenuItem {
+            label: filter.label(),
+            href: link(options.with_filter(filter)),
+            active: filter == options.filter,
+        })
+        .collect();
+    let sorts = SortKey::ALL
+        .into_iter()
+        .map(|sort| MenuItem {
+            label: sort.label(),
+            href: link(options.with_sort(sort)),
+            active: sort == options.sort,
+        })
+        .collect();
+    let header = |label, sort: SortKey, class| Header {
+        label,
+        href: link(options.with_sort(sort)),
+        arrow: options.arrow(sort),
+        class,
+    };
+    let headers = vec![
+        header("Series Title", SortKey::SortTitle, ""),
+        header("Network", SortKey::Network, "hide-small"),
+        header("Quality Profile", SortKey::QualityProfile, "hide-small"),
+        header("Next Airing", SortKey::NextAiring, ""),
+        header("Seasons", SortKey::SeasonCount, "numeric"),
+        header("Episodes", SortKey::EpisodeProgress, ""),
+        header("Size on Disk", SortKey::SizeOnDisk, "numeric hide-small"),
+    ];
+
     let mut frame = PageFrame::new(&ui, &viewer, "Series", "/series");
     frame.search = search;
-    page_frame::render(&SeriesIndexPage { frame, total, rows }, StatusCode::OK)
+    let page = SeriesIndexPage {
+        frame,
+        total,
+        footer: footer(&series),
+        rows,
+        view: options.view.key(),
+        views,
+        filters,
+        sorts,
+        headers,
+        filter_label: options.filter.label(),
+        notice: notice(query.notice.as_deref()),
+    };
+    let mut response = page_frame::render(&page, StatusCode::OK);
+    if !asked.is_empty()
+        && let Ok(value) = HeaderValue::from_str(&options_cookie(&ui, &client, options))
+    {
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    response
+}
+
+/// `Set-Cookie` keeping `options` for a year, on the URL base's path.
+fn options_cookie(ui: &UiState, client: &ClientInfo, options: IndexOptions) -> String {
+    let path = if ui.url_base.is_empty() {
+        "/"
+    } else {
+        &ui.url_base
+    };
+    let secure = if client.scheme == "https" {
+        "; Secure"
+    } else {
+        ""
+    };
+    format!(
+        "{OPTIONS_COOKIE}={options}; Path={path}; Max-Age=31536000; HttpOnly; SameSite=Lax{secure}"
+    )
+}
+
+fn footer(series: &[SeriesResource]) -> Footer {
+    let mut footer = Footer {
+        series: series.len(),
+        ..Footer::default()
+    };
+    let mut size = 0;
+    for one in series {
+        footer.episodes += i64::from(one.statistics.episode_count);
+        footer.files += i64::from(one.statistics.episode_file_count);
+        size += one.statistics.size_on_disk;
+        if one.status == "ended" {
+            footer.ended += 1;
+        } else {
+            footer.continuing += 1;
+        }
+        if one.monitored {
+            footer.monitored += 1;
+        } else {
+            footer.unmonitored += 1;
+        }
+    }
+    footer.size = format_bytes(size);
+    footer
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IndexCommandForm {
+    name: String,
+}
+
+/// `POST /series/command`: the toolbar's Update All (`RefreshSeries` for
+/// every series) and RSS Sync, queued as the API's commands.
+pub async fn run_command(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Form(form): Form<IndexCommandForm>,
+) -> Response {
+    let (body, notice) = match form.name.as_str() {
+        "RefreshSeries" => (json!({"name": "RefreshSeries"}), "RefreshSeries"),
+        "RssSync" => (json!({"name": "RssSync"}), "RssSync"),
+        _ => return (StatusCode::BAD_REQUEST, "Unknown command").into_response(),
+    };
+    match ui
+        .api()
+        .send(Method::POST, "/api/v5/command", Some(&body), Some(&client))
+        .await
+    {
+        Ok(_) => Redirect::to(&format!("{}/series?notice={notice}", ui.url_base)).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
+    }
 }
 
 fn row(series: &SeriesResource, profiles: &HashMap<i32, String>, now: DateTime<Utc>) -> SeriesRow {
@@ -120,7 +332,18 @@ fn row(series: &SeriesResource, profiles: &HashMap<i32, String>, now: DateTime<U
         progress_percent: progress.clamp(0, 100),
         progress_kind: progress_kind(status, series.monitored, progress),
         size: format_bytes(statistics.size_on_disk),
+        poster: series_summary::local_poster(&cover_images(&series.images))
+            .or_else(|| series_summary::small_poster(series.remote_poster.as_deref())),
+        overview: series.overview.clone().unwrap_or_default(),
+        year: series.year,
+        path: series.path.clone().unwrap_or_default(),
     }
+}
+
+/// The resource's images as the pages read them; none when they don't
+/// read (the poster then comes from TMDB).
+fn cover_images(images: &serde_json::Value) -> Vec<series_summary::CoverImage> {
+    serde_json::from_value(images.clone()).unwrap_or_default()
 }
 
 /// Upstream's `getProgressBarKind` (without the downloading case, which the

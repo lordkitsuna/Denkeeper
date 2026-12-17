@@ -1514,3 +1514,10 @@ seven cases waits for 17e3). First step on the owner's laptop (PostgreSQL
 Step 18 planned (D108) from a headless crawl of the live instance
 against upstream's frontend. 18a: the Wanted pages show the air date
 when there is no air time (every TMDB episode) and list newest first.
+
+## 2026-12-16: The series index's views, filters and sorting
+Step 18b1 (D109): `ui/series_index_options.rs` (views, filters, sort
+keys, the kept choice) and the index's Posters and Overview views, the
+Filter, Sort and View menus, sortable table headers, the footer, Update
+All and RSS Sync. Test: filters, both directions, the kept view, the
+footer and both commands through the page.

@@ -599,6 +599,22 @@ before 17e3, one PR per area; the plain table stays the default view.
   from the owner's Sonarr database as stored (D35 copies them); the
   parser reads none from those names.
 
+## D109. The series index's views, filters and sorting (2026-12-16)
+Step 18b1. `/series` takes `view` (`table`, the default by the owner's
+choice; `posters`; `overview`), `filter` (upstream's predefined keys:
+`all`, `monitored`, `unmonitored`, `continuing`, `ended`, `missing`),
+`sort` (upstream's sort keys the resource has) and `dir` (`asc`,
+`desc`), filtered and sorted on the server as upstream's
+`clientSideFilterAndSort` does: the key, then sort title ascending;
+series without a next or previous airing last either way.
+- Upstream keeps these choices in the browser's local storage; here a
+  request with options sets the `denkeeper-series-index` cookie (a year,
+  HttpOnly, the URL base's path) and one without them uses it.
+- The footer counts the series shown, as upstream's (anything not ended
+  counts as continuing). Update All queues `RefreshSeries` for every
+  series and RSS Sync `RssSync`, through `POST /series/command`.
+- The header search filters any view as you type (`data-series-list`).
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)
