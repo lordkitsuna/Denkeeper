@@ -10,6 +10,7 @@
     <button class="tool-button" type="submit">Search Monitored</button>
   </form>
   <a class="tool-button" href="{{ here }}/organize">Organize</a>
+  <a class="tool-button" href="{{ here }}/history">History</a>
   <span class="toolbar-gap"></span>
   <a class="tool-button" href="{{ here }}/edit">Edit</a>
   <a class="tool-button" href="{{ here }}/delete">Delete</a>
@@ -70,7 +71,8 @@
       <h2>{{ season.title }}</h2>
       <span class="count">{{ season.with_files }} / {{ season.total }}</span>
       {% if season.with_files > 0 %}<span class="muted">{{ season.size }}</span>{% endif %}
-      <form class="push-right" action="{{ here }}/command" method="post">
+      <a class="tool-button push-right" href="{{ here }}/organize?season={{ season.number }}">Preview Rename</a>
+      <form action="{{ here }}/command" method="post">
         <input type="hidden" name="name" value="SeasonSearch">
         <input type="hidden" name="seasonNumber" value="{{ season.number }}">
         <button class="tool-button" type="submit">Search Season</button>
@@ -94,7 +96,7 @@
             </form>
           </td>
           <td class="numeric">{{ episode.number }}</td>
-          <td>{{ episode.title }}</td>
+          <td><a href="{{ here }}/episode/{{ episode.id }}">{{ episode.title }}</a></td>
           <td>{{ episode.air_date }}</td>
           <td class="numeric hide-small">{% if let Some(file) = episode.file %}{{ file.size }}{% endif %}</td>
           <td>{% if let Some(file) = episode.file %}<span class="badge {% if file.cutoff_not_met %}warning{% else %}success{% endif %}" title="{{ file.details }}{% if file.cutoff_not_met %}&#10;Below the profile's cutoff{% endif %}">{{ file.quality }}</span>{% else %}<span class="episode-state {{ episode.state }}">{{ episode.state_label }}</span>{% endif %}</td>

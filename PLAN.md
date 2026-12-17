@@ -1022,8 +1022,8 @@ reference commit. Each part is its own PR:
   languages, release group and formats on hover), collapsible seasons
   with their size, tags, alternate titles, certification, rating and
   links.
-- 18c2: episode details (summary, file, history), series history and
-  Preview Rename per season.
+- 18c2 (D113): episode details (summary, file, history), series history
+  and Preview Rename per season.
 - 18c3: interactive search per episode and season.
 - 18d: select mode on the series index: bulk edit, delete, organize,
   tags (`/series/editor`, D52) and Season Pass.

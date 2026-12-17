@@ -669,6 +669,22 @@ group, formats and relative path in its title. A Size column shows too
   for the ids the series has (TheTVDB, TV Maze, IMDb, Trakt, MDBList,
   TMDB).
 
+## D113. Episode details and series history (2026-12-16)
+Step 18c2. Upstream's modals are pages here:
+- `/series/{slug}/episode/{id}` (`EpisodeDetailsModal`): the summary,
+  the file (path, size, quality, languages, release group, formats with
+  their score, scene name, added) and the episode's history
+  (`/api/v5/history/episode`). An episode of another series is a 404.
+  Delete File, behind a fold to confirm, deletes it through
+  `DELETE /api/v5/episodefile/{id}`, so the API's rules hold (an empty
+  root folder is refused; the recycle bin is used).
+- `/series/{slug}/history` (`SeriesHistoryModal`): the series' records
+  (`/api/v5/history/series`), newest first.
+- Each season has Preview Rename: the Organize page with `?season=`
+  (`/api/v5/rename?seasonNumber=`).
+- History tables share `activity_pages::history_row` and
+  `history_rows.html`.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

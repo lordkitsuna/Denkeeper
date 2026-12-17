@@ -5,7 +5,7 @@
 use askama::Template;
 use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde_json::{Value, json};
@@ -34,6 +34,13 @@ struct OrganizePage {
     rows: Vec<PreviewRow>,
 }
 
+/// `?season=` limits the preview to one season (upstream's per-season
+/// Preview Rename).
+#[derive(Debug, serde::Deserialize)]
+pub struct OrganizeQuery {
+    season: Option<i32>,
+}
+
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
@@ -42,6 +49,7 @@ pub async fn show(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
     Path(slug): Path<String>,
+    Query(query): Query<OrganizeQuery>,
 ) -> Response {
     let api = ui.api();
     let here = format!("/series/{slug}/organize");
@@ -50,8 +58,12 @@ pub async fn show(
         Ok(None) => return other_pages::not_found_page(&ui, &viewer, &here),
         Err(error) => return page_frame::server_error(&error),
     };
+    let season = query
+        .season
+        .map(|number| format!("&seasonNumber={number}"))
+        .unwrap_or_default();
     let previews: Vec<Value> = match api
-        .get(&format!("/api/v5/rename?seriesId={}", series.id))
+        .get(&format!("/api/v5/rename?seriesId={}{season}", series.id))
         .await
     {
         Ok(previews) => previews,
@@ -62,7 +74,16 @@ pub async fn show(
         Err(error) => return page_frame::server_error(&error),
     };
     let page = OrganizePage {
-        frame: PageFrame::new(&ui, &viewer, &format!("Organize {}", series.title), &here),
+        frame: PageFrame::new(
+            &ui,
+            &viewer,
+            &match query.season {
+                Some(0) => format!("Organize {}: Specials", series.title),
+                Some(number) => format!("Organize {}: Season {number}", series.title),
+                None => format!("Organize {}", series.title),
+            },
+            &here,
+        ),
         back: format!("{}/series/{slug}", ui.url_base),
         action: format!("{}{here}", ui.url_base),
         renaming: naming["renameEpisodes"] == true,

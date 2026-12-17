@@ -1222,6 +1222,88 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
     ] {
         assert!(page.body.contains(text), "{text}: {}", page.body);
     }
+    assert!(
+        page.body
+            .contains(r#"href="/series/possible-agents/organize?season=1""#)
+    );
+
+    // The episode's details, the series' history and one season's renames.
+    let episode_page = format!("/series/possible-agents/episode/{first}");
+    let page = signed_in(&app, "GET", &episode_page, &cookie, None).await;
+    for text in [
+        "1x01",
+        "Season 1/Possible Agents - S01E01.mkv",
+        "1.5 GiB",
+        "GRP",
+        "No history.",
+        "Delete File",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+    let elsewhere = signed_in(
+        &app,
+        "GET",
+        "/series/possible-agents/episode/999999",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(elsewhere.status, StatusCode::NOT_FOUND);
+    let page = signed_in(
+        &app,
+        "GET",
+        "/series/possible-agents/history",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("No history yet"), "{}", page.body);
+    let page = signed_in(
+        &app,
+        "GET",
+        "/series/possible-agents/organize?season=1",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body.contains("Organize Possible Agents: Season 1"),
+        "{}",
+        page.body
+    );
+    // Deleting needs the file on disk (an empty root folder is refused).
+    let series = api_json(&app, &format!("/api/v5/series/{id}")).await;
+    let on_disk = std::path::Path::new(series["path"].as_str().unwrap())
+        .join("Season 1/Possible Agents - S01E01.mkv");
+    std::fs::create_dir_all(on_disk.parent().unwrap()).unwrap();
+    std::fs::write(&on_disk, b"video").unwrap();
+    let reply = signed_in(
+        &app,
+        "POST",
+        &format!("{episode_page}/delete-file"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    assert_eq!(reply.location.as_deref(), Some(episode_page.as_str()));
+    let episode = api_json(&app, &format!("/api/v5/episode/{first}")).await;
+    assert_eq!(episode["hasFile"], false, "the file is gone: {episode}");
+    assert!(!on_disk.exists(), "deleted from disk");
+    let page = signed_in(
+        &app,
+        "GET",
+        "/series/possible-agents/history",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body.contains("Episode file deleted"),
+        "the deletion is recorded: {}",
+        page.body
+    );
     signed_in(
         &app,
         "POST",
