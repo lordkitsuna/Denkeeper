@@ -1509,3 +1509,8 @@ release group, crap, hashed, normalize, URL, slug and scene checker
 fixtures under `corpus/radarr/`, all passing (the language half of
 seven cases waits for 17e3). First step on the owner's laptop (PostgreSQL
 19 built from source; a live instance on the LAN).
+
+## 2026-12-16: UI audit; Wanted air dates
+Step 18 planned (D108) from a headless crawl of the live instance
+against upstream's frontend. 18a: the Wanted pages show the air date
+when there is no air time (every TMDB episode) and list newest first.

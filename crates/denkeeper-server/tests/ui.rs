@@ -1248,12 +1248,14 @@ async fn the_wanted_pages_list_and_search(pool: PgPool) {
         "1x01",
         r#"href="/series/possible-agents""#,
         "Search All",
+        // TMDB gives no air time, so the date itself shows.
+        "Jun 11 2002",
     ] {
         assert!(page.body.contains(text), "{text}: {}", page.body);
     }
     assert!(
-        page.body.find("Mission 1").unwrap() < page.body.find("Mission 2").unwrap(),
-        "oldest first"
+        page.body.find("Mission 2").unwrap() < page.body.find("Mission 1").unwrap(),
+        "newest first, upstream's default"
     );
     let episodes = api_json(&app, &format!("/api/v5/episode?seriesId={id}")).await;
     let first = episodes[0]["id"].clone();

@@ -1000,3 +1000,32 @@ its own PR, in this order:
   import lists and exclusions, connection events for movies, health,
   and what the two APIs share (logs, backups, system).
 - 17j: import from Radarr, like the Sonarr import (owner).
+
+## Step 18: the Sonarr UI's missing tools (D108)
+The owner (2026-12-16), after looking at the live instance: the pages
+work, but much of upstream's frontend around them is missing. This step
+runs before 17e3. The plain table stays the series index's default
+view. Found by crawling every page against `frontend/src` at the
+reference commit. Each part is its own PR:
+- 18a: Wanted shows the air date when TMDB gives no air time, newest
+  first as upstream's default.
+- 18b: the series index: Posters and Overview views beside the table,
+  upstream's filters (all, monitored, unmonitored, continuing, ended,
+  missing episodes) and custom filters, sorting on every column, column
+  options, the footer's totals, Update All and RSS Sync.
+- 18c: series details: each episode's file (quality, size, languages,
+  formats), episode details (summary, file, history), interactive search
+  per episode and season, series history, Preview Rename per season,
+  collapsible seasons, tags, alternate titles, genres, ratings and links.
+- 18d: select mode on the series index: bulk edit, delete, organize,
+  tags (`/series/editor`, D52) and Season Pass.
+- 18e: the calendar: Month, Day, Forecast and Agenda views beside the
+  week, air times where known, status colours and their legend, the
+  monitored filter and Search for Missing.
+- 18f: Activity and Wanted tools: queue columns, status messages and
+  manual import of a stuck item; history filters, details and Mark as
+  Failed; blocklist details and removing several; Wanted selection,
+  sorting, filters and Search All for cutoff unmet.
+- 18g: System > Events and Settings > Tags.
+- 18h: the UI settings in use: Light and Auto themes, colour-impaired
+  mode, header colour.
