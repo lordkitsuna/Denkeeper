@@ -7,7 +7,7 @@ use axum::Form;
 use axum::extract::{Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -81,6 +81,20 @@ fn local_date(value: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// The air date: the UTC moment in local time when known, else the date
+/// itself (TMDB gives dates without air times, D13).
+fn air_date(episode: &Value) -> String {
+    let local = local_date(&episode["airDateUtc"]);
+    if !local.is_empty() {
+        return local;
+    }
+    episode["airDate"]
+        .as_str()
+        .and_then(|text| text.parse::<NaiveDate>().ok())
+        .map(|date| date.format("%b %-d %Y").to_string())
+        .unwrap_or_default()
+}
+
 async fn show(ui: &UiState, viewer: &Viewer, wanted: Wanted, query: WantedQuery) -> Response {
     let page = query.page.unwrap_or(1).max(1);
     let monitored = query.monitored.unwrap_or(true);
@@ -89,7 +103,7 @@ async fn show(ui: &UiState, viewer: &Viewer, wanted: Wanted, query: WantedQuery)
         Wanted::CutoffUnmet => "cutoff",
     };
     let path = format!(
-        "/api/v5/wanted/{list}?page={page}&pageSize={PAGE_SIZE}&monitored={monitored}&includeSubresources=series"
+        "/api/v5/wanted/{list}?page={page}&pageSize={PAGE_SIZE}&monitored={monitored}&includeSubresources=series&sortKey=episodes.airDateUtc&sortDirection=descending"
     );
     let paged: PagedEpisodes = match ui.api().get(&path).await {
         Ok(paged) => paged,
@@ -114,7 +128,7 @@ async fn show(ui: &UiState, viewer: &Viewer, wanted: Wanted, query: WantedQuery)
                 ),
                 episode: format!("{season}x{number:02}"),
                 title: episode["title"].as_str().unwrap_or("TBA").to_owned(),
-                air_date: local_date(&episode["airDateUtc"]),
+                air_date: air_date(episode),
                 last_search: local_date(&episode["lastSearchTime"]),
             }
         })

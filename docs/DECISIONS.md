@@ -586,6 +586,19 @@ Step 17e2. `movie_title_parser.rs` in denkeeper-parser ports Radarr's
   `SlugParserFixture`, `SceneCheckerFixture`) are converted into
   `corpus/radarr/`; all 508 cases and the hand-ported `[Test]`s run.
 
+## D108. Sonarr's UI tools before the movie work goes on (2026-12-16)
+The owner, using the live instance: the series pages lack much of
+upstream's frontend (card views, filters, the mass editor, episode file
+details, interactive search, calendar views). PLAN.md step 18 adds them
+before 17e3, one PR per area; the plain table stays the default view.
+- 18a: TMDB gives air dates without times (D13), so `airDateUtc` is
+  null for every episode; the Wanted pages show `airDate` then, and ask
+  for upstream's default order (`episodes.airDateUtc` descending, newest
+  first).
+- Release groups such as `E01-Pilot` on files imported from Sonarr come
+  from the owner's Sonarr database as stored (D35 copies them); the
+  parser reads none from those names.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)
