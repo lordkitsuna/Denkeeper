@@ -1032,10 +1032,12 @@ reference commit. Each part is its own PR:
 - 18e (D117): the calendar: Month, Day, Forecast and Agenda views beside the
   week, air times where known, status colours and their legend, the
   monitored filter and Search for Missing.
-- 18f: Activity and Wanted tools: queue columns, status messages and
-  manual import of a stuck item; history filters, details and Mark as
-  Failed; blocklist details and removing several; Wanted selection,
-  sorting, filters and Search All for cutoff unmet.
+- 18f1 (D118): the queue's tools: sortable columns, custom formats,
+  Refresh, the unknown series filter, selecting items to remove or grab.
+- 18f2: history filters, details and Mark as Failed; blocklist details
+  and removing several.
+- 18f3: Wanted selection, sorting, filters and Search All for cutoff
+  unmet.
 - 18g: System > Events and Settings > Tags.
 - 18h: the UI settings in use: Light and Auto themes, colour-impaired
   mode, header colour.

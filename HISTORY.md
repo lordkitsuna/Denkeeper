@@ -1579,3 +1579,10 @@ Step 18e (D117): `ui/calendar_page.rs` (moved out of `system_pages.rs`),
 `calendar.html` and `calendar_marks.html`. Unit tests for the views'
 days, stepping and statuses; the UI test covers week, month, agenda,
 day and forecast, the remembered view and Search for Missing.
+
+## 2026-12-17: Queue tools
+Step 18f1 (D118): `queue`, `refresh_queue` and `bulk_queue` in
+`ui/activity_pages.rs`, `activity_queue.html`. UI test: sorting both
+ways, the unknown series filter, Refresh (and its `back` check), select
+mode, bulk removal. The UI tests' stub registry gained
+`RefreshMonitoredDownloads`.

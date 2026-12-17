@@ -220,6 +220,14 @@ pub fn router(ui: UiState) -> Router {
         )
         .route("/activity/queue", routing::get(activity_pages::queue))
         .route(
+            "/activity/queue/refresh",
+            routing::post(activity_pages::refresh_queue),
+        )
+        .route(
+            "/activity/queue/bulk",
+            routing::post(activity_pages::bulk_queue),
+        )
+        .route(
             "/activity/queue/{id}/remove",
             routing::post(activity_pages::remove_from_queue),
         )

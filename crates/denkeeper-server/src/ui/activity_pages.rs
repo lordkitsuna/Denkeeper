@@ -5,6 +5,7 @@
 use askama::Template;
 use axum::Extension;
 use axum::Form;
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -13,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
+use crate::ui::delay_profile_pages::{field, posted};
 use crate::ui::page_frame::{self, PageFrame};
 use crate::ui::series_index_page::format_bytes;
 use crate::ui::ui_access::Viewer;
@@ -107,10 +109,83 @@ struct QueuePage {
     rows: Vec<QueueRow>,
     pager: Pager,
     action: String,
+    /// Sortable column headers (D118).
+    headers: Vec<QueueHeader>,
+    /// Items of no known series are shown (upstream's default).
+    unknown: bool,
+    unknown_href: String,
+    select: bool,
+    select_href: String,
+    /// The list's state for forms that come back to it.
+    back: String,
+    notice: Option<&'static str>,
+}
+
+/// A column header; `href` sorts by it when not empty.
+struct QueueHeader {
+    label: &'static str,
+    href: String,
+    arrow: &'static str,
+    class: &'static str,
+}
+
+/// Upstream's queue columns shown here: (label, sort key, class).
+const QUEUE_COLUMNS: [(&str, &str, &str); 10] = [
+    ("Status", "status", ""),
+    ("Series", "series.sortTitle", ""),
+    ("Episode", "episode", ""),
+    ("Release", "title", ""),
+    ("Quality", "quality", ""),
+    ("Formats", "", "hide-small"),
+    ("Client", "downloadClient", "hide-small"),
+    ("Progress", "progress", ""),
+    ("Time Left", "timeleft", "hide-small"),
+    ("", "", "narrow"),
+];
+
+/// The queue list's options, carried in its links.
+#[derive(Debug, Default, Deserialize)]
+pub struct QueueQuery {
+    page: Option<i32>,
+    /// One of [`QUEUE_COLUMNS`]' sort keys; time left by default.
+    sort: Option<String>,
+    /// `desc` for descending.
+    dir: Option<String>,
+    /// `false` hides items of no known series.
+    unknown: Option<bool>,
+    select: Option<String>,
+    notice: Option<String>,
+}
+
+impl QueueQuery {
+    fn sort_key(&self) -> &str {
+        self.sort
+            .as_deref()
+            .filter(|key| {
+                QUEUE_COLUMNS
+                    .iter()
+                    .any(|(_, sort, _)| !sort.is_empty() && sort == key)
+            })
+            .unwrap_or("timeleft")
+    }
+
+    fn descending(&self) -> bool {
+        self.dir.as_deref() == Some("desc")
+    }
+
+    /// The list's path with these options (no page, no select mode).
+    fn link(&self, base: &str, sort: &str, descending: bool, unknown: bool) -> String {
+        format!(
+            "{base}/activity/queue?sort={sort}&dir={}&unknown={unknown}",
+            if descending { "desc" } else { "asc" }
+        )
+    }
 }
 
 struct QueueRow {
     id: i32,
+    /// Custom format names.
+    formats: String,
     series: Option<SeriesLink>,
     episodes: String,
     title: String,
@@ -220,6 +295,13 @@ fn queue_row(ui: &UiState, item: &Value) -> QueueRow {
         )
     });
     QueueRow {
+        formats: item["customFormats"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|format| format["name"].as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
         import_href,
         held: matches!(
             item["status"].as_str(),
@@ -247,11 +329,19 @@ fn queue_row(ui: &UiState, item: &Value) -> QueueRow {
 pub async fn queue(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
-    Query(query): Query<PageQuery>,
+    Query(query): Query<QueueQuery>,
 ) -> Response {
     let page = query.page.unwrap_or(1).max(1);
+    let sort = query.sort_key().to_owned();
+    let descending = query.descending();
+    let unknown = query.unknown.unwrap_or(true);
     let path = format!(
-        "/api/v5/queue?page={page}&pageSize={PAGE_SIZE}&includeSubresources=series&includeSubresources=episodes"
+        "/api/v5/queue?page={page}&pageSize={PAGE_SIZE}&sortKey={sort}&sortDirection={}&includeUnknownSeriesItems={unknown}&includeSubresources=series&includeSubresources=episodes",
+        if descending {
+            "descending"
+        } else {
+            "ascending"
+        }
     );
     let paged: Paged<Value> = match ui.api().get(&path).await {
         Ok(paged) => paged,
@@ -262,15 +352,51 @@ pub async fn queue(
         .iter()
         .map(|item| queue_row(&ui, item))
         .collect();
+    let base = &ui.url_base;
+    let here = query.link(base, &sort, descending, unknown);
+    let select = query.select.is_some();
+    let headers = QUEUE_COLUMNS
+        .iter()
+        .map(|(label, key, class)| {
+            let active = !key.is_empty() && *key == sort;
+            QueueHeader {
+                label,
+                href: if key.is_empty() {
+                    String::new()
+                } else {
+                    query.link(base, key, active && !descending, unknown)
+                },
+                arrow: match (active, descending) {
+                    (false, _) => "",
+                    (true, false) => "▲",
+                    (true, true) => "▼",
+                },
+                class,
+            }
+        })
+        .collect();
     let page = QueuePage {
         frame: PageFrame::new(&ui, &viewer, "Queue", "/activity/queue"),
         rows,
-        pager: Pager::new(
-            paged.page,
-            paged.total_records,
-            format!("{}/activity/queue?page=", ui.url_base),
-        ),
-        action: format!("{}/activity/queue", ui.url_base),
+        pager: Pager::new(paged.page, paged.total_records, format!("{here}&page=")),
+        action: format!("{base}/activity/queue"),
+        headers,
+        unknown,
+        unknown_href: query.link(base, &sort, descending, !unknown),
+        select,
+        select_href: if select {
+            here.clone()
+        } else {
+            format!("{here}&select=1")
+        },
+        back: here,
+        notice: match query.notice.as_deref() {
+            Some("refreshing") => Some("Checking the download clients."),
+            Some("removed") => Some("Selected items removed."),
+            Some("grabbed") => Some("Selected releases sent to the download client."),
+            Some("noneSelected") => Some("Check at least one item first."),
+            _ => None,
+        },
     };
     page_frame::render(&page, StatusCode::OK)
 }
@@ -310,6 +436,95 @@ pub async fn remove_from_queue(
         .await
     {
         Ok(_) => Redirect::to(&format!("{}/activity/queue", ui.url_base)).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
+    }
+}
+
+/// Where a queue form returns: its `back` when that is the queue list,
+/// else the list.
+fn queue_back(ui: &UiState, back: Option<&str>, notice: &str) -> Response {
+    let list = format!("{}/activity/queue", ui.url_base);
+    let back = back
+        .filter(|back| {
+            back.strip_prefix(&list)
+                .is_some_and(|rest| rest.starts_with('?'))
+        })
+        .unwrap_or(&list);
+    let joiner = if back.contains('?') { '&' } else { '?' };
+    Redirect::to(&format!("{back}{joiner}notice={notice}")).into_response()
+}
+
+/// `POST /activity/queue/refresh`: upstream's Refresh, the
+/// `RefreshMonitoredDownloads` command.
+pub async fn refresh_queue(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    let posted = posted(&body);
+    let command = json!({"name": "RefreshMonitoredDownloads"});
+    match ui
+        .api()
+        .send(
+            Method::POST,
+            "/api/v5/command",
+            Some(&command),
+            Some(&client),
+        )
+        .await
+    {
+        Ok(_) => queue_back(&ui, field(&posted, "back"), "refreshing"),
+        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
+    }
+}
+
+/// `POST /activity/queue/bulk`: the checked items removed (with the
+/// remove dialog's choices) or grabbed, as `DELETE /api/v5/queue/bulk` and
+/// `POST /api/v5/queue/grab/bulk`.
+pub async fn bulk_queue(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    let posted = posted(&body);
+    let back = field(&posted, "back");
+    let ids: Vec<i32> = posted
+        .iter()
+        .filter(|(key, _)| key == "ids")
+        .filter_map(|(_, value)| value.parse().ok())
+        .collect();
+    if ids.is_empty() {
+        return queue_back(&ui, back, "noneSelected");
+    }
+    let (method, path, notice) = match field(&posted, "action") {
+        Some("grab") => (
+            Method::POST,
+            "/api/v5/queue/grab/bulk".to_owned(),
+            "grabbed",
+        ),
+        Some("remove") => {
+            let removal = field(&posted, "removalMethod")
+                .filter(|method| ["removeFromClient", "ignore"].contains(method));
+            let blocklist = field(&posted, "blocklistMethod").filter(|method| {
+                ["doNotBlocklist", "blocklistAndSearch", "blocklistOnly"].contains(method)
+            });
+            let (Some(removal), Some(blocklist)) = (removal, blocklist) else {
+                return (StatusCode::BAD_REQUEST, "Unknown removal choice").into_response();
+            };
+            (
+                Method::DELETE,
+                format!("/api/v5/queue/bulk?removalMethod={removal}&blocklistMethod={blocklist}"),
+                "removed",
+            )
+        }
+        _ => return (StatusCode::BAD_REQUEST, "Unknown action").into_response(),
+    };
+    match ui
+        .api()
+        .send(method, &path, Some(&json!({"ids": ids})), Some(&client))
+        .await
+    {
+        Ok(_) => queue_back(&ui, back, notice),
         Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
     }
 }

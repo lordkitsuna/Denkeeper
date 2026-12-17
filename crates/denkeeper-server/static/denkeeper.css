@@ -693,3 +693,7 @@ label.poster-card:has(.select-box:checked) { outline: 2px solid var(--accent); }
   .calendar-weekday { display: none; }
   .calendar-cell.outside { display: none; }
 }
+
+/* Queue tools (D118). */
+.inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--inkSoft); }
+.inline-field select { padding: 4px 6px; border: 1px solid var(--inputBorderColor); border-radius: var(--radius); background: var(--inputBackgroundColor); color: var(--ink); }

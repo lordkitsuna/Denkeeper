@@ -741,6 +741,19 @@ downloading. The view and the unmonitored filter are kept in the
 Colours: upstream's gray for unmonitored, a new `--statusDownloading`
 purple for downloading.
 
+## D118. Queue tools (2026-12-17)
+Step 18f1. Activity > Queue sorts by upstream's sortable columns (the
+API's `sortKey`, time left by default), shows custom formats, hides
+items of no known series on request (`includeUnknownSeriesItems`,
+shown by default as upstream), and has Refresh (the
+`RefreshMonitoredDownloads` command) and a select mode whose footer
+grabs or removes the checked items through `/api/v5/queue/grab/bulk`
+and `DELETE /api/v5/queue/bulk` with the remove dialog's choices. The
+options live in the query only (upstream keeps them in its options
+store); forms carry them in `back`, which must be a queue list path.
+Status messages and manual import of a stuck item were already there
+(D64).
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)
