@@ -123,6 +123,25 @@ fn radarr_router() -> Router<ApiState> {
             routing::get(radarr_routes::list_definitions),
         )
         .route(
+            "/api/v3/customformat",
+            routing::get(custom_format_routes::list_movie).post(custom_format_routes::create_movie),
+        )
+        .route(
+            "/api/v3/customformat/schema",
+            routing::get(custom_format_routes::schema_movie),
+        )
+        .route(
+            "/api/v3/customformat/bulk",
+            routing::put(custom_format_routes::bulk_update_movie)
+                .delete(custom_format_routes::bulk_delete_movie),
+        )
+        .route(
+            "/api/v3/customformat/{id}",
+            routing::get(custom_format_routes::get_movie)
+                .put(custom_format_routes::update_movie)
+                .delete(custom_format_routes::delete_movie),
+        )
+        .route(
             "/api/v3/qualitydefinition/update",
             routing::put(radarr_routes::update_definitions),
         )

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM movie_quality_profile_format_items WHERE quality_profile_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1438ea4f3c18d66881f101a6de1141f5c2bc872805eae40210fc57d38207ab1b"
+}

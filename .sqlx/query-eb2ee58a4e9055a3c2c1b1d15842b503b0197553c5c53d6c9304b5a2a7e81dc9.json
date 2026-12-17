@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, name, upgrade_allowed, cutoff, min_format_score, cutoff_format_score,\n               min_upgrade_format_score, language, items\n        FROM movie_quality_profiles ORDER BY id\n        ",
+  "query": "\n        SELECT p.id, p.name, p.upgrade_allowed, p.cutoff, p.min_format_score,\n               p.cutoff_format_score, p.min_upgrade_format_score, p.language, p.items,\n               array(SELECT f.custom_format_id FROM movie_quality_profile_format_items f\n                     WHERE f.quality_profile_id = p.id ORDER BY f.custom_format_id) AS \"format_ids!\",\n               array(SELECT f.score FROM movie_quality_profile_format_items f\n                     WHERE f.quality_profile_id = p.id ORDER BY f.custom_format_id) AS \"format_scores!\"\n        FROM movie_quality_profiles p ORDER BY p.id\n        ",
   "describe": {
     "columns": [
       {
@@ -101,6 +101,18 @@
             "name": "items"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "format_ids!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "format_scores!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -115,8 +127,10 @@
       false,
       false,
       false,
-      false
+      false,
+      null,
+      null
     ]
   },
-  "hash": "a750c2c73eedf771f5223d19d56f4da23c867a5a87686008a9731c03e5281ba9"
+  "hash": "eb2ee58a4e9055a3c2c1b1d15842b503b0197553c5c53d6c9304b5a2a7e81dc9"
 }

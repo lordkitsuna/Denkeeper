@@ -8,8 +8,9 @@ mod quality_profile;
 mod release_profile;
 
 pub use custom_format::{
-    SaveFormatError, custom_format, custom_formats, delete_custom_formats, insert_custom_format,
-    set_include_when_renaming, update_custom_format,
+    SaveFormatError, custom_format, custom_formats, delete_custom_formats, delete_formats_in,
+    format_in, formats_in, insert_custom_format, insert_format_in, set_include_when_renaming,
+    set_include_when_renaming_in, update_custom_format, update_format_in,
 };
 pub use delay_profile::{
     DEFAULT_DELAY_PROFILE, DelayProfile, SaveDelayProfileError, delay_profile, delay_profiles,

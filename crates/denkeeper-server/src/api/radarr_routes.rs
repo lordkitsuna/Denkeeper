@@ -13,6 +13,7 @@ use denkeeper_api::{RootFolderRequest, UnmappedFolder, ValidationFailure};
 use denkeeper_db::library::{self, AddRootFolderError, RootFolder};
 use denkeeper_db::movies::{self, MovieQualityDefinitionRow, MovieQualityProfileRow};
 use denkeeper_parser::movie_quality::MovieQuality;
+use denkeeper_profiles::custom_format::{CustomFormat, FormatLibrary};
 use denkeeper_profiles::movie_profiles::MovieProfileItem;
 use serde_json::{Map, Value, json};
 
@@ -250,7 +251,12 @@ fn item_resource(item: &MovieProfileItem) -> Value {
     Value::Object(resource)
 }
 
-fn profile_resource(row: &MovieQualityProfileRow) -> Value {
+/// The movie custom formats, by id.
+async fn movie_formats(api: &ApiState) -> Result<Vec<CustomFormat>, ApiError> {
+    Ok(denkeeper_db::profiles::formats_in(&api.pool, FormatLibrary::Movies).await?)
+}
+
+fn profile_resource(row: &MovieQualityProfileRow, formats: &[CustomFormat]) -> Value {
     let language = if row.language == -2 {
         json!({"id": -2, "name": "Original"})
     } else {
@@ -264,8 +270,12 @@ fn profile_resource(row: &MovieQualityProfileRow) -> Value {
         "items": row.items.iter().map(item_resource).collect::<Vec<_>>(),
         "minFormatScore": row.min_format_score, "cutoffFormatScore": row.cutoff_format_score,
         "minUpgradeFormatScore": row.min_upgrade_format_score,
-        // Movie custom formats come in 17d.
-        "formatItems": [],
+        // Every movie format, as upstream lists them; unset scores are 0.
+        "formatItems": formats.iter().map(|format| json!({
+            "format": format.id,
+            "name": format.name,
+            "score": row.format_items.iter().find(|(id, _)| *id == format.id).map_or(0, |(_, score)| *score),
+        })).collect::<Vec<_>>(),
         "language": language,
     })
 }
@@ -293,11 +303,12 @@ pub async fn get_definition(
 }
 
 pub async fn list_profiles(State(api): State<ApiState>) -> Result<Json<Vec<Value>>, ApiError> {
+    let formats = movie_formats(&api).await?;
     Ok(Json(
         movies::movie_quality_profiles(&api.pool)
             .await?
             .iter()
-            .map(profile_resource)
+            .map(|row| profile_resource(row, &formats))
             .collect(),
     ))
 }
@@ -306,11 +317,12 @@ pub async fn get_profile(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
 ) -> Result<Json<Value>, ApiError> {
+    let formats = movie_formats(&api).await?;
     movies::movie_quality_profiles(&api.pool)
         .await?
         .iter()
         .find(|row| row.id == id)
-        .map(|row| Json(profile_resource(row)))
+        .map(|row| Json(profile_resource(row, &formats)))
         .ok_or(ApiError::NotFound)
 }
 
@@ -473,7 +485,16 @@ fn int(value: &Value, key: &str, default: i32) -> i32 {
 
 /// A profile from a request, checked as upstream's
 /// `QualityProfileController` validators.
-fn read_profile(value: &Value) -> Result<movies::MovieQualityProfileInput, ApiError> {
+fn read_profile(
+    value: &Value,
+    formats: &[CustomFormat],
+) -> Result<movies::MovieQualityProfileInput, ApiError> {
+    let format_items: Vec<(i32, i32)> = value["formatItems"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| (int(item, "format", 0), int(item, "score", 0)))
+        .collect();
     let items: Vec<MovieProfileItem> = value["items"]
         .as_array()
         .map(|items| items.iter().map(read_item).collect())
@@ -490,6 +511,7 @@ fn read_profile(value: &Value) -> Result<movies::MovieQualityProfileInput, ApiEr
             .and_then(|id| i32::try_from(id).ok())
             .unwrap_or(-2),
         items,
+        format_items: format_items.clone(),
     };
     let mut failures = Vec::new();
     if profile.name.is_empty() {
@@ -522,17 +544,35 @@ fn read_profile(value: &Value) -> Result<movies::MovieQualityProfileInput, ApiEr
             },
         ));
     }
-    // Movie custom formats come in 17d2: until then a profile has none.
-    if value["formatItems"]
-        .as_array()
-        .is_some_and(|formats| !formats.is_empty())
-    {
+    // Upstream: every movie format, and no other, with a score.
+    let sent: Vec<i32> = format_items.iter().map(|(id, _)| *id).collect();
+    let all: Vec<i32> = formats.iter().map(|format| format.id).collect();
+    if all.iter().any(|id| !sent.contains(id)) || sent.iter().any(|id| !all.contains(id)) {
         failures.push(ValidationFailure::rule(
             "FormatItems",
             "PredicateValidator",
             "All Custom Formats and no extra ones need to be present inside your Profile! Try refreshing your browser.".to_owned(),
             value["formatItems"].clone(),
         ));
+    } else if !format_items.is_empty() {
+        let positive: i32 = format_items
+            .iter()
+            .map(|(_, score)| *score)
+            .filter(|score| *score > 0)
+            .sum();
+        let highest = format_items
+            .iter()
+            .map(|(_, score)| *score)
+            .max()
+            .unwrap_or(0);
+        if positive < profile.min_format_score && highest < profile.min_format_score {
+            failures.push(ValidationFailure::rule(
+                "",
+                "",
+                "Minimum Custom Format Score can never be satisfied".to_owned(),
+                Value::Null,
+            ));
+        }
     }
     if failures.is_empty() {
         Ok(profile)
@@ -548,7 +588,8 @@ pub async fn create_profile(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let value: Value = read_body(&headers, &body, "quality profile")?;
-    let profile = read_profile(&value)?;
+    let formats = movie_formats(&api).await?;
+    let profile = read_profile(&value, &formats)?;
     let id = movies::insert_movie_quality_profile(&api.pool, &profile).await?;
     let location = format!("{}/api/v3/qualityprofile/{id}", api.url_base);
     let Json(created) = get_profile(State(api), Path(id)).await?;
@@ -568,7 +609,8 @@ pub async fn update_profile(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let value: Value = read_body(&headers, &body, "quality profile")?;
-    let profile = read_profile(&value)?;
+    let formats = movie_formats(&api).await?;
+    let profile = read_profile(&value, &formats)?;
     if !movies::update_movie_quality_profile(&api.pool, id, &profile).await? {
         return Err(ApiError::NotFound);
     }
@@ -593,18 +635,23 @@ pub async fn delete_profile(
 
 /// `GET /api/v3/qualityprofile/schema`: upstream's
 /// `GetDefaultProfile(string.Empty)`, every quality and none allowed.
-pub async fn profile_schema() -> Json<Value> {
+pub async fn profile_schema(State(api): State<ApiState>) -> Result<Json<Value>, ApiError> {
+    let formats = movie_formats(&api).await?;
     let default =
         denkeeper_profiles::movie_profiles::movie_default_profile("", MovieQuality::UNKNOWN, &[]);
-    Json(profile_resource(&MovieQualityProfileRow {
-        id: 0,
-        name: String::new(),
-        upgrade_allowed: false,
-        cutoff: default.cutoff,
-        min_format_score: 0,
-        cutoff_format_score: 0,
-        min_upgrade_format_score: 1,
-        language: -2,
-        items: default.items,
-    }))
+    Ok(Json(profile_resource(
+        &MovieQualityProfileRow {
+            id: 0,
+            name: String::new(),
+            upgrade_allowed: false,
+            cutoff: default.cutoff,
+            min_format_score: 0,
+            cutoff_format_score: 0,
+            min_upgrade_format_score: 1,
+            language: -2,
+            items: default.items,
+            format_items: Vec::new(),
+        },
+        &formats,
+    )))
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT id, name, include_custom_format_when_renaming, specifications\n        FROM custom_formats WHERE id = $1\n        ",
+  "query": "\n        SELECT id, name, include_custom_format_when_renaming, specifications\n        FROM custom_formats WHERE id = $1 AND library = $2\n        ",
   "describe": {
     "columns": [
       {
@@ -50,7 +50,8 @@
     ],
     "parameters": {
       "Left": [
-        "Int4"
+        "Int4",
+        "Text"
       ]
     },
     "nullable": [
@@ -60,5 +61,5 @@
       false
     ]
   },
-  "hash": "2b71b22a3b298b586cf67ba199f202dcb19830d2536be7dabfe3daac29ea1193"
+  "hash": "25ec978e735450a7604db7263d4358c944e09d83c392f551fb3779eb2ff1ae7c"
 }

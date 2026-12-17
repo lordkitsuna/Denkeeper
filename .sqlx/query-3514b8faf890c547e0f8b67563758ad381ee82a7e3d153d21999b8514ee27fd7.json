@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE custom_formats SET include_custom_format_when_renaming = $2 WHERE id = ANY($1) AND library = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3514b8faf890c547e0f8b67563758ad381ee82a7e3d153d21999b8514ee27fd7"
+}
