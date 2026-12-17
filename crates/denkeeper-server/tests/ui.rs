@@ -2236,8 +2236,100 @@ async fn the_wanted_pages_list_and_search(pool: PgPool) {
         page.body.find("Mission 2").unwrap() < page.body.find("Mission 1").unwrap(),
         "newest first, upstream's default"
     );
+    assert!(
+        page.body.contains("Search for all 2 missing episodes?"),
+        "confirmed first"
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/wanted/missing?sort=episodes.airDateUtc&dir=asc",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(page.body.find("Mission 1").unwrap() < page.body.find("Mission 2").unwrap());
+    assert!(
+        page.body.contains("sort=episodes.airDateUtc&#38;dir=desc"),
+        "the active column flips"
+    );
     let episodes = api_json(&app, &format!("/api/v5/episode?seriesId={id}")).await;
     let first = episodes[0]["id"].clone();
+    let page = signed_in(&app, "GET", "/wanted/missing?select=1", &cookie, None).await;
+    assert!(
+        page.body.contains(r#"id="wanted-select""#) && page.body.contains("Unmonitor Selected")
+    );
+    let back = "%2Fwanted%2Fmissing%3Fmonitored%3Dtrue%26sort%3Depisodes.airDateUtc%26dir%3Ddesc";
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/wanted/selected",
+        &cookie,
+        Some(&format!("back={back}&action=search&ids={first}")),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some(
+            "/wanted/missing?monitored=true&sort=episodes.airDateUtc&dir=desc&notice=searchSelected"
+        )
+    );
+    let commands = api_json(&app, "/api/v5/command").await;
+    let search = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "EpisodeSearch")
+        .expect("queued");
+    assert_eq!(search["body"]["episodeIds"], json!([first]));
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/wanted/selected",
+        &cookie,
+        Some(&format!("back={back}&action=unmonitor&ids={first}")),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/wanted/missing?monitored=true&sort=episodes.airDateUtc&dir=desc&notice=unmonitored")
+    );
+    assert_eq!(
+        api_json(&app, &format!("/api/v5/episode/{first}")).await["monitored"],
+        false
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/wanted/missing?monitored=false&select=1",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body.contains("Monitor Selected") && page.body.contains("Mission 1"),
+        "the unmonitored episode, to monitor again: {}",
+        page.body
+    );
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/wanted/selected",
+        &cookie,
+        Some(&format!(
+            "back=https%3A%2F%2Fexample.com&action=monitor&ids={first}"
+        )),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/wanted/missing?notice=monitored"),
+        "only the Wanted lists are places to go back to"
+    );
+    assert_eq!(
+        api_json(&app, &format!("/api/v5/episode/{first}")).await["monitored"],
+        true
+    );
     let reply = signed_in(
         &app,
         "POST",

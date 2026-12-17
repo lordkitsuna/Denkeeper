@@ -1593,3 +1593,8 @@ Step 18f2 (D119): `history_facts`, `mark_failed`, `blocklist_facts`,
 `history_details.html`. UI test: filters, details, Mark as Failed
 (which also blocklists), the blocklist's sorting, details and bulk
 removal.
+
+## 2026-12-17: Wanted tools
+Step 18f3 (D120): `ui/wanted_pages.rs` (`selected`, sorting, file
+qualities), `wanted.html`. The wanted UI test adds sorting, the Search
+All confirmation, Search and (Un)monitor Selected and the `back` check.
