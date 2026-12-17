@@ -1,0 +1,1 @@
+{% if !episode.premiere.is_empty() %}<span class="event-mark premiere" title="{{ episode.premiere }}">{{ episode.premiere }}</span>{% endif %}{% if !episode.finale.is_empty() %}<span class="event-mark finale" title="{{ episode.finale }}">{{ episode.finale }}</span>{% endif %}{% if episode.special %}<span class="event-mark special" title="Special">Special</span>{% endif %}

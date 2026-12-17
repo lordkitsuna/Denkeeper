@@ -2557,12 +2557,91 @@ async fn system_and_calendar_pages(pool: PgPool) {
         "Mission 1",
         "Mission 2",
         "1x02",
-        r#"agenda-episode missing"#,
+        r#"calendar-event missing"#,
         r#"href="/series/possible-agents""#,
     ] {
         assert!(page.body.contains(text), "{text}: {}", page.body);
     }
-    assert!(page.body.contains("week=2002-06-03"), "previous week link");
+    assert!(
+        page.body.contains("view=week&#38;date=2002-06-05"),
+        "previous week link: {}",
+        page.body
+    );
+    assert!(
+        page.body.contains("Search for Missing (2)"),
+        "both aired without files"
+    );
+    assert!(page.body.contains(r#"class="calendar-legend""#));
+    assert!(
+        page.set_cookie
+            .iter()
+            .any(|c| c.starts_with("denkeeper-calendar=week.0")),
+        "the view is remembered"
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/calendar?view=month&date=2002-06-20",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(page.body.contains("June 2002") && page.body.contains(r#"calendar-event missing"#));
+    assert!(page.body.contains("Series Premiere"), "1x01 is marked");
+    assert!(
+        page.body.contains("view=month&#38;date=2002-07-20"),
+        "next month"
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/calendar?view=agenda&date=2002-06-01",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(page.body.contains("Tuesday, Jun 11") && !page.body.contains("Monday, Jun 10"));
+    let page = signed_in(
+        &app,
+        "GET",
+        "/calendar?view=day&date=2002-06-12",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(page.body.contains("Mission 2") && !page.body.contains("Mission 1"));
+    let page = signed_in(
+        &app,
+        "GET",
+        "/calendar?view=forecast&date=2002-06-13",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body.contains("Mission 2") && !page.body.contains("Mission 1"),
+        "from June 12"
+    );
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/calendar/search",
+        &cookie,
+        Some("view=week&date=2002-06-12&unmonitored=false"),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/calendar?view=week&date=2002-06-12&unmonitored=false&notice=searching")
+    );
+    let commands = api_json(&app, "/api/v5/command").await;
+    let search = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "EpisodeSearch")
+        .expect("queued");
+    assert_eq!(search["body"]["episodeIds"].as_array().unwrap().len(), 2);
     let feed = format!(
         r#"href="/feed/v5/calendar/Sonarr.ics?apikey={}""#,
         "k".repeat(32)

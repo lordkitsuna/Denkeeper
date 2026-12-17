@@ -8,7 +8,7 @@ use axum::Form;
 use axum::extract::{Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use chrono::{DateTime, Datelike, Local, NaiveDate, TimeDelta, Utc};
+use chrono::{DateTime, Local, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -273,160 +273,6 @@ pub async fn run(
     }
 }
 
-// ---- Calendar ----
-
-#[derive(Template)]
-#[template(path = "calendar.html")]
-struct CalendarPage {
-    frame: PageFrame,
-    here: String,
-    title: String,
-    previous: String,
-    next: String,
-    days: Vec<CalendarDay>,
-    unmonitored: bool,
-    /// The iCalendar feed with the API key, for calendar apps (D75).
-    feed: String,
-}
-
-struct CalendarDay {
-    label: String,
-    today: bool,
-    episodes: Vec<CalendarEpisode>,
-}
-
-struct CalendarEpisode {
-    time: String,
-    series_title: String,
-    series_href: String,
-    number: String,
-    title: String,
-    state: &'static str,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CalendarQuery {
-    /// Any day of the week to show (`YYYY-MM-DD`); this week by default.
-    week: Option<String>,
-    unmonitored: Option<bool>,
-}
-
-/// The Monday starting the week that holds `day`.
-fn week_start(day: NaiveDate) -> NaiveDate {
-    day - TimeDelta::days(i64::from(day.weekday().num_days_from_monday()))
-}
-
-pub async fn calendar(
-    State(ui): State<UiState>,
-    Extension(viewer): Extension<Viewer>,
-    Query(query): Query<CalendarQuery>,
-) -> Response {
-    let today = Local::now().date_naive();
-    let shown = query
-        .week
-        .as_deref()
-        .and_then(|day| NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
-        .unwrap_or(today);
-    let monday = week_start(shown);
-    let unmonitored = query.unmonitored.unwrap_or(false);
-    // The local week as UTC instants, a day either side so no zone loses
-    // an episode; each one is then placed by its local day.
-    let start = (monday - TimeDelta::days(1)).format("%Y-%m-%d");
-    let end = (monday + TimeDelta::days(8)).format("%Y-%m-%d");
-    let path = format!(
-        "/api/v5/calendar?start={start}&end={end}&includeUnmonitored={unmonitored}&includeSubresources=series"
-    );
-    let episodes: Vec<Value> = match ui.api().get(&path).await {
-        Ok(episodes) => episodes,
-        Err(error) => return page_frame::server_error(&error),
-    };
-    let now = Utc::now();
-    let mut days: Vec<CalendarDay> = (0..7)
-        .map(|offset| {
-            let day = monday + TimeDelta::days(offset);
-            CalendarDay {
-                label: day.format("%A, %b %-d").to_string(),
-                today: day == today,
-                episodes: Vec::new(),
-            }
-        })
-        .collect();
-    for episode in &episodes {
-        let aired = episode["airDateUtc"]
-            .as_str()
-            .and_then(|text| text.parse::<DateTime<Utc>>().ok());
-        let local_day = match aired {
-            Some(when) => when.with_timezone(&Local).date_naive(),
-            None => match episode["airDate"]
-                .as_str()
-                .and_then(|day| NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
-            {
-                Some(day) => day,
-                None => continue,
-            },
-        };
-        let Ok(offset) = usize::try_from((local_day - monday).num_days()) else {
-            continue;
-        };
-        let Some(day) = days.get_mut(offset) else {
-            continue;
-        };
-        let state = if episode["hasFile"] == true {
-            "downloaded"
-        } else if aired.is_some_and(|when| when > now) {
-            "unaired"
-        } else if episode["monitored"] == true {
-            "missing"
-        } else {
-            "unmonitored"
-        };
-        day.episodes.push(CalendarEpisode {
-            time: aired
-                .map(|when| when.with_timezone(&Local).format("%H:%M").to_string())
-                .unwrap_or_default(),
-            series_title: text(&episode["series"]["title"]),
-            series_href: format!(
-                "{}/series/{}",
-                ui.url_base,
-                text(&episode["series"]["titleSlug"])
-            ),
-            number: format!(
-                "{}x{:02}",
-                episode["seasonNumber"].as_i64().unwrap_or_default(),
-                episode["episodeNumber"].as_i64().unwrap_or_default()
-            ),
-            title: episode["title"].as_str().unwrap_or("TBA").to_owned(),
-            state,
-        });
-    }
-    let here = format!("{}/calendar", ui.url_base);
-    let link = |day: NaiveDate| {
-        format!(
-            "{here}?week={}&unmonitored={unmonitored}",
-            day.format("%Y-%m-%d")
-        )
-    };
-    let page = CalendarPage {
-        feed: format!(
-            "{}/feed/v5/calendar/Sonarr.ics?apikey={}",
-            ui.url_base,
-            ui.api().api_key().expose()
-        ),
-        frame: PageFrame::new(&ui, &viewer, "Calendar", "/calendar"),
-        title: format!(
-            "{} – {}",
-            monday.format("%b %-d"),
-            (monday + TimeDelta::days(6)).format("%b %-d %Y")
-        ),
-        previous: link(monday - TimeDelta::days(7)),
-        next: link(monday + TimeDelta::days(7)),
-        here,
-        days,
-        unmonitored,
-    };
-    page_frame::render(&page, StatusCode::OK)
-}
-
 // ---- Log files ----
 
 #[derive(Template)]
@@ -542,14 +388,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn intervals_and_weeks_read_well() {
+    fn intervals_read_well() {
         assert_eq!(interval_label(15), "15 minutes");
         assert_eq!(interval_label(60), "1 hour");
         assert_eq!(interval_label(2880), "2 days");
-        let thursday = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
-        assert_eq!(
-            week_start(thursday),
-            NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()
-        );
     }
 }

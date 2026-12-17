@@ -1,19 +1,47 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="toolbar">
-  <a class="tool-button" href="{{ previous }}" aria-label="Previous week">&#8249;</a>
+  <a class="tool-button" href="{{ previous }}" aria-label="Previous">&#8249;</a>
   <h1>{{ title }}</h1>
-  <a class="tool-button" href="{{ next }}" aria-label="Next week">&#8250;</a>
+  <a class="tool-button" href="{{ next }}" aria-label="Next">&#8250;</a>
+  <a class="tool-button" href="{{ today }}">Today</a>
+  <form action="{{ frame.base }}/calendar/search" method="post">
+    <input type="hidden" name="view" value="{{ view }}">
+    <input type="hidden" name="date" value="{{ date }}">
+    <input type="hidden" name="unmonitored" value="{{ unmonitored }}">
+    <button class="tool-button" type="submit"{% if missing == 0 %} disabled{% endif %}>Search for Missing{% if missing > 0 %} ({{ missing }}){% endif %}</button>
+  </form>
   <span class="toolbar-gap"></span>
-  <a class="tool-button" href="{{ here }}">Today</a>
-  {% if unmonitored %}
-  <a class="tool-button" href="{{ here }}">Hide unmonitored</a>
-  {% else %}
-  <a class="tool-button" href="{{ here }}?unmonitored=true">Show unmonitored</a>
-  {% endif %}
+  <details class="row-menu">
+    <summary class="tool-button">View</summary>
+    <div class="popover menu-list">
+      {% for item in views %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
+    </div>
+  </details>
+  <a class="tool-button{% if unmonitored %} filtered{% endif %}" href="{{ unmonitored_href }}">{% if unmonitored %}Hide Unmonitored{% else %}Show Unmonitored{% endif %}</a>
   <a class="tool-button" href="{{ feed }}" title="Copy this link into a calendar app">iCal feed</a>
 </div>
 <div class="content">
+  {% if let Some(notice) = notice %}
+  <div class="alert info" role="status">{{ notice }}</div>
+  {% endif %}
+  {% if grid %}
+  <div class="calendar-grid {{ view }}">
+    {% for weekday in weekdays %}<div class="calendar-weekday">{{ weekday }}</div>{% endfor %}
+    {% for day in days %}
+    <section class="calendar-cell{% if day.today %} today{% endif %}{% if day.outside %} outside{% endif %}" aria-label="{{ day.label }}">
+      <h2>{% if view == "week" %}{{ day.label }}{% else %}{{ day.number }}{% endif %}</h2>
+      {% for episode in day.episodes %}
+      <a class="calendar-event {{ episode.state }}" href="{{ episode.series_href }}" title="{{ episode.series_title }} {{ episode.number }} {{ episode.title }}">
+        <span class="event-series">{{ episode.series_title }}</span>
+        <span class="event-line">{% include "calendar_marks.html" %}<span class="muted">{{ episode.number }}</span>{% if view == "week" %} {{ episode.title }}{% endif %}</span>
+        {% if view == "week" && !episode.time.is_empty() %}<span class="agenda-time">{{ episode.time }}</span>{% endif %}
+      </a>
+      {% endfor %}
+    </section>
+    {% endfor %}
+  </div>
+  {% else %}
   <div class="agenda">
     {% for day in days %}
     <section class="agenda-day{% if day.today %} today{% endif %}">
@@ -28,12 +56,27 @@
           <a href="{{ episode.series_href }}">{{ episode.series_title }}</a>
           <span class="muted">{{ episode.number }}</span>
           <span>{{ episode.title }}</span>
+          {% include "calendar_marks.html" %}
         </li>
         {% endfor %}
       </ul>
       {% endif %}
     </section>
+    {% else %}
+    <p class="muted">Nothing airs in this range.</p>
     {% endfor %}
+  </div>
+  {% endif %}
+  <div class="calendar-legend" aria-label="Legend">
+    <span class="legend-item unaired">Unaired</span>
+    <span class="legend-item unmonitored">Unmonitored</span>
+    <span class="legend-item onAir">On Air</span>
+    <span class="legend-item missing">Missing</span>
+    <span class="legend-item downloading">Downloading</span>
+    <span class="legend-item downloaded">Downloaded</span>
+    <span class="legend-mark premiere">Premiere</span>
+    <span class="legend-mark finale">Finale</span>
+    <span class="legend-mark special">Special</span>
   </div>
 </div>
 {% endblock %}

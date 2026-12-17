@@ -1573,3 +1573,9 @@ Step 18d2 (D116): `ui/series_select_pages.rs` and `series_select.html`,
 checkboxes and the footer in `series_index.html`. UI test: edit, tags
 added and removed, monitoring, rename queued, delete; select-all in the
 posters view. The UI tests' stub registry gained `RenameSeries`.
+
+## 2026-12-17: Calendar views
+Step 18e (D117): `ui/calendar_page.rs` (moved out of `system_pages.rs`),
+`calendar.html` and `calendar_marks.html`. Unit tests for the views'
+days, stepping and statuses; the UI test covers week, month, agenda,
+day and forecast, the remembered view and Search for Missing.

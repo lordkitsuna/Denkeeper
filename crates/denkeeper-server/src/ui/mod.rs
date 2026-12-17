@@ -6,6 +6,7 @@ pub mod add_series_page;
 pub mod api_client;
 pub mod assets;
 pub mod backup_page;
+pub mod calendar_page;
 pub mod cleanup_page;
 pub mod credentials;
 pub mod custom_format_pages;
