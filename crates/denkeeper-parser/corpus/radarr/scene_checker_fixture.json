@@ -1,0 +1,101 @@
+{
+ "source": "NzbDrone.Core.Test/ParserTests/SceneCheckerFixture.cs",
+ "methods": {
+  "should_return_true_for_scene_names": [
+   {
+    "args": [
+     "Some.Movie.2..2013.German.DTS.DL.720p.BluRay.x264-Pate"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_false_for_non_scene_names": [
+   {
+    "args": [
+     "S08E05 - Virtual In-Stanity [WEBDL-720p]"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "S08E05 - Virtual In-Stanity.With.Dots [WEBDL-720p]"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Something"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "86de66b7ef385e2fa56a3e41b98481ea1658bfab"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Some.Movie.2..2013.German.DTS.DL.720p.BluRay.x264-"
+    ],
+    "named": {
+     "Description": "no group"
+    }
+   },
+   {
+    "args": [
+     "Some.Movie.2..2013.German.DTS.DL-Pate"
+    ],
+    "named": {
+     "Description": "no quality"
+    }
+   },
+   {
+    "args": [
+     "2013.German.DTS.DL.BluRay.x264-Pate"
+    ],
+    "named": {
+     "Description": "no movietitle"
+    }
+   }
+  ],
+  "should_correctly_parse_scene_names": [
+   {
+    "args": [
+     "Some.Movie.2..2013.German.DTS.DL.720p.BluRay.x264-Pate_",
+     "Some.Movie.2..2013.German.DTS.DL.720p.BluRay.x264-Pate"
+    ],
+    "named": {
+     "Description": "underscore at the end"
+    }
+   },
+   {
+    "args": [
+     "Some.Movie.2..2013.German.DTS.DL.720p.BluRay.x264-Pate.mkv",
+     "Some.Movie.2..2013.German.DTS.DL.720p.BluRay.x264-Pate"
+    ],
+    "named": {
+     "Description": "file extension"
+    }
+   },
+   {
+    "args": [
+     "Some.Movie.2..2013.German.DTS.DL.720p.BluRay.x264-Pate.nzb",
+     "Some.Movie.2..2013.German.DTS.DL.720p.BluRay.x264-Pate"
+    ],
+    "named": {
+     "Description": "file extension"
+    }
+   },
+   {
+    "args": [
+     "Some.Movie.2..2013.German.DTS.DL.【720p】.BluRay.x264-Pate.nzb",
+     "Some.Movie.2..2013.German.DTS.DL.[720p].BluRay.x264-Pate"
+    ],
+    "named": {
+     "Description": "brackets"
+    }
+   }
+  ]
+ }
+}

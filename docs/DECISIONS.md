@@ -555,6 +555,37 @@ Owner's setup: Jackett, so Torznab first; Newznab shares the code.
 - The disk scan only adds files whose episodes have no file and removes rows
   whose file is gone; it doesn't re-judge or replace existing files.
 
+## D107. Radarr's title parser (2026-12-16)
+Step 17e2. `movie_title_parser.rs` in denkeeper-parser ports Radarr's
+`Parser.ParseMovieTitle`, `ParseMoviePath`, `ParseEdition`,
+`ParseHardcodeSubs`, `ParseImdbId`, `ParseTmdbId`, `CleanMovieTitle`,
+`ToUrlSlug` and `SceneChecker`; `movie_release_group_parser.rs` its
+`ReleaseGroupParser`; `parsed_movie_info.rs` its `ParsedMovieInfo`.
+- Ports of their own beside the shows' (D106's reasons): Radarr's title,
+  normalize, simple title, hash and release group patterns all differ
+  from Sonarr's. The patterns Radarr's `ParserCommon` shares (website
+  prefixes, torrent suffixes, request info, quality brackets, file
+  extensions) are reused from the generated `patterns.rs`; its
+  pre-substitution list is empty, so none run.
+- Reversed titles (`p0801`): upstream formats the reversed `char[]`
+  (`System.Char[]`) instead of the string, so it never parses one; the
+  port reverses them, which is what upstream's code sets out to do.
+- `RemoveAccent` (canonical decomposition, combining marks dropped) is
+  kept apart from the shows' `RemoveDiacritics`, which also folds `ø`,
+  `æ` and the like; `CleanMovieTitle` spells German umlauts out first.
+- Where upstream's title replacement throws (a title position past the
+  release title's end) and its catch-all returns null, the port returns
+  `None`.
+- `ParsedMovieInfo.languages` comes with Radarr's language parser
+  (17e3); the seven cases checking it run then (corpus/DIFFERENCES.md).
+- Stored movies' clean titles still use the approximation from D99;
+  matching (17e4) switches them to `clean_movie_title`.
+- Radarr's fixtures (`ParserFixture`, `EditionParserFixture`,
+  `ReleaseGroupParserFixture`, `CrapParserFixture`,
+  `HashedReleaseFixture`, `NormalizeTitleFixture`, `UrlFixture`,
+  `SlugParserFixture`, `SceneCheckerFixture`) are converted into
+  `corpus/radarr/`; all 508 cases and the hand-ported `[Test]`s run.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

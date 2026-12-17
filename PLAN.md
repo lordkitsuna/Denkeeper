@@ -977,10 +977,12 @@ its own PR, in this order:
   beside the shows' (title, year, edition, IMDb/TMDB ids), and matching
   a release to a movie, in four parts:
   - 17e1 (D106): Radarr's quality parser (the title parser needs it).
-  - 17e2: the movie title parser: titles, year, edition, ids, release
-    group, hashes, hardcoded subs.
-  - 17e3: Radarr's languages and language parser.
-  - 17e4: matching a parsed release to a movie.
+  - 17e2 (D107): the movie title parser: titles, year, edition, ids,
+    release group, hashes, hardcoded subs.
+  - 17e3: Radarr's languages and language parser (and the language
+    half of `ParserFixture.should_not_parse_wrong_language_in_title`).
+  - 17e4: matching a parsed release to a movie (stored clean titles
+    switch to `clean_movie_title`).
 - 17f: indexers, download clients and connections for both libraries
   (owner): one entry in the UI with a checkbox per library; stored as a
   linked copy per library so each API shows an exact record, the shared
