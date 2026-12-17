@@ -615,6 +615,27 @@ series without a next or previous airing last either way.
   series and RSS Sync `RssSync`, through `POST /series/command`.
 - The header search filters any view as you type (`data-series-list`).
 
+## D110. Custom filters (2026-12-16)
+Step 18b2. `/api/v5/customfilter` serves upstream's `CustomFilterController`
+from the `custom_filters` table (migration 54): `type`, `label` and
+`filters`, the frontend's `{key, value, type}` objects kept as sent
+(`jsonb`, an array by a check), so any client's filters round-trip.
+- The series index applies a `series` filter on the server
+  (`ui/series_custom_filter.rs`): upstream's `clientSideFilterAndSort`
+  filter step with `useSeries.ts`' predicates over the series resource
+  as JSON, with JavaScript's comparisons (`===`, numbers and strings).
+  `filter=<id>` picks one; a deleted one falls back to all.
+- One difference: upstream's date "is before" (`lessThan`) tests
+  `isSame`, keeping only series on exactly that instant; here it is
+  before, as its label says.
+- The builder (`/series/filters`) is a server-rendered form: rows of
+  field, type and value typed as text (lists comma-separated, sizes as
+  upstream's `10G`, dates as `2024-05-01` or `7 days`, profiles and tags
+  by name), a blank row to add one, saved through the API. It offers
+  upstream's `FILTER_BUILDER` fields except `releaseTypes`,
+  `episodeFileQualities` and `originalLanguage`, which the series
+  resource leaves empty here.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

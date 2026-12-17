@@ -6,6 +6,7 @@ pub mod blocklist;
 pub mod client_settings;
 pub mod commands;
 pub mod connections;
+pub mod custom_filter;
 mod database;
 pub mod downloads;
 pub mod history;

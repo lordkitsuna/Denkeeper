@@ -28,6 +28,10 @@
     <summary class="tool-button{% if filter_label != "All" %} filtered{% endif %}">Filter: {{ filter_label }}</summary>
     <div class="popover menu-list">
       {% for item in filters %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
+      {% if !custom_filters.is_empty() %}<hr>{% endif %}
+      {% for item in custom_filters %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
+      <hr>
+      <a href="{{ frame.base }}/series/filters">Custom Filters&hellip;</a>
     </div>
   </details>
 </div>

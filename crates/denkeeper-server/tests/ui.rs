@@ -826,6 +826,71 @@ async fn the_series_index_views_filters_and_sorts(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn series_custom_filters_are_built_and_applied(pool: PgPool) {
+    setup(&pool).await;
+    add_series(&pool, "Zebra Show", true).await;
+    add_series(&pool, "Alpha Show", false).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+
+    let page = signed_in(&app, "GET", "/series/filters", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("No custom filters yet"));
+    let page = signed_in(&app, "GET", "/series/filters/new", &cookie, None).await;
+    assert!(page.body.contains(r#"name="key_0""#), "{}", page.body);
+
+    // Add Row keeps what was typed and adds a row.
+    let form = "id=0&label=Zebras&key_0=title&type_0=contains&value_0=zebra&key_1=&type_1=equal&value_1=&action=add";
+    let page = signed_in(&app, "POST", "/series/filters/save", &cookie, Some(form)).await;
+    assert!(page.body.contains(r#"name="key_1""#) && page.body.contains(r#"value="zebra""#));
+
+    // A type the field can't use is refused.
+    let form = "id=0&label=Bad&key_0=title&type_0=greaterThan&value_0=x&action=save";
+    let page = signed_in(&app, "POST", "/series/filters/save", &cookie, Some(form)).await;
+    assert_eq!(page.status, StatusCode::BAD_REQUEST);
+    assert!(page.body.contains("Title can&#39;t use"), "{}", page.body);
+
+    let form = "id=0&label=Zebras&key_0=title&type_0=contains&value_0=zebra&key_1=monitored&type_1=equal&value_1=true&key_2=&type_2=equal&value_2=&action=save";
+    let reply = signed_in(&app, "POST", "/series/filters/save", &cookie, Some(form)).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    let shown = reply.location.unwrap();
+    let saved = api_json(&app, "/api/v5/customfilter").await;
+    let id = saved[0]["id"].as_i64().unwrap();
+    assert_eq!(shown, format!("/series?filter={id}"));
+    assert_eq!(
+        saved[0]["filters"],
+        json!([
+            {"key": "title", "value": ["zebra"], "type": "contains"},
+            {"key": "monitored", "value": [true], "type": "equal"}
+        ])
+    );
+    let page = signed_in(&app, "GET", &shown, &cookie, None).await;
+    assert!(page.body.contains("Zebra Show") && !page.body.contains("Alpha Show"));
+    assert!(page.body.contains("Filter: Zebras"), "its label");
+
+    let page = signed_in(&app, "GET", "/series/filters", &cookie, None).await;
+    assert!(page.body.contains("Title contains zebra"), "{}", page.body);
+    let page = signed_in(&app, "GET", &format!("/series/filters/{id}"), &cookie, None).await;
+    assert!(page.body.contains(r#"value="true""#), "the rows read back");
+
+    let reply = signed_in(
+        &app,
+        "POST",
+        &format!("/series/filters/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(api_json(&app, "/api/v5/customfilter").await, json!([]));
+    let page = signed_in(&app, "GET", &shown, &cookie, None).await;
+    assert!(
+        page.body.contains("Alpha Show") && page.body.contains("Filter: All"),
+        "a deleted filter falls back to all"
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_pages_render(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");

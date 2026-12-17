@@ -12,6 +12,7 @@ mod calendar_routes;
 mod client_settings_routes;
 mod command_routes;
 mod connection_provider;
+mod custom_filter_routes;
 mod custom_format_routes;
 mod delay_profile_routes;
 mod download_client_provider;
