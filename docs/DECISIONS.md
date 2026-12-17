@@ -685,6 +685,21 @@ Step 18c2. Upstream's modals are pages here:
 - History tables share `activity_pages::history_row` and
   `history_rows.html`.
 
+## D114. Interactive search (2026-12-16)
+Step 18c3. Upstream's `InteractiveSearch` modal is a page:
+`/series/{slug}/search?episode=<id>` or `?season=<n>`, linked from each
+episode row (beside the automatic search) and each season header. It
+runs `GET /api/v5/release` while the page loads (no spinner: the browser
+waits) and lists the results in the API's order, upstream's default
+(release weight): protocol, age (upstream's `formatAge`), title (linked
+to the indexer's page when it gives one), indexer, size, peers,
+languages, quality, format score, and the decision with every
+rejection written out. Grab posts `POST /api/v5/release` with the
+search info and returns to the series with a notice; rejected releases
+can be grabbed too, as upstream's. Not here: upstream's result filters
+and column sorting, and grabbing with an override (series, episodes,
+quality, client).
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)
