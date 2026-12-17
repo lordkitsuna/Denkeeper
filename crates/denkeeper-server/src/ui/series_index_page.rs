@@ -47,6 +47,12 @@ struct SeriesIndexPage {
     filter_label: String,
     footer: Footer,
     notice: Option<&'static str>,
+    /// Select mode (D116): checkboxes and the footer's actions.
+    select: bool,
+    /// Every box checked (Select All).
+    select_all: bool,
+    select_toggle: String,
+    select_all_href: String,
 }
 
 /// A menu entry: a link to the index with one option changed.
@@ -78,6 +84,7 @@ struct Footer {
 }
 
 struct SeriesRow {
+    id: i32,
     title: String,
     slug: String,
     /// Lowercase title for the script's filter.
@@ -118,6 +125,9 @@ pub struct IndexQuery {
     dir: Option<String>,
     cols: Option<String>,
     notice: Option<String>,
+    /// Select mode, kept out of the remembered options.
+    select: Option<String>,
+    all: Option<String>,
 }
 
 /// Messages a redirect back may ask for; anything else shows nothing.
@@ -125,6 +135,12 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
     Some(match key? {
         "RefreshSeries" => "Update of every series queued.",
         "RssSync" => "RSS sync queued.",
+        "noneSelected" => "Check at least one series first.",
+        "edited" => "Selected series updated.",
+        "tagged" => "Tags updated.",
+        "monitoring" => "Monitoring updated.",
+        "renaming" => "Renaming queued.",
+        "deleted" => "Selected series deleted.",
         _ => return None,
     })
 }
@@ -140,6 +156,7 @@ pub async fn show(
     headers: HeaderMap,
     Query(query): Query<IndexQuery>,
 ) -> Response {
+    let select = query.select.is_some();
     let asked = RawOptions {
         view: query.view.as_deref(),
         filter: query.filter.as_deref(),
@@ -296,6 +313,14 @@ pub async fn show(
         ),
         custom_filters,
         notice: notice(query.notice.as_deref()),
+        select,
+        select_all: select && query.all.is_some(),
+        select_toggle: if select {
+            base.clone()
+        } else {
+            format!("{base}?select=1")
+        },
+        select_all_href: format!("{base}?select=1&all=1"),
     };
     let mut response = page_frame::render(&page, StatusCode::OK);
     if !asked.is_empty()
@@ -389,6 +414,7 @@ fn row(series: &SeriesResource, profiles: &HashMap<i32, String>, now: DateTime<U
         _ => ("ended", "Ended"),
     };
     SeriesRow {
+        id: series.id,
         title: series.title.clone(),
         slug: series.title_slug.clone(),
         search_text: series.title.to_lowercase(),

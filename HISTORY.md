@@ -1567,3 +1567,9 @@ Step 18d1 (D115): `api/season_pass_routes.rs`, `apply_season_pass` in
 `library/pending_add.rs` (sharing the add's monitoring writers), the
 request types in denkeeper-api. Test: flags only, a monitoring choice,
 rollback on an unknown series, a bad choice, and `none`.
+
+## 2026-12-16: Series select mode
+Step 18d2 (D116): `ui/series_select_pages.rs` and `series_select.html`,
+checkboxes and the footer in `series_index.html`. UI test: edit, tags
+added and removed, monitoring, rename queued, delete; select-all in the
+posters view. The UI tests' stub registry gained `RenameSeries`.

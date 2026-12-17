@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ series.len() }}</span></div>
+<div class="content">
+  <form action="{{ apply }}" method="post">
+    {% if !errors.is_empty() %}
+    <div class="alert danger" role="alert">{% for error in errors %}<div>{{ error }}</div>{% endfor %}</div>
+    {% endif %}
+    <input type="hidden" name="action" value="{{ action }}">
+    {% for (series_id, _) in series %}<input type="hidden" name="ids" value="{{ series_id }}">{% endfor %}
+    <div class="form-page">
+      {% if action == "edit" %}
+      <div class="field">
+        <label for="monitored">Monitored</label>
+        <select id="monitored" name="monitored"><option value="">No Change</option><option value="true">Monitored</option><option value="false">Unmonitored</option></select>
+      </div>
+      <div class="field">
+        <label for="monitorNewItems">Monitor New Seasons</label>
+        <select id="monitorNewItems" name="monitorNewItems"><option value="">No Change</option><option value="all">All Seasons</option><option value="none">No New Seasons</option></select>
+      </div>
+      <div class="field">
+        <label for="qualityProfileId">Quality Profile</label>
+        <select id="qualityProfileId" name="qualityProfileId"><option value="">No Change</option>{% for (profile_id, profile_name) in profiles %}<option value="{{ profile_id }}">{{ profile_name }}</option>{% endfor %}</select>
+      </div>
+      <div class="field">
+        <label for="seriesType">Series Type</label>
+        <select id="seriesType" name="seriesType"><option value="">No Change</option><option value="standard">Standard</option><option value="daily">Daily</option><option value="anime">Anime</option></select>
+      </div>
+      <div class="field">
+        <label for="seasonFolder">Season Folder</label>
+        <select id="seasonFolder" name="seasonFolder"><option value="">No Change</option><option value="true">Yes</option><option value="false">No</option></select>
+      </div>
+      <div class="field">
+        <label for="rootFolderPath">Root Folder</label>
+        <select id="rootFolderPath" name="rootFolderPath"><option value="">No Change</option>{% for folder in root_folders %}<option value="{{ folder }}">{{ folder }}</option>{% endfor %}</select>
+        <label class="checkbox"><input type="checkbox" name="moveFiles"> Move the series' folders to the new root folder</label>
+      </div>
+      {% else if action == "tags" %}
+      <div class="field">
+        <label for="tags">Tags</label>
+        <input id="tags" type="text" name="tags" placeholder="anime, 4k">
+        <span class="help">Comma-separated labels; new ones are created when adding or replacing.</span>
+      </div>
+      <div class="field">
+        <label for="applyTags">Apply</label>
+        <select id="applyTags" name="applyTags"><option value="add">Add</option><option value="remove">Remove</option><option value="replace">Replace</option></select>
+      </div>
+      {% else if action == "monitoring" %}
+      <div class="field">
+        <label for="monitor">Monitoring</label>
+        <select id="monitor" name="monitor">{% for (monitor_key, monitor_label) in monitor_choices %}<option value="{{ monitor_key }}">{{ monitor_label }}</option>{% endfor %}</select>
+        <span class="help">Sets which episodes and seasons are monitored, as when adding a series.</span>
+      </div>
+      {% else if action == "rename" %}
+      <p>Rename the files of these series by the naming settings? Files already named so stay as they are.</p>
+      {% else if action == "delete" %}
+      <label class="checkbox"><input type="checkbox" name="deleteFiles"> Delete the series' folders and files</label>
+      <label class="checkbox"><input type="checkbox" name="addImportListExclusion"> Add to the import list exclusions</label>
+      {% endif %}
+      <h2>Series</h2>
+      <ul class="select-list">{% for (_, series_title) in series %}<li>{{ series_title }}</li>{% endfor %}</ul>
+    </div>
+    <div class="form-actions form-page">
+      <a class="button" href="{{ back }}">Cancel</a>
+      <button class="button {% if action == "delete" %}danger{% else %}primary{% endif %}" type="submit">{% if action == "delete" %}Delete{% else if action == "rename" %}Rename{% else %}Apply{% endif %}</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

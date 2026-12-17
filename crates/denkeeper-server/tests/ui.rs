@@ -87,6 +87,7 @@ fn app_with_ui(
         "RssSync",
         "ImportSonarr",
         "RenameFiles",
+        "RenameSeries",
         "ImportListSync",
         "MoveSeries",
         "ManualImport",
@@ -893,6 +894,173 @@ async fn the_series_table_columns_can_be_chosen(pool: PgPool) {
     assert!(back.ends_with("&cols="), "{back}");
     let page = signed_in(&app, "GET", &back, &cookie, None).await;
     assert!(page.body.contains("Zebra Show") && !head(&page.body).contains("Network"));
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn select_mode_edits_tags_monitors_renames_and_deletes(pool: PgPool) {
+    setup(&pool).await;
+    add_series(&pool, "Zebra Show", true).await;
+    add_series(&pool, "Alpha Show", true).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let all = api_json(&app, "/api/v5/series").await;
+    let id_of = |title: &str| {
+        all.as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["title"] == title)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let (zebra, alpha) = (id_of("Zebra Show"), id_of("Alpha Show"));
+    let post = |uri: &'static str, form: String| {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        async move { signed_in(&app, "POST", uri, &cookie, Some(&form)).await }
+    };
+
+    let page = signed_in(&app, "GET", "/series?select=1", &cookie, None).await;
+    assert!(
+        page.body
+            .contains(&format!(r#"name="ids" value="{zebra}""#)),
+        "{}",
+        page.body
+    );
+    assert!(
+        page.body.contains(r#"id="series-select""#)
+            && !page.body.contains(r#"Select Zebra Show" checked>"#)
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/series?select=1&all=1&view=posters",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body.contains(r#"<label class="poster-card"#)
+            && page.body.contains(r#"Select Zebra Show" checked>"#)
+    );
+    assert!(
+        !page.set_cookie.iter().any(|c| c.contains("select")),
+        "select mode isn't remembered"
+    );
+
+    let reply = post("/series/select", "action=edit".to_owned()).await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/series?select=1&notice=noneSelected")
+    );
+    let page = post(
+        "/series/select",
+        format!("action=edit&ids={zebra}&ids={alpha}"),
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("Edit Selected Series") && page.body.contains("Alpha Show"));
+
+    let reply = post(
+        "/series/select/apply",
+        format!(
+            "action=edit&ids={zebra}&ids={alpha}&monitored=false&qualityProfileId=&seriesType=anime"
+        ),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/series?select=1&notice=edited")
+    );
+    let series = api_json(&app, &format!("/api/v5/series/{zebra}")).await;
+    assert_eq!(series["monitored"], false);
+    assert_eq!(series["seriesType"], "anime");
+
+    let reply = post(
+        "/series/select/apply",
+        format!("action=tags&ids={alpha}&tags=anime%2C+4k&applyTags=add"),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/series?select=1&notice=tagged")
+    );
+    let series = api_json(&app, &format!("/api/v5/series/{alpha}")).await;
+    assert_eq!(series["tags"].as_array().unwrap().len(), 2, "{series}");
+    let reply = post(
+        "/series/select/apply",
+        format!("action=tags&ids={alpha}&tags=4k%2C+nope&applyTags=remove"),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/series?select=1&notice=tagged")
+    );
+    let series = api_json(&app, &format!("/api/v5/series/{alpha}")).await;
+    assert_eq!(
+        series["tags"].as_array().unwrap().len(),
+        1,
+        "4k removed: {series}"
+    );
+    let tags = api_json(&app, "/api/v5/tag").await;
+    assert_eq!(
+        tags.as_array().unwrap().len(),
+        2,
+        "removing made no tag: {tags}"
+    );
+
+    let reply = post(
+        "/series/select/apply",
+        format!("action=monitoring&ids={alpha}&monitor=none"),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/series?select=1&notice=monitoring")
+    );
+    assert_eq!(
+        api_json(&app, &format!("/api/v5/series/{alpha}")).await["monitored"],
+        false
+    );
+
+    let reply = post(
+        "/series/select/apply",
+        format!("action=rename&ids={zebra}&ids={alpha}"),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/series?select=1&notice=renaming"),
+        "{}",
+        reply.body
+    );
+    let commands = api_json(&app, "/api/v5/command").await;
+    let rename = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "RenameSeries")
+        .expect("queued");
+    assert_eq!(rename["body"]["seriesIds"], json!([zebra, alpha]));
+
+    let reply = post("/series/select/apply", format!("action=delete&ids={zebra}")).await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/series?select=1&notice=deleted")
+    );
+    let left = api_json(&app, "/api/v5/series").await;
+    assert_eq!(left.as_array().unwrap().len(), 1);
+    assert_eq!(left[0]["title"], "Alpha Show");
+    let page = signed_in(
+        &app,
+        "GET",
+        "/series?select=1&notice=deleted",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(page.body.contains("Selected series deleted."));
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
