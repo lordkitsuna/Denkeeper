@@ -32,6 +32,24 @@ pub struct SeriesSummary {
     pub images: Vec<CoverImage>,
     pub seasons: Vec<SeasonSummary>,
     pub statistics: SeriesStatistics,
+    /// `{title, seasonNumber, ...}` objects, as the resource sends them.
+    #[serde(default)]
+    pub alternate_titles: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub certification: Option<String>,
+    /// `{votes, value}`; absent when TMDB has none.
+    #[serde(default)]
+    pub ratings: Option<serde_json::Value>,
+    #[serde(default)]
+    pub tags: Vec<i32>,
+    #[serde(default)]
+    pub tvdb_id: i32,
+    #[serde(default)]
+    pub tv_maze_id: i32,
+    #[serde(default)]
+    pub tmdb_id: i32,
+    #[serde(default)]
+    pub imdb_id: Option<String>,
 }
 
 /// A series image; `url` is the local copy's address (D67).
@@ -80,6 +98,9 @@ pub struct EpisodeSummary {
     pub has_file: bool,
     pub monitored: bool,
     pub absolute_episode_number: Option<i32>,
+    /// 0 without a file.
+    #[serde(default)]
+    pub episode_file_id: i32,
 }
 
 #[derive(Debug, Clone, Deserialize)]

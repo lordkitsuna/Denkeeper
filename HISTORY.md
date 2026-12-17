@@ -1536,3 +1536,11 @@ Step 18b3 (D111): `Column` and `Columns` in `ui/series_index_options.rs`,
 the cells in `series_index_page.rs`, the table's Options menu and
 `POST /series/columns`. Tests: the columns read and written back (unit),
 and chosen through the page with the other options and the cookie kept.
+
+## 2026-12-16: Series details: files, seasons and links
+Step 18c1 (D112): `series_details_page.rs` reads the series' episode
+files (quality badge, size, details on hover), folds seasons with
+upstream's opening rule and their size, and adds certification, rating,
+tags, alternate titles and links; `series_summary.rs` reads the fields.
+Test: a file's quality, size and release group, the season fold and the
+TMDB link on the page.

@@ -7,7 +7,9 @@ use axum::Form;
 use axum::extract::{Path, Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use chrono::{DateTime, Local, NaiveDate, Utc};
+use std::collections::HashMap;
+
+use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -34,6 +36,12 @@ struct SeriesDetailsPage {
     size: String,
     notice: Option<&'static str>,
     seasons: Vec<SeasonBlock>,
+    /// TMDB's rating out of 10, one decimal; empty without votes.
+    rating: String,
+    tags: Vec<String>,
+    alternate_titles: Vec<String>,
+    /// Upstream's `SeriesDetailsLinks`: (name, URL).
+    links: Vec<(&'static str, String)>,
 }
 
 struct SeasonBlock {
@@ -42,6 +50,9 @@ struct SeasonBlock {
     monitored: bool,
     with_files: usize,
     total: usize,
+    /// Upstream opens seasons airing lately (or undated) at first.
+    expanded: bool,
+    size: String,
     episodes: Vec<EpisodeRow>,
 }
 
@@ -54,6 +65,97 @@ struct EpisodeRow {
     /// `downloaded`, `missing`, `unmonitored` or `unaired`.
     state: &'static str,
     state_label: &'static str,
+    file: Option<FileFacts>,
+    aired_on: Option<NaiveDate>,
+}
+
+/// What the episode's file is (upstream's `EpisodeStatus` badge and the
+/// optional columns).
+#[derive(Clone)]
+struct FileFacts {
+    quality: String,
+    /// Upstream's `qualityCutoffNotMet`: the badge shows it.
+    cutoff_not_met: bool,
+    size: String,
+    size_bytes: i64,
+    /// Languages, release group and formats, for the badge's title.
+    details: String,
+}
+
+/// The series' files by id.
+fn file_facts(files: &[Value]) -> HashMap<i64, FileFacts> {
+    files
+        .iter()
+        .filter_map(|file| {
+            let id = file["id"].as_i64()?;
+            let names = |list: &Value| {
+                list.as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|item| item["name"].as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let size_bytes = file["size"].as_i64().unwrap_or_default();
+            let mut details = Vec::new();
+            let languages = names(&file["languages"]);
+            if !languages.is_empty() {
+                details.push(format!("Languages: {languages}"));
+            }
+            if let Some(group) = file["releaseGroup"].as_str().filter(|g| !g.is_empty()) {
+                details.push(format!("Release group: {group}"));
+            }
+            let formats = names(&file["customFormats"]);
+            if !formats.is_empty() {
+                details.push(format!("Formats: {formats}"));
+            }
+            if let Some(path) = file["relativePath"].as_str() {
+                details.push(path.to_owned());
+            }
+            Some((
+                id,
+                FileFacts {
+                    quality: file["quality"]["quality"]["name"]
+                        .as_str()
+                        .unwrap_or("Unknown")
+                        .to_owned(),
+                    cutoff_not_met: file["qualityCutoffNotMet"].as_bool().unwrap_or(false),
+                    size: format_bytes(size_bytes),
+                    size_bytes,
+                    details: details.join("\n"),
+                },
+            ))
+        })
+        .collect()
+}
+
+/// Upstream's `SeriesDetailsLinks`, for the ids the series has.
+fn links(series: &SeriesSummary) -> Vec<(&'static str, String)> {
+    let mut links = Vec::new();
+    if series.tvdb_id > 0 {
+        links.push((
+            "The TVDB",
+            format!("https://www.thetvdb.com/?tab=series&id={}", series.tvdb_id),
+        ));
+    }
+    if series.tv_maze_id > 0 {
+        links.push((
+            "TV Maze",
+            format!("https://www.tvmaze.com/shows/{}/_", series.tv_maze_id),
+        ));
+    }
+    if let Some(imdb) = series.imdb_id.as_deref().filter(|id| !id.is_empty()) {
+        links.push(("IMDb", format!("https://imdb.com/title/{imdb}/")));
+        links.push(("Trakt", format!("https://trakt.tv/shows/{imdb}")));
+        links.push(("MDBList", format!("https://mdblist.com/show/{imdb}")));
+    }
+    if series.tmdb_id > 0 {
+        links.push((
+            "TMDB",
+            format!("https://www.themoviedb.org/tv/{}", series.tmdb_id),
+        ));
+    }
+    links
 }
 
 #[derive(Debug, Deserialize)]
@@ -95,6 +197,17 @@ pub async fn show(
         Ok(episodes) => episodes,
         Err(error) => return page_frame::server_error(&error),
     };
+    let files: Vec<Value> = match api
+        .get(&format!("/api/v5/episodefile?seriesId={}", series.id))
+        .await
+    {
+        Ok(files) => files,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let tag_labels: HashMap<i32, String> = match denkeeper_db::library::tags(&ui.pool).await {
+        Ok(tags) => tags.into_iter().map(|tag| (tag.id, tag.label)).collect(),
+        Err(error) => return page_frame::server_error(&error),
+    };
     let profiles: Vec<NamedItem> = match api.get("/api/v5/qualityprofile").await {
         Ok(profiles) => profiles,
         Err(error) => return page_frame::server_error(&error),
@@ -104,7 +217,27 @@ pub async fn show(
         .find(|profile| profile.id == series.quality_profile_id)
         .map(|profile| profile.name)
         .unwrap_or_default();
-    let seasons = season_blocks(&series, &episodes, Utc::now());
+    let seasons = season_blocks(&series, &episodes, &file_facts(&files), Utc::now());
+    let rating = series
+        .ratings
+        .as_ref()
+        .filter(|ratings| ratings["votes"].as_i64().unwrap_or(0) > 0)
+        .and_then(|ratings| ratings["value"].as_f64())
+        .map(|value| format!("{value:.1}"))
+        .unwrap_or_default();
+    let tags = series
+        .tags
+        .iter()
+        .filter_map(|id| tag_labels.get(id).cloned())
+        .collect();
+    let mut alternate_titles: Vec<String> = series
+        .alternate_titles
+        .iter()
+        .filter_map(|title| title["title"].as_str())
+        .filter(|title| *title != series.title)
+        .map(str::to_owned)
+        .collect();
+    alternate_titles.dedup();
     let frame = PageFrame::new(&ui, &viewer, &series.title, &format!("/series/{slug}"));
     let page = SeriesDetailsPage {
         here: format!("{}/series/{}", ui.url_base, series.title_slug),
@@ -116,6 +249,10 @@ pub async fn show(
         size: format_bytes(series.statistics.size_on_disk),
         notice: notice(query.notice.as_deref()),
         seasons,
+        rating,
+        tags,
+        alternate_titles,
+        links: links(&series),
         series,
         frame,
     };
@@ -126,6 +263,7 @@ pub async fn show(
 fn season_blocks(
     series: &SeriesSummary,
     episodes: &[EpisodeSummary],
+    files: &HashMap<i64, FileFacts>,
     now: DateTime<Utc>,
 ) -> Vec<SeasonBlock> {
     let mut numbers: Vec<i32> = series
@@ -151,6 +289,23 @@ fn season_blocks(
             .iter()
             .find(|season| season.season_number == number)
             .is_some_and(|season| season.monitored);
+        let rows: Vec<EpisodeRow> = rows
+            .into_iter()
+            .map(|episode| episode_row(episode, files, now))
+            .collect();
+        // Upstream: any episode airing after 30 days ago, or none dated;
+        // never specials. TMDB gives dates only, so the date counts.
+        let recent = (now - Duration::days(30)).date_naive();
+        let expanded = number > 0
+            && (rows
+                .iter()
+                .any(|row| row.aired_on.is_some_and(|day| day > recent))
+                || rows.iter().all(|row| row.aired_on.is_none()));
+        let size: i64 = rows
+            .iter()
+            .filter_map(|row| row.file.as_ref())
+            .map(|file| file.size_bytes)
+            .sum();
         blocks.push(SeasonBlock {
             number,
             title: if number == 0 {
@@ -159,18 +314,21 @@ fn season_blocks(
                 format!("Season {number}")
             },
             monitored,
-            with_files: rows.iter().filter(|episode| episode.has_file).count(),
+            with_files: rows.iter().filter(|row| row.state == "downloaded").count(),
             total: rows.len(),
-            episodes: rows
-                .into_iter()
-                .map(|episode| episode_row(episode, now))
-                .collect(),
+            expanded,
+            size: format_bytes(size),
+            episodes: rows,
         });
     }
     blocks
 }
 
-fn episode_row(episode: &EpisodeSummary, now: DateTime<Utc>) -> EpisodeRow {
+fn episode_row(
+    episode: &EpisodeSummary,
+    files: &HashMap<i64, FileFacts>,
+    now: DateTime<Utc>,
+) -> EpisodeRow {
     // Without an air time only the date is known (upstream counts the day).
     let aired = match (episode.air_date_utc, &episode.air_date) {
         (Some(aired), _) => aired <= now,
@@ -206,7 +364,22 @@ fn episode_row(episode: &EpisodeSummary, now: DateTime<Utc>) -> EpisodeRow {
         monitored: episode.monitored,
         state,
         state_label,
+        file: files.get(&i64::from(episode.episode_file_id)).cloned(),
+        aired_on: aired_on(episode),
     }
+}
+
+/// The local day the episode airs, by its time or else its date.
+fn aired_on(episode: &EpisodeSummary) -> Option<NaiveDate> {
+    episode
+        .air_date_utc
+        .map(|aired| aired.with_timezone(&Local).date_naive())
+        .or_else(|| {
+            episode
+                .air_date
+                .as_deref()
+                .and_then(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
+        })
 }
 
 fn air_date(episode: &EpisodeSummary) -> String {
@@ -370,6 +543,7 @@ mod tests {
             has_file,
             monitored: true,
             absolute_episode_number: None,
+            episode_file_id: 0,
         }
     }
 
@@ -395,7 +569,7 @@ mod tests {
             episode(2, 1, false, Some("2030-01-01T00:00:00Z")),
             episode(0, 1, false, None),
         ];
-        let blocks = season_blocks(&series, &episodes, now);
+        let blocks = season_blocks(&series, &episodes, &HashMap::new(), now);
         let order: Vec<i32> = blocks.iter().map(|block| block.number).collect();
         assert_eq!(order, [2, 1, 0]);
         assert_eq!((blocks[1].with_files, blocks[1].total), (1, 3));
@@ -408,6 +582,12 @@ mod tests {
         assert_eq!(blocks[0].episodes[0].state, "unaired");
         assert_eq!(blocks[2].episodes[0].state_label, "TBA");
         assert_eq!(blocks[2].title, "Specials");
+        let open: Vec<bool> = blocks.iter().map(|block| block.expanded).collect();
+        assert_eq!(
+            open,
+            [true, false, false],
+            "upstream opens seasons airing lately, never specials"
+        );
     }
 
     #[test]

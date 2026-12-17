@@ -1190,6 +1190,38 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
     );
     let episode = api_json(&app, &format!("/api/v5/episode/{first}")).await;
     assert_eq!(episode["monitored"], false);
+
+    // A file shows its quality and size; links and seasons fold.
+    let mut connection = pool.acquire().await.unwrap();
+    denkeeper_db::library::insert_episode_file(
+        &mut connection,
+        &denkeeper_db::library::NewEpisodeFile {
+            series_id: id,
+            relative_path: "Season 1/Possible Agents - S01E01.mkv".to_owned(),
+            size: 1_610_612_736,
+            scene_name: None,
+            release_group: Some("GRP".to_owned()),
+            quality: json!({"quality": {"id": 7, "name": "Bluray-1080p", "source": "bluray", "resolution": 1080}, "revision": {"version": 1, "real": 0, "isRepack": false}}),
+        },
+        &[denkeeper_db::library::Coverage {
+            episode_id: i32::try_from(first.as_i64().unwrap()).unwrap(),
+            part: 0,
+        }],
+    )
+    .await
+    .unwrap();
+    drop(connection);
+    let page = signed_in(&app, "GET", "/series/possible-agents", &cookie, None).await;
+    for text in [
+        ">Bluray-1080p</span>",
+        "<td class=\"numeric hide-small\">1.5 GiB</td>",
+        "Release group: GRP",
+        r#"<details class="season" id="season-1""#,
+        "https://www.themoviedb.org/tv/",
+        "1 / 2",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
     signed_in(
         &app,
         "POST",

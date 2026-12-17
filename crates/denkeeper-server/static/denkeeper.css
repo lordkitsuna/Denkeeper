@@ -626,3 +626,15 @@ table.list td select { height: 30px; max-width: 220px; padding: 0 6px; border: 1
 .column-options legend { font-weight: 600; padding: 4px 10px; }
 .column-options label { display: flex; gap: 8px; align-items: center; padding: 4px 10px; cursor: pointer; }
 .column-options .button { margin: 4px 10px; }
+
+/* Series details: collapsible seasons, links, alternate titles (18c1). */
+details.season > summary.season-header { cursor: pointer; list-style: none; }
+details.season > summary.season-header::-webkit-details-marker { display: none; }
+details.season > summary.season-header::before { content: "\25B8"; color: var(--inkMuted); width: 1em; display: inline-block; transition: transform 0.15s; }
+details.season[open] > summary.season-header::before { transform: rotate(90deg); }
+.series-links { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.alternate-titles { margin: 8px 0; }
+.alternate-titles summary { cursor: pointer; color: var(--inkMuted); }
+.alternate-titles ul { margin: 6px 0 0; padding-left: 18px; columns: 2; }
+.season-header .push-right { margin-left: auto; }
+.season-header .muted { margin: 0; font-size: 13px; }
