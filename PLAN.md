@@ -1025,8 +1025,10 @@ reference commit. Each part is its own PR:
 - 18c2 (D113): episode details (summary, file, history), series history
   and Preview Rename per season.
 - 18c3 (D114): interactive search per episode and season.
-- 18d: select mode on the series index: bulk edit, delete, organize,
-  tags (`/series/editor`, D52) and Season Pass.
+- 18d1 (D115): `/api/v5/seasonpass` (upstream's Season Pass: flags and a
+  monitoring choice for many series).
+- 18d2: select mode on the series index: Edit, Rename Files, Set Tags,
+  Update Monitoring (Season Pass), Delete, Delete Files.
 - 18e: the calendar: Month, Day, Forecast and Agenda views beside the
   week, air times where known, status colours and their legend, the
   monitored filter and Search for Missing.

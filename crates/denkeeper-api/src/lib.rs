@@ -108,8 +108,8 @@ pub use remote_path_mapping_resource::RemotePathMappingResource;
 pub use rename_episode_resource::RenameEpisodeResource;
 pub use root_folder_resource::{RootFolderRequest, RootFolderResource, UnmappedFolder};
 pub use series_request::{
-    AddOptionsRequest, SeasonRequest, SeriesRequest, parse_monitor, parse_new_item_monitor,
-    parse_series_type,
+    AddOptionsRequest, MonitoringOptionsRequest, SeasonPassRequest, SeasonPassSeriesRequest,
+    SeasonRequest, SeriesRequest, parse_monitor, parse_new_item_monitor, parse_series_type,
 };
 pub use series_resource::{
     SeasonResource, SeasonStatisticsResource, SeasonTypeResource, SeriesResource,

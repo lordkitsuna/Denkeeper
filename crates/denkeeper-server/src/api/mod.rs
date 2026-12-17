@@ -50,6 +50,7 @@ mod remote_path_mapping_routes;
 mod rename_routes;
 mod root_folder_routes;
 mod router;
+mod season_pass_routes;
 mod series_add;
 mod series_edit;
 mod series_editor_routes;

@@ -120,3 +120,28 @@ mod tests {
         assert_eq!(parse_new_item_monitor("NONE"), Some("none"));
     }
 }
+
+/// Upstream's `SeasonPassResource` (`POST /api/v5/seasonpass`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SeasonPassRequest {
+    pub series: Vec<SeasonPassSeriesRequest>,
+    pub monitoring_options: Option<MonitoringOptionsRequest>,
+}
+
+/// Upstream's `SeasonPassSeriesResource`: flags to set, when sent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SeasonPassSeriesRequest {
+    pub id: i32,
+    pub monitored: Option<bool>,
+    pub seasons: Vec<SeasonRequest>,
+}
+
+/// Upstream's `MonitoringOptionsResource`; `monitor` is a `MonitorTypes`
+/// name, checked where it is used.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MonitoringOptionsRequest {
+    pub monitor: Option<String>,
+}

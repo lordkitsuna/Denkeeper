@@ -1561,3 +1561,9 @@ from the fake Torznab with a rejection shown, an unaddressed search as
 404, and a grab sent to the fake Transmission and recorded.
 Also: an episode with only an air date counts as aired by the local
 day, not UTC's (it showed Missing the evening before).
+
+## 2026-12-16: Season Pass
+Step 18d1 (D115): `api/season_pass_routes.rs`, `apply_season_pass` in
+`library/pending_add.rs` (sharing the add's monitoring writers), the
+request types in denkeeper-api. Test: flags only, a monitoring choice,
+rollback on an unknown series, a bad choice, and `none`.

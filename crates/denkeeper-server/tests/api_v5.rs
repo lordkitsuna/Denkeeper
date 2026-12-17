@@ -259,6 +259,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/customfilter/{id}"),
     ("put", "/api/v5/customfilter/{id}"),
     ("delete", "/api/v5/customfilter/{id}"),
+    ("post", "/api/v5/seasonpass"),
     ("get", "/api/v5/tag"),
     ("post", "/api/v5/tag"),
     ("get", "/api/v5/tag/{id}"),
@@ -1849,6 +1850,115 @@ async fn editing_a_series_applies_upstream_fields_seasons_and_season_type(pool: 
     .await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
     spec.check("put", "/api/v5/series/{id}", missing.status, &missing.body);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn season_pass_sets_flags_and_monitoring(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let series = show.series;
+    let flags = |all: &[(i64, i64, bool)]| {
+        let mut on: Vec<(i64, i64)> = all
+            .iter()
+            .filter(|(_, _, monitored)| *monitored)
+            .map(|(season, episode, _)| (*season, *episode))
+            .collect();
+        on.sort_unstable();
+        on
+    };
+    let season_flags = |body: &Value| -> Vec<(i64, bool)> {
+        body["seasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                (
+                    s["seasonNumber"].as_i64().unwrap(),
+                    s["monitored"].as_bool().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let before = flags(&episode_flags(&app, series).await);
+
+    // Flags only: episodes keep theirs.
+    let reply = send(
+        &app,
+        "POST",
+        "/api/v5/seasonpass",
+        Some(json!({"series": [{"id": series, "monitored": false,
+                                "seasons": [{"seasonNumber": 2, "monitored": false}]}]})),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
+    spec.check("post", "/api/v5/seasonpass", reply.status, &reply.body);
+    let body = send(&app, "GET", &format!("/api/v5/series/{series}"), None)
+        .await
+        .body;
+    assert_eq!(body["monitored"], false);
+    assert!(season_flags(&body).contains(&(2, false)), "{body}");
+    assert_eq!(
+        flags(&episode_flags(&app, series).await),
+        before,
+        "episodes untouched"
+    );
+
+    // A monitoring choice: only the episode with a file (S01E01).
+    let reply = send(
+        &app,
+        "POST",
+        "/api/v5/seasonpass",
+        Some(json!({"series": [{"id": series, "monitored": true}],
+                    "monitoringOptions": {"monitor": "existing"}})),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
+    assert_eq!(flags(&episode_flags(&app, series).await), [(1, 1)]);
+    let body = send(&app, "GET", &format!("/api/v5/series/{series}"), None)
+        .await
+        .body;
+    assert_eq!(body["monitored"], true);
+    assert!(season_flags(&body).contains(&(1, true)) && season_flags(&body).contains(&(2, false)));
+
+    // An unknown series changes nothing; a bad choice is refused.
+    let reply = send(
+        &app,
+        "POST",
+        "/api/v5/seasonpass",
+        Some(json!({"series": [{"id": series}, {"id": 99999}],
+                    "monitoringOptions": {"monitor": "none"}})),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        flags(&episode_flags(&app, series).await),
+        [(1, 1)],
+        "rolled back"
+    );
+    let reply = send(
+        &app,
+        "POST",
+        "/api/v5/seasonpass",
+        Some(json!({"series": [{"id": series}], "monitoringOptions": {"monitor": "sometimes"}})),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+
+    // None unmonitors the series and every episode.
+    let reply = send(
+        &app,
+        "POST",
+        "/api/v5/seasonpass",
+        Some(json!({"series": [{"id": series}], "monitoringOptions": {"monitor": "none"}})),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT);
+    assert!(flags(&episode_flags(&app, series).await).is_empty());
+    let body = send(&app, "GET", &format!("/api/v5/series/{series}"), None)
+        .await
+        .body;
+    assert_eq!(body["monitored"], false);
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

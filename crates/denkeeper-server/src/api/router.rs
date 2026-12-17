@@ -20,8 +20,9 @@ use crate::api::{
     media_cover_routes, media_management_routes, movie_release_profile_routes, movie_routes,
     naming_routes, parse_routes, provider_routes, quality_routes, queue_routes, radarr_routes,
     release_profile_routes, release_push, release_routes, remote_path_mapping_routes,
-    rename_routes, root_folder_routes, series_add, series_edit, series_editor_routes,
-    series_routes, system_routes, tag_routes, ui_settings_routes, wanted_routes,
+    rename_routes, root_folder_routes, season_pass_routes, series_add, series_edit,
+    series_editor_routes, series_routes, system_routes, tag_routes, ui_settings_routes,
+    wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -543,6 +544,10 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/v5/series/import", routing::post(series_add::import))
         .route("/api/v5/parse", routing::get(parse_routes::parse))
         .route("/api/v5/series/lookup", routing::get(series_routes::lookup))
+        .route(
+            "/api/v5/seasonpass",
+            routing::post(season_pass_routes::update),
+        )
         .route(
             "/api/v5/series/editor",
             routing::put(series_editor_routes::update).delete(series_editor_routes::delete),

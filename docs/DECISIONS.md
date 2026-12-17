@@ -700,6 +700,16 @@ can be grabbed too, as upstream's. Not here: upstream's result filters
 and column sorting, and grabbing with an override (series, episodes,
 quality, client).
 
+## D115. Season Pass (2026-12-16)
+Step 18d1. `POST /api/v5/seasonpass` serves upstream's
+`SeasonPassController.UpdateAll`: for each series the sent `monitored`
+and seasons' flags (episodes untouched), then with `monitoringOptions`
+upstream's `SetEpisodeMonitoredStatus` through the same rules as adding
+(`plan_monitoring`, D18) over the current season flags: `none` also
+unmonitors the series, `skip` changes no episode, a missing `monitor`
+is `unknown` (the older rules). All series change in one transaction;
+an unknown id is a 404 and changes nothing (upstream throws on it).
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)
