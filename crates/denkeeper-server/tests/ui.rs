@@ -1401,6 +1401,157 @@ async fn api_post(app: &Router, uri: &str, body: &Value) -> (StatusCode, Value) 
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn history_filters_details_mark_failed_and_blocklist_bulk(pool: PgPool) {
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let tmdb = tmdb_client(&fake);
+    let app = app_with_tmdb(&pool, "", Some(tmdb.clone()));
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    denkeeper_db::library::insert_root_folder(&pool, &root)
+        .await
+        .unwrap();
+    let cookie = sign_in(&app, false).await;
+    let form = format!(
+        "term=possible&tmdbId={SHOW}&title=Possible+Agents&rootFolderPath={}&monitor=all&qualityProfileId=1&seriesType=standard&seasonFolder=on",
+        root.replace('/', "%2F")
+    );
+    signed_in(&app, "POST", "/add/new", &cookie, Some(&form)).await;
+    let series = i32::try_from(
+        api_json(&app, "/api/v5/series").await[0]["id"]
+            .as_i64()
+            .unwrap(),
+    )
+    .unwrap();
+    denkeeper_metadata::refresh_series(&pool, &tmdb, series)
+        .await
+        .unwrap();
+    let episodes = api_json(&app, &format!("/api/v5/episode?seriesId={series}")).await;
+    let episode = i32::try_from(episodes[0]["id"].as_i64().unwrap()).unwrap();
+    let quality = json!({"quality": {"id": 4, "name": "HDTV-720p", "source": "television",
+                                     "resolution": 720}, "revision": {"version": 1, "real": 0, "isRepack": false}});
+    let mut connection = pool.acquire().await.unwrap();
+    for (event, title, data) in [
+        (
+            "grabbed",
+            "Possible.Agents.S01E01.720p-GRP",
+            json!({"indexer": "Fake Indexer", "releaseGroup": "GRP", "customFormatScore": "15",
+                   "downloadClientName": "Transmission", "age": "3", "size": "1048576",
+                   "releaseSource": "InteractiveSearch"}),
+        ),
+        (
+            "downloadFolderImported",
+            "Possible.Agents.S01E01.720p-OTHER",
+            json!({"droppedPath": "/downloads/a.mkv", "importedPath": "/tv/a.mkv"}),
+        ),
+    ] {
+        denkeeper_db::history::NewHistory {
+            series_id: series,
+            episode_ids: vec![episode],
+            source_title: title.to_owned(),
+            quality: quality.clone(),
+            languages: json!([]),
+            event_type: event,
+            download_id: None,
+            data,
+        }
+        .insert(&mut connection)
+        .await
+        .unwrap();
+    }
+    drop(connection);
+
+    let page = signed_in(&app, "GET", "/activity/history", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    for text in [
+        "Filter: All",
+        "<dt>Indexer</dt><dd>Fake Indexer</dd>",
+        "<dt>Custom Format Score</dt><dd>+15</dd>",
+        "<dt>Age When Grabbed</dt><dd>3 days</dd>",
+        "<dt>Release Source</dt><dd>Interactive Search</dd>",
+        "<dt>Imported To</dt><dd>/tv/a.mkv</dd>",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+    assert_eq!(page.body.matches("Mark as Failed").count(), 1, "grabs only");
+    let page = signed_in(
+        &app,
+        "GET",
+        "/activity/history?filter=imported",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(page.body.contains("Filter: Imported"));
+    assert!(page.body.contains("720p-OTHER") && !page.body.contains("720p-GRP"));
+    let page = signed_in(
+        &app,
+        "GET",
+        "/series/possible-agents/history",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body.contains("Mark as Failed"),
+        "the series' history has details too"
+    );
+
+    let history = api_json(&app, "/api/v5/history?eventType=1").await;
+    let grab = history["records"][0]["id"].as_i64().unwrap();
+    let reply = signed_in(
+        &app,
+        "POST",
+        &format!("/activity/history/{grab}/failed"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/activity/history?notice=markedFailed"),
+        "{}",
+        reply.body
+    );
+    let failed = api_json(&app, "/api/v5/history?eventType=4").await;
+    assert_eq!(failed["totalRecords"], 1, "{failed}");
+
+    let page = signed_in(&app, "GET", "/activity/blocklist", &cookie, None).await;
+    assert!(
+        page.body.contains("Possible.Agents.S01E01.720p-GRP"),
+        "{}",
+        page.body
+    );
+    assert!(
+        page.body.contains("sort=sourceTitle&#38;dir=asc"),
+        "sortable: {}",
+        page.body
+    );
+    assert!(page.body.contains("<dt>Indexer</dt><dd>Fake Indexer</dd>"));
+    let page = signed_in(&app, "GET", "/activity/blocklist?select=1", &cookie, None).await;
+    assert!(page.body.contains(r#"id="blocklist-select""#));
+    let blocked = api_json(&app, "/api/v5/blocklist").await["records"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/activity/blocklist/bulk",
+        &cookie,
+        Some(&format!(
+            "back=%2Factivity%2Fblocklist%3Fsort%3Ddate%26dir%3Ddesc&ids={blocked}"
+        )),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/activity/blocklist?sort=date&dir=desc&notice=removed")
+    );
+    assert_eq!(api_json(&app, "/api/v5/blocklist").await["totalRecords"], 0);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
     const TORRENT: &[u8] = b"d8:announce5:dummy4:infod6:lengthi1e4:name5:a.mkv12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
     setup(&pool).await;

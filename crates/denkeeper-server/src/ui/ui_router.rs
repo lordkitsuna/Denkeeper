@@ -237,8 +237,16 @@ pub fn router(ui: UiState) -> Router {
         )
         .route("/activity/history", routing::get(activity_pages::history))
         .route(
+            "/activity/history/{id}/failed",
+            routing::post(activity_pages::mark_failed),
+        )
+        .route(
             "/activity/blocklist",
             routing::get(activity_pages::blocklist),
+        )
+        .route(
+            "/activity/blocklist/bulk",
+            routing::post(activity_pages::bulk_blocklist),
         )
         .route(
             "/activity/blocklist/clear",

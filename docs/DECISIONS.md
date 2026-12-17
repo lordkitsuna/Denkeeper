@@ -754,6 +754,20 @@ store); forms carry them in `back`, which must be a queue list path.
 Status messages and manual import of a stuck item were already there
 (D64).
 
+## D119. History and blocklist tools (2026-12-17)
+Step 18f2. Activity > History gains upstream's filters (All, Grabbed,
+Imported, Failed, Deleted, Renamed, Ignored as the API's `eventType`
+numbers) and, on every history table (the series' and episode's too),
+a details popover with upstream's `HistoryDetails` fields per event.
+Grabs get Mark as Failed (`POST /api/v5/history/failed/{id}`), which
+returns to the page it was pressed on: the `Referer` when it is ours
+(same host, under the URL base), else the history list; the history
+tables are included from several pages, so a hidden field could not
+say which. The blocklist sorts by upstream's columns, shows
+`BlocklistDetails` and has a select mode removing the checked items
+through `DELETE /api/v5/blocklist/bulk`. The queue and blocklist share
+the sortable header builder.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

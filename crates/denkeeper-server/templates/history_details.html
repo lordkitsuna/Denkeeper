@@ -1,0 +1,11 @@
+<details class="row-menu">
+  <summary class="icon-button" title="Details" aria-label="Details of {{ row.source_title }}">&#9432;</summary>
+  <div class="popover history-facts">
+    <dl>{% for (fact_label, fact_value) in row.facts %}<dt>{{ fact_label }}</dt><dd>{{ fact_value }}</dd>{% endfor %}</dl>
+    {% if row.can_fail %}
+    <form action="{{ frame.base }}/activity/history/{{ row.id }}/failed" method="post">
+      <button class="button danger" type="submit">Mark as Failed</button>
+    </form>
+    {% endif %}
+  </div>
+</details>

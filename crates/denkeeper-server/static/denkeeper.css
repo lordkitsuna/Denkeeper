@@ -697,3 +697,9 @@ label.poster-card:has(.select-box:checked) { outline: 2px solid var(--accent); }
 /* Queue tools (D118). */
 .inline-field { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--inkSoft); }
 .inline-field select { padding: 4px 6px; border: 1px solid var(--inputBorderColor); border-radius: var(--radius); background: var(--inputBackgroundColor); color: var(--ink); }
+
+/* History details (D119). */
+.history-facts { right: 0; left: auto; min-width: 320px; max-width: min(560px, 90vw); }
+.history-facts dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0 0 10px; font-size: 13px; }
+.history-facts dt { color: var(--inkMuted); }
+.history-facts dd { margin: 0; overflow-wrap: anywhere; }

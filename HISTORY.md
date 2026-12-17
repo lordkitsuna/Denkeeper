@@ -1586,3 +1586,10 @@ Step 18f1 (D118): `queue`, `refresh_queue` and `bulk_queue` in
 ways, the unknown series filter, Refresh (and its `back` check), select
 mode, bulk removal. The UI tests' stub registry gained
 `RefreshMonitoredDownloads`.
+
+## 2026-12-17: History and blocklist tools
+Step 18f2 (D119): `history_facts`, `mark_failed`, `blocklist_facts`,
+`bulk_blocklist` and `sort_headers` in `ui/activity_pages.rs`;
+`history_details.html`. UI test: filters, details, Mark as Failed
+(which also blocklists), the blocklist's sorting, details and bulk
+removal.
