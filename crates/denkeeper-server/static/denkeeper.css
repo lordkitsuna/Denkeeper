@@ -647,3 +647,13 @@ div.episode-actions { display: flex; gap: 4px; align-items: center; justify-cont
 div.episode-actions form { margin: 0; }
 a.episode-title { color: var(--ink); }
 a.episode-title:hover { color: var(--accent); }
+
+/* Series select mode (D116). */
+.select-footer { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 14px; margin: 12px 0; background: var(--paperCard); border: 1px solid var(--line); border-radius: var(--radius); }
+.poster-card { position: relative; }
+.poster-card .select-box { position: absolute; top: 8px; left: 8px; z-index: 2; width: 20px; height: 20px; }
+label.poster-card { cursor: pointer; }
+label.poster-card:has(.select-box:checked) { outline: 2px solid var(--accent); }
+.overview-item .select-box { position: absolute; top: 10px; left: 10px; z-index: 2; width: 20px; height: 20px; }
+.overview-item:has(.select-box) { position: relative; }
+.select-list { columns: 2; padding-left: 18px; }

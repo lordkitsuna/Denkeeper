@@ -35,6 +35,7 @@ use crate::ui::series_edit_page;
 use crate::ui::series_filter_pages;
 use crate::ui::series_index_page;
 use crate::ui::series_organize_page;
+use crate::ui::series_select_pages;
 use crate::ui::settings_pages;
 use crate::ui::sign_in_pages;
 use crate::ui::system_pages;
@@ -89,6 +90,11 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/series/columns",
             routing::post(series_index_page::set_columns),
+        )
+        .route("/series/select", routing::post(series_select_pages::choose))
+        .route(
+            "/series/select/apply",
+            routing::post(series_select_pages::apply),
         )
         .route("/series/filters", routing::get(series_filter_pages::list))
         .route(

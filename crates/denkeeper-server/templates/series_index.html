@@ -11,6 +11,8 @@
     <input type="hidden" name="name" value="RssSync">
     <button class="tool-button" type="submit">RSS Sync</button>
   </form>
+  <a class="tool-button{% if select %} filtered{% endif %}" href="{{ select_toggle }}">{% if select %}Stop Selecting{% else %}Select Series{% endif %}</a>
+  {% if select %}<a class="tool-button" href="{{ select_all_href }}">Select All</a>{% endif %}
   <span class="toolbar-gap"></span>
   <details class="row-menu">
     <summary class="tool-button">View</summary>
@@ -66,7 +68,8 @@
   {% if view == "posters" %}
   <div class="poster-grid" data-series-list>
     {% for row in rows %}
-    <a class="poster-card{% if !row.monitored %} unmonitored{% endif %}" data-title="{{ row.search_text }}" href="{{ frame.base }}/series/{{ row.slug }}">
+    <{% if select %}label{% else %}a href="{{ frame.base }}/series/{{ row.slug }}"{% endif %} class="poster-card{% if !row.monitored %} unmonitored{% endif %}" data-title="{{ row.search_text }}">
+      {% if select %}<input class="select-box" type="checkbox" name="ids" value="{{ row.id }}" form="series-select" aria-label="Select {{ row.title }}"{% if select_all %} checked{% endif %}>{% endif %}
       <div class="poster-frame">
         {% if let Some(poster) = row.poster %}<img src="{{ poster }}" alt="" loading="lazy" width="170" height="250">{% else %}<span class="poster-missing">{{ row.title }}</span>{% endif %}
         <span class="status-dot status-{{ row.status }}" title="{{ row.status_title }}"></span>
@@ -77,13 +80,14 @@
       </div>
       <div class="poster-title">{{ row.title }}</div>
       <div class="poster-detail">{% if !row.next_airing.is_empty() %}{{ row.next_airing }}{% else %}{{ row.network }}{% endif %}</div>
-    </a>
+    </{% if select %}label{% else %}a{% endif %}>
     {% endfor %}
   </div>
   {% else if view == "overview" %}
   <div class="overview-list" data-series-list>
     {% for row in rows %}
     <div class="overview-item{% if !row.monitored %} unmonitored{% endif %}" data-title="{{ row.search_text }}">
+      {% if select %}<input class="select-box" type="checkbox" name="ids" value="{{ row.id }}" form="series-select" aria-label="Select {{ row.title }}"{% if select_all %} checked{% endif %}>{% endif %}
       <a class="overview-poster" href="{{ frame.base }}/series/{{ row.slug }}">
         {% if let Some(poster) = row.poster %}<img src="{{ poster }}" alt="" loading="lazy" width="110" height="162">{% else %}<span class="poster-missing">{{ row.title }}</span>{% endif %}
       </a>
@@ -112,6 +116,7 @@
   <table class="list" id="series-table">
     <thead>
       <tr>
+        {% if select %}<th class="narrow"></th>{% endif %}
         {% for column in headers %}
         <th{% if !column.class.is_empty() %} class="{{ column.class }}"{% endif %}>{% if column.href.is_empty() %}{{ column.label }}{% else %}<a class="sort-link" href="{{ column.href }}">{{ column.label }}{% if !column.arrow.is_empty() %} <span aria-hidden="true">{{ column.arrow }}</span>{% endif %}</a>{% endif %}</th>
         {% endfor %}
@@ -120,6 +125,7 @@
     <tbody data-series-list>
       {% for row in rows %}
       <tr data-title="{{ row.search_text }}"{% if !row.monitored %} class="unmonitored"{% endif %}>
+        {% if select %}<td class="narrow"><input class="select-box" type="checkbox" name="ids" value="{{ row.id }}" form="series-select" aria-label="Select {{ row.title }}"{% if select_all %} checked{% endif %}></td>{% endif %}
         <td class="title"><span class="status-dot status-{{ row.status }}" title="{{ row.status_title }}"></span><a href="{{ frame.base }}/series/{{ row.slug }}">{{ row.title }}</a></td>
         {% for cell in row.cells %}
         {% if cell.progress %}
@@ -138,6 +144,16 @@
     </tbody>
   </table>
   </div>
+  {% endif %}
+  {% if select %}
+  <form id="series-select" class="select-footer" action="{{ frame.base }}/series/select" method="post">
+    <span class="muted">Check series, then:</span>
+    <button class="button" type="submit" name="action" value="edit">Edit</button>
+    <button class="button" type="submit" name="action" value="rename">Rename Files</button>
+    <button class="button" type="submit" name="action" value="tags">Set Tags</button>
+    <button class="button" type="submit" name="action" value="monitoring">Update Monitoring</button>
+    <button class="button danger" type="submit" name="action" value="delete">Delete</button>
+  </form>
   {% endif %}
   <footer class="index-footer">
     <div class="legend">

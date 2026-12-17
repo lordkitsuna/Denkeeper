@@ -710,6 +710,20 @@ unmonitors the series, `skip` changes no episode, a missing `monitor`
 is `unknown` (the older rules). All series change in one transaction;
 an unknown id is a 404 and changes nothing (upstream throws on it).
 
+## D116. Series select mode (2026-12-16)
+Step 18d2. `/series?select=1` adds a checkbox per series (every view;
+`&all=1` checks them all) and upstream's select footer. Without
+JavaScript the boxes post with the pressed button to `POST
+/series/select`, which shows that action's options for the checked
+series; `POST /series/select/apply` carries them out through the API:
+Edit and Set Tags as `PUT /series/editor` (only fields not left at "No
+Change"; tags by label, created when adding or replacing, removing
+names only existing ones), Update Monitoring as `/seasonpass` (D115),
+Rename Files as the `RenameSeries` command, Delete (with files, list
+exclusion) as `DELETE /series/editor`. Upstream's separate Delete Files
+button is Delete with files checked. Select mode is not remembered in
+the index cookie; after an action the index stays in it with a notice.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)
