@@ -5,6 +5,7 @@
 pub mod language;
 pub mod language_parser;
 pub mod movie_quality;
+pub mod movie_quality_parser;
 pub mod parsed_episode_info;
 mod patterns;
 pub mod quality;

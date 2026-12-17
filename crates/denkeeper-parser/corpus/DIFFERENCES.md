@@ -2,7 +2,9 @@
 
 The JSON files here are upstream's parser test cases, converted by
 `convert.py` from Sonarr's `NzbDrone.Core.Test/ParserTests` at the reference
-commit in `AGENTS.md` (GPLv3, Copyright Team Sonarr). Re-convert with:
+commit in `AGENTS.md` (GPLv3, Copyright Team Sonarr). `radarr/` holds
+Radarr's, converted the same way from its reference commit (GPLv3,
+Copyright Team Radarr; D106). Re-convert with:
 
 ```
 python3 corpus/convert.py <sonarr>/src/NzbDrone.Core.Test/ParserTests corpus <Fixture>...

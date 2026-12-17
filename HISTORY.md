@@ -1494,3 +1494,8 @@ Step 17d3 (D105): the movies' delay and release profile tables
 the tags' details counting them, and their sections and forms under
 Settings > Movies > Profiles. Tests: the routes against Radarr's spec
 and the pages.
+
+## 2026-12-16: Radarr's quality parser (cloud session)
+Step 17e1 (D106): `movie_quality_parser.rs` (Radarr's `QualityParser`,
+`QualityFinder`, extensions) and Radarr's `QualityParserFixture` and
+`ExtendedQualityParserRegex` cases under `corpus/radarr/`, all passing.
