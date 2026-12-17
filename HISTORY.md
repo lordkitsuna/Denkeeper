@@ -1499,3 +1499,13 @@ and the pages.
 Step 17e1 (D106): `movie_quality_parser.rs` (Radarr's `QualityParser`,
 `QualityFinder`, extensions) and Radarr's `QualityParserFixture` and
 `ExtendedQualityParserRegex` cases under `corpus/radarr/`, all passing.
+
+## 2026-12-16: Radarr's title parser
+Step 17e2 (D107): `movie_title_parser.rs` (Radarr's `ParseMovieTitle`,
+`ParseMoviePath`, editions, ids, hardcoded subs, `CleanMovieTitle`,
+`ToUrlSlug`, `SceneChecker`), `movie_release_group_parser.rs`,
+`parsed_movie_info.rs`, `text::remove_accent`. Radarr's parser, edition,
+release group, crap, hashed, normalize, URL, slug and scene checker
+fixtures under `corpus/radarr/`, all passing (the language half of
+seven cases waits for 17e3). First step on the owner's laptop (PostgreSQL
+19 built from source; a live instance on the LAN).

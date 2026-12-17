@@ -1,0 +1,542 @@
+{
+ "source": "NzbDrone.Core.Test/ParserTests/SlugParserFixture.cs",
+ "methods": {
+  "should_replace_accents": [
+   {
+    "args": [
+     "tèst",
+     "test"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "têst",
+     "test"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "tëst",
+     "test"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "tËst",
+     "test"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "áccent",
+     "accent"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "àccent",
+     "accent"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "âccent",
+     "accent"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Äccent",
+     "accent"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "åccent",
+     "accent"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "acceñt",
+     "accent"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "ßtest",
+     "test"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "œtest",
+     "test"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Œtest",
+     "test"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Øtest",
+     "test"
+    ],
+    "named": {}
+   }
+  ],
+  "should_replace_special_characters": [
+   {
+    "args": [
+     "Test'Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test$Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test(Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test)Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test*Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test?Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test/Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test=Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test\\Result"
+    ],
+    "named": {}
+   }
+  ],
+  "should_lowercase_capitals": [
+   {
+    "args": [
+     "ThIS IS A MiXeD CaSe SensItIvE ValUe"
+    ],
+    "named": {}
+   }
+  ],
+  "should_trim_trailing_dashes_and_underscores": [
+   {
+    "args": [
+     "test----"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test____"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test-_--_"
+    ],
+    "named": {}
+   }
+  ],
+  "should_replace_spaces_with_dash": [
+   {
+    "args": [
+     "test result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test     result"
+    ],
+    "named": {}
+   }
+  ],
+  "should_replace_double_occurence": [
+   {
+    "args": [
+     "test     result",
+     "test-result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test-----result",
+     "test-result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test_____result",
+     "test_result"
+    ],
+    "named": {}
+   }
+  ],
+  "should_replace_special_characters_with_dash_when_enabled": [
+   {
+    "args": [
+     "Test'Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test$Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test(Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test)Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test*Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test?Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test/Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test=Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test\\Result"
+    ],
+    "named": {}
+   }
+  ],
+  "should__not_replace_special_characters_with_dash_when_disabled": [
+   {
+    "args": [
+     "Test'Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test$Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test(Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test)Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test*Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test?Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test/Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test=Result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test\\Result"
+    ],
+    "named": {}
+   }
+  ],
+  "should_trim_trailing_dashes_and_underscores_based_on_list": [
+   {
+    "args": [
+     "test----",
+     "-_",
+     "test"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test____",
+     "-_",
+     "test"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test-_-_",
+     "-_",
+     "test"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test----",
+     "-",
+     "test"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test____",
+     "-",
+     "test____"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test-_-_",
+     "-",
+     "test-_-_"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test----",
+     "_",
+     "test----"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test____",
+     "_",
+     "test"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test-_-_",
+     "_",
+     "test-_-"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test----",
+     "",
+     "test----"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test____",
+     "",
+     "test____"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test-_-_",
+     "",
+     "test-_-_"
+    ],
+    "named": {}
+   }
+  ],
+  "should_replace_duplicate_characters_based_on_list": [
+   {
+    "args": [
+     "test----result",
+     "-_",
+     "test-result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test____result",
+     "-_",
+     "test_result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test_-_-result",
+     "-_",
+     "test-result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test-_-_result",
+     "-_",
+     "test_result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test----result",
+     "-",
+     "test-result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test____result",
+     "-",
+     "test____result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test-_-_result",
+     "-",
+     "test-_-_result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test----result",
+     "_",
+     "test----result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test____result",
+     "_",
+     "test_result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test-_-_result",
+     "_",
+     "test-_-_result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test----result",
+     "",
+     "test----result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test____result",
+     "",
+     "test____result"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test-_-_result",
+     "",
+     "test-_-_result"
+    ],
+    "named": {}
+   }
+  ]
+ }
+}

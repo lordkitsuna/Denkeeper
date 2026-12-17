@@ -127,6 +127,15 @@ pub fn remove_diacritics(text: &str) -> String {
     out
 }
 
+/// Radarr's `RemoveAccent`: canonical decomposition with the combining
+/// marks dropped and nothing else (`ø` stays, unlike [`remove_diacritics`]).
+/// Upstream drops non-spacing marks only; the spacing and enclosing ones
+/// this also drops are gone either way in the movie parser's uses (.NET's
+/// `\W` removes them from clean titles, slugs keep only `a-z0-9`).
+pub(crate) fn remove_accent(text: &str) -> String {
+    text.nfd().filter(|c| !is_combining_mark(*c)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,5 +166,6 @@ mod tests {
     #[test]
     fn diacritics() {
         assert_eq!(remove_diacritics("café øre straße"), "cafe ore strasse");
+        assert_eq!(remove_accent("café øre straße"), "cafe øre straße");
     }
 }
