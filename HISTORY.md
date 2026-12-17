@@ -1552,3 +1552,12 @@ Organize), episode titles linking to their page; `history_row` shared
 from `activity_pages.rs`. Test: the episode page, a 404 for another
 episode, the series history, one season's renames, and a file deleted
 from disk and recorded in the history.
+
+## 2026-12-16: Interactive search
+Step 18c3 (D114): `ui/interactive_search_page.rs` and its template, the
+links on the series page, the `grabbed` notice; `tests/ui.rs` now also
+includes the fake indexer. Test: an episode's and a season's results
+from the fake Torznab with a rejection shown, an unaddressed search as
+404, and a grab sent to the fake Transmission and recorded.
+Also: an episode with only an air date counts as aired by the local
+day, not UTC's (it showed Missing the evening before).

@@ -638,3 +638,12 @@ details.season[open] > summary.season-header::before { transform: rotate(90deg);
 .alternate-titles ul { margin: 6px 0 0; padding-left: 18px; columns: 2; }
 .season-header .push-right { margin-left: auto; }
 .season-header .muted { margin: 0; font-size: 13px; }
+
+/* Interactive search (D114). */
+table.releases tr.rejected .release-title > a, table.releases tr.rejected .release-title { color: var(--inkMuted); }
+table.releases .rejections { margin: 4px 0 0; padding-left: 16px; font-size: 12px; color: var(--inkMuted); }
+td.narrow a.icon-button { text-decoration: none; }
+div.episode-actions { display: flex; gap: 4px; align-items: center; justify-content: flex-end; }
+div.episode-actions form { margin: 0; }
+a.episode-title { color: var(--ink); }
+a.episode-title:hover { color: var(--accent); }

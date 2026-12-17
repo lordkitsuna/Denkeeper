@@ -173,6 +173,7 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
         "EpisodeSearch" => "Episode search queued.",
         "RenameFiles" => "Renaming queued.",
         "saved" => "Changes saved.",
+        "grabbed" => "Release sent to the download client.",
         "added" => "Series added.",
         _ => return None,
     })
@@ -332,9 +333,8 @@ fn episode_row(
     // Without an air time only the date is known (upstream counts the day).
     let aired = match (episode.air_date_utc, &episode.air_date) {
         (Some(aired), _) => aired <= now,
-        (None, Some(date)) => {
-            NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok_and(|date| date <= now.date_naive())
-        }
+        (None, Some(date)) => NaiveDate::parse_from_str(date, "%Y-%m-%d")
+            .is_ok_and(|date| date <= now.with_timezone(&Local).date_naive()),
         (None, None) => false,
     };
     let (state, state_label) = if episode.has_file {

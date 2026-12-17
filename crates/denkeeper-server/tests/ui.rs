@@ -17,6 +17,14 @@ mod support;
 )]
 mod transmission_support;
 
+// The fake Newznab/Torznab server lives with the indexer crate's tests.
+#[path = "../../denkeeper-indexers/tests/support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "shared with denkeeper-indexers' tests, which use more of it"
+)]
+mod indexer_support;
+
 // The fake webhook receiver lives with the notification crate's tests.
 #[path = "../../denkeeper-notifications/tests/support/mod.rs"]
 #[allow(
@@ -1064,6 +1072,181 @@ async fn api_json(app: &Router, uri: &str) -> Value {
     let response = app.clone().oneshot(request).await.unwrap();
     let bytes = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
     serde_json::from_slice(&bytes).unwrap()
+}
+
+async fn api_post(app: &Router, uri: &str, body: &Value) -> (StatusCode, Value) {
+    let request = Request::post(uri)
+        .header("X-Api-Key", "k".repeat(32))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
+    const TORRENT: &[u8] = b"d8:announce5:dummy4:infod6:lengthi1e4:name5:a.mkv12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee";
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let tmdb = tmdb_client(&fake);
+    let app = app_with_tmdb(&pool, "", Some(tmdb.clone()));
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    denkeeper_db::library::insert_root_folder(&pool, &root)
+        .await
+        .unwrap();
+    let cookie = sign_in(&app, false).await;
+    let form = format!(
+        "term=possible&tmdbId={SHOW}&title=Possible+Agents&rootFolderPath={}&monitor=all&qualityProfileId=1&seriesType=standard&seasonFolder=on",
+        root.replace('/', "%2F")
+    );
+    let added = signed_in(&app, "POST", "/add/new", &cookie, Some(&form)).await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    let series = api_json(&app, "/api/v5/series").await[0].clone();
+    let id = i32::try_from(series["id"].as_i64().unwrap()).unwrap();
+    denkeeper_metadata::refresh_series(&pool, &tmdb, id)
+        .await
+        .unwrap();
+    let episodes = api_json(&app, &format!("/api/v5/episode?seriesId={id}")).await;
+    let first = episodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["episodeNumber"] == 1)
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+
+    let transmission = transmission_support::FakeTransmission::start().await;
+    denkeeper_db::downloads::insert_download_client(
+        &pool,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Transmission".to_owned(),
+            implementation: "Transmission".to_owned(),
+            config_contract: "TransmissionSettings".to_owned(),
+            settings: transmission.settings(),
+            enable: true,
+            protocol: "torrent".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let indexer = indexer_support::FakeIndexer::start().await;
+    let item = |guid: &str, title: &str| {
+        format!(
+            r#"<item><title>{title}</title><guid>{guid}</guid>
+<pubDate>Sat, 14 Mar 2015 17:10:42 -0400</pubDate>
+<enclosure url="{}/download/{guid}.torrent" length="1073741824" type="application/x-bittorrent"/>
+<torznab:attr name="seeders" value="9"/><torznab:attr name="peers" value="11"/></item>"#,
+            indexer.base_url()
+        )
+    };
+    indexer.with(|state| {
+        state.feed = format!(
+            r#"<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>{}{}</channel></rss>"#,
+            item("good", "Possible.Agents.S01E01.720p.HDTV.x264-GRP"),
+            item("uhd", "Possible.Agents.S01E01.2160p.WEB-DL-GRP")
+        );
+        state.files = vec![("good.torrent".to_owned(), TORRENT.to_vec())];
+    });
+    let (status, created) = api_post(
+        &app,
+        "/api/v5/indexer?skipTesting=true",
+        &json!({
+            "name": "Fake tracker", "implementation": "Torznab", "configContract": "TorznabSettings",
+            "enableRss": true, "enableAutomaticSearch": true, "enableInteractiveSearch": true,
+            "priority": 25, "tags": [],
+            "fields": [{"name": "baseUrl", "value": indexer.base_url()}, {"name": "apiPath", "value": "/api"},
+                       {"name": "apiKey", "value": "key"}, {"name": "categories", "value": [5000]}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+
+    let details = signed_in(&app, "GET", "/series/possible-agents", &cookie, None).await;
+    assert!(details.body.contains(&format!(
+        r#"href="/series/possible-agents/search?episode={first}""#
+    )));
+    assert!(
+        details
+            .body
+            .contains(r#"href="/series/possible-agents/search?season=1""#)
+    );
+
+    let page = signed_in(
+        &app,
+        "GET",
+        &format!("/series/possible-agents/search?episode={first}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    for text in [
+        "1x01 - Mission 1",
+        "Possible.Agents.S01E01.720p.HDTV.x264-GRP",
+        "Possible.Agents.S01E01.2160p.WEB-DL-GRP",
+        "Fake tracker",
+        "1 GiB",
+        "9 / 2",
+        "HDTV-720p",
+        "not wanted in profile",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+    let season = signed_in(
+        &app,
+        "GET",
+        "/series/possible-agents/search?season=1",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        season.body.contains("Season 1") && season.body.contains("x264-GRP"),
+        "{}",
+        season.body
+    );
+    let nothing = signed_in(&app, "GET", "/series/possible-agents/search", &cookie, None).await;
+    assert_eq!(nothing.status, StatusCode::NOT_FOUND);
+
+    let indexer_id = created["id"].as_i64().unwrap();
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/series/possible-agents/search/grab",
+        &cookie,
+        Some(&format!("guid=good&indexerId={indexer_id}&episode={first}")),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/series/possible-agents?notice=grabbed")
+    );
+    let back = signed_in(
+        &app,
+        "GET",
+        "/series/possible-agents?notice=grabbed",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(back.body.contains("Release sent to the download client."));
+    let history = api_json(&app, "/api/v5/history?page=1&pageSize=10").await;
+    assert_eq!(history["records"][0]["eventType"], "grabbed", "{history}");
+    assert_eq!(history["records"][0]["episodeId"], first);
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

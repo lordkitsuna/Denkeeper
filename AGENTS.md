@@ -174,7 +174,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `series_index_page.rs` with `series_index_options.rs` (views, filters, sorting, columns; D109, D111) and `series_custom_filter.rs` (custom filters applied; D110), `series_filter_pages.rs` (the filter builder; D110), `series_details_page.rs` (details, files,
     folding seasons, links, monitor toggles, refresh and search buttons; D112),
     `episode_details_page.rs` (episode details, Delete File, series
-    history; D113), `series_edit_page.rs` (edit,
+    history; D113), `interactive_search_page.rs` (interactive search and
+    grabbing; D114), `series_edit_page.rs` (edit,
     delete), `add_series_page.rs` (lookup and add), `add_import_page.rs` (Library
     Import; D66), `movie_pages.rs` (Movies: index, details, add, edit,
     delete, Settings > Movies; D102), `activity_pages.rs`

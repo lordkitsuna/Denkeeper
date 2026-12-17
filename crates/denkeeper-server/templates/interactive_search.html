@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span><span class="toolbar-gap"></span><a class="tool-button" href="{{ back }}">Back to Series</a></div>
+<div class="content">
+  <h2>{{ subject }}</h2>
+  {% if let Some(error) = error %}
+  <div class="alert danger" role="alert">{{ error }}</div>
+  {% else if rows.is_empty() %}
+  <div class="empty"><p>No results found.</p></div>
+  {% else %}
+  <div class="table-scroll">
+  <table class="list releases">
+    <thead>
+      <tr><th>Source</th><th>Age</th><th>Title</th><th>Indexer</th><th class="numeric">Size</th><th>Peers</th><th>Languages</th><th>Quality</th><th class="numeric" title="Custom format score">Score</th><th></th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr{% if !row.approved %} class="rejected"{% endif %}>
+        <td><span class="badge {% if row.protocol == "torrent" %}info{% else %}muted{% endif %}">{{ row.protocol }}</span></td>
+        <td class="nowrap">{{ row.age }}</td>
+        <td class="release-title">{% if row.info_url.is_empty() %}{{ row.title }}{% else %}<a href="{{ row.info_url }}" rel="noreferrer noopener" target="_blank">{{ row.title }}</a>{% endif %}{% if !row.rejections.is_empty() %}<ul class="rejections">{% for rejection in row.rejections %}<li>{{ rejection }}</li>{% endfor %}</ul>{% endif %}</td>
+        <td>{{ row.indexer }}</td>
+        <td class="numeric nowrap">{{ row.size }}</td>
+        <td class="nowrap">{{ row.peers }}</td>
+        <td>{{ row.languages }}</td>
+        <td><span class="badge muted">{{ row.quality }}</span></td>
+        <td class="numeric"{% if !row.formats.is_empty() %} title="{{ row.formats }}"{% endif %}>{{ row.score }}</td>
+        <td class="narrow">{% if row.approved %}<span class="badge success" title="Approved">&#10003;</span>{% else %}<span class="badge warning" title="{% for rejection in row.rejections %}{{ rejection }}&#10;{% endfor %}">!</span>{% endif %}</td>
+        <td class="narrow">
+          <form action="{{ grab }}" method="post">
+            <input type="hidden" name="guid" value="{{ row.guid }}">
+            <input type="hidden" name="indexerId" value="{{ row.indexer_id }}">
+            {% if let Some(episode) = episode %}<input type="hidden" name="episode" value="{{ episode }}">{% endif %}
+            {% if let Some(season) = season %}<input type="hidden" name="season" value="{{ season }}">{% endif %}
+            <button class="icon-button" type="submit" title="{% if row.approved %}Grab{% else %}Grab anyway{% endif %}" aria-label="Grab {{ row.title }}">&#8681;</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

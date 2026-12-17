@@ -14,6 +14,7 @@ pub mod episode_details_page;
 pub mod exclusion_pages;
 pub mod field_form;
 pub mod import_page;
+pub mod interactive_search_page;
 pub mod list_sync_pages;
 pub mod live_events;
 pub mod login_lockout;
