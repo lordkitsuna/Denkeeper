@@ -49,7 +49,7 @@ pub use ordering::{
 };
 pub use pending_add::{
     AppliedAdd, MonitorRow, MonitorType, PendingAdd, SeasonChoice, apply_pending_add,
-    has_pending_add, plan_monitoring, set_pending_add,
+    apply_season_pass, has_pending_add, plan_monitoring, set_pending_add,
 };
 pub use root_folder::{
     AddRootFolderError, RootFolder, delete_movie_root_folder, delete_root_folder,

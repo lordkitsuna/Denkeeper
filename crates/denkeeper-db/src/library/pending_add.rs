@@ -167,30 +167,7 @@ pub async fn apply_pending_add(
     .collect();
     let (episodes, seasons) =
         plan_monitoring(&pending, row.status, &rows, &seasons, &previous, today);
-
-    let ids: Vec<i32> = episodes.iter().copied().collect();
-    sqlx::query!(
-        "UPDATE episodes SET monitored = (id = ANY($2)) WHERE series_id = $1",
-        series_id,
-        &ids,
-    )
-    .execute(&mut *connection)
-    .await?;
-    let numbers: Vec<i32> = seasons.iter().map(|(number, _)| *number).collect();
-    let flags: Vec<bool> = seasons.iter().map(|(_, monitored)| *monitored).collect();
-    sqlx::query!(
-        r#"
-        UPDATE ordering_seasons s SET monitored = wanted.monitored
-        FROM unnest($2::int4[], $3::bool[]) AS wanted (season_number, monitored), orderings o
-        WHERE o.id = s.ordering_id AND o.series_id = $1 AND o.is_display
-          AND s.season_number = wanted.season_number
-        "#,
-        series_id,
-        &numbers,
-        &flags,
-    )
-    .execute(&mut *connection)
-    .await?;
+    let ids = write_monitoring(connection, series_id, &episodes, &seasons).await?;
     clear_pending_add(connection, series_id).await?;
     Ok(Some(AppliedAdd {
         monitored_episodes: ids.len(),
@@ -202,6 +179,126 @@ pub async fn apply_pending_add(
         search_for_missing_episodes: pending.search_for_missing_episodes,
         search_for_cutoff_unmet_episodes: pending.search_for_cutoff_unmet_episodes,
     }))
+}
+
+/// Upstream's `SeasonPassController.UpdateAll` for one series: the
+/// series' and seasons' flags as sent (episodes untouched), then, with a
+/// `monitor`, upstream's `SetEpisodeMonitoredStatus` (`none` also
+/// unmonitors the series; `skip` changes no episode). `false` when there
+/// is no such series. Run inside the caller's transaction.
+pub async fn apply_season_pass(
+    connection: &mut PgConnection,
+    series_id: i32,
+    monitored: Option<bool>,
+    season_flags: &[SeasonChoice],
+    monitor: Option<MonitorType>,
+    today: NaiveDate,
+) -> Result<bool, sqlx::Error> {
+    let status = sqlx::query_scalar!(
+        r#"SELECT status AS "status: SeriesStatus" FROM series WHERE id = $1 FOR UPDATE"#,
+        series_id
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    let Some(status) = status else {
+        return Ok(false);
+    };
+    let monitored = if monitor == Some(MonitorType::None) {
+        Some(false)
+    } else {
+        monitored
+    };
+    if let Some(monitored) = monitored {
+        sqlx::query!(
+            "UPDATE series SET monitored = $2 WHERE id = $1",
+            series_id,
+            monitored
+        )
+        .execute(&mut *connection)
+        .await?;
+    }
+    let numbers: Vec<i32> = season_flags
+        .iter()
+        .map(|choice| choice.season_number)
+        .collect();
+    let flags: Vec<bool> = season_flags.iter().map(|choice| choice.monitored).collect();
+    write_season_flags(connection, series_id, &numbers, &flags).await?;
+    let Some(monitor) = monitor.filter(|monitor| *monitor != MonitorType::Skip) else {
+        return Ok(true);
+    };
+    let rows = monitor_rows(connection, series_id).await?;
+    let seasons = display_seasons(connection, series_id).await?;
+    let previous: HashSet<i32> = sqlx::query_scalar!(
+        "SELECT id FROM episodes WHERE series_id = $1 AND monitored",
+        series_id
+    )
+    .fetch_all(&mut *connection)
+    .await?
+    .into_iter()
+    .collect();
+    let choices = PendingAdd {
+        monitor,
+        ignore_episodes_with_files: false,
+        ignore_episodes_without_files: false,
+        search_for_missing_episodes: false,
+        search_for_cutoff_unmet_episodes: false,
+        seasons: seasons
+            .iter()
+            .map(|(season_number, monitored)| SeasonChoice {
+                season_number: *season_number,
+                monitored: *monitored,
+            })
+            .collect(),
+        season_type: String::new(),
+    };
+    let (episodes, seasons) = plan_monitoring(&choices, status, &rows, &seasons, &previous, today);
+    write_monitoring(connection, series_id, &episodes, &seasons).await?;
+    Ok(true)
+}
+
+/// Monitors exactly `episodes` of the series and sets the display
+/// seasons' flags; the monitored ids.
+async fn write_monitoring(
+    connection: &mut PgConnection,
+    series_id: i32,
+    episodes: &BTreeSet<i32>,
+    seasons: &[(i32, bool)],
+) -> Result<Vec<i32>, sqlx::Error> {
+    let ids: Vec<i32> = episodes.iter().copied().collect();
+    sqlx::query!(
+        "UPDATE episodes SET monitored = (id = ANY($2)) WHERE series_id = $1",
+        series_id,
+        &ids,
+    )
+    .execute(&mut *connection)
+    .await?;
+    let numbers: Vec<i32> = seasons.iter().map(|(number, _)| *number).collect();
+    let flags: Vec<bool> = seasons.iter().map(|(_, monitored)| *monitored).collect();
+    write_season_flags(connection, series_id, &numbers, &flags).await?;
+    Ok(ids)
+}
+
+/// Sets display seasons' flags only (their episodes keep theirs).
+async fn write_season_flags(
+    connection: &mut PgConnection,
+    series_id: i32,
+    numbers: &[i32],
+    flags: &[bool],
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"
+        UPDATE ordering_seasons s SET monitored = wanted.monitored
+        FROM unnest($2::int4[], $3::bool[]) AS wanted (season_number, monitored), orderings o
+        WHERE o.id = s.ordering_id AND o.series_id = $1 AND o.is_display
+          AND s.season_number = wanted.season_number
+        "#,
+        series_id,
+        numbers,
+        flags,
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
 }
 
 async fn clear_pending_add(
