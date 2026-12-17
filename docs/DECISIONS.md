@@ -2413,3 +2413,27 @@ process (D30), as the series pages go through `/api/v5`.
   with each movie step (naming, profiles, formats).
 - Posters come from TMDB as the lookup's do; movie files, searches and
   the rest of the details page come with their steps.
+
+## D103. Editing movie qualities and profiles (2026-12-16)
+Step 17d1. `/api/v3/qualitydefinition` (`PUT /{id}`, `PUT /update`,
+`GET /limits`) and `/api/v3/qualityprofile` (`POST`, `PUT`, `DELETE`,
+`GET /schema`), as Radarr's controllers.
+- Definitions: the title and sizes are the user's (MB per minute, 0 to
+  2000, min <= preferred <= max as `QualityDefinitionResourceValidator`);
+  the quality and weight stay. An empty title keeps the old one.
+- Profiles are checked as Radarr's `QualityItemsValidator` and
+  `ValidCutoffValidator` (every quality once, groups named with two or
+  more qualities and unique ids, an allowed cutoff), in their order and
+  with their messages. Until movie custom formats (17d2) a profile's
+  `formatItems` must be empty, which is upstream's "all formats and no
+  extra" rule with none; its minimum score rule is skipped without
+  formats (upstream throws there).
+- A profile a movie uses can't be deleted ("QualityProfile [n] is in
+  use.", 400), by its foreign key.
+- The schema is `GetDefaultProfile("")`: every quality, none allowed,
+  Unknown as the cutoff.
+- The settings pages are the shows' (`profile_pages.rs`) with a
+  `Library` choosing the API and paths: Settings > Movies > Profiles
+  (no size columns: Radarr keeps sizes on the definitions) and Quality
+  Sizes (titles and sizes, saved with one `PUT /update`). The movie
+  profiles page lists no delay or release profiles until 17d3.

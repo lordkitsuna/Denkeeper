@@ -64,6 +64,13 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v3/qualitydefinition/{id}"),
     ("get", "/api/v3/qualityprofile"),
     ("get", "/api/v3/qualityprofile/{id}"),
+    ("put", "/api/v3/qualitydefinition/{id}"),
+    ("put", "/api/v3/qualitydefinition/update"),
+    ("get", "/api/v3/qualitydefinition/limits"),
+    ("post", "/api/v3/qualityprofile"),
+    ("put", "/api/v3/qualityprofile/{id}"),
+    ("delete", "/api/v3/qualityprofile/{id}"),
+    ("get", "/api/v3/qualityprofile/schema"),
 ];
 
 struct Spec {
@@ -545,4 +552,187 @@ async fn movies_are_looked_up_added_edited_and_deleted(pool: PgPool) {
     )
     .await;
     assert_eq!(root_gone.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_profiles_and_definitions_are_edited(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone(), None);
+
+    let limits = send(&app, "GET", "/api/v3/qualitydefinition/limits", None).await;
+    spec.check(
+        "get",
+        "/api/v3/qualitydefinition/limits",
+        limits.status,
+        &limits.body,
+    );
+    assert_eq!(limits.body, json!({"min": 0, "max": 2000}));
+    let definitions = send(&app, "GET", "/api/v3/qualitydefinition", None)
+        .await
+        .body;
+    let mut cam = definitions[2].clone();
+    let cam_id = cam["id"].as_i64().unwrap();
+    cam["title"] = json!("Camcorder");
+    cam["maxSize"] = json!(50.0);
+    cam["preferredSize"] = json!(40.0);
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/qualitydefinition/{cam_id}"),
+        Some(cam.clone()),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v3/qualitydefinition/{id}",
+        saved.status,
+        &saved.body,
+    );
+    assert_eq!(saved.body["title"], "Camcorder");
+    assert_eq!(saved.body["quality"]["name"], "CAM", "the quality stays");
+    cam["minSize"] = json!(60.0);
+    let refused = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/qualitydefinition/{cam_id}"),
+        Some(cam),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused.body[0]["propertyName"], "MinSize");
+    let mut all = definitions.as_array().unwrap().clone();
+    all[0]["title"] = json!("Mystery");
+    let bulk = send(
+        &app,
+        "PUT",
+        "/api/v3/qualitydefinition/update",
+        Some(json!(all)),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::OK, "{}", bulk.body);
+    spec.check(
+        "put",
+        "/api/v3/qualitydefinition/update",
+        bulk.status,
+        &bulk.body,
+    );
+    assert_eq!(bulk.body[0]["title"], "Mystery");
+
+    // A new profile from the schema.
+    let schema = send(&app, "GET", "/api/v3/qualityprofile/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v3/qualityprofile/schema",
+        schema.status,
+        &schema.body,
+    );
+    let mut profile = schema.body.clone();
+    profile["name"] = json!("Remux only");
+    let refused = send(
+        &app,
+        "POST",
+        "/api/v3/qualityprofile",
+        Some(profile.clone()),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let messages: Vec<&str> = refused
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorMessage"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "Must contain at least one allowed quality",
+            "Cutoff must be an allowed quality or group"
+        ]
+    );
+    for item in profile["items"].as_array_mut().unwrap() {
+        if item["quality"]["id"] == 30 {
+            item["allowed"] = json!(true);
+        }
+    }
+    profile["cutoff"] = json!(30);
+    let created = send(&app, "POST", "/api/v3/qualityprofile", Some(profile)).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v3/qualityprofile",
+        created.status,
+        &created.body,
+    );
+    let id = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        created.location.as_deref(),
+        Some(format!("/api/v3/qualityprofile/{id}").as_str())
+    );
+
+    let mut edit = created.body.clone();
+    edit["upgradeAllowed"] = json!(true);
+    edit["name"] = json!("Remux");
+    let edited = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/qualityprofile/{id}"),
+        Some(edit),
+    )
+    .await;
+    assert_eq!(edited.status, StatusCode::ACCEPTED, "{}", edited.body);
+    spec.check(
+        "put",
+        "/api/v3/qualityprofile/{id}",
+        edited.status,
+        &edited.body,
+    );
+    assert_eq!(
+        (
+            edited.body["name"].clone(),
+            edited.body["upgradeAllowed"].clone()
+        ),
+        (json!("Remux"), json!(true))
+    );
+
+    // In use: refused; then removed.
+    sqlx::query(
+        "INSERT INTO movies (tmdb_id, title, sort_title, clean_title, title_slug, path, quality_profile_id) \
+         VALUES (1, 'A', 'a', 'a', 'a-1', '/m/A', $1)",
+    )
+    .bind(i32::try_from(id).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let in_use = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/qualityprofile/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(in_use.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        in_use.body["message"],
+        format!("QualityProfile [{id}] is in use.")
+    );
+    sqlx::query("DELETE FROM movies")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/qualityprofile/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert_eq!(
+        send(&app, "GET", &format!("/api/v3/qualityprofile/{id}"), None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
 }

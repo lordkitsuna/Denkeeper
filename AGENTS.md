@@ -181,7 +181,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     unmet), `manual_import_page.rs` (Wanted > Manual Import; D64), `settings_pages.rs` (settings index, media management root
     folders, general: sign-in, account, API key), `provider_pages.rs`
     (indexers, download clients, connections, import lists and metadata (D72), forms from field lists),
-    `profile_pages.rs` (quality profiles, quality titles),
+    `profile_pages.rs` (quality profiles, quality titles; the shows' or
+    the movies' by `Library`, D103),
     `delay_profile_pages.rs` (delay profiles with tags; D38),
     `release_profile_pages.rs` (release profiles; D40),
     `remote_path_pages.rs` (remote path mappings; D41), `exclusion_pages.rs`

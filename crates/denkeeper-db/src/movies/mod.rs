@@ -10,6 +10,8 @@ pub use movie::{
     update_movie_metadata, update_movie_settings,
 };
 pub use movie_quality::{
-    MovieQualityDefinitionRow, MovieQualityProfileRow, movie_quality_definitions,
-    movie_quality_profiles,
+    DeleteMovieProfileError, MovieQualityDefinitionInput, MovieQualityDefinitionRow,
+    MovieQualityProfileInput, MovieQualityProfileRow, delete_movie_quality_profile,
+    insert_movie_quality_profile, movie_quality_definitions, movie_quality_profiles,
+    update_movie_quality_definitions, update_movie_quality_profile,
 };

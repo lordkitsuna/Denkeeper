@@ -103,6 +103,30 @@ pub fn router(ui: UiState) -> Router {
         )
         .route("/settings/movies", routing::get(movie_pages::settings))
         .route(
+            "/settings/movies/profiles",
+            routing::get(profile_pages::movie_profiles),
+        )
+        .route(
+            "/settings/movies/profiles/new",
+            routing::get(profile_pages::new_movie_profile),
+        )
+        .route(
+            "/settings/movies/profiles/save",
+            routing::post(profile_pages::save_movie_profile),
+        )
+        .route(
+            "/settings/movies/profiles/{id}",
+            routing::get(profile_pages::edit_movie_profile),
+        )
+        .route(
+            "/settings/movies/profiles/{id}/delete",
+            routing::post(profile_pages::delete_movie_profile),
+        )
+        .route(
+            "/settings/movies/quality",
+            routing::get(profile_pages::movie_quality).post(profile_pages::save_movie_quality),
+        )
+        .route(
             "/settings/movies/rootfolder",
             routing::post(movie_pages::add_root_folder),
         )

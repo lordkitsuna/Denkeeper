@@ -1,7 +1,8 @@
 //! `/settings/profiles` and `/settings/quality`: quality profiles (allowed
 //! qualities and their order, sizes, cutoff, format scores) and quality
 //! titles, through `/api/v5/qualityprofile` and `/api/v5/qualitydefinition`
-//! (step 8e3). Upstream: `frontend/src/Settings/{Profiles/Quality,Quality}`.
+//! (step 8e3); the movies' through `/api/v3` under Settings > Movies (D103).
+//! Upstream: `frontend/src/Settings/{Profiles/Quality,Quality}`.
 
 use askama::Template;
 use axum::Extension;
@@ -18,6 +19,30 @@ use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
+
+/// Which library's profiles a page edits: the shows' through `/api/v5`,
+/// or the movies' through `/api/v3` under Settings > Movies (D103).
+#[derive(Debug, Clone, Copy)]
+pub struct Library {
+    api: &'static str,
+    profiles: &'static str,
+    quality: &'static str,
+    movies: bool,
+}
+
+pub const SHOWS: Library = Library {
+    api: "/api/v5",
+    profiles: "/settings/profiles",
+    quality: "/settings/quality",
+    movies: false,
+};
+
+pub const MOVIES: Library = Library {
+    api: "/api/v3",
+    profiles: "/settings/movies/profiles",
+    quality: "/settings/movies/quality",
+    movies: true,
+};
 
 fn notice(key: Option<&str>) -> Option<&'static str> {
     Some(match key? {
@@ -73,6 +98,8 @@ fn integer(text: Option<&str>, default: i64) -> i64 {
 struct ProfilesPage {
     frame: PageFrame,
     here: String,
+    /// The shows' page also lists delay and release profiles.
+    shows: bool,
     notice: Option<&'static str>,
     error: Option<String>,
     rows: Vec<ProfileRow>,
@@ -104,12 +131,17 @@ fn item_id(item: &Value) -> i64 {
 }
 
 async fn profiles_page(
+    library: Library,
     ui: &UiState,
     viewer: &Viewer,
     notice: Option<&'static str>,
     error: Option<String>,
 ) -> Response {
-    let profiles: Vec<Value> = match ui.api().get("/api/v5/qualityprofile").await {
+    let profiles: Vec<Value> = match ui
+        .api()
+        .get(&format!("{}/qualityprofile", library.api))
+        .await
+    {
         Ok(profiles) => profiles,
         Err(error) => return page_frame::server_error(&error),
     };
@@ -142,19 +174,30 @@ async fn profiles_page(
     } else {
         StatusCode::OK
     };
-    let delay_rows = match crate::ui::delay_profile_pages::delay_rows(ui).await {
-        Ok(rows) => rows,
-        Err(error) => return page_frame::server_error(&error),
+    let (delay_rows, release_rows) = if library.movies {
+        (Vec::new(), Vec::new())
+    } else {
+        let delay_rows = match crate::ui::delay_profile_pages::delay_rows(ui).await {
+            Ok(rows) => rows,
+            Err(error) => return page_frame::server_error(&error),
+        };
+        let release_rows = match crate::ui::release_profile_pages::release_rows(ui).await {
+            Ok(rows) => rows,
+            Err(error) => return page_frame::server_error(&error),
+        };
+        (delay_rows, release_rows)
     };
-    let release_rows = match crate::ui::release_profile_pages::release_rows(ui).await {
-        Ok(rows) => rows,
-        Err(error) => return page_frame::server_error(&error),
+    let title = if library.movies {
+        "Movie Profiles"
+    } else {
+        "Profiles"
     };
     let page = ProfilesPage {
         delay_rows,
         release_rows,
-        frame: PageFrame::new(ui, viewer, "Profiles", "/settings/profiles"),
-        here: format!("{}/settings/profiles", ui.url_base),
+        frame: PageFrame::new(ui, viewer, title, library.profiles),
+        here: format!("{}{}", ui.url_base, library.profiles),
+        shows: !library.movies,
         notice,
         error,
         rows,
@@ -167,7 +210,16 @@ pub async fn profiles(
     Extension(viewer): Extension<Viewer>,
     Query(query): Query<NoticeQuery>,
 ) -> Response {
-    profiles_page(&ui, &viewer, notice(query.notice.as_deref()), None).await
+    profiles_page(SHOWS, &ui, &viewer, notice(query.notice.as_deref()), None).await
+}
+
+/// `GET /settings/movies/profiles`.
+pub async fn movie_profiles(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<NoticeQuery>,
+) -> Response {
+    profiles_page(MOVIES, &ui, &viewer, notice(query.notice.as_deref()), None).await
 }
 
 // ---- Profile form ----
@@ -188,6 +240,9 @@ struct ProfileFormPage {
     min_upgrade_format_score: i64,
     formats: Vec<(i64, String, i64)>,
     errors: Vec<String>,
+    /// Shows' profiles carry sizes per quality; Radarr's keep them on the
+    /// quality definitions.
+    sizes: bool,
 }
 
 struct ItemRow {
@@ -218,6 +273,7 @@ fn size(value: &Value) -> String {
 }
 
 async fn profile_form(
+    library: Library,
     ui: &UiState,
     viewer: &Viewer,
     profile: &Value,
@@ -265,7 +321,8 @@ async fn profile_form(
         })
         .collect();
     let path = format!(
-        "/settings/profiles/{}",
+        "{}/{}",
+        library.profiles,
         if id > 0 {
             id.to_string()
         } else {
@@ -288,8 +345,9 @@ async fn profile_form(
             },
             &path,
         ),
-        back: format!("{}/settings/profiles", ui.url_base),
-        action: format!("{}/settings/profiles/save", ui.url_base),
+        back: format!("{}{}", ui.url_base, library.profiles),
+        action: format!("{}{}/save", ui.url_base, library.profiles),
+        sizes: !library.movies,
         id,
         name: text(&profile["name"]),
         upgrade_allowed: profile["upgradeAllowed"] == true,
@@ -304,12 +362,36 @@ async fn profile_form(
     page_frame::render(&page, status)
 }
 
+async fn new_profile_in(library: Library, ui: &UiState, viewer: &Viewer) -> Response {
+    let schema = format!("{}/qualityprofile/schema", library.api);
+    match ui.api().get::<Value>(&schema).await {
+        Ok(schema) => profile_form(library, ui, viewer, &schema, Vec::new()).await,
+        Err(error) => page_frame::server_error(&error),
+    }
+}
+
 pub async fn new_profile(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
 ) -> Response {
-    match ui.api().get::<Value>("/api/v5/qualityprofile/schema").await {
-        Ok(schema) => profile_form(&ui, &viewer, &schema, Vec::new()).await,
+    new_profile_in(SHOWS, &ui, &viewer).await
+}
+
+pub async fn new_movie_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+) -> Response {
+    new_profile_in(MOVIES, &ui, &viewer).await
+}
+
+async fn edit_profile_in(library: Library, ui: &UiState, viewer: &Viewer, id: i32) -> Response {
+    match ui
+        .api()
+        .get::<Value>(&format!("{}/qualityprofile/{id}", library.api))
+        .await
+    {
+        Ok(profile) => profile_form(library, ui, viewer, &profile, Vec::new()).await,
+        Err(ApiCallError::NotFound) => other_pages::not_found_page(ui, viewer, library.profiles),
         Err(error) => page_frame::server_error(&error),
     }
 }
@@ -319,17 +401,15 @@ pub async fn edit_profile(
     Extension(viewer): Extension<Viewer>,
     Path(id): Path<i32>,
 ) -> Response {
-    match ui
-        .api()
-        .get::<Value>(&format!("/api/v5/qualityprofile/{id}"))
-        .await
-    {
-        Ok(profile) => profile_form(&ui, &viewer, &profile, Vec::new()).await,
-        Err(ApiCallError::NotFound) => {
-            other_pages::not_found_page(&ui, &viewer, "/settings/profiles")
-        }
-        Err(error) => page_frame::server_error(&error),
-    }
+    edit_profile_in(SHOWS, &ui, &viewer, id).await
+}
+
+pub async fn edit_movie_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<i32>,
+) -> Response {
+    edit_profile_in(MOVIES, &ui, &viewer, id).await
 }
 
 /// Writes the posted values into `profile`: switches, cutoff, scores, each
@@ -390,6 +470,52 @@ fn apply_profile(profile: &mut Value, posted: &Posted) {
     *items = ordered.into_iter().rev().map(|(_, _, item)| item).collect();
 }
 
+async fn save_profile_in(
+    library: Library,
+    ui: &UiState,
+    viewer: &Viewer,
+    client: &ClientInfo,
+    body: &Bytes,
+) -> Response {
+    let posted = Posted::read(body);
+    let id = integer(posted.get("id"), 0);
+    let base = if id > 0 {
+        ui.api()
+            .get::<Value>(&format!("{}/qualityprofile/{id}", library.api))
+            .await
+    } else {
+        ui.api()
+            .get::<Value>(&format!("{}/qualityprofile/schema", library.api))
+            .await
+    };
+    let mut profile = match base {
+        Ok(profile) => profile,
+        Err(ApiCallError::NotFound) => {
+            return other_pages::not_found_page(ui, viewer, library.profiles);
+        }
+        Err(error) => return page_frame::server_error(&error),
+    };
+    apply_profile(&mut profile, &posted);
+    let (method, path) = if id > 0 {
+        (Method::PUT, format!("{}/qualityprofile/{id}", library.api))
+    } else {
+        (Method::POST, format!("{}/qualityprofile", library.api))
+    };
+    match ui
+        .api()
+        .send(method, &path, Some(&profile), Some(client))
+        .await
+    {
+        Ok(_) => Redirect::to(&format!("{}{}?notice=saved", ui.url_base, library.profiles))
+            .into_response(),
+        Err(ApiCallError::Validation(errors)) => {
+            let messages = errors.into_iter().map(|error| error.message).collect();
+            profile_form(library, ui, viewer, &profile, messages).await
+        }
+        Err(error) => profile_form(library, ui, viewer, &profile, vec![error.summary()]).await,
+    }
+}
+
 /// `POST /settings/profiles/save`.
 pub async fn save_profile(
     State(ui): State<UiState>,
@@ -397,41 +523,38 @@ pub async fn save_profile(
     Extension(client): Extension<ClientInfo>,
     body: Bytes,
 ) -> Response {
-    let posted = Posted::read(&body);
-    let id = integer(posted.get("id"), 0);
-    let base = if id > 0 {
-        ui.api()
-            .get::<Value>(&format!("/api/v5/qualityprofile/{id}"))
-            .await
-    } else {
-        ui.api().get::<Value>("/api/v5/qualityprofile/schema").await
-    };
-    let mut profile = match base {
-        Ok(profile) => profile,
-        Err(ApiCallError::NotFound) => {
-            return other_pages::not_found_page(&ui, &viewer, "/settings/profiles");
-        }
-        Err(error) => return page_frame::server_error(&error),
-    };
-    apply_profile(&mut profile, &posted);
-    let (method, path) = if id > 0 {
-        (Method::PUT, format!("/api/v5/qualityprofile/{id}"))
-    } else {
-        (Method::POST, "/api/v5/qualityprofile".to_owned())
-    };
+    save_profile_in(SHOWS, &ui, &viewer, &client, &body).await
+}
+
+/// `POST /settings/movies/profiles/save`.
+pub async fn save_movie_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    save_profile_in(MOVIES, &ui, &viewer, &client, &body).await
+}
+
+async fn delete_profile_in(
+    library: Library,
+    ui: &UiState,
+    viewer: &Viewer,
+    client: &ClientInfo,
+    id: i32,
+) -> Response {
+    let path = format!("{}/qualityprofile/{id}", library.api);
     match ui
         .api()
-        .send(method, &path, Some(&profile), Some(&client))
+        .send(Method::DELETE, &path, None, Some(client))
         .await
     {
-        Ok(_) => {
-            Redirect::to(&format!("{}/settings/profiles?notice=saved", ui.url_base)).into_response()
-        }
-        Err(ApiCallError::Validation(errors)) => {
-            let messages = errors.into_iter().map(|error| error.message).collect();
-            profile_form(&ui, &viewer, &profile, messages).await
-        }
-        Err(error) => profile_form(&ui, &viewer, &profile, vec![error.summary()]).await,
+        Ok(_) => Redirect::to(&format!(
+            "{}{}?notice=deleted",
+            ui.url_base, library.profiles
+        ))
+        .into_response(),
+        Err(error) => profiles_page(library, ui, viewer, None, Some(error.summary())).await,
     }
 }
 
@@ -443,16 +566,17 @@ pub async fn delete_profile(
     Extension(client): Extension<ClientInfo>,
     Path(id): Path<i32>,
 ) -> Response {
-    let path = format!("/api/v5/qualityprofile/{id}");
-    match ui
-        .api()
-        .send(Method::DELETE, &path, None, Some(&client))
-        .await
-    {
-        Ok(_) => Redirect::to(&format!("{}/settings/profiles?notice=deleted", ui.url_base))
-            .into_response(),
-        Err(error) => profiles_page(&ui, &viewer, None, Some(error.summary())).await,
-    }
+    delete_profile_in(SHOWS, &ui, &viewer, &client, id).await
+}
+
+/// `POST /settings/movies/profiles/{id}/delete`.
+pub async fn delete_movie_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i32>,
+) -> Response {
+    delete_profile_in(MOVIES, &ui, &viewer, &client, id).await
 }
 
 // ---- Quality titles ----
@@ -464,27 +588,44 @@ struct QualityPage {
     action: String,
     notice: Option<&'static str>,
     errors: Vec<String>,
-    rows: Vec<(i64, String, String)>,
+    rows: Vec<QualityRow>,
+    /// Radarr keeps sizes on its definitions: the movie page edits them.
+    sizes: bool,
+}
+
+struct QualityRow {
+    id: i64,
+    quality: String,
+    title: String,
+    min_size: String,
+    preferred_size: String,
+    max_size: String,
 }
 
 async fn quality_page(
+    library: Library,
     ui: &UiState,
     viewer: &Viewer,
     notice: Option<&'static str>,
     errors: Vec<String>,
 ) -> Response {
-    let definitions: Vec<Value> = match ui.api().get("/api/v5/qualitydefinition").await {
+    let definitions: Vec<Value> = match ui
+        .api()
+        .get(&format!("{}/qualitydefinition", library.api))
+        .await
+    {
         Ok(definitions) => definitions,
         Err(error) => return page_frame::server_error(&error),
     };
     let rows = definitions
         .iter()
-        .map(|definition| {
-            (
-                definition["id"].as_i64().unwrap_or_default(),
-                text(&definition["quality"]["name"]),
-                text(&definition["title"]),
-            )
+        .map(|definition| QualityRow {
+            id: definition["id"].as_i64().unwrap_or_default(),
+            quality: text(&definition["quality"]["name"]),
+            title: text(&definition["title"]),
+            min_size: size(&definition["minSize"]),
+            preferred_size: size(&definition["preferredSize"]),
+            max_size: size(&definition["maxSize"]),
         })
         .collect();
     let status = if errors.is_empty() {
@@ -493,8 +634,18 @@ async fn quality_page(
         StatusCode::BAD_REQUEST
     };
     let page = QualityPage {
-        frame: PageFrame::new(ui, viewer, "Quality", "/settings/quality"),
-        action: format!("{}/settings/quality", ui.url_base),
+        frame: PageFrame::new(
+            ui,
+            viewer,
+            if library.movies {
+                "Movie Quality"
+            } else {
+                "Quality"
+            },
+            library.quality,
+        ),
+        action: format!("{}{}", ui.url_base, library.quality),
+        sizes: library.movies,
         notice,
         errors,
         rows,
@@ -509,47 +660,102 @@ pub async fn quality(
     Extension(viewer): Extension<Viewer>,
     Query(query): Query<NoticeQuery>,
 ) -> Response {
-    quality_page(&ui, &viewer, notice(query.notice.as_deref()), Vec::new()).await
+    quality_page(
+        SHOWS,
+        &ui,
+        &viewer,
+        notice(query.notice.as_deref()),
+        Vec::new(),
+    )
+    .await
 }
 
-/// `POST /settings/quality`: every title, as one `PUT /api/v5/qualitydefinition`.
+/// `GET /settings/movies/quality`: movie quality titles and sizes.
+pub async fn movie_quality(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<NoticeQuery>,
+) -> Response {
+    quality_page(
+        MOVIES,
+        &ui,
+        &viewer,
+        notice(query.notice.as_deref()),
+        Vec::new(),
+    )
+    .await
+}
+
+/// Every title (and, for movies, size) at once: `PUT
+/// /api/v5/qualitydefinition`, or Radarr's `PUT
+/// /api/v3/qualitydefinition/update`.
+async fn save_quality_in(
+    library: Library,
+    ui: &UiState,
+    viewer: &Viewer,
+    client: &ClientInfo,
+    body: &Bytes,
+) -> Response {
+    let posted = Posted::read(body);
+    let list = format!("{}/qualitydefinition", library.api);
+    let mut definitions: Vec<Value> = match ui.api().get(&list).await {
+        Ok(definitions) => definitions,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    for definition in &mut definitions {
+        let id = definition["id"].as_i64().unwrap_or_default();
+        if let Some(title) = posted.get(&format!("title.{id}")) {
+            definition["title"] = Value::String(title.trim().to_owned());
+        }
+        if library.movies {
+            for (field, input) in [
+                ("minSize", "min"),
+                ("preferredSize", "preferred"),
+                ("maxSize", "max"),
+            ] {
+                definition[field] = decimal(posted.get(&format!("{input}.{id}")));
+            }
+        }
+    }
+    let body = Value::Array(definitions);
+    let path = if library.movies {
+        format!("{list}/update")
+    } else {
+        list
+    };
+    match ui
+        .api()
+        .send(Method::PUT, &path, Some(&body), Some(client))
+        .await
+    {
+        Ok(_) => Redirect::to(&format!("{}{}?notice=saved", ui.url_base, library.quality))
+            .into_response(),
+        Err(ApiCallError::Validation(errors)) => {
+            let messages = errors.into_iter().map(|error| error.message).collect();
+            quality_page(library, ui, viewer, None, messages).await
+        }
+        Err(error) => quality_page(library, ui, viewer, None, vec![error.summary()]).await,
+    }
+}
+
+/// `POST /settings/quality`.
 pub async fn save_quality(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
     Extension(client): Extension<ClientInfo>,
     body: Bytes,
 ) -> Response {
-    let posted = Posted::read(&body);
-    let mut definitions: Vec<Value> = match ui.api().get("/api/v5/qualitydefinition").await {
-        Ok(definitions) => definitions,
-        Err(error) => return page_frame::server_error(&error),
-    };
-    for definition in &mut definitions {
-        let input = format!("title.{}", definition["id"].as_i64().unwrap_or_default());
-        if let Some(title) = posted.get(&input) {
-            definition["title"] = Value::String(title.trim().to_owned());
-        }
-    }
-    let body = Value::Array(definitions);
-    match ui
-        .api()
-        .send(
-            Method::PUT,
-            "/api/v5/qualitydefinition",
-            Some(&body),
-            Some(&client),
-        )
-        .await
-    {
-        Ok(_) => {
-            Redirect::to(&format!("{}/settings/quality?notice=saved", ui.url_base)).into_response()
-        }
-        Err(ApiCallError::Validation(errors)) => {
-            let messages = errors.into_iter().map(|error| error.message).collect();
-            quality_page(&ui, &viewer, None, messages).await
-        }
-        Err(error) => quality_page(&ui, &viewer, None, vec![error.summary()]).await,
-    }
+    save_quality_in(SHOWS, &ui, &viewer, &client, &body).await
+}
+
+/// `POST /settings/movies/quality`.
+pub async fn save_movie_quality(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    save_quality_in(MOVIES, &ui, &viewer, &client, &body).await
 }
 
 #[cfg(test)]

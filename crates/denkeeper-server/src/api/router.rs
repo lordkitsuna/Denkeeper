@@ -123,16 +123,30 @@ fn radarr_router() -> Router<ApiState> {
             routing::get(radarr_routes::list_definitions),
         )
         .route(
+            "/api/v3/qualitydefinition/update",
+            routing::put(radarr_routes::update_definitions),
+        )
+        .route(
+            "/api/v3/qualitydefinition/limits",
+            routing::get(radarr_routes::definition_limits),
+        )
+        .route(
             "/api/v3/qualitydefinition/{id}",
-            routing::get(radarr_routes::get_definition),
+            routing::get(radarr_routes::get_definition).put(radarr_routes::update_definition),
         )
         .route(
             "/api/v3/qualityprofile",
-            routing::get(radarr_routes::list_profiles),
+            routing::get(radarr_routes::list_profiles).post(radarr_routes::create_profile),
+        )
+        .route(
+            "/api/v3/qualityprofile/schema",
+            routing::get(radarr_routes::profile_schema),
         )
         .route(
             "/api/v3/qualityprofile/{id}",
-            routing::get(radarr_routes::get_profile),
+            routing::get(radarr_routes::get_profile)
+                .put(radarr_routes::update_profile)
+                .delete(radarr_routes::delete_profile),
         )
 }
 

@@ -1474,3 +1474,9 @@ add, edit, delete, Settings > Movies), Movies under Series in the
 sidebar, Movies in the settings index. Test: a movie's root folder
 added, the movie looked up, added, viewed, monitored, refreshed, edited
 and deleted through the pages.
+
+## 2026-12-16: Editing movie qualities and profiles (cloud session)
+Step 17d1 (D103): the movie definition and profile write routes, Radarr's
+profile validators (`validate_movie_profile`), the profile and quality
+pages for either library, Settings > Movies > Profiles and Quality Sizes.
+Tests: the validators, the routes against Radarr's spec, and the pages.
