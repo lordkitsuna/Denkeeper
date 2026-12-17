@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE custom_filters SET type = $2, label = $3, filters = $4 WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e57ea8c71ec62c9b7e2b5fbf49eb693ce4612d3ce6bd8b58f544f8d650c82571"
+}

@@ -30,6 +30,7 @@ use crate::ui::release_profile_pages;
 use crate::ui::remote_path_pages;
 use crate::ui::series_details_page;
 use crate::ui::series_edit_page;
+use crate::ui::series_filter_pages;
 use crate::ui::series_index_page;
 use crate::ui::series_organize_page;
 use crate::ui::settings_pages;
@@ -82,6 +83,23 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/series/command",
             routing::post(series_index_page::run_command),
+        )
+        .route("/series/filters", routing::get(series_filter_pages::list))
+        .route(
+            "/series/filters/new",
+            routing::get(series_filter_pages::new_filter),
+        )
+        .route(
+            "/series/filters/save",
+            routing::post(series_filter_pages::save_filter),
+        )
+        .route(
+            "/series/filters/{id}",
+            routing::get(series_filter_pages::edit_filter),
+        )
+        .route(
+            "/series/filters/{id}/delete",
+            routing::post(series_filter_pages::delete_filter),
         )
         .route("/movies", routing::get(movie_pages::index))
         .route(

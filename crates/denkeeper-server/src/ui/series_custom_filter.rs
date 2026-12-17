@@ -1,0 +1,533 @@
+//! Custom filters on the series index (D110): upstream's
+//! `clientSideFilterAndSort` filter step with `useSeries.ts`'
+//! `FILTER_PREDICATES`, `getFilterTypePredicate` and `dateFilterPredicate`
+//! (Sonarr frontend, GPLv3), run on the server over the series resources
+//! as the frontend sees them (camelCase JSON).
+//!
+//! JavaScript's comparisons are kept: `equal` is `===` (a number and a
+//! string never match), the ordering types compare numbers as numbers and
+//! two strings as strings, and a key the series doesn't have rejects it.
+
+use chrono::{DateTime, Duration, Local, Months, NaiveDate, TimeZone, Utc};
+use serde_json::Value;
+
+/// The `type` of the series index's custom filters (upstream's
+/// `customFilterType`, after its migration 151 merged `seriesIndex` and
+/// `seriesEditor`).
+pub const SERIES_TYPE: &str = "series";
+
+/// Whether `series` (a series resource as JSON) passes every filter of a
+/// custom filter's `filters` list; filters that aren't objects reject.
+pub fn keeps(filters: &[Value], series: &Value, now: DateTime<Utc>) -> bool {
+    filters.iter().all(|filter| passes(filter, series, now))
+}
+
+fn passes(filter: &Value, series: &Value, now: DateTime<Utc>) -> bool {
+    let Some(key) = filter.get("key").and_then(Value::as_str) else {
+        return false;
+    };
+    let value = filter.get("value").unwrap_or(&Value::Null);
+    let kind = filter
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("equal");
+    let test = |one: &Value| -> bool {
+        match special(key, series, one, kind, now) {
+            Some(result) => result,
+            None => series
+                .get(key)
+                .is_some_and(|item| predicate(kind, item, one)),
+        }
+    };
+    if !is_special(key) && series.get(key).is_none() {
+        // "Default to false if the filter can't be tested."
+        return false;
+    }
+    match value {
+        Value::Array(values) if matches!(kind, "notContains" | "notEqual") => {
+            values.iter().all(test)
+        }
+        Value::Array(values) => values.iter().any(test),
+        one => test(one),
+    }
+}
+
+const SPECIAL: [&str; 17] = [
+    "episodeProgress",
+    "missing",
+    "nextAiring",
+    "previousAiring",
+    "added",
+    "ratings",
+    "ratingVotes",
+    "originalLanguage",
+    "releaseGroups",
+    "releaseTypes",
+    "episodeFileQualities",
+    "seasonCount",
+    "sizeOnDisk",
+    "averageSizePerEpisode",
+    "hasMissingSeason",
+    "seasonsMonitoredStatus",
+    "episodesMonitoredStatus",
+];
+
+fn is_special(key: &str) -> bool {
+    SPECIAL.contains(&key)
+}
+
+/// Upstream's `FILTER_PREDICATES` for the series; `None` for other keys.
+fn special(
+    key: &str,
+    series: &Value,
+    value: &Value,
+    kind: &str,
+    now: DateTime<Utc>,
+) -> Option<bool> {
+    let statistics = series.get("statistics").unwrap_or(&Value::Null);
+    let stat = |name: &str| statistics.get(name).and_then(Value::as_f64).unwrap_or(0.0);
+    let number = |n: f64| serde_json::Number::from_f64(n).map_or(Value::Null, Value::Number);
+    let list = |name: &str| {
+        statistics
+            .get(name)
+            .cloned()
+            .unwrap_or(Value::Array(Vec::new()))
+    };
+    Some(match key {
+        "episodeProgress" => {
+            let count = stat("episodeCount");
+            let progress = if count == 0.0 {
+                100.0
+            } else {
+                stat("episodeFileCount") / count * 100.0
+            };
+            predicate(kind, &number(progress), value)
+        }
+        "missing" => stat("episodeCount") - stat("episodeFileCount") > 0.0,
+        "nextAiring" | "previousAiring" | "added" => {
+            date_predicate(series.get(key).unwrap_or(&Value::Null), value, kind, now)
+        }
+        "ratings" | "ratingVotes" => {
+            let field = if key == "ratings" { "value" } else { "votes" };
+            let raw = series
+                .get("ratings")
+                .and_then(|ratings| ratings.get(field))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            let scaled = if key == "ratings" { raw * 10.0 } else { raw };
+            predicate(kind, &number(scaled), value)
+        }
+        "originalLanguage" => {
+            let name = series
+                .get("originalLanguage")
+                .and_then(|language| language.get("name"))
+                .cloned()
+                .unwrap_or_else(|| Value::String(String::new()));
+            predicate(kind, &name, value)
+        }
+        "releaseGroups" | "releaseTypes" => predicate(kind, &list(key), value),
+        "episodeFileQualities" => {
+            let ids = match list(key) {
+                Value::Array(items) => items
+                    .into_iter()
+                    .map(|item| item.get("id").cloned().unwrap_or(item))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            predicate(kind, &Value::Array(ids), value)
+        }
+        "seasonCount" | "sizeOnDisk" => predicate(kind, &number(stat(key)), value),
+        "averageSizePerEpisode" => {
+            let files = stat("episodeFileCount");
+            let average = if files > 0.0 {
+                stat("sizeOnDisk") / files
+            } else {
+                0.0
+            };
+            predicate(kind, &number(average), value)
+        }
+        "hasMissingSeason" => {
+            let missing = seasons(series).iter().any(|season| {
+                let count = |name| season_stat(season, name);
+                season_number(season) > 0
+                    && count("totalEpisodeCount") > 0.0
+                    && count("episodeCount") == count("totalEpisodeCount")
+                    && count("episodeFileCount") == 0.0
+            });
+            predicate(kind, &Value::Bool(missing), value)
+        }
+        "seasonsMonitoredStatus" => {
+            let (mut monitored, mut unmonitored) = (0, 0);
+            for season in seasons(series) {
+                if season_number(season) <= 0 {
+                    continue;
+                }
+                if season.get("monitored").and_then(Value::as_bool) == Some(true) {
+                    monitored += 1;
+                } else {
+                    unmonitored += 1;
+                }
+            }
+            let status = monitored_status(monitored == 0, unmonitored == 0);
+            predicate(kind, &Value::String(status.to_owned()), value)
+        }
+        "episodesMonitoredStatus" => {
+            let specials = seasons(series)
+                .iter()
+                .find(|season| season_number(season) == 0);
+            let special_stat = |name| specials.map_or(0.0, |season| season_stat(season, name));
+            let monitored = stat("monitoredEpisodeCount") - special_stat("monitoredEpisodeCount");
+            let total = stat("totalEpisodeCount") - special_stat("totalEpisodeCount");
+            let status = monitored_status(monitored == 0.0, total - monitored == 0.0);
+            predicate(kind, &Value::String(status.to_owned()), value)
+        }
+        _ => return None,
+    })
+}
+
+fn monitored_status(none: bool, all: bool) -> &'static str {
+    if none {
+        "none"
+    } else if all {
+        "all"
+    } else {
+        "partial"
+    }
+}
+
+fn seasons(series: &Value) -> &[Value] {
+    series
+        .get("seasons")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn season_number(season: &Value) -> i64 {
+    season
+        .get("seasonNumber")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+}
+
+fn season_stat(season: &Value, name: &str) -> f64 {
+    season
+        .get("statistics")
+        .and_then(|statistics| statistics.get(name))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0)
+}
+
+/// Upstream's `getFilterTypePredicate(type)(item, filter)`; an unknown type
+/// rejects.
+pub fn predicate(kind: &str, item: &Value, filter: &Value) -> bool {
+    let strings = || match (item, filter) {
+        (Value::String(item), Value::String(filter)) => {
+            Some((item.to_lowercase(), filter.to_lowercase()))
+        }
+        _ => None,
+    };
+    match kind {
+        "contains" | "notContains" => {
+            let found = match item {
+                Value::Array(items) => Some(items.iter().any(|one| strict_equal(one, filter))),
+                _ => strings().map(|(item, filter)| item.contains(&filter)),
+            };
+            match found {
+                Some(found) => found == (kind == "contains"),
+                None => false,
+            }
+        }
+        "equal" => strict_equal(item, filter),
+        "notEqual" => !strict_equal(item, filter),
+        "greaterThan" => js_compare(item, filter).is_some_and(|o| o.is_gt()),
+        "greaterThanOrEqual" => js_compare(item, filter).is_some_and(|o| o.is_ge()),
+        "lessThan" => js_compare(item, filter).is_some_and(|o| o.is_lt()),
+        "lessThanOrEqual" => js_compare(item, filter).is_some_and(|o| o.is_le()),
+        "startsWith" => strings().is_some_and(|(item, filter)| item.starts_with(&filter)),
+        "notStartsWith" => strings().is_some_and(|(item, filter)| !item.starts_with(&filter)),
+        "endsWith" => strings().is_some_and(|(item, filter)| item.ends_with(&filter)),
+        "notEndsWith" => strings().is_some_and(|(item, filter)| !item.ends_with(&filter)),
+        _ => false,
+    }
+}
+
+/// JavaScript's `===` on JSON values: objects and arrays are never equal
+/// (they would be different references).
+fn strict_equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Null, Value::Null) => true,
+        (Value::Bool(a), Value::Bool(b)) => a == b,
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::String(a), Value::String(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// JavaScript's relational comparison: two strings by code units,
+/// anything else as numbers (`None` where one is `NaN`).
+fn js_compare(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
+    if let (Value::String(a), Value::String(b)) = (a, b) {
+        return Some(a.encode_utf16().cmp(b.encode_utf16()));
+    }
+    js_number(a)?.partial_cmp(&js_number(b)?)
+}
+
+fn js_number(value: &Value) -> Option<f64> {
+    let number = match value {
+        Value::Null => 0.0,
+        Value::Bool(flag) => f64::from(u8::from(*flag)),
+        Value::Number(number) => number.as_f64()?,
+        Value::String(text) if text.trim().is_empty() => 0.0,
+        Value::String(text) => text.trim().parse().ok()?,
+        Value::Array(_) | Value::Object(_) => return None,
+    };
+    (!number.is_nan()).then_some(number)
+}
+
+/// Upstream's `dateFilterPredicate`: a date (`is before`, `is after`) or
+/// `{time, value}` relative to now (`in the last`, `in the next` and their
+/// negations). A series without the date never passes.
+///
+/// Upstream's `lessThan` ("is before") tests `isSame`, so it only keeps
+/// series whose date is exactly the one given; here it is "before", as
+/// the builder says (D110).
+fn date_predicate(item: &Value, filter: &Value, kind: &str, now: DateTime<Utc>) -> bool {
+    let Some(date) = item
+        .as_str()
+        .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+        .map(|date| date.with_timezone(&Utc))
+    else {
+        return false;
+    };
+    if let Value::String(text) = filter {
+        let Some(limit) = parse_date(text) else {
+            return false;
+        };
+        return match kind {
+            "lessThan" => date < limit,
+            "greaterThan" => date > limit,
+            _ => false,
+        };
+    }
+    let Some(span) = Span::read(filter) else {
+        return false;
+    };
+    match kind {
+        "inLast" => date > span.before(now) && date < now,
+        "notInLast" => date < span.before(now),
+        "inNext" => date > now && date < span.after(now),
+        "notInNext" => date > span.after(now),
+        _ => false,
+    }
+}
+
+/// A date as the builder's date input gives it (`2024-05-01`, local
+/// midnight, as moment reads it) or a full timestamp.
+fn parse_date(text: &str) -> Option<DateTime<Utc>> {
+    if let Ok(date) = DateTime::parse_from_rfc3339(text) {
+        return Some(date.with_timezone(&Utc));
+    }
+    let day = NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok()?;
+    Local
+        .from_local_datetime(&day.and_hms_opt(0, 0, 0)?)
+        .earliest()
+        .map(|date| date.with_timezone(&Utc))
+}
+
+/// `{time, value}`: an amount of moment's units.
+struct Span {
+    unit: String,
+    amount: i64,
+}
+
+impl Span {
+    fn read(filter: &Value) -> Option<Self> {
+        Some(Self {
+            unit: filter.get("time")?.as_str()?.to_owned(),
+            // moment adds nothing for a null amount.
+            amount: filter.get("value").and_then(Value::as_i64).unwrap_or(0),
+        })
+    }
+
+    fn shift(&self, now: DateTime<Utc>, sign: i64) -> DateTime<Utc> {
+        let amount = self.amount.saturating_mul(sign);
+        let duration = match self.unit.as_str() {
+            "seconds" => Duration::try_seconds(amount),
+            "minutes" => Duration::try_minutes(amount),
+            "hours" => Duration::try_hours(amount),
+            "days" => Duration::try_days(amount),
+            "weeks" => Duration::try_weeks(amount),
+            "months" => {
+                let months = Months::new(u32::try_from(amount.unsigned_abs()).unwrap_or(u32::MAX));
+                let shifted = if amount < 0 {
+                    now.checked_sub_months(months)
+                } else {
+                    now.checked_add_months(months)
+                };
+                return shifted.unwrap_or(now);
+            }
+            _ => None,
+        };
+        duration
+            .and_then(|duration| now.checked_add_signed(duration))
+            .unwrap_or(now)
+    }
+
+    fn before(&self, now: DateTime<Utc>) -> DateTime<Utc> {
+        self.shift(now, -1)
+    }
+
+    fn after(&self, now: DateTime<Utc>) -> DateTime<Utc> {
+        self.shift(now, 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn series() -> Value {
+        json!({
+            "title": "The Show",
+            "status": "continuing",
+            "monitored": true,
+            "network": "BBC",
+            "qualityProfileId": 1,
+            "genres": ["Drama", "Comedy"],
+            "tags": [3],
+            "nextAiring": "2026-12-20T20:00:00Z",
+            "previousAiring": null,
+            "added": "2026-01-01T00:00:00Z",
+            "ratings": {"value": 7.5, "votes": 120},
+            "seasons": [
+                {"seasonNumber": 0, "monitored": false,
+                 "statistics": {"episodeCount": 0, "episodeFileCount": 0,
+                                "totalEpisodeCount": 2, "monitoredEpisodeCount": 0}},
+                {"seasonNumber": 1, "monitored": true,
+                 "statistics": {"episodeCount": 10, "episodeFileCount": 10,
+                                "totalEpisodeCount": 10, "monitoredEpisodeCount": 10}},
+                {"seasonNumber": 2, "monitored": false,
+                 "statistics": {"episodeCount": 8, "episodeFileCount": 0,
+                                "totalEpisodeCount": 8, "monitoredEpisodeCount": 0}}
+            ],
+            "statistics": {"seasonCount": 2, "episodeCount": 18, "episodeFileCount": 10,
+                           "totalEpisodeCount": 20, "monitoredEpisodeCount": 10,
+                           "sizeOnDisk": 10_000, "releaseGroups": ["GRP"]}
+        })
+    }
+
+    fn now() -> DateTime<Utc> {
+        "2026-12-16T12:00:00Z".parse().unwrap()
+    }
+
+    fn keeps_one(filter: Value) -> bool {
+        keeps(&[filter], &series(), now())
+    }
+
+    #[test]
+    fn plain_keys_use_the_type_predicates() {
+        assert!(keeps_one(
+            json!({"key": "monitored", "value": [true], "type": "equal"})
+        ));
+        assert!(!keeps_one(
+            json!({"key": "monitored", "value": [false], "type": "equal"})
+        ));
+        assert!(keeps_one(
+            json!({"key": "status", "value": ["ended", "continuing"]})
+        ));
+        assert!(keeps_one(
+            json!({"key": "title", "value": ["SHOW"], "type": "contains"})
+        ));
+        assert!(keeps_one(
+            json!({"key": "title", "value": ["the"], "type": "startsWith"})
+        ));
+        assert!(keeps_one(
+            json!({"key": "genres", "value": ["Drama"], "type": "contains"})
+        ));
+        assert!(
+            !keeps_one(
+                json!({"key": "genres", "value": ["Drama", "Horror"], "type": "notContains"})
+            ),
+            "the negations need every value"
+        );
+        assert!(keeps_one(
+            json!({"key": "qualityProfileId", "value": [2], "type": "notEqual"})
+        ));
+        assert!(
+            !keeps_one(json!({"key": "qualityProfileId", "value": ["1"], "type": "equal"})),
+            "=== keeps a string from matching a number"
+        );
+        assert!(
+            !keeps_one(json!({"key": "nothing", "value": [1]})),
+            "unknown keys reject"
+        );
+        assert!(keeps_one(
+            json!({"key": "tags", "value": [3], "type": "contains"})
+        ));
+    }
+
+    #[test]
+    fn the_series_predicates() {
+        assert!(keeps_one(json!({"key": "missing", "value": true})));
+        assert!(keeps_one(
+            json!({"key": "episodeProgress", "value": 50, "type": "greaterThan"})
+        ));
+        assert!(!keeps_one(
+            json!({"key": "episodeProgress", "value": 60, "type": "greaterThan"})
+        ));
+        assert!(keeps_one(
+            json!({"key": "ratings", "value": 75, "type": "equal"})
+        ));
+        assert!(keeps_one(
+            json!({"key": "ratingVotes", "value": 100, "type": "greaterThan"})
+        ));
+        assert!(keeps_one(
+            json!({"key": "averageSizePerEpisode", "value": 1000, "type": "equal"})
+        ));
+        assert!(keeps_one(
+            json!({"key": "releaseGroups", "value": ["GRP"], "type": "contains"})
+        ));
+        assert!(keeps_one(
+            json!({"key": "hasMissingSeason", "value": [true], "type": "equal"})
+        ));
+        assert!(keeps_one(
+            json!({"key": "seasonsMonitoredStatus", "value": ["partial"], "type": "equal"})
+        ));
+        assert!(keeps_one(
+            json!({"key": "episodesMonitoredStatus", "value": ["partial"], "type": "equal"})
+        ));
+    }
+
+    #[test]
+    fn dates_by_day_and_relative_to_now() {
+        let next = |value: Value, kind: &str| {
+            keeps_one(json!({"key": "nextAiring", "value": value, "type": kind}))
+        };
+        assert!(next(json!({"time": "days", "value": 7}), "inNext"));
+        assert!(!next(json!({"time": "days", "value": 2}), "inNext"));
+        assert!(next(json!({"time": "days", "value": 2}), "notInNext"));
+        assert!(next(json!("2026-12-01"), "greaterThan"));
+        assert!(next(json!("2027-01-01"), "lessThan"));
+        assert!(keeps_one(
+            json!({"key": "added", "value": {"time": "months", "value": 12}, "type": "inLast"})
+        ));
+        assert!(
+            !keeps_one(
+                json!({"key": "previousAiring", "value": {"time": "weeks", "value": 1}, "type": "notInLast"})
+            ),
+            "no date never passes"
+        );
+    }
+
+    #[test]
+    fn every_filter_must_pass() {
+        let filters = [
+            json!({"key": "monitored", "value": [true]}),
+            json!({"key": "network", "value": ["ITV"], "type": "contains"}),
+        ];
+        assert!(!keeps(&filters, &series(), now()));
+        assert!(keeps(&filters[..1], &series(), now()));
+        assert!(keeps(&[], &series(), now()));
+    }
+}

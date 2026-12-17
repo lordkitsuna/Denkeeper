@@ -1013,8 +1013,11 @@ reference commit. Each part is its own PR:
   table, upstream's filters (all, monitored, unmonitored, continuing,
   ended, missing episodes), its sort keys, the footer's totals, Update
   All and RSS Sync.
-- 18b2: the series index's custom filters (upstream's filter builder,
-  kept through `/api/v5/customfilter`) and column options.
+- 18b2 (D110): the series index's custom filters (upstream's filter
+  builder, kept through `/api/v5/customfilter`).
+- 18b3: the series table's column options (which columns show, and
+  upstream's other columns: type, previous airing, added, latest season,
+  year, path, genres, rating, certification, release groups, tags).
 - 18c: series details: each episode's file (quality, size, languages,
   formats), episode details (summary, file, history), interactive search
   per episode and season, series history, Preview Rename per season,

@@ -1521,3 +1521,12 @@ keys, the kept choice) and the index's Posters and Overview views, the
 Filter, Sort and View menus, sortable table headers, the footer, Update
 All and RSS Sync. Test: filters, both directions, the kept view, the
 footer and both commands through the page.
+
+## 2026-12-16: Custom filters
+Step 18b2 (D110): migration 54 (`custom_filters`), `custom_filter.rs` in
+denkeeper-db, `/api/v5/customfilter` (`custom_filter_routes.rs`), the
+series index's custom filters (`ui/series_custom_filter.rs`, upstream's
+predicates) and their builder (`ui/series_filter_pages.rs`,
+`/series/filters`). Tests: the API against the spec, the predicates and
+the builder's value reading (unit), and a filter built, applied, edited
+and deleted through the pages. Column options moved to 18b3.

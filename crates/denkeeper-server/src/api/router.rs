@@ -13,15 +13,15 @@ use crate::api::metadata_provider::MetadataConsumers;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
     api_info, api_key, backup_routes, blocklist_routes, calendar_feed, calendar_routes,
-    client_settings_routes, command_routes, custom_format_routes, delay_profile_routes,
-    episode_file_routes, episode_routes, filesystem_routes, general_settings_routes, health_routes,
-    history_routes, import_list_exclusion_routes, import_list_settings_routes, language_routes,
-    log_routes, manual_import_routes, media_cover_routes, media_management_routes,
-    movie_release_profile_routes, movie_routes, naming_routes, parse_routes, provider_routes,
-    quality_routes, queue_routes, radarr_routes, release_profile_routes, release_push,
-    release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes, series_add,
-    series_edit, series_editor_routes, series_routes, system_routes, tag_routes,
-    ui_settings_routes, wanted_routes,
+    client_settings_routes, command_routes, custom_filter_routes, custom_format_routes,
+    delay_profile_routes, episode_file_routes, episode_routes, filesystem_routes,
+    general_settings_routes, health_routes, history_routes, import_list_exclusion_routes,
+    import_list_settings_routes, language_routes, log_routes, manual_import_routes,
+    media_cover_routes, media_management_routes, movie_release_profile_routes, movie_routes,
+    naming_routes, parse_routes, provider_routes, quality_routes, queue_routes, radarr_routes,
+    release_profile_routes, release_push, release_routes, remote_path_mapping_routes,
+    rename_routes, root_folder_routes, series_add, series_edit, series_editor_routes,
+    series_routes, system_routes, tag_routes, ui_settings_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -327,6 +327,16 @@ pub fn router(state: ApiState) -> Router {
         .route(
             "/api/v5/qualitydefinition/{id}",
             routing::get(quality_routes::get_definition).put(quality_routes::update_definition),
+        )
+        .route(
+            "/api/v5/customfilter",
+            routing::get(custom_filter_routes::list).post(custom_filter_routes::create),
+        )
+        .route(
+            "/api/v5/customfilter/{id}",
+            routing::get(custom_filter_routes::get)
+                .put(custom_filter_routes::update)
+                .delete(custom_filter_routes::delete),
         )
         .route(
             "/api/v5/tag",

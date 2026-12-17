@@ -254,6 +254,11 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/releaseprofile/{id}"),
     ("put", "/api/v5/releaseprofile/{id}"),
     ("delete", "/api/v5/releaseprofile/{id}"),
+    ("get", "/api/v5/customfilter"),
+    ("post", "/api/v5/customfilter"),
+    ("get", "/api/v5/customfilter/{id}"),
+    ("put", "/api/v5/customfilter/{id}"),
+    ("delete", "/api/v5/customfilter/{id}"),
     ("get", "/api/v5/tag"),
     ("post", "/api/v5/tag"),
     ("get", "/api/v5/tag/{id}"),
@@ -6856,6 +6861,75 @@ async fn indexer_and_download_client_settings_are_kept_and_used(pool: PgPool) {
         "kept"
     );
     assert_eq!(saved.body["enableCompletedDownloadHandling"], false);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn custom_filters_are_kept_as_sent(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    let filters = json!([
+        {"key": "monitored", "value": [true], "type": "equal"},
+        {"key": "nextAiring", "value": {"time": "days", "value": 7}, "type": "inNext"}
+    ]);
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/customfilter",
+        Some(json!({"type": "series", "label": "Airing soon", "filters": filters})),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v5/customfilter",
+        created.status,
+        &created.body,
+    );
+    assert_eq!(created.body["filters"], filters, "kept as sent");
+    let id = created.body["id"].as_i64().unwrap();
+
+    let listed = send(&app, "GET", "/api/v5/customfilter", None).await;
+    spec.check("get", "/api/v5/customfilter", listed.status, &listed.body);
+    assert_eq!(listed.body[0]["label"], "Airing soon");
+
+    let changed = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/customfilter/{id}"),
+        Some(json!({"id": id, "type": "series", "label": "Soon", "filters": []})),
+    )
+    .await;
+    assert_eq!(changed.status, StatusCode::ACCEPTED, "{}", changed.body);
+    spec.check(
+        "put",
+        "/api/v5/customfilter/{id}",
+        changed.status,
+        &changed.body,
+    );
+    let got = send(&app, "GET", &format!("/api/v5/customfilter/{id}"), None).await;
+    spec.check("get", "/api/v5/customfilter/{id}", got.status, &got.body);
+    assert_eq!(got.body["label"], "Soon");
+    assert_eq!(got.body["filters"], json!([]));
+
+    let missing = send(
+        &app,
+        "PUT",
+        "/api/v5/customfilter/999",
+        Some(json!({"type": "series", "label": "x", "filters": []})),
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    let deleted = send(&app, "DELETE", &format!("/api/v5/customfilter/{id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    spec.check(
+        "delete",
+        "/api/v5/customfilter/{id}",
+        deleted.status,
+        &deleted.body,
+    );
+    let gone = send(&app, "GET", &format!("/api/v5/customfilter/{id}"), None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

@@ -6,6 +6,7 @@ mod blocklist_resource;
 pub mod case_insensitive;
 mod client_settings_resource;
 mod command_resource;
+mod custom_filter_resource;
 mod custom_format_resource;
 mod delay_profile_resource;
 mod episode_file_resource;
@@ -49,6 +50,7 @@ pub use client_settings_resource::{DownloadClientSettingsResource, IndexerSettin
 pub use command_resource::{
     CommandRequest, CommandRequestError, CommandResource, sort_for_listing,
 };
+pub use custom_filter_resource::{CustomFilterRequest, CustomFilterResource};
 pub use custom_format_resource::{
     CustomFormatBulkResource, CustomFormatRequest, CustomFormatResource,
     CustomFormatSpecificationSchema, FieldInput, SpecificationInput,

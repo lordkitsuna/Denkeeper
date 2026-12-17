@@ -68,6 +68,9 @@ pub enum Filter {
     Ended,
     /// Any episode without a file (upstream's `missing` predicate).
     Missing,
+    /// A saved custom filter by id (upstream's numeric `selectedFilterKey`;
+    /// D110); the page applies it.
+    Custom(i32),
 }
 
 impl Filter {
@@ -80,7 +83,7 @@ impl Filter {
         Self::Missing,
     ];
 
-    pub fn key(self) -> &'static str {
+    pub fn key(self) -> String {
         match self {
             Self::All => "all",
             Self::Monitored => "monitored",
@@ -88,7 +91,9 @@ impl Filter {
             Self::Continuing => "continuing",
             Self::Ended => "ended",
             Self::Missing => "missing",
+            Self::Custom(id) => return id.to_string(),
         }
+        .to_owned()
     }
 
     pub fn label(self) -> &'static str {
@@ -99,6 +104,7 @@ impl Filter {
             Self::Continuing => "Continuing Only",
             Self::Ended => "Ended Only",
             Self::Missing => "Missing Episodes",
+            Self::Custom(_) => "Custom Filter",
         }
     }
 
@@ -111,6 +117,7 @@ impl Filter {
             Self::Continuing => series.status == "continuing",
             Self::Ended => series.status == "ended",
             Self::Missing => statistics.episode_count - statistics.episode_file_count > 0,
+            Self::Custom(_) => true,
         }
     }
 }
@@ -122,6 +129,7 @@ impl FromStr for Filter {
         Self::ALL
             .into_iter()
             .find(|filter| filter.key() == text)
+            .or_else(|| text.parse().ok().filter(|id| *id > 0).map(Self::Custom))
             .ok_or(UnknownOption)
     }
 }

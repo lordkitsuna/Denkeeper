@@ -171,7 +171,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     sidebar, rendering with security headers), `assets.rs` (compiled-in
     static files), `api_client.rs` (the API v5 router in process, D30),
     `series_summary.rs` (series fields the pages read, lookup by slug),
-    `series_index_page.rs` with `series_index_options.rs` (views, filters, sorting; D109), `series_details_page.rs` (details, monitor
+    `series_index_page.rs` with `series_index_options.rs` (views, filters, sorting; D109) and `series_custom_filter.rs` (custom filters applied; D110), `series_filter_pages.rs` (the filter builder; D110), `series_details_page.rs` (details, monitor
     toggles, refresh and search buttons), `series_edit_page.rs` (edit,
     delete), `add_series_page.rs` (lookup and add), `add_import_page.rs` (Library
     Import; D66), `movie_pages.rs` (Movies: index, details, add, edit,
@@ -245,6 +245,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `manual_import_routes.rs` (`/manualimport`; D62),
     `media_cover_routes.rs` (`/mediacover`; D67),
     `backup_routes.rs` (`/system/backup`, restore; D60, D61),
+    `custom_filter_routes.rs` (`/customfilter`; D110),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
@@ -383,7 +384,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/secret.rs`: `Secret`, a string kept out of logs.
   - `src/host_settings.rs`: the API key row (D11); `src/naming_settings.rs`:
     the naming settings row (D42); `src/client_settings.rs`: the indexer and download
-    client settings rows (D53); `src/auth.rs`: UI
+    client settings rows (D53); `src/custom_filter.rs`: saved filters
+    (D110); `src/auth.rs`: UI
     accounts, sessions and sign-in settings (D29).
   - `src/library/`: tags (`tag.rs`), series, episodes (content without numbers; the
     `display_*`, `episode_file_id` and `episode_file_quality_id` columns

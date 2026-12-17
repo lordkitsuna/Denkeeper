@@ -16,6 +16,7 @@ use serde_json::json;
 use crate::api::series_resources;
 use crate::client_info::ClientInfo;
 use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::series_custom_filter;
 use crate::ui::series_index_options::{
     Filter, IndexOptions, OPTIONS_COOKIE, RawOptions, SortKey, View, compare, from_cookie,
 };
@@ -33,16 +34,18 @@ struct SeriesIndexPage {
     view: &'static str,
     views: Vec<MenuItem>,
     filters: Vec<MenuItem>,
+    /// The saved series filters (D110).
+    custom_filters: Vec<MenuItem>,
     sorts: Vec<MenuItem>,
     headers: Vec<Header>,
-    filter_label: &'static str,
+    filter_label: String,
     footer: Footer,
     notice: Option<&'static str>,
 }
 
 /// A menu entry: a link to the index with one option changed.
 struct MenuItem {
-    label: &'static str,
+    label: String,
     href: String,
     active: bool,
 }
@@ -127,7 +130,7 @@ pub async fn show(
         sort: query.sort.as_deref(),
         direction: query.dir.as_deref(),
     };
-    let options = if asked.is_empty() {
+    let mut options = if asked.is_empty() {
         cookie(&headers, OPTIONS_COOKIE)
             .map(|value| from_cookie(value).resolve())
             .unwrap_or_default()
@@ -146,17 +149,44 @@ pub async fn show(
         .into_iter()
         .map(|profile| (profile.id, profile.name))
         .collect();
+    let saved = match denkeeper_db::custom_filter::custom_filters(&ui.pool).await {
+        Ok(saved) => saved,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let saved: Vec<_> = saved
+        .into_iter()
+        .filter(|filter| filter.kind == series_custom_filter::SERIES_TYPE)
+        .collect();
+    // A custom filter that was deleted falls back to all.
+    let custom = match options.filter {
+        Filter::Custom(id) => match saved.iter().find(|filter| filter.id == id) {
+            Some(filter) => Some(filter),
+            None => {
+                options.filter = Filter::All;
+                None
+            }
+        },
+        _ => None,
+    };
+    let custom_rules = custom
+        .and_then(|filter| filter.filters.as_array())
+        .map_or(&[][..], Vec::as_slice);
+    let now = Utc::now();
     let search = query.q.unwrap_or_default().trim().to_owned();
     let needle = search.to_lowercase();
     let total = series.len();
     let mut series: Vec<SeriesResource> = series
         .into_iter()
         .filter(|series| options.filter.keeps(series))
+        .filter(|series| {
+            custom.is_none()
+                || serde_json::to_value(series)
+                    .is_ok_and(|json| series_custom_filter::keeps(custom_rules, &json, now))
+        })
         .filter(|series| needle.is_empty() || series.title.to_lowercase().contains(&needle))
         .collect();
     let profile_name = |id: i32| profile_names.get(&id).cloned().unwrap_or_default();
     series.sort_by(|a, b| compare(options, profile_name, a, b));
-    let now = Utc::now();
     let rows = series
         .iter()
         .map(|series| row(series, &profile_names, now))
@@ -167,7 +197,7 @@ pub async fn show(
     let views = View::ALL
         .into_iter()
         .map(|view| MenuItem {
-            label: view.label(),
+            label: view.label().to_owned(),
             href: link(options.with_view(view)),
             active: view == options.view,
         })
@@ -175,15 +205,23 @@ pub async fn show(
     let filters = Filter::ALL
         .into_iter()
         .map(|filter| MenuItem {
-            label: filter.label(),
+            label: filter.label().to_owned(),
             href: link(options.with_filter(filter)),
             active: filter == options.filter,
+        })
+        .collect();
+    let custom_filters = saved
+        .iter()
+        .map(|filter| MenuItem {
+            label: filter.label.clone(),
+            href: link(options.with_filter(Filter::Custom(filter.id))),
+            active: options.filter == Filter::Custom(filter.id),
         })
         .collect();
     let sorts = SortKey::ALL
         .into_iter()
         .map(|sort| MenuItem {
-            label: sort.label(),
+            label: sort.label().to_owned(),
             href: link(options.with_sort(sort)),
             active: sort == options.sort,
         })
@@ -216,7 +254,11 @@ pub async fn show(
         filters,
         sorts,
         headers,
-        filter_label: options.filter.label(),
+        filter_label: custom.map_or_else(
+            || options.filter.label().to_owned(),
+            |filter| filter.label.clone(),
+        ),
+        custom_filters,
         notice: notice(query.notice.as_deref()),
     };
     let mut response = page_frame::render(&page, StatusCode::OK);
