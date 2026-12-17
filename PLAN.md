@@ -1009,10 +1009,12 @@ view. Found by crawling every page against `frontend/src` at the
 reference commit. Each part is its own PR:
 - 18a: Wanted shows the air date when TMDB gives no air time, newest
   first as upstream's default.
-- 18b: the series index: Posters and Overview views beside the table,
-  upstream's filters (all, monitored, unmonitored, continuing, ended,
-  missing episodes) and custom filters, sorting on every column, column
-  options, the footer's totals, Update All and RSS Sync.
+- 18b1 (D109): the series index: Posters and Overview views beside the
+  table, upstream's filters (all, monitored, unmonitored, continuing,
+  ended, missing episodes), its sort keys, the footer's totals, Update
+  All and RSS Sync.
+- 18b2: the series index's custom filters (upstream's filter builder,
+  kept through `/api/v5/customfilter`) and column options.
 - 18c: series details: each episode's file (quality, size, languages,
   formats), episode details (summary, file, history), interactive search
   per episode and season, series history, Preview Rename per season,

@@ -28,6 +28,7 @@ pub mod release_profile_pages;
 pub mod remote_path_pages;
 pub mod series_details_page;
 pub mod series_edit_page;
+pub mod series_index_options;
 pub mod series_index_page;
 pub mod series_organize_page;
 pub mod series_summary;

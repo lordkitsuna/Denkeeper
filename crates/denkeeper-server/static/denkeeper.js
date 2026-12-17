@@ -49,15 +49,15 @@
       }
     }
 
-    // The header search filters the series table as you type; submitting
-    // still works without script.
+    // The header search filters the series index (any view) as you type;
+    // submitting still works without script.
     const search = document.querySelector(".series-search input");
-    const table = document.getElementById("series-table");
-    if (search && table) {
+    const list = document.querySelector("[data-series-list]");
+    if (search && list) {
       search.addEventListener("input", function () {
         const term = search.value.trim().toLowerCase();
-        for (const row of table.tBodies[0].rows) {
-          row.hidden = term !== "" && !row.dataset.title.includes(term);
+        for (const item of list.querySelectorAll("[data-title]")) {
+          item.hidden = term !== "" && !item.dataset.title.includes(term);
         }
       });
     }

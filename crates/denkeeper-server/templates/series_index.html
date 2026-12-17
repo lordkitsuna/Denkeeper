@@ -3,8 +3,38 @@
 <div class="toolbar">
   <h1>Series</h1>
   <span class="count">{{ rows.len() }}</span>
+  <form action="{{ frame.base }}/series/command" method="post">
+    <input type="hidden" name="name" value="RefreshSeries">
+    <button class="tool-button" type="submit">Update All</button>
+  </form>
+  <form action="{{ frame.base }}/series/command" method="post">
+    <input type="hidden" name="name" value="RssSync">
+    <button class="tool-button" type="submit">RSS Sync</button>
+  </form>
+  <span class="toolbar-gap"></span>
+  <details class="row-menu">
+    <summary class="tool-button">View</summary>
+    <div class="popover menu-list">
+      {% for item in views %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
+    </div>
+  </details>
+  <details class="row-menu">
+    <summary class="tool-button">Sort</summary>
+    <div class="popover menu-list">
+      {% for item in sorts %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
+    </div>
+  </details>
+  <details class="row-menu">
+    <summary class="tool-button{% if filter_label != "All" %} filtered{% endif %}">Filter: {{ filter_label }}</summary>
+    <div class="popover menu-list">
+      {% for item in filters %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
+    </div>
+  </details>
 </div>
 <div class="content">
+  {% if let Some(notice) = notice %}
+  <div class="alert info" role="status">{{ notice }}</div>
+  {% endif %}
   {% if total == 0 %}
   <div class="empty">
     <h2>No series yet</h2>
@@ -12,22 +42,63 @@
   </div>
   {% else %}
   {% if rows.is_empty() %}
-  <div class="empty"><p>No series match &ldquo;{{ frame.search }}&rdquo;.</p></div>
+  <div class="empty"><p>No series match{% if !frame.search.is_empty() %} &ldquo;{{ frame.search }}&rdquo;{% endif %}{% if filter_label != "All" %} with the filter &ldquo;{{ filter_label }}&rdquo;{% endif %}.</p></div>
   {% endif %}
+  {% if view == "posters" %}
+  <div class="poster-grid" data-series-list>
+    {% for row in rows %}
+    <a class="poster-card{% if !row.monitored %} unmonitored{% endif %}" data-title="{{ row.search_text }}" href="{{ frame.base }}/series/{{ row.slug }}">
+      <div class="poster-frame">
+        {% if let Some(poster) = row.poster %}<img src="{{ poster }}" alt="" loading="lazy" width="170" height="250">{% else %}<span class="poster-missing">{{ row.title }}</span>{% endif %}
+        <span class="status-dot status-{{ row.status }}" title="{{ row.status_title }}"></span>
+      </div>
+      <div class="progress" title="{{ row.episode_files }} / {{ row.episodes }} episodes with files">
+        <span class="bar {{ row.progress_kind }}" style="width: {{ row.progress_percent }}%"></span>
+        <span class="label">{{ row.episode_files }} / {{ row.episodes }}</span>
+      </div>
+      <div class="poster-title">{{ row.title }}</div>
+      <div class="poster-detail">{% if !row.next_airing.is_empty() %}{{ row.next_airing }}{% else %}{{ row.network }}{% endif %}</div>
+    </a>
+    {% endfor %}
+  </div>
+  {% else if view == "overview" %}
+  <div class="overview-list" data-series-list>
+    {% for row in rows %}
+    <div class="overview-item{% if !row.monitored %} unmonitored{% endif %}" data-title="{{ row.search_text }}">
+      <a class="overview-poster" href="{{ frame.base }}/series/{{ row.slug }}">
+        {% if let Some(poster) = row.poster %}<img src="{{ poster }}" alt="" loading="lazy" width="110" height="162">{% else %}<span class="poster-missing">{{ row.title }}</span>{% endif %}
+      </a>
+      <div class="overview-body">
+        <h2><span class="status-dot status-{{ row.status }}" title="{{ row.status_title }}"></span><a href="{{ frame.base }}/series/{{ row.slug }}">{{ row.title }}</a></h2>
+        <div class="progress" title="{{ row.episode_files }} / {{ row.episodes }} episodes with files">
+          <span class="bar {{ row.progress_kind }}" style="width: {{ row.progress_percent }}%"></span>
+          <span class="label">{{ row.episode_files }} / {{ row.episodes }}</span>
+        </div>
+        <p class="overview-text">{{ row.overview }}</p>
+      </div>
+      <dl class="overview-facts">
+        {% if row.year > 0 %}<div><dt>Year</dt><dd>{{ row.year }}</dd></div>{% endif %}
+        {% if !row.network.is_empty() %}<div><dt>Network</dt><dd>{{ row.network }}</dd></div>{% endif %}
+        <div><dt>Profile</dt><dd>{{ row.quality_profile }}</dd></div>
+        {% if !row.next_airing.is_empty() %}<div><dt>Next Airing</dt><dd>{{ row.next_airing }}</dd></div>{% endif %}
+        <div><dt>Seasons</dt><dd>{{ row.seasons }}</dd></div>
+        <div><dt>Path</dt><dd>{{ row.path }}</dd></div>
+        <div><dt>Size</dt><dd>{{ row.size }}</dd></div>
+      </dl>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
   <div class="table-scroll">
   <table class="list" id="series-table">
     <thead>
       <tr>
-        <th>Series Title</th>
-        <th class="hide-small">Network</th>
-        <th class="hide-small">Quality Profile</th>
-        <th>Next Airing</th>
-        <th class="numeric">Seasons</th>
-        <th>Episodes</th>
-        <th class="numeric hide-small">Size on Disk</th>
+        {% for column in headers %}
+        <th{% if !column.class.is_empty() %} class="{{ column.class }}"{% endif %}><a class="sort-link" href="{{ column.href }}">{{ column.label }}{% if !column.arrow.is_empty() %} <span aria-hidden="true">{{ column.arrow }}</span>{% endif %}</a></th>
+        {% endfor %}
       </tr>
     </thead>
-    <tbody>
+    <tbody data-series-list>
       {% for row in rows %}
       <tr data-title="{{ row.search_text }}"{% if !row.monitored %} class="unmonitored"{% endif %}>
         <td class="title"><span class="status-dot status-{{ row.status }}" title="{{ row.status_title }}"></span><a href="{{ frame.base }}/series/{{ row.slug }}">{{ row.title }}</a></td>
@@ -47,6 +118,25 @@
     </tbody>
   </table>
   </div>
+  {% endif %}
+  <footer class="index-footer">
+    <div class="legend">
+      <span><i class="bar primary"></i>Continuing (all episodes downloaded)</span>
+      <span><i class="bar complete"></i>Ended (all episodes downloaded)</span>
+      <span><i class="bar partial"></i>Missing episodes (series monitored)</span>
+      <span><i class="bar unmonitored-bar"></i>Missing episodes (series not monitored)</span>
+    </div>
+    <dl class="totals">
+      <div><dt>Series</dt><dd>{{ footer.series }}</dd></div>
+      <div><dt>Ended</dt><dd>{{ footer.ended }}</dd></div>
+      <div><dt>Continuing</dt><dd>{{ footer.continuing }}</dd></div>
+      <div><dt>Monitored</dt><dd>{{ footer.monitored }}</dd></div>
+      <div><dt>Unmonitored</dt><dd>{{ footer.unmonitored }}</dd></div>
+      <div><dt>Episodes</dt><dd>{{ footer.episodes }}</dd></div>
+      <div><dt>Files</dt><dd>{{ footer.files }}</dd></div>
+      <div><dt>Total File Size</dt><dd>{{ footer.size }}</dd></div>
+    </dl>
+  </footer>
   {% endif %}
 </div>
 {% endblock %}

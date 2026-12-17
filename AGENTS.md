@@ -171,7 +171,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     sidebar, rendering with security headers), `assets.rs` (compiled-in
     static files), `api_client.rs` (the API v5 router in process, D30),
     `series_summary.rs` (series fields the pages read, lookup by slug),
-    `series_index_page.rs`, `series_details_page.rs` (details, monitor
+    `series_index_page.rs` with `series_index_options.rs` (views, filters, sorting; D109), `series_details_page.rs` (details, monitor
     toggles, refresh and search buttons), `series_edit_page.rs` (edit,
     delete), `add_series_page.rs` (lookup and add), `add_import_page.rs` (Library
     Import; D66), `movie_pages.rs` (Movies: index, details, add, edit,

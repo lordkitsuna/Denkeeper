@@ -513,3 +513,99 @@ table.list td input[type=text] { width: 100%; height: 30px; padding: 0 8px; bord
 /* Manual import (D64): the folder field grows; selects in table rows. */
 .inline-form .grow { flex: 1; }
 table.list td select { height: 30px; max-width: 220px; padding: 0 6px; border: 1px solid var(--inputBorderColor); border-radius: 4px; background: var(--inputBackgroundColor); color: var(--ink); font: inherit; }
+
+/* Series index: menus, sortable headers, posters, overview, footer */
+.menu-list { width: 220px; padding: 6px; display: flex; flex-direction: column; }
+.menu-list a { padding: 6px 10px; border-radius: var(--radius-xs); color: var(--ink); }
+.menu-list a:hover { background: var(--bg-hover); text-decoration: none; }
+.menu-list a.active { color: var(--accent); font-weight: 600; }
+.tool-button.filtered { color: var(--accent); }
+.sort-link { color: inherit; }
+.sort-link:hover { color: var(--ink); text-decoration: none; }
+
+.poster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 18px;
+}
+.poster-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--ink);
+  background: var(--bg-raised);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  padding-bottom: 8px;
+}
+.poster-card:hover { text-decoration: none; outline: 2px solid var(--accent-tint); }
+.poster-frame { position: relative; aspect-ratio: 2 / 3; background: var(--bg-sunken); }
+.poster-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.poster-frame .status-dot { position: absolute; top: 8px; right: 8px; margin: 0; }
+.poster-missing {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  text-align: center;
+  color: var(--inkMuted);
+}
+.poster-card .progress { margin: 0 8px; }
+.poster-title { padding: 0 10px; font-weight: 600; line-height: 1.3; }
+.poster-detail { padding: 0 10px; color: var(--inkMuted); font-size: 13px; }
+
+.overview-list { display: flex; flex-direction: column; gap: 14px; }
+.overview-item {
+  display: grid;
+  grid-template-columns: 110px 1fr 240px;
+  gap: 16px;
+  padding: 12px;
+  background: var(--bg-raised);
+  border-radius: var(--radius);
+}
+.overview-poster img { width: 110px; height: auto; border-radius: var(--radius-xs); display: block; }
+.overview-poster .poster-missing { height: 162px; background: var(--bg-sunken); border-radius: var(--radius-xs); }
+.overview-body h2 { margin: 0 0 8px; font-size: 17px; }
+.overview-body h2 a { color: var(--ink); }
+.overview-body .progress { max-width: 320px; }
+.overview-text {
+  color: var(--inkSoft);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.overview-facts { margin: 0; font-size: 13px; }
+.overview-facts div { display: flex; gap: 8px; padding: 2px 0; }
+.overview-facts dt { width: 84px; flex: none; color: var(--inkMuted); }
+.overview-facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 768px) {
+  .overview-item { grid-template-columns: 80px 1fr; }
+  .overview-poster img { width: 80px; }
+  .overview-facts { display: none; }
+}
+
+.index-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+  font-size: 13px;
+  color: var(--inkMuted);
+}
+.index-footer .legend { display: flex; flex-direction: column; gap: 6px; }
+.index-footer .legend span { display: flex; align-items: center; gap: 8px; }
+.index-footer .legend .bar { width: 16px; height: 10px; border-radius: 2px; display: inline-block; }
+.index-footer .bar.primary { background: var(--gradient); }
+.index-footer .bar.complete { background: var(--successColor); }
+.index-footer .bar.partial { background: var(--dangerColor); }
+.index-footer .bar.unmonitored-bar { background: var(--warningColor); }
+.index-footer .totals { display: grid; grid-template-columns: repeat(4, auto); gap: 4px 24px; margin: 0; }
+.index-footer .totals div { display: flex; gap: 8px; }
+.index-footer .totals dt { color: var(--inkMuted); }
+.index-footer .totals dd { margin: 0; color: var(--ink); }
