@@ -84,6 +84,10 @@ pub fn router(ui: UiState) -> Router {
             "/series/command",
             routing::post(series_index_page::run_command),
         )
+        .route(
+            "/series/columns",
+            routing::post(series_index_page::set_columns),
+        )
         .route("/series/filters", routing::get(series_filter_pages::list))
         .route(
             "/series/filters/new",

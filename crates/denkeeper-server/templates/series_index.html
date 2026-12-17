@@ -18,6 +18,21 @@
       {% for item in views %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
     </div>
   </details>
+  {% if view == "table" %}
+  <details class="row-menu">
+    <summary class="tool-button">Options</summary>
+    <form class="popover menu-list column-options" action="{{ frame.base }}/series/columns" method="post">
+      <input type="hidden" name="options" value="{{ options }}">
+      <fieldset>
+        <legend>Columns</legend>
+        {% for (column_key, column_label, shown) in column_choices %}
+        <label><input type="checkbox" name="col" value="{{ column_key }}"{% if *shown %} checked{% endif %}> {{ column_label }}</label>
+        {% endfor %}
+      </fieldset>
+      <button class="button primary" type="submit">Apply</button>
+    </form>
+  </details>
+  {% endif %}
   <details class="row-menu">
     <summary class="tool-button">Sort</summary>
     <div class="popover menu-list">
@@ -98,7 +113,7 @@
     <thead>
       <tr>
         {% for column in headers %}
-        <th{% if !column.class.is_empty() %} class="{{ column.class }}"{% endif %}><a class="sort-link" href="{{ column.href }}">{{ column.label }}{% if !column.arrow.is_empty() %} <span aria-hidden="true">{{ column.arrow }}</span>{% endif %}</a></th>
+        <th{% if !column.class.is_empty() %} class="{{ column.class }}"{% endif %}>{% if column.href.is_empty() %}{{ column.label }}{% else %}<a class="sort-link" href="{{ column.href }}">{{ column.label }}{% if !column.arrow.is_empty() %} <span aria-hidden="true">{{ column.arrow }}</span>{% endif %}</a>{% endif %}</th>
         {% endfor %}
       </tr>
     </thead>
@@ -106,17 +121,18 @@
       {% for row in rows %}
       <tr data-title="{{ row.search_text }}"{% if !row.monitored %} class="unmonitored"{% endif %}>
         <td class="title"><span class="status-dot status-{{ row.status }}" title="{{ row.status_title }}"></span><a href="{{ frame.base }}/series/{{ row.slug }}">{{ row.title }}</a></td>
-        <td class="hide-small">{{ row.network }}</td>
-        <td class="hide-small">{{ row.quality_profile }}</td>
-        <td>{{ row.next_airing }}</td>
-        <td class="numeric">{{ row.seasons }}</td>
+        {% for cell in row.cells %}
+        {% if cell.progress %}
         <td>
           <div class="progress" title="{{ row.episode_files }} / {{ row.episodes }} episodes with files">
             <span class="bar {{ row.progress_kind }}" style="width: {{ row.progress_percent }}%"></span>
             <span class="label">{{ row.episode_files }} / {{ row.episodes }}</span>
           </div>
         </td>
-        <td class="numeric hide-small">{{ row.size }}</td>
+        {% else %}
+        <td{% if !cell.class.is_empty() %} class="{{ cell.class }}"{% endif %}>{{ cell.text }}</td>
+        {% endif %}
+        {% endfor %}
       </tr>
       {% endfor %}
     </tbody>

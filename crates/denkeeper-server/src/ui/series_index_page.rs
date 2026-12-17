@@ -15,10 +15,12 @@ use serde_json::json;
 
 use crate::api::series_resources;
 use crate::client_info::ClientInfo;
+use crate::ui::delay_profile_pages::{field, posted};
 use crate::ui::page_frame::{self, PageFrame};
 use crate::ui::series_custom_filter;
 use crate::ui::series_index_options::{
-    Filter, IndexOptions, OPTIONS_COOKIE, RawOptions, SortKey, View, compare, from_cookie,
+    Column, Columns, Filter, IndexOptions, OPTIONS_COOKIE, RawOptions, SortKey, View, compare,
+    from_cookie,
 };
 use crate::ui::series_summary;
 use crate::ui::ui_access::{Viewer, cookie};
@@ -38,6 +40,10 @@ struct SeriesIndexPage {
     custom_filters: Vec<MenuItem>,
     sorts: Vec<MenuItem>,
     headers: Vec<Header>,
+    /// The Options menu: every column and whether it shows (D111).
+    column_choices: Vec<(&'static str, &'static str, bool)>,
+    /// The current options without the columns, for the Options form.
+    options: String,
     filter_label: String,
     footer: Footer,
     notice: Option<&'static str>,
@@ -50,7 +56,7 @@ struct MenuItem {
     active: bool,
 }
 
-/// A sortable table column.
+/// A table column's header; `href` empty when it doesn't sort.
 struct Header {
     label: &'static str,
     href: String,
@@ -92,6 +98,15 @@ struct SeriesRow {
     overview: String,
     year: i32,
     path: String,
+    /// The table's cells after the title, one per shown column.
+    cells: Vec<Cell>,
+}
+
+/// A table cell; `progress` draws the row's episode bar instead of text.
+struct Cell {
+    text: String,
+    class: &'static str,
+    progress: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -101,6 +116,7 @@ pub struct IndexQuery {
     filter: Option<String>,
     sort: Option<String>,
     dir: Option<String>,
+    cols: Option<String>,
     notice: Option<String>,
 }
 
@@ -129,6 +145,7 @@ pub async fn show(
         filter: query.filter.as_deref(),
         sort: query.sort.as_deref(),
         direction: query.dir.as_deref(),
+        columns: query.cols.as_deref(),
     };
     let mut options = if asked.is_empty() {
         cookie(&headers, OPTIONS_COOKIE)
@@ -143,6 +160,10 @@ pub async fn show(
     };
     let profiles = match denkeeper_db::profiles::quality_profiles(&ui.pool).await {
         Ok(profiles) => profiles,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let tag_labels: HashMap<i32, String> = match denkeeper_db::library::tags(&ui.pool).await {
+        Ok(tags) => tags.into_iter().map(|tag| (tag.id, tag.label)).collect(),
         Err(error) => return page_frame::server_error(&error),
     };
     let profile_names: HashMap<i32, String> = profiles
@@ -189,7 +210,15 @@ pub async fn show(
     series.sort_by(|a, b| compare(options, profile_name, a, b));
     let rows = series
         .iter()
-        .map(|series| row(series, &profile_names, now))
+        .map(|series| {
+            let mut one = row(series, &profile_names, now);
+            one.cells = options
+                .columns
+                .visible()
+                .map(|column| cell(column, series, &one, &tag_labels, now))
+                .collect();
+            one
+        })
         .collect();
 
     let base = format!("{}/series", ui.url_base);
@@ -226,21 +255,26 @@ pub async fn show(
             active: sort == options.sort,
         })
         .collect();
-    let header = |label, sort: SortKey, class| Header {
+    let header = |label, sort: Option<SortKey>, class| Header {
         label,
-        href: link(options.with_sort(sort)),
-        arrow: options.arrow(sort),
+        href: sort
+            .map(|sort| link(options.with_sort(sort)))
+            .unwrap_or_default(),
+        arrow: sort.map_or("", |sort| options.arrow(sort)),
         class,
     };
-    let headers = vec![
-        header("Series Title", SortKey::SortTitle, ""),
-        header("Network", SortKey::Network, "hide-small"),
-        header("Quality Profile", SortKey::QualityProfile, "hide-small"),
-        header("Next Airing", SortKey::NextAiring, ""),
-        header("Seasons", SortKey::SeasonCount, "numeric"),
-        header("Episodes", SortKey::EpisodeProgress, ""),
-        header("Size on Disk", SortKey::SizeOnDisk, "numeric hide-small"),
-    ];
+    let headers = std::iter::once(header("Series Title", Some(SortKey::SortTitle), ""))
+        .chain(
+            options
+                .columns
+                .visible()
+                .map(|column| header(column.label(), column.sort(), column.class())),
+        )
+        .collect();
+    let column_choices = Column::ALL
+        .into_iter()
+        .map(|column| (column.key(), column.label(), options.columns.shows(column)))
+        .collect();
 
     let mut frame = PageFrame::new(&ui, &viewer, "Series", "/series");
     frame.search = search;
@@ -254,6 +288,8 @@ pub async fn show(
         filters,
         sorts,
         headers,
+        column_choices,
+        options: options.to_string(),
         filter_label: custom.map_or_else(
             || options.filter.label().to_owned(),
             |filter| filter.label.clone(),
@@ -379,7 +415,122 @@ fn row(series: &SeriesResource, profiles: &HashMap<i32, String>, now: DateTime<U
         overview: series.overview.clone().unwrap_or_default(),
         year: series.year,
         path: series.path.clone().unwrap_or_default(),
+        cells: Vec::new(),
     }
+}
+
+fn yes_no(flag: bool) -> String {
+    if flag { "Yes" } else { "No" }.to_owned()
+}
+
+/// A shown column's cell, as upstream's `SeriesIndexRow` writes it.
+fn cell(
+    column: Column,
+    series: &SeriesResource,
+    row: &SeriesRow,
+    tags: &HashMap<i32, String>,
+    now: DateTime<Utc>,
+) -> Cell {
+    let statistics = &series.statistics;
+    let text = match column {
+        Column::SeriesType => {
+            let mut kind = series.series_type.to_owned();
+            if let Some(first) = kind.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            kind
+        }
+        Column::Network => row.network.clone(),
+        Column::QualityProfile => row.quality_profile.clone(),
+        Column::NextAiring => row.next_airing.clone(),
+        Column::PreviousAiring => series
+            .previous_airing
+            .map(|airing| relative_day(airing, now))
+            .unwrap_or_default(),
+        Column::OriginalCountry => series.original_country.clone().unwrap_or_default(),
+        Column::Added => series
+            .added
+            .with_timezone(&Local)
+            .format("%b %-d %Y")
+            .to_string(),
+        Column::SeasonCount => row.seasons.to_string(),
+        Column::SeasonFolder => yes_no(series.season_folder),
+        Column::EpisodeProgress => String::new(),
+        Column::EpisodeCount => statistics.total_episode_count.to_string(),
+        Column::LatestSeason => series
+            .seasons
+            .iter()
+            .map(|season| season.season_number)
+            .max()
+            .map(|number| number.to_string())
+            .unwrap_or_default(),
+        Column::Year => {
+            if series.year > 0 {
+                series.year.to_string()
+            } else {
+                String::new()
+            }
+        }
+        Column::Path => row.path.clone(),
+        Column::SizeOnDisk => row.size.clone(),
+        Column::AverageSizePerEpisode => {
+            let files = i64::from(statistics.episode_file_count);
+            if files > 0 {
+                format_bytes(statistics.size_on_disk / files)
+            } else {
+                String::new()
+            }
+        }
+        Column::Genres => series.genres.join(", "),
+        Column::Ratings => series
+            .ratings
+            .as_ref()
+            .and_then(|ratings| ratings.get("value"))
+            .and_then(serde_json::Value::as_f64)
+            .filter(|value| *value > 0.0)
+            .map(|value| format!("{value:.1}"))
+            .unwrap_or_default(),
+        Column::Certification => series.certification.clone().unwrap_or_default(),
+        Column::ReleaseGroups => statistics.release_groups.join(", "),
+        Column::Tags => series
+            .tags
+            .iter()
+            .filter_map(|id| tags.get(id).cloned())
+            .collect::<Vec<_>>()
+            .join(", "),
+        Column::UseSceneNumbering => yes_no(series.use_scene_numbering),
+        Column::MonitorNewItems => {
+            if series.monitor_new_items == "all" {
+                "All".to_owned()
+            } else {
+                "None".to_owned()
+            }
+        }
+    };
+    Cell {
+        text,
+        class: column.class(),
+        progress: column == Column::EpisodeProgress,
+    }
+}
+
+/// `POST /series/columns`: the Options menu's checkboxes (`col`, any
+/// number) with the other options (`options`), back to the index with
+/// those columns.
+pub async fn set_columns(State(ui): State<UiState>, body: axum::body::Bytes) -> Response {
+    let posted = posted(&body);
+    let options = from_cookie(field(&posted, "options").unwrap_or_default()).resolve();
+    let columns: Columns = posted
+        .iter()
+        .filter(|(key, _)| key == "col")
+        .filter_map(|(_, value)| Column::ALL.into_iter().find(|column| column.key() == value))
+        .collect();
+    Redirect::to(&format!(
+        "{}/series?{}",
+        ui.url_base,
+        options.with_columns(columns)
+    ))
+    .into_response()
 }
 
 /// The resource's images as the pages read them; none when they don't

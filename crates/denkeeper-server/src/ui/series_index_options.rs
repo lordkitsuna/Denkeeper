@@ -1,4 +1,4 @@
-//! The series index's view, filter and sort (upstream's `seriesOptionsStore`
+//! The series index's view, filter, sort and table columns (upstream's `seriesOptionsStore`
 //! and `useSeries` predicates): read from the query, else from the cookie
 //! the last choice left, so the index opens as it was left (upstream keeps
 //! them in local storage).
@@ -259,6 +259,231 @@ impl FromStr for Direction {
     }
 }
 
+/// The table's columns that can be turned on and off (upstream's
+/// `seriesOptionsStore` columns, in its order; D111). The title and status
+/// always show; upstream's `originalLanguage`, `releaseTypes` and
+/// `episodeFileQualities` are left out, as the series resource leaves them
+/// empty here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    SeriesType,
+    Network,
+    QualityProfile,
+    NextAiring,
+    PreviousAiring,
+    OriginalCountry,
+    Added,
+    SeasonCount,
+    SeasonFolder,
+    EpisodeProgress,
+    EpisodeCount,
+    LatestSeason,
+    Year,
+    Path,
+    SizeOnDisk,
+    AverageSizePerEpisode,
+    Genres,
+    Ratings,
+    Certification,
+    ReleaseGroups,
+    Tags,
+    UseSceneNumbering,
+    MonitorNewItems,
+}
+
+impl Column {
+    pub const ALL: [Self; 23] = [
+        Self::SeriesType,
+        Self::Network,
+        Self::QualityProfile,
+        Self::NextAiring,
+        Self::PreviousAiring,
+        Self::OriginalCountry,
+        Self::Added,
+        Self::SeasonCount,
+        Self::SeasonFolder,
+        Self::EpisodeProgress,
+        Self::EpisodeCount,
+        Self::LatestSeason,
+        Self::Year,
+        Self::Path,
+        Self::SizeOnDisk,
+        Self::AverageSizePerEpisode,
+        Self::Genres,
+        Self::Ratings,
+        Self::Certification,
+        Self::ReleaseGroups,
+        Self::Tags,
+        Self::UseSceneNumbering,
+        Self::MonitorNewItems,
+    ];
+
+    /// Upstream's column name.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::SeriesType => "seriesType",
+            Self::Network => "network",
+            Self::QualityProfile => "qualityProfileId",
+            Self::NextAiring => "nextAiring",
+            Self::PreviousAiring => "previousAiring",
+            Self::OriginalCountry => "originalCountry",
+            Self::Added => "added",
+            Self::SeasonCount => "seasonCount",
+            Self::SeasonFolder => "seasonFolder",
+            Self::EpisodeProgress => "episodeProgress",
+            Self::EpisodeCount => "episodeCount",
+            Self::LatestSeason => "latestSeason",
+            Self::Year => "year",
+            Self::Path => "path",
+            Self::SizeOnDisk => "sizeOnDisk",
+            Self::AverageSizePerEpisode => "averageSizePerEpisode",
+            Self::Genres => "genres",
+            Self::Ratings => "ratings",
+            Self::Certification => "certification",
+            Self::ReleaseGroups => "releaseGroups",
+            Self::Tags => "tags",
+            Self::UseSceneNumbering => "useSceneNumbering",
+            Self::MonitorNewItems => "monitorNewItems",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SeriesType => "Type",
+            Self::Network => "Network",
+            Self::QualityProfile => "Quality Profile",
+            Self::NextAiring => "Next Airing",
+            Self::PreviousAiring => "Previous Airing",
+            Self::OriginalCountry => "Original Country",
+            Self::Added => "Added",
+            Self::SeasonCount => "Seasons",
+            Self::SeasonFolder => "Season Folder",
+            Self::EpisodeProgress => "Episodes",
+            Self::EpisodeCount => "Episode Count",
+            Self::LatestSeason => "Latest Season",
+            Self::Year => "Year",
+            Self::Path => "Path",
+            Self::SizeOnDisk => "Size on Disk",
+            Self::AverageSizePerEpisode => "Average Episode Size",
+            Self::Genres => "Genres",
+            Self::Ratings => "Rating",
+            Self::Certification => "Certification",
+            Self::ReleaseGroups => "Release Groups",
+            Self::Tags => "Tags",
+            Self::UseSceneNumbering => "Scene Numbering",
+            Self::MonitorNewItems => "Monitor New Seasons",
+        }
+    }
+
+    /// The sort key its header picks; `None` shows a plain header.
+    pub fn sort(self) -> Option<SortKey> {
+        Some(match self {
+            Self::Network => SortKey::Network,
+            Self::QualityProfile => SortKey::QualityProfile,
+            Self::NextAiring => SortKey::NextAiring,
+            Self::PreviousAiring => SortKey::PreviousAiring,
+            Self::Added => SortKey::Added,
+            Self::SeasonCount => SortKey::SeasonCount,
+            Self::EpisodeProgress => SortKey::EpisodeProgress,
+            Self::EpisodeCount => SortKey::EpisodeCount,
+            Self::Year => SortKey::Year,
+            Self::Path => SortKey::Path,
+            Self::SizeOnDisk => SortKey::SizeOnDisk,
+            Self::AverageSizePerEpisode => SortKey::AverageSizePerEpisode,
+            Self::Ratings => SortKey::Ratings,
+            _ => return None,
+        })
+    }
+
+    /// The cell's class: numbers right-aligned; the default columns that
+    /// hide on small screens keep doing so.
+    pub fn class(self) -> &'static str {
+        match self {
+            Self::Network | Self::QualityProfile => "hide-small",
+            Self::SizeOnDisk => "numeric hide-small",
+            Self::SeasonCount
+            | Self::EpisodeCount
+            | Self::LatestSeason
+            | Self::Year
+            | Self::AverageSizePerEpisode
+            | Self::Ratings => "numeric",
+            _ => "",
+        }
+    }
+
+    fn bit(self) -> u32 {
+        let index = Self::ALL
+            .iter()
+            .position(|column| *column == self)
+            .unwrap_or_default();
+        1 << index
+    }
+}
+
+/// The columns shown, as a set. The default is the table the owner kept:
+/// network, quality profile, next airing, seasons, episodes and size on
+/// disk (upstream's, except that it hides size and shows nothing more).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Columns(u32);
+
+impl Default for Columns {
+    fn default() -> Self {
+        [
+            Column::Network,
+            Column::QualityProfile,
+            Column::NextAiring,
+            Column::SeasonCount,
+            Column::EpisodeProgress,
+            Column::SizeOnDisk,
+        ]
+        .into_iter()
+        .collect()
+    }
+}
+
+impl FromIterator<Column> for Columns {
+    fn from_iter<I: IntoIterator<Item = Column>>(columns: I) -> Self {
+        Self(
+            columns
+                .into_iter()
+                .fold(0, |set, column| set | column.bit()),
+        )
+    }
+}
+
+impl Columns {
+    pub fn shows(self, column: Column) -> bool {
+        self.0 & column.bit() != 0
+    }
+
+    /// The shown columns in upstream's order.
+    pub fn visible(self) -> impl Iterator<Item = Column> {
+        Column::ALL
+            .into_iter()
+            .filter(move |column| self.shows(*column))
+    }
+}
+
+impl FromStr for Columns {
+    type Err = UnknownOption;
+
+    /// Comma-separated column keys; unknown ones are skipped, so a column
+    /// dropped later doesn't lose the rest. Empty shows only the title.
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Ok(text
+            .split(',')
+            .filter_map(|key| Column::ALL.into_iter().find(|column| column.key() == key))
+            .collect())
+    }
+}
+
+impl fmt::Display for Columns {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let keys: Vec<_> = self.visible().map(Column::key).collect();
+        f.write_str(&keys.join(","))
+    }
+}
+
 /// What the index shows and in which order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct IndexOptions {
@@ -266,6 +491,7 @@ pub struct IndexOptions {
     pub filter: Filter,
     pub sort: SortKey,
     pub direction: Direction,
+    pub columns: Columns,
 }
 
 /// Raw choices, from the query or the cookie.
@@ -275,6 +501,7 @@ pub struct RawOptions<'a> {
     pub filter: Option<&'a str>,
     pub sort: Option<&'a str>,
     pub direction: Option<&'a str>,
+    pub columns: Option<&'a str>,
 }
 
 impl RawOptions<'_> {
@@ -283,6 +510,7 @@ impl RawOptions<'_> {
             && self.filter.is_none()
             && self.sort.is_none()
             && self.direction.is_none()
+            && self.columns.is_none()
     }
 
     /// Unknown values fall back to the defaults.
@@ -293,6 +521,10 @@ impl RawOptions<'_> {
             sort: self.sort.and_then(|v| v.parse().ok()).unwrap_or_default(),
             direction: self
                 .direction
+                .and_then(|v| v.parse().ok())
+                .unwrap_or_default(),
+            columns: self
+                .columns
                 .and_then(|v| v.parse().ok())
                 .unwrap_or_default(),
         }
@@ -311,6 +543,7 @@ pub fn from_cookie(value: &str) -> RawOptions<'_> {
             "filter" => raw.filter = Some(value),
             "sort" => raw.sort = Some(value),
             "dir" => raw.direction = Some(value),
+            "cols" => raw.columns = Some(value),
             _ => {}
         }
     }
@@ -328,7 +561,12 @@ impl fmt::Display for IndexOptions {
             self.filter.key(),
             self.sort.key(),
             self.direction.key()
-        )
+        )?;
+        // Only when changed, so the usual cookie stays short.
+        if self.columns != Columns::default() {
+            write!(f, "&cols={}", self.columns)?;
+        }
+        Ok(())
     }
 }
 
@@ -355,6 +593,10 @@ impl IndexOptions {
             ..self
         }
         .to_string()
+    }
+
+    pub fn with_columns(self, columns: Columns) -> String {
+        Self { columns, ..self }.to_string()
     }
 
     /// The arrow a column header shows when it is the sort key.
@@ -464,6 +706,26 @@ fn average_size(series: &SeriesResource) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn columns_read_and_write_back() {
+        let options = from_cookie("view=table&cols=year,network,nonsense").resolve();
+        assert!(options.columns.shows(Column::Year) && options.columns.shows(Column::Network));
+        assert!(!options.columns.shows(Column::SizeOnDisk));
+        assert_eq!(
+            options.to_string(),
+            "view=table&filter=all&sort=sortTitle&dir=asc&cols=network,year",
+            "upstream's order"
+        );
+        let shown: Vec<_> = IndexOptions::default().columns.visible().collect();
+        assert_eq!(shown.len(), 6);
+        assert!(
+            !IndexOptions::default().to_string().contains("cols"),
+            "the default leaves them out"
+        );
+        let none = from_cookie("cols=").resolve();
+        assert_eq!(none.columns.visible().count(), 0);
+    }
 
     #[test]
     fn options_read_and_write_back() {
