@@ -14,6 +14,7 @@ use crate::ui::backup_page;
 use crate::ui::cleanup_page;
 use crate::ui::custom_format_pages;
 use crate::ui::delay_profile_pages;
+use crate::ui::episode_details_page;
 use crate::ui::exclusion_pages;
 use crate::ui::import_page;
 use crate::ui::list_sync_pages;
@@ -161,6 +162,18 @@ pub fn router(ui: UiState) -> Router {
             routing::post(movie_pages::delete_root_folder),
         )
         .route("/series/{slug}", routing::get(series_details_page::show))
+        .route(
+            "/series/{slug}/history",
+            routing::get(episode_details_page::series_history),
+        )
+        .route(
+            "/series/{slug}/episode/{id}",
+            routing::get(episode_details_page::show),
+        )
+        .route(
+            "/series/{slug}/episode/{id}/delete-file",
+            routing::post(episode_details_page::delete_file),
+        )
         .route(
             "/series/{slug}/monitor",
             routing::post(series_details_page::monitor_series),

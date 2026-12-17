@@ -1544,3 +1544,11 @@ upstream's opening rule and their size, and adds certification, rating,
 tags, alternate titles and links; `series_summary.rs` reads the fields.
 Test: a file's quality, size and release group, the season fold and the
 TMDB link on the page.
+
+## 2026-12-16: Episode details and series history
+Step 18c2 (D113): `ui/episode_details_page.rs` (episode details, Delete
+File, series history), Preview Rename per season (`?season=` on
+Organize), episode titles linking to their page; `history_row` shared
+from `activity_pages.rs`. Test: the episode page, a 404 for another
+episode, the series history, one season's renames, and a file deleted
+from disk and recorded in the history.

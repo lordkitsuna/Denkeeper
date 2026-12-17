@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span><span class="toolbar-gap"></span><a class="tool-button" href="{{ back }}">Back to Series</a></div>
+<div class="content">
+  {% if rows.is_empty() %}
+  <div class="empty"><h2>No history yet</h2></div>
+  {% else %}
+  {% include "history_rows.html" %}
+  {% endif %}
+</div>
+{% endblock %}

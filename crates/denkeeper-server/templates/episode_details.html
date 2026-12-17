@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>{{ series_title }}</h1><span class="toolbar-gap"></span><a class="tool-button" href="{{ back }}">Back to Series</a></div>
+<div class="content">
+  <section class="episode-summary">
+    <h2>{{ number }} &middot; {{ title }}{% if !monitored %} <span class="badge muted">Unmonitored</span>{% endif %}</h2>
+    <p class="muted">{{ air_date }}</p>
+    {% if !overview.is_empty() %}<p class="overview">{{ overview }}</p>{% endif %}
+  </section>
+
+  <section class="episode-file">
+    <h2>File</h2>
+    {% if let Some(file) = file %}
+    <dl class="labels">
+      <div><dt>Path</dt><dd>{{ file.path }}</dd></div>
+      <div><dt>Size</dt><dd>{{ file.size }}</dd></div>
+      <div><dt>Quality</dt><dd><span class="badge {% if file.cutoff_not_met %}warning{% else %}success{% endif %}">{{ file.quality }}</span>{% if file.cutoff_not_met %} below the profile's cutoff{% endif %}</dd></div>
+      {% if !file.languages.is_empty() %}<div><dt>Languages</dt><dd>{{ file.languages }}</dd></div>{% endif %}
+      {% if !file.release_group.is_empty() %}<div><dt>Release Group</dt><dd>{{ file.release_group }}</dd></div>{% endif %}
+      {% if !file.formats.is_empty() %}<div><dt>Formats</dt><dd>{{ file.formats }} ({{ file.score }})</dd></div>{% endif %}
+      {% if !file.scene_name.is_empty() %}<div><dt>Scene Name</dt><dd>{{ file.scene_name }}</dd></div>{% endif %}
+      {% if !file.added.is_empty() %}<div><dt>Added</dt><dd>{{ file.added }}</dd></div>{% endif %}
+    </dl>
+    <details class="confirm-delete">
+      <summary class="button">Delete File&hellip;</summary>
+      <form action="{{ here }}/delete-file" method="post">
+        <p>Delete <code>{{ file.path }}</code> from disk (to the recycle bin when one is set)?</p>
+        <button class="button danger" type="submit">Delete</button>
+      </form>
+    </details>
+    {% else %}
+    <p class="muted">No file.</p>
+    {% endif %}
+  </section>
+
+  <section class="episode-history">
+    <h2>History</h2>
+    {% if history.is_empty() %}
+    <p class="muted">No history.</p>
+    {% else %}
+    {% let rows = history %}
+    {% include "history_rows.html" %}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

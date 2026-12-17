@@ -63,9 +63,9 @@ pub struct PageQuery {
 }
 
 /// The series' title and link, from an embedded series resource.
-struct SeriesLink {
-    title: String,
-    href: String,
+pub(crate) struct SeriesLink {
+    pub(crate) title: String,
+    pub(crate) href: String,
 }
 
 fn series_link(ui: &UiState, series: &Value) -> Option<SeriesLink> {
@@ -341,15 +341,41 @@ struct HistoryPage {
     pager: Pager,
 }
 
-struct HistoryRow {
-    event: &'static str,
-    event_kind: &'static str,
-    series: Option<SeriesLink>,
-    episode: String,
-    source_title: String,
-    quality: String,
-    date: String,
-    details: String,
+/// A history record as the history tables show it (also the series' and
+/// episode's history).
+pub(crate) struct HistoryRow {
+    pub(crate) event: &'static str,
+    pub(crate) event_kind: &'static str,
+    pub(crate) series: Option<SeriesLink>,
+    pub(crate) episode: String,
+    pub(crate) source_title: String,
+    pub(crate) quality: String,
+    pub(crate) date: String,
+    pub(crate) details: String,
+}
+
+/// A history resource (with its series and episode when included) as a row.
+pub(crate) fn history_row(ui: &UiState, item: &Value) -> HistoryRow {
+    let event_type = item["eventType"].as_str().unwrap_or_default();
+    let (event, event_kind) = event_label(event_type);
+    HistoryRow {
+        event,
+        event_kind,
+        series: series_link(ui, &item["series"]),
+        episode: if item["episode"].is_object() {
+            episode_label(&item["episode"])
+        } else {
+            String::new()
+        },
+        source_title: item["sourceTitle"].as_str().unwrap_or_default().to_owned(),
+        quality: quality_name(&item["quality"]),
+        date: item["date"]
+            .as_str()
+            .and_then(|date| date.parse::<DateTime<Utc>>().ok())
+            .map(local_time)
+            .unwrap_or_default(),
+        details: history_details(event_type, &item["data"]),
+    }
 }
 
 /// Upstream's `HistoryEventTypeCell` labels.
@@ -399,28 +425,7 @@ pub async fn history(
     let rows = paged
         .records
         .iter()
-        .map(|item| {
-            let event_type = item["eventType"].as_str().unwrap_or_default();
-            let (event, event_kind) = event_label(event_type);
-            HistoryRow {
-                event,
-                event_kind,
-                series: series_link(&ui, &item["series"]),
-                episode: if item["episode"].is_object() {
-                    episode_label(&item["episode"])
-                } else {
-                    String::new()
-                },
-                source_title: item["sourceTitle"].as_str().unwrap_or_default().to_owned(),
-                quality: quality_name(&item["quality"]),
-                date: item["date"]
-                    .as_str()
-                    .and_then(|date| date.parse::<DateTime<Utc>>().ok())
-                    .map(local_time)
-                    .unwrap_or_default(),
-                details: history_details(event_type, &item["data"]),
-            }
-        })
+        .map(|item| history_row(&ui, item))
         .collect();
     let page = HistoryPage {
         frame: PageFrame::new(&ui, &viewer, "History", "/activity/history"),

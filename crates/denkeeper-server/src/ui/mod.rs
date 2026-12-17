@@ -10,6 +10,7 @@ pub mod cleanup_page;
 pub mod credentials;
 pub mod custom_format_pages;
 pub mod delay_profile_pages;
+pub mod episode_details_page;
 pub mod exclusion_pages;
 pub mod field_form;
 pub mod import_page;
