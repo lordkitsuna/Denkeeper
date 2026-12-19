@@ -88,6 +88,7 @@ fn app_with_ui(
         "ImportSonarr",
         "RenameFiles",
         "RenameSeries",
+        "RefreshMonitoredDownloads",
         "ImportListSync",
         "MoveSeries",
         "ManualImport",
@@ -894,6 +895,148 @@ async fn the_series_table_columns_can_be_chosen(pool: PgPool) {
     assert!(back.ends_with("&cols="), "{back}");
     let page = signed_in(&app, "GET", &back, &cookie, None).await;
     assert!(page.body.contains("Zebra Show") && !head(&page.body).contains("Network"));
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_queue_sorts_filters_refreshes_and_removes_in_bulk(pool: PgPool) {
+    setup(&pool).await;
+    add_series(&pool, "Zebra Show", true).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let fake = transmission_support::FakeTransmission::start().await;
+    let client = denkeeper_db::downloads::insert_download_client(
+        &pool,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Transmission".to_owned(),
+            implementation: "Transmission".to_owned(),
+            config_contract: "TransmissionSettings".to_owned(),
+            settings: fake.settings(),
+            enable: true,
+            protocol: "torrent".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    let series = api_json(&app, "/api/v5/series").await[0]["id"]
+        .as_i64()
+        .unwrap();
+    for (hash, title, series_id) in [
+        ("A".repeat(40), "Zebra.Show.S01E01.720p-GRP", Some(series)),
+        ("B".repeat(40), "Mystery.Show.S01E01.720p-GRP", None),
+    ] {
+        sqlx::query(
+            "INSERT INTO tracked_downloads (download_client_id, download_id, protocol, title,
+                 output_path, total_size, remaining_size, client_status, series_id)
+             VALUES ($1, $2, 'torrent', $3, '/downloads/x', 2048, 1024, 'downloading', $4)",
+        )
+        .bind(client)
+        .bind(&hash)
+        .bind(title)
+        .bind(series_id.map(|id| i32::try_from(id).unwrap()))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let page = signed_in(
+        &app,
+        "GET",
+        "/activity/queue?sort=title&dir=asc",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let mystery = page.body.find("Mystery.Show").expect("unknown item shown");
+    let zebra = page.body.find("Zebra.Show").expect("known item shown");
+    assert!(mystery < zebra, "sorted by release title");
+    assert!(
+        page.body.contains("sort=title&#38;dir=desc"),
+        "the active column flips: {}",
+        page.body
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/activity/queue?sort=title&dir=desc",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(page.body.find("Zebra.Show").unwrap() < page.body.find("Mystery.Show").unwrap());
+    let page = signed_in(&app, "GET", "/activity/queue?unknown=false", &cookie, None).await;
+    assert!(page.body.contains("Zebra.Show") && !page.body.contains("Mystery.Show"));
+    assert!(page.body.contains("Show Unknown Series"));
+
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/activity/queue/refresh",
+        &cookie,
+        Some("back=https%3A%2F%2Fexample.com%2F"),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/activity/queue?notice=refreshing"),
+        "only the queue list is a place to go back to"
+    );
+    let commands = api_json(&app, "/api/v5/command").await;
+    assert!(
+        commands
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "RefreshMonitoredDownloads")
+    );
+
+    let page = signed_in(&app, "GET", "/activity/queue?select=1", &cookie, None).await;
+    assert!(page.body.contains(r#"id="queue-select""#));
+    let queue = api_json(&app, "/api/v5/queue?includeUnknownSeriesItems=true").await;
+    let unknown_id = queue["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["title"] == "Mystery.Show.S01E01.720p-GRP")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let back = "%2Factivity%2Fqueue%3Fsort%3Dtitle%26dir%3Dasc%26unknown%3Dtrue";
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/activity/queue/bulk",
+        &cookie,
+        Some(&format!("back={back}&action=remove")),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/activity/queue?sort=title&dir=asc&unknown=true&notice=noneSelected")
+    );
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/activity/queue/bulk",
+        &cookie,
+        Some(&format!(
+            "back={back}&ids={unknown_id}&removalMethod=ignore&blocklistMethod=doNotBlocklist&action=remove"
+        )),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/activity/queue?sort=title&dir=asc&unknown=true&notice=removed"),
+        "{}",
+        reply.body
+    );
+    let page = signed_in(&app, "GET", "/activity/queue?notice=removed", &cookie, None).await;
+    assert!(page.body.contains("Zebra.Show") && !page.body.contains("Mystery.Show"));
+    assert!(page.body.contains("Selected items removed."));
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
