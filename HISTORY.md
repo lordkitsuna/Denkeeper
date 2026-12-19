@@ -1615,3 +1615,10 @@ conditions, groups, changes, validators and stored fields; API test:
 schema, validation, create, list, get, update, delete, series edits
 adding and removing tags, the tag's details and its delete refused.
 The refresh hook has no test: the API tests stub `RefreshSeries`.
+
+## 2026-12-18: Auto tagging on the Tags page
+Step 18g2b (D123): `ui/auto_tag_pages.rs`, `settings_auto_tag_form.html`,
+the section in `settings_tags.html`; option values that are text (root
+folder paths) are no longer quoted in `field_form`. Unit tests for
+reading the form and the stored values; UI test: the empty section, adding
+a condition, a refusal, saving, the cards and counts, editing, deleting.

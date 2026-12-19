@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
+use crate::ui::auto_tag_pages::{self, AutoTagCard};
 use crate::ui::delay_profile_pages::{self, DelayRow};
 use crate::ui::page_frame::{self, PageFrame};
 use crate::ui::profile_pages::{Library, MOVIES, SHOWS};
@@ -64,6 +65,7 @@ impl TagCard {
 struct TagsPage {
     frame: PageFrame,
     cards: Vec<TagCard>,
+    rules: Vec<AutoTagCard>,
     notice: Option<&'static str>,
 }
 
@@ -76,6 +78,8 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
     Some(match key? {
         "deleted" => "Tag deleted.",
         "inuse" => "The tag is in use, so it wasn't deleted.",
+        "ruleSaved" => "Auto tag saved.",
+        "ruleDeleted" => "Auto tag removed.",
         _ => return None,
     })
 }
@@ -161,8 +165,8 @@ fn merged(a: &[i32], b: &[i32]) -> Vec<i32> {
     ids
 }
 
-/// Every tag's card, by label.
-async fn cards(ui: &UiState) -> Result<Vec<TagCard>, LoadError> {
+/// Every tag's card, by label, and every auto tagging rule's.
+async fn cards(ui: &UiState) -> Result<(Vec<TagCard>, Vec<AutoTagCard>), LoadError> {
     let mut usages: Vec<TagUsage> = library::tag_usage(&ui.pool).await?;
     usages.sort_by(|a, b| a.label.cmp(&b.label));
     let base = &ui.url_base;
@@ -220,6 +224,15 @@ async fn cards(ui: &UiState) -> Result<Vec<TagCard>, LoadError> {
     let import_lists = names(ui, "/api/v5/importlist").await?;
     let indexers = names(ui, "/api/v5/indexer").await?;
     let download_clients = names(ui, "/api/v5/downloadclient").await?;
+    let labels = usages
+        .iter()
+        .map(|usage| (i64::from(usage.id), usage.label.clone()))
+        .collect();
+    let rules = auto_tag_pages::auto_tag_cards(ui, &labels).await?;
+    let rule_names: HashMap<i64, String> = rules
+        .iter()
+        .map(|rule| (rule.id, rule.name.clone()))
+        .collect();
 
     let mut cards = Vec::with_capacity(usages.len());
     for usage in usages {
@@ -272,6 +285,7 @@ async fn cards(ui: &UiState) -> Result<Vec<TagCard>, LoadError> {
                 "download client",
                 "download clients",
             ),
+            count_label(usage.auto_tag_ids.len(), "auto tagging", "auto tagging"),
         ]
         .into_iter()
         .flatten()
@@ -328,6 +342,14 @@ async fn cards(ui: &UiState) -> Result<Vec<TagCard>, LoadError> {
                     &format!("{base}/settings/downloadclients"),
                 ),
             ),
+            (
+                "Auto Tagging",
+                named_links(
+                    &usage.auto_tag_ids,
+                    &rule_names,
+                    &format!("{base}/settings/tags/autotagging"),
+                ),
+            ),
         ]
         .into_iter()
         .filter(|(_, links): &(_, Vec<TagLink>)| !links.is_empty())
@@ -340,7 +362,7 @@ async fn cards(ui: &UiState) -> Result<Vec<TagCard>, LoadError> {
             sections,
         });
     }
-    Ok(cards)
+    Ok((cards, rules))
 }
 
 /// `GET /settings/tags`.
@@ -350,10 +372,11 @@ pub async fn page(
     Query(query): Query<TagsQuery>,
 ) -> Response {
     match cards(&ui).await {
-        Ok(cards) => page_frame::render(
+        Ok((cards, rules)) => page_frame::render(
             &TagsPage {
                 frame: PageFrame::new(&ui, &viewer, "Tags", "/settings/tags"),
                 cards,
+                rules,
                 notice: notice(query.notice.as_deref()),
             },
             StatusCode::OK,

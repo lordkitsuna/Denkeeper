@@ -1312,6 +1312,138 @@ async fn the_tags_page_shows_what_uses_each_tag_and_deletes_unused_ones(pool: Pg
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn auto_tags_are_built_and_listed_on_the_tags_page(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+
+    let page = signed_in(&app, "GET", "/settings/tags", &cookie, None).await;
+    assert!(page.body.contains("No auto tags yet."), "{}", page.body);
+    let page = signed_in(&app, "GET", "/settings/tags/autotagging/new", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body
+            .contains(r#"<option value="QualityProfileSpecification">Quality Profile</option>"#),
+        "{}",
+        page.body
+    );
+
+    // Adding a condition shows it with its fields, keeping what was typed.
+    let form = "id=0&name=Dramas&tags=drama&conditionCount=0&addImplementation=GenreSpecification&intent=add";
+    let page = signed_in(
+        &app,
+        "POST",
+        "/settings/tags/autotagging/save",
+        &cookie,
+        Some(form),
+    )
+    .await;
+    assert!(
+        page.body.contains(r#"name="spec.0.field.value""#)
+            && page.body.contains(r#"value="drama""#),
+        "{}",
+        page.body
+    );
+    // The API's refusals show on the form.
+    let form = "id=0&name=Dramas&tags=&conditionCount=1&spec.0.implementation=GenreSpecification&spec.0.name=Genre&spec.0.field.value=&intent=save";
+    let page = signed_in(
+        &app,
+        "POST",
+        "/settings/tags/autotagging/save",
+        &cookie,
+        Some(form),
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::BAD_REQUEST);
+    assert!(
+        page.body.contains("&#39;Tags&#39; must not be empty."),
+        "{}",
+        page.body
+    );
+
+    let form = "id=0&name=Dramas&tags=drama&removeTagsAutomatically=on&conditionCount=2&spec.0.implementation=GenreSpecification&spec.0.name=Genre&spec.0.field.value=Drama%2C+Crime&spec.1.implementation=QualityProfileSpecification&spec.1.name=Profile&spec.1.required=on&spec.1.field.value=1&intent=save";
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/tags/autotagging/save",
+        &cookie,
+        Some(form),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/tags?notice=ruleSaved"),
+        "{}",
+        saved.body
+    );
+    let rules = api_json(&app, "/api/v5/autotagging").await;
+    let rule = &rules[0];
+    let id = rule["id"].as_i64().unwrap();
+    assert_eq!(rule["removeTagsAutomatically"], true);
+    assert_eq!(
+        rule["specifications"][0]["fields"][0]["value"],
+        json!(["Drama", "Crime"])
+    );
+    assert_eq!(rule["specifications"][1]["fields"][0]["value"], 1);
+    assert_eq!(rule["specifications"][1]["required"], true);
+
+    // The page lists the rule; its tag's card counts and links it.
+    let page = signed_in(
+        &app,
+        "GET",
+        "/settings/tags?notice=ruleSaved",
+        &cookie,
+        None,
+    )
+    .await;
+    let body = &page.body;
+    assert!(body.contains("Auto tag saved."), "{body}");
+    assert!(
+        body.contains(&format!(r#"href="/settings/tags/autotagging/{id}""#))
+            && body.contains("2 conditions")
+            && body.contains(r#"<span class="badge info">drama</span>"#)
+            && body.contains(r#"<span class="badge success">Profile</span>"#)
+            && body.contains("1 auto tagging")
+            && body.contains(&format!(
+                r#"<a href="/settings/tags/autotagging/{id}">Dramas</a>"#
+            )),
+        "{body}"
+    );
+
+    // Editing shows the stored values; the profile is a select.
+    let page = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/tags/autotagging/{id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body.contains(r#"value="Drama, Crime""#)
+            && page.body.contains(r#"<select name="spec.1.field.value">"#)
+            && page.body.contains(r#"<option value="1" selected>"#)
+            && page.body.contains(r#"name="tags" value="drama""#),
+        "{}",
+        page.body
+    );
+
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/tags/autotagging/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        deleted.location.as_deref(),
+        Some("/settings/tags?notice=ruleDeleted")
+    );
+    assert_eq!(api_json(&app, "/api/v5/autotagging").await, json!([]));
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_custom_filters_are_built_and_applied(pool: PgPool) {
     setup(&pool).await;
     add_series(&pool, "Zebra Show", true).await;
