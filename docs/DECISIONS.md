@@ -780,6 +780,19 @@ links to Manual Import. Options stay in the query; forms carry them in
 `back`, accepted only as a Wanted list path. Cutoff Unmet's Search All
 was already there.
 
+## D121. Settings > Tags (2026-12-18)
+Step 18g1. Upstream's Tags settings: a card per tag, by label, with its
+`TagInUse` counts ("2 series", "1 indexer"), and the details upstream
+shows in a modal (series, delay profiles by protocol and delays,
+connections, import lists, release profiles, indexers, download
+clients) as a `<details>` card, each item linked to its page. Tags are
+shared (D98), so the movies and the movies' delay and release profiles
+count and show too; the page reads `library::tag_usage`, which has
+them, where `/api/v5/tag/detail` doesn't. Delete is offered only for an
+unused tag, as upstream; the API's 409 still guards it. Upstream's Auto
+Tagging section on the same page is its own part (18g2): it needs its
+rules, API and applying them.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

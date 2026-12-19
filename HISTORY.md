@@ -1598,3 +1598,9 @@ removal.
 Step 18f3 (D120): `ui/wanted_pages.rs` (`selected`, sorting, file
 qualities), `wanted.html`. The wanted UI test adds sorting, the Search
 All confirmation, Search and (Un)monitor Selected and the `back` check.
+
+## 2026-12-18: Settings > Tags
+Step 18g1 (D121): `ui/tag_settings_page.rs`, `settings_tags.html`, the
+sidebar and settings index entries. Unit test for the count labels; UI
+test: no tags, the cards' counts and details, deleting refused in use
+and done when unused.

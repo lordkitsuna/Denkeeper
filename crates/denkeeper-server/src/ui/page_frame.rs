@@ -66,6 +66,7 @@ const NAV: &[NavSection] = &[
             ("Import Lists", "/settings/importlists"),
             ("Connect", "/settings/connect"),
             ("Metadata", "/settings/metadata"),
+            ("Tags", "/settings/tags"),
             ("General", "/settings/general"),
             ("UI", "/settings/ui"),
         ],
