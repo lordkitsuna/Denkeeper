@@ -768,6 +768,18 @@ say which. The blocklist sorts by upstream's columns, shows
 through `DELETE /api/v5/blocklist/bulk`. The queue and blocklist share
 the sortable header builder.
 
+## D120. Wanted tools (2026-12-17)
+Step 18f3. Missing and Cutoff Unmet sort by upstream's sortable columns
+(series, air date, last searched, and quality on cutoff unmet, which
+also shows each file's quality from one `episodefile?episodeFileIds=`
+read per page). A select mode's footer has Search Selected (one
+`EpisodeSearch`) and Unmonitor Selected, or Monitor Selected when
+showing unmonitored episodes (`PUT /api/v5/episode/monitor`). Search All
+asks first with upstream's count and warning, in a popover. Missing
+links to Manual Import. Options stay in the query; forms carry them in
+`back`, accepted only as a Wanted list path. Cutoff Unmet's Search All
+was already there.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

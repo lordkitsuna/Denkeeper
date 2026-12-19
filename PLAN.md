@@ -1036,7 +1036,7 @@ reference commit. Each part is its own PR:
   Refresh, the unknown series filter, selecting items to remove or grab.
 - 18f2 (D119): history filters, details and Mark as Failed; blocklist details
   and removing several.
-- 18f3: Wanted selection, sorting, filters and Search All for cutoff
+- 18f3 (D120): Wanted selection, sorting, filters and Search All for cutoff
   unmet.
 - 18g: System > Events and Settings > Tags.
 - 18h: the UI settings in use: Light and Auto themes, colour-impaired

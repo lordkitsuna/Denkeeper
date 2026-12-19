@@ -82,7 +82,7 @@ fn episode_label(episode: &Value) -> String {
     }
 }
 
-fn quality_name(quality: &Value) -> String {
+pub(crate) fn quality_name(quality: &Value) -> String {
     quality["quality"]["name"]
         .as_str()
         .unwrap_or("Unknown")
@@ -117,11 +117,11 @@ struct QueuePage {
 }
 
 /// A list's column header; `href` sorts by it when not empty.
-struct SortHeader {
-    label: &'static str,
-    href: String,
-    arrow: &'static str,
-    class: &'static str,
+pub(crate) struct SortHeader {
+    pub(crate) label: &'static str,
+    pub(crate) href: String,
+    pub(crate) arrow: &'static str,
+    pub(crate) class: &'static str,
 }
 
 /// Upstream's queue columns shown here: (label, sort key, class).
@@ -967,7 +967,7 @@ pub struct BlocklistQuery {
 }
 
 /// Column headers sorting by `sort`, each linking to `link(key, descending)`.
-fn sort_headers(
+pub(crate) fn sort_headers(
     columns: &[(&'static str, &'static str, &'static str)],
     sort: &str,
     descending: bool,

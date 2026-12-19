@@ -272,6 +272,7 @@ pub fn router(ui: UiState) -> Router {
             routing::get(wanted_pages::cutoff_unmet),
         )
         .route("/wanted/search", routing::post(wanted_pages::search))
+        .route("/wanted/selected", routing::post(wanted_pages::selected))
         .route(
             "/wanted/import",
             routing::get(manual_import_page::page).post(manual_import_page::submit),

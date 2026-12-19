@@ -182,7 +182,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (queue with sorting and bulk actions, D118; history with filters,
     details and Mark as Failed, blocklist with bulk removal, D119), `live_events.rs` (`sonarr_ui`
     notifications to `GET /events`), `wanted_pages.rs` (missing, cutoff
-    unmet), `manual_import_page.rs` (Wanted > Manual Import; D64), `settings_pages.rs` (settings index, media management root
+    unmet; sorting and selected episodes, D120), `manual_import_page.rs` (Wanted > Manual Import; D64), `settings_pages.rs` (settings index, media management root
     folders, general: sign-in, account, API key), `provider_pages.rs`
     (indexers, download clients, connections, import lists and metadata (D72), forms from field lists),
     `profile_pages.rs` (quality profiles, quality titles; the shows' or

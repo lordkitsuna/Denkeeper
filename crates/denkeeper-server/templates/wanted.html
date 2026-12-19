@@ -2,19 +2,22 @@
 {% block content %}
 <div class="toolbar">
   <h1>{{ frame.title }}</h1><span class="count">{{ pager.total }}</span>
-  <span class="toolbar-gap"></span>
-  {% if monitored %}
-  <a class="tool-button" href="{{ here }}?monitored=false">Show unmonitored</a>
-  {% else %}
-  <a class="tool-button" href="{{ here }}">Show monitored</a>
-  {% endif %}
   {% if !rows.is_empty() %}
-  <form action="{{ frame.base }}/wanted/search" method="post">
-    <input type="hidden" name="from" value="{% if cutoff %}/wanted/cutoffunmet{% else %}/wanted/missing{% endif %}">
-    <input type="hidden" name="monitored" value="{{ monitored }}">
-    <button class="tool-button" type="submit">Search All</button>
-  </form>
+  <details class="row-menu">
+    <summary class="tool-button">Search All</summary>
+    <form class="popover" action="{{ frame.base }}/wanted/search" method="post">
+      <p>{% if cutoff %}Search for all {{ pager.total }} episodes below their cutoff?{% else %}Search for all {{ pager.total }} missing episodes?{% endif %}</p>
+      <p class="muted">This cannot be cancelled once started without restarting Denkeeper or disabling all of your indexers.</p>
+      <input type="hidden" name="from" value="{% if cutoff %}/wanted/cutoffunmet{% else %}/wanted/missing{% endif %}">
+      <input type="hidden" name="monitored" value="{{ monitored }}">
+      <button class="button primary" type="submit">Search</button>
+    </form>
+  </details>
   {% endif %}
+  <a class="tool-button{% if select %} filtered{% endif %}" href="{{ select_href }}">{% if select %}Stop Selecting{% else %}Select{% endif %}</a>
+  {% if !cutoff %}<a class="tool-button" href="{{ frame.base }}/wanted/import">Manual Import</a>{% endif %}
+  <span class="toolbar-gap"></span>
+  <a class="tool-button{% if !monitored %} filtered{% endif %}" href="{{ monitored_href }}">{% if monitored %}Show Unmonitored{% else %}Show Monitored{% endif %}</a>
 </div>
 <div class="content">
   {% if let Some(notice) = notice %}
@@ -29,16 +32,23 @@
   <div class="table-scroll">
   <table class="list">
     <thead>
-      <tr><th>Series</th><th class="numeric">Episode</th><th>Title</th><th>Air Date</th><th class="hide-small">Last Searched</th><th></th></tr>
+      <tr>
+        {% if select %}<th class="narrow"></th>{% endif %}
+        {% for column in headers %}
+        <th{% if !column.class.is_empty() %} class="{{ column.class }}"{% endif %}>{% if column.href.is_empty() %}{{ column.label }}{% else %}<a class="sort-link" href="{{ column.href }}">{{ column.label }}{% if !column.arrow.is_empty() %} <span aria-hidden="true">{{ column.arrow }}</span>{% endif %}</a>{% endif %}</th>
+        {% endfor %}
+      </tr>
     </thead>
     <tbody>
       {% for row in rows %}
       <tr>
+        {% if select %}<td class="narrow"><input class="select-box" type="checkbox" name="ids" value="{{ row.episode_id }}" form="wanted-select" aria-label="Select {{ row.series_title }} {{ row.episode }}"></td>{% endif %}
         <td><a href="{{ row.series_href }}">{{ row.series_title }}</a></td>
         <td class="numeric">{{ row.episode }}</td>
         <td>{{ row.title }}</td>
         <td class="nowrap">{{ row.air_date }}</td>
         <td class="nowrap hide-small">{{ row.last_search }}</td>
+        {% if cutoff %}<td>{% if !row.quality.is_empty() %}<span class="badge warning">{{ row.quality }}</span>{% endif %}</td>{% endif %}
         <td class="narrow">
           <form action="{{ frame.base }}/wanted/search" method="post">
             <input type="hidden" name="episodeId" value="{{ row.episode_id }}">
@@ -53,6 +63,18 @@
   </table>
   </div>
   {% include "pager.html" %}
+  {% if select %}
+  <form id="wanted-select" class="select-footer" action="{{ frame.base }}/wanted/selected" method="post">
+    <input type="hidden" name="back" value="{{ back }}">
+    <span class="muted">Check episodes, then:</span>
+    <button class="button primary" type="submit" name="action" value="search">Search Selected</button>
+    {% if monitored %}
+    <button class="button" type="submit" name="action" value="unmonitor">Unmonitor Selected</button>
+    {% else %}
+    <button class="button" type="submit" name="action" value="monitor">Monitor Selected</button>
+    {% endif %}
+  </form>
+  {% endif %}
   {% endif %}
 </div>
 {% endblock %}
