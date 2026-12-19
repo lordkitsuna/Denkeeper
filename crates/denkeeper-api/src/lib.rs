@@ -76,7 +76,7 @@ pub use import_list_exclusion_resource::{
 };
 pub use import_list_settings_resource::ImportListSettingsResource;
 pub use language_resource::LanguageResource;
-pub use log_file_resource::LogFileResource;
+pub use log_file_resource::{LogFileResource, LogResource};
 pub use manual_import_resource::{
     ImportRejectionResource, ManualImportReprocessRequest, ManualImportResource,
 };

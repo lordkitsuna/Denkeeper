@@ -182,10 +182,14 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
         }
         None => (None, None, None),
     };
+    // The database log (D124): events wait in a channel until the
+    // database is open and the server runs.
+    let (database_log, log_events) = denkeeper_server::logs::database_log::channel();
     tracing_subscriber::registry()
         .with(filter)
         .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
         .with(file_layer)
+        .with(database_log)
         .init();
     tracing::info!("{}", version_line());
     if let Some(files) = &log_files {
@@ -303,6 +307,10 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
             return Ok(Ending::Stopped);
         }
         initial_user(database.pool(), &config).await?;
+        tokio::spawn(denkeeper_server::logs::database_log::write_events(
+            database.pool().clone(),
+            log_events,
+        ));
 
         // TheXEM for scene numbering (D77); without it, series simply have none.
         let xem = match denkeeper_metadata::xem::XemClient::new() {

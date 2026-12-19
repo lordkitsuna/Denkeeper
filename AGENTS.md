@@ -117,7 +117,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `RefreshMonitoredDownloads`, `RssSync`, the search commands,
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
     `ImportSonarr`, `CheckHealth`, `ImportListSync`, `MoveSeries`,
-    `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`).
+    `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
+    `ClearLog`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
   - `src/series_adding.rs`: adding a series from TMDB details with the
     add choices, shared by `POST /api/v5/series` and the list sync.
@@ -206,7 +207,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
     `field_form.rs` (controls from API field lists and reading them back,
     shared by provider and condition forms), `system_pages.rs` (status,
-    tasks, log files), `calendar_page.rs` (the calendar's views; D117),
+    tasks, log files), `calendar_page.rs` (the calendar's views; D117), `events_page.rs` (System > Events; D124),
     `tag_settings_page.rs` (Settings > Tags; D121), `auto_tag_pages.rs`
     (its Auto Tagging rules and their form; D123), `backup_page.rs` (System > Backup; D60),
     `other_pages.rs`
@@ -214,7 +215,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `templates/`: askama templates (`base.html` is the layout); `static/`:
     the stylesheet (Foxden's Ember tokens, D86), script and logo.
   - `src/logs/`: log files and `archive.log.zst` (D33): `zstd_frames.rs`,
-    `log_archive.rs`, `log_files.rs` (list, read, `ArchiveLogFiles`).
+    `log_archive.rs`, `log_files.rs` (list, read, `ArchiveLogFiles`);
+    `database_log.rs`, the database log's `tracing` layer and writer (D124).
   - `src/sonarr_import/`: importing a Sonarr database (D35):
     `sqlite_reader.rs` (the `sqlite3` program, read-only, JSON rows),
     `sonarr_model.rs` (Sonarr's tables typed, its encodings decoded),
@@ -268,8 +270,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     custom format and delay profile routes serve both libraries; D104,
     D105),
     `wanted_routes.rs` (missing and cutoff unmet), `system_routes.rs`
-    (status, tasks, restart, shutdown; D32, D59), `health_routes.rs` (D36), `calendar_routes.rs`, `log_routes.rs` (log
-    files, archived days included; D33).
+    (status, tasks, restart, shutdown; D32, D59), `health_routes.rs` (D36), `calendar_routes.rs`, `log_routes.rs` (the
+    database log, D124; log files, archived days included; D33).
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
   - `tests/ui.rs`: the UI against PostgreSQL (`db-tests`): sign-in,
     lockout, access rules, pages; series added, viewed, edited and
@@ -431,7 +433,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     custom format, delay profile (D38) and release profile (D40) rows; `src/import_lists/`: import list rows (D45), exclusions (D46) and what
     the sync keeps: items, statuses, the clean library settings (D47); `src/connections/`: connection rows, the
     notification outbox, notice data and announced health issues (D37); `src/metadata/`: metadata
-    consumer rows (D70);
+    consumer rows (D70); `src/log_events.rs`: the database log (D124);
     `src/save_provider_error.rs`.
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).
   - `migrations/`: embedded SQL migrations.

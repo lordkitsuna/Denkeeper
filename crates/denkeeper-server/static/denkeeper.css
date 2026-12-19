@@ -713,3 +713,6 @@ label.poster-card:has(.select-box:checked) { outline: 2px solid var(--accent); }
 .tag-details form { margin-top: 10px; }
 .auto-tag-card { display: flex; flex-direction: column; gap: 6px; color: inherit; }
 .auto-tag-card:hover { text-decoration: none; outline: 2px solid var(--accent-tint); }
+/* System > Events (D124). */
+.event-message { overflow-wrap: anywhere; }
+.event-message pre { white-space: pre-wrap; font-size: 12px; }

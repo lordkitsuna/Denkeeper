@@ -89,6 +89,7 @@ fn app_with_ui(
         "RenameFiles",
         "RenameSeries",
         "RefreshMonitoredDownloads",
+        "ClearLog",
         "ImportListSync",
         "MoveSeries",
         "ManualImport",
@@ -1444,6 +1445,65 @@ async fn auto_tags_are_built_and_listed_on_the_tags_page(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn system_events_list_filter_and_clear(pool: PgPool) {
+    use denkeeper_db::log_events::{self, NewLogEvent};
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/system/events", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("No events found."), "{}", page.body);
+
+    let now = chrono::Utc::now();
+    let mut events: Vec<NewLogEvent> = (0..55)
+        .map(|n| NewLogEvent {
+            time: now,
+            level: "info",
+            logger: "server::scheduler".to_owned(),
+            message: format!("tick {n}"),
+        })
+        .collect();
+    events.push(NewLogEvent {
+        time: now,
+        level: "error",
+        logger: "server::import".to_owned(),
+        message: "import failed <b>".to_owned(),
+    });
+    log_events::insert_log_events(&pool, &events).await.unwrap();
+
+    let page = signed_in(&app, "GET", "/system/events", &cookie, None).await;
+    let body = &page.body;
+    assert!(
+        body.contains(r#"<span class="badge danger" title="error">error</span>"#)
+            && body.contains("import failed &#60;b&#62;")
+            && body.contains("Page 1 of 2")
+            && body.contains(r#"href="/system/events?page=2""#)
+            && body.contains("Filter: All"),
+        "{body}"
+    );
+    assert!(!body.contains("tick 0<"), "the oldest is on page 2");
+    let page = signed_in(&app, "GET", "/system/events?level=error", &cookie, None).await;
+    assert!(
+        page.body.contains("Filter: Error")
+            && page.body.contains("import failed")
+            && !page.body.contains("tick "),
+        "{}",
+        page.body
+    );
+
+    let reply = signed_in(&app, "POST", "/system/events/clear", &cookie, Some("")).await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/system/events?notice=cleared")
+    );
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM commands WHERE name = 'ClearLog'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(queued, 1);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_custom_filters_are_built_and_applied(pool: PgPool) {
     setup(&pool).await;
     add_series(&pool, "Zebra Show", true).await;
@@ -1515,7 +1575,7 @@ async fn the_pages_render(pool: PgPool) {
     let cookie = sign_in(&app, false).await;
     for (path, status, text) in [
         ("/series", StatusCode::OK, "<h1>Series</h1>"),
-        ("/system/events", StatusCode::OK, "Not built yet"),
+        ("/system/events", StatusCode::OK, "<h1>Events</h1>"),
         (
             "/settings/general",
             StatusCode::OK,

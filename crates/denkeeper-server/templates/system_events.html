@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <h1>Events</h1><span class="count">{{ pager.total }}</span>
+  <span class="toolbar-gap"></span>
+  <details class="row-menu">
+    <summary class="tool-button{% if !level.is_empty() %} filtered{% endif %}">Filter: {% for (_, label, chosen) in filters %}{% if *chosen %}{{ label }}{% endif %}{% endfor %}</summary>
+    <div class="popover menu-list">
+      {% for (href, label, chosen) in filters %}<a href="{{ href }}"{% if *chosen %} class="active" aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+    </div>
+  </details>
+  <a class="tool-button" href="{{ frame.base }}/system/events{% if !level.is_empty() %}?level={{ level }}{% endif %}">Refresh</a>
+  <form class="inline" action="{{ frame.base }}/system/events/clear" method="post"><button class="tool-button" type="submit">Clear</button></form>
+</div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if rows.is_empty() %}
+  <p class="muted">No events found.</p>
+  {% else %}
+  <div class="table-scroll">
+  <table class="list">
+    <thead><tr><th class="narrow"></th><th>Time</th><th class="hide-small">Component</th><th>Message</th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td class="narrow"><span class="badge {{ row.badge }}" title="{{ row.level }}">{{ row.level }}</span></td>
+        <td class="nowrap">{{ row.time }}</td>
+        <td class="hide-small">{{ row.logger }}</td>
+        <td class="event-message">{{ row.message }}{% if !row.exception.is_empty() %}<details><summary>Exception</summary><pre>{{ row.exception }}</pre></details>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  {% include "pager.html" %}
+</div>
+{% endblock %}

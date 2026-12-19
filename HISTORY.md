@@ -1622,3 +1622,13 @@ the section in `settings_tags.html`; option values that are text (root
 folder paths) are no longer quoted in `field_form`. Unit tests for
 reading the form and the stored values; UI test: the empty section, adding
 a condition, a refusal, saving, the cards and counts, editing, deleting.
+
+## 2026-12-18: System > Events
+Step 18g3 (D124): migration 56 (`logs.events`), `log_events.rs` in
+denkeeper-db, `logs/database_log.rs` (the layer and its writer, set up
+in `main.rs`), `GET /api/v5/log`, the `ClearLog` command,
+`ui/events_page.rs` and `system_events.html`. Unit tests for the
+layer's levels, targets and fields and the level badges; API test:
+paging, direction, level filter, trimming, clearing; UI test: paging,
+the filter, escaping, Clear queued. The UI tests' stub registry gained
+`ClearLog`.

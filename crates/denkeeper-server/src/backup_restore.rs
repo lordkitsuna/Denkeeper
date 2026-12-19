@@ -251,8 +251,10 @@ pub fn apply_from(staging: &Path, setup: &RestoreSetup) -> Result<bool, String> 
     restored.map(|()| true)
 }
 
-/// Drops and refills the public schema in one transaction:
-/// `pg_restore`'s script piped into `psql --single-transaction`.
+/// Drops and refills the public schema and the database log's (D124) in
+/// one transaction: `pg_restore`'s script piped into `psql
+/// --single-transaction`. A dump from before the log has no `logs`
+/// schema; its migration then makes it again.
 fn restore_dump(dump: &Path, setup: &RestoreSetup) -> Result<(), String> {
     let url = setup
         .database_url
@@ -300,7 +302,9 @@ fn restore_dump(dump: &Path, setup: &RestoreSetup) -> Result<(), String> {
             .stdin
             .take()
             .ok_or_else(|| io::Error::other("no psql input"))?;
-        input.write_all(b"DROP SCHEMA public CASCADE;\nCREATE SCHEMA public;\n")?;
+        input.write_all(
+            b"DROP SCHEMA public CASCADE;\nDROP SCHEMA IF EXISTS logs CASCADE;\nCREATE SCHEMA public;\n",
+        )?;
         if let Some(mut output) = script.stdout.take() {
             io::copy(&mut output, &mut input)?;
         }
@@ -464,7 +468,7 @@ mod tests {
         assert_eq!(apply_from(&staging, &setup), Ok(true));
         assert_eq!(
             fs::read_to_string(&received).unwrap(),
-            "DROP SCHEMA public CASCADE;\nCREATE SCHEMA public;\nCREATE TABLE t ();\n"
+            "DROP SCHEMA public CASCADE;\nDROP SCHEMA IF EXISTS logs CASCADE;\nCREATE SCHEMA public;\nCREATE TABLE t ();\n"
         );
         let args = fs::read_to_string(format!("{}.args", received.display())).unwrap();
         assert!(

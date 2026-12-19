@@ -45,6 +45,17 @@ pub fn registry(
             Ok(Some(format!("Removed {removed} finished commands")))
         }
     });
+    // Upstream's `ClearLogCommand`: System > Events' Clear (D124).
+    let log_pool = pool.clone();
+    registry.register("ClearLog", CommandFlags::default(), move |_| {
+        let pool = log_pool.clone();
+        async move {
+            let removed = denkeeper_db::log_events::clear_log_events(&pool)
+                .await
+                .map_err(|error| CommandError::new(format!("Could not clear the log: {error}")))?;
+            Ok(Some(format!("Removed {removed} log events")))
+        }
+    });
     // Sonarr's `RefreshSeriesCommand`: long running, so exclusive commands wait.
     let refresh_flags = CommandFlags {
         is_long_running: true,

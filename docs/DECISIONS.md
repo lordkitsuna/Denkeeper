@@ -822,6 +822,25 @@ does; the page turns them into selects of the profiles, root folders
 and tags. Tags are typed as labels, new ones created, as on the other
 settings forms. A tag's card counts and links the rules that give it.
 
+## D124. The database log and System > Events (2026-12-18)
+Step 18g3, D3's database log at last: upstream's `DatabaseTarget` as a
+`tracing` layer. Info and above (the global filter still applies first)
+go through a bounded channel to a task that writes them in batches,
+pausing half a second between batches as upstream's async wrapper does,
+into `logs.events` (migration 56, its own schema as D3 planned). Events
+from before the database opens wait in the channel; when it is full
+they are dropped, and the log files keep them. sqlx's own events are
+left out, so writing never logs again. A failed write goes to stderr.
+Seven days are kept (upstream's `TrimLogDatabase`), trimmed at start
+and daily. The logger is the event's target without `denkeeper_`, and
+its fields follow the message as `name=value`; there are no exceptions
+in `tracing`, so those columns stay empty. `/api/v5/log` pages them
+newest first by default, with upstream's level filter (that level and
+the ones above it); `ClearLog` empties the table. System > Events shows
+them 50 a page with upstream's All / Info / Warn / Error filter,
+Refresh and Clear. Backups dump every schema, so a restore (D61) now
+drops `logs` along with `public` before replaying the dump.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

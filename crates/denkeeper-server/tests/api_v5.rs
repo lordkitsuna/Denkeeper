@@ -154,6 +154,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/queue/details"),
     ("get", "/api/v5/queue/status"),
     ("delete", "/api/v5/queue/{id}"),
+    ("get", "/api/v5/log"),
     ("get", "/api/v5/autotagging"),
     ("post", "/api/v5/autotagging"),
     ("get", "/api/v5/autotagging/schema"),
@@ -1856,6 +1857,73 @@ async fn editing_a_series_applies_upstream_fields_seasons_and_season_type(pool: 
     .await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
     spec.check("put", "/api/v5/series/{id}", missing.status, &missing.body);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_database_log_is_paged_and_filtered_by_level(pool: PgPool) {
+    use denkeeper_db::log_events::{self, NewLogEvent};
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    let now = chrono::Utc::now();
+    let event = |level: &'static str, message: &str, minutes: i64| NewLogEvent {
+        time: now - chrono::Duration::minutes(minutes),
+        level,
+        logger: "server::scheduler".to_owned(),
+        message: message.to_owned(),
+    };
+    log_events::insert_log_events(
+        &pool,
+        &[
+            event("info", "started", 30),
+            event("warn", "slow indexer", 20),
+            event("error", "import failed", 10),
+            event("info", "old", 60 * 24 * 8),
+        ],
+    )
+    .await
+    .unwrap();
+    // Upstream's seven days.
+    let trimmed = log_events::trim_log_events(&pool, now - chrono::Duration::days(7))
+        .await
+        .unwrap();
+    assert_eq!(trimmed, 1);
+
+    let page = send(
+        &app,
+        "GET",
+        "/api/v5/log?page=1&pageSize=2&sortKey=time&sortDirection=descending",
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK);
+    spec.check("get", "/api/v5/log", page.status, &page.body);
+    assert_eq!(page.body["totalRecords"], 3);
+    assert_eq!(page.body["sortKey"], "time");
+    let messages = |body: &Value| -> Vec<String> {
+        body["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|record| record["message"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(messages(&page.body), ["import failed", "slow indexer"]);
+    assert_eq!(page.body["records"][0]["level"], "error");
+    // A level shows it and those above it.
+    let warn = send(&app, "GET", "/api/v5/log?level=warn", None).await;
+    assert_eq!(messages(&warn.body), ["import failed", "slow indexer"]);
+    let oldest = send(
+        &app,
+        "GET",
+        "/api/v5/log?sortDirection=ascending&pageSize=1",
+        None,
+    )
+    .await;
+    assert_eq!(messages(&oldest.body), ["started"]);
+
+    assert_eq!(log_events::clear_log_events(&pool).await.unwrap(), 3);
+    let empty = send(&app, "GET", "/api/v5/log", None).await;
+    assert_eq!(empty.body["totalRecords"], 0);
 }
 
 fn auto_tag_rule(name: &str, tag: i32, remove: bool, condition: Value) -> Value {
