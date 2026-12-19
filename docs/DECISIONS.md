@@ -793,6 +793,24 @@ unused tag, as upstream; the API's 409 still guards it. Upstream's Auto
 Tagging section on the same page is its own part (18g2): it needs its
 rules, API and applying them.
 
+## D122. Auto tagging (2026-12-18)
+Step 18g2a. Upstream's auto tagging: rules (`auto_tags`, migration 55)
+with tags (`auto_tag_tags`, so a rule's tag can't be deleted) and
+conditions kept as jsonb in the custom formats' shape. `/api/v5/autotagging`
+serves them with upstream's schema, field types and validators. The
+eleven conditions and `GetTagChanges` are ported in
+`auto_tagging/rules.rs`: within a kind of condition one must match and
+no required one may fail; every kind must match. A matching rule adds
+its tags; one that doesn't takes them off only with "remove tags
+automatically". Applied where upstream applies them: after each series
+refresh (failed or not), and after a series is edited alone or in
+bulk, there after the edit's transaction (the rules read the stored
+series). Our differences: TMDB gives alpha-2 country codes where TVDB
+gave upstream alpha-3, so the stored code is mapped (the iso-codes
+table) and the condition keeps upstream's 3-letter rule; an unknown tag
+id is a validation failure instead of a stored dangling id. The UI
+(the Tags page's section and the rule form) is 18g2b.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

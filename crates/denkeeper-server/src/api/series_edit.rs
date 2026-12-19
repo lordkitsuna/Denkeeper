@@ -192,6 +192,8 @@ pub async fn update(
     }
     transaction.commit().await?;
     tracing::info!(series_id = id, "series updated");
+    // Upstream's `UpdateSeries` applies the auto tagging rules (D122).
+    crate::auto_tagging::apply::apply_auto_tags(&api.pool, &[id]).await?;
 
     let resource = series_resources(&api.pool, Some(&[id]))
         .await?

@@ -235,6 +235,8 @@ pub async fn update(
     drop(connection);
     let ids: Vec<i32> = views.iter().map(|view| view.id).collect();
     tracing::info!(count = ids.len(), "series edited in bulk");
+    // Upstream's bulk `UpdateSeries` applies the auto tagging rules (D122).
+    crate::auto_tagging::apply::apply_auto_tags(&api.pool, &ids).await?;
     Ok(Json(series_resources(&api.pool, Some(&ids)).await?))
 }
 

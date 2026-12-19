@@ -154,6 +154,12 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v5/queue/details"),
     ("get", "/api/v5/queue/status"),
     ("delete", "/api/v5/queue/{id}"),
+    ("get", "/api/v5/autotagging"),
+    ("post", "/api/v5/autotagging"),
+    ("get", "/api/v5/autotagging/schema"),
+    ("get", "/api/v5/autotagging/{id}"),
+    ("put", "/api/v5/autotagging/{id}"),
+    ("delete", "/api/v5/autotagging/{id}"),
     ("get", "/api/v5/customformat"),
     ("post", "/api/v5/customformat"),
     ("get", "/api/v5/customformat/{id}"),
@@ -1850,6 +1856,164 @@ async fn editing_a_series_applies_upstream_fields_seasons_and_season_type(pool: 
     .await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
     spec.check("put", "/api/v5/series/{id}", missing.status, &missing.body);
+}
+
+fn auto_tag_rule(name: &str, tag: i32, remove: bool, condition: Value) -> Value {
+    json!({
+        "name": name, "removeTagsAutomatically": remove, "tags": [tag],
+        "specifications": [condition],
+    })
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn auto_tagging_rules_are_validated_and_tag_series(pool: PgPool) {
+    let spec = Spec::load();
+    let show = library_with_show(&pool).await;
+    let app = app(pool.clone());
+    let mut tags = Vec::new();
+    for label in ["anime", "hq"] {
+        let created = send(&app, "POST", "/api/v5/tag", Some(json!({"label": label}))).await;
+        tags.push(i32::try_from(created.body["id"].as_i64().unwrap()).unwrap());
+    }
+    let (anime, hq) = (tags[0], tags[1]);
+
+    let schema = send(&app, "GET", "/api/v5/autotagging/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v5/autotagging/schema",
+        schema.status,
+        &schema.body,
+    );
+    let implementations: Vec<&str> = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["implementation"].as_str().unwrap())
+        .collect();
+    assert_eq!(implementations.len(), 11);
+    assert_eq!(implementations.last(), Some(&"SeriesTypeSpecification"));
+    let status = &schema.body[7];
+    assert_eq!(status["implementationName"], "Status");
+    assert_eq!(status["fields"][0]["name"], "status");
+    assert_eq!(
+        status["fields"][0]["selectOptions"][0],
+        json!({"value": -1, "name": "Deleted", "order": -1})
+    );
+    assert_eq!(schema.body[9]["fields"][1]["label"], "Maximum Year");
+
+    // Upstream's shared validators, then the condition's.
+    let refused = send(&app, "POST", "/api/v5/autotagging", Some(json!({}))).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let messages: Vec<&str> = refused
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorMessage"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "'Name' must not be empty.",
+            "'Tags' must not be empty.",
+            "Must contain at least one Condition"
+        ]
+    );
+    let empty_genre = json!({"name": "g", "implementation": "GenreSpecification", "fields": []});
+    let refused = send(
+        &app,
+        "POST",
+        "/api/v5/autotagging",
+        Some(auto_tag_rule("Dramas", anime, false, empty_genre)),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused.body[0]["errorMessage"],
+        "'Value' must not be empty."
+    );
+
+    let anime_type = json!({
+        "name": "Anime", "implementation": "SeriesTypeSpecification",
+        "fields": [{"name": "value", "value": 2}],
+    });
+    let created = send(
+        &app,
+        "POST",
+        "/api/v5/autotagging",
+        Some(auto_tag_rule("Anime", anime, false, anime_type)),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check("post", "/api/v5/autotagging", created.status, &created.body);
+    assert_eq!(created.body["specifications"][0]["fields"][0]["value"], 2);
+    let taken = send(
+        &app,
+        "POST",
+        "/api/v5/autotagging",
+        Some(auto_tag_rule(
+            "Anime",
+            anime,
+            false,
+            json!({"name": "m", "implementation": "MonitoredSpecification"}),
+        )),
+    )
+    .await;
+    assert_eq!(taken.body[0]["errorMessage"], "Must be unique.");
+    let profile_two = json!({
+        "name": "Two", "implementation": "QualityProfileSpecification",
+        "fields": [{"name": "value", "value": "2"}],
+    });
+    let second = send(
+        &app,
+        "POST",
+        "/api/v5/autotagging",
+        Some(auto_tag_rule("Better", hq, true, profile_two)),
+    )
+    .await;
+    assert_eq!(second.status, StatusCode::CREATED, "{}", second.body);
+    let second_id = second.body["id"].as_i64().unwrap();
+    let list = send(&app, "GET", "/api/v5/autotagging", None).await;
+    spec.check("get", "/api/v5/autotagging", list.status, &list.body);
+    assert_eq!(list.body.as_array().unwrap().len(), 2);
+
+    // A series edit applies the rules: both match...
+    let uri = format!("/api/v5/series/{}", show.series);
+    let mut body = send(&app, "GET", &uri, None).await.body;
+    body["seriesType"] = json!("anime");
+    body["qualityProfileId"] = json!(2);
+    let updated = send(&app, "PUT", &uri, Some(body.clone())).await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED, "{}", updated.body);
+    assert_eq!(updated.body["tags"], json!([anime, hq]));
+    // ...then neither: the second rule takes its tag off, the first keeps
+    // its own.
+    body["seriesType"] = json!("standard");
+    body["qualityProfileId"] = json!(1);
+    body["tags"] = json!([anime, hq]);
+    let updated = send(&app, "PUT", &uri, Some(body)).await;
+    assert_eq!(updated.body["tags"], json!([anime]));
+
+    // The tag's details name the rule, and it can't be deleted.
+    let detail = send(&app, "GET", &format!("/api/v5/tag/detail/{hq}"), None).await;
+    assert_eq!(detail.body["autoTagIds"], json!([second_id]));
+    let refused = send(&app, "DELETE", &format!("/api/v5/tag/{hq}"), None).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+
+    let rule_uri = format!("/api/v5/autotagging/{second_id}");
+    let mut rule = send(&app, "GET", &rule_uri, None).await;
+    spec.check("get", "/api/v5/autotagging/{id}", rule.status, &rule.body);
+    rule.body["name"] = json!("Profile two");
+    let saved = send(&app, "PUT", &rule_uri, Some(rule.body)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check("put", "/api/v5/autotagging/{id}", saved.status, &saved.body);
+    assert_eq!(saved.body["name"], "Profile two");
+    let deleted = send(&app, "DELETE", &rule_uri, None).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let gone = send(&app, "GET", &rule_uri, None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    let freed = send(&app, "DELETE", &format!("/api/v5/tag/{hq}"), None).await;
+    assert_eq!(freed.status, StatusCode::NO_CONTENT);
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

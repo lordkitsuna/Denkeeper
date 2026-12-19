@@ -517,7 +517,12 @@ async fn refresh(
     // if any did, naming them.
     let mut failures = Vec::new();
     for id in &ids {
-        let report = match denkeeper_metadata::refresh_series(pool, tmdb, *id).await {
+        let refreshed = denkeeper_metadata::refresh_series(pool, tmdb, *id).await;
+        // Upstream's `UpdateTags` after a refresh, failed or not (D122).
+        if let Err(error) = crate::auto_tagging::apply::apply_auto_tags(pool, &[*id]).await {
+            tracing::warn!(series_id = id, %error, "auto tags not applied");
+        }
+        let report = match refreshed {
             Ok(report) => report,
             Err(error) => {
                 tracing::warn!(series_id = id, %error, "series refresh failed");

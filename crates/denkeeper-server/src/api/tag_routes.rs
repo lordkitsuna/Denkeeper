@@ -32,7 +32,7 @@ fn details(usage: TagUsage) -> TagDetailsResource {
         excluded_release_profile_ids: usage.excluded_release_profile_ids,
         indexer_ids: usage.indexer_ids,
         download_client_ids: usage.download_client_ids,
-        auto_tag_ids: Vec::new(),
+        auto_tag_ids: usage.auto_tag_ids,
         series_ids: usage.series_ids,
     }
 }

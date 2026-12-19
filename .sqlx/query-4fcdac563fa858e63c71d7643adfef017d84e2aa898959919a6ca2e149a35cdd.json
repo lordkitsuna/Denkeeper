@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM auto_tag_tags WHERE auto_tag_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4fcdac563fa858e63c71d7643adfef017d84e2aa898959919a6ca2e149a35cdd"
+}

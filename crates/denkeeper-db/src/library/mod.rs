@@ -1,5 +1,6 @@
 //! The library: series, episodes, orderings and files (docs/DECISIONS.md D13, D14).
 
+mod auto_tag;
 mod calendar;
 mod episode;
 mod episode_file;
@@ -15,6 +16,10 @@ mod series;
 mod tag;
 mod wanted;
 
+pub use auto_tag::{
+    AutoTagRow, NewAutoTag, SaveAutoTagError, auto_tag, auto_tags, change_series_tags,
+    delete_auto_tag, insert_auto_tag, update_auto_tag,
+};
 pub use calendar::{CalendarEntry, calendar_entries};
 pub use episode::{
     DisplayedEpisode, NewEpisode, delete_episodes_without_files, displayed_episodes,
