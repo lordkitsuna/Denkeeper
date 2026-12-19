@@ -1,7 +1,7 @@
 <div class="table-scroll">
 <table class="list">
   <thead>
-    <tr><th>Event</th><th>Episode</th><th>Source Title</th><th>Quality</th><th>Date</th></tr>
+    <tr><th>Event</th><th>Episode</th><th>Source Title</th><th>Quality</th><th>Date</th><th></th></tr>
   </thead>
   <tbody>
     {% for row in rows %}
@@ -11,6 +11,7 @@
       <td class="release-title">{{ row.source_title }}{% if !row.details.is_empty() %}<div class="row-message">{{ row.details }}</div>{% endif %}</td>
       <td>{{ row.quality }}</td>
       <td class="nowrap">{{ row.date }}</td>
+      <td class="narrow">{% include "history_details.html" %}</td>
     </tr>
     {% endfor %}
   </tbody>

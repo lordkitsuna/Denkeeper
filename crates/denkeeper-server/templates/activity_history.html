@@ -1,14 +1,26 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="toolbar"><h1>History</h1><span class="count">{{ pager.total }}</span></div>
+<div class="toolbar">
+  <h1>History</h1><span class="count">{{ pager.total }}</span>
+  <span class="toolbar-gap"></span>
+  <details class="row-menu">
+    <summary class="tool-button{% if filter_label != "All" %} filtered{% endif %}">Filter: {{ filter_label }}</summary>
+    <div class="popover menu-list">
+      {% for item in filters %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
+    </div>
+  </details>
+</div>
 <div class="content"{% if pager.page == 1 %} data-live="history"{% endif %}>
+  {% if let Some(notice) = notice %}
+  <div class="alert info" role="status">{{ notice }}</div>
+  {% endif %}
   {% if rows.is_empty() %}
   <div class="empty"><h2>No history yet</h2></div>
   {% else %}
   <div class="table-scroll">
   <table class="list">
     <thead>
-      <tr><th>Event</th><th>Series</th><th>Episode</th><th>Source Title</th><th>Quality</th><th>Date</th></tr>
+      <tr><th>Event</th><th>Series</th><th>Episode</th><th>Source Title</th><th>Quality</th><th>Date</th><th></th></tr>
     </thead>
     <tbody>
       {% for row in rows %}
@@ -19,6 +31,7 @@
         <td class="release-title">{{ row.source_title }}{% if !row.details.is_empty() %}<div class="row-message">{{ row.details }}</div>{% endif %}</td>
         <td>{{ row.quality }}</td>
         <td class="nowrap">{{ row.date }}</td>
+      <td class="narrow">{% include "history_details.html" %}</td>
       </tr>
       {% endfor %}
     </tbody>

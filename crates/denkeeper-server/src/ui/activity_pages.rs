@@ -7,7 +7,7 @@ use axum::Extension;
 use axum::Form;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{DateTime, Local, Utc};
 use serde::Deserialize;
@@ -59,11 +59,6 @@ impl Pager {
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub struct PageQuery {
-    page: Option<i32>,
-}
-
 /// The series' title and link, from an embedded series resource.
 pub(crate) struct SeriesLink {
     pub(crate) title: String,
@@ -110,7 +105,7 @@ struct QueuePage {
     pager: Pager,
     action: String,
     /// Sortable column headers (D118).
-    headers: Vec<QueueHeader>,
+    headers: Vec<SortHeader>,
     /// Items of no known series are shown (upstream's default).
     unknown: bool,
     unknown_href: String,
@@ -121,8 +116,8 @@ struct QueuePage {
     notice: Option<&'static str>,
 }
 
-/// A column header; `href` sorts by it when not empty.
-struct QueueHeader {
+/// A list's column header; `href` sorts by it when not empty.
+struct SortHeader {
     label: &'static str,
     href: String,
     arrow: &'static str,
@@ -355,26 +350,9 @@ pub async fn queue(
     let base = &ui.url_base;
     let here = query.link(base, &sort, descending, unknown);
     let select = query.select.is_some();
-    let headers = QUEUE_COLUMNS
-        .iter()
-        .map(|(label, key, class)| {
-            let active = !key.is_empty() && *key == sort;
-            QueueHeader {
-                label,
-                href: if key.is_empty() {
-                    String::new()
-                } else {
-                    query.link(base, key, active && !descending, unknown)
-                },
-                arrow: match (active, descending) {
-                    (false, _) => "",
-                    (true, false) => "▲",
-                    (true, true) => "▼",
-                },
-                class,
-            }
-        })
-        .collect();
+    let headers = sort_headers(&QUEUE_COLUMNS, &sort, descending, |key, descending| {
+        query.link(base, key, descending, unknown)
+    });
     let page = QueuePage {
         frame: PageFrame::new(&ui, &viewer, "Queue", "/activity/queue"),
         rows,
@@ -554,11 +532,46 @@ struct HistoryPage {
     frame: PageFrame,
     rows: Vec<HistoryRow>,
     pager: Pager,
+    /// Upstream's history filters (D119).
+    filters: Vec<FilterLink>,
+    filter_label: &'static str,
+    notice: Option<&'static str>,
+}
+
+/// A filter menu entry.
+pub(crate) struct FilterLink {
+    pub(crate) label: &'static str,
+    pub(crate) href: String,
+    pub(crate) active: bool,
+}
+
+/// Upstream's history filters: (key, label, event type numbers).
+const HISTORY_FILTERS: [(&str, &str, &str); 7] = [
+    ("all", "All", ""),
+    ("grabbed", "Grabbed", "1"),
+    ("imported", "Imported", "3"),
+    ("failed", "Failed", "4"),
+    ("deleted", "Deleted", "5"),
+    ("renamed", "Renamed", "6"),
+    ("ignored", "Ignored", "7"),
+];
+
+#[derive(Debug, Default, Deserialize)]
+pub struct HistoryQuery {
+    page: Option<i32>,
+    /// One of [`HISTORY_FILTERS`]' keys.
+    filter: Option<String>,
+    notice: Option<String>,
 }
 
 /// A history record as the history tables show it (also the series' and
 /// episode's history).
 pub(crate) struct HistoryRow {
+    pub(crate) id: i64,
+    /// Upstream's `HistoryDetails` for the event: (label, value).
+    pub(crate) facts: Vec<(&'static str, String)>,
+    /// A grab, which can be marked as failed.
+    pub(crate) can_fail: bool,
     pub(crate) event: &'static str,
     pub(crate) event_kind: &'static str,
     pub(crate) series: Option<SeriesLink>,
@@ -574,6 +587,9 @@ pub(crate) fn history_row(ui: &UiState, item: &Value) -> HistoryRow {
     let event_type = item["eventType"].as_str().unwrap_or_default();
     let (event, event_kind) = event_label(event_type);
     HistoryRow {
+        id: item["id"].as_i64().unwrap_or_default(),
+        facts: history_facts(event_type, item),
+        can_fail: event_type == "grabbed",
         event,
         event_kind,
         series: series_link(ui, &item["series"]),
@@ -624,14 +640,139 @@ fn history_details(event: &str, data: &Value) -> String {
     }
 }
 
+/// Upstream's `HistoryDetails`: what a history record's data says, by
+/// event, as (label, value) pairs; empty values are left out.
+fn history_facts(event: &str, item: &Value) -> Vec<(&'static str, String)> {
+    let data = &item["data"];
+    let text = |key: &str| match &data[key] {
+        Value::String(text) => text.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    };
+    let bytes = |key: &str| {
+        text(key)
+            .parse::<i64>()
+            .ok()
+            .filter(|size| *size > 0)
+            .map(format_bytes)
+            .unwrap_or_default()
+    };
+    let when = |key: &str| {
+        text(key)
+            .parse::<DateTime<Utc>>()
+            .map(local_time)
+            .unwrap_or_default()
+    };
+    let score = |key: &str| match text(key).parse::<i64>() {
+        Ok(score) if score > 0 => format!("+{score}"),
+        Ok(score) => score.to_string(),
+        Err(_) => String::new(),
+    };
+    let name = item["sourceTitle"].as_str().unwrap_or_default().to_owned();
+    let facts: Vec<(&'static str, String)> = match event {
+        "grabbed" => vec![
+            ("Name", name),
+            ("Indexer", text("indexer")),
+            ("Release Group", text("releaseGroup")),
+            ("Custom Format Score", score("customFormatScore")),
+            ("Series Match Type", text("seriesMatchType")),
+            (
+                "Release Source",
+                match text("releaseSource").as_str() {
+                    "Rss" => "RSS".to_owned(),
+                    "Search" => "Search".to_owned(),
+                    "UserInvokedSearch" => "User Invoked Search".to_owned(),
+                    "InteractiveSearch" => "Interactive Search".to_owned(),
+                    "ReleasePush" => "Release Push".to_owned(),
+                    "Unknown" => "Unknown".to_owned(),
+                    _ => String::new(),
+                },
+            ),
+            ("Info URL", text("nzbInfoUrl")),
+            (
+                "Download Client",
+                match (text("downloadClientName"), text("downloadClient")) {
+                    (name, _) if !name.is_empty() => name,
+                    (_, kind) => kind,
+                },
+            ),
+            ("Grab ID", text("downloadId")),
+            (
+                "Age When Grabbed",
+                match text("age").as_str() {
+                    "" => String::new(),
+                    "1" => "1 day".to_owned(),
+                    days => format!("{days} days"),
+                },
+            ),
+            ("Published Date", when("publishedDate")),
+            ("Size", bytes("size")),
+        ],
+        "downloadFailed" => vec![
+            ("Name", name),
+            ("Grab ID", text("downloadId")),
+            ("Indexer", text("indexer")),
+            ("Message", text("message")),
+            ("Source", text("source")),
+        ],
+        "downloadFolderImported" | "seriesFolderImported" => vec![
+            ("Name", name),
+            ("Source", text("droppedPath")),
+            ("Imported To", text("importedPath")),
+            ("Custom Format Score", score("customFormatScore")),
+            ("File Size", bytes("size")),
+        ],
+        "episodeFileDeleted" => vec![
+            ("Name", name),
+            (
+                "Reason",
+                match text("reason").as_str() {
+                    "Manual" => "File was deleted manually".to_owned(),
+                    "MissingFromDisk" => "The file was missing from disk".to_owned(),
+                    "Upgrade" => "File was deleted to import an upgrade".to_owned(),
+                    other => other.to_owned(),
+                },
+            ),
+            ("Custom Format Score", score("customFormatScore")),
+            ("File Size", bytes("size")),
+        ],
+        "episodeFileRenamed" => vec![
+            ("Source Path", text("sourcePath")),
+            ("Source Relative Path", text("sourceRelativePath")),
+            ("Destination Path", text("path")),
+            ("Destination Relative Path", text("relativePath")),
+        ],
+        "downloadIgnored" => vec![
+            ("Name", name),
+            ("Grab ID", text("downloadId")),
+            ("Message", text("message")),
+        ],
+        _ => vec![("Name", name)],
+    };
+    facts
+        .into_iter()
+        .filter(|(_, value)| !value.is_empty())
+        .collect()
+}
+
 pub async fn history(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
-    Query(query): Query<PageQuery>,
+    Query(query): Query<HistoryQuery>,
 ) -> Response {
     let page = query.page.unwrap_or(1).max(1);
+    let (filter_key, filter_label, event_type) = HISTORY_FILTERS
+        .iter()
+        .find(|(key, _, _)| Some(*key) == query.filter.as_deref())
+        .copied()
+        .unwrap_or(HISTORY_FILTERS[0]);
+    let event_filter = if event_type.is_empty() {
+        String::new()
+    } else {
+        format!("&eventType={event_type}")
+    };
     let path = format!(
-        "/api/v5/history?page={page}&pageSize={PAGE_SIZE}&sortKey=date&sortDirection=descending&includeSubresources=series&includeSubresources=episode"
+        "/api/v5/history?page={page}&pageSize={PAGE_SIZE}&sortKey=date&sortDirection=descending{event_filter}&includeSubresources=series&includeSubresources=episode"
     );
     let paged: Paged<Value> = match ui.api().get(&path).await {
         Ok(paged) => paged,
@@ -642,16 +783,149 @@ pub async fn history(
         .iter()
         .map(|item| history_row(&ui, item))
         .collect();
+    let list = format!("{}/activity/history", ui.url_base);
     let page = HistoryPage {
         frame: PageFrame::new(&ui, &viewer, "History", "/activity/history"),
         rows,
         pager: Pager::new(
             paged.page,
             paged.total_records,
-            format!("{}/activity/history?page=", ui.url_base),
+            format!("{list}?filter={filter_key}&page="),
         ),
+        filters: HISTORY_FILTERS
+            .iter()
+            .map(|(key, label, _)| FilterLink {
+                label,
+                href: format!("{list}?filter={key}"),
+                active: *key == filter_key,
+            })
+            .collect(),
+        filter_label,
+        notice: match query.notice.as_deref() {
+            Some("markedFailed") => Some("Marked as failed."),
+            _ => None,
+        },
     };
     page_frame::render(&page, StatusCode::OK)
+}
+
+/// The page a form was posted from, from `Referer`, when it is one of
+/// ours (same origin, under the URL base); its path and query.
+fn referring_page(ui: &UiState, headers: &HeaderMap) -> Option<String> {
+    let referer = headers.get(header::REFERER)?.to_str().ok()?;
+    let url = url::Url::parse(referer).ok()?;
+    let host = headers.get(header::HOST)?.to_str().ok()?;
+    let origin = match url.port() {
+        Some(port) => format!("{}:{port}", url.host_str()?),
+        None => url.host_str()?.to_owned(),
+    };
+    if origin != host {
+        return None;
+    }
+    let path = url.path();
+    if !path.starts_with(&format!("{}/", ui.url_base)) {
+        return None;
+    }
+    Some(match url.query() {
+        Some(query) => format!("{path}?{query}"),
+        None => path.to_owned(),
+    })
+}
+
+/// Upstream's `BlocklistDetailsModal`: (label, value), empty ones left out.
+fn blocklist_facts(item: &Value) -> Vec<(&'static str, String)> {
+    let text = |key: &str| item[key].as_str().unwrap_or_default().to_owned();
+    let names = |key: &str| {
+        item[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry["name"].as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    [
+        ("Name", text("sourceTitle")),
+        ("Protocol", text("protocol")),
+        ("Indexer", text("indexer")),
+        ("Languages", names("languages")),
+        ("Formats", names("customFormats")),
+        ("Message", text("message")),
+    ]
+    .into_iter()
+    .filter(|(_, value)| !value.is_empty())
+    .collect()
+}
+
+/// `POST /activity/blocklist/bulk`: the checked items removed, as
+/// `DELETE /api/v5/blocklist/bulk`.
+pub async fn bulk_blocklist(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    let posted = posted(&body);
+    let list = format!("{}/activity/blocklist", ui.url_base);
+    let back = field(&posted, "back")
+        .filter(|back| {
+            back.strip_prefix(&list)
+                .is_some_and(|rest| rest.starts_with('?'))
+        })
+        .unwrap_or(&list);
+    let joiner = if back.contains('?') { '&' } else { '?' };
+    let ids: Vec<i32> = posted
+        .iter()
+        .filter(|(key, _)| key == "ids")
+        .filter_map(|(_, value)| value.parse().ok())
+        .collect();
+    if ids.is_empty() {
+        return Redirect::to(&format!("{back}{joiner}notice=noneSelected")).into_response();
+    }
+    match ui
+        .api()
+        .send(
+            Method::DELETE,
+            "/api/v5/blocklist/bulk",
+            Some(&json!({"ids": ids})),
+            Some(&client),
+        )
+        .await
+    {
+        Ok(_) => Redirect::to(&format!("{back}{joiner}notice=removed")).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
+    }
+}
+
+/// `POST /activity/history/{id}/failed`: upstream's Mark as Failed, as
+/// `POST /api/v5/history/failed/{id}`; back to the page it came from.
+pub async fn mark_failed(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+) -> Response {
+    let path = format!("/api/v5/history/failed/{id}");
+    if let Err(error) = ui
+        .api()
+        .send(Method::POST, &path, None, Some(&client))
+        .await
+    {
+        return (StatusCode::BAD_REQUEST, error.summary()).into_response();
+    }
+    let list = format!("{}/activity/history", ui.url_base);
+    let back = referring_page(&ui, &headers).unwrap_or_else(|| list.clone());
+    let back = if back.starts_with(&list) {
+        let without = back
+            .split('&')
+            .filter(|part| !part.starts_with("notice="))
+            .collect::<Vec<_>>()
+            .join("&");
+        let joiner = if without.contains('?') { '&' } else { '?' };
+        format!("{without}{joiner}notice=markedFailed")
+    } else {
+        back
+    };
+    Redirect::to(&back).into_response()
 }
 
 // ---- Blocklist ----
@@ -663,10 +937,68 @@ struct BlocklistPage {
     rows: Vec<BlocklistRow>,
     pager: Pager,
     action: String,
+    /// Sortable column headers (D119).
+    headers: Vec<SortHeader>,
+    select: bool,
+    select_href: String,
+    back: String,
+    notice: Option<&'static str>,
+}
+
+/// Upstream's blocklist columns: (label, sort key, class).
+const BLOCKLIST_COLUMNS: [(&str, &str, &str); 6] = [
+    ("Series", "series.sortTitle", ""),
+    ("Source Title", "sourceTitle", ""),
+    ("Quality", "quality", ""),
+    ("Indexer", "indexer", "hide-small"),
+    ("Date", "date", ""),
+    ("", "", "narrow"),
+];
+
+#[derive(Debug, Default, Deserialize)]
+pub struct BlocklistQuery {
+    page: Option<i32>,
+    /// One of [`BLOCKLIST_COLUMNS`]' sort keys; the date by default.
+    sort: Option<String>,
+    /// `asc` for ascending; newest first by default.
+    dir: Option<String>,
+    select: Option<String>,
+    notice: Option<String>,
+}
+
+/// Column headers sorting by `sort`, each linking to `link(key, descending)`.
+fn sort_headers(
+    columns: &[(&'static str, &'static str, &'static str)],
+    sort: &str,
+    descending: bool,
+    link: impl Fn(&str, bool) -> String,
+) -> Vec<SortHeader> {
+    columns
+        .iter()
+        .map(|(label, key, class)| {
+            let active = !key.is_empty() && *key == sort;
+            SortHeader {
+                label,
+                href: if key.is_empty() {
+                    String::new()
+                } else {
+                    link(key, active && !descending)
+                },
+                arrow: match (active, descending) {
+                    (false, _) => "",
+                    (true, false) => "▲",
+                    (true, true) => "▼",
+                },
+                class,
+            }
+        })
+        .collect()
 }
 
 struct BlocklistRow {
     id: i32,
+    /// Upstream's `BlocklistDetails`: (label, value).
+    facts: Vec<(&'static str, String)>,
     series: Option<SeriesLink>,
     source_title: String,
     quality: String,
@@ -679,11 +1011,26 @@ struct BlocklistRow {
 pub async fn blocklist(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
-    Query(query): Query<PageQuery>,
+    Query(query): Query<BlocklistQuery>,
 ) -> Response {
     let page = query.page.unwrap_or(1).max(1);
+    let sort = query
+        .sort
+        .as_deref()
+        .filter(|key| {
+            BLOCKLIST_COLUMNS
+                .iter()
+                .any(|(_, sort, _)| !sort.is_empty() && sort == key)
+        })
+        .unwrap_or("date");
+    let descending = query.dir.as_deref() != Some("asc");
     let path = format!(
-        "/api/v5/blocklist?page={page}&pageSize={PAGE_SIZE}&sortKey=date&sortDirection=descending"
+        "/api/v5/blocklist?page={page}&pageSize={PAGE_SIZE}&sortKey={sort}&sortDirection={}",
+        if descending {
+            "descending"
+        } else {
+            "ascending"
+        }
     );
     let paged: Paged<Value> = match ui.api().get(&path).await {
         Ok(paged) => paged,
@@ -694,6 +1041,7 @@ pub async fn blocklist(
         .iter()
         .map(|item| BlocklistRow {
             id: i32::try_from(item["id"].as_i64().unwrap_or_default()).unwrap_or_default(),
+            facts: blocklist_facts(item),
             series: series_link(&ui, &item["series"]),
             source_title: item["sourceTitle"].as_str().unwrap_or_default().to_owned(),
             quality: quality_name(&item["quality"]),
@@ -707,15 +1055,33 @@ pub async fn blocklist(
                 .unwrap_or_default(),
         })
         .collect();
+    let list = format!("{}/activity/blocklist", ui.url_base);
+    let link = |key: &str, descending: bool| {
+        format!(
+            "{list}?sort={key}&dir={}",
+            if descending { "desc" } else { "asc" }
+        )
+    };
+    let here = link(sort, descending);
+    let select = query.select.is_some();
     let page = BlocklistPage {
         frame: PageFrame::new(&ui, &viewer, "Blocklist", "/activity/blocklist"),
         rows,
-        pager: Pager::new(
-            paged.page,
-            paged.total_records,
-            format!("{}/activity/blocklist?page=", ui.url_base),
-        ),
-        action: format!("{}/activity/blocklist", ui.url_base),
+        pager: Pager::new(paged.page, paged.total_records, format!("{here}&page=")),
+        action: list.clone(),
+        headers: sort_headers(&BLOCKLIST_COLUMNS, sort, descending, link),
+        select,
+        select_href: if select {
+            here.clone()
+        } else {
+            format!("{here}&select=1")
+        },
+        back: here,
+        notice: match query.notice.as_deref() {
+            Some("removed") => Some("Selected items removed from the blocklist."),
+            Some("noneSelected") => Some("Check at least one item first."),
+            _ => None,
+        },
     };
     page_frame::render(&page, StatusCode::OK)
 }

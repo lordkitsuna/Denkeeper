@@ -2,6 +2,7 @@
 {% block content %}
 <div class="toolbar">
   <h1>Blocklist</h1><span class="count">{{ pager.total }}</span>
+  <a class="tool-button{% if select %} filtered{% endif %}" href="{{ select_href }}">{% if select %}Stop Selecting{% else %}Select{% endif %}</a>
   {% if !rows.is_empty() %}
   <form class="push-right" action="{{ action }}/clear" method="post">
     <button class="tool-button" type="submit">Clear</button>
@@ -9,24 +10,37 @@
   {% endif %}
 </div>
 <div class="content"{% if pager.page == 1 %} data-live="blocklist"{% endif %}>
+  {% if let Some(notice) = notice %}
+  <div class="alert info" role="status">{{ notice }}</div>
+  {% endif %}
   {% if rows.is_empty() %}
   <div class="empty"><h2>Blocklist is empty</h2></div>
   {% else %}
   <div class="table-scroll">
   <table class="list">
     <thead>
-      <tr><th>Series</th><th>Source Title</th><th>Quality</th><th class="hide-small">Indexer</th><th>Date</th><th></th></tr>
+      <tr>
+        {% if select %}<th class="narrow"></th>{% endif %}
+        {% for column in headers %}
+        <th{% if !column.class.is_empty() %} class="{{ column.class }}"{% endif %}>{% if column.href.is_empty() %}{{ column.label }}{% else %}<a class="sort-link" href="{{ column.href }}">{{ column.label }}{% if !column.arrow.is_empty() %} <span aria-hidden="true">{{ column.arrow }}</span>{% endif %}</a>{% endif %}</th>
+        {% endfor %}
+      </tr>
     </thead>
     <tbody>
       {% for row in rows %}
       <tr>
+        {% if select %}<td class="narrow"><input class="select-box" type="checkbox" name="ids" value="{{ row.id }}" form="blocklist-select" aria-label="Select {{ row.source_title }}"></td>{% endif %}
         <td>{% if let Some(series) = row.series %}<a href="{{ series.href }}">{{ series.title }}</a>{% endif %}</td>
         <td class="release-title">{{ row.source_title }}{% if !row.message.is_empty() %}<div class="row-message">{{ row.message }}</div>{% endif %}</td>
         <td>{{ row.quality }}</td>
         <td class="hide-small">{{ row.indexer }} <span class="muted">({{ row.protocol }})</span></td>
         <td class="nowrap">{{ row.date }}</td>
         <td class="narrow">
-          <form action="{{ action }}/{{ row.id }}/remove" method="post">
+          <details class="row-menu">
+            <summary class="icon-button" title="Details" aria-label="Details of {{ row.source_title }}">&#9432;</summary>
+            <div class="popover history-facts"><dl>{% for (fact_label, fact_value) in row.facts %}<dt>{{ fact_label }}</dt><dd>{{ fact_value }}</dd>{% endfor %}</dl></div>
+          </details>
+          <form class="inline" action="{{ action }}/{{ row.id }}/remove" method="post">
             <button class="icon-button" type="submit" title="Remove from blocklist" aria-label="Remove {{ row.source_title }} from the blocklist">&#10005;</button>
           </form>
         </td>
@@ -36,6 +50,13 @@
   </table>
   </div>
   {% include "pager.html" %}
+  {% if select %}
+  <form id="blocklist-select" class="select-footer" action="{{ action }}/bulk" method="post">
+    <input type="hidden" name="back" value="{{ back }}">
+    <span class="muted">Check items, then:</span>
+    <button class="button danger" type="submit">Remove Selected</button>
+  </form>
+  {% endif %}
   {% endif %}
 </div>
 {% endblock %}
