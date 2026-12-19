@@ -52,6 +52,8 @@
   --statusAiring: var(--success);
   --statusUpcoming: var(--accent-2);
   --statusFinished: var(--muted);
+  /* Upstream's calendar colour for downloading (D117). */
+  --statusDownloading: #7a43b6;
   --statusMissing: var(--danger);
   --successColor: var(--success);
   --dangerColor: var(--danger);
@@ -508,7 +510,7 @@ table.list td input[type=text] { width: 100%; height: 30px; padding: 0 8px; bord
 .agenda-episode { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 4px 0 4px 10px; border-left: 4px solid var(--hairline); margin-bottom: 4px; }
 .agenda-episode.downloaded { border-left-color: var(--successColor); }
 .agenda-episode.missing { border-left-color: var(--dangerColor); }
-.agenda-episode.unmonitored { border-left-color: var(--warningColor); }
+.agenda-episode.unmonitored { border-left-color: var(--inkFaint); }
 .agenda-episode.unaired { border-left-color: var(--accent); }
 .agenda-time { min-width: 3.5em; color: var(--inkMuted); font-variant-numeric: tabular-nums; }
 .log-text { margin: 0; padding: 12px; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--bg-sunken); color: var(--ink); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
@@ -657,3 +659,37 @@ label.poster-card:has(.select-box:checked) { outline: 2px solid var(--accent); }
 .overview-item .select-box { position: absolute; top: 10px; left: 10px; z-index: 2; width: 20px; height: 20px; }
 .overview-item:has(.select-box) { position: relative; }
 .select-list { columns: 2; padding-left: 18px; }
+
+/* Calendar views (D117). */
+.agenda-episode.onAir { border-left-color: var(--accent-2); }
+.agenda-episode.downloading { border-left-color: var(--statusDownloading); }
+.calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.calendar-weekday { padding: 4px 6px; font-size: 13px; font-weight: 650; color: var(--inkMuted); }
+.calendar-cell { min-height: 110px; min-width: 0; padding: 6px; border: 1px solid transparent; border-radius: var(--radius); background: var(--paperCard); }
+.calendar-grid.week .calendar-cell { min-height: 260px; }
+.calendar-cell.today { border-color: var(--accent); }
+.calendar-cell.outside { opacity: .55; }
+.calendar-cell h2 { margin: 0 0 6px; font-size: 13px; font-weight: 650; color: var(--ink); }
+.calendar-event { display: flex; flex-direction: column; gap: 1px; margin-bottom: 4px; padding: 3px 6px; border-left: 4px solid var(--hairline); border-radius: 3px; background: var(--paperWarm); color: var(--ink); font-size: 12px; text-decoration: none; overflow: hidden; }
+.calendar-event:hover { background: var(--tableRowHoverBackgroundColor); }
+.calendar-event .event-series { font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.calendar-event .event-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.calendar-event.downloaded, .legend-item.downloaded { border-left-color: var(--successColor); }
+.calendar-event.missing, .legend-item.missing { border-left-color: var(--dangerColor); }
+.calendar-event.unmonitored, .legend-item.unmonitored { border-left-color: var(--inkFaint); }
+.calendar-event.unaired, .legend-item.unaired { border-left-color: var(--accent); }
+.calendar-event.onAir, .legend-item.onAir { border-left-color: var(--accent-2); }
+.calendar-event.downloading, .legend-item.downloading { border-left-color: var(--statusDownloading); }
+.event-mark { display: inline-block; margin-right: 4px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 650; text-transform: uppercase; vertical-align: 1px; }
+.calendar-event .event-mark { font-size: 0; padding: 0; width: 8px; height: 8px; border-radius: 50%; vertical-align: 0; }
+.event-mark.premiere, .legend-mark.premiere::before { background: var(--statusDownloading); color: var(--ink); }
+.event-mark.finale, .legend-mark.finale::before { background: var(--dangerColor); color: var(--ink); }
+.event-mark.special, .legend-mark.special::before { background: var(--warningColor); color: var(--paper); }
+.calendar-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 16px; font-size: 13px; color: var(--inkSoft); }
+.legend-item { padding-left: 8px; border-left: 4px solid var(--hairline); }
+.legend-mark::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; }
+@media (max-width: 760px) {
+  .calendar-grid { grid-template-columns: 1fr; }
+  .calendar-weekday { display: none; }
+  .calendar-cell.outside { display: none; }
+}

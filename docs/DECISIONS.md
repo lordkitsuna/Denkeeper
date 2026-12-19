@@ -724,6 +724,23 @@ exclusion) as `DELETE /series/editor`. Upstream's separate Delete Files
 button is Delete with files checked. Select mode is not remembered in
 the index cookie; after an action the index stays in it with a notice.
 
+## D117. Calendar views (2026-12-17)
+Step 18e. `ui/calendar_page.rs` serves upstream's five views over
+`GET /api/v5/calendar`: Day, Week and Month (a grid of weeks starting on
+the UI settings' `firstDayOfWeek`), Forecast (seven days from
+yesterday) and Agenda (yesterday to a month on, days with episodes
+only), stepping as upstream's `useCalendar`. Statuses follow
+`getStatusStyle` (downloaded, downloading from the queue's episode ids,
+unmonitored, on air, missing, unaired); TMDB gives most episodes only a
+date (D25), so a date-only episode is missing once its local day is over
+and never on air. Premieres (episode 1), finales (`finaleType`) and
+specials are marked, with a legend. Search for Missing pushes one
+`EpisodeSearch` for the range's episodes aired without a file and not
+downloading. The view and the unmonitored filter are kept in the
+`denkeeper-calendar` cookie; the old `?week=` link still opens that week.
+Colours: upstream's gray for unmonitored, a new `--statusDownloading`
+purple for downloading.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

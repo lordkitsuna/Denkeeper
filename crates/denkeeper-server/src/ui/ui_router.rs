@@ -11,6 +11,7 @@ use crate::ui::add_import_page;
 use crate::ui::add_series_page;
 use crate::ui::assets;
 use crate::ui::backup_page;
+use crate::ui::calendar_page;
 use crate::ui::cleanup_page;
 use crate::ui::custom_format_pages;
 use crate::ui::delay_profile_pages;
@@ -572,7 +573,11 @@ pub fn router(ui: UiState) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(5_000_000_000)),
         )
         .route("/backup/{kind}/{name}", routing::get(backup_page::download))
-        .route("/calendar", routing::get(system_pages::calendar))
+        .route("/calendar", routing::get(calendar_page::calendar))
+        .route(
+            "/calendar/search",
+            routing::post(calendar_page::search_missing),
+        )
         .route("/system/logs/files", routing::get(system_pages::log_files))
         .route(
             "/system/logs/files/{name}",

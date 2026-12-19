@@ -1029,7 +1029,7 @@ reference commit. Each part is its own PR:
   monitoring choice for many series).
 - 18d2 (D116): select mode on the series index: Edit, Rename Files, Set
   Tags, Update Monitoring (Season Pass), Delete (with files).
-- 18e: the calendar: Month, Day, Forecast and Agenda views beside the
+- 18e (D117): the calendar: Month, Day, Forecast and Agenda views beside the
   week, air times where known, status colours and their legend, the
   monitored filter and Search for Missing.
 - 18f: Activity and Wanted tools: queue columns, status messages and
