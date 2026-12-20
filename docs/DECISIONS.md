@@ -3173,3 +3173,42 @@ releases, the delay and push.
   upstream takes the exact publish date from any indexer, or a repost on
   another indexer within two minutes and 2 MB.
 
+## D137. Pending and pushed movie releases (2026-12-20)
+Step 17g3c. The movie queue and its specification move to 17g4: without
+polling, movie downloads would show there unchanged, so they come with
+it.
+- Migration 63: `movie_pending_releases`, their own table as the movies'
+  history and blocklist (D135): movie, indexer (none for a pushed
+  release of no known indexer), title, publish date, reason, the
+  release as JSON. The stored release JSON is shared with the shows'
+  and now carries `tmdbId` and `movieLanguages`.
+- `movie_process.rs` is Radarr's `ProcessDecisions` and the parts of
+  `PendingReleaseService` it uses: grab the approved, best first, one
+  per movie; hold the delayed (`delay`, then `fallback` for a movie
+  already grabbed or held in the run) and, once a protocol's client
+  failed, the rest of it (`downloadClientUnavailable`); after a grab,
+  the movie's held releases at its quality or lower go; after RSS sync,
+  held releases now rejected go.
+- The movie judge loads its delay profile, pending releases and history.
+  Radarr's `DelaySpecification` (temporary; not for searches the user
+  started; bypasses for a better revision of the file, the profile's best
+  quality or a score above the minimum on the preferred protocol, and an
+  oldest pending release that waited longer), `PendingSpecification`
+  (temporary; a pushed release or an automatic search's waits while the
+  movie has one pending) and `AlreadyImportedSpecification` (with a file,
+  the last grab imported at another quality isn't grabbed again, by hash
+  or name) join the decisions in Radarr's order.
+- `decide_movie_releases` (matching and judging a list of releases) is
+  shared by the interactive search, push, and RSS sync next.
+- `POST /api/v3/release/push` is Radarr's `ReleasePushController`: the
+  shows' validator rules (the same), Radarr's `ToModel` (indexer flags
+  for torrents only; `imdbId` a number), its `ResolveIndexer` (an
+  unknown id is no indexer, not a 400 as in v5) and
+  `ResolveDownloadClientId`, judged as RSS (`pushed`), processed, and a
+  one-item list back; an unparsed title is a 400.
+- `ReleaseInfo` keeps Sonarr's flag bits; a pushed release's Radarr bits
+  are mapped back (`IndexerFlags::from_radarr_bits`), and Radarr's
+  tracker-only flags (PTP golden and approved, AHD internal and user
+  release) are dropped. Only those trackers set them and Denkeeper reads
+  Newznab and Torznab.
+

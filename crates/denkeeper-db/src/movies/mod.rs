@@ -1,13 +1,14 @@
 //! The movie library (D98, D99, D100): movies, their tags, alternative
 //! titles and translations (D127), what matching reads (D128), movie
 //! quality definitions and profiles, delay and release profiles (D105),
-//! history and blocklist (D135, D136).
+//! history and blocklist (D135, D136), pending releases (D137).
 
 mod movie;
 mod movie_blocklist;
 mod movie_delay_profile;
 mod movie_history;
 mod movie_match_data;
+mod movie_pending;
 mod movie_quality;
 mod movie_release_profile;
 
@@ -30,6 +31,10 @@ pub use movie_history::{
     movie_history_of, movie_history_page, movie_history_since,
 };
 pub use movie_match_data::movie_identities;
+pub use movie_pending::{
+    MoviePendingRelease, NewMoviePendingRelease, delete_movie_pending_releases, hold_movie_release,
+    movie_pending_of, movie_pending_releases,
+};
 pub use movie_quality::{
     DeleteMovieProfileError, MovieQualityDefinitionInput, MovieQualityDefinitionRow,
     MovieQualityProfileInput, MovieQualityProfileRow, delete_movie_quality_profile,

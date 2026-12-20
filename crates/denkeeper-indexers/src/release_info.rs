@@ -54,6 +54,18 @@ impl DownloadProtocol {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct IndexerFlags(pub i32);
 
+/// Sonarr's flag and Radarr's number for it.
+const RADARR_BITS: [(i32, i32); 8] = [
+    (IndexerFlags::FREELEECH, 1),
+    (IndexerFlags::HALFLEECH, 2),
+    (IndexerFlags::DOUBLE_UPLOAD, 4),
+    (IndexerFlags::INTERNAL, 32),
+    (IndexerFlags::SCENE, 128),
+    (IndexerFlags::FREELEECH_75, 256),
+    (IndexerFlags::FREELEECH_25, 512),
+    (IndexerFlags::NUKED, 2048),
+];
+
 impl IndexerFlags {
     pub const FREELEECH: i32 = 1;
     pub const HALFLEECH: i32 = 2;
@@ -75,20 +87,25 @@ impl IndexerFlags {
     /// feeds read them alike, and Radarr has no subtitles flag.
     #[must_use]
     pub fn radarr_bits(self) -> i32 {
-        const MAP: [(i32, i32); 8] = [
-            (IndexerFlags::FREELEECH, 1),
-            (IndexerFlags::HALFLEECH, 2),
-            (IndexerFlags::DOUBLE_UPLOAD, 4),
-            (IndexerFlags::INTERNAL, 32),
-            (IndexerFlags::SCENE, 128),
-            (IndexerFlags::FREELEECH_75, 256),
-            (IndexerFlags::FREELEECH_25, 512),
-            (IndexerFlags::NUKED, 2048),
-        ];
-        MAP.iter()
+        RADARR_BITS
+            .iter()
             .filter(|(sonarr, _)| self.contains(*sonarr))
             .map(|(_, radarr)| radarr)
             .sum()
+    }
+
+    /// Radarr's bits back (a pushed release's); its tracker-only flags
+    /// (PTP's golden and approved, AHD's internal and user release) have no
+    /// counterpart and are dropped (D137).
+    #[must_use]
+    pub fn from_radarr_bits(bits: i32) -> Self {
+        Self(
+            RADARR_BITS
+                .iter()
+                .filter(|(_, radarr)| bits & radarr == *radarr)
+                .map(|(sonarr, _)| sonarr)
+                .sum(),
+        )
     }
 
     pub(crate) fn insert(&mut self, flag: i32) {
@@ -99,6 +116,14 @@ impl IndexerFlags {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn radarr_numbers_read_back() {
+        let flags = IndexerFlags::from_radarr_bits(1 | 8 | 128);
+        assert!(flags.contains(IndexerFlags::FREELEECH));
+        assert!(flags.contains(IndexerFlags::SCENE));
+        assert_eq!(flags.radarr_bits(), 129, "PTP golden has no counterpart");
+    }
 
     #[test]
     fn flags_read_as_radarr_numbers_them() {

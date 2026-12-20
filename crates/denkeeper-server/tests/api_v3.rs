@@ -77,6 +77,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v3/config/indexer"),
     ("get", "/api/v3/release"),
     ("post", "/api/v3/release"),
+    ("post", "/api/v3/release/push"),
     ("get", "/api/v3/history"),
     ("get", "/api/v3/history/since"),
     ("get", "/api/v3/history/movie"),
@@ -2232,6 +2233,117 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     );
     let empty = send(&app, "GET", "/api/v3/blocklist", None).await;
     assert_eq!(empty.body["totalRecords"], 0);
+
+    // Pushed releases: judged as RSS, held by the delay, grabbed once free.
+    sqlx::query("DELETE FROM movie_history")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE movie_delay_profiles SET usenet_delay = 60")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let pushed = |title: &str| {
+        json!({"title": title, "downloadUrl": format!("{downloads}/bluray.nzb"),
+               "protocol": "usenet", "publishDate": chrono::Utc::now().to_rfc3339(),
+               "indexer": "Usenet films", "size": 10_737_418_240_i64})
+    };
+    let invalid = send(
+        &app,
+        "POST",
+        "/api/v3/release/push",
+        Some(json!({"protocol": "usenet"})),
+    )
+    .await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    let held = send(
+        &app,
+        "POST",
+        "/api/v3/release/push",
+        Some(pushed("Possible.Heist.2021.1080p.BluRay.x264-PUSH")),
+    )
+    .await;
+    assert_eq!(held.status, StatusCode::OK, "{}", held.body);
+    spec.check("post", "/api/v3/release/push", held.status, &held.body);
+    assert_eq!(
+        held.body[0]["rejections"],
+        json!(["Waiting for better quality release"])
+    );
+    assert_eq!(held.body[0]["temporarilyRejected"], true);
+    assert_eq!(
+        held.body[0]["indexerId"], best["indexerId"],
+        "resolved by name"
+    );
+    let pending: Vec<(String, Option<i32>)> =
+        sqlx::query_as("SELECT reason, indexer_id FROM movie_pending_releases")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].0, "delay");
+    sqlx::query("UPDATE movie_delay_profiles SET usenet_delay = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let waiting = send(
+        &app,
+        "POST",
+        "/api/v3/release/push",
+        Some(pushed("Possible.Heist.2021.1080p.WEB-DL.DD5.1.H.264-PUSH")),
+    )
+    .await;
+    assert_eq!(
+        waiting.body[0]["rejections"],
+        json!([
+            "Release containing at least one matching movie is already pending, delaying pushed release"
+        ]),
+        "{}",
+        waiting.body
+    );
+    sqlx::query("DELETE FROM movie_pending_releases")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let grabbed = send(
+        &app,
+        "POST",
+        "/api/v3/release/push",
+        Some(pushed("Possible.Heist.2021.1080p.BluRay.x264-PUSH")),
+    )
+    .await;
+    assert_eq!(grabbed.body[0]["approved"], true, "{}", grabbed.body);
+    assert!(
+        nzb_folder
+            .path()
+            .join("Possible.Heist.2021.1080p.BluRay.x264-PUSH.nzb")
+            .exists()
+    );
+    let source: String = sqlx::query_scalar(
+        "SELECT data->>'releaseSource' FROM movie_history ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(source, "ReleasePush");
+    let unknown = send(
+        &app,
+        "POST",
+        "/api/v3/release/push",
+        Some(pushed("Some.Unknown.Film.1999.1080p.BluRay.x264-GRP")),
+    )
+    .await;
+    assert_eq!(
+        unknown.body[0]["rejections"],
+        json!(["Unknown Movie. Unable to match to existing movie in Library using release title."])
+    );
+    let unparsed = send(
+        &app,
+        "POST",
+        "/api/v3/release/push",
+        Some(pushed("garbage")),
+    )
+    .await;
+    assert_eq!(unparsed.status, StatusCode::BAD_REQUEST);
 
     let no_movie = send(&app, "GET", "/api/v3/release", None).await;
     assert_eq!(no_movie.status, StatusCode::BAD_REQUEST);

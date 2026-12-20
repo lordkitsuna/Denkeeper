@@ -71,6 +71,29 @@ fn blank(text: Option<&str>) -> bool {
 
 /// Upstream's `PostValidator` rules, with FluentValidation's messages.
 fn validate(push: &ReleasePushResource) -> Result<(DownloadProtocol, DateTime<Utc>), ApiError> {
+    validate_push(&PushFields {
+        title: push.title.as_deref(),
+        download_url: push.download_url.as_deref(),
+        magnet_url: push.magnet_url.as_deref(),
+        protocol: push.protocol.as_ref(),
+        publish_date: push.publish_date.as_ref(),
+    })
+}
+
+/// What both apps' push validators read.
+pub(crate) struct PushFields<'a> {
+    pub title: Option<&'a str>,
+    pub download_url: Option<&'a str>,
+    pub magnet_url: Option<&'a str>,
+    pub protocol: Option<&'a Value>,
+    pub publish_date: Option<&'a Value>,
+}
+
+/// Sonarr's and Radarr's push `PostValidator` rules (the same), with
+/// FluentValidation's messages: the protocol and publish date read.
+pub(crate) fn validate_push(
+    push: &PushFields<'_>,
+) -> Result<(DownloadProtocol, DateTime<Utc>), ApiError> {
     let mut failures = Vec::new();
     let not_empty = |property: &str, display: &str, attempted: Value| {
         ValidationFailure::rule(
@@ -80,13 +103,10 @@ fn validate(push: &ReleasePushResource) -> Result<(DownloadProtocol, DateTime<Ut
             attempted,
         )
     };
-    if blank(push.title.as_deref()) {
+    if blank(push.title) {
         failures.push(not_empty("Title", "Title", json!(push.title)));
     }
-    let (no_download, no_magnet) = (
-        blank(push.download_url.as_deref()),
-        blank(push.magnet_url.as_deref()),
-    );
+    let (no_download, no_magnet) = (blank(push.download_url), blank(push.magnet_url));
     if no_download && no_magnet {
         failures.push(not_empty(
             "DownloadUrl",
@@ -95,11 +115,11 @@ fn validate(push: &ReleasePushResource) -> Result<(DownloadProtocol, DateTime<Ut
         ));
         failures.push(not_empty("MagnetUrl", "Magnet Url", json!(push.magnet_url)));
     }
-    let protocol = protocol(push.protocol.as_ref());
+    let protocol = protocol(push.protocol);
     if protocol.is_none() {
         failures.push(not_empty("Protocol", "Protocol", json!(push.protocol)));
     }
-    let date = publish_date(push.publish_date.as_ref());
+    let date = publish_date(push.publish_date);
     if date.is_none() {
         failures.push(not_empty(
             "PublishDate",

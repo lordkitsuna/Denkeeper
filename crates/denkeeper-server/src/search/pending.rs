@@ -17,7 +17,8 @@ use crate::client_cache;
 use crate::search::release_search::{ReleaseDecision, Source};
 use crate::search::series_judge::SeriesJudge;
 
-/// A release as stored with a pending row.
+/// A release as stored with a pending row, the shows' or the movies'
+/// (`tmdbId` and `movieLanguages`, D137).
 #[must_use]
 pub fn release_json(release: &ReleaseInfo) -> Value {
     json!({
@@ -31,6 +32,8 @@ pub fn release_json(release: &ReleaseInfo) -> Value {
         "languages": release.languages.iter().map(|language| language.id).collect::<Vec<_>>(),
         "tvdbId": release.tvdb_id,
         "tvRageId": release.tvrage_id,
+        "tmdbId": release.tmdb_id,
+        "movieLanguages": release.movie_languages,
         "imdbId": release.imdb_id,
         "indexerFlags": release.indexer_flags.0,
         "protocol": release.protocol.as_str(),
@@ -63,8 +66,13 @@ pub fn release_from_json(value: &Value) -> Option<ReleaseInfo> {
             .collect(),
         tvdb_id: int("tvdbId").unwrap_or(0),
         tvrage_id: int("tvRageId").unwrap_or(0),
-        tmdb_id: 0,
-        movie_languages: Vec::new(),
+        tmdb_id: int("tmdbId").unwrap_or(0),
+        movie_languages: value["movieLanguages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_i64().and_then(|id| i32::try_from(id).ok()))
+            .collect(),
         imdb_id: text("imdbId"),
         indexer_flags: IndexerFlags(int("indexerFlags").unwrap_or(0)),
         protocol: match value["protocol"].as_str()? {

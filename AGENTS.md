@@ -140,7 +140,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     decision per release, Radarr's ordering), `movie_release_search.rs`
     (a movie's judge from the library, its interactive search; D134),
     `movie_grab.rs` (grabbing a movie release; D135; its judge reads the
-    movie's blocklist and history, D136).
+    movie's blocklist and history, D136), `movie_process.rs` (Radarr's
+    `ProcessDecisions`, pending releases; D137).
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
     `failed.rs` (failing a download: blocklist, history, redownload; D26),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
@@ -279,7 +280,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_routes.rs` and `radarr_routes.rs` (Radarr's `/api/v3`: movies,
     status, root folders, tags, qualities; D101),
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and
-    grab; D134, D135), `movie_history_routes.rs` and
+    grab; D134, D135), `movie_release_push.rs` (Radarr's push; D137),
+    `movie_history_routes.rs` and
     `movie_blocklist_routes.rs` (Radarr's history and blocklist; D136),
     `movie_release_profile_routes.rs` (Radarr's release profiles; the
     custom format and delay profile routes serve both libraries; D104,
@@ -443,7 +445,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     tags, alternative titles, translations; D127), `movie_match_data.rs`
     (what movie matching loads; D128), `movie_quality.rs` (movie quality
     definitions and profiles; D100), `movie_history.rs` (D135),
-    `movie_blocklist.rs` (D136).
+    `movie_blocklist.rs` (D136), `movie_pending.rs` (D137).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

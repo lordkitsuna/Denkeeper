@@ -32,7 +32,7 @@ use crate::movie_search::movie_decision::{
     stored_quality, unprocessable,
 };
 use crate::movie_search::movie_specs::{
-    Availability, LastMovieEvent, MovieDecisionSettings, MovieFacts, flag_bits,
+    Availability, ImportedGrab, LastMovieEvent, MovieDecisionSettings, MovieFacts, flag_bits,
 };
 use crate::search::release_search::{SearchMemos, memos_for};
 use crate::search::release_specs::{FreeSpace, Mode};
@@ -133,6 +133,9 @@ pub async fn load_movie(pool: &PgPool, movie_id: i32) -> Result<Option<LoadedMov
         free_space,
         blocklist,
         last_event: None,
+        delay,
+        pending: movies::movie_pending_of(pool, movie_id).await?,
+        imported_grab: imported_grab(&history),
     };
     judge.last_event = history.first().map(|event| last_event(&judge, event));
     Ok(Some(LoadedMovie {
@@ -200,6 +203,28 @@ fn last_event(judge: &MovieJudge, event: &MovieHistoryRow) -> LastMovieEvent {
         quality: as_quality_model(&quality),
         format_score,
     }
+}
+
+/// Radarr's `AlreadyImportedSpecification`'s reading of the history
+/// (newest first): the last grab, when a download of it was imported at
+/// another quality.
+fn imported_grab(history: &[MovieHistoryRow]) -> Option<ImportedGrab> {
+    let grabbed = history.iter().find(|event| event.event_type == "grabbed")?;
+    let imported = history.iter().find(|event| {
+        event.event_type == "downloadFolderImported" && event.download_id == grabbed.download_id
+    })?;
+    let quality = |event: &MovieHistoryRow| {
+        (
+            event.quality_id,
+            event.revision_version,
+            event.revision_real,
+            event.revision_is_repack,
+        )
+    };
+    (quality(grabbed) != quality(imported)).then(|| ImportedGrab {
+        title: grabbed.source_title.clone(),
+        download_id: grabbed.download_id.clone(),
+    })
 }
 
 /// The history data's `size`; 0 when absent.
@@ -387,8 +412,32 @@ pub async fn interactive_movie_search(
         settings: movie_decision_settings(pool).await?,
         now: Utc::now(),
     };
+    let judges = HashMap::from([(movie_id, movie.judge)]);
+    let (decisions, _) = decide_movie_releases(pool, releases, &context, judges).await?;
+    let mut decisions = dedupe(decisions);
+    prioritize_movies(&mut decisions, context.now);
+    Ok(decisions)
+}
+
+/// What a release's title and ids found.
+/// Radarr's `GetDecisions`: each release matched to a library movie (the
+/// searched one first) and judged as that movie, in order. `judges` holds
+/// those already loaded; the others matched are loaded and returned with
+/// them. Releases another movie's ids point to are judged as that movie,
+/// which a search then rejects as the wrong one.
+///
+/// # Errors
+/// The database's, loading a judge.
+pub async fn decide_movie_releases(
+    pool: &PgPool,
+    releases: Vec<(MovieSource, ReleaseInfo)>,
+    context: &MovieContext,
+    mut judges: HashMap<i32, MovieJudge>,
+) -> Result<(Vec<MovieDecision>, HashMap<i32, MovieJudge>), sqlx::Error> {
     let identities = movies::movie_identities(pool).await?;
-    let target = identities.iter().find(|identity| identity.id == movie_id);
+    let target = context
+        .searched_movie
+        .and_then(|id| identities.iter().find(|identity| identity.id == id));
     let matched: Vec<(MovieSource, ReleaseInfo, Matched)> = releases
         .into_iter()
         .map(|(source, release)| {
@@ -396,9 +445,6 @@ pub async fn interactive_movie_search(
             (source, release, matched)
         })
         .collect();
-    // Releases another library movie's ids point to are judged as that
-    // movie, which Radarr then rejects as the wrong one.
-    let mut judges: HashMap<i32, MovieJudge> = HashMap::from([(movie_id, movie.judge)]);
     for (_, _, matched) in &matched {
         if let Matched::Movie(_, id, _) = matched
             && !judges.contains_key(id)
@@ -410,11 +456,11 @@ pub async fn interactive_movie_search(
     let decisions = matched
         .into_iter()
         .filter_map(|(source, release, matched)| match matched {
-            Matched::Unparsed(parsed) => decide_movie(release, source, parsed, None, &context),
+            Matched::Unparsed(parsed) => decide_movie(release, source, parsed, None, context),
             Matched::Ambiguous(parsed) => Some(unprocessable(release, source, parsed)),
-            Matched::Unknown(parsed) => decide_movie(release, source, Some(parsed), None, &context),
+            Matched::Unknown(parsed) => decide_movie(release, source, Some(parsed), None, context),
             Matched::Movie(parsed, id, by) => {
-                decide_movie(release, source, Some(parsed), judges.get(&id), &context).map(
+                decide_movie(release, source, Some(parsed), judges.get(&id), context).map(
                     |mut decision| {
                         decision.match_type = Some(by);
                         decision
@@ -423,12 +469,9 @@ pub async fn interactive_movie_search(
             }
         })
         .collect();
-    let mut decisions = dedupe(decisions);
-    prioritize_movies(&mut decisions, context.now);
-    Ok(decisions)
+    Ok((decisions, judges))
 }
 
-/// What a release's title and ids found.
 enum Matched {
     /// No title parsed (what parsed, if anything).
     Unparsed(Option<ParsedMovieInfo>),
@@ -484,6 +527,46 @@ fn dedupe(decisions: Vec<MovieDecision>) -> Vec<MovieDecision> {
     kept
 }
 
+/// A movie indexer as a release's source; an indexer that can't be built
+/// gives only its name, priority and tags.
+#[must_use]
+pub fn movie_source(row: &IndexerRow) -> MovieSource {
+    let definition = &row.definition;
+    match client_cache::movie_indexer(row.id, &definition.implementation, &definition.settings) {
+        Ok(indexer) => source_of(row.id, definition, &indexer),
+        Err(_) => MovieSource {
+            id: row.id,
+            name: definition.name.clone(),
+            priority: definition.priority,
+            tags: definition.tags.clone(),
+            ..MovieSource::default()
+        },
+    }
+}
+
+fn source_of(
+    id: i32,
+    definition: &denkeeper_db::indexers::IndexerDefinition,
+    indexer: &denkeeper_indexers::Indexer,
+) -> MovieSource {
+    let torznab = indexer.flavor() == Flavor::Torznab;
+    let settings = indexer.settings();
+    MovieSource {
+        id,
+        name: definition.name.clone(),
+        priority: definition.priority,
+        tags: definition.tags.clone(),
+        minimum_seeders: torznab.then_some(settings.minimum_seeders),
+        required_flags: if torznab {
+            settings.required_flags.clone()
+        } else {
+            Vec::new()
+        },
+        multi_languages: settings.multi_languages.clone(),
+        blocked_till: None,
+    }
+}
+
 /// Every indexer at once; one failing is logged and contributes nothing.
 async fn dispatch(
     pool: &PgPool,
@@ -510,22 +593,7 @@ async fn dispatch(
                     return Vec::new();
                 }
             };
-            let torznab = indexer.flavor() == Flavor::Torznab;
-            let settings = indexer.settings();
-            let source = MovieSource {
-                id: indexer_id,
-                name: definition.name.clone(),
-                priority: definition.priority,
-                tags: definition.tags.clone(),
-                minimum_seeders: torznab.then_some(settings.minimum_seeders),
-                required_flags: if torznab {
-                    settings.required_flags.clone()
-                } else {
-                    Vec::new()
-                },
-                multi_languages: settings.multi_languages.clone(),
-                blocked_till: None,
-            };
+            let source = source_of(indexer_id, &definition, &indexer);
             let outcome = indexer
                 .search_movie(&criteria, memos.get(&indexer_id))
                 .await;

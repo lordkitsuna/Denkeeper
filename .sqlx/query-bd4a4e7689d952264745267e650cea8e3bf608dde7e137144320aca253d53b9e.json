@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, movie_id, indexer_id, title, publish_date, added, reason, release\n         FROM movie_pending_releases WHERE movie_id = $1 ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_pending_releases",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "movie_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_pending_releases",
+            "name": "movie_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "indexer_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_pending_releases",
+            "name": "indexer_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_pending_releases",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "publish_date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_pending_releases",
+            "name": "publish_date"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "added",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_pending_releases",
+            "name": "added"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_pending_releases",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "release",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "movie_pending_releases",
+            "name": "release"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bd4a4e7689d952264745267e650cea8e3bf608dde7e137144320aca253d53b9e"
+}

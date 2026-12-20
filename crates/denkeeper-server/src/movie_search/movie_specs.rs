@@ -1,10 +1,12 @@
 //! Radarr's decision engine specifications (D133), as pure functions of
 //! [`MovieFacts`] and a [`MovieSubject`]; the history and blocklist ones
-//! read what the judge loaded of them (D136). The queue, pending, delay
-//! and already-imported ones come with the movie queue (17g3c).
+//! read what the judge loaded of them (D136), the delay, pending and
+//! already-imported ones its delay profile, pending releases and history
+//! (D137). The queue's comes with the movie queue (17g4).
 
 use chrono::{DateTime, Duration, Utc};
 use denkeeper_db::client_settings::IndexerSettings;
+use denkeeper_db::profiles::DelayProfile;
 use denkeeper_parser::movie_language::MovieLanguage;
 use denkeeper_parser::quality::QualityModel;
 use denkeeper_parser::upstream_regex::{Options, UpstreamRegex};
@@ -128,6 +130,14 @@ pub struct LastMovieEvent {
     pub format_score: i32,
 }
 
+/// The movie's last grab, when a download of it was imported at another
+/// quality (Radarr's `AlreadyImportedSpecification` reads this).
+#[derive(Debug, Clone)]
+pub struct ImportedGrab {
+    pub title: String,
+    pub download_id: Option<String>,
+}
+
 /// Radarr's settings these specifications read.
 #[derive(Debug, Clone, Default)]
 pub struct MovieDecisionSettings {
@@ -158,6 +168,12 @@ pub struct JudgeFacts<'a> {
     /// The movie folder's free space; `None` when unknown or unchecked.
     pub free_space: Option<FreeSpace>,
     pub last_event: Option<&'a LastMovieEvent>,
+    pub delay: &'a DelayProfile,
+    /// The publish date of the movie's oldest pending release.
+    pub oldest_pending: Option<DateTime<Utc>>,
+    /// The movie has a pending release.
+    pub has_pending: bool,
+    pub imported_grab: Option<&'a ImportedGrab>,
 }
 
 /// The indexer a release came from.
@@ -196,6 +212,9 @@ pub struct MovieSubject<'a> {
     pub source: &'a MovieSourceFacts<'a>,
     /// The movie's blocklist holds it (Radarr's `Blocklisted`).
     pub blocklisted: bool,
+    /// Pushed through the API (judged as RSS, Radarr's `ReleasePush`).
+    pub pushed: bool,
+    pub info_hash: Option<&'a str>,
     pub now: DateTime<Utc>,
 }
 
@@ -225,6 +244,7 @@ pub fn movie_rejections(
     let mut permanent: Vec<Failure> = Vec::new();
     let mut temporary: Vec<Failure> = Vec::new();
     permanent.extend(acceptable_size(facts, subject));
+    permanent.extend(already_imported(facts, subject));
     temporary.extend(blocked_indexer(subject));
     permanent.extend(blocklist(subject));
     permanent.extend(custom_format_allowed(facts, subject));
@@ -241,9 +261,11 @@ pub fn movie_rejections(
     permanent.extend(required_indexer_flags(subject));
     permanent.extend(retention(facts, subject));
     permanent.extend(availability(facts, subject));
+    temporary.extend(delay(facts, subject));
     permanent.extend(history(facts, subject));
     permanent.extend(indexer_tag(facts, subject));
     permanent.extend(monitored_movie(facts, subject));
+    temporary.extend(pending(facts, subject));
     permanent.extend(proper(facts, subject));
     permanent.extend(wrong_movie(facts, subject));
     permanent.extend(torrent_seeding(subject));
@@ -807,6 +829,102 @@ fn upgrade_disk(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Fa
     })
 }
 
+/// Radarr's `AlreadyImportedSpecification` (completed download handling
+/// is always on): with a file, the release of a grab imported at another
+/// quality isn't grabbed again, by hash or by title.
+fn already_imported(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
+    facts.file?;
+    let grab = facts.imported_grab?;
+    if !subject.usenet
+        && let Some(hash) = subject.info_hash
+        && grab.download_id.as_deref() == Some(hash.to_uppercase().as_str())
+    {
+        return Some((
+            "alreadyImportedSameHash",
+            "Has same torrent hash as a grabbed and imported release".to_owned(),
+        ));
+    }
+    (subject.title.to_lowercase() == grab.title.to_lowercase()).then(|| {
+        (
+            "alreadyImportedSameName",
+            "Has same release name as a grabbed and imported release".to_owned(),
+        )
+    })
+}
+
+/// Radarr's `DelaySpecification`: not for searches the user started. A
+/// release waits out its protocol's delay unless it's a better revision of
+/// the file, the profile's best quality or scored above the minimum (on the
+/// preferred protocol), or the movie's oldest pending release has waited
+/// longer.
+fn delay(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
+    if subject.user_invoked() {
+        return None;
+    }
+    let profile = facts.delay;
+    let protocol = if subject.usenet { "usenet" } else { "torrent" };
+    let seconds = i64::from(profile.delay_for(protocol)) * 60;
+    if seconds == 0 {
+        return None;
+    }
+    let preferred = protocol == profile.preferred_protocol;
+    let quality_profile = facts.profile;
+    if preferred
+        && let Some(file) = facts.file
+        && quality_profile
+            .is_upgradable(
+                file_scored(file),
+                release_scored(subject),
+                facts.settings.propers,
+            )
+            .is_ok()
+        && is_revision_upgrade(&file.quality, subject.quality)
+    {
+        return None;
+    }
+    if profile.bypass_if_highest_quality
+        && preferred
+        && quality_profile.last_allowed_quality().is_some_and(|best| {
+            quality_profile.compare_qualities(subject.quality.quality.id, best.id, false)
+                != std::cmp::Ordering::Less
+        })
+    {
+        return None;
+    }
+    if profile.bypass_if_above_custom_format_score
+        && preferred
+        && subject.format_score >= profile.minimum_custom_format_score
+    {
+        return None;
+    }
+    if facts
+        .oldest_pending
+        .is_some_and(|published| (subject.now - published).num_seconds() > seconds)
+    {
+        return None;
+    }
+    ((subject.now - subject.publish_date).num_seconds() < seconds).then(|| {
+        (
+            "minimumAgeDelay",
+            "Waiting for better quality release".to_owned(),
+        )
+    })
+}
+
+/// Radarr's `PendingSpecification`: a pushed release, or an automatic
+/// search's, waits while the movie has one pending.
+fn pending(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
+    let rss = subject.mode == Mode::Rss && !subject.pushed;
+    if rss || subject.user_invoked() || !facts.has_pending {
+        return None;
+    }
+    Some((
+        "minimumAgeDelayPushed",
+        "Release containing at least one matching movie is already pending, delaying pushed release"
+            .to_owned(),
+    ))
+}
+
 /// Radarr's `BlocklistSpecification`.
 fn blocklist(subject: &MovieSubject<'_>) -> Option<Failure> {
     subject
@@ -913,7 +1031,7 @@ fn free_space(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Fail
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use chrono::TimeZone;
     use denkeeper_parser::movie_quality::MovieQuality as Q;
@@ -995,6 +1113,13 @@ mod tests {
         required_flags: Vec<i32>,
         last_event: Option<LastMovieEvent>,
         blocklisted: bool,
+        delay: DelayProfile,
+        oldest_pending: Option<DateTime<Utc>>,
+        has_pending: bool,
+        imported_grab: Option<ImportedGrab>,
+        pushed: bool,
+        age_hours: i64,
+        info_hash: Option<String>,
     }
 
     impl Case {
@@ -1016,6 +1141,13 @@ mod tests {
                 required_flags: Vec::new(),
                 last_event: None,
                 blocklisted: false,
+                delay: no_delay(),
+                oldest_pending: None,
+                has_pending: false,
+                imported_grab: None,
+                pushed: false,
+                age_hours: 0,
+                info_hash: None,
             }
         }
 
@@ -1044,13 +1176,17 @@ mod tests {
                 settings: &self.settings,
                 free_space: None,
                 last_event: self.last_event.as_ref(),
+                delay: &self.delay,
+                oldest_pending: self.oldest_pending,
+                has_pending: self.has_pending,
+                imported_grab: self.imported_grab.as_ref(),
             };
             let subject = MovieSubject {
                 mode: self.mode,
                 searched_movie: None,
                 title: &self.title,
                 size: self.size,
-                publish_date: now(),
+                publish_date: now() - Duration::hours(self.age_hours),
                 usenet: false,
                 seeders: None,
                 indexer_flags: self.flags,
@@ -1062,6 +1198,8 @@ mod tests {
                 format_score: 0,
                 source: &source,
                 blocklisted: self.blocklisted,
+                pushed: self.pushed,
+                info_hash: self.info_hash.as_deref(),
                 now: now(),
             };
             let (mut permanent, temporary) = movie_rejections(&facts, &subject);
@@ -1152,6 +1290,92 @@ mod tests {
         case.last_event = Some(grab(2, Q::BLURAY_1080P));
         case.mode = Mode::Interactive;
         assert!(case.rejections().is_empty(), "searches skip it");
+    }
+
+    /// Delay profile 1 as created: no delay, usenet preferred.
+    pub(crate) fn no_delay() -> DelayProfile {
+        DelayProfile {
+            id: 1,
+            enable_usenet: true,
+            enable_torrent: true,
+            preferred_protocol: "usenet".to_owned(),
+            usenet_delay: 0,
+            torrent_delay: 0,
+            order: i32::MAX,
+            bypass_if_highest_quality: false,
+            bypass_if_above_custom_format_score: false,
+            minimum_custom_format_score: 0,
+            tags: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_delay_holds_a_release_until_its_age() {
+        let mut case = Case::new();
+        case.delay.torrent_delay = 120;
+        case.age_hours = 1;
+        assert_eq!(case.rejections(), ["minimumAgeDelay"]);
+        assert_eq!(case.failures()[0].1, "Waiting for better quality release");
+        case.age_hours = 3;
+        assert!(case.rejections().is_empty(), "old enough");
+        case.age_hours = 1;
+        case.oldest_pending = Some(now() - Duration::hours(3));
+        assert!(case.rejections().is_empty(), "the oldest pending waited");
+        case.oldest_pending = None;
+        case.mode = Mode::Interactive;
+        assert!(case.rejections().is_empty(), "the user searched");
+        case.mode = Mode::Rss;
+        case.delay.preferred_protocol = "torrent".to_owned();
+        case.delay.bypass_if_highest_quality = true;
+        let best = case.profile.last_allowed_quality().unwrap().id;
+        case.quality = model(Q::find_by_id(best).unwrap(), 1, false);
+        assert!(
+            case.rejections().is_empty(),
+            "the profile's best on the preferred protocol"
+        );
+    }
+
+    #[test]
+    fn a_push_waits_for_the_movies_pending_release() {
+        let mut case = Case::new();
+        case.has_pending = true;
+        assert!(case.rejections().is_empty(), "RSS sync doesn't");
+        case.pushed = true;
+        assert_eq!(case.rejections(), ["minimumAgeDelayPushed"]);
+        case.pushed = false;
+        case.mode = Mode::Search {
+            monitored_only: true,
+            user_invoked: false,
+        };
+        assert_eq!(case.rejections(), ["minimumAgeDelayPushed"]);
+        case.mode = Mode::Interactive;
+        assert!(case.rejections().is_empty());
+    }
+
+    #[test]
+    fn an_imported_grab_is_not_grabbed_again() {
+        let mut case = Case::new();
+        case.quality = model(Q::BLURAY_1080P, 2, false);
+        case.imported_grab = Some(ImportedGrab {
+            title: case.title.to_uppercase(),
+            download_id: Some("ABCDEF".to_owned()),
+        });
+        assert!(case.rejections().is_empty(), "no file, no check");
+        case.file = Some(MovieFileFacts {
+            quality: model(Q::BLURAY_1080P, 1, false),
+            format_names: Vec::new(),
+            format_score: 0,
+            release_group: None,
+            date_added: now(),
+        });
+        assert!(
+            case.rejections().contains(&"alreadyImportedSameName"),
+            "{:?}",
+            case.rejections()
+        );
+        case.title = "Another.Name.2020.1080p.BluRay.x264-GROUP".to_owned();
+        case.info_hash = Some("abcdef".to_owned());
+        assert!(case.rejections().contains(&"alreadyImportedSameHash"));
     }
 
     #[test]

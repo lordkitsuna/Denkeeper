@@ -1779,3 +1779,14 @@ libraries, fixing the shows' NZB comparison. Tests: the comparer's
 cases, the specifications, and the grabbed movie's history, a
 blocklisted release rejected, listed and removed through the API.
 
+## 2026-12-20: Pending and pushed movie releases
+Step 17g3c (D137). denkeeper-db: migration 63 (`movie_pending_releases`),
+`movie_pending.rs`. denkeeper-indexers: `IndexerFlags::from_radarr_bits`.
+denkeeper-server: `movie_search/movie_process.rs` (Radarr's
+`ProcessDecisions`, holding and dropping pending releases); the Delay,
+Pending and AlreadyImported specifications; `decide_movie_releases`
+shared by the search and push; `movie_source`; the shows' push
+validator shared; `POST /api/v3/release/push`. Tests: the
+specifications' cases, and pushes held by the delay, kept waiting by a
+pending release, grabbed once free, unknown and unparsed.
+

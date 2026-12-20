@@ -5,7 +5,8 @@
 use std::cmp::Ordering;
 
 use chrono::{DateTime, Utc};
-use denkeeper_db::movies::MovieBlocklistRow;
+use denkeeper_db::movies::{MovieBlocklistRow, MoviePendingRelease};
+use denkeeper_db::profiles::DelayProfile;
 use denkeeper_indexers::{DownloadProtocol, ReleaseInfo};
 use denkeeper_matching::find_movie::MovieMatchType;
 use denkeeper_parser::movie_quality::MovieQuality;
@@ -20,7 +21,7 @@ use denkeeper_profiles::upgradable::ProperDownloadTypes;
 
 use crate::movie_search::movie_languages::{LanguageMovie, release_languages};
 use crate::movie_search::movie_specs::{
-    JudgeFacts, LastMovieEvent, MovieDecisionSettings, MovieFacts, MovieFileFacts,
+    ImportedGrab, JudgeFacts, LastMovieEvent, MovieDecisionSettings, MovieFacts, MovieFileFacts,
     MovieSourceFacts, MovieSubject, movie_rejections,
 };
 use crate::search::release_comparer::{Recorded, blocklisted};
@@ -47,6 +48,11 @@ pub struct MovieJudge {
     pub free_space: Option<FreeSpace>,
     pub blocklist: Vec<MovieBlocklistRow>,
     pub last_event: Option<LastMovieEvent>,
+    /// The delay profile for the movie's tags.
+    pub delay: DelayProfile,
+    /// The movie's pending releases.
+    pub pending: Vec<MoviePendingRelease>,
+    pub imported_grab: Option<ImportedGrab>,
 }
 
 impl MovieJudge {
@@ -355,6 +361,14 @@ pub fn decide_movie(
         settings: &context.settings,
         free_space: judge.free_space,
         last_event: judge.last_event.as_ref(),
+        delay: &judge.delay,
+        oldest_pending: judge
+            .pending
+            .iter()
+            .map(|pending| pending.publish_date)
+            .min(),
+        has_pending: !judge.pending.is_empty(),
+        imported_grab: judge.imported_grab.as_ref(),
     };
     let blocklisted = judge.blocklisted(&decision.release, &decision.source.name);
     let subject = MovieSubject {
@@ -374,6 +388,12 @@ pub fn decide_movie(
         format_score: custom_format_score,
         source: &source_facts,
         blocklisted,
+        pushed: context.pushed,
+        info_hash: decision
+            .release
+            .info_hash
+            .as_deref()
+            .filter(|hash| !hash.trim().is_empty()),
         now: context.now,
     };
     let (permanent, temporary) = movie_rejections(&facts, &subject);
@@ -654,6 +674,9 @@ mod tests {
             free_space: None,
             blocklist: Vec::new(),
             last_event: None,
+            delay: crate::movie_search::movie_specs::tests::no_delay(),
+            pending: Vec::new(),
+            imported_grab: None,
         }
     }
 
