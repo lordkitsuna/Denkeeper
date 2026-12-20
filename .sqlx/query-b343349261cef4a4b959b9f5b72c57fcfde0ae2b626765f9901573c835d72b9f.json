@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO auto_tag_tags (auto_tag_id, tag_id) SELECT $1, unnest($2::int4[])\n         ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b343349261cef4a4b959b9f5b72c57fcfde0ae2b626765f9901573c835d72b9f"
+}

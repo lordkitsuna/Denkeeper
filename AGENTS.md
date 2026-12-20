@@ -95,6 +95,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     tracks them in `extra_files`; D71), and the Roksbox, WDTV and Plex
     consumers' files (`other_consumers.rs`; D91).
   - `src/upstream_hash.rs`: upstream's `GetHashInt31` ids.
+  - `src/auto_tagging/`: auto tagging (D122): `rules.rs` (upstream's
+    conditions, validators, `GetTagChanges`), `apply.rs` (the rules on
+    stored series, after refreshes and edits), `countries.rs` (ISO
+    3166-1 alpha-2 to alpha-3).
   - `src/lifecycle.rs`: the stop switch the API's shutdown and restart flip
     (D59).
   - `src/client_cache.rs`: download clients and indexers kept per id until
@@ -252,6 +256,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `media_cover_routes.rs` (`/mediacover`; D67),
     `backup_routes.rs` (`/system/backup`, restore; D60, D61),
     `custom_filter_routes.rs` (`/customfilter`; D110),
+    `auto_tagging_routes.rs` (`/autotagging`; D122),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`
@@ -393,7 +398,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     client settings rows (D53); `src/custom_filter.rs`: saved filters
     (D110); `src/auth.rs`: UI
     accounts, sessions and sign-in settings (D29).
-  - `src/library/`: tags (`tag.rs`), series, episodes (content without numbers; the
+  - `src/library/`: tags (`tag.rs`), auto tagging rules (`auto_tag.rs`, D122), series, episodes (content without numbers; the
     `display_*`, `episode_file_id` and `episode_file_quality_id` columns
     are trigger-kept copies, migrations 19 and 22; `season_statistics` and `ordering_statistics` are
     trigger-kept too, migration 21), orderings and their entries, episode files and coverage,

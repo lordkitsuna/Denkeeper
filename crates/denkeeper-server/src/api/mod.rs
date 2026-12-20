@@ -5,6 +5,7 @@ mod api_error;
 mod api_info;
 mod api_key;
 mod api_state;
+mod auto_tagging_routes;
 pub(crate) mod backup_routes;
 mod blocklist_routes;
 mod calendar_feed;

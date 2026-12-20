@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH removed AS (\n            DELETE FROM series_tags\n            WHERE series_id = $1 AND tag_id = ANY($3) AND NOT tag_id = ANY($2)\n            RETURNING 1\n        ), added AS (\n            INSERT INTO series_tags (series_id, tag_id)\n            SELECT $1, tag FROM unnest($2::int4[]) AS tag\n            WHERE EXISTS (SELECT 1 FROM series WHERE id = $1)\n              AND EXISTS (SELECT 1 FROM tags WHERE id = tag)\n            ON CONFLICT DO NOTHING\n            RETURNING 1\n        )\n        SELECT (SELECT count(*) FROM removed) + (SELECT count(*) FROM added) AS \"changed!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "changed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "402b798e092c076fc62f6cc98103f4c6bf0dc09a364358d4d7fc3dec3300752c"
+}

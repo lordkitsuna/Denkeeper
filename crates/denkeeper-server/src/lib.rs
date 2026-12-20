@@ -3,6 +3,7 @@
 pub mod api;
 pub mod app;
 pub mod app_state;
+pub mod auto_tagging;
 pub mod backup;
 pub mod backup_restore;
 pub mod client_cache;

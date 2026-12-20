@@ -1604,3 +1604,14 @@ Step 18g1 (D121): `ui/tag_settings_page.rs`, `settings_tags.html`, the
 sidebar and settings index entries. Unit test for the count labels; UI
 test: no tags, the cards' counts and details, deleting refused in use
 and done when unused.
+
+## 2026-12-18: Auto tagging
+Step 18g2a (D122): migration 55 (`auto_tags`, `auto_tag_tags`),
+`library/auto_tag.rs`, `auto_tagging/` (`rules.rs`, `apply.rs`,
+`countries.rs` generated from iso-codes' `iso_3166-1.json`),
+`api/auto_tagging_routes.rs`, the hooks in the refresh command and the
+series PUTs, `autoTagIds` in tag details. Unit tests for the
+conditions, groups, changes, validators and stored fields; API test:
+schema, validation, create, list, get, update, delete, series edits
+adding and removing tags, the tag's details and its delete refused.
+The refresh hook has no test: the API tests stub `RefreshSeries`.

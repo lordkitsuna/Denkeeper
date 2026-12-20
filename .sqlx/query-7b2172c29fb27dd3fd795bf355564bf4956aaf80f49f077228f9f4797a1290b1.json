@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT t.id, t.label,\n               array(SELECT delay_profile_id FROM delay_profile_tags x WHERE x.tag_id = t.id\n                     ORDER BY 1) AS \"delay_profile_ids!\",\n               array(SELECT release_profile_id FROM release_profile_tags x\n                     WHERE x.tag_id = t.id AND NOT x.excluded ORDER BY 1)\n                 AS \"release_profile_ids!\",\n               array(SELECT release_profile_id FROM release_profile_tags x\n                     WHERE x.tag_id = t.id AND x.excluded ORDER BY 1)\n                 AS \"excluded_release_profile_ids!\",\n               array(SELECT connection_id FROM connection_tags x WHERE x.tag_id = t.id\n                     ORDER BY 1) AS \"connection_ids!\",\n               array(SELECT import_list_id FROM import_list_tags x WHERE x.tag_id = t.id\n                     ORDER BY 1) AS \"import_list_ids!\",\n               array(SELECT indexer_id FROM indexer_tags x WHERE x.tag_id = t.id\n                     ORDER BY 1) AS \"indexer_ids!\",\n               array(SELECT download_client_id FROM download_client_tags x WHERE x.tag_id = t.id\n                     ORDER BY 1) AS \"download_client_ids!\",\n               array(SELECT series_id FROM series_tags x WHERE x.tag_id = t.id\n                     ORDER BY 1) AS \"series_ids!\",\n               array(SELECT movie_id FROM movie_tags x WHERE x.tag_id = t.id\n                     ORDER BY 1) AS \"movie_ids!\",\n               array(SELECT delay_profile_id FROM movie_delay_profile_tags x\n                     WHERE x.tag_id = t.id ORDER BY 1) AS \"movie_delay_profile_ids!\",\n               array(SELECT release_profile_id FROM movie_release_profile_tags x\n                     WHERE x.tag_id = t.id ORDER BY 1) AS \"movie_release_profile_ids!\"\n        FROM tags t ORDER BY t.id\n        ",
+  "query": "\n        SELECT t.id, t.label,\n               array(SELECT delay_profile_id FROM delay_profile_tags x WHERE x.tag_id = t.id\n                     ORDER BY 1) AS \"delay_profile_ids!\",\n               array(SELECT release_profile_id FROM release_profile_tags x\n                     WHERE x.tag_id = t.id AND NOT x.excluded ORDER BY 1)\n                 AS \"release_profile_ids!\",\n               array(SELECT release_profile_id FROM release_profile_tags x\n                     WHERE x.tag_id = t.id AND x.excluded ORDER BY 1)\n                 AS \"excluded_release_profile_ids!\",\n               array(SELECT connection_id FROM connection_tags x WHERE x.tag_id = t.id\n                     ORDER BY 1) AS \"connection_ids!\",\n               array(SELECT import_list_id FROM import_list_tags x WHERE x.tag_id = t.id\n                     ORDER BY 1) AS \"import_list_ids!\",\n               array(SELECT indexer_id FROM indexer_tags x WHERE x.tag_id = t.id\n                     ORDER BY 1) AS \"indexer_ids!\",\n               array(SELECT download_client_id FROM download_client_tags x WHERE x.tag_id = t.id\n                     ORDER BY 1) AS \"download_client_ids!\",\n               array(SELECT series_id FROM series_tags x WHERE x.tag_id = t.id\n                     ORDER BY 1) AS \"series_ids!\",\n               array(SELECT movie_id FROM movie_tags x WHERE x.tag_id = t.id\n                     ORDER BY 1) AS \"movie_ids!\",\n               array(SELECT delay_profile_id FROM movie_delay_profile_tags x\n                     WHERE x.tag_id = t.id ORDER BY 1) AS \"movie_delay_profile_ids!\",\n               array(SELECT release_profile_id FROM movie_release_profile_tags x\n                     WHERE x.tag_id = t.id ORDER BY 1) AS \"movie_release_profile_ids!\",\n               array(SELECT auto_tag_id FROM auto_tag_tags x WHERE x.tag_id = t.id\n                     ORDER BY 1) AS \"auto_tag_ids!\"\n        FROM tags t ORDER BY t.id\n        ",
   "describe": {
     "columns": [
       {
@@ -90,6 +90,12 @@
         "name": "movie_release_profile_ids!",
         "type_info": "Int4Array",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "auto_tag_ids!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -108,8 +114,9 @@
       null,
       null,
       null,
+      null,
       null
     ]
   },
-  "hash": "7ae1b76f42b6b6dfda4491e1b139bba31ff93a768124cf556955ddf571a2c932"
+  "hash": "7b2172c29fb27dd3fd795bf355564bf4956aaf80f49f077228f9f4797a1290b1"
 }
