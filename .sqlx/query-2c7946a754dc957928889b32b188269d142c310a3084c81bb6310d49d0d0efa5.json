@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO logs.events (time, level, logger, message)\n         SELECT * FROM unnest($1::timestamptz[], $2::text[], $3::text[], $4::text[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TimestamptzArray",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2c7946a754dc957928889b32b188269d142c310a3084c81bb6310d49d0d0efa5"
+}

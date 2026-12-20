@@ -230,6 +230,7 @@ pub fn router(state: ApiState) -> Router {
             routing::get(wanted_routes::episode),
         )
         .route("/api/v5/wanted/cutoff", routing::get(wanted_routes::cutoff))
+        .route("/api/v5/log", routing::get(log_routes::events))
         .route("/api/v5/log/file", routing::get(log_routes::list))
         .route(
             "/api/v5/log/file/{filename}",

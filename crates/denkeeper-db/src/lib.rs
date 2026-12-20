@@ -14,6 +14,7 @@ pub mod host_settings;
 pub mod import_lists;
 pub mod indexers;
 pub mod library;
+pub mod log_events;
 pub mod metadata;
 pub mod movies;
 pub mod naming_settings;

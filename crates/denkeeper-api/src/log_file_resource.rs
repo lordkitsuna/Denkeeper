@@ -15,3 +15,16 @@ pub struct LogFileResource {
     pub contents_url: String,
     pub download_url: String,
 }
+
+/// Upstream's `LogResource`: one event of the database log (D124).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogResource {
+    pub id: i64,
+    pub time: DateTime<Utc>,
+    pub exception: Option<String>,
+    pub exception_type: Option<String>,
+    pub level: String,
+    pub logger: String,
+    pub message: String,
+}

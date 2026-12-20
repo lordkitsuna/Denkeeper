@@ -1,14 +1,74 @@
-//! `/api/v5/log/file` (upstream's `Logs/LogFileController.cs`): the log
-//! files, archived days included under their original names (D33).
+//! `/api/v5/log` (upstream's `Logs/LogController.cs`): the database log
+//! (D124); `/api/v5/log/file` (`LogFileController.cs`): the log files,
+//! archived days included under their original names (D33).
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
-use denkeeper_api::LogFileResource;
+use denkeeper_api::{LogFileResource, LogResource, PagingResource};
+use denkeeper_db::log_events;
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::query::Query;
+
+/// Upstream's `level` filter: that level and the ones above it. Unknown
+/// or absent: every event.
+fn levels_from(level: Option<&str>) -> &'static [&'static str] {
+    const ORDER: [&str; 6] = ["fatal", "error", "warn", "info", "debug", "trace"];
+    match level.map(str::trim) {
+        Some(level) => ORDER
+            .iter()
+            .position(|known| *known == level)
+            .map_or(&[], |index| &ORDER[..=index]),
+        None => &[],
+    }
+}
+
+/// Paged events, newest first unless `sortDirection=ascending`. Upstream
+/// sorts `time` by id, the order events were written in, and so does
+/// this; the answer's `sortKey` is `time`.
+pub async fn events(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<PagingResource<LogResource>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let page = query.int("page")?.unwrap_or(1).max(1);
+    let page_size = query.int("pageSize")?.unwrap_or(10).max(1);
+    let ascending = query
+        .text("sortDirection")
+        .is_some_and(|direction| direction.trim().eq_ignore_ascii_case("ascending"));
+    let levels = levels_from(query.text("level"));
+    let total = log_events::log_event_count(&api.pool, levels).await?;
+    let rows = log_events::log_event_page(
+        &api.pool,
+        levels,
+        ascending,
+        i64::from(page_size),
+        i64::from(page - 1) * i64::from(page_size),
+    )
+    .await?;
+    Ok(Json(PagingResource {
+        page,
+        page_size,
+        sort_key: Some("time".to_owned()),
+        sort_direction: if ascending { "ascending" } else { "descending" }.to_owned(),
+        total_records: i32::try_from(total).unwrap_or(i32::MAX),
+        records: rows
+            .into_iter()
+            .map(|row| LogResource {
+                id: row.id,
+                time: row.time,
+                exception: row.exception,
+                exception_type: row.exception_type,
+                level: row.level,
+                logger: row.logger,
+                message: row.message,
+            })
+            .collect(),
+    }))
+}
 
 /// Newest first, as upstream; empty when log files are off.
 pub async fn list(State(api): State<ApiState>) -> Result<Json<Vec<LogFileResource>>, ApiError> {

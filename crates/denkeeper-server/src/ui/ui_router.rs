@@ -17,6 +17,7 @@ use crate::ui::cleanup_page;
 use crate::ui::custom_format_pages;
 use crate::ui::delay_profile_pages;
 use crate::ui::episode_details_page;
+use crate::ui::events_page;
 use crate::ui::exclusion_pages;
 use crate::ui::import_page;
 use crate::ui::interactive_search_page;
@@ -78,6 +79,7 @@ const BUILT: &[&str] = &[
     "/system/status",
     "/system/tasks",
     "/system/backup",
+    "/system/events",
     "/calendar",
     "/system/logs/files",
 ];
@@ -412,6 +414,8 @@ pub fn router(ui: UiState) -> Router {
             "/settings/connect/{id}/delete",
             routing::post(provider_pages::delete_connection),
         )
+        .route("/system/events", routing::get(events_page::page))
+        .route("/system/events/clear", routing::post(events_page::clear))
         .route("/settings/tags", routing::get(tag_settings_page::page))
         .route(
             "/settings/tags/{id}/delete",

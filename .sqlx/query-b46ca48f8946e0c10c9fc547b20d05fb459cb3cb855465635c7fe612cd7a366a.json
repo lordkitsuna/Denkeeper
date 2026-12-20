@@ -1,0 +1,103 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, time, level, logger, message, exception, exception_type\n           FROM logs.events\n           WHERE cardinality($1::text[]) = 0 OR level = ANY($1)\n           ORDER BY CASE WHEN $2 THEN id END ASC, CASE WHEN NOT $2 THEN id END DESC\n           LIMIT $3 OFFSET $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "logs.events",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "time",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "logs.events",
+            "name": "time"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "level",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "logs.events",
+            "name": "level"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "logger",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "logs.events",
+            "name": "logger"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "logs.events",
+            "name": "message"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "exception",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "logs.events",
+            "name": "exception"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "exception_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "logs.events",
+            "name": "exception_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Bool",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "b46ca48f8946e0c10c9fc547b20d05fb459cb3cb855465635c7fe612cd7a366a"
+}
