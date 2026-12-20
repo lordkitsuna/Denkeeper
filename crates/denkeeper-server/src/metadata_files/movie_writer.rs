@@ -1,8 +1,8 @@
-//! Writing the movies' enabled Kodi consumer's files (Radarr's
-//! `MetadataService`; D149) and keeping them in `movie_extra_files` with
-//! `kind = 'metadata'`, so an unchanged NFO isn't written again and a
-//! movie file's NFO follows its renames. A file that can't be written is
-//! logged and left; only database errors stop the work.
+//! Writing the movies' enabled metadata consumers' files (Radarr's
+//! `MetadataService`; D149, D150) and keeping them in `movie_extra_files`
+//! with `kind = 'metadata'`, so an unchanged file isn't written again and
+//! a movie file's metadata follows its renames. A file that can't be
+//! written is logged and left; only database errors stop the work.
 
 use std::path::{Path, PathBuf};
 
@@ -12,49 +12,47 @@ use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_parser::movie_language::{MovieIsoLanguage, MovieLanguage};
 use denkeeper_profiles::Library;
 
-use super::movie_kodi::{
-    self, MovieKodiSettings, NfoCredit, NfoMovie, movie_image_names, movie_nfo, nfo_name,
-};
+use super::movie_consumers::{MOVIE_IMAGE, MOVIE_METADATA, MovieConsumer};
+use super::movie_kodi::{self, NfoCredit, NfoMovie};
 use super::writer::{hash, write_file};
 
-/// Radarr's consumer class name, the files' `consumer`.
-const CONSUMER: &str = "XbmcMetadata";
-/// Radarr's `MetadataType` names, as stored.
-const MOVIE_METADATA: &str = "MovieMetadata";
-const MOVIE_IMAGE: &str = "MovieImage";
-
-/// The movies' Kodi consumer's settings, and whether it is on; `None`
-/// without one.
-async fn kodi(pool: &PgPool) -> Result<Option<(MovieKodiSettings, bool)>, sqlx::Error> {
+/// The movies' consumers with whether each is on.
+async fn consumers(pool: &PgPool) -> Result<Vec<(MovieConsumer, bool)>, sqlx::Error> {
     Ok(metadata::metadata_consumers(pool, Library::Movies)
         .await?
         .into_iter()
-        .find(|row| row.definition.implementation == CONSUMER)
-        .map(|row| {
-            (
-                MovieKodiSettings::from_settings(&row.definition.settings),
-                row.definition.enable,
-            )
-        }))
+        .filter_map(|row| {
+            MovieConsumer::from_settings(&row.definition.implementation, &row.definition.settings)
+                .map(|consumer| (consumer, row.definition.enable))
+        })
+        .collect())
 }
 
 /// Everything the files are written from, read once.
 struct Context {
-    settings: MovieKodiSettings,
+    /// The enabled consumers.
+    consumers: Vec<MovieConsumer>,
     movie: MovieRow,
     folder: PathBuf,
+    /// What the metadata files say.
+    facts: NfoMovie,
     /// The movie's extra files of every kind: metadata rows to compare,
     /// other rows that may stand where a metadata file goes.
     extras: Vec<MovieExtraFile>,
     recycle_bin: String,
 }
 
-/// The context when the Kodi consumer is on and the movie and its folder
-/// are there (Radarr skips a movie whose folder is missing).
+/// The context when a consumer is on and the movie and its folder are
+/// there (Radarr skips a movie whose folder is missing).
 async fn load(pool: &PgPool, movie_id: i32) -> Result<Option<Context>, sqlx::Error> {
-    let Some((settings, true)) = kodi(pool).await? else {
+    let consumers: Vec<MovieConsumer> = consumers(pool)
+        .await?
+        .into_iter()
+        .filter_map(|(consumer, enabled)| enabled.then_some(consumer))
+        .collect();
+    if consumers.is_empty() {
         return Ok(None);
-    };
+    }
     let Some(movie) = movies::movie(pool, movie_id).await? else {
         return Ok(None);
     };
@@ -70,18 +68,20 @@ async fn load(pool: &PgPool, movie_id: i32) -> Result<Option<Context>, sqlx::Err
     let recycle_bin = crate::media_settings::media_management(pool)
         .await?
         .recycle_bin;
+    let facts = facts(pool, &movie, &consumers).await?;
     Ok(Some(Context {
-        settings,
+        consumers,
         movie,
         folder,
+        facts,
         extras,
         recycle_bin,
     }))
 }
 
-fn is_kodi(extra: &MovieExtraFile, metadata_type: &str) -> bool {
+fn is_consumers(extra: &MovieExtraFile, consumer: MovieConsumer, metadata_type: &str) -> bool {
     extra.kind == "metadata"
-        && extra.consumer.as_deref() == Some(CONSUMER)
+        && extra.consumer.as_deref() == Some(consumer.class())
         && extra.metadata_type.as_deref() == Some(metadata_type)
 }
 
@@ -118,9 +118,12 @@ pub async fn write_movie(pool: &PgPool, movie_id: i32) -> Result<(), sqlx::Error
         return Ok(());
     };
     clean(pool, &mut context).await?;
-    movie_images(pool, &mut context).await?;
-    for file in movies::movie_files(pool, Some(&[movie_id]), None).await? {
-        movie_metadata(pool, &mut context, &file, false).await?;
+    let files = movies::movie_files(pool, Some(&[movie_id]), None).await?;
+    for consumer in context.consumers.clone() {
+        movie_images(pool, &mut context, consumer).await?;
+        for file in &files {
+            movie_metadata(pool, &mut context, consumer, file, false).await?;
+        }
     }
     Ok(())
 }
@@ -135,7 +138,10 @@ pub async fn write_movie_images(pool: &PgPool, movie_id: i32) -> Result<(), sqlx
         return Ok(());
     };
     clean(pool, &mut context).await?;
-    movie_images(pool, &mut context).await
+    for consumer in context.consumers.clone() {
+        movie_images(pool, &mut context, consumer).await?;
+    }
+    Ok(())
 }
 
 /// Radarr's `CreateAfterMovieImport`: the imported file's NFO, written
@@ -153,21 +159,24 @@ pub async fn write_imported_movie(
     let Some(mut context) = load(pool, movie_id).await? else {
         return Ok(());
     };
-    if made_folder {
-        movie_images(pool, &mut context).await?;
-    }
-    if let Some(file) = movies::movie_files(pool, None, Some(&[movie_file_id]))
+    let file = movies::movie_files(pool, None, Some(&[movie_file_id]))
         .await?
         .into_iter()
-        .next()
-    {
-        movie_metadata(pool, &mut context, &file, true).await?;
+        .next();
+    for consumer in context.consumers.clone() {
+        if made_folder {
+            movie_images(pool, &mut context, consumer).await?;
+        }
+        if let Some(file) = &file {
+            movie_metadata(pool, &mut context, consumer, file, true).await?;
+        }
     }
     Ok(())
 }
 
-/// Radarr's `MoveFilesAfterRename` for the Kodi consumer, on or off: the
-/// file's NFO takes the file's new name. The number moved.
+/// Radarr's `MoveFilesAfterRename`, for every consumer on or off: the
+/// file's metadata takes the file's new name. Images are named for the
+/// folder, not the file, and stay (D150). The number moved.
 ///
 /// # Errors
 /// The database's.
@@ -178,32 +187,27 @@ pub async fn move_movie_metadata_after_rename(
     movie_file_id: i32,
     movie_relative_path: &str,
 ) -> Result<usize, sqlx::Error> {
-    let Some((settings, _)) = kodi(pool).await? else {
-        return Ok(0);
-    };
-    let nfos: Vec<MovieExtraFile> = movies::movie_extra_files(pool, movie_id)
-        .await?
-        .into_iter()
-        .filter(|extra| {
-            is_kodi(extra, MOVIE_METADATA) && extra.movie_file_id == Some(movie_file_id)
-        })
-        .collect();
-    let target = nfo_name(movie_relative_path, &settings);
+    let consumers = consumers(pool).await?;
+    let extras = movies::movie_extra_files(pool, movie_id).await?;
     let mut moved = 0;
-    for nfo in nfos {
-        if nfo.relative_path == target {
-            continue;
+    for (consumer, _) in consumers {
+        let target = consumer.metadata_name(movie_relative_path);
+        for metadata in extras.iter().filter(|extra| {
+            is_consumers(extra, consumer, MOVIE_METADATA)
+                && extra.movie_file_id == Some(movie_file_id)
+                && extra.relative_path != target
+        }) {
+            let (from, to) = (
+                movie_path.join(&metadata.relative_path),
+                movie_path.join(&target),
+            );
+            if let Err(error) = tokio::fs::rename(&from, &to).await {
+                tracing::warn!(path = %from.display(), %error, "unable to move metadata file after rename");
+                continue;
+            }
+            movies::move_movie_extra_file(pool, metadata.id, &target, 0).await?;
+            moved += 1;
         }
-        let (from, to) = (
-            movie_path.join(&nfo.relative_path),
-            movie_path.join(&target),
-        );
-        if let Err(error) = tokio::fs::rename(&from, &to).await {
-            tracing::warn!(path = %from.display(), %error, "unable to move metadata file after rename");
-            continue;
-        }
-        movies::move_movie_extra_file(pool, nfo.id, &target, 0).await?;
-        moved += 1;
     }
     Ok(moved)
 }
@@ -305,16 +309,25 @@ async fn move_other_aside(
     Ok(())
 }
 
-/// What the NFO is written from: the translation in the settings'
-/// language when there is one, the cast and crew, the tags.
-async fn nfo_movie(pool: &PgPool, context: &Context) -> Result<NfoMovie, sqlx::Error> {
-    let movie = &context.movie;
+/// What the files are written from: the translation in the Kodi
+/// consumer's language when there is one, the cast and crew, the tags.
+async fn facts(
+    pool: &PgPool,
+    movie: &MovieRow,
+    consumers: &[MovieConsumer],
+) -> Result<NfoMovie, sqlx::Error> {
     let original = movie
         .original_language
         .as_deref()
         .and_then(MovieIsoLanguage::find)
         .map_or(MovieLanguage::ENGLISH.id, |iso| iso.language.id);
-    let language = context.settings.language(original);
+    let language = consumers
+        .iter()
+        .find_map(|consumer| match consumer {
+            MovieConsumer::Kodi(settings) => Some(settings.language(original)),
+            _ => None,
+        })
+        .unwrap_or(MovieLanguage::ENGLISH.id);
     let translation = movies::translations(pool, &[movie.id])
         .await?
         .into_iter()
@@ -338,6 +351,10 @@ async fn nfo_movie(pool: &PgPool, context: &Context) -> Result<NfoMovie, sqlx::E
         .map(|tag| tag.label)
         .collect();
     Ok(NfoMovie {
+        movie_id: movie.id,
+        movie_title: movie.title.clone(),
+        overview: movie.overview.clone(),
+        added: movie.added,
         title: translation
             .as_ref()
             .map_or_else(|| movie.title.clone(), |found| found.title.clone()),
@@ -364,22 +381,24 @@ async fn nfo_movie(pool: &PgPool, context: &Context) -> Result<NfoMovie, sqlx::E
     })
 }
 
-/// Radarr's `ProcessMovieMetadata`: the file's NFO, moved to its current
-/// name and written unless what it would say is what it says. `fresh`
-/// (an import) compares with nothing: Radarr passes no existing files.
+/// Radarr's `ProcessMovieMetadata`: the consumer's file for a movie
+/// file, moved to its current name and written unless what it would say
+/// is what it says. `fresh` (an import) compares with nothing: Radarr
+/// passes no existing files.
 async fn movie_metadata(
     pool: &PgPool,
     context: &mut Context,
+    consumer: MovieConsumer,
     file: &MovieFileRow,
     fresh: bool,
 ) -> Result<(), sqlx::Error> {
-    let relative = nfo_name(&file.relative_path, &context.settings);
+    let relative = consumer.metadata_name(&file.relative_path);
     let full = context.folder.join(&relative);
-    let watched = tokio::fs::read_to_string(&full)
-        .await
-        .is_ok_and(|text| movie_kodi::was_watched(&text));
-    let movie = nfo_movie(pool, context).await?;
-    let Some(contents) = movie_nfo(&movie, watched, &context.settings) else {
+    let watched = matches!(consumer, MovieConsumer::Kodi(_))
+        && tokio::fs::read_to_string(&full)
+            .await
+            .is_ok_and(|text| movie_kodi::was_watched(&text));
+    let Some(contents) = consumer.metadata(&context.facts, watched) else {
         return Ok(());
     };
     move_other_aside(pool, context, &relative).await?;
@@ -387,7 +406,7 @@ async fn movie_metadata(
         None
     } else {
         existing(pool, context, |extra| {
-            is_kodi(extra, MOVIE_METADATA) && extra.movie_file_id == Some(file.id)
+            is_consumers(extra, consumer, MOVIE_METADATA) && extra.movie_file_id == Some(file.id)
         })
         .await?
     };
@@ -414,7 +433,7 @@ async fn movie_metadata(
         kind: "metadata".to_owned(),
         relative_path: relative.clone(),
         extension: crate::import::extra_files::extension_of(Path::new(&relative)),
-        consumer: Some(CONSUMER.to_owned()),
+        consumer: Some(consumer.class().to_owned()),
         metadata_type: Some(MOVIE_METADATA.to_owned()),
         hash: Some(hash),
         ..NewMovieExtraFile::default()
@@ -424,36 +443,44 @@ async fn movie_metadata(
         context.extras.retain(|extra| extra.id != found.id);
     }
     movies::upsert_movie_extra_file(pool, &row).await?;
-    tracing::info!(file = %relative, "movie metadata written");
+    tracing::info!(file = %relative, consumer = consumer.class(), "movie metadata written");
     Ok(())
 }
 
-/// Radarr's `ProcessMovieImages`: each cover kept under `MediaCover/`
-/// (D147) copied into the folder as `poster.jpg` and `fanart.jpg`, when
-/// not there yet. Radarr records an image it couldn't copy too; here only
-/// one that is there gets a row.
-async fn movie_images(pool: &PgPool, context: &mut Context) -> Result<(), sqlx::Error> {
+/// Radarr's `ProcessMovieImages`: the consumer's images, each copied from
+/// a cover kept under `MediaCover/` (D147), when not there yet. Radarr
+/// records an image it couldn't copy too; here only one that is there
+/// gets a row.
+async fn movie_images(
+    pool: &PgPool,
+    context: &mut Context,
+    consumer: MovieConsumer,
+) -> Result<(), sqlx::Error> {
     let covers = crate::media_cover::movie_root(&crate::media_cover::root_folder());
-    for kind in movie_image_names(&context.movie.images, &context.settings) {
-        let relative = format!("{kind}.jpg");
+    let folder_name = context
+        .folder
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    for (relative, cover) in consumer.images(&context.movie.images, &folder_name) {
         let full = context.folder.join(&relative);
         if tokio::fs::try_exists(&full).await.unwrap_or(true) {
             continue;
         }
         move_other_aside(pool, context, &relative).await?;
         let found = existing(pool, context, |extra| {
-            is_kodi(extra, MOVIE_IMAGE) && extra.relative_path == relative
+            is_consumers(extra, consumer, MOVIE_IMAGE) && extra.relative_path == relative
         })
         .await?;
         let source = {
-            let (covers, name, id) = (covers.clone(), relative.clone(), context.movie.id);
+            let (covers, name, id) = (covers.clone(), cover.clone(), context.movie.id);
             tokio::task::spawn_blocking(move || crate::media_cover::cover_file(&covers, id, &name))
                 .await
                 .ok()
                 .flatten()
         };
         let Some(source) = source else {
-            tracing::debug!(movie_id = context.movie.id, kind, "no cover kept to copy");
+            tracing::debug!(movie_id = context.movie.id, cover, "no cover kept to copy");
             continue;
         };
         if let Err(error) = tokio::fs::copy(&source, &full).await {
@@ -468,15 +495,15 @@ async fn movie_images(pool: &PgPool, context: &mut Context) -> Result<(), sqlx::
                     movie_file_id: None,
                     kind: "metadata".to_owned(),
                     relative_path: relative.clone(),
-                    extension: ".jpg".to_owned(),
-                    consumer: Some(CONSUMER.to_owned()),
+                    extension: crate::import::extra_files::extension_of(Path::new(&relative)),
+                    consumer: Some(consumer.class().to_owned()),
                     metadata_type: Some(MOVIE_IMAGE.to_owned()),
                     ..NewMovieExtraFile::default()
                 },
             )
             .await?;
         }
-        tracing::info!(file = %relative, "movie image written");
+        tracing::info!(file = %relative, consumer = consumer.class(), "movie image written");
     }
     Ok(())
 }

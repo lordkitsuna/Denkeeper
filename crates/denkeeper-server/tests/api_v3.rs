@@ -3332,6 +3332,155 @@ async fn kodi_files_are_written_for_movies(pool: PgPool) {
     assert!(folder.join("poster.jpg").exists());
 }
 
+/// Metadata files already in a movie folder are recorded as their
+/// consumers'; Emby (Legacy) and WDTV write theirs (D150).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn existing_and_player_metadata_for_movies(pool: PgPool) {
+    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 82000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let covers = tempfile::tempdir().unwrap().keep();
+    denkeeper_server::media_cover::use_root(covers);
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    for size in ["original", "w342", "w185"] {
+        tmdb.serve(&format!("/t/p/{size}/poster.jpg"), json!("poster bytes"));
+    }
+    let client = tmdb_client(&tmdb);
+    let app = app(pool.clone(), Some(client.clone()));
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "addOptions": {"searchForMovie": false}}),
+        ),
+    )
+    .await;
+    let movie_id = added.body["id"].as_i64().unwrap();
+    let folder = std::path::PathBuf::from(added.body["path"].as_str().unwrap());
+    std::fs::create_dir_all(&folder).unwrap();
+    let stem = "Possible.Heist.2021.1080p.BluRay.x264-GRP";
+    std::fs::write(folder.join(format!("{stem}.mkv")), vec![7_u8; 2048]).unwrap();
+    for (name, text) in [
+        ("movie.nfo", "<movie><title>x</title></movie>"),
+        ("clearlogo.png", "logo"),
+        ("folder.jpg", "folder"),
+        (&format!("{stem}.xml"), "<video><title>x</title></video>"),
+        ("notes.nfo", "not Kodi's"),
+    ] {
+        std::fs::write(folder.join(name), text).unwrap();
+    }
+    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let run = |name: &'static str, body: Value| {
+        let registry = &registry;
+        async move {
+            registry
+                .get(name)
+                .unwrap()
+                .start(command(name, body))
+                .await
+                .unwrap()
+        }
+    };
+    let rows = || async {
+        sqlx::query_as::<_, (String, Option<String>, Option<String>, bool)>(
+            "SELECT relative_path, consumer, metadata_type, movie_file_id IS NOT NULL
+             FROM movie_extra_files WHERE kind = 'metadata' ORDER BY relative_path",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    let row = |path: &str, consumer: &str, kind: &str, with_file: bool| {
+        (
+            path.to_owned(),
+            Some(consumer.to_owned()),
+            Some(kind.to_owned()),
+            with_file,
+        )
+    };
+
+    // Every consumer off: the files are found, nothing is written.
+    run(
+        "RefreshMovie",
+        json!({"movieIds": [movie_id], "isNewMovie": true}),
+    )
+    .await;
+    let xml = format!("{stem}.xml");
+    assert_eq!(
+        rows().await,
+        [
+            row(&xml, "RoksboxMetadata", "MovieMetadata", true),
+            row("clearlogo.png", "XbmcMetadata", "MovieImage", false),
+            row("folder.jpg", "WdtvMetadata", "MovieImage", false),
+            row("movie.nfo", "XbmcMetadata", "MovieMetadata", true),
+        ]
+    );
+    assert!(!folder.join("movie.xml").exists());
+
+    sqlx::query(
+        "UPDATE metadata_consumers SET enable = true
+         WHERE library = 'movies'
+           AND implementation IN ('MediaBrowserMetadata', 'WdtvMetadata')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    run("RescanMovie", json!({"movieId": movie_id})).await;
+    let emby = std::fs::read_to_string(folder.join("movie.xml")).unwrap();
+    assert!(emby.starts_with("<Movie>\n  <id>"), "{emby}");
+    assert!(
+        emby.contains("<LocalTitle>Possible Heist</LocalTitle>"),
+        "{emby}"
+    );
+    let wdtv = std::fs::read_to_string(folder.join(&xml)).unwrap();
+    assert!(
+        wdtv.starts_with(&format!("<details>\n  <id>{movie_id}</id>")),
+        "{wdtv}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("folder.jpg")).unwrap(),
+        "folder",
+        "an image there is left"
+    );
+    assert_eq!(
+        rows().await,
+        [
+            row(&xml, "WdtvMetadata", "MovieMetadata", true),
+            row("clearlogo.png", "XbmcMetadata", "MovieImage", false),
+            row("folder.jpg", "WdtvMetadata", "MovieImage", false),
+            row("movie.nfo", "XbmcMetadata", "MovieMetadata", true),
+            row("movie.xml", "MediaBrowserMetadata", "MovieMetadata", true),
+        ]
+    );
+
+    // A rename moves WDTV's file; Emby's `movie.xml` stays.
+    sqlx::query(
+        "UPDATE movie_naming_config SET rename_movies = true,
+                standard_movie_format = '{Movie Title}'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    run("RenameMovie", json!({"movieIds": [movie_id]})).await;
+    assert!(folder.join("Possible Heist.xml").exists());
+    assert!(!folder.join(&xml).exists());
+    assert!(folder.join("movie.xml").exists());
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     let spec = Spec::load();

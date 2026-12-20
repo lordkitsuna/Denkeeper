@@ -88,9 +88,11 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/metadata_files/`: the Kodi (XBMC) / Emby consumer's NFOs and
     images in series folders (`kodi.rs` renders, `writer.rs` writes and
     tracks them in `extra_files`; D71), and the Roksbox, WDTV and Plex
-    consumers' files (`other_consumers.rs`; D91); Radarr's Kodi movie
-    files (`movie_kodi.rs` renders, `movie_writer.rs` writes and tracks
-    them in `movie_extra_files`; D149).
+    consumers' files (`other_consumers.rs`; D91); Radarr's movie
+    consumers' files (`movie_kodi.rs` renders Kodi's NFO,
+    `movie_consumers.rs` the four side by side and finds existing ones,
+    `movie_writer.rs` writes and tracks them in `movie_extra_files`;
+    D149, D150).
   - `src/upstream_hash.rs`: upstream's `GetHashInt31` ids.
   - `src/auto_tagging/`: auto tagging (D122): `rules.rs` (upstream's
     conditions, validators, `GetTagChanges`), `apply.rs` (the rules on
@@ -186,7 +188,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (importing finished movie downloads; D142), `movie_rename.rs`
     (renaming movie files; D143), `movie_disk_scan.rs` (`RescanMovie`;
     D144), `movie_extras.rs` (a movie file's subtitles and other
-    extras; D146), `source_folder.rs` (deleting a
+    extras, and the consumers' files found by a scan; D146, D150), `source_folder.rs` (deleting a
     download folder once only samples are left; D89), `disk_scan.rs`
     (`RescanSeries`: files added and removed).
   - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a

@@ -2,9 +2,10 @@
 //! `OtherExtraService` and the existing extra file importers; D146):
 //! subtitles and the other files the media management settings name,
 //! imported with the movie file and named after it, moved with it on a
-//! rename, recycled with it, and found in the movie's folder by a scan.
+//! rename, recycled with it, and found in the movie's folder by a scan,
+//! with the metadata consumers' files (D150).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -25,6 +26,7 @@ use crate::import::extra_files::{
 use crate::import::media_files::{is_sample, is_video, list_other_files};
 use crate::import::recycle_bin;
 use crate::import::transfer::{self, Mode};
+use crate::metadata_files::movie_consumers::{MOVIE_IMAGE, find_movie_metadata_file};
 
 /// What an imported movie file brings to its extras.
 #[derive(Debug, Clone)]
@@ -444,9 +446,12 @@ pub struct ExistingMovieExtras {
 }
 
 /// Radarr's existing extra file importers after a scan: forgets rows whose
-/// file is gone, then gives the movie's file the subtitles in its folder,
-/// and the other files of the extensions the settings name, when their
-/// path reads as a movie (D146).
+/// file is gone, then records the metadata consumers' files (Radarr's
+/// `ExistingMetadataImporter`, first; D150), gives the movie's file the
+/// subtitles in its folder, and the other files of the extensions the
+/// settings name, when their path reads as a movie (D146). A consumer's
+/// image belongs to the movie rather than its file, as the images the
+/// consumers write do (D150).
 ///
 /// # Errors
 /// The database's.
@@ -491,6 +496,32 @@ pub async fn import_existing_movie_extras(
         .map(|extra| extra.relative_path.as_str())
         .collect();
     let movie_file_stem = stem_of(Path::new(&file.relative_path));
+    let unknown: Vec<String> = on_disk
+        .iter()
+        .filter(|relative| !known.contains(relative.as_str()))
+        .cloned()
+        .collect();
+    let folder = movie_path.to_path_buf();
+    let found: HashMap<String, (&'static str, &'static str)> =
+        tokio::task::spawn_blocking(move || {
+            unknown
+                .into_iter()
+                .filter_map(|relative| {
+                    let path = folder.join(&relative);
+                    if is_subtitle(&extension_of(&path)) {
+                        return None;
+                    }
+                    find_movie_metadata_file(
+                        &path,
+                        || crate::import::existing_extras::is_kodi_nfo(&path),
+                        || crate::import::existing_extras::xml_root(&path),
+                    )
+                    .map(|found| (relative, found))
+                })
+                .collect()
+        })
+        .await
+        .unwrap_or_default();
     for relative in on_disk
         .iter()
         .filter(|relative| !known.contains(relative.as_str()))
@@ -501,7 +532,8 @@ pub async fn import_existing_movie_extras(
             continue;
         }
         let subtitle = is_subtitle(&extension);
-        if !subtitle && !wanted.contains(&extension) {
+        let metadata = found.get(relative).copied();
+        if !subtitle && metadata.is_none() && !wanted.contains(&extension) {
             continue;
         }
         // Radarr's `ParseMinimalPathMovieInfo`: the path must read as a
@@ -516,7 +548,14 @@ pub async fn import_existing_movie_extras(
             extension,
             ..NewMovieExtraFile::default()
         };
-        if subtitle {
+        if let Some((consumer, metadata_type)) = metadata {
+            row.kind = "metadata".to_owned();
+            row.consumer = Some(consumer.to_owned());
+            row.metadata_type = Some(metadata_type.to_owned());
+            if metadata_type == MOVIE_IMAGE {
+                row.movie_file_id = None;
+            }
+        } else if subtitle {
             let (language_id, tags, title, copy) = subtitle_info(relative, &movie_file_stem);
             row.kind = "subtitle".to_owned();
             row.language_id = Some(language_id);

@@ -70,9 +70,15 @@ pub struct NfoCredit {
     pub headshot_url: Option<String>,
 }
 
-/// What a movie's NFO is written from.
+/// What a movie's metadata files are written from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NfoMovie {
+    pub movie_id: i32,
+    /// The movie's own title and overview, which Emby (Legacy), Roksbox
+    /// and WDTV write.
+    pub movie_title: String,
+    pub overview: Option<String>,
+    pub added: DateTime<Utc>,
     /// The translation's title in the settings' language, or the title.
     pub title: String,
     pub original_title: Option<String>,
@@ -98,7 +104,7 @@ pub struct NfoMovie {
 }
 
 /// Radarr's `MovieStatusType` names: the stored camel case in Pascal case.
-fn status_name(status: &str) -> &str {
+pub(super) fn status_name(status: &str) -> &str {
     match status {
         "tba" => "TBA",
         "announced" => "Announced",
@@ -378,6 +384,10 @@ mod tests {
 
     fn movie() -> NfoMovie {
         NfoMovie {
+            movie_id: 1,
+            movie_title: "The Possible Heist".to_owned(),
+            overview: None,
+            added: Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap(),
             title: "The Possible Heist".to_owned(),
             original_title: Some("The Possible Heist".to_owned()),
             plot: Some("A crew & one last job.".to_owned()),

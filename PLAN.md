@@ -1053,8 +1053,8 @@ its own PR, in this order:
       `/api/v3/config/metadata` (certification country) comes in 17i.
     - 17h4b3 (D149): the Kodi consumer's movie files (NFO and images)
       after imports, scans, refreshes and renames.
-    - 17h4b4: Emby (Legacy)'s `movie.xml`, Roksbox's and WDTV's files,
-      and metadata files already in a movie folder after a scan.
+    - 17h4b4 (D150): Emby (Legacy)'s `movie.xml`, Roksbox's and WDTV's
+      files, and metadata files already in a movie folder after a scan.
   - 17h5: manual import for movies; the movie naming settings and the
     movie's file on the Movies pages.
 - 17i: the rest of `/api/v3`: the movie editor (`/api/v3/movie/editor`,

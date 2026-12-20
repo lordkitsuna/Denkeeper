@@ -81,7 +81,7 @@ fn look(folder: &Path, known: &BTreeSet<String>) -> std::io::Result<Look> {
 }
 
 /// An `.xml`'s root element, read up to the same 10 MB.
-fn xml_root(path: &Path) -> Option<String> {
+pub(crate) fn xml_root(path: &Path) -> Option<String> {
     if std::fs::metadata(path).ok()?.len() > LARGEST_NFO {
         return None;
     }
@@ -89,7 +89,8 @@ fn xml_root(path: &Path) -> Option<String> {
     other_consumers::xml_root_name(&text).map(str::to_owned)
 }
 
-fn is_kodi_nfo(path: &Path) -> bool {
+/// Blocking: the file is at most 10 MB and holds one of Kodi's root tags.
+pub(crate) fn is_kodi_nfo(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.len() <= LARGEST_NFO)
         && std::fs::read_to_string(path).is_ok_and(|text| kodi::holds_kodi_tags(&text))
 }

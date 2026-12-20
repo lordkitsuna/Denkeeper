@@ -1931,3 +1931,14 @@ and refreshes, and moves the NFO on renames. `NfoXml` opens elements
 with attributes. Tests: the NFO as Radarr writes it, URL-only and empty
 NFOs, names and settings; through the API: off then on, a scan, an
 unchanged NFO kept, a rename and a file deletion.
+
+## 2026-12-20: The other movie consumers and existing metadata
+Step 17h4b4 (D150). denkeeper-server: `metadata_files/movie_consumers.rs`
+holds Radarr's four movie consumers side by side (Emby (Legacy)'s
+`movie.xml`, Roksbox's and WDTV's XML and images, Kodi's names) and
+finds which consumer's an existing file is; `movie_writer.rs` runs every
+enabled consumer and moves each one's metadata on renames; the movie
+extras scan records the consumers' files it finds first. Tests: the
+three players' files, names and images, finding existing files; through
+the API: files found with every consumer off, Emby and WDTV writing,
+a rename.

@@ -3545,3 +3545,30 @@ Step 17h4b3. Radarr's `MetadataService` and `XbmcMetadata` for movies.
   aside as `…-orig`, as Radarr's `OtherExtraFileRenamer`.
 - Emby (Legacy), Roksbox and WDTV, and metadata files already in a
   folder (Radarr's `ExistingMetadataImporter`), come in 17h4b4.
+
+## D150. The other movie consumers and existing metadata (2026-12-20)
+Step 17h4b4. Radarr's `MediaBrowserMetadata`, `RoksboxMetadata`,
+`WdtvMetadata` and `ExistingMetadataImporter`.
+- The writer (D149) now runs every enabled movie consumer: Emby
+  (Legacy)'s `movie.xml` in the folder, Roksbox's `<video>` and WDTV's
+  `<details>` as the file's name with `.xml`, Roksbox's `{folder}.jpg`
+  and WDTV's `folder.jpg` from the poster's kept cover (else the first
+  image's). They write the movie's own title and overview, not a
+  translation. Roksbox and WDTV both want `<file>.xml`; with both on the
+  last written holds the path, as one row per path allows.
+- Renames move each consumer's metadata, enabled or not, to its name
+  for the new file. Emby's `movie.xml` stays: Radarr's base
+  `GetFilenameAfterMove` would rename it after the file and its next
+  scan would move it back. Images are named for the folder and stay.
+- A scan records consumers' files already in the folder before
+  subtitles and other files, as Radarr's importer (Order 0) does, for
+  every consumer whether on or not: Kodi's images by name, its `.nfo`
+  holding Kodi's tags (`movie.nfo`, or a name that reads as a movie),
+  Emby's `movie.xml`, WDTV's `folder.jpg` and `.metathumb`, Roksbox's
+  `{folder}.jpg`. Radarr claims an `.xml` with a movie's name for both
+  Roksbox and WDTV; here its root element decides (`<video>` Roksbox,
+  `<details>` WDTV, else neither), as for the shows (D91). The path must
+  read as a movie, as Radarr's `ParseMinimalPathMovieInfo` asks.
+- A found image belongs to the movie rather than its file (Radarr gives
+  it the movie's file id), like the images the writer makes, so deleting
+  or replacing the file leaves it.
