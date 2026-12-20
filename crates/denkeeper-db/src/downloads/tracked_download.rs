@@ -152,8 +152,9 @@ impl From<Row> for TrackedDownload {
     }
 }
 
-/// The queue: downloads the clients still hold that aren't finished with
-/// (D8: imported, failed and ignored ones leave it).
+/// The shows' queue: downloads the shows' clients still hold that aren't
+/// finished with (D8: imported, failed and ignored ones leave it; a movie
+/// client's are the movies', D135).
 pub async fn queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx::Error> {
     let rows = sqlx::query_as!(
         Row,
@@ -171,6 +172,7 @@ pub async fn queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx
         FROM tracked_downloads d
         JOIN download_clients c ON c.id = d.download_client_id
         WHERE d.gone_at IS NULL AND d.state NOT IN ('imported', 'failed', 'ignored')
+          AND c.library = 'series'
         ORDER BY d.remaining_ms NULLS LAST, d.id
         "#
     )
@@ -237,9 +239,9 @@ pub async fn tracked_download(
     Ok(row.map(TrackedDownload::from))
 }
 
-/// The download a client knows by `download_id` (upstream's
-/// `TrackedDownloadService.Find`): one still listed first, else the one
-/// seen last.
+/// The download one of the shows' clients knows by `download_id`
+/// (upstream's `TrackedDownloadService.Find`): one still listed first,
+/// else the one seen last.
 pub async fn tracked_download_by_download_id(
     pool: &PgPool,
     download_id: &str,
@@ -259,7 +261,7 @@ pub async fn tracked_download_by_download_id(
                d.gone_at
         FROM tracked_downloads d
         JOIN download_clients c ON c.id = d.download_client_id
-        WHERE d.download_id = $1
+        WHERE d.download_id = $1 AND c.library = 'series'
         ORDER BY d.gone_at IS NOT NULL, d.last_seen DESC
         LIMIT 1
         "#,
@@ -471,6 +473,56 @@ pub async fn record_grab(
         "#,
         id,
         &grab.episode_ids,
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(id)
+}
+
+/// A movie grab (D135): the movie a download on a movie client is for.
+#[derive(Debug, Clone)]
+pub struct MovieGrab {
+    pub download_client_id: i32,
+    pub download_id: String,
+    pub protocol: String,
+    pub title: String,
+    pub indexer: String,
+    pub movie_id: i32,
+}
+
+/// [`record_grab`] for a movie: the row takes the movie, and no series or
+/// episodes. Returns the row id.
+pub async fn record_movie_grab(
+    connection: &mut sqlx::PgConnection,
+    grab: &MovieGrab,
+) -> Result<i32, sqlx::Error> {
+    let id = sqlx::query_scalar!(
+        r#"
+        INSERT INTO tracked_downloads (download_client_id, download_id, protocol, title, output_path,
+                                       total_size, remaining_size, client_status, movie_id,
+                                       matched_title, match_ambiguous, added, indexer)
+        VALUES ($1, $2, $3, $4, '', 0, 0, 'queued', $5, $4, false, now(), $6)
+        ON CONFLICT (download_client_id, download_id) DO UPDATE SET
+            movie_id = excluded.movie_id, series_id = NULL,
+            matched_title = excluded.matched_title, match_ambiguous = false,
+            added = excluded.added, indexer = excluded.indexer,
+            state = CASE WHEN tracked_downloads.gone_at IS NULL THEN tracked_downloads.state
+                         ELSE 'downloading' END,
+            gone_at = NULL
+        RETURNING id
+        "#,
+        grab.download_client_id,
+        grab.download_id,
+        grab.protocol,
+        grab.title,
+        grab.movie_id,
+        grab.indexer,
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM tracked_download_episodes WHERE tracked_download_id = $1",
+        id
     )
     .execute(&mut *connection)
     .await?;

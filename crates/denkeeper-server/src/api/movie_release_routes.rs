@@ -1,20 +1,27 @@
-//! Radarr's `/api/v3/release` (`ReleaseController`; D134): a movie's
-//! interactive search, its results kept 30 minutes for grabbing.
+//! Radarr's `/api/v3/release` (`ReleaseController`; D134, D135): a movie's
+//! interactive search, its results kept 30 minutes, and grabbing one.
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{RawQuery, State};
+use axum::http::HeaderMap;
 use chrono::Utc;
-use denkeeper_api::MovieReleaseResource;
+use denkeeper_api::{MovieReleaseResource, ValidationFailure};
+use denkeeper_db::movies;
 use denkeeper_parser::movie_language::MovieLanguage;
 use denkeeper_parser::movie_quality_parser::{MovieQualityModel, parse_movie_quality};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::query::Query;
+use crate::api::series_edit::read_body;
 use crate::movie_search::movie_decision::MovieDecision;
+use crate::movie_search::movie_grab::{MovieGrabRequest, grab_movie, is_recent_movie};
 use crate::movie_search::movie_release_search::{MovieSearchError, interactive_movie_search};
 use crate::movie_search::movie_specs::flag_names;
+use crate::search::grab::{GrabError, ReleaseSource};
 
 /// Searches for `movieId`. Radarr lists the RSS feeds without one; that
 /// comes with the movies' RSS sync (17g4), until then a 400.
@@ -46,6 +53,140 @@ pub async fn search(
         })
         .collect();
     Ok(Json(resources))
+}
+
+/// What a grab reads of the posted `ReleaseResource`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct GrabBody {
+    guid: Option<String>,
+    indexer_id: i32,
+    movie_id: Option<i32>,
+    download_client_id: Option<i32>,
+    should_override: Option<bool>,
+    /// `QualityModel`.
+    quality: Option<Value>,
+    /// `{id, name}` objects.
+    languages: Option<Vec<Value>>,
+}
+
+/// Radarr's `DownloadRelease`: grabs a release a search found in the last
+/// 30 minutes. With `shouldOverride` the movie, quality and languages are
+/// the user's; a release of no movie needs `movieId`. 200 echoes the
+/// request.
+pub async fn grab(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let posted: Value = read_body(&headers, &body, "release")?;
+    let request: GrabBody = denkeeper_api::case_insensitive::from_value(posted.clone())
+        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    let guid = request
+        .guid
+        .as_deref()
+        .filter(|guid| !guid.trim().is_empty());
+    let mut failures = Vec::new();
+    if request.indexer_id <= 0 {
+        failures.push(ValidationFailure::rule(
+            "IndexerId",
+            "GreaterThanValidator",
+            "'Indexer Id' must be greater than '0'.".to_owned(),
+            json!(request.indexer_id),
+        ));
+    }
+    if guid.is_none() {
+        failures.push(ValidationFailure::not_blank("Guid", json!(request.guid)));
+    }
+    if !failures.is_empty() {
+        return Err(ApiError::Validation(failures));
+    }
+    let Some(mut decision) = api
+        .releases
+        .find_movie(request.indexer_id, guid.unwrap_or_default())
+        .await
+    else {
+        tracing::debug!("release not in the cache; the 30 minutes probably passed");
+        return Err(ApiError::Missing(
+            "Couldn't find requested release in cache, try searching again".to_owned(),
+        ));
+    };
+    if request.should_override == Some(true) {
+        let (Some(movie_id), Some(quality), Some(languages)) =
+            (request.movie_id, &request.quality, &request.languages)
+        else {
+            return Err(ApiError::BadRequest(
+                "movieId, quality and languages are needed to override".to_owned(),
+            ));
+        };
+        decision.movie_id = Some(movie_id);
+        if let Some(parsed) = decision.parsed.as_mut() {
+            overridden_quality(&mut parsed.quality, quality);
+        }
+        decision.languages = languages
+            .iter()
+            .filter_map(|language| language["id"].as_i64())
+            .filter_map(|id| i32::try_from(id).ok())
+            .collect();
+    }
+    let Some(movie_id) = decision.movie_id.or(request.movie_id) else {
+        return Err(ApiError::Missing(
+            "Unable to find matching movie, will need to be manually provided".to_owned(),
+        ));
+    };
+    let Some(movie) = movies::movie(&api.pool, movie_id).await? else {
+        return Err(ApiError::Missing(format!(
+            "Movie with ID {movie_id} does not exist"
+        )));
+    };
+    decision.movie_id = Some(movie_id);
+    let grab_request = MovieGrabRequest {
+        decision,
+        movie_id,
+        download_client_id: request.download_client_id,
+        movie_tags: movie.tags,
+        recent: is_recent_movie(
+            movie.in_cinemas,
+            movie.physical_release,
+            movie.digital_release,
+            Utc::now(),
+        ),
+        source: ReleaseSource::InteractiveSearch,
+    };
+    match grab_movie(&api.pool, &grab_request).await {
+        Ok(_) => Ok(Json(posted)),
+        Err(GrabError::Release(message)) => {
+            tracing::error!(%message, "getting release from indexer failed");
+            Err(ApiError::Conflict(
+                "Getting release from indexer failed".to_owned(),
+            ))
+        }
+        Err(GrabError::Client(message)) => Err(ApiError::Unavailable(message)),
+        Err(GrabError::Database(error)) => Err(error.into()),
+    }
+}
+
+/// The user's quality in place of the parsed one: a known quality id and
+/// the revision's numbers, where given.
+fn overridden_quality(quality: &mut MovieQualityModel, given: &Value) {
+    if let Some(found) = given["quality"]["id"]
+        .as_i64()
+        .and_then(|id| i32::try_from(id).ok())
+        .and_then(denkeeper_parser::movie_quality::MovieQuality::find_by_id)
+    {
+        quality.quality = found;
+    }
+    let revision = &given["revision"];
+    let number = |key: &str| revision[key].as_i64().and_then(|n| i32::try_from(n).ok());
+    if let Some(version) = number("version") {
+        quality.revision.version = version;
+    }
+    if let Some(real) = number("real") {
+        quality.revision.real = real;
+    }
+    if let Some(repack) = revision["isRepack"].as_bool() {
+        quality.revision.is_repack = repack;
+    }
 }
 
 fn quality_json(quality: &MovieQualityModel) -> Value {

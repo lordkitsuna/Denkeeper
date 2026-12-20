@@ -16,8 +16,9 @@ use denkeeper_download::{
     AddRequest, DownloadSource, SeedGoal, fetch_nzb, fetch_torrent, file_names_from_torrent,
     info_hash_from_magnet, info_hash_from_torrent, validate_nzb,
 };
-use denkeeper_indexers::NewznabSettings;
+use denkeeper_indexers::{NewznabSettings, ReleaseInfo};
 use denkeeper_parser::language::Language;
+use denkeeper_profiles::Library;
 use serde_json::{Map, Value, json};
 
 use denkeeper_notifications::{Event, Notice, NoticeDownload, NoticeRelease};
@@ -57,7 +58,7 @@ pub enum ReleaseSource {
 }
 
 impl ReleaseSource {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             ReleaseSource::Rss => "Rss",
             ReleaseSource::Search => "Search",
@@ -98,43 +99,10 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
             "No {protocol} download client available"
         )));
     }
-    let title = crate::naming::clean_file_name(&release.title);
-    let (source, hash, file_name) =
-        if release.protocol == denkeeper_indexers::DownloadProtocol::Usenet {
-            // Upstream's `UsenetClientBase.Download`: the NZB, checked.
-            let file_name = format!("{title}.nzb");
-            let url = release
-                .download_url
-                .as_deref()
-                .filter(|url| !url.trim().is_empty())
-                .ok_or_else(|| GrabError::Release("the release has no download URL".to_owned()))?;
-            let data = fetch_nzb(url).await.map_err(GrabError::Release)?;
-            validate_nzb(&file_name, &data).map_err(GrabError::Release)?;
-            (DownloadSource::Nzb(data), String::new(), file_name)
-        } else {
-            // Upstream's `PreferTorrentFile`, asked of the first client (the
-            // torrent blackhole; D82).
-            let prefer_file = clients.first().is_some_and(|client| {
-                client_cache::download_client(
-                    client.id,
-                    &client.definition.implementation,
-                    &client.definition.settings,
-                    client.definition.remove_completed_downloads,
-                )
-                .is_ok_and(|connection| connection.prefers_torrent_file())
-            });
-            let source = fetch_source(&request.decision, prefer_file).await?;
-            let hash = match &source {
-                DownloadSource::Magnet(url) => info_hash_from_magnet(url),
-                DownloadSource::TorrentFile(data) => info_hash_from_torrent(data),
-                DownloadSource::Nzb(_) => unreachable!("torrents only here"),
-            }
-            .map_err(|error| GrabError::Release(error.to_string()))?;
-            if let DownloadSource::TorrentFile(data) = &source {
-                check_torrent_files(pool, request, data, &hash).await?;
-            }
-            (source, hash, format!("{title}.torrent"))
-        };
+    let (source, hash, file_name) = release_source(release, &clients, Library::Series).await?;
+    if let DownloadSource::TorrentFile(data) = &source {
+        check_torrent_files(pool, request, data, &hash).await?;
+    }
     let series_tag_labels = denkeeper_db::library::tags(pool)
         .await?
         .into_iter()
@@ -150,30 +118,92 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
         file_name,
         series_tag_labels,
     };
+    let (client, download_id) = send_release(&clients, Library::Series, release, &add).await?;
+    record(pool, request, &client, &download_id).await?;
+    Ok(download_id)
+}
 
+/// A client row's connection; a movie copy's settings are read under
+/// Sonarr's names (D130).
+pub(crate) fn connect(
+    client: &DownloadClientRow,
+    library: Library,
+) -> Result<denkeeper_download::DownloadClient, denkeeper_download::DownloadClientError> {
+    let definition = &client.definition;
+    let settings = match library {
+        Library::Series => definition.settings.clone(),
+        Library::Movies => denkeeper_download::series_settings(&definition.settings),
+    };
+    client_cache::download_client(
+        client.id,
+        &definition.implementation,
+        &settings,
+        definition.remove_completed_downloads,
+    )
+}
+
+/// What to hand a client (upstream's `UsenetClientBase.Download` and
+/// `TorrentClientBase.Download`): the NZB, checked; or the torrent's
+/// magnet or file, by the first client's `PreferTorrentFile` (the torrent
+/// blackhole; D82), with its info hash. Also the file name
+/// (`{CleanFileName(title)}.torrent` or `.nzb`).
+pub(crate) async fn release_source(
+    release: &ReleaseInfo,
+    clients: &[DownloadClientRow],
+    library: Library,
+) -> Result<(DownloadSource, String, String), GrabError> {
+    let title = crate::naming::clean_file_name(&release.title);
+    if release.protocol == denkeeper_indexers::DownloadProtocol::Usenet {
+        let file_name = format!("{title}.nzb");
+        let url = release
+            .download_url
+            .as_deref()
+            .filter(|url| !url.trim().is_empty())
+            .ok_or_else(|| GrabError::Release("the release has no download URL".to_owned()))?;
+        let data = fetch_nzb(url).await.map_err(GrabError::Release)?;
+        validate_nzb(&file_name, &data).map_err(GrabError::Release)?;
+        return Ok((DownloadSource::Nzb(data), String::new(), file_name));
+    }
+    let prefer_file = clients.first().is_some_and(|client| {
+        connect(client, library).is_ok_and(|connection| connection.prefers_torrent_file())
+    });
+    let source = fetch_source(release, prefer_file).await?;
+    let hash = match &source {
+        DownloadSource::Magnet(url) => info_hash_from_magnet(url),
+        DownloadSource::TorrentFile(data) => info_hash_from_torrent(data),
+        DownloadSource::Nzb(_) => unreachable!("torrents only here"),
+    }
+    .map_err(|error| GrabError::Release(error.to_string()))?;
+    Ok((source, hash, format!("{title}.torrent")))
+}
+
+/// Hands the release to each client in turn until one takes it; that one
+/// is the protocol's last used, per library. Returns it and the download
+/// id.
+pub(crate) async fn send_release(
+    clients: &[DownloadClientRow],
+    library: Library,
+    release: &ReleaseInfo,
+    add: &AddRequest,
+) -> Result<(DownloadClientRow, String), GrabError> {
+    let protocol = release.protocol.as_str();
     let mut failures = Vec::new();
-    for client in &clients {
+    for client in clients {
         let definition = &client.definition;
-        let connection = match client_cache::download_client(
-            client.id,
-            &definition.implementation,
-            &definition.settings,
-            definition.remove_completed_downloads,
-        ) {
+        let connection = match connect(client, library) {
             Ok(connection) => connection,
             Err(error) => {
                 failures.push(format!("{}: {error}", definition.name));
                 continue;
             }
         };
-        match connection.add(&add).await {
+        match connection.add(add).await {
             Ok(download_id) => {
                 if let Ok(mut last) = last_used().lock() {
-                    last.insert(protocol.to_owned(), client.id);
+                    last.insert(turn_key(library, protocol), client.id);
                 }
-                record(pool, request, client, &download_id).await?;
                 tracing::info!(title = %release.title, client = %definition.name, %download_id, "release grabbed");
-                return Ok(download_id);
+                return Ok((client.clone(), download_id));
             }
             Err(error) => {
                 tracing::warn!(client = %definition.name, %error, "download client refused the release");
@@ -185,6 +215,14 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
         "All '{protocol}' download clients failed: {}",
         failures.join("; ")
     )))
+}
+
+/// Each library's clients take turns among themselves.
+fn turn_key(library: Library, protocol: &str) -> String {
+    match library {
+        Library::Series => protocol.to_owned(),
+        Library::Movies => format!("movies:{protocol}"),
+    }
 }
 
 /// Upstream's `ValidateTorrentFileExtensions` (D95): a torrent file whose
@@ -254,15 +292,35 @@ async fn check_torrent_files(
     Err(GrabError::Release(message))
 }
 
-/// Upstream's `GetDownloadClients`: the user's pick; else the indexer's
-/// client; else enabled clients of the protocol, those sharing a tag with
-/// the series if any do, else the untagged ones, by priority.
 async fn candidate_clients(
     pool: &PgPool,
     request: &GrabRequest,
 ) -> Result<Vec<DownloadClientRow>, GrabError> {
-    let all = downloads::download_clients(pool, denkeeper_profiles::Library::Series).await?;
-    if let Some(id) = request.download_client_id {
+    choose_clients(
+        pool,
+        Library::Series,
+        request.download_client_id,
+        request.decision.release.protocol.as_str(),
+        request.decision.indexer_id,
+        &request.series_tags,
+    )
+    .await
+}
+
+/// Upstream's `GetDownloadClients` over one library's clients: the
+/// user's pick; else the indexer's client; else enabled clients of the
+/// protocol, those sharing a tag with the series or movie if any do, else
+/// the untagged ones, by priority.
+pub(crate) async fn choose_clients(
+    pool: &PgPool,
+    library: Library,
+    picked: Option<i32>,
+    protocol: &str,
+    indexer_id: i32,
+    tags: &[i32],
+) -> Result<Vec<DownloadClientRow>, GrabError> {
+    let all = downloads::download_clients(pool, library).await?;
+    if let Some(id) = picked {
         return match all.into_iter().find(|client| client.id == id) {
             Some(client) => Ok(vec![client]),
             None => Err(GrabError::Client(format!(
@@ -270,13 +328,7 @@ async fn candidate_clients(
             ))),
         };
     }
-    let protocol = request.decision.release.protocol.as_str();
-    let indexer = indexers::indexer(
-        pool,
-        denkeeper_profiles::Library::Series,
-        request.decision.indexer_id,
-    )
-    .await?;
+    let indexer = indexers::indexer(pool, library, indexer_id).await?;
     if let Some(id) = indexer.and_then(|indexer| indexer.definition.download_client_id) {
         let chosen: Vec<DownloadClientRow> = all
             .into_iter()
@@ -299,13 +351,7 @@ async fn candidate_clients(
         .collect();
     let tagged: Vec<DownloadClientRow> = available
         .iter()
-        .filter(|client| {
-            client
-                .definition
-                .tags
-                .iter()
-                .any(|tag| request.series_tags.contains(tag))
-        })
+        .filter(|client| client.definition.tags.iter().any(|tag| tags.contains(tag)))
         .cloned()
         .collect();
     let mut chosen = if tagged.is_empty() {
@@ -320,7 +366,7 @@ async fn candidate_clients(
     let last = last_used()
         .lock()
         .ok()
-        .and_then(|last| last.get(protocol).copied());
+        .and_then(|last| last.get(&turn_key(library, protocol)).copied());
     Ok(take_turns(chosen, last))
 }
 
@@ -393,10 +439,9 @@ fn seed_goal_of(settings: &NewznabSettings, full_season: bool) -> SeedGoal {
 /// when there is one, else the torrent file (following redirects, which
 /// may end at a magnet); with it the file first, the magnet if that fails.
 async fn fetch_source(
-    decision: &ReleaseDecision,
+    release: &ReleaseInfo,
     prefer_file: bool,
 ) -> Result<DownloadSource, GrabError> {
-    let release = &decision.release;
     let download_url = release
         .download_url
         .as_deref()

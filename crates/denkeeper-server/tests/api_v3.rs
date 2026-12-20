@@ -76,6 +76,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v3/qualityprofile/schema"),
     ("get", "/api/v3/config/indexer"),
     ("get", "/api/v3/release"),
+    ("post", "/api/v3/release"),
     ("get", "/api/v3/config/indexer/{id}"),
     ("put", "/api/v3/config/indexer/{id}"),
     ("get", "/api/v3/customformat"),
@@ -1862,9 +1863,15 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     let movie_id = added.body["id"].as_i64().unwrap();
 
     let fake = indexer_support::FakeIndexer::start().await;
+    let downloads = format!("{}/download", fake.base_url());
     fake.with(|state| {
         state.caps = MOVIE_CAPS.to_owned();
-        state.feed = MOVIE_FEED.to_owned();
+        state.feed = MOVIE_FEED.replace("http://example.invalid", &downloads);
+        state.files.push((
+            "bluray.nzb".to_owned(),
+            br#"<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file subject="a"/></nzb>"#
+                .to_vec(),
+        ));
     });
     let settings = json!({"baseUrl": fake.base_url(), "apiPath": "/api", "apiKey": "movie-key",
                           "categories": [2000]});
@@ -1977,6 +1984,86 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
 
     let shown = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
     assert!(shown.body["lastSearchTime"].is_string(), "{}", shown.body);
+
+    // Grabbing: the movies' usenet blackhole takes the NZB.
+    let nzb_folder = tempfile::tempdir().unwrap();
+    let watch_folder = tempfile::tempdir().unwrap();
+    let blackhole = json!({"nzbFolder": nzb_folder.path().display().to_string(),
+                           "watchFolder": watch_folder.path().display().to_string()});
+    denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Film drop".to_owned(),
+            implementation: "UsenetBlackhole".to_owned(),
+            config_contract: "UsenetBlackholeSettings".to_owned(),
+            settings: blackhole.as_object().unwrap().clone(),
+            enable: true,
+            protocol: "usenet".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let posted = json!({"guid": "bluray", "indexerId": best["indexerId"], "title": best["title"]});
+    let grabbed = send(&app, "POST", "/api/v3/release", Some(posted.clone())).await;
+    assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
+    assert_eq!(grabbed.body, posted, "the request, echoed");
+    assert!(
+        nzb_folder
+            .path()
+            .join("Possible.Heist.2021.1080p.BluRay.x264-GRP.nzb")
+            .exists()
+    );
+    let (event, quality, title, data): (String, i32, String, Value) = sqlx::query_as(
+        "SELECT event_type::text, quality_id, source_title, data FROM movie_history WHERE movie_id = $1",
+    )
+    .bind(i32::try_from(movie_id).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (event.as_str(), quality, title.as_str()),
+        ("grabbed", 7, "Possible.Heist.2021.1080p.BluRay.x264-GRP")
+    );
+    assert_eq!(data["downloadClient"], "UsenetBlackhole");
+    assert_eq!(data["downloadClientName"], "Film drop");
+    assert_eq!(data["movieMatchType"], "Id", "the indexer's TMDB id");
+    assert_eq!(data["releaseSource"], "InteractiveSearch");
+    assert_eq!(data["tmdbId"], "910001");
+    assert_eq!(data["protocol"], "1");
+    assert_eq!(data["indexerFlags"], "0");
+    let tracked: i64 = sqlx::query_scalar("SELECT count(*) FROM tracked_downloads")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tracked, 0, "a blackhole gives no download to track");
+    let unknown_movie = send(
+        &app,
+        "POST",
+        "/api/v3/release",
+        Some(json!({"guid": "other", "indexerId": best["indexerId"]})),
+    )
+    .await;
+    assert_eq!(unknown_movie.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        unknown_movie.body["message"],
+        "Unable to find matching movie, will need to be manually provided"
+    );
+    let expired = send(
+        &app,
+        "POST",
+        "/api/v3/release",
+        Some(json!({"guid": "nothing", "indexerId": 1})),
+    )
+    .await;
+    assert_eq!(expired.status, StatusCode::NOT_FOUND);
+    let invalid = send(&app, "POST", "/api/v3/release", Some(json!({"guid": ""}))).await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
 
     let no_movie = send(&app, "GET", "/api/v3/release", None).await;
     assert_eq!(no_movie.status, StatusCode::BAD_REQUEST);

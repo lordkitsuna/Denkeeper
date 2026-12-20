@@ -201,7 +201,7 @@ fn radarr_router() -> Router<ApiState> {
         )
         .route(
             "/api/v3/release",
-            routing::get(movie_release_routes::search),
+            routing::get(movie_release_routes::search).post(movie_release_routes::grab),
         )
         .route(
             "/api/v3/config/indexer",

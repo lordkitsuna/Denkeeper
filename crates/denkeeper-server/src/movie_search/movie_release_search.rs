@@ -13,7 +13,7 @@ use denkeeper_db::movies::{self, MovieRow};
 use denkeeper_db::profiles;
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_indexers::{DownloadProtocol, Flavor, MovieSearchCriteria, ReleaseInfo};
-use denkeeper_matching::find_movie::{MovieIdentity, MovieMatch, find_movie};
+use denkeeper_matching::find_movie::{MovieIdentity, MovieMatch, MovieMatchType, find_movie};
 use denkeeper_parser::movie_language::{MovieIsoLanguage, MovieLanguage};
 use denkeeper_parser::movie_title_parser::parse_movie_title;
 use denkeeper_parser::parsed_movie_info::ParsedMovieInfo;
@@ -337,7 +337,7 @@ pub async fn interactive_movie_search(
     // movie, which Radarr then rejects as the wrong one.
     let mut judges: HashMap<i32, MovieJudge> = HashMap::from([(movie_id, movie.judge)]);
     for (_, _, matched) in &matched {
-        if let Matched::Movie(_, id) = matched
+        if let Matched::Movie(_, id, _) = matched
             && !judges.contains_key(id)
             && let Some(other) = load_movie(pool, *id).await?
         {
@@ -350,8 +350,13 @@ pub async fn interactive_movie_search(
             Matched::Unparsed(parsed) => decide_movie(release, source, parsed, None, &context),
             Matched::Ambiguous(parsed) => Some(unprocessable(release, source, parsed)),
             Matched::Unknown(parsed) => decide_movie(release, source, Some(parsed), None, &context),
-            Matched::Movie(parsed, id) => {
-                decide_movie(release, source, Some(parsed), judges.get(&id), &context)
+            Matched::Movie(parsed, id, by) => {
+                decide_movie(release, source, Some(parsed), judges.get(&id), &context).map(
+                    |mut decision| {
+                        decision.match_type = Some(by);
+                        decision
+                    },
+                )
             }
         })
         .collect();
@@ -367,7 +372,7 @@ enum Matched {
     /// Several movies fit (upstream's `MultipleMoviesFoundException`).
     Ambiguous(ParsedMovieInfo),
     Unknown(ParsedMovieInfo),
-    Movie(ParsedMovieInfo, i32),
+    Movie(ParsedMovieInfo, i32, MovieMatchType),
 }
 
 /// Radarr's `Map` with search criteria: the indexer's ids first (any
@@ -388,7 +393,7 @@ fn match_release(
     };
     let imdb_id = release.imdb_id.clone().unwrap_or_default();
     match find_movie(identities, &parsed, &imdb_id, release.tmdb_id, target) {
-        MovieMatch::Found { movie_id, .. } => Matched::Movie(parsed, movie_id),
+        MovieMatch::Found { movie_id, by } => Matched::Movie(parsed, movie_id, by),
         MovieMatch::Ambiguous { .. } => Matched::Ambiguous(parsed),
         MovieMatch::NotFound => Matched::Unknown(parsed),
     }

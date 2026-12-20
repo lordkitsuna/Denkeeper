@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 
 use chrono::{DateTime, Utc};
 use denkeeper_indexers::{DownloadProtocol, ReleaseInfo};
+use denkeeper_matching::find_movie::MovieMatchType;
 use denkeeper_parser::parsed_movie_info::ParsedMovieInfo;
 use denkeeper_profiles::custom_format::{CustomFormat, FormatInput};
 use denkeeper_profiles::quality_profile::QualityProfile;
@@ -77,6 +78,9 @@ pub struct MovieDecision {
     pub source: MovieSource,
     pub parsed: Option<ParsedMovieInfo>,
     pub movie_id: Option<i32>,
+    /// How the movie was found (Radarr's `MovieMatchType`), set by the
+    /// caller that matched it; `None` for unknown.
+    pub match_type: Option<MovieMatchType>,
     /// Radarr language ids, as aggregated.
     pub languages: Vec<i32>,
     /// (id, name), by name.
@@ -137,6 +141,7 @@ pub fn decide_movie(
         source,
         parsed: None,
         movie_id: None,
+        match_type: None,
         languages: Vec::new(),
         custom_formats: Vec::new(),
         custom_format_score: 0,
@@ -299,6 +304,7 @@ pub fn unprocessable(
         source,
         parsed: Some(parsed),
         movie_id: None,
+        match_type: None,
         custom_formats: Vec::new(),
         custom_format_score: 0,
         rejections: vec![rejection(

@@ -130,6 +130,10 @@ pub fn router(ui: UiState) -> Router {
             routing::get(interactive_search_page::show_movie),
         )
         .route(
+            "/movies/{slug}/search/grab",
+            routing::post(interactive_search_page::grab_movie),
+        )
+        .route(
             "/movies/{slug}/monitor",
             routing::post(movie_pages::monitor),
         )

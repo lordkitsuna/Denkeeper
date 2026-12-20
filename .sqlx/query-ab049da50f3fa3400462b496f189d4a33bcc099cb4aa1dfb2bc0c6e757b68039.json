@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,\n               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,\n               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,\n               d.can_move_files, d.has_post_import_category, d.state, d.status,\n               d.status_messages, d.series_id,\n               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)\n                         FROM tracked_download_episodes e\n                         WHERE e.tracked_download_id = d.id), '{}') AS \"episode_ids!\",\n               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,\n               d.gone_at\n        FROM tracked_downloads d\n        JOIN download_clients c ON c.id = d.download_client_id\n        WHERE d.gone_at IS NULL AND d.state NOT IN ('imported', 'failed', 'ignored')\n        ORDER BY d.remaining_ms NULLS LAST, d.id\n        ",
+  "query": "\n        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,\n               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,\n               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,\n               d.can_move_files, d.has_post_import_category, d.state, d.status,\n               d.status_messages, d.series_id,\n               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)\n                         FROM tracked_download_episodes e\n                         WHERE e.tracked_download_id = d.id), '{}') AS \"episode_ids!\",\n               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,\n               d.gone_at\n        FROM tracked_downloads d\n        JOIN download_clients c ON c.id = d.download_client_id\n        WHERE d.download_id = $1 AND c.library = 'series'\n        ORDER BY d.gone_at IS NOT NULL, d.last_seen DESC\n        LIMIT 1\n        ",
   "describe": {
     "columns": [
       {
@@ -319,7 +319,9 @@
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Text"
+      ]
     },
     "nullable": [
       false,
@@ -353,5 +355,5 @@
       true
     ]
   },
-  "hash": "ab6aac7f03671a48ab5833684be9fae74d32677bc31bb650f262bbdfb036ea1c"
+  "hash": "ab049da50f3fa3400462b496f189d4a33bcc099cb4aa1dfb2bc0c6e757b68039"
 }

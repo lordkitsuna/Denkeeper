@@ -534,3 +534,78 @@ async fn cleanup_reads_what_became_of_each_download(pool: PgPool) {
         .unwrap();
     assert!(outcome("BBB").await.is_none());
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_grab_is_tracked_outside_the_shows_queue(pool: PgPool) {
+    let movie_id: i32 = sqlx::query_scalar(
+        "INSERT INTO movies (tmdb_id, title, sort_title, clean_title, title_slug, path,
+                             quality_profile_id)
+         VALUES (603, 'The Movie', 'movie', 'movie', 'the-movie-603', '/movies/The Movie', 1)
+         RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let client = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
+    let mut transaction = pool.begin().await.unwrap();
+    let id = downloads::record_movie_grab(
+        &mut transaction,
+        &downloads::MovieGrab {
+            download_client_id: client,
+            download_id: "MOVIEHASH".to_owned(),
+            protocol: "torrent".to_owned(),
+            title: "The.Movie.2020.1080p.BluRay.x264-GRP".to_owned(),
+            indexer: "Films".to_owned(),
+            movie_id,
+        },
+    )
+    .await
+    .unwrap();
+    transaction.commit().await.unwrap();
+    let (stored_movie, series, state): (Option<i32>, Option<i32>, String) =
+        sqlx::query_as("SELECT movie_id, series_id, state FROM tracked_downloads WHERE id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        (stored_movie, series, state.as_str()),
+        (Some(movie_id), None, "downloading")
+    );
+    assert!(
+        downloads::queue_downloads(&pool).await.unwrap().is_empty(),
+        "the shows' queue lists the shows' clients only"
+    );
+    assert!(
+        downloads::tracked_download_by_download_id(&pool, "MOVIEHASH")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let (series_id, _) = series_with_episodes(&pool).await;
+    let both = sqlx::query("UPDATE tracked_downloads SET series_id = $2 WHERE id = $1")
+        .bind(id)
+        .bind(series_id)
+        .execute(&pool)
+        .await;
+    assert!(both.is_err(), "a download is a show's or a movie's");
+    sqlx::query("DELETE FROM movies WHERE id = $1")
+        .bind(movie_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let after: Option<i32> =
+        sqlx::query_scalar("SELECT movie_id FROM tracked_downloads WHERE id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(after, None, "a deleted movie leaves its download unmatched");
+}

@@ -2,8 +2,8 @@
 //! `InteractiveSearch`; D114) at `/series/{slug}/search`, through
 //! `GET /api/v5/release` (results in upstream's order: the release
 //! weight) and grabbing one through `POST /api/v5/release`; a movie's at
-//! `/movies/{slug}/search` through Radarr's `GET /api/v3/release` (D134;
-//! grabbing those comes with movie downloads, 17g3).
+//! `/movies/{slug}/search` through Radarr's `GET /api/v3/release` (D134)
+//! and `POST /api/v3/release` (D135).
 
 use askama::Template;
 use axum::Extension;
@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client_info::ClientInfo;
+use crate::ui::api_client::ApiCallError;
 use crate::ui::delay_profile_pages::{field, number, posted};
 use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};
@@ -35,7 +36,7 @@ struct SearchPage {
     frame: PageFrame,
     back: String,
     back_label: &'static str,
-    /// Where grabs post; `None` where grabbing isn't built yet.
+    /// Where grabs post.
     grab: Option<String>,
     /// What was searched, as the heading says it.
     subject: String,
@@ -207,7 +208,7 @@ pub async fn show_movie(
         ),
         back: format!("{}/movies/{slug}", ui.url_base),
         back_label: "Back to Movie",
-        grab: None,
+        grab: Some(format!("{}{here}/grab", ui.url_base)),
         subject: if movie.year > 0 {
             format!("{} ({})", movie.title, movie.year)
         } else {
@@ -329,6 +330,48 @@ pub async fn grab(
         Ok(_) => {
             Redirect::to(&format!("{}/series/{slug}?notice=grabbed", ui.url_base)).into_response()
         }
+        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
+    }
+}
+
+/// `POST /movies/{slug}/search/grab`: grabs a release from the movie's
+/// last search (`guid`, `indexerId`) for it, then back to the movie.
+pub async fn grab_movie(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(slug): Path<String>,
+    body: Bytes,
+) -> Response {
+    let movie = match crate::ui::movie_pages::movie_by_slug(&ui, &slug).await {
+        Ok(Some((movie, _))) => movie,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let posted = posted(&body);
+    let request = json!({
+        "guid": field(&posted, "guid").unwrap_or_default(),
+        "indexerId": number(&posted, "indexerId"),
+        "movieId": movie.id,
+    });
+    match ui
+        .api()
+        .send(
+            Method::POST,
+            "/api/v3/release",
+            Some(&request),
+            Some(&client),
+        )
+        .await
+    {
+        Ok(_) => {
+            Redirect::to(&format!("{}/movies/{slug}?notice=grabbed", ui.url_base)).into_response()
+        }
+        // The movie is named, so a 404 is the release gone from the cache.
+        Err(ApiCallError::NotFound) => (
+            StatusCode::BAD_REQUEST,
+            "Couldn't find requested release in cache, try searching again",
+        )
+            .into_response(),
         Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
     }
 }

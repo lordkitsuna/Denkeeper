@@ -234,6 +234,7 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
         "saved" => Some("Movie saved."),
         "RefreshMovie" => Some("Refresh queued."),
         "monitor" => Some("Monitoring changed."),
+        "grabbed" => Some("Release sent to the download client."),
         _ => None,
     }
 }

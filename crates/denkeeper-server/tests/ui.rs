@@ -5018,6 +5018,16 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     assert!(search.body.contains("Possible Heist (2021)"));
     assert!(search.body.contains("No results found."));
     assert!(search.body.contains("Back to Movie"));
+    let stale = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/search/grab"),
+        &cookie,
+        Some("guid=gone&indexerId=1"),
+    )
+    .await;
+    assert_eq!(stale.status, StatusCode::BAD_REQUEST);
+    assert!(stale.body.contains("try searching again"), "{}", stale.body);
 
     // Delete.
     let confirm = signed_in(

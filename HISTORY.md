@@ -1755,3 +1755,15 @@ Interactive Search and the movie options on Indexers > Options. Tests
 port Radarr's `NewznabRequestGeneratorFixture` and search a movie end to
 end against the fake TMDB and Newznab.
 
+## 2026-12-20: Grabbing a movie
+Step 17g3a (D135). denkeeper-db: migration 62 (`tracked_downloads.movie_id`,
+`movie_history`, `movie_blocklist`), `record_movie_grab`, `NewMovieHistory`;
+the shows' queue and download-id lookup read the shows' clients only.
+denkeeper-server: `search/grab.rs` split into `choose_clients`,
+`release_source` and `send_release` for both libraries;
+`movie_search/movie_grab.rs` (Radarr's `DownloadReport`, `IsRecentMovie`,
+seed goals and grabbed history data); `MovieDecision.match_type`;
+`POST /api/v3/release`; the movie Interactive Search's grab button.
+Tests grab a searched movie through a usenet blackhole end to end and
+keep a movie grab out of the shows' queue.
+

@@ -3107,3 +3107,40 @@ Step 17g2: Radarr's movie searches over the movie copies of the indexers.
   beside the shows' for 30 minutes, for grabbing in 17g3. The movie page
   has Interactive Search, the shows' page without the grab column.
 
+## D135. Grabbing a movie (2026-12-20)
+Step 17g3a, the first half of 17g3 (PLAN splits it: 17g3b is pushed and
+pending releases, the delay, and the queue, history and blocklist routes
+with the specifications reading them).
+- Migration 62: a tracked download is a show's or a movie's
+  (`tracked_downloads.movie_id`, a CHECK that not both are set, a deleted
+  movie leaving it unmatched as a deleted series does); the movies'
+  history and blocklist are their own tables, `movie_history` (Radarr's
+  `MovieHistoryEventType` as an enum) and `movie_blocklist`, holding
+  Radarr's quality ids (keyed to the movie definitions) and language ids.
+  Separate tables, not a library column on the shows' ones: their rows
+  are per episode, Sonarr's qualities and languages, and every shows'
+  read would need a filter.
+- The shows' queue and their download-id lookup read the shows' clients
+  only (`download_clients.library`), so a movie client's downloads never
+  show there. A movie grab goes to a movie client copy (D130), whose
+  settings the client code reads under Sonarr's names.
+- `search/grab.rs` is split so both libraries share it: `choose_clients`
+  (Radarr's `GetDownloadClient` is Sonarr's; turns are kept per library),
+  `release_source` (NZB or torrent, the first client's torrent-file
+  preference) and `send_release`. Radarr checks a torrent's files
+  against Fail Downloads only at import, so a movie grab doesn't.
+- `movie_grab.rs`: Radarr's `IsRecentMovie` picks the recent priority
+  (released physically or digitally in 21 days, in cinemas in 120), the
+  movie indexer's seed ratio and time (no season packs), then the
+  tracked download and a `grabbed` row with Radarr's history data in one
+  transaction; a blackhole records the history row only. Radarr's
+  connections aren't told of grabs until movie notifications exist
+  (17i).
+- `MovieDecision.match_type` carries how the movie was found (Title or
+  Id), for the history's `movieMatchType`.
+- `POST /api/v3/release` is Radarr's `DownloadRelease`: the cached
+  release; `shouldOverride` takes the user's movie, quality and
+  languages; a release of no movie needs `movieId` (else 404); a failed
+  fetch is 409 "Getting release from indexer failed"; the request is
+  echoed. The movie page's Interactive Search grabs through it.
+

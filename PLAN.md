@@ -1009,9 +1009,11 @@ its own PR, in this order:
   - 17g2 (D134): movie searches: Radarr's indexer requests, interactive
     search (`GET /api/v3/release`), the release cache, the movie page's
     Interactive Search; Radarr's movie indexer settings.
-  - 17g3: grabbing movies: downloads, history, blocklist and pending
-    releases for movies; `POST /api/v3/release` and push; the queue,
-    history and blocklist routes and the specifications reading them.
+  - 17g3: grabbing movies, in two:
+    - 17g3a (D135): movie downloads, history and blocklist tables, the
+      grab, `POST /api/v3/release`, the Interactive Search's grab.
+    - 17g3b: pending releases and the delay for movies, push; the queue,
+      history and blocklist routes and the specifications reading them.
   - 17g4: tracked movie downloads, failed downloads, RSS sync and the
     movie search commands.
 - 17h: importing movies: movie files placed and named by Radarr's naming
