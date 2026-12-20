@@ -1,4 +1,5 @@
-//! Naming episode files, season and series folders (upstream's
+//! Naming episode files, season and series folders, and movie files and
+//! folders (`movie_file_name_builder`, Radarr's; D141) (upstream's
 //! `NzbDrone.Core/Organizer`: `FileNameBuilder`, `NamingConfig`, the
 //! sample and validation services; D42). Ported from Sonarr (GPLv3,
 //! Copyright Team Sonarr). Pure functions: the caller supplies the series,
@@ -7,6 +8,7 @@
 pub mod file_name_builder;
 pub mod file_name_sample;
 pub mod file_name_validation;
+pub mod movie_file_name_builder;
 pub mod naming_config;
 mod naming_input;
 mod title_forms;

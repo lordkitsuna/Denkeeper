@@ -143,7 +143,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_grab.rs` (grabbing a movie release; D135; its judge reads the
     movie's blocklist and history, D136), `movie_process.rs` (Radarr's
     `ProcessDecisions`, pending releases; D137), `movie_search_commands.rs`
-    (`MoviesSearch`, D139; `MissingMoviesSearch`, D140), `movie_rss_sync.rs`
+    (`MoviesSearch`, D139; `MissingMoviesSearch`, D140;
+    `CutoffUnmetMoviesSearch`, D141), `movie_rss_sync.rs`
     (RSS sync for movies; D140).
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
     `movie_poll.rs` (a movie client's poll; D138), `movie_failed.rs`
@@ -287,7 +288,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and
     grab; D134, D135), `movie_release_push.rs` (Radarr's push; D137),
     `movie_queue_routes.rs` (Radarr's queue; D138; removal and grabs,
-    D139),
+    D139), `movie_file_routes.rs` (Radarr's `/api/v3/moviefile`; D141),
+    `movie_naming_routes.rs` (Radarr's `/api/v3/config/naming`; D141),
     `movie_history_routes.rs` and
     `movie_blocklist_routes.rs` (Radarr's history and blocklist; D136),
     `movie_release_profile_routes.rs` (Radarr's release profiles; the
@@ -313,7 +315,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `openapi/radarr-v3.json`: Radarr's (D101). `src/movie_resource.rs`:
     the movie resources; `src/movie_history_resource.rs`: Radarr's
     history and blocklist resources (D136); `src/movie_queue_resource.rs`:
-    Radarr's queue resource (D138).
+    Radarr's queue resource (D138); `src/movie_file_resource.rs`: Radarr's
+    movie file and naming resources (D141).
   - `src/case_insensitive.rs`: case-insensitive JSON input, as Sonarr's STJson.
   - `src/command_resource.rs`, `error_model.rs`, `validation_failure.rs`,
     `api_info_resource.rs`, `series_resource.rs`, `episode_resource.rs`,
@@ -381,7 +384,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   `FileNameBuilder`), `src/title_forms.rs` (title forms and name
   cleaning), `src/token_match.rs` (the token table),
   `src/file_name_sample.rs` and `src/file_name_validation.rs` (samples and
-  validation), `src/naming_input.rs` (what names are built from).
+  validation), `src/naming_input.rs` (what names are built from),
+  `src/movie_file_name_builder.rs` (Radarr's builder, samples and format
+  rules; D141); `tests/movie_naming.rs` (Radarr's naming fixtures).
 - `crates/denkeeper-importlists/`: import lists (D45):
   `src/implementation.rs` (what `schema` lists), `src/import_list.rs`
   (the list enum: fetch, test, actions), `src/sonarr_list.rs`,
@@ -453,7 +458,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     tags, alternative titles, translations; D127), `movie_match_data.rs`
     (what movie matching loads; D128), `movie_quality.rs` (movie quality
     definitions and profiles; D100), `movie_history.rs` (D135),
-    `movie_blocklist.rs` (D136), `movie_pending.rs` (D137).
+    `movie_blocklist.rs` (D136), `movie_pending.rs` (D137),
+    `movie_file.rs` and `movie_naming.rs` (movie files, Radarr's naming
+    settings; D141).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

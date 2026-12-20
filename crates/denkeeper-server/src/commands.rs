@@ -203,6 +203,21 @@ pub fn registry(
             }
         },
     );
+    // Radarr's `CutoffUnmetMoviesSearchCommand` (D141).
+    let cutoff_movies_pool = pool.clone();
+    registry.register(
+        "CutoffUnmetMoviesSearch",
+        CommandFlags::default(),
+        move |command| {
+            let pool = cutoff_movies_pool.clone();
+            async move {
+                crate::movie_search::movie_search_commands::cutoff_unmet_movies_search(
+                    &pool, &command,
+                )
+                .await
+            }
+        },
+    );
     // Upstream's `ClearBlocklistCommand` (D26).
     let clear_pool = pool.clone();
     registry.register("ClearBlocklist", CommandFlags::default(), move |_| {

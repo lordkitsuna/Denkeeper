@@ -371,6 +371,13 @@ pub fn parse_movie_path(path: &str) -> Option<ParsedMovieInfo> {
     parse_movie_title(&format!("{directory}{extension}"), false)
 }
 
+/// Radarr's `SimplifyReleaseTitle`: `<`, `>`, `?`, `*` and `|` dropped,
+/// with the spaces before them.
+#[must_use]
+pub fn simplify_release_title(title: &str) -> String {
+    SIMPLE_RELEASE_TITLE.replace_all(title, "")
+}
+
 /// The first `tt` and 7 or 8 digits in a title, or empty (upstream's
 /// `ParseImdbId`).
 #[must_use]

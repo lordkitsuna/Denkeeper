@@ -1,13 +1,16 @@
 //! The movie library (D98, D99, D100): movies, their tags, alternative
 //! titles and translations (D127), what matching reads (D128), movie
 //! quality definitions and profiles, delay and release profiles (D105),
-//! history and blocklist (D135, D136), pending releases (D137).
+//! history and blocklist (D135, D136), pending releases (D137), movie
+//! files and Radarr's naming settings (D141).
 
 mod movie;
 mod movie_blocklist;
 mod movie_delay_profile;
+mod movie_file;
 mod movie_history;
 mod movie_match_data;
+mod movie_naming;
 mod movie_pending;
 mod movie_quality;
 mod movie_release_profile;
@@ -26,12 +29,16 @@ pub use movie_delay_profile::{
     delete_movie_delay_profile, insert_movie_delay_profile, movie_delay_profile,
     movie_delay_profiles, reorder_movie_delay_profiles, update_movie_delay_profile,
 };
+pub use movie_file::{
+    MovieFileEdit, MovieFileRow, NewMovieFile, delete_movie_files, movie_files, update_movie_file,
+};
 pub use movie_history::{
     MovieHistoryFilter, MovieHistoryRow, MovieHistorySort, NewMovieHistory, movie_grab_of_download,
     movie_history_count, movie_history_entry, movie_history_of, movie_history_page,
     movie_history_since,
 };
 pub use movie_match_data::movie_identities;
+pub use movie_naming::{movie_naming_config, save_movie_naming_config};
 pub use movie_pending::{
     MoviePendingRelease, NewMoviePendingRelease, delete_movie_pending_releases, hold_movie_release,
     movie_pending_of, movie_pending_releases,

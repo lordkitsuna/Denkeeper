@@ -1,0 +1,209 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, movie_id, relative_path, size, date_added, scene_name, release_group,\n               edition, original_file_path, indexer_flags, quality_id, revision_version,\n               revision_real, revision_is_repack, languages, media_info\n        FROM movie_files\n        WHERE ($1::integer[] IS NULL OR movie_id = ANY($1))\n          AND ($2::integer[] IS NULL OR id = ANY($2))\n        ORDER BY id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "movie_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "movie_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "relative_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "relative_path"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "date_added",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "date_added"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "scene_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "scene_name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "release_group",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "release_group"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "edition",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "edition"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "original_file_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "original_file_path"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "indexer_flags",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "indexer_flags"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "quality_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "quality_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "revision_version",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "revision_version"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "revision_real",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "revision_real"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "revision_is_repack",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "revision_is_repack"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "languages",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "languages"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "media_info",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "movie_files",
+            "name": "media_info"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "121f0e8f03b170ba1b6dbc1837b79835084038932f268581f7670c71a624253e"
+}

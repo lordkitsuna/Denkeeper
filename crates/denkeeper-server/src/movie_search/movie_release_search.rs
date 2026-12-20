@@ -28,12 +28,12 @@ use tokio::task::JoinSet;
 
 use crate::client_cache;
 use crate::movie_search::movie_decision::{
-    MovieContext, MovieDecision, MovieJudge, MovieSource, decide_movie, prioritize_movies,
-    stored_quality, unprocessable,
+    MovieContext, MovieDecision, MovieJudge, MovieSource, decide_movie, file_formats,
+    prioritize_movies, stored_quality, unprocessable,
 };
 use crate::movie_search::movie_specs::{
-    Availability, ImportedGrab, LastMovieEvent, MovieDecisionSettings, MovieFacts, QueuedMovie,
-    flag_bits,
+    Availability, ImportedGrab, LastMovieEvent, MovieDecisionSettings, MovieFacts, MovieFileFacts,
+    QueuedMovie, flag_bits,
 };
 use crate::search::release_search::{SearchMemos, memos_for};
 use crate::search::release_specs::{FreeSpace, Mode};
@@ -56,6 +56,37 @@ pub struct LoadedMovie {
     pub wanted_languages: Vec<i32>,
     /// The movie's history, newest first (Radarr's `FindByMovieId`).
     pub history: Vec<MovieHistoryRow>,
+}
+
+/// The movie's file as the upgrade specifications read it; `None` when it
+/// has none.
+async fn movie_file_facts(
+    pool: &PgPool,
+    row: &MovieRow,
+    profile: &QualityProfile,
+    formats: &[CustomFormat],
+) -> Result<Option<MovieFileFacts>, sqlx::Error> {
+    let Some(file) = movies::movie_files(pool, Some(&[row.id]), None)
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(None);
+    };
+    let (found, format_score) = file_formats(profile, formats, &movie_facts(row), &file);
+    let quality = stored_quality(
+        file.quality_id,
+        file.revision_version,
+        file.revision_real,
+        file.revision_is_repack,
+    );
+    Ok(Some(MovieFileFacts {
+        quality: as_quality_model(&quality),
+        format_names: found.into_iter().map(|(_, name)| name).collect(),
+        format_score,
+        release_group: file.release_group,
+        date_added: file.date_added,
+    }))
 }
 
 /// Loads `movie_id`'s judge; `None` when there is no such movie.
@@ -116,13 +147,13 @@ pub async fn load_movie(pool: &PgPool, movie_id: i32) -> Result<Option<LoadedMov
     };
     let blocklist = movies::movie_blocklist_of(pool, movie_id).await?;
     let history = movies::movie_history_of(pool, movie_id, None).await?;
+    let file = movie_file_facts(pool, &row, &profile, &formats).await?;
     let mut judge = MovieJudge {
         movie: movie_facts(&row),
         profile,
         profile_language: profile_row.language,
         formats,
-        // Movie files come with movie imports.
-        file: None,
+        file,
         usenet_enabled: delay.enable_usenet,
         torrent_enabled: delay.enable_torrent,
         preferred_protocol: if delay.preferred_protocol == "torrent" {

@@ -327,7 +327,7 @@ fn build_file_name_within(
     Ok(format!("{}{extension}", components.join("/")))
 }
 
-fn truncate(input: &str, matched: &TokenMatch) -> String {
+pub(crate) fn truncate(input: &str, matched: &TokenMatch) -> String {
     if input.trim().is_empty() {
         return String::new();
     }

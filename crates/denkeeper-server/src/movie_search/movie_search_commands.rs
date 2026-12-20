@@ -1,5 +1,5 @@
 //! Radarr's automatic movie search commands (`MoviesSearchService`; D139,
-//! the missing movies' D140):
+//! the missing movies' D140, the cutoff unmet ones' D141):
 //! search each movie's indexers, judge, and process the decisions.
 
 use chrono::{DateTime, Utc};
@@ -7,10 +7,15 @@ use denkeeper_db::commands::{Command, CommandError, HandlerResult, Trigger};
 use denkeeper_db::downloads;
 use denkeeper_db::movies::{self, MovieRow};
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_profiles::movie_profiles::as_quality_model;
+use denkeeper_profiles::quality_profile::QualityProfile;
 use serde::Deserialize;
 
+use crate::movie_search::movie_decision::stored_quality;
 use crate::movie_search::movie_process::process_movie_decisions;
-use crate::movie_search::movie_release_search::{load_movie, movie_facts, search_movie};
+use crate::movie_search::movie_release_search::{
+    load_movie, movie_facts, movie_profile, search_movie,
+};
 use crate::search::grab::ReleaseSource;
 use crate::search::release_specs::Mode;
 
@@ -51,25 +56,84 @@ pub async fn movies_search(pool: &PgPool, command: &Command) -> HandlerResult {
     )))
 }
 
-/// `MissingMoviesSearchCommand`: monitored movies of a known year without
-/// a file and not in the queue. Its `filterKey` and `filterValue` are
-/// unused, as in Radarr. Until movies have files (17h) every movie lacks
-/// one.
-///
-/// # Errors
-/// A database error.
-pub async fn missing_movies_search(pool: &PgPool, command: &Command) -> HandlerResult {
-    let queued: Vec<i32> = downloads::movie_queue_downloads(pool)
+/// The movies with a download in the queue.
+async fn queued_movies(pool: &PgPool) -> Result<Vec<i32>, CommandError> {
+    Ok(downloads::movie_queue_downloads(pool)
         .await
         .map_err(database)?
         .into_iter()
         .filter_map(|row| row.movie_id)
+        .collect())
+}
+
+/// `MissingMoviesSearchCommand`: monitored movies of a known year without
+/// a file and not in the queue. Its `filterKey` and `filterValue` are
+/// unused, as in Radarr.
+///
+/// # Errors
+/// A database error.
+pub async fn missing_movies_search(pool: &PgPool, command: &Command) -> HandlerResult {
+    let queued = queued_movies(pool).await?;
+    let with_files: Vec<i32> = movies::movie_files(pool, None, None)
+        .await
+        .map_err(database)?
+        .into_iter()
+        .map(|file| file.movie_id)
         .collect();
     let mut movies: Vec<MovieRow> = movies::movies(pool)
         .await
         .map_err(database)?
         .into_iter()
-        .filter(|row| row.monitored && row.year > 0 && !queued.contains(&row.id))
+        .filter(|row| row.monitored && row.year > 0)
+        .filter(|row| !with_files.contains(&row.id) && !queued.contains(&row.id))
+        .collect();
+    movies.sort_by_key(|row| row.id);
+    let searched = movies.len();
+    let grabbed = search_movies(pool, movies, command.trigger == Trigger::Manual).await?;
+    Ok(Some(format!(
+        "Completed search for {searched} movies. {grabbed} reports downloaded."
+    )))
+}
+
+/// `CutoffUnmetMoviesSearchCommand` (Radarr's `MovieCutoffService`):
+/// monitored movies whose file's quality is below their profile's cutoff
+/// (the first allowed quality when upgrades are off), not in the queue.
+///
+/// # Errors
+/// A database error.
+pub async fn cutoff_unmet_movies_search(pool: &PgPool, command: &Command) -> HandlerResult {
+    let queued = queued_movies(pool).await?;
+    let definitions = movies::movie_quality_definitions(pool)
+        .await
+        .map_err(database)?;
+    let profiles: Vec<QualityProfile> = movies::movie_quality_profiles(pool)
+        .await
+        .map_err(database)?
+        .iter()
+        .map(|profile| movie_profile(profile, &definitions))
+        .collect();
+    let files = movies::movie_files(pool, None, None)
+        .await
+        .map_err(database)?;
+    let mut movies: Vec<MovieRow> = movies::movies(pool)
+        .await
+        .map_err(database)?
+        .into_iter()
+        .filter(|row| row.monitored && !queued.contains(&row.id))
+        .filter(|row| {
+            let Some(file) = files.iter().find(|file| file.movie_id == row.id) else {
+                return false;
+            };
+            let Some(profile) = profiles
+                .iter()
+                .find(|profile| profile.id == row.quality_profile_id)
+            else {
+                return false;
+            };
+            // The quality alone, as Radarr's query reads it.
+            let quality = stored_quality(file.quality_id, 1, 0, false);
+            profile.quality_cutoff_not_met(&as_quality_model(&quality), None)
+        })
         .collect();
     movies.sort_by_key(|row| row.id);
     let searched = movies.len();

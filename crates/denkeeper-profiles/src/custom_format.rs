@@ -299,7 +299,8 @@ impl<'a> FormatInput<'a> {
         original_language: Option<i32>,
     ) -> Self {
         Self {
-            release_title: Some(parsed.release_title.as_str()),
+            // Radarr's `ReleaseTitleSpecification` reads the simple title.
+            release_title: Some(parsed.simple_release_title.as_str()),
             release_group: parsed.release_group.as_deref(),
             resolution: parsed.quality.quality.resolution,
             size,

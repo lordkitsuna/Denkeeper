@@ -102,7 +102,9 @@ pub(crate) fn byte_index_of_utf16(text: &str, index: usize) -> Option<usize> {
 
 /// Letters without their diacritics (`é` -> `e`, `ø` -> `o`), as upstream's
 /// `RemoveDiacritics` (the Diacritical.Net package): canonical decomposition
-/// with combining marks dropped, plus the letters that don't decompose.
+/// with combining marks dropped, plus the letters that don't decompose,
+/// then recomposed: what has no marks, as a Hangul syllable, stays whole
+/// (Diacritical.Net maps letters and leaves `좀` alone).
 pub fn remove_diacritics(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.nfd().filter(|c| !is_combining_mark(*c)) {
@@ -124,7 +126,7 @@ pub fn remove_diacritics(text: &str) -> String {
             _ => out.push(c),
         }
     }
-    out
+    out.nfc().collect()
 }
 
 /// Radarr's `RemoveAccent`: canonical decomposition with the combining

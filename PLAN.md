@@ -1027,7 +1027,19 @@ its own PR, in this order:
       (cutoff unmet comes with movie files in 17h).
 - 17h: importing movies: movie files placed and named by Radarr's naming
   settings, media management, rename, disk scan, extras and metadata
-  files; manual import; `CutoffUnmetMoviesSearch` (D140).
+  files; manual import; `CutoffUnmetMoviesSearch` (D140). In five:
+  - 17h1 (D141): movie files (table, `/api/v3/moviefile`, on the movie
+    resources, read by the judge), Radarr's naming settings
+    (`/api/v3/config/naming`) and file name builder, new movies' folders
+    by the folder format, `CutoffUnmetMoviesSearch`.
+  - 17h2: importing finished movie downloads (Radarr's import
+    specifications, placing and naming the file, `downloadFolderImported`
+    history, the tracked download imported).
+  - 17h3: rename (`/api/v3/rename`, `RenameMovie`), disk scan
+    (`RescanMovie`), moving movie folders.
+  - 17h4: extras and metadata files for movies.
+  - 17h5: manual import for movies; the movie naming settings and the
+    movie's file on the Movies pages.
 - 17i: the rest of `/api/v3`: calendar and its iCal feed, wanted
   (missing, cutoff unmet), collections, credits, alternative titles,
   import lists and exclusions, connection events for movies, health,

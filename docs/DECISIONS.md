@@ -3294,3 +3294,57 @@ Step 17g4c.
 - The bulk searches load each movie's judge as they reach it, not all
   first: a large library would hold every history in memory otherwise.
 
+## D141. Movie files and Radarr's naming (2026-12-20)
+Step 17h1. PLAN splits 17h in five (files and naming; importing
+downloads; rename, scan and moves; extras and metadata; manual import
+and the pages).
+- Radarr's naming settings are their own row (`movie_naming_config`,
+  seeded with its defaults: renaming off, Smart colons), beside the
+  shows'. The colon replacement keeps Radarr's numbers 0 to 4; the API
+  shows its name (`smart`) and reads a name (any case) or a number.
+  Radarr accepts any number there; anything outside 0 to 4, or a name it
+  lacks (`custom`), is a 400 here, as the table can't hold it.
+- `movie_file_name_builder.rs` ports Radarr's builder beside the shows':
+  the title forms, cleaning and token table are shared; Radarr's title
+  pattern (with its `{imdb-...}` and `{edition-...}` tags), its tokens
+  (collection, certification, translated titles by ISO code, edition
+  tags), and its rules (unknown tokens empty; original names empty
+  beside other tokens) are its own. Media info isn't read (D28): those
+  tokens are empty.
+- The validation is Radarr's: every rule of each format runs and fails
+  on its own, in its order; only once all pass is the sample name parsed
+  back ("Produces invalid file names"). The examples use Radarr's sample
+  movie; with renaming off its scene name is the example, as in Radarr.
+- `remove_diacritics` now recomposes (NFC) after dropping the marks:
+  Diacritical.Net maps letters and leaves a Hangul syllable whole, while
+  the decomposition split it into jamo (`좀` became `ᄌ`). Both builders'
+  `TitleFirstCharacter` read it.
+- A movie has at most one file (`movie_files.movie_id` unique; Radarr's
+  `Movie.MovieFileId`): storing one replaces the record of the last.
+  Qualities and languages are Radarr's ids, as in the movie history.
+- A file's custom formats follow Radarr's `ParseCustomFormat(MovieFile)`:
+  its scene name, else its original file's name, else its own name, as
+  the simple release title, its own name as the file name. Radarr's
+  release title condition reads the simple release title (the movie's
+  title replaced by `A Movie`) for every movie input, so `from_movie`
+  now gives it that rather than the release title (D133 gave the
+  latter).
+- The judge reads the movie's file (quality, formats, group, date): the
+  upgrade specifications now compare releases with it.
+- Movie resources show the file (`hasFile`, `movieFileId`, `movieFile`,
+  `sizeOnDisk`, statistics with its group).
+- A movie added without a path gets its folder from the folder format
+  (Radarr's `GetMovieFolder`), lookup results too; a movie without a
+  year keeps the format's brackets, `Untitled ()`, as Radarr.
+- Deleting a file (`/api/v3/moviefile`) is Radarr's `DeleteMovieFile`:
+  the folder holding the movie's folder must exist and hold folders
+  (409 otherwise, Radarr's words), the file goes to the recycle bin
+  (D54), the record goes either way with a `movieFileDeleted` row
+  (reason `Manual`), and empty folders go when the settings say so,
+  the movie's own folder included, as Radarr's handler does. Its extras
+  come with 17h4; movie connection events with 17i.
+- `MissingMoviesSearch` leaves out movies with a file.
+  `CutoffUnmetMoviesSearch` is Radarr's: monitored movies whose file's
+  quality (revision aside) is below the profile's cutoff, the first
+  allowed quality when upgrades are off (Radarr's default profiles have
+  them off), not in the queue.

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE movie_naming_config\n        SET rename_movies = $1, replace_illegal_characters = $2, colon_replacement_format = $3,\n            standard_movie_format = $4, movie_folder_format = $5\n        WHERE id = 1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bool",
+        "Bool",
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "70fe93445960b9b2db569530c2cdacd6bb27a2a38dc43bbb7a2c93476f1becb7"
+}

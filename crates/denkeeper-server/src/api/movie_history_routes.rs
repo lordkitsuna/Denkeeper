@@ -10,7 +10,9 @@ use chrono::{DateTime, Utc};
 use denkeeper_api::{
     MovieHistoryResource, MovieResource, PagingResource, movie_history_event_type,
 };
-use denkeeper_db::movies::{self, MovieHistoryFilter, MovieHistoryRow, MovieHistorySort, MovieRow};
+use denkeeper_db::movies::{
+    self, MovieFileRow, MovieHistoryFilter, MovieHistoryRow, MovieHistorySort, MovieRow,
+};
 use denkeeper_db::profiles;
 use denkeeper_parser::movie_language::MovieLanguage;
 use denkeeper_profiles::Library;
@@ -24,7 +26,9 @@ use crate::api::api_state::ApiState;
 use crate::api::movie_release_routes::quality_json;
 use crate::api::movie_routes;
 use crate::api::query::Query;
-use crate::movie_search::movie_decision::{Recording, recorded_formats, stored_quality};
+use crate::movie_search::movie_decision::{
+    Recording, file_formats, recorded_formats, stored_quality,
+};
 use crate::movie_search::movie_release_search::{
     history_flags, history_size, movie_facts, movie_profile,
 };
@@ -104,6 +108,29 @@ impl RecordedMovies {
         self.movies
             .get(&movie_id)
             .and_then(|(_, _, profile)| profile.as_ref())
+    }
+
+    /// A movie file's formats (`{id, name}`) and their score in its movie's
+    /// profile, and Radarr's `QualityCutoffNotMet` for its quality.
+    pub(crate) fn file_formats(&self, file: &MovieFileRow) -> (Vec<Value>, i32, bool) {
+        let Some((_, facts, Some(profile))) = self.movies.get(&file.movie_id) else {
+            return (Vec::new(), 0, false);
+        };
+        let (formats, score) = file_formats(profile, &self.formats, facts, file);
+        let quality = stored_quality(
+            file.quality_id,
+            file.revision_version,
+            file.revision_real,
+            file.revision_is_repack,
+        );
+        (
+            formats
+                .into_iter()
+                .map(|(id, name)| json!({ "id": id, "name": name }))
+                .collect(),
+            score,
+            profile.quality_cutoff_not_met(&as_quality_model(&quality), None),
+        )
     }
 
     /// Radarr's `QualityCutoffNotMet` for the movie's profile.

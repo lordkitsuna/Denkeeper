@@ -95,6 +95,17 @@ const ROUTES: &[(&str, &str)] = &[
     ("delete", "/api/v3/blocklist/bulk"),
     ("get", "/api/v3/config/indexer/{id}"),
     ("put", "/api/v3/config/indexer/{id}"),
+    ("get", "/api/v3/config/naming"),
+    ("get", "/api/v3/config/naming/{id}"),
+    ("put", "/api/v3/config/naming/{id}"),
+    ("get", "/api/v3/config/naming/examples"),
+    ("get", "/api/v3/moviefile"),
+    ("get", "/api/v3/moviefile/{id}"),
+    ("put", "/api/v3/moviefile/{id}"),
+    ("delete", "/api/v3/moviefile/{id}"),
+    ("put", "/api/v3/moviefile/editor"),
+    ("put", "/api/v3/moviefile/bulk"),
+    ("delete", "/api/v3/moviefile/bulk"),
     ("get", "/api/v3/customformat"),
     ("post", "/api/v3/customformat"),
     ("get", "/api/v3/customformat/{id}"),
@@ -1822,6 +1833,458 @@ async fn the_indexer_options_share_the_shows_and_add_radarrs(pool: PgPool) {
         .map(|failure| failure["propertyName"].as_str().unwrap())
         .collect();
     assert_eq!(properties, ["MinimumAge", "RssSyncInterval"]);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_naming_is_radarrs(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool, None);
+
+    let config = send(&app, "GET", "/api/v3/config/naming", None).await;
+    spec.check("get", "/api/v3/config/naming", config.status, &config.body);
+    assert_eq!(
+        config.body,
+        json!({"id": 1, "renameMovies": false, "replaceIllegalCharacters": true,
+               "colonReplacementFormat": "smart",
+               "standardMovieFormat": "{Movie Title} ({Release Year}) {Quality Full}",
+               "movieFolderFormat": "{Movie Title} ({Release Year})"})
+    );
+    let by_id = send(&app, "GET", "/api/v3/config/naming/1", None).await;
+    spec.check(
+        "get",
+        "/api/v3/config/naming/{id}",
+        by_id.status,
+        &by_id.body,
+    );
+    assert_eq!(by_id.body, config.body);
+
+    // The saved settings' examples, from Radarr's sample movie: renaming is
+    // off, so the file keeps its scene name.
+    let examples = send(&app, "GET", "/api/v3/config/naming/examples", None).await;
+    spec.check(
+        "get",
+        "/api/v3/config/naming/examples",
+        examples.status,
+        &examples.body,
+    );
+    assert_eq!(
+        examples.body,
+        json!({"movieExample": "The.Movie.Title.2010.1080p.BluRay.DTS.x264-EVOLVE",
+               "movieFolderExample": "The Movie - Title (2010)"})
+    );
+    let asked = send(
+        &app,
+        "GET",
+        "/api/v3/config/naming/examples?id=1&renameMovies=true&replaceIllegalCharacters=true\
+         &colonReplacementFormat=dash&standardMovieFormat=%7BMovie.Title%7D.%7BRelease.Year%7D\
+         %7B.Edition.Tags%7D.%7BQuality.Title%7D-%7BRelease%20Group%7D\
+         &movieFolderFormat=%7BMovie%20CleanTitle%7D%20%7Bimdb-%7BImdbId%7D%7D",
+        None,
+    )
+    .await;
+    assert_eq!(
+        asked.body,
+        json!({"movieExample": "The.Movie-.Title.2010.Ultimate.Extended.Edition.Bluray-1080p-EVOLVE",
+               "movieFolderExample": "The Movie Title {imdb-tt0066921}"})
+    );
+
+    let mut wanted = config.body.clone();
+    wanted["renameMovies"] = json!(true);
+    wanted["colonReplacementFormat"] = json!("spaceDashSpace");
+    wanted["standardMovieFormat"] =
+        json!("{Movie Title} ({Release Year}) {Edition Tags} {Quality Full}");
+    let saved = send(&app, "PUT", "/api/v3/config/naming/1", Some(wanted.clone())).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v3/config/naming/{id}",
+        saved.status,
+        &saved.body,
+    );
+    assert_eq!(saved.body, wanted);
+    let numbered = send(
+        &app,
+        "PUT",
+        "/api/v3/config/naming/1",
+        Some(
+            json!({"renameMovies": true, "replaceIllegalCharacters": true,
+                    "colonReplacementFormat": 1,
+                    "standardMovieFormat": "{Movie Title} {Release Year}",
+                    "movieFolderFormat": "{Movie Title}"}),
+        ),
+    )
+    .await;
+    assert_eq!(numbered.body["colonReplacementFormat"], "dash");
+
+    // Radarr's rules: each property's, every one that fails.
+    let refused = send(
+        &app,
+        "PUT",
+        "/api/v3/config/naming/1",
+        Some(
+            json!({"renameMovies": true, "colonReplacementFormat": "smart",
+                    "standardMovieFormat": "{Movie Title}",
+                    "movieFolderFormat": "{Quality Full}"}),
+        ),
+    )
+    .await;
+    // Radarr's spec lists no 400 here; the body is its failure list.
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let failures: Vec<(&str, &str)> = refused
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| {
+            (
+                failure["propertyName"].as_str().unwrap(),
+                failure["errorMessage"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        failures,
+        [
+            (
+                "StandardMovieFormat",
+                "Must contain either movie title and release year OR Original Title/Filename"
+            ),
+            (
+                "MovieFolderFormat",
+                "Must not contain deprecated tokens derived from file properties: {Quality Full}"
+            ),
+            ("MovieFolderFormat", "Must contain movie title"),
+        ]
+    );
+    let unknown = send(
+        &app,
+        "PUT",
+        "/api/v3/config/naming/1",
+        Some(json!({"colonReplacementFormat": "custom",
+                    "standardMovieFormat": "{Movie Title} {Release Year}",
+                    "movieFolderFormat": "{Movie Title}"})),
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
+    let kept = send(&app, "GET", "/api/v3/config/naming", None).await;
+    assert_eq!(kept.body["colonReplacementFormat"], "dash");
+    assert_eq!(
+        kept.body["standardMovieFormat"],
+        "{Movie Title} {Release Year}"
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
+    let spec = Spec::load();
+    let fake = FakeTmdb::start().await;
+    fake.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let app = app(pool.clone(), Some(tmdb_client(&fake)));
+    let movies_folder = tempfile::tempdir().unwrap();
+    let movies_path = movies_folder.path().display().to_string();
+    let root = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
+    // The folder format names the folder of a movie added without a path.
+    let naming = send(
+        &app,
+        "PUT",
+        "/api/v3/config/naming/1",
+        Some(
+            json!({"renameMovies": true, "replaceIllegalCharacters": true,
+                    "colonReplacementFormat": "smart",
+                    "standardMovieFormat": "{Movie Title} ({Release Year}) {Quality Full}",
+                    "movieFolderFormat": "{Movie Title} ({Release Year}) {tmdb-{TmdbId}}"}),
+        ),
+    )
+    .await;
+    assert_eq!(naming.status, StatusCode::ACCEPTED, "{}", naming.body);
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "qualityProfileId": 4, "rootFolderPath": movies_path,
+                    "addOptions": {"searchForMovie": false}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = added.body["id"].as_i64().unwrap();
+    let movie_path = format!("{movies_path}/Possible Heist (2021) {{tmdb-{MOVIE}}}");
+    assert_eq!(added.body["path"], movie_path.as_str());
+    assert_eq!(added.body["hasFile"], false);
+
+    let missing = send(&app, "GET", "/api/v3/moviefile", None).await;
+    assert_eq!(missing.status, StatusCode::BAD_REQUEST);
+    let none = send(
+        &app,
+        "GET",
+        &format!("/api/v3/moviefile?movieId={movie_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(none.body, json!([]));
+
+    // A file on disk and its record, as an import leaves them.
+    std::fs::create_dir_all(&movie_path).unwrap();
+    let name = "Possible Heist (2021) Bluray-1080p.mkv";
+    std::fs::write(format!("{movie_path}/{name}"), b"movie").unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    let file_id = denkeeper_db::movies::NewMovieFile {
+        movie_id: i32::try_from(movie_id).unwrap(),
+        relative_path: name.to_owned(),
+        size: 5,
+        scene_name: Some("Possible.Heist.2021.1080p.BluRay.x264-GRP".to_owned()),
+        release_group: Some("GRP".to_owned()),
+        edition: None,
+        original_file_path: Some("Possible.Heist.2021.1080p.BluRay.x264-GRP.mkv".to_owned()),
+        indexer_flags: 1,
+        quality_id: 7,
+        revision_version: 1,
+        revision_real: 0,
+        revision_is_repack: false,
+        languages: vec![1],
+    }
+    .insert(&mut connection)
+    .await
+    .unwrap();
+    drop(connection);
+
+    let listed = send(
+        &app,
+        "GET",
+        &format!("/api/v3/moviefile?movieId={movie_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(listed.status, StatusCode::OK);
+    spec.check("get", "/api/v3/moviefile", listed.status, &listed.body);
+    let file = &listed.body[0];
+    assert_eq!(file["id"], file_id);
+    assert_eq!(file["path"], format!("{movie_path}/{name}").as_str());
+    assert_eq!(file["quality"]["quality"]["name"], "Bluray-1080p");
+    assert_eq!(file["languages"], json!([{"id": 1, "name": "English"}]));
+    assert_eq!(file["indexerFlags"], 1);
+    assert!(file.get("edition").is_none(), "nulls are left out");
+    let by_ids = send(
+        &app,
+        "GET",
+        &format!("/api/v3/moviefile?movieFileIds={file_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(by_ids.body, listed.body);
+    let one = send(&app, "GET", &format!("/api/v3/moviefile/{file_id}"), None).await;
+    spec.check("get", "/api/v3/moviefile/{id}", one.status, &one.body);
+    assert_eq!(&one.body, file);
+    let gone = send(&app, "GET", "/api/v3/moviefile/999", None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+
+    // The automatic searches: no longer missing; its Bluray-1080p meets
+    // the HD-1080p profile's cutoff.
+    let searched = |name: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let command = command(name, json!({}));
+            let found = if name == "MissingMoviesSearch" {
+                denkeeper_server::movie_search::movie_search_commands::missing_movies_search(
+                    &pool, &command,
+                )
+                .await
+            } else {
+                denkeeper_server::movie_search::movie_search_commands::cutoff_unmet_movies_search(
+                    &pool, &command,
+                )
+                .await
+            };
+            found.unwrap().unwrap()
+        }
+    };
+    assert!(
+        searched("MissingMoviesSearch")
+            .await
+            .starts_with("Completed search for 0 movies.")
+    );
+    assert!(
+        searched("CutoffUnmetMoviesSearch")
+            .await
+            .starts_with("Completed search for 0 movies.")
+    );
+
+    // Its releases are judged against it: the upgrade specifications read
+    // its quality and its formats' score.
+    let judged = denkeeper_server::movie_search::movie_release_search::load_movie(
+        &pool,
+        i32::try_from(movie_id).unwrap(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let judged_file = judged.judge.file.unwrap();
+    assert_eq!(judged_file.quality.quality.id, 7);
+    assert_eq!(judged_file.release_group.as_deref(), Some("GRP"));
+
+    // The movie shows its file.
+    let movie = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
+    spec.check("get", "/api/v3/movie/{id}", movie.status, &movie.body);
+    assert_eq!(movie.body["hasFile"], true);
+    assert_eq!(movie.body["movieFileId"], file_id);
+    assert_eq!(movie.body["sizeOnDisk"], 5);
+    assert_eq!(&movie.body["movieFile"], file);
+    assert_eq!(
+        movie.body["statistics"],
+        json!({"movieFileCount": 1, "sizeOnDisk": 5, "releaseGroups": ["GRP"]})
+    );
+
+    // One file's edit: what Radarr sets, a scene name only when it is one.
+    let mut edited = file.clone();
+    edited["quality"] =
+        json!({"quality": {"id": 4}, "revision": {"version": 2, "real": 0, "isRepack": false}});
+    edited["edition"] = json!("Director's Cut");
+    edited["sceneName"] = json!("not a scene name");
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/moviefile/{file_id}"),
+        Some(edited),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check("put", "/api/v3/moviefile/{id}", saved.status, &saved.body);
+    assert_eq!(saved.body["quality"]["quality"]["name"], "HDTV-720p");
+    assert_eq!(saved.body["quality"]["revision"]["version"], 2);
+    assert_eq!(saved.body["edition"], "Director's Cut");
+    assert_eq!(
+        saved.body["sceneName"],
+        "Possible.Heist.2021.1080p.BluRay.x264-GRP"
+    );
+    // HDTV-720p is below it: upgrades are off in Radarr's default
+    // profiles, so the cutoff is the first allowed quality, HDTV-1080p.
+    assert!(
+        searched("CutoffUnmetMoviesSearch")
+            .await
+            .starts_with("Completed search for 1 movies.")
+    );
+
+    // The editors: only what is sent; never Any or Original.
+    let editor = send(
+        &app,
+        "PUT",
+        "/api/v3/moviefile/editor",
+        Some(json!({"movieFileIds": [file_id], "releaseGroup": "OTHER",
+                    "languages": [{"id": -2}, {"id": 4}]})),
+    )
+    .await;
+    assert_eq!(editor.status, StatusCode::OK, "{}", editor.body);
+    spec.check(
+        "put",
+        "/api/v3/moviefile/editor",
+        editor.status,
+        &editor.body,
+    );
+    assert_eq!(editor.body[0]["releaseGroup"], "OTHER");
+    assert_eq!(
+        editor.body[0]["languages"],
+        json!([{"id": 4, "name": "German"}])
+    );
+    assert_eq!(editor.body[0]["edition"], "Director's Cut");
+    let bulk = send(
+        &app,
+        "PUT",
+        "/api/v3/moviefile/bulk",
+        Some(json!([{"id": file_id, "indexerFlags": 0, "edition": "IMAX"}, {"id": 999}])),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::OK, "{}", bulk.body);
+    spec.check("put", "/api/v3/moviefile/bulk", bulk.status, &bulk.body);
+    assert_eq!(bulk.body.as_array().unwrap().len(), 1);
+    assert_eq!(bulk.body[0]["indexerFlags"], 0);
+    assert_eq!(bulk.body[0]["edition"], "IMAX");
+    assert_eq!(bulk.body[0]["releaseGroup"], "OTHER");
+
+    // Deleting: refused with no ids; the file goes from disk and from the
+    // movie, with Radarr's history row.
+    let empty = send(
+        &app,
+        "DELETE",
+        "/api/v3/moviefile/bulk",
+        Some(json!({"movieFileIds": []})),
+    )
+    .await;
+    assert_eq!(empty.status, StatusCode::BAD_REQUEST);
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/moviefile/{file_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
+    assert!(!std::path::Path::new(&format!("{movie_path}/{name}")).exists());
+    let movie = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
+    assert_eq!(movie.body["hasFile"], false);
+    assert!(movie.body.get("movieFile").is_none());
+    let history = send(
+        &app,
+        "GET",
+        &format!("/api/v3/history/movie?movieId={movie_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(history.body[0]["eventType"], "movieFileDeleted");
+    assert_eq!(
+        history.body[0]["sourceTitle"],
+        format!("{movie_path}/{name}").as_str()
+    );
+    assert_eq!(history.body[0]["data"]["reason"], "Manual");
+    assert_eq!(history.body[0]["data"]["releaseGroup"], "OTHER");
+    let again = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/moviefile/{file_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+
+    // A record whose movie's root folder is gone stays.
+    let mut connection = pool.acquire().await.unwrap();
+    let second = denkeeper_db::movies::NewMovieFile {
+        movie_id: i32::try_from(movie_id).unwrap(),
+        relative_path: name.to_owned(),
+        size: 5,
+        scene_name: None,
+        release_group: None,
+        edition: None,
+        original_file_path: None,
+        indexer_flags: 0,
+        quality_id: 7,
+        revision_version: 1,
+        revision_real: 0,
+        revision_is_repack: false,
+        languages: vec![1],
+    }
+    .insert(&mut connection)
+    .await
+    .unwrap();
+    drop(connection);
+    drop(movies_folder);
+    let refused = send(
+        &app,
+        "DELETE",
+        "/api/v3/moviefile/bulk",
+        Some(json!({"movieFileIds": [second]})),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    let kept = send(&app, "GET", &format!("/api/v3/moviefile/{second}"), None).await;
+    assert_eq!(kept.status, StatusCode::OK);
 }
 
 const MOVIE_CAPS: &str = r#"<caps><limits max="100" default="100"/><searching>

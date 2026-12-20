@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE movie_files SET\n            quality_id = COALESCE($2, quality_id),\n            revision_version = COALESCE($3, revision_version),\n            revision_real = COALESCE($4, revision_real),\n            revision_is_repack = COALESCE($5, revision_is_repack),\n            languages = COALESCE($6, languages),\n            indexer_flags = COALESCE($7, indexer_flags),\n            edition = CASE WHEN $8 THEN $9 ELSE edition END,\n            release_group = COALESCE($10, release_group),\n            scene_name = COALESCE($11, scene_name)\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int2",
+        "Int2",
+        "Bool",
+        "Int4Array",
+        "Int4",
+        "Bool",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3d0b50f13e96611d919d2fc26590a6ba65158705e16b6dc4eda7238cfe4ea41c"
+}

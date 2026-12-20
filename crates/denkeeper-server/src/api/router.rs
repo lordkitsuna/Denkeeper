@@ -18,12 +18,13 @@ use crate::api::{
     filesystem_routes, general_settings_routes, health_routes, history_routes,
     import_list_exclusion_routes, import_list_settings_routes, language_routes, log_routes,
     manual_import_routes, media_cover_routes, media_management_routes, movie_blocklist_routes,
-    movie_history_routes, movie_queue_routes, movie_release_profile_routes, movie_release_push,
-    movie_release_routes, movie_routes, naming_routes, parse_routes, provider_routes,
-    quality_routes, queue_routes, radarr_routes, release_profile_routes, release_push,
-    release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
-    season_pass_routes, series_add, series_edit, series_editor_routes, series_routes,
-    system_routes, tag_routes, ui_settings_routes, wanted_routes,
+    movie_file_routes, movie_history_routes, movie_naming_routes, movie_queue_routes,
+    movie_release_profile_routes, movie_release_push, movie_release_routes, movie_routes,
+    naming_routes, parse_routes, provider_routes, quality_routes, queue_routes, radarr_routes,
+    release_profile_routes, release_push, release_routes, remote_path_mapping_routes,
+    rename_routes, root_folder_routes, season_pass_routes, series_add, series_edit,
+    series_editor_routes, series_routes, system_routes, tag_routes, ui_settings_routes,
+    wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -270,6 +271,33 @@ fn radarr_router() -> Router<ApiState> {
             "/api/v3/config/indexer/{id}",
             routing::get(client_settings_routes::get_movie_indexer_by_id)
                 .put(client_settings_routes::update_movie_indexer),
+        )
+        .route(
+            "/api/v3/config/naming",
+            routing::get(movie_naming_routes::get),
+        )
+        .route(
+            "/api/v3/config/naming/examples",
+            routing::get(movie_naming_routes::examples),
+        )
+        .route(
+            "/api/v3/config/naming/{id}",
+            routing::get(movie_naming_routes::get_by_id).put(movie_naming_routes::update),
+        )
+        .route("/api/v3/moviefile", routing::get(movie_file_routes::list))
+        .route(
+            "/api/v3/moviefile/editor",
+            routing::put(movie_file_routes::editor),
+        )
+        .route(
+            "/api/v3/moviefile/bulk",
+            routing::put(movie_file_routes::update_bulk).delete(movie_file_routes::delete_bulk),
+        )
+        .route(
+            "/api/v3/moviefile/{id}",
+            routing::get(movie_file_routes::get)
+                .put(movie_file_routes::update)
+                .delete(movie_file_routes::delete),
         )
 }
 

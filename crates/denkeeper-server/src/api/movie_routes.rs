@@ -12,29 +12,46 @@ use denkeeper_api::{
     MovieStatisticsResource, parse_minimum_availability,
 };
 use denkeeper_db::library;
-use denkeeper_db::movies::{self, MovieMetadata, MovieRow, NewMovie};
+use denkeeper_db::movies::{self, MovieFileRow, MovieMetadata, MovieRow, NewMovie};
 use denkeeper_metadata::{DEFAULT_CERTIFICATION_COUNTRY, MovieCandidate};
+use denkeeper_organizer::movie_file_name_builder::{MovieNamingConfig, NamingMovie, movie_folder};
 use denkeeper_parser::language::{IsoLanguage, Language};
 use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
+use crate::api::movie_file_routes::file_resource;
+use crate::api::movie_history_routes::RecordedMovies;
 use crate::api::query::Query;
 use crate::api::series_add::{Failures, blank, text_value};
 use crate::api::series_edit::read_body;
 use crate::disk;
-use crate::naming;
 
 const ALREADY_ADDED: &str = "This movie has already been added";
 
 /// The movie as Radarr shows it. `alternative_titles` are this movie's;
-/// `roots` the movie root folders, for `rootFolderPath`.
+/// `roots` the movie root folders, for `rootFolderPath`; `file` its file
+/// and that file's resource.
 fn resource(
     row: &MovieRow,
     alternative_titles: &[(i32, i32, String, String, String)],
     roots: &[library::RootFolder],
+    file: Option<&(MovieFileRow, Value)>,
     now: DateTime<Utc>,
 ) -> MovieResource {
+    // Radarr's `MovieStatistics`: its one file's count, size and group.
+    let statistics = file.map_or_else(MovieStatisticsResource::default, |(file, _)| {
+        MovieStatisticsResource {
+            movie_file_count: 1,
+            size_on_disk: file.size,
+            release_groups: file
+                .release_group
+                .clone()
+                .filter(|group| !group.trim().is_empty())
+                .into_iter()
+                .collect(),
+        }
+    });
     let path = disk::clean_path(&row.path);
     let root_folder_path = roots
         .iter()
@@ -70,7 +87,7 @@ fn resource(
         secondary_year: row.secondary_year,
         secondary_year_source_id: 0,
         sort_title: row.sort_title.clone(),
-        size_on_disk: 0,
+        size_on_disk: statistics.size_on_disk,
         status: row.status.clone(),
         overview: row.overview.clone(),
         in_cinemas: row.in_cinemas,
@@ -91,8 +108,8 @@ fn resource(
         studio: row.studio.clone(),
         path: Some(row.path.clone()),
         quality_profile_id: row.quality_profile_id,
-        has_file: false,
-        movie_file_id: 0,
+        has_file: file.is_some(),
+        movie_file_id: file.map_or(0, |(file, _)| file.id),
         monitored: row.monitored,
         minimum_availability: row.minimum_availability.clone(),
         is_available: is_available(
@@ -117,17 +134,21 @@ fn resource(
         added: row.added,
         add_options: row.add_options.clone(),
         ratings: row.ratings.clone(),
-        movie_file: None,
+        movie_file: file.map(|(_, resource)| resource.clone()),
         collection: collection(row.collection_tmdb_id, row.collection_title.as_deref()),
         popularity: row.popularity,
         last_search_time: row.last_search_time,
-        statistics: MovieStatisticsResource::default(),
+        statistics,
     }
 }
 
 /// A lookup result not in the library: no id or path, its folder name as
 /// the default folder format builds it.
-fn candidate_resource(candidate: &MovieCandidate, now: DateTime<Utc>) -> MovieResource {
+fn candidate_resource(
+    candidate: &MovieCandidate,
+    naming: &MovieNamingConfig,
+    now: DateTime<Utc>,
+) -> MovieResource {
     let meta = &candidate.metadata;
     MovieResource {
         id: 0,
@@ -187,7 +208,7 @@ fn candidate_resource(candidate: &MovieCandidate, now: DateTime<Utc>) -> MovieRe
         tmdb_id: meta.tmdb_id,
         title_slug: candidate.title_slug.clone(),
         root_folder_path: None,
-        folder: Some(folder_name(&meta.title, meta.year)),
+        folder: Some(folder_name(naming, meta)),
         certification: meta.certification.clone(),
         genres: meta.genres.clone(),
         keywords: meta.keywords.clone(),
@@ -280,14 +301,27 @@ fn is_available(
     from.is_some_and(|from| now >= from)
 }
 
-/// Radarr's default `MovieFolderFormat`, `{Movie Title} ({Release Year})`,
-/// cleaned for the file system; no year leaves the brackets out.
-fn folder_name(title: &str, year: i32) -> String {
-    if year > 0 {
-        naming::clean_file_name(&format!("{title} ({year})"))
-    } else {
-        naming::clean_file_name(title)
+/// What naming reads of a movie's metadata.
+pub(crate) fn naming_movie(meta: &MovieMetadata) -> NamingMovie {
+    NamingMovie {
+        title: meta.title.clone(),
+        original_title: meta.original_title.clone(),
+        year: meta.year,
+        imdb_id: meta.imdb_id.clone(),
+        tmdb_id: meta.tmdb_id.into(),
+        certification: meta.certification.clone(),
+        collection_title: meta.collection_title.clone(),
+        translations: meta
+            .translations
+            .iter()
+            .map(|translation| (translation.language_id, translation.title.clone()))
+            .collect(),
     }
+}
+
+/// Radarr's `GetMovieFolder`: the movie folder format's name.
+fn folder_name(config: &MovieNamingConfig, meta: &MovieMetadata) -> String {
+    movie_folder(config, &naming_movie(meta))
 }
 
 pub(crate) async fn resources(
@@ -297,10 +331,23 @@ pub(crate) async fn resources(
     let ids: Vec<i32> = rows.iter().map(|row| row.id).collect();
     let titles = movies::alternative_titles(&api.pool, &ids).await?;
     let roots = library::movie_root_folders(&api.pool).await?;
+    let files = movies::movie_files(&api.pool, Some(&ids), None).await?;
+    let mut by_movie = std::collections::HashMap::new();
+    if !files.is_empty() {
+        let with_files: Vec<i32> = files.iter().map(|file| file.movie_id).collect();
+        let recorded = RecordedMovies::load(api, &with_files).await?;
+        for file in files {
+            if let Some(movie) = recorded.movie(file.movie_id) {
+                let shown = file_resource(&recorded, movie, &file);
+                let shown = serde_json::to_value(shown).unwrap_or(Value::Null);
+                by_movie.insert(file.movie_id, (file, shown));
+            }
+        }
+    }
     let now = Utc::now();
     Ok(rows
         .iter()
-        .map(|row| resource(row, &titles, &roots, now))
+        .map(|row| resource(row, &titles, &roots, by_movie.get(&row.id), now))
         .collect())
 }
 
@@ -357,12 +404,13 @@ async fn lookup_term(api: &ApiState, term: &str) -> Result<Vec<MovieResource>, A
                 tracing::warn!(%error, "movie lookup failed at TMDB");
                 ApiError::Unavailable(format!("TMDB lookup failed: {error}"))
             })?;
+    let naming = movies::movie_naming_config(&api.pool).await?;
     let now = Utc::now();
     let mut found = Vec::with_capacity(candidates.len());
     for candidate in &candidates {
         match movies::movie_by_tmdb_id(&api.pool, candidate.metadata.tmdb_id).await? {
             Some(row) => found.extend(resources(api, std::slice::from_ref(&row)).await?),
-            None => found.push(candidate_resource(candidate, now)),
+            None => found.push(candidate_resource(candidate, &naming, now)),
         }
     }
     Ok(found)
@@ -577,7 +625,7 @@ pub async fn create(
             let built = format!(
                 "{}/{}",
                 disk::clean_path(root.unwrap_or_default()),
-                folder_name(&metadata.title, metadata.year)
+                folder_name(&movies::movie_naming_config(&api.pool).await?, &metadata)
             );
             if let Some((code, message)) = movie_path_failure(&built, &roots, &paths) {
                 return Err(ApiError::Validation(vec![
@@ -782,8 +830,19 @@ mod tests {
 
     #[test]
     fn folders_and_paths() {
-        assert_eq!(folder_name("Heat", 1995), "Heat (1995)");
-        assert_eq!(folder_name("Untitled", 0), "Untitled");
+        let naming = MovieNamingConfig::default();
+        let meta = |title: &str, year| MovieMetadata {
+            title: title.to_owned(),
+            year,
+            ..MovieMetadata::default()
+        };
+        assert_eq!(folder_name(&naming, &meta("Heat", 1995)), "Heat (1995)");
+        // Radarr keeps the brackets around a missing year.
+        assert_eq!(folder_name(&naming, &meta("Untitled", 0)), "Untitled ()");
+        assert_eq!(
+            folder_name(&naming, &meta("Mission: Impossible", 1996)),
+            "Mission - Impossible (1996)"
+        );
         let roots = vec!["/movies".to_owned(), "/tv".to_owned()];
         let paths = vec!["/movies/Heat (1995)".to_owned()];
         assert_eq!(

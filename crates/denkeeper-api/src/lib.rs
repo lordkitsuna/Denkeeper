@@ -24,6 +24,7 @@ mod language_resource;
 mod log_file_resource;
 mod manual_import_resource;
 mod media_management_settings_resource;
+mod movie_file_resource;
 mod movie_history_resource;
 mod movie_queue_resource;
 mod movie_release_resource;
@@ -86,6 +87,10 @@ pub use manual_import_resource::{
     ImportRejectionResource, ManualImportReprocessRequest, ManualImportResource,
 };
 pub use media_management_settings_resource::MediaManagementSettingsResource;
+pub use movie_file_resource::{
+    MovieFileListResource, MovieFileRequest, MovieFileResource, MovieNamingConfigResource,
+    MovieNamingExampleResource,
+};
 pub use movie_history_resource::{
     MovieBlocklistResource, MovieHistoryResource, movie_history_event_type,
 };

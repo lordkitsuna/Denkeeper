@@ -1823,3 +1823,19 @@ the bulk searches loading judges as they go, `GET /api/v3/release`
 without `movieId`. Tests: the missing search, the feeds listed and
 mapped to the movie, an RSS sync counting the movie feed.
 
+## 2026-12-20: Movie files and Radarr's naming
+Step 17h1 (D141). Migration 64: `movie_naming_config` (Radarr's
+defaults) and `movie_files` (one per movie). denkeeper-organizer:
+`movie_file_name_builder.rs` (Radarr's `FileNameBuilder`, samples and
+format rules) with Radarr's naming fixtures in `tests/movie_naming.rs`
+(89 ported, 14 needing media info skipped). denkeeper-parser:
+`remove_diacritics` recomposes, so Hangul syllables stay whole;
+`simplify_release_title`. denkeeper-db: `movies/movie_naming.rs`,
+`movies/movie_file.rs`. denkeeper-server: `/api/v3/config/naming` (get,
+put, examples), `/api/v3/moviefile` (list, get, edit, editor, bulk,
+delete with history), the file on movie resources (`hasFile`,
+`movieFile`, statistics), the judge reading the file, movie release
+title conditions reading the simple title, new movies' folders by the
+folder format, `MissingMoviesSearch` leaving out movies with a file,
+`CutoffUnmetMoviesSearch`. Tests: the naming settings and examples, the
+file routes, the judge's file, both searches.

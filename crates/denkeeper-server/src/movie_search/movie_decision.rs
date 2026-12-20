@@ -5,13 +5,13 @@
 use std::cmp::Ordering;
 
 use chrono::{DateTime, Utc};
-use denkeeper_db::movies::{MovieBlocklistRow, MoviePendingRelease};
+use denkeeper_db::movies::{MovieBlocklistRow, MovieFileRow, MoviePendingRelease};
 use denkeeper_db::profiles::DelayProfile;
 use denkeeper_indexers::{DownloadProtocol, ReleaseInfo};
 use denkeeper_matching::find_movie::MovieMatchType;
 use denkeeper_parser::movie_quality::MovieQuality;
 use denkeeper_parser::movie_quality_parser::MovieQualityModel;
-use denkeeper_parser::movie_title_parser::parse_movie_title;
+use denkeeper_parser::movie_title_parser::{parse_movie_title, simplify_release_title};
 use denkeeper_parser::parsed_movie_info::ParsedMovieInfo;
 use denkeeper_parser::quality::Revision;
 use denkeeper_profiles::custom_format::{CustomFormat, FormatInput};
@@ -130,7 +130,7 @@ pub fn recorded_formats(
         movie_titles: vec![movie.title.clone()],
         original_title: title.to_owned(),
         release_title: title.to_owned(),
-        simple_release_title: title.to_owned(),
+        simple_release_title: simplify_release_title(title),
         quality: recording.quality,
         release_group: None,
         release_hash: String::new(),
@@ -151,6 +151,69 @@ pub fn recorded_formats(
         Some(movie.original_language),
     );
     input.indexer_flags = recording.indexer_flags;
+    formats_of(profile, formats, &input)
+}
+
+/// Radarr's `ParseCustomFormat` for a movie file: its scene name, else its
+/// original file's name, else its own name as the simple release title;
+/// its own name as the file name; the file's quality, languages, group,
+/// edition, size and flags; the movie's year. The formats (id, name) and
+/// their score in `profile`.
+#[must_use]
+pub fn file_formats(
+    profile: &QualityProfile,
+    formats: &[CustomFormat],
+    movie: &MovieFacts,
+    file: &MovieFileRow,
+) -> (Vec<(i32, String)>, i32) {
+    let name = |path: &str| {
+        path.rsplit(['/', '\\'])
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let release_title = file
+        .scene_name
+        .clone()
+        .filter(|scene| !scene.trim().is_empty())
+        .or_else(|| {
+            file.original_file_path
+                .as_deref()
+                .filter(|path| !path.trim().is_empty())
+                .map(name)
+        })
+        .unwrap_or_else(|| name(&file.relative_path));
+    let quality = stored_quality(
+        file.quality_id,
+        file.revision_version,
+        file.revision_real,
+        file.revision_is_repack,
+    );
+    let parsed = ParsedMovieInfo {
+        movie_titles: vec![movie.title.clone()],
+        original_title: String::new(),
+        release_title: String::new(),
+        simple_release_title: simplify_release_title(&release_title),
+        quality,
+        release_group: file.release_group.clone(),
+        release_hash: String::new(),
+        edition: file.edition.clone().unwrap_or_default(),
+        year: movie.year,
+        imdb_id: String::new(),
+        tmdb_id: 0,
+        hardcoded_subs: None,
+        languages: Vec::new(),
+    };
+    let file_name = name(&file.relative_path);
+    let mut input = FormatInput::from_movie(
+        &parsed,
+        file.size,
+        &file.languages,
+        Some(movie.year),
+        Some(movie.original_language),
+    );
+    input.filename = Some(&file_name);
+    input.indexer_flags = file.indexer_flags;
     formats_of(profile, formats, &input)
 }
 
