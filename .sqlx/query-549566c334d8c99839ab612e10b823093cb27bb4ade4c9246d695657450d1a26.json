@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        INSERT INTO connections (name, implementation, config_contract, settings, events,\n                                 include_health_warnings)\n        VALUES ($1, $2, $3, $4, $5, $6)\n        RETURNING id\n        ",
+  "query": "\n        INSERT INTO connections (name, implementation, config_contract, settings, events,\n                                 include_health_warnings, library, link_id)\n        VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce($8, nextval('connection_links')::integer))\n        RETURNING id\n        ",
   "describe": {
     "columns": [
       {
@@ -22,12 +22,14 @@
         "Text",
         "Jsonb",
         "TextArray",
-        "Bool"
+        "Bool",
+        "Text",
+        "Int4"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "4b8b6c3d7b4ca0fda946e5b586e517ebb9bdf59b083e7f1a60d2368f70b07fa5"
+  "hash": "549566c334d8c99839ab612e10b823093cb27bb4ade4c9246d695657450d1a26"
 }

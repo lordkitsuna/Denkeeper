@@ -97,12 +97,16 @@ pub fn series_settings(settings: &Map<String, Value>) -> Map<String, Value> {
         .collect()
 }
 
-/// Failures about Sonarr's settings renamed to Radarr's.
+/// Failures about Sonarr's settings renamed to Radarr's, with Radarr's
+/// example in the URL base message (its `ValidUrlBase` says `/radarr`).
 #[must_use]
 pub fn movie_failures(failures: Vec<SettingsFailure>) -> Vec<SettingsFailure> {
     failures
         .into_iter()
         .map(|mut failure| {
+            failure.message = failure
+                .message
+                .replace("(ie: '/sonarr')", "(ie: '/radarr')");
             if let Some((_, movies)) = PROPERTIES
                 .iter()
                 .find(|(series, _)| *series == failure.property_name)
@@ -157,6 +161,13 @@ mod tests {
             .map(|failure| failure.property_name.as_str())
             .collect();
         assert_eq!(names, ["MovieCategory"]);
+        settings.insert("urlBase".to_owned(), json!("http://qbit/"));
+        let failures = qbittorrent.validate(Library::Movies, &settings);
+        let url_base = failures
+            .iter()
+            .find(|failure| failure.property_name == "UrlBase")
+            .unwrap();
+        assert_eq!(url_base.message, "Must be a valid URL path (ie: '/radarr')");
         assert_eq!(series_settings(&settings)["tvCategory"], "/movies");
         assert!(is_library_setting("movieDirectory") && !is_library_setting("host"));
     }

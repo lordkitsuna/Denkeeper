@@ -196,6 +196,10 @@ pub async fn queue(connection: &mut PgConnection, notice: &Notice) -> Result<(),
             Event::HealthRestored => &"HealthRestored",
             Event::ApplicationUpdate => &"ApplicationUpdate",
             Event::ManualInteractionRequired => &"ManualInteractionRequired",
+            Event::MovieAdded => &"MovieAdded",
+            Event::MovieDelete => &"MovieDelete",
+            Event::MovieFileDelete => &"MovieFileDelete",
+            Event::MovieFileDeleteForUpgrade => &"MovieFileDeleteForUpgrade",
         }),
     };
     let health = matches!(notice.event, Event::HealthIssue | Event::HealthRestored);

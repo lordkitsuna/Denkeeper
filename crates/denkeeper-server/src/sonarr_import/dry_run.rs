@@ -110,11 +110,14 @@ pub async fn existing(pool: &PgPool) -> Result<Existing, denkeeper_db::sqlx::Err
             .into_iter()
             .filter_map(|row| row.tvdb_id)
             .collect(),
-        connections: denkeeper_db::connections::connections(pool)
-            .await?
-            .into_iter()
-            .map(|row| row.definition.name)
-            .collect(),
+        connections: denkeeper_db::connections::connections(
+            pool,
+            denkeeper_profiles::Library::Series,
+        )
+        .await?
+        .into_iter()
+        .map(|row| row.definition.name)
+        .collect(),
         delay_profile_tags: {
             let used: Vec<i32> = denkeeper_db::profiles::delay_profiles(pool)
                 .await?

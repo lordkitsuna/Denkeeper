@@ -1704,3 +1704,16 @@ library, a link to join and the shared settings. `/api/v3/downloadclient`
 serves the movies' clients. Checked on a copy of the real database.
 `api_v3` tests schema, linking, shared and own fields, the indexer's
 client rule, Radarr's validator and deleting one copy.
+
+## 2026-12-19: Connections for both libraries
+Step 17f3 (D131). Migration 60 gives each connection a library and a
+link id and checks events per library. denkeeper-notifications has
+Radarr's events and `movie_connections.rs` (Radarr's fields and
+validators over Sonarr's per kind); `Implementation` takes the library
+and lists the shared settings. denkeeper-db's connection functions take
+the library, a link and the shared settings; the outbox queues to the
+shows' copies only. `/api/v3/notification` serves the movies'
+connections. The movie download clients' URL base message now gives
+Radarr's `/radarr` example. Checked on a copy of the real database.
+`api_v3` tests schema, events, linking, shared and own fields,
+`forceSave` on `PUT` and deleting one copy.

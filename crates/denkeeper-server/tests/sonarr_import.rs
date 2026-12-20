@@ -467,7 +467,10 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
 
     // Discord comes over with its events and tag; Plex isn't ported.
     assert_eq!(plan.connections[1].action, Action::Skip);
-    let connections = denkeeper_db::connections::connections(&pool).await.unwrap();
+    let connections =
+        denkeeper_db::connections::connections(&pool, denkeeper_profiles::Library::Series)
+            .await
+            .unwrap();
     assert_eq!(connections.len(), 1);
     let discord = &connections[0].definition;
     assert_eq!(discord.implementation, "Discord");

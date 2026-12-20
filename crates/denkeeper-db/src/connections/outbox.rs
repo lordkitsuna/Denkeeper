@@ -39,7 +39,9 @@ pub async fn enqueue_notification(
         r#"
         WITH targets AS (
             SELECT c.id FROM connections c
-            WHERE $1::text[] <@ c.events
+            -- The shows' notices; the movies' copies wait for movie ones (D131).
+            WHERE c.library = 'series'
+              AND $1::text[] <@ c.events
               AND (NOT $2 OR c.include_health_warnings)
               AND ($3
                    OR NOT EXISTS (SELECT 1 FROM connection_tags ct WHERE ct.connection_id = c.id)

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM connections WHERE id = ANY($1) AND library = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e9c03186be5a356910e76a4a3207fe8e72fdb1d218be1d0c1d2e502253b93389"
+}

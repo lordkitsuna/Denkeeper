@@ -9,6 +9,7 @@ mod events;
 mod http;
 mod implementation;
 mod media_browser;
+mod movie_connections;
 mod notice;
 mod telegram;
 mod upstream_message;
@@ -18,6 +19,7 @@ mod webhook_messages;
 pub use connection::{Connection, ConnectionError};
 pub use events::{Event, Supports};
 pub use implementation::{Implementation, find_implementation, implementations};
+pub use movie_connections::LIBRARY_SETTINGS;
 pub use notice::{
     Notice, NoticeDownload, NoticeEpisode, NoticeFile, NoticeHealth, NoticeRelease, NoticeSeries,
 };

@@ -112,6 +112,15 @@ const ROUTES: &[(&str, &str)] = &[
     ("post", "/api/v3/downloadclient/test"),
     ("post", "/api/v3/downloadclient/testall"),
     ("post", "/api/v3/downloadclient/action/{name}"),
+    ("get", "/api/v3/notification"),
+    ("post", "/api/v3/notification"),
+    ("get", "/api/v3/notification/{id}"),
+    ("put", "/api/v3/notification/{id}"),
+    ("delete", "/api/v3/notification/{id}"),
+    ("get", "/api/v3/notification/schema"),
+    ("post", "/api/v3/notification/test"),
+    ("post", "/api/v3/notification/testall"),
+    ("post", "/api/v3/notification/action/{name}"),
 ];
 
 struct Spec {
@@ -1550,5 +1559,186 @@ async fn download_clients_are_each_librarys_copy_linked(pool: PgPool) {
     assert_eq!(indexer.body["downloadClientId"], 0);
     let none = send(&app, "GET", "/api/v3/downloadclient", None).await;
     spec.check("get", "/api/v3/downloadclient", none.status, &none.body);
+    assert_eq!(none.body, json!([]));
+}
+
+/// A Discord connection with nothing turned on (so saving doesn't test it).
+fn discord(name: &str, grab_fields: Value) -> Value {
+    json!({
+        "name": name, "implementation": "Discord", "configContract": "DiscordSettings",
+        "tags": [],
+        "fields": [
+            {"name": "webHookUrl", "value": "http://127.0.0.1:1/hook"},
+            {"name": "username", "value": "bot"},
+            {"name": "grabFields", "value": grab_fields},
+        ]
+    })
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn connections_are_each_librarys_copy_linked(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool, None);
+
+    // Radarr's events and fields.
+    let schema = send(&app, "GET", "/api/v3/notification/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v3/notification/schema",
+        schema.status,
+        &schema.body,
+    );
+    let template = |name: &str| {
+        schema
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|template| template["implementation"] == name)
+            .unwrap()
+            .clone()
+    };
+    let emby = template("MediaBrowser");
+    assert_eq!(emby["supportsOnMovieDelete"], true);
+    assert_eq!(emby["supportsOnMovieAdded"], false);
+    assert_eq!(emby.get("onSeriesAdd"), None);
+    assert_eq!(emby.get("onImportComplete"), None);
+    let telegram = template("Telegram");
+    assert_eq!(telegram["supportsOnRename"], false);
+    assert!(
+        telegram["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|field| field["name"] != "linkPreview")
+    );
+    let discord_template = template("Discord");
+    assert_eq!(
+        discord_template["infoLink"],
+        "https://wiki.servarr.com/radarr/supported#discord"
+    );
+    assert_eq!(
+        field(&discord_template, "grabFields"),
+        json!((0..14).collect::<Vec<i32>>())
+    );
+
+    // A movie connection, and the same one added to the shows, linked.
+    // An event turned on makes it enabled: Radarr's `forceSave` skips the
+    // test on `PUT` only.
+    let movies = send(
+        &app,
+        "POST",
+        "/api/v3/notification",
+        Some(discord("Chat", json!([13]))),
+    )
+    .await;
+    assert_eq!(movies.status, StatusCode::CREATED, "{}", movies.body);
+    spec.check("post", "/api/v3/notification", movies.status, &movies.body);
+    let movie_id = movies.body["id"].as_i64().unwrap();
+    assert_eq!(
+        movies.location.as_deref(),
+        Some(format!("/api/v3/notification/{movie_id}").as_str())
+    );
+    let mut enabled = movies.body.clone();
+    enabled["onMovieAdded"] = json!(true);
+    let refused = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/notification/{movie_id}"),
+        Some(enabled.clone()),
+    )
+    .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "tested: nothing listens on port 1"
+    );
+    let forced = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/notification/{movie_id}?forceSave=true"),
+        Some(enabled),
+    )
+    .await;
+    assert_eq!(forced.status, StatusCode::ACCEPTED, "{}", forced.body);
+    assert_eq!(forced.body["onMovieAdded"], true);
+    assert_eq!(
+        send(&app, "GET", "/api/v5/connection", None).await.body,
+        json!([])
+    );
+    let show = send(
+        &app,
+        "POST",
+        "/api/v5/connection",
+        Some(discord("Chat", json!([0]))),
+    )
+    .await;
+    assert_eq!(show.status, StatusCode::CREATED, "{}", show.body);
+    let show_id = show.body["id"].as_i64().unwrap();
+    let wrong = send(
+        &app,
+        "GET",
+        &format!("/api/v3/notification/{show_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::NOT_FOUND);
+
+    // The name and shared settings reach the other copy; the field lists
+    // and events stay each copy's.
+    let mut edited = show.body.clone();
+    edited["name"] = json!("Chat 2");
+    for field in edited["fields"].as_array_mut().unwrap() {
+        if field["name"] == "username" {
+            field["value"] = json!("robot");
+        }
+    }
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/connection/{show_id}"),
+        Some(edited),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let movie = send(
+        &app,
+        "GET",
+        &format!("/api/v3/notification/{movie_id}"),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v3/notification/{id}",
+        movie.status,
+        &movie.body,
+    );
+    assert_eq!(movie.body["name"], "Chat 2");
+    assert_eq!(field(&movie.body, "username"), "robot");
+    assert_eq!(field(&movie.body, "grabFields"), json!([13]));
+    assert_eq!(movie.body["onMovieAdded"], true);
+
+    // Deleting the movies' copy leaves the shows'.
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/notification/{movie_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert_eq!(deleted.body, json!({}));
+    assert_eq!(
+        send(&app, "GET", "/api/v5/connection", None)
+            .await
+            .body
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let none = send(&app, "GET", "/api/v3/notification", None).await;
+    spec.check("get", "/api/v3/notification", none.status, &none.body);
     assert_eq!(none.body, json!([]));
 }

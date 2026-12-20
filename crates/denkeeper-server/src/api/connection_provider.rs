@@ -1,19 +1,85 @@
 //! [`Connections`]: `/api/v5/connection` as a provider kind (upstream's
-//! `Sonarr.Api.V5/Connections`: `ConnectionController`, `ConnectionResource`).
+//! `Sonarr.Api.V5/Connections`: `ConnectionController`, `ConnectionResource`),
+//! and [`MovieConnections`]: Radarr's `/api/v3/notification` (D131). Each
+//! library has its own copy of a connection; a copy saved through either
+//! API brings its linked copy's name and shared settings along.
 
 use denkeeper_db::SaveProviderError;
 use denkeeper_db::connections::{self, ConnectionDefinition};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_notifications::{Connection, Event, find_implementation, implementations};
+use denkeeper_profiles::Library;
 use denkeeper_provider::SettingsFailure;
 use serde_json::{Map, Value};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::provider_routes::{Definition, ProviderImplementation, ProviderKind};
+use crate::api::provider_routes::{Definition, ProviderApi, ProviderImplementation, ProviderKind};
 use crate::api::series_add::Failures;
 
-pub(crate) struct Connections;
+/// The connections of one library: the movies' when `MOVIES`.
+pub(crate) struct ConnectionKind<const MOVIES: bool>;
+
+/// The shows' connections, `/api/v5/connection`.
+pub(crate) type Connections = ConnectionKind<false>;
+/// The movies' connections, Radarr's `/api/v3/notification`.
+pub(crate) type MovieConnections = ConnectionKind<true>;
+
+/// Both libraries' events, each once.
+fn every_event() -> impl Iterator<Item = Event> {
+    Event::ALL.into_iter().chain(
+        Event::MOVIES
+            .into_iter()
+            .filter(|event| !Event::ALL.contains(event)),
+    )
+}
+
+impl<const MOVIES: bool> ConnectionKind<MOVIES> {
+    const LIBRARY: Library = if MOVIES {
+        Library::Movies
+    } else {
+        Library::Series
+    };
+
+    /// The other library's copy to link a new one to: same implementation,
+    /// name (ignoring case) and shared settings, not yet linked to a copy
+    /// here.
+    async fn link_for(
+        pool: &PgPool,
+        definition: &ConnectionDefinition,
+    ) -> Result<Option<i32>, denkeeper_db::sqlx::Error> {
+        let other = if MOVIES {
+            Library::Series
+        } else {
+            Library::Movies
+        };
+        let Some(implementation) = find_implementation(&definition.implementation) else {
+            return Ok(None);
+        };
+        let shared = implementation.shared_settings();
+        let here: Vec<i32> = connections::connections(pool, Self::LIBRARY)
+            .await?
+            .iter()
+            .map(|row| row.link_id)
+            .collect();
+        let same = |row: &ConnectionDefinition, key: &str| {
+            row.settings.get(key).unwrap_or(&Value::Null)
+                == definition.settings.get(key).unwrap_or(&Value::Null)
+        };
+        Ok(connections::connections(pool, other)
+            .await?
+            .into_iter()
+            .find(|row| {
+                row.definition
+                    .implementation
+                    .eq_ignore_ascii_case(&definition.implementation)
+                    && row.definition.name.to_lowercase() == definition.name.to_lowercase()
+                    && shared.iter().all(|key| same(&row.definition, key))
+                    && !here.contains(&row.link_id)
+            })
+            .map(|row| row.link_id))
+    }
+}
 
 /// `ConnectionResource`'s own properties: the events turned on.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -24,8 +90,7 @@ pub(crate) struct ConnectionOptions {
 
 impl ConnectionOptions {
     fn names(&self) -> Vec<String> {
-        Event::ALL
-            .iter()
+        every_event()
             .filter(|event| self.events.contains(event))
             .map(|event| event.name().to_owned())
             .collect()
@@ -33,8 +98,7 @@ impl ConnectionOptions {
 
     fn from_names(names: &[String], include_health_warnings: bool) -> Self {
         Self {
-            events: Event::ALL
-                .into_iter()
+            events: every_event()
                 .filter(|event| names.iter().any(|name| name == event.name()))
                 .collect(),
             include_health_warnings,
@@ -85,12 +149,18 @@ fn flag(body: &Value, key: &str) -> Result<Option<bool>, ApiError> {
     }
 }
 
-impl ProviderKind for Connections {
+impl<const MOVIES: bool> ProviderKind for ConnectionKind<MOVIES> {
     type Options = ConnectionOptions;
 
-    const PATH: &'static str = "connection";
+    /// Radarr's route is `notification`.
+    const PATH: &'static str = if MOVIES { "notification" } else { "connection" };
     const NOUN: &'static str = "connection";
     const BULK: bool = false;
+    const API: ProviderApi = if MOVIES {
+        ProviderApi::V3
+    } else {
+        ProviderApi::V5
+    };
 
     fn implementations() -> Vec<ProviderImplementation> {
         implementations()
@@ -100,10 +170,10 @@ impl ProviderKind for Connections {
                 implementation_name: implementation.implementation_name,
                 config_contract: implementation.config_contract,
                 protocol: "",
-                fields: implementation.fields(),
-                info_link: implementation.info_link(),
+                fields: implementation.fields(Self::LIBRARY),
+                info_link: implementation.info_link(Self::LIBRARY),
                 presets: Vec::new(),
-                validate: Box::new(|settings| implementation.validate(settings)),
+                validate: Box::new(|settings| implementation.validate(Self::LIBRARY, settings)),
             })
             .collect()
     }
@@ -118,7 +188,7 @@ impl ProviderKind for Connections {
         _implementation: &ProviderImplementation,
     ) -> Result<ConnectionOptions, ApiError> {
         let mut events = Vec::new();
-        for event in Event::ALL {
+        for &event in Event::of(Self::LIBRARY) {
             if flag(body, &format!("on{}", event.name()))? == Some(true) {
                 events.push(event);
             }
@@ -148,7 +218,7 @@ impl ProviderKind for Connections {
         if let Some(found) = found {
             map.insert("link".to_owned(), Value::from(found.link));
         }
-        for event in Event::ALL {
+        for &event in Event::of(Self::LIBRARY) {
             map.insert(
                 format!("on{}", event.name()),
                 Value::Bool(options.events.contains(&event)),
@@ -158,7 +228,7 @@ impl ProviderKind for Connections {
             "includeHealthWarnings".to_owned(),
             Value::Bool(options.include_health_warnings),
         );
-        for event in Event::ALL {
+        for &event in Event::of(Self::LIBRARY) {
             map.insert(
                 format!("supportsOn{}", event.name()),
                 Value::Bool(found.is_some_and(|found| found.supports.event(event))),
@@ -178,7 +248,7 @@ impl ProviderKind for Connections {
     }
 
     async fn list(pool: &PgPool) -> Result<Vec<(i32, Definition<ConnectionOptions>)>, ApiError> {
-        Ok(connections::connections(pool)
+        Ok(connections::connections(pool, Self::LIBRARY)
             .await?
             .into_iter()
             .map(|row| (row.id, to_definition(row.definition)))
@@ -189,7 +259,7 @@ impl ProviderKind for Connections {
         pool: &PgPool,
         id: i32,
     ) -> Result<Option<Definition<ConnectionOptions>>, ApiError> {
-        Ok(connections::connection(pool, id)
+        Ok(connections::connection(pool, Self::LIBRARY, id)
             .await?
             .map(|row| to_definition(row.definition)))
     }
@@ -198,7 +268,9 @@ impl ProviderKind for Connections {
         pool: &PgPool,
         definition: &Definition<ConnectionOptions>,
     ) -> Result<i32, SaveProviderError> {
-        connections::insert_connection(pool, &to_row(definition)).await
+        let row = to_row(definition);
+        let link = Self::link_for(pool, &row).await?;
+        connections::insert_connection(pool, Self::LIBRARY, &row, link).await
     }
 
     async fn update(
@@ -206,11 +278,14 @@ impl ProviderKind for Connections {
         id: i32,
         definition: &Definition<ConnectionOptions>,
     ) -> Result<bool, SaveProviderError> {
-        connections::update_connection(pool, id, &to_row(definition)).await
+        let shared = find_implementation(&definition.implementation)
+            .map(|implementation| implementation.shared_settings())
+            .unwrap_or_default();
+        connections::update_connection(pool, Self::LIBRARY, id, &to_row(definition), &shared).await
     }
 
     async fn delete(pool: &PgPool, ids: &[i32]) -> Result<(), ApiError> {
-        connections::delete_connections(pool, ids).await?;
+        connections::delete_connections(pool, Self::LIBRARY, ids).await?;
         Ok(())
     }
 

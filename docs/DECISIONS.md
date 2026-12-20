@@ -2974,3 +2974,33 @@ Radarr's `/api/v3/downloadclient` the movies'.
   stays library-blind, as tracked downloads name a client by id. Polling
   a client shared by both libraries once comes with the movie downloads
   (17h).
+
+## D131. Connections per library, linked (2026-12-19)
+Step 17f3, as D129 and D130: migration 60 gives each connection a
+`library` and a `link_id` (existing ones are the shows'), names are
+unique per library, `/api/v5/connection` lists the shows' copies and
+Radarr's `/api/v3/notification` the movies'.
+- `Event` has Radarr's hooks too (`MovieAdded`, `MovieDelete`,
+  `MovieFileDelete`, `MovieFileDeleteForUpgrade`); `Event::of(library)`
+  is each app's list in its resource's order (Radarr's has no
+  `ImportComplete`). The events check now holds each library to its own
+  list. Supported hooks per kind are Radarr's: Discord and Webhook all,
+  Telegram all but Rename, Emby / Jellyfin all but Movie Added and
+  Manual Interaction.
+- Radarr's fields differ per kind: Discord's three field lists have
+  `Tags` (new defaults; advanced, as the author), Telegram links to TMDb,
+  IMDb and Trakt (upstream's labelled options) and has no link preview,
+  Emby / Jellyfin maps movie paths (advanced, as the URL base) and checks
+  the URL base before the mapping with Radarr's `/radarr` example. The
+  same `/radarr` example now shows in the movie download clients' URL
+  base messages (D130 missed it).
+- Per copy: those settings (`LIBRARY_SETTINGS`), the events, health
+  warnings and tags. Shared and kept in step: the name and every other
+  setting. A copy added through either API joins the other library's
+  unlinked copy with the same implementation, name and shared settings.
+- Only the shows' copies are notified for now: the outbox queues to
+  `library = 'series'`. Movie notices, and sending a health issue once to
+  a linked pair, come with the movie downloads (17h).
+- Sonarr's Telegram metadata-link options are plain here (no `(0)`
+  hints, ordered by value) where upstream's `FieldOption` labels give
+  hints and source-line order; Radarr's follow upstream. Left as it was.

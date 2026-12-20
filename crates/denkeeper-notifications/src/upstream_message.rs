@@ -22,6 +22,10 @@ pub fn title(event: Event) -> Option<&'static str> {
         Event::HealthRestored => "Health Check Restored",
         Event::ApplicationUpdate => "Application Updated",
         Event::ManualInteractionRequired => "Manual Interaction",
+        // Radarr's; its movie messages come with the movie downloads.
+        Event::MovieAdded => "Movie Added",
+        Event::MovieDelete => "Movie Deleted",
+        Event::MovieFileDelete | Event::MovieFileDeleteForUpgrade => "Movie File Deleted",
         Event::Rename => return None,
     })
 }
@@ -148,7 +152,13 @@ pub fn message(notice: &Notice) -> Option<String> {
             .filter(|_| !notice.episodes.is_empty())
             .or_else(|| notice.download_title.clone())
             .filter(|text| !text.trim().is_empty()),
-        Event::Rename | Event::ApplicationUpdate => None,
+        // No movie notices yet (D131).
+        Event::Rename
+        | Event::ApplicationUpdate
+        | Event::MovieAdded
+        | Event::MovieDelete
+        | Event::MovieFileDelete
+        | Event::MovieFileDeleteForUpgrade => None,
     }
 }
 

@@ -1,6 +1,7 @@
 //! Connection rows with their tags, saved as upstream's provider
 //! definitions are.
 
+use denkeeper_profiles::Library;
 use serde_json::{Map, Value};
 use sqlx::PgPool;
 
@@ -22,11 +23,21 @@ pub struct ConnectionDefinition {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConnectionRow {
     pub id: i32,
+    /// Shared by the copies of one connection in the two libraries (D131).
+    pub link_id: i32,
     pub definition: ConnectionDefinition,
+}
+
+fn column(library: Library) -> &'static str {
+    match library {
+        Library::Series => "series",
+        Library::Movies => "movies",
+    }
 }
 
 struct Row {
     id: i32,
+    link_id: i32,
     name: String,
     implementation: String,
     config_contract: String,
@@ -40,6 +51,7 @@ impl From<Row> for ConnectionRow {
     fn from(row: Row) -> Self {
         Self {
             id: row.id,
+            link_id: row.link_id,
             definition: ConnectionDefinition {
                 name: row.name,
                 implementation: row.implementation,
@@ -56,57 +68,72 @@ impl From<Row> for ConnectionRow {
     }
 }
 
-/// Every connection, by id.
-pub async fn connections(pool: &PgPool) -> Result<Vec<ConnectionRow>, sqlx::Error> {
+/// Every connection of the library, by id.
+pub async fn connections(
+    pool: &PgPool,
+    library: Library,
+) -> Result<Vec<ConnectionRow>, sqlx::Error> {
     let rows = sqlx::query_as!(
         Row,
         r#"
-        SELECT c.id, c.name, c.implementation, c.config_contract, c.settings, c.events,
+        SELECT c.id, c.link_id, c.name, c.implementation, c.config_contract, c.settings, c.events,
                c.include_health_warnings,
                coalesce(array_agg(t.tag_id ORDER BY t.tag_id) FILTER (WHERE t.tag_id IS NOT NULL),
                         '{}') AS "tags!"
         FROM connections c
         LEFT JOIN connection_tags t ON t.connection_id = c.id
+        WHERE c.library = $1
         GROUP BY c.id
         ORDER BY c.id
-        "#
+        "#,
+        column(library)
     )
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(ConnectionRow::from).collect())
 }
 
-pub async fn connection(pool: &PgPool, id: i32) -> Result<Option<ConnectionRow>, sqlx::Error> {
+/// One connection of the library; `None` for an id of the other library's.
+pub async fn connection(
+    pool: &PgPool,
+    library: Library,
+    id: i32,
+) -> Result<Option<ConnectionRow>, sqlx::Error> {
     let row = sqlx::query_as!(
         Row,
         r#"
-        SELECT c.id, c.name, c.implementation, c.config_contract, c.settings, c.events,
+        SELECT c.id, c.link_id, c.name, c.implementation, c.config_contract, c.settings, c.events,
                c.include_health_warnings,
                coalesce(array_agg(t.tag_id ORDER BY t.tag_id) FILTER (WHERE t.tag_id IS NOT NULL),
                         '{}') AS "tags!"
         FROM connections c
         LEFT JOIN connection_tags t ON t.connection_id = c.id
-        WHERE c.id = $1
+        WHERE c.id = $1 AND c.library = $2
         GROUP BY c.id
         "#,
-        id
+        id,
+        column(library)
     )
     .fetch_optional(pool)
     .await?;
     Ok(row.map(ConnectionRow::from))
 }
 
-/// Adds a connection with its tags in one transaction.
+/// Adds a connection to the library with its tags in one transaction:
+/// joining the link `link_id` (a copy of a connection the other library
+/// has), or a new one.
 pub async fn insert_connection(
     pool: &PgPool,
+    library: Library,
     definition: &ConnectionDefinition,
+    link_id: Option<i32>,
 ) -> Result<i32, SaveProviderError> {
     let mut transaction = pool.begin().await?;
     let inserted = sqlx::query_scalar!(
         r#"
         INSERT INTO connections (name, implementation, config_contract, settings, events,
-                                 include_health_warnings)
-        VALUES ($1, $2, $3, $4, $5, $6)
+                                 include_health_warnings, library, link_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce($8, nextval('connection_links')::integer))
         RETURNING id
         "#,
         definition.name,
@@ -115,6 +142,8 @@ pub async fn insert_connection(
         Value::Object(definition.settings.clone()),
         &definition.events,
         definition.include_health_warnings,
+        column(library),
+        link_id,
     )
     .fetch_one(&mut *transaction)
     .await
@@ -124,19 +153,27 @@ pub async fn insert_connection(
     Ok(inserted)
 }
 
-/// Replaces a connection's definition; `false` if there is none.
+/// Replaces a connection's definition; `false` if the library has none
+/// with that id. Its linked copy gets the name and the `shared_settings`
+/// keys in the same transaction (D131); events, health warnings and tags
+/// stay per copy. A copy changed to another implementation leaves its
+/// link.
 pub async fn update_connection(
     pool: &PgPool,
+    library: Library,
     id: i32,
     definition: &ConnectionDefinition,
+    shared_settings: &[&str],
 ) -> Result<bool, SaveProviderError> {
     let mut transaction = pool.begin().await?;
     let updated = sqlx::query!(
         r#"
         UPDATE connections
         SET name = $2, implementation = $3, config_contract = $4, settings = $5, events = $6,
-            include_health_warnings = $7
-        WHERE id = $1
+            include_health_warnings = $7,
+            link_id = CASE WHEN implementation = $3 THEN link_id
+                           ELSE nextval('connection_links')::integer END
+        WHERE id = $1 AND library = $8
         "#,
         id,
         definition.name,
@@ -145,6 +182,7 @@ pub async fn update_connection(
         Value::Object(definition.settings.clone()),
         &definition.events,
         definition.include_health_warnings,
+        column(library),
     )
     .execute(&mut *transaction)
     .await
@@ -152,6 +190,30 @@ pub async fn update_connection(
     if updated.rows_affected() == 0 {
         return Ok(false);
     }
+    let shared: Map<String, Value> = definition
+        .settings
+        .iter()
+        .filter(|(key, _)| shared_settings.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let keys: Vec<String> = shared_settings
+        .iter()
+        .map(|key| (*key).to_owned())
+        .collect();
+    sqlx::query!(
+        r#"
+        UPDATE connections o
+        SET name = s.name, settings = (o.settings - $2::text[]) || $3::jsonb
+        FROM connections s
+        WHERE s.id = $1 AND o.link_id = s.link_id AND o.id <> s.id
+        "#,
+        id,
+        &keys,
+        Value::Object(shared),
+    )
+    .execute(&mut *transaction)
+    .await
+    .map_err(|error| SaveProviderError::from_insert(error, &definition.name))?;
     sqlx::query!("DELETE FROM connection_tags WHERE connection_id = $1", id)
         .execute(&mut *transaction)
         .await?;
@@ -186,10 +248,19 @@ async fn set_tags(
     Ok(())
 }
 
-/// Deletes connections; returns how many existed.
-pub async fn delete_connections(pool: &PgPool, ids: &[i32]) -> Result<u64, sqlx::Error> {
-    let deleted = sqlx::query!("DELETE FROM connections WHERE id = ANY($1)", ids)
-        .execute(pool)
-        .await?;
+/// Deletes the library's connections; their linked copies stay. Returns
+/// how many existed.
+pub async fn delete_connections(
+    pool: &PgPool,
+    library: Library,
+    ids: &[i32],
+) -> Result<u64, sqlx::Error> {
+    let deleted = sqlx::query!(
+        "DELETE FROM connections WHERE id = ANY($1) AND library = $2",
+        ids,
+        column(library)
+    )
+    .execute(pool)
+    .await?;
     Ok(deleted.rows_affected())
 }

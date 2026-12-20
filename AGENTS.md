@@ -238,8 +238,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `episode_routes.rs`, `episode_file_routes.rs` (D50), `provider_routes.rs` (generic provider routes, v5 and Radarr's v3) with
     `download_client_provider.rs`, `indexer_provider.rs` and
     `connection_provider.rs` (D37), `metadata_provider.rs` (D70); the
-    indexers and download clients also as Radarr's `/api/v3/indexer`
-    and `/api/v3/downloadclient` (D129, D130), `queue_routes.rs`,
+    indexers, download clients and connections also as Radarr's
+    `/api/v3/indexer`, `/api/v3/downloadclient` and `/api/v3/notification`
+    (D129, D130, D131), `queue_routes.rs`,
     `release_routes.rs` (search and grab), `release_push.rs` (D76), `history_routes.rs`,
     `quality_routes.rs` (quality definitions and profiles),
     `delay_profile_routes.rs` (D38), `calendar_feed.rs` with `ical.rs`
@@ -389,7 +390,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   D84), `src/webhook.rs` (fields, validators,
   payloads, sending), `src/upstream_message.rs` (upstream's plain titles
   and `GetMessage` lines),
-  `src/connection.rs` (test and send), `src/events.rs`, `src/notice.rs`
+  `src/connection.rs` (test and send), `src/events.rs` (Sonarr's and
+  Radarr's), `src/movie_connections.rs` (Radarr's fields and validators;
+  D131), `src/notice.rs`
   (what a message says, stored in the outbox), `src/discord_messages.rs`
   and `src/webhook_messages.rs` (upstream's embeds and payloads per
   event); `tests/support/`
@@ -442,8 +445,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     together with recent ones); `src/blocklist/`: blocklist rows;
     `src/profiles/`: quality definition, profile (with format scores),
     custom format, delay profile (D38) and release profile (D40) rows; `src/import_lists/`: import list rows (D45), exclusions (D46) and what
-    the sync keeps: items, statuses, the clean library settings (D47); `src/connections/`: connection rows, the
-    notification outbox, notice data and announced health issues (D37); `src/metadata/`: metadata
+    the sync keeps: items, statuses, the clean library settings (D47); `src/connections/`: connection rows (one copy per library, linked;
+    D131), the notification outbox, notice data and announced health issues (D37); `src/metadata/`: metadata
     consumer rows (D70); `src/log_events.rs`: the database log (D124);
     `src/save_provider_error.rs`.
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).

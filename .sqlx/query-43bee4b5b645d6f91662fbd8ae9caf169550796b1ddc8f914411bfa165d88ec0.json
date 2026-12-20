@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE connections\n        SET name = $2, implementation = $3, config_contract = $4, settings = $5, events = $6,\n            include_health_warnings = $7,\n            link_id = CASE WHEN implementation = $3 THEN link_id\n                           ELSE nextval('connection_links')::integer END\n        WHERE id = $1 AND library = $8\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "TextArray",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "43bee4b5b645d6f91662fbd8ae9caf169550796b1ddc8f914411bfa165d88ec0"
+}

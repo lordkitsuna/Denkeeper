@@ -344,9 +344,11 @@ async fn apply_connections(
         else {
             continue;
         };
-        let settings = match settings(connection, &implementation.fields(), |settings| {
-            implementation.validate(settings)
-        }) {
+        let settings = match settings(
+            connection,
+            &implementation.fields(denkeeper_profiles::Library::Series),
+            |settings| implementation.validate(denkeeper_profiles::Library::Series, settings),
+        ) {
             Ok(settings) => settings,
             Err(reason) => {
                 log.failed(format!("connection {}: {reason}", connection.name));
@@ -372,7 +374,14 @@ async fn apply_connections(
             include_health_warnings: connection.include_health_warnings,
             tags: tags(connection, ids),
         };
-        match connections::insert_connection(pool, &definition).await {
+        match connections::insert_connection(
+            pool,
+            denkeeper_profiles::Library::Series,
+            &definition,
+            None,
+        )
+        .await
+        {
             Ok(_) => log.done(format!("Connection {} added", connection.name)),
             Err(error) => log.failed(format!("connection {}: {error}", connection.name)),
         }

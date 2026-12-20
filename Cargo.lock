@@ -595,6 +595,7 @@ dependencies = [
  "axum",
  "chrono",
  "denkeeper-http",
+ "denkeeper-profiles",
  "denkeeper-provider",
  "reqwest",
  "rustls",

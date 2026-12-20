@@ -17,6 +17,7 @@ async fn connection(
 ) -> i32 {
     connections::insert_connection(
         pool,
+        denkeeper_profiles::Library::Series,
         &ConnectionDefinition {
             name: name.to_owned(),
             implementation: "Discord".to_owned(),
@@ -26,6 +27,7 @@ async fn connection(
             include_health_warnings: warnings,
             tags: tags.to_vec(),
         },
+        None,
     )
     .await
     .unwrap()
@@ -232,7 +234,9 @@ async fn deliveries_are_leased_retried_and_trimmed(pool: PgPool) {
     .await
     .unwrap();
     drop(db);
-    connections::delete_connections(&pool, &[id]).await.unwrap();
+    connections::delete_connections(&pool, denkeeper_profiles::Library::Series, &[id])
+        .await
+        .unwrap();
     assert!(
         connections::claim_due_deliveries(&pool, 10, 1.0)
             .await

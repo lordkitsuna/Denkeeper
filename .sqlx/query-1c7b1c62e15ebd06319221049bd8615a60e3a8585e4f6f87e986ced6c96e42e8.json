@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT c.id, c.name, c.implementation, c.config_contract, c.settings, c.events,\n               c.include_health_warnings,\n               coalesce(array_agg(t.tag_id ORDER BY t.tag_id) FILTER (WHERE t.tag_id IS NOT NULL),\n                        '{}') AS \"tags!\"\n        FROM connections c\n        LEFT JOIN connection_tags t ON t.connection_id = c.id\n        GROUP BY c.id\n        ORDER BY c.id\n        ",
+  "query": "\n        SELECT c.id, c.link_id, c.name, c.implementation, c.config_contract, c.settings, c.events,\n               c.include_health_warnings,\n               coalesce(array_agg(t.tag_id ORDER BY t.tag_id) FILTER (WHERE t.tag_id IS NOT NULL),\n                        '{}') AS \"tags!\"\n        FROM connections c\n        LEFT JOIN connection_tags t ON t.connection_id = c.id\n        WHERE c.library = $1\n        GROUP BY c.id\n        ORDER BY c.id\n        ",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "link_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "connections",
+            "name": "link_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "implementation",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "config_contract",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "settings",
         "type_info": "Jsonb",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "events",
         "type_info": "TextArray",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "include_health_warnings",
         "type_info": "Bool",
         "origin": {
@@ -81,16 +92,19 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "tags!",
         "type_info": "Int4Array",
         "origin": "Expression"
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Text"
+      ]
     },
     "nullable": [
+      false,
       false,
       false,
       false,
@@ -101,5 +115,5 @@
       null
     ]
   },
-  "hash": "89694981015c53c820088fb4cd191eb64109bc0ecb3537c723dbc12508bbe5b4"
+  "hash": "1c7b1c62e15ebd06319221049bd8615a60e3a8585e4f6f87e986ced6c96e42e8"
 }

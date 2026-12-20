@@ -1,6 +1,8 @@
 //! [`Event`]: the kinds of thing a connection can be told about (upstream's
-//! `NotificationBase` hooks), and which ones an implementation handles.
+//! `NotificationBase` hooks, Sonarr's and Radarr's; D131), and which ones an
+//! implementation handles.
 
+use denkeeper_profiles::Library;
 use serde::{Deserialize, Serialize};
 
 /// Upstream's notification events, by the `on…` flag that turns each on.
@@ -19,9 +21,31 @@ pub enum Event {
     HealthRestored,
     ApplicationUpdate,
     ManualInteractionRequired,
+    /// Radarr's own hooks.
+    MovieAdded,
+    MovieDelete,
+    MovieFileDelete,
+    MovieFileDeleteForUpgrade,
 }
 
 impl Event {
+    /// Radarr's events, in its resource's order (no `ImportComplete`).
+    pub const MOVIES: [Event; 12] = [
+        Event::Grab,
+        Event::Download,
+        Event::Upgrade,
+        Event::Rename,
+        Event::MovieAdded,
+        Event::MovieDelete,
+        Event::MovieFileDelete,
+        Event::MovieFileDeleteForUpgrade,
+        Event::HealthIssue,
+        Event::HealthRestored,
+        Event::ApplicationUpdate,
+        Event::ManualInteractionRequired,
+    ];
+
+    /// Sonarr's events, in its resource's order.
     pub const ALL: [Event; 13] = [
         Event::Grab,
         Event::Download,
@@ -37,6 +61,15 @@ impl Event {
         Event::ApplicationUpdate,
         Event::ManualInteractionRequired,
     ];
+
+    /// The library's events: Sonarr's or Radarr's.
+    #[must_use]
+    pub fn of(library: Library) -> &'static [Event] {
+        match library {
+            Library::Series => &Self::ALL,
+            Library::Movies => &Self::MOVIES,
+        }
+    }
 
     /// The resource's flag without `on`/`supportsOn` (`Grab`, `SeriesAdd`).
     #[must_use]
@@ -55,6 +88,10 @@ impl Event {
             Event::HealthRestored => "HealthRestored",
             Event::ApplicationUpdate => "ApplicationUpdate",
             Event::ManualInteractionRequired => "ManualInteractionRequired",
+            Event::MovieAdded => "MovieAdded",
+            Event::MovieDelete => "MovieDelete",
+            Event::MovieFileDelete => "MovieFileDelete",
+            Event::MovieFileDeleteForUpgrade => "MovieFileDeleteForUpgrade",
         }
     }
 }
