@@ -1,0 +1,268 @@
+//! `RescanMovie` (Radarr's `DiskScanService.Scan`; D144): a movie's
+//! folder read, its file's record dropped when the file is gone, a video
+//! file without a record judged as an import of a file already in place,
+//! sizes brought up to date.
+
+use std::path::{Path, PathBuf};
+
+use denkeeper_db::movies::{self, NewMovieFile};
+use denkeeper_db::sqlx::{self, Connection, PgPool};
+
+use crate::import::file_attributes;
+use crate::import::import_decision::Outcome;
+use crate::import::media_files::{FoundFile, list_video_files};
+use crate::import::movie_import_decision::{
+    MovieFileDecision, MovieImportContext, decide_movie_file, is_movie_sample,
+};
+use crate::import::movie_import_download::{movie_quality_titles, naming_movie_of};
+use crate::movie_search::movie_release_search::load_movie;
+
+/// What a scan changed.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct MovieScanResult {
+    pub added: usize,
+    pub removed: usize,
+}
+
+/// Why a movie's folder isn't read: the folder above it is missing or
+/// empty (an unmounted share?), in Radarr's words.
+fn root_problem(movie_folder: &Path) -> Option<String> {
+    let root = movie_folder.parent()?;
+    if !root.is_dir() {
+        return Some(format!(
+            "Movie's root folder ({}) doesn't exist.",
+            root.display()
+        ));
+    }
+    file_attributes::is_empty(root).then(|| {
+        format!(
+            "Movie's root folder ({}) is empty. Rescan will not update movies as a failsafe.",
+            root.display()
+        )
+    })
+}
+
+/// Scans one movie's folder.
+///
+/// # Errors
+/// A database error.
+pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult, sqlx::Error> {
+    let mut result = MovieScanResult::default();
+    let Some(loaded) = load_movie(pool, movie_id).await? else {
+        return Ok(result);
+    };
+    if loaded.row.path.is_empty() {
+        return Ok(result);
+    }
+    let folder = PathBuf::from(&loaded.row.path);
+    let media = crate::media_settings::media_management(pool).await?;
+    let listed = {
+        let folder = folder.clone();
+        let settings = media.clone();
+        tokio::task::spawn_blocking(move || {
+            if folder.is_dir() {
+                return list_video_files(&folder).map(Ok);
+            }
+            if let Some(problem) = root_problem(&folder) {
+                return Ok(Err(problem));
+            }
+            // Radarr's "Create empty movie folders", unless empty folders
+            // are being deleted (D93).
+            if settings.create_empty_series_folders && !settings.delete_empty_folders {
+                match std::fs::create_dir(&folder) {
+                    Ok(()) => {
+                        if let Some(permissions) =
+                            file_attributes::Permissions::from_settings(&settings)
+                        {
+                            permissions.apply(&folder);
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(folder = %folder.display(), %error, "movie folder not created");
+                    }
+                }
+            }
+            // The folder is gone, so is its file.
+            Ok(Ok(Vec::new()))
+        })
+        .await
+        .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+    };
+    let found = match listed {
+        Ok(Ok(found)) => found,
+        Ok(Err(problem)) => {
+            tracing::warn!(movie_id, "{problem}");
+            return Ok(result);
+        }
+        Err(error) => {
+            tracing::warn!(path = %folder.display(), %error, "movie folder unreadable; not scanned");
+            return Ok(result);
+        }
+    };
+
+    // Radarr's `MediaFileTableCleanupService`: a record whose file is gone
+    // goes, reason `MissingFromDisk`.
+    let stored = movies::movie_files(pool, Some(&[movie_id]), None).await?;
+    for file in &stored {
+        match found
+            .iter()
+            .find(|found| found.relative_path == file.relative_path)
+        {
+            None => {
+                let mut connection = pool.acquire().await?;
+                let mut transaction = connection.begin().await?;
+                if movies::delete_movie_files(&mut *transaction, &[file.id]).await? > 0 {
+                    crate::api::movie_file_routes::deleted_history(
+                        &mut transaction,
+                        &loaded.row.path,
+                        file,
+                        "MissingFromDisk",
+                    )
+                    .await?;
+                    // Radarr's `AutoUnmonitorPreviouslyDownloadedMovies`.
+                    if media.auto_unmonitor_previously_downloaded_episodes {
+                        movies::set_movie_monitored(&mut *transaction, movie_id, false).await?;
+                    }
+                    result.removed += 1;
+                }
+                transaction.commit().await?;
+            }
+            // Radarr: a file whose size changed is recorded at its size.
+            Some(found) if found.size != file.size => {
+                movies::set_movie_file_size(pool, file.id, found.size).await?;
+            }
+            Some(_) => {}
+        }
+    }
+
+    let unmapped: Vec<FoundFile> = found
+        .iter()
+        .filter(|file| {
+            !stored
+                .iter()
+                .any(|known| known.relative_path == file.relative_path)
+        })
+        .cloned()
+        .collect();
+    if !unmapped.is_empty() {
+        // The judge again: the file it held may be gone now.
+        let Some(loaded) = load_movie(pool, movie_id).await? else {
+            return Ok(result);
+        };
+        let naming = movies::movie_naming_config(pool).await?;
+        let naming_movie = naming_movie_of(pool, &loaded.row).await?;
+        let quality_titles = movie_quality_titles(pool).await?;
+        let siblings: Vec<PathBuf> = found.iter().map(|file| file.path.clone()).collect();
+        let context = MovieImportContext {
+            judge: &loaded.judge,
+            movie_path: &folder,
+            download: None,
+            folder: None,
+            grabs: &[],
+            history: &loaded.history,
+            download_id: None,
+            other_video_files: found.iter().filter(|file| !is_movie_sample(file)).count() > 1,
+            siblings: &siblings,
+            free_space: None,
+            minimum_free_space: None,
+            working_folders: &[],
+            propers: crate::media_settings::propers(&media),
+            naming: &naming,
+            naming_movie: &naming_movie,
+            quality_titles: &quality_titles,
+        };
+        let mut approved: Vec<MovieFileDecision> = unmapped
+            .into_iter()
+            .map(|file| decide_movie_file(&context, file))
+            .filter(|decision| decision.outcome == Outcome::Approved)
+            .collect();
+        // Radarr's `ImportApprovedMovie`: the biggest file, then the
+        // better quality; one per movie.
+        let profile = &loaded.judge.profile;
+        approved.sort_by(|a, b| {
+            b.file.size.cmp(&a.file.size).then_with(|| {
+                profile.compare_qualities(b.quality.quality.id, a.quality.quality.id, false)
+            })
+        });
+        if let Some(decision) = approved.first() {
+            record_found(pool, movie_id, decision).await?;
+            result.added += 1;
+        }
+    }
+
+    if media.delete_empty_folders {
+        let folder = folder.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            file_attributes::remove_empty_series_folder(&folder);
+        })
+        .await;
+    }
+    tracing::info!(
+        movie_id,
+        added = result.added,
+        removed = result.removed,
+        "movie scanned"
+    );
+    Ok(result)
+}
+
+/// A file found in place becomes the movie's (Radarr's `ImportApprovedMovie`
+/// with `newDownload` false: no history, the file isn't moved).
+async fn record_found(
+    pool: &PgPool,
+    movie_id: i32,
+    decision: &MovieFileDecision,
+) -> Result<(), sqlx::Error> {
+    let revision = decision.quality.revision;
+    // Radarr's `GetOriginalFilePath` without a folder reading: relative to
+    // the folder above the file's folder.
+    let original_file_path = decision
+        .file
+        .path
+        .parent()
+        .and_then(Path::parent)
+        .and_then(|grandparent| decision.file.path.strip_prefix(grandparent).ok())
+        .map(|relative| relative.to_string_lossy().into_owned());
+    let mut connection = pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
+    NewMovieFile {
+        movie_id,
+        relative_path: decision.file.relative_path.clone(),
+        size: decision.file.size,
+        scene_name: decision.scene_name.clone(),
+        release_group: decision.release_group.clone(),
+        edition: decision.edition.clone(),
+        original_file_path,
+        indexer_flags: decision.indexer_flags,
+        quality_id: decision.quality.quality.id,
+        revision_version: i16::try_from(revision.version).unwrap_or(1),
+        revision_real: i16::try_from(revision.real).unwrap_or(0),
+        revision_is_repack: revision.is_repack,
+        languages: decision.languages.clone(),
+    }
+    .insert(&mut transaction)
+    .await?;
+    transaction.commit().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_or_empty_root_folder_stops_the_scan() {
+        let root = tempfile::tempdir().expect("temporary folder");
+        let movie = root.path().join("Some Movie (2021)");
+        let gone = root.path().join("gone").join("Some Movie (2021)");
+        assert!(
+            root_problem(&gone).is_some_and(|problem| problem.ends_with("doesn't exist.")),
+            "missing"
+        );
+        assert!(
+            root_problem(&movie).is_some_and(|problem| problem.contains("is empty")),
+            "empty: likely an unmounted share"
+        );
+        std::fs::create_dir(root.path().join("Other Movie (2020)")).expect("folder");
+        assert_eq!(root_problem(&movie), None);
+    }
+}

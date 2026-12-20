@@ -18,8 +18,8 @@ mod movie_release_profile;
 pub use movie::{
     MovieMetadata, MovieRow, MovieSettings, MovieTranslation, NewMovie, alternative_titles,
     delete_movie, insert_movie, movie, movie_by_slug, movie_by_tmdb_id, movies,
-    set_movie_last_search_time, set_movie_status, translations, update_movie_metadata,
-    update_movie_settings,
+    set_movie_last_search_time, set_movie_monitored, set_movie_status, translations,
+    update_movie_metadata, update_movie_settings,
 };
 pub use movie_blocklist::{
     MovieBlocklistFilter, MovieBlocklistRow, MovieBlocklistSort, NewMovieBlocklist,
@@ -31,7 +31,7 @@ pub use movie_delay_profile::{
 };
 pub use movie_file::{
     MovieFileEdit, MovieFileRow, NewMovieFile, delete_movie_files, movie_files,
-    set_movie_file_path, update_movie_file,
+    set_movie_file_path, set_movie_file_size, update_movie_file,
 };
 pub use movie_history::{
     MovieHistoryFilter, MovieHistoryRow, MovieHistorySort, NewMovieHistory, movie_grab_of_download,

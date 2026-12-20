@@ -187,3 +187,15 @@ pub async fn set_movie_file_path(
     .await?;
     Ok(updated.rows_affected() > 0)
 }
+
+/// Records a file's size as found on disk (Radarr's scan of changed sizes).
+pub async fn set_movie_file_size(
+    executor: impl PgExecutor<'_>,
+    id: i32,
+    size: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!("UPDATE movie_files SET size = $2 WHERE id = $1", id, size)
+        .execute(executor)
+        .await?;
+    Ok(())
+}

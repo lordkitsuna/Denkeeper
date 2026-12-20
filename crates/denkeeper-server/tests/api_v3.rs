@@ -2586,6 +2586,65 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     .await;
     assert_eq!(previews.body, json!([]), "nothing left to rename");
 
+    // RescanMovie (D144): a size change is recorded, a vanished file's
+    // record goes, and a file put in the folder by hand becomes the movie's.
+    let rescan = |body: Value| {
+        let registry = &registry;
+        async move {
+            registry
+                .get("RescanMovie")
+                .unwrap()
+                .start(command("RescanMovie", body))
+                .await
+                .unwrap()
+        }
+    };
+    std::fs::write(movie_folder.join("Possible.Heist.mkv"), vec![7_u8; 4096]).unwrap();
+    assert_eq!(
+        rescan(json!({"movieId": movie_id})).await.as_deref(),
+        Some("0 file(s) found, 0 removed")
+    );
+    let size: i64 = sqlx::query_scalar("SELECT size FROM movie_files")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(size, 4096);
+    std::fs::remove_file(movie_folder.join("Possible.Heist.mkv")).unwrap();
+    assert_eq!(
+        rescan(json!({})).await.as_deref(),
+        Some("0 file(s) found, 1 removed")
+    );
+    let missing: String = sqlx::query_scalar(
+        "SELECT data->>'reason' FROM movie_history WHERE event_type = 'movieFileDeleted'
+         ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(missing, "MissingFromDisk");
+    let shown = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
+    assert_eq!(shown.body["hasFile"], false, "{}", shown.body);
+    let by_hand = movie_folder.join("Possible.Heist.2021.720p.BluRay.x264-HAND.mkv");
+    std::fs::write(&by_hand, vec![7_u8; 1024]).unwrap();
+    assert_eq!(
+        rescan(json!({"movieId": movie_id})).await.as_deref(),
+        Some("1 file(s) found, 0 removed")
+    );
+    let shown = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
+    let file = &shown.body["movieFile"];
+    assert_eq!(file["quality"]["quality"]["name"], "Bluray-720p", "{file}");
+    assert_eq!(
+        file["relativePath"],
+        "Possible.Heist.2021.720p.BluRay.x264-HAND.mkv"
+    );
+    assert_eq!(file["releaseGroup"], "HAND");
+    assert!(by_hand.exists(), "a file found in place stays put");
+    assert_eq!(
+        rescan(json!({"movieId": movie_id})).await.as_deref(),
+        Some("0 file(s) found, 0 removed"),
+        "known now"
+    );
+
     // A download no movie matches needs the user.
     let unknown = "Some.Other.Film.1999.1080p.BluRay.x264-GRP";
     let (tracked_id, _, _) = finish(unknown).await;

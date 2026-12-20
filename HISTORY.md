@@ -1865,3 +1865,13 @@ history), `GET /api/v3/rename`, the `RenameMovie` command and
 `RenameFiles` with a `movieId`. Tests: previews (400 without an id),
 both commands through the registry, the history row and the file's new
 path on the movie.
+
+## 2026-12-20: The movie disk scan
+Step 17h3b (D144). denkeeper-db: `set_movie_monitored`,
+`set_movie_file_size`. denkeeper-server: `import/movie_disk_scan.rs`
+(`scan_movie`: the root folder guard, empty folders made or removed by
+the settings, records of vanished files dropped with `MissingFromDisk`
+history, sizes updated, a file found in place judged and recorded), the
+`RescanMovie` command, `RefreshMovie` scanning after each refresh by
+the setting (`isNewMovie` always). Tests: the root folder guard; a size
+change, a vanished file and a file put in by hand, through the command.

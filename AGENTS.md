@@ -113,7 +113,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     search commands (the movies' too),
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
     `ImportSonarr`, `CheckHealth`, `ImportListSync`, `MoveSeries`,
-    `RenameFiles` (both libraries) and `RenameMovie` (D143),
+    `RenameFiles` (both libraries) and `RenameMovie` (D143), `RescanMovie`
+    (D144),
     `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
     `ClearLog`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
@@ -181,7 +182,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_import_decision.rs` (Radarr's aggregation and import
     specifications per file; D142), `movie_import_download.rs`
     (importing finished movie downloads; D142), `movie_rename.rs`
-    (renaming movie files; D143), `source_folder.rs` (deleting a
+    (renaming movie files; D143), `movie_disk_scan.rs` (`RescanMovie`;
+    D144), `source_folder.rs` (deleting a
     download folder once only samples are left; D89), `disk_scan.rs`
     (`RescanSeries`: files added and removed).
   - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a

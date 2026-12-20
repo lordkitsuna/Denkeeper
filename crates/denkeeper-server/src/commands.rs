@@ -158,6 +158,12 @@ pub fn registry(
         let pool = backup_pool.clone();
         async move { crate::backup::run_backup(&pool, &command).await }
     });
+    // Radarr's `RescanMovieCommand` (D144).
+    let rescan_movie_pool = pool.clone();
+    registry.register("RescanMovie", refresh_flags, move |command| {
+        let pool = rescan_movie_pool.clone();
+        async move { rescan_movies(&pool, &command).await }
+    });
     // Radarr's `RenameMovieCommand` (D143); its `RenameFilesCommand` is
     // the shows' `RenameFiles` with a `movieId`.
     let rename_movie_pool = pool.clone();
@@ -409,6 +415,9 @@ fn series_to_refresh(body: &Value) -> Result<Vec<i32>, CommandError> {
 struct RefreshMovieArguments {
     #[serde(default)]
     movie_ids: Vec<i32>,
+    /// Radarr's `IsNewMovie`: a new movie's folder is always scanned.
+    #[serde(default)]
+    is_new_movie: bool,
 }
 
 /// Refreshes the movies named, or every movie; one failing doesn't stop
@@ -447,6 +456,16 @@ async fn refresh_movies(
         {
             tracing::warn!(movie_id = id, %error, "movie refresh failed");
             failures.push(format!("movie {id}: {error}"));
+        }
+        // Radarr's `RescanMovie` after each refresh, by the setting (D144).
+        let rescan = arguments.is_new_movie
+            || crate::media_settings::media_management(pool)
+                .await
+                .is_ok_and(|media| {
+                    rescan_after_refresh(&media.rescan_after_refresh, command.trigger)
+                });
+        if rescan && let Err(error) = crate::import::movie_disk_scan::scan_movie(pool, *id).await {
+            tracing::warn!(movie_id = id, %error, "movie rescan failed");
         }
     }
     if failures.is_empty() {
@@ -549,6 +568,40 @@ async fn rename_movie(pool: &PgPool, command: &Command) -> HandlerResult {
         }
     }
     Ok(message)
+}
+
+/// `RescanMovieCommand`'s arguments.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RescanMovieArguments {
+    movie_id: Option<i32>,
+}
+
+/// Radarr's `RescanMovieCommand` (D144): one movie, or every movie.
+async fn rescan_movies(pool: &PgPool, command: &Command) -> HandlerResult {
+    let database =
+        |error: denkeeper_db::sqlx::Error| CommandError::new(format!("Database error: {error}"));
+    let arguments =
+        denkeeper_api::case_insensitive::from_value::<RescanMovieArguments>(command.body.clone())
+            .map_err(|error| CommandError::new(format!("Invalid RescanMovie arguments: {error}")))?;
+    let ids = match arguments.movie_id {
+        Some(id) => vec![id],
+        None => denkeeper_db::movies::movies(pool)
+            .await
+            .map_err(database)?
+            .iter()
+            .map(|movie| movie.id)
+            .collect(),
+    };
+    let (mut added, mut removed) = (0, 0);
+    for id in ids {
+        let result = crate::import::movie_disk_scan::scan_movie(pool, id)
+            .await
+            .map_err(database)?;
+        added += result.added;
+        removed += result.removed;
+    }
+    Ok(Some(format!("{added} file(s) found, {removed} removed")))
 }
 
 /// Scans one series' folder (the `RescanSeries` work for one series).

@@ -457,6 +457,23 @@ pub async fn set_movie_status(pool: &PgPool, id: i32, status: &str) -> Result<()
     Ok(())
 }
 
+/// Sets whether a movie is monitored, alone (Radarr's unmonitoring of a
+/// movie whose file went missing).
+pub async fn set_movie_monitored(
+    executor: impl sqlx::PgExecutor<'_>,
+    id: i32,
+    monitored: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE movies SET monitored = $2 WHERE id = $1",
+        id,
+        monitored
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
 /// Records when a movie's indexers were last searched (Radarr's
 /// `UpdateLastSearchTime`).
 pub async fn set_movie_last_search_time(

@@ -3407,3 +3407,29 @@ Step 17h3a. Radarr's `RenameMovieFileService` and `RenameMovieController`.
   ids are taken in ascending order.
 - Not yet: the extras following the file (17h4) and the
   `MovieRenamed` connection event (17i).
+
+## D144. The movie disk scan (2026-12-20)
+Step 17h3b. Radarr's `DiskScanService.Scan` and `RescanMovieCommand`,
+with `MediaFileTableCleanupService` and `RefreshMovieService.RescanMovie`.
+- A movie whose folder is missing isn't scanned when the folder above it
+  is missing or empty (an unmounted share), in Radarr's words; otherwise
+  the folder is made when the settings say (the shows' "create empty
+  folders" setting, unless empty folders are deleted; D93) and the
+  file's record goes.
+- A record whose file is gone goes with a `movieFileDeleted` row, reason
+  `MissingFromDisk`, and the movie is unmonitored when the settings'
+  "unmonitor deleted" is on (the shows' setting serves both, as Radarr's
+  `AutoUnmonitorPreviouslyDownloadedMovies`). A file whose size changed
+  gets its new size.
+- Video files without a record are judged as the import judges files
+  (D142) with nothing from a download: as files already in the movie's
+  folder, the sample, free space, grab and unpacking checks don't apply;
+  multi-part and the upgrade check over the movie's file do. The biggest
+  approved one becomes the movie's file in place, with no history, as
+  Radarr's `ImportApprovedMovie` with `newDownload` off; its original
+  path is Radarr's, relative to the folder above its folder.
+- `RescanMovie` takes `movieId`, or scans every movie. `RefreshMovie`
+  scans each movie after refreshing it when the "rescan after refresh"
+  setting allows (shared with the shows), and always for `isNewMovie`.
+  Adding a movie doesn't refresh or scan it yet (17i). Extras found by
+  the scan come with 17h4.
