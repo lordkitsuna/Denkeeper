@@ -123,7 +123,7 @@ pub async fn cleanup_list(pool: &PgPool) -> Result<CleanupList, denkeeper_db::sq
     let mut list = CleanupList::default();
     let mut found = Vec::new();
     let mappings = crate::downloads::path_mappings::path_mappings(pool).await?;
-    for client in downloads::download_clients(pool).await? {
+    for client in downloads::download_clients(pool, denkeeper_profiles::Library::Series).await? {
         let definition = &client.definition;
         if !definition.enable {
             continue;
@@ -197,7 +197,7 @@ pub async fn remove_items(
         .filter(|item| keys.contains(&item.key()))
         .collect();
     report.skipped = keys.len().saturating_sub(chosen.len());
-    let clients = downloads::download_clients(pool).await?;
+    let clients = downloads::download_clients(pool, denkeeper_profiles::Library::Series).await?;
     for item in chosen {
         let outcome = match &item.download_id {
             Some(download_id) => remove_download(&clients, item.client_id, download_id).await,

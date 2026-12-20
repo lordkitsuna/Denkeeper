@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE download_clients o\n        SET name = s.name, enable = s.enable, priority = s.priority,\n            settings = (o.settings - $2::text[]) || $3::jsonb\n        FROM download_clients s\n        WHERE s.id = $1 AND o.link_id = s.link_id AND o.id <> s.id\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4724cc27fcfc97d82a8531f9ddec306ef9e1e372bcbf02e06d753af5ddfb4293"
+}

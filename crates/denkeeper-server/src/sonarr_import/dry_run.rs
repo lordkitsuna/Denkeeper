@@ -92,11 +92,14 @@ pub async fn existing(pool: &PgPool) -> Result<Existing, denkeeper_db::sqlx::Err
             .into_iter()
             .map(|row| row.definition.name)
             .collect(),
-        download_clients: denkeeper_db::downloads::download_clients(pool)
-            .await?
-            .into_iter()
-            .map(|row| row.definition.name)
-            .collect(),
+        download_clients: denkeeper_db::downloads::download_clients(
+            pool,
+            denkeeper_profiles::Library::Series,
+        )
+        .await?
+        .into_iter()
+        .map(|row| row.definition.name)
+        .collect(),
         import_lists: denkeeper_db::import_lists::import_lists(pool)
             .await?
             .into_iter()

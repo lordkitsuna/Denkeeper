@@ -19,7 +19,9 @@ use crate::downloads::tracked_state::{Known, evaluate};
 /// rows (upstream: "TODO: Stop tracking items for the offline client") and
 /// records the error; the command still succeeds, as upstream's.
 pub async fn refresh_monitored_downloads(pool: &PgPool) -> HandlerResult {
-    let clients = downloads::download_clients(pool).await.map_err(database)?;
+    let clients = downloads::download_clients(pool, denkeeper_profiles::Library::Series)
+        .await
+        .map_err(database)?;
     let mut identities = None;
     let mut unreachable = Vec::new();
     for client in clients.iter().filter(|client| client.definition.enable) {

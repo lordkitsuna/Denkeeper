@@ -98,16 +98,27 @@ async fn series_with_episodes(pool: &PgPool) -> (i32, Vec<i32>) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn download_clients_round_trip_with_unique_names_and_real_tags(pool: PgPool) {
-    let id = downloads::insert_download_client(&pool, &definition("Transmission"))
-        .await
-        .unwrap();
+    let id = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
     let stored = downloads::download_client(&pool, id)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(stored.definition, definition("Transmission"), "round trip");
 
-    let duplicate = downloads::insert_download_client(&pool, &definition("TRANSMISSION")).await;
+    let duplicate = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &definition("TRANSMISSION"),
+        None,
+    )
+    .await;
     assert!(
         matches!(duplicate, Err(SaveProviderError::NameTaken(_))),
         "names are unique ignoring case: {duplicate:?}"
@@ -115,7 +126,14 @@ async fn download_clients_round_trip_with_unique_names_and_real_tags(pool: PgPoo
 
     let mut tagged = definition("Transmission");
     tagged.tags = vec![99];
-    let missing = downloads::update_download_client(&pool, id, &tagged).await;
+    let missing = downloads::update_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        id,
+        &tagged,
+        &[],
+    )
+    .await;
     assert!(
         matches!(missing, Err(SaveProviderError::MissingTags(ref tags)) if tags == &[99]),
         "{missing:?}"
@@ -127,9 +145,15 @@ async fn download_clients_round_trip_with_unique_names_and_real_tags(pool: PgPoo
     tagged.tags = vec![tag];
     tagged.priority = 5;
     assert!(
-        downloads::update_download_client(&pool, id, &tagged)
-            .await
-            .unwrap(),
+        downloads::update_download_client(
+            &pool,
+            denkeeper_profiles::Library::Series,
+            id,
+            &tagged,
+            &[]
+        )
+        .await
+        .unwrap(),
         "updated"
     );
     let stored = downloads::download_client(&pool, id)
@@ -138,9 +162,15 @@ async fn download_clients_round_trip_with_unique_names_and_real_tags(pool: PgPoo
         .unwrap();
     assert_eq!(stored.definition, tagged, "tags and priority saved");
     assert!(
-        !downloads::update_download_client(&pool, 9999, &tagged)
-            .await
-            .unwrap(),
+        !downloads::update_download_client(
+            &pool,
+            denkeeper_profiles::Library::Series,
+            9999,
+            &tagged,
+            &[]
+        )
+        .await
+        .unwrap(),
         "no such client"
     );
 
@@ -159,23 +189,31 @@ async fn download_clients_round_trip_with_unique_names_and_real_tags(pool: PgPoo
     assert!(stored.polled_at.is_some(), "poll time kept");
 
     assert_eq!(
-        downloads::delete_download_clients(&pool, &[id, 9999])
+        downloads::delete_download_clients(&pool, denkeeper_profiles::Library::Series, &[id, 9999])
             .await
             .unwrap(),
         1,
         "deleted"
     );
     assert!(
-        downloads::download_clients(&pool).await.unwrap().is_empty(),
+        downloads::download_clients(&pool, denkeeper_profiles::Library::Series)
+            .await
+            .unwrap()
+            .is_empty(),
         "none left"
     );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn polls_insert_update_and_mark_gone(pool: PgPool) {
-    let client = downloads::insert_download_client(&pool, &definition("Transmission"))
-        .await
-        .unwrap();
+    let client = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
     let (series_id, episodes) = series_with_episodes(&pool).await;
     let matched = MatchUpdate {
         title: "Droned.S01E01E02".to_owned(),
@@ -286,13 +324,18 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn deleting_a_client_deletes_its_tracked_downloads(pool: PgPool) {
-    let client = downloads::insert_download_client(&pool, &definition("Transmission"))
-        .await
-        .unwrap();
+    let client = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
     downloads::apply_poll(&pool, client, "torrent", &[update("AAA", "A", None)])
         .await
         .unwrap();
-    downloads::delete_download_clients(&pool, &[client])
+    downloads::delete_download_clients(&pool, denkeeper_profiles::Library::Series, &[client])
         .await
         .unwrap();
     assert!(
@@ -381,9 +424,14 @@ async fn scheduled_tasks_run_once_per_interval(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn cleanup_reads_what_became_of_each_download(pool: PgPool) {
-    let client = downloads::insert_download_client(&pool, &definition("Transmission"))
-        .await
-        .unwrap();
+    let client = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
     let (series_id, episodes) = series_with_episodes(&pool).await;
     downloads::apply_poll(
         &pool,

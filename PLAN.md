@@ -992,9 +992,9 @@ its own PR, in this order:
   provider routes. Split:
   - 17f1 (D129): indexers: library and link per row, Radarr's Newznab and
     Torznab fields, `/api/v3/indexer`.
-  - 17f2: download clients the same way (Radarr's movie categories and
-    priorities), `/api/v3/downloadclient`; a movie indexer's client then
-    the movies' copy.
+  - 17f2 (D130): download clients the same way (Radarr's movie
+    categories and priorities), `/api/v3/downloadclient`; a movie
+    indexer's client then the movies' copy.
   - 17f3: connections, `/api/v3/notification`.
   - 17f4: the UI: one entry per linked indexer, client and connection
     with a checkbox per library.

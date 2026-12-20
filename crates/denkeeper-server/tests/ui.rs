@@ -907,6 +907,7 @@ async fn the_queue_sorts_filters_refreshes_and_removes_in_bulk(pool: PgPool) {
     let fake = transmission_support::FakeTransmission::start().await;
     let client = denkeeper_db::downloads::insert_download_client(
         &pool,
+        denkeeper_profiles::Library::Series,
         &denkeeper_db::downloads::DownloadClientDefinition {
             name: "Transmission".to_owned(),
             implementation: "Transmission".to_owned(),
@@ -919,6 +920,7 @@ async fn the_queue_sorts_filters_refreshes_and_removes_in_bulk(pool: PgPool) {
             remove_failed_downloads: true,
             tags: Vec::new(),
         },
+        None,
     )
     .await
     .unwrap();
@@ -1886,6 +1888,7 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
     let transmission = transmission_support::FakeTransmission::start().await;
     denkeeper_db::downloads::insert_download_client(
         &pool,
+        denkeeper_profiles::Library::Series,
         &denkeeper_db::downloads::DownloadClientDefinition {
             name: "Transmission".to_owned(),
             implementation: "Transmission".to_owned(),
@@ -1898,6 +1901,7 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
             remove_failed_downloads: true,
             tags: Vec::new(),
         },
+        None,
     )
     .await
     .unwrap();
@@ -3559,6 +3563,7 @@ async fn cleanup_lists_confirms_and_removes_only_what_is_listed(pool: PgPool) {
     settings.insert("tvDirectory".to_owned(), json!(dir));
     let client = denkeeper_db::downloads::insert_download_client(
         &pool,
+        denkeeper_profiles::Library::Series,
         &denkeeper_db::downloads::DownloadClientDefinition {
             name: "Transmission".to_owned(),
             implementation: "Transmission".to_owned(),
@@ -3571,6 +3576,7 @@ async fn cleanup_lists_confirms_and_removes_only_what_is_listed(pool: PgPool) {
             remove_failed_downloads: true,
             tags: Vec::new(),
         },
+        None,
     )
     .await
     .unwrap();

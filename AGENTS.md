@@ -238,7 +238,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `episode_routes.rs`, `episode_file_routes.rs` (D50), `provider_routes.rs` (generic provider routes, v5 and Radarr's v3) with
     `download_client_provider.rs`, `indexer_provider.rs` and
     `connection_provider.rs` (D37), `metadata_provider.rs` (D70); the
-    indexers also as Radarr's `/api/v3/indexer` (D129), `queue_routes.rs`,
+    indexers and download clients also as Radarr's `/api/v3/indexer`
+    and `/api/v3/downloadclient` (D129, D130), `queue_routes.rs`,
     `release_routes.rs` (search and grab), `release_push.rs` (D76), `history_routes.rs`,
     `quality_routes.rs` (quality definitions and profiles),
     `delay_profile_routes.rs` (D38), `calendar_feed.rs` with `ical.rs`
@@ -372,7 +373,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   `src/qbittorrent/` (Web API v2, settings and validator, item mapping;
   D39), `src/sabnzbd/` (JSON API, settings and validator, item mapping;
   D39), `src/nzbget/` (JSON-RPC, settings and validator, item mapping;
-  D39), `src/deluge/` (web JSON RPC, settings and validator, item
+  D39), `src/movie_settings.rs` (Radarr's names for the clients'
+  settings; D130), `src/deluge/` (web JSON RPC, settings and validator, item
   mapping; D80), `src/rtorrent/` (XML-RPC, settings and validator, item
   mapping; D81), `src/blackhole/` (torrent and usenet blackholes, the
   watch folder scan; D82), `src/nzb_fetch.rs` (fetching and checking NZBs),
@@ -428,7 +430,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.
   - `src/commands/worker.rs`: the `Worker` loop.
   - `src/commands/scheduled_task.rs`: scheduled task rows and claiming due ones.
-  - `src/downloads/`: download client rows and tracked downloads (one poll per
+  - `src/downloads/`: download client rows (one copy per library, linked;
+    D130) and tracked downloads (one poll per
     transaction, the queue read, state changes, grabs), remote path
     mappings (D41).
   - `src/indexers/`: indexer rows, one copy per library, linked (D129),

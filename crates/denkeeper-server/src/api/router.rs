@@ -6,7 +6,7 @@ use axum::routing;
 
 use crate::api::api_state::ApiState;
 use crate::api::connection_provider::Connections;
-use crate::api::download_client_provider::DownloadClients;
+use crate::api::download_client_provider::{DownloadClients, MovieDownloadClients};
 use crate::api::import_list_provider::ImportLists;
 use crate::api::indexer_provider::{Indexers, MovieIndexers};
 use crate::api::metadata_provider::MetadataConsumers;
@@ -67,6 +67,9 @@ fn provider_router<K: ProviderKind>(base: &str) -> Router<ApiState> {
 fn radarr_router() -> Router<ApiState> {
     Router::new()
         .merge(provider_router::<MovieIndexers>("/api/v3/indexer"))
+        .merge(provider_router::<MovieDownloadClients>(
+            "/api/v3/downloadclient",
+        ))
         .route("/api/v3/system/status", routing::get(radarr_routes::status))
         .route(
             "/api/v3/command",

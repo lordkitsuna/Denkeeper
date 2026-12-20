@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM download_clients WHERE id = ANY($1) AND library = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1d42110c1b57638aa892fca73ab4393da983e8510edfd0708eeb1becf9de888e"
+}

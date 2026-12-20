@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT c.id, c.name, c.implementation, c.config_contract, c.settings, c.enable,\n               c.protocol, c.priority, c.remove_completed_downloads, c.remove_failed_downloads,\n               coalesce(array_agg(t.tag_id ORDER BY t.tag_id) FILTER (WHERE t.tag_id IS NOT NULL),\n                        '{}') AS \"tags!\",\n               c.polled_at, c.poll_error\n        FROM download_clients c\n        LEFT JOIN download_client_tags t ON t.download_client_id = c.id\n        GROUP BY c.id\n        ORDER BY c.id\n        ",
+  "query": "\n        SELECT c.id, c.library, c.link_id, c.name, c.implementation, c.config_contract, c.settings, c.enable,\n               c.protocol, c.priority, c.remove_completed_downloads, c.remove_failed_downloads,\n               coalesce(array_agg(t.tag_id ORDER BY t.tag_id) FILTER (WHERE t.tag_id IS NOT NULL),\n                        '{}') AS \"tags!\",\n               c.polled_at, c.poll_error\n        FROM download_clients c\n        LEFT JOIN download_client_tags t ON t.download_client_id = c.id\n        WHERE c.library = $1\n        GROUP BY c.id\n        ORDER BY c.id\n        ",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,28 @@
       },
       {
         "ordinal": 1,
+        "name": "library",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "download_clients",
+            "name": "library"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "link_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "download_clients",
+            "name": "link_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -26,7 +48,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 4,
         "name": "implementation",
         "type_info": "Text",
         "origin": {
@@ -37,7 +59,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 5,
         "name": "config_contract",
         "type_info": "Text",
         "origin": {
@@ -48,7 +70,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 6,
         "name": "settings",
         "type_info": "Jsonb",
         "origin": {
@@ -59,7 +81,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 7,
         "name": "enable",
         "type_info": "Bool",
         "origin": {
@@ -70,7 +92,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 8,
         "name": "protocol",
         "type_info": "Text",
         "origin": {
@@ -81,7 +103,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 9,
         "name": "priority",
         "type_info": "Int4",
         "origin": {
@@ -92,7 +114,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 10,
         "name": "remove_completed_downloads",
         "type_info": "Bool",
         "origin": {
@@ -103,7 +125,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 11,
         "name": "remove_failed_downloads",
         "type_info": "Bool",
         "origin": {
@@ -114,13 +136,13 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 12,
         "name": "tags!",
         "type_info": "Int4Array",
         "origin": "Expression"
       },
       {
-        "ordinal": 11,
+        "ordinal": 13,
         "name": "polled_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -131,7 +153,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 14,
         "name": "poll_error",
         "type_info": "Text",
         "origin": {
@@ -143,9 +165,13 @@
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Text"
+      ]
     },
     "nullable": [
+      false,
+      false,
       false,
       false,
       false,
@@ -161,5 +187,5 @@
       true
     ]
   },
-  "hash": "3325b9d8801202d4e824f68b5e44e35db444421046ff68bbec222c03718147fc"
+  "hash": "fd8cc3cb2e239b0e9888eaa1c6e39e21df9df1c2292070b5842f9d5c72564753"
 }

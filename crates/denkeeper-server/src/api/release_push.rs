@@ -191,7 +191,7 @@ async fn download_client(
     pool: &PgPool,
     push: &ReleasePushResource,
 ) -> Result<Option<i32>, ApiError> {
-    let all = downloads::download_clients(pool).await?;
+    let all = downloads::download_clients(pool, denkeeper_profiles::Library::Series).await?;
     let name = push
         .download_client_name
         .as_deref()

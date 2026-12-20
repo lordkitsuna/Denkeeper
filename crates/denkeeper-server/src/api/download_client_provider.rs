@@ -1,20 +1,85 @@
 //! [`DownloadClients`]: `/api/v5/downloadclient` as a provider kind
-//! (upstream's `DownloadClientController` and `DownloadClientResource`).
+//! (upstream's `DownloadClientController` and `DownloadClientResource`),
+//! and [`MovieDownloadClients`]: Radarr's `/api/v3/downloadclient` (D130).
+//! Each library has its own copy of a client; a copy saved through either
+//! API brings its linked copy's shared fields along.
 
 use denkeeper_db::SaveProviderError;
 use denkeeper_db::downloads::{self, DownloadClientDefinition};
 use denkeeper_db::sqlx::PgPool;
-use denkeeper_download::{DownloadClient, implementations};
+use denkeeper_download::{DownloadClient, implementations, movie_failures, series_settings};
+use denkeeper_profiles::Library;
 use denkeeper_provider::SettingsFailure;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::provider_routes::{Definition, ProviderImplementation, ProviderKind};
+use crate::api::provider_routes::{Definition, ProviderApi, ProviderImplementation, ProviderKind};
 use crate::api::series_add::Failures;
 
-pub(crate) struct DownloadClients;
+/// The download clients of one library: the movies' when `MOVIES`.
+pub(crate) struct ClientKind<const MOVIES: bool>;
+
+/// The shows' clients, `/api/v5/downloadclient`.
+pub(crate) type DownloadClients = ClientKind<false>;
+/// The movies' clients, Radarr's `/api/v3/downloadclient`.
+pub(crate) type MovieDownloadClients = ClientKind<true>;
+
+/// The settings that say which client a definition talks to: a copy in
+/// the other library with the same ones (and implementation and name) is
+/// the same client.
+const SAME_CLIENT: &[&str] = &[
+    "host",
+    "port",
+    "urlBase",
+    "torrentFolder",
+    "nzbFolder",
+    "watchFolder",
+];
+
+impl<const MOVIES: bool> ClientKind<MOVIES> {
+    const LIBRARY: Library = if MOVIES {
+        Library::Movies
+    } else {
+        Library::Series
+    };
+
+    /// The other library's copy to link a new one to, if one has the same
+    /// implementation, name (ignoring case) and [`SAME_CLIENT`] settings and
+    /// no copy here yet.
+    async fn link_for(
+        pool: &PgPool,
+        definition: &DownloadClientDefinition,
+    ) -> Result<Option<i32>, denkeeper_db::sqlx::Error> {
+        let other = if MOVIES {
+            Library::Series
+        } else {
+            Library::Movies
+        };
+        let here: Vec<i32> = downloads::download_clients(pool, Self::LIBRARY)
+            .await?
+            .iter()
+            .map(|row| row.link_id)
+            .collect();
+        let same = |row: &DownloadClientDefinition, key: &str| {
+            row.settings.get(key).unwrap_or(&Value::Null)
+                == definition.settings.get(key).unwrap_or(&Value::Null)
+        };
+        Ok(downloads::download_clients(pool, other)
+            .await?
+            .into_iter()
+            .find(|row| {
+                row.definition
+                    .implementation
+                    .eq_ignore_ascii_case(&definition.implementation)
+                    && row.definition.name.to_lowercase() == definition.name.to_lowercase()
+                    && SAME_CLIENT.iter().all(|key| same(&row.definition, key))
+                    && !here.contains(&row.link_id)
+            })
+            .map(|row| row.link_id))
+    }
+}
 
 /// `DownloadClientResource`'s own properties.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,11 +146,16 @@ fn to_row(definition: &Definition<ClientOptions>) -> DownloadClientDefinition {
     }
 }
 
-impl ProviderKind for DownloadClients {
+impl<const MOVIES: bool> ProviderKind for ClientKind<MOVIES> {
     type Options = ClientOptions;
 
     const PATH: &'static str = "downloadclient";
     const NOUN: &'static str = "download client";
+    const API: ProviderApi = if MOVIES {
+        ProviderApi::V3
+    } else {
+        ProviderApi::V5
+    };
 
     fn implementations() -> Vec<ProviderImplementation> {
         implementations()
@@ -95,10 +165,10 @@ impl ProviderKind for DownloadClients {
                 implementation_name: implementation.implementation_name,
                 config_contract: implementation.config_contract,
                 protocol: implementation.protocol.as_str(),
-                fields: implementation.fields(),
-                info_link: implementation.info_link(),
+                fields: implementation.fields(Self::LIBRARY),
+                info_link: implementation.info_link(Self::LIBRARY),
                 presets: Vec::new(),
-                validate: Box::new(|settings| implementation.validate(settings)),
+                validate: Box::new(|settings| implementation.validate(Self::LIBRARY, settings)),
             })
             .collect()
     }
@@ -185,7 +255,7 @@ impl ProviderKind for DownloadClients {
     }
 
     async fn list(pool: &PgPool) -> Result<Vec<(i32, Definition<ClientOptions>)>, ApiError> {
-        let rows = downloads::download_clients(pool).await?;
+        let rows = downloads::download_clients(pool, Self::LIBRARY).await?;
         Ok(rows
             .into_iter()
             .map(|row| (row.id, to_definition(row.definition)))
@@ -195,6 +265,7 @@ impl ProviderKind for DownloadClients {
     async fn get(pool: &PgPool, id: i32) -> Result<Option<Definition<ClientOptions>>, ApiError> {
         Ok(downloads::download_client(pool, id)
             .await?
+            .filter(|row| row.library == Self::LIBRARY)
             .map(|row| to_definition(row.definition)))
     }
 
@@ -202,7 +273,9 @@ impl ProviderKind for DownloadClients {
         pool: &PgPool,
         definition: &Definition<ClientOptions>,
     ) -> Result<i32, SaveProviderError> {
-        downloads::insert_download_client(pool, &to_row(definition)).await
+        let row = to_row(definition);
+        let link = Self::link_for(pool, &row).await?;
+        downloads::insert_download_client(pool, Self::LIBRARY, &row, link).await
     }
 
     async fn update(
@@ -210,21 +283,33 @@ impl ProviderKind for DownloadClients {
         id: i32,
         definition: &Definition<ClientOptions>,
     ) -> Result<bool, SaveProviderError> {
-        downloads::update_download_client(pool, id, &to_row(definition)).await
+        let shared = denkeeper_download::find_implementation(&definition.implementation)
+            .map(|implementation| implementation.shared_settings())
+            .unwrap_or_default();
+        downloads::update_download_client(pool, Self::LIBRARY, id, &to_row(definition), &shared)
+            .await
     }
 
     /// Their tracked downloads go with them.
     async fn delete(pool: &PgPool, ids: &[i32]) -> Result<(), ApiError> {
-        downloads::delete_download_clients(pool, ids).await?;
+        downloads::delete_download_clients(pool, Self::LIBRARY, ids).await?;
         Ok(())
     }
 
+    /// A movie copy is tested under Sonarr's setting names (D130), its
+    /// failures named back.
     async fn test(definition: &Definition<ClientOptions>) -> Vec<SettingsFailure> {
+        let settings = if MOVIES {
+            series_settings(&definition.settings)
+        } else {
+            definition.settings.clone()
+        };
         match DownloadClient::new(
             &definition.implementation,
-            &definition.settings,
+            &settings,
             definition.options.remove_completed_downloads,
         ) {
+            Ok(client) if MOVIES => movie_failures(client.test().await),
             Ok(client) => client.test().await,
             Err(error) => vec![SettingsFailure::new(
                 "",

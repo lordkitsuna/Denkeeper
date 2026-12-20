@@ -2941,3 +2941,36 @@ Radarr's `/api/v3/indexer` the movies', each exactly upstream's resource
   movies' indexer back-off and searching come with 17g.
 - Until 17f2, a movie indexer's `downloadClientId` names one of the
   shows' clients, the only ones there are.
+
+## D130. Download clients per library, linked (2026-12-19)
+Step 17f2, as D129 for the indexers: migration 59 gives each client a
+`library` and a `link_id` (existing ones are the shows'), names are
+unique per library, `/api/v5/downloadclient` lists the shows' copies and
+Radarr's `/api/v3/downloadclient` the movies'.
+- Radarr's clients are Sonarr's with `movieCategory`,
+  `movieImportedCategory`, `movieDirectory`, `recentMoviePriority` and
+  `olderMoviePriority` where Sonarr has `tv*`, the movie help texts
+  ("aired within the last 21 days"), Radarr's default categories
+  (`radarr`; SABnzbd `movies`, NZBGet `Movies`), and qBittorrent without
+  `addSeriesTags` and `seedTimeType`; everything else matches at the
+  reference commits. A movie copy stores Radarr's names; the clients and
+  validators, written for Sonarr's, read it through `series_settings`,
+  and their failures are named back (`MovieCategory`). No client code is
+  duplicated.
+- Per copy: those five settings (and qBittorrent's two series ones),
+  remove completed and failed downloads, and tags. Everything else is
+  shared and kept in step: name, enable, priority and every other
+  setting (host, credentials, paths, ...).
+- A copy added through either API joins the other library's unlinked
+  copy with the same implementation, name, host, port, URL base and
+  blackhole folders.
+- An indexer's client must be its own library's: a composite foreign key
+  `(download_client_id, library)` with `ON DELETE SET NULL
+  (download_client_id)`. A movie indexer naming one of the shows'
+  clients (possible since D129) moves to that client's movie copy, or to
+  any client.
+- `download_clients` takes the library; everything that polls, grabs,
+  cleans up or checks health reads the shows'. `download_client(id)`
+  stays library-blind, as tracked downloads name a client by id. Polling
+  a client shared by both libraries once comes with the movie downloads
+  (17h).

@@ -125,8 +125,8 @@ SELECT (ARRAY['RssSync', 'RefreshMonitoredDownloads', 'RefreshSeries', 'Housekee
        now() - c * interval '1 minute' + interval '2 seconds', now() - c * interval '1 minute'
 FROM generate_series(1, 50000) c;
 
-INSERT INTO download_clients (name, implementation, config_contract, protocol)
-VALUES ('Transmission', 'Transmission', 'TransmissionSettings', 'torrent');
+INSERT INTO download_clients (name, implementation, config_contract, protocol, library)
+VALUES ('Transmission', 'Transmission', 'TransmissionSettings', 'torrent', 'series');
 
 INSERT INTO tracked_downloads (download_client_id, download_id, protocol, title, output_path,
                                total_size, remaining_size, client_status, series_id, state)

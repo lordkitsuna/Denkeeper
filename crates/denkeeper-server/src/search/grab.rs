@@ -261,7 +261,7 @@ async fn candidate_clients(
     pool: &PgPool,
     request: &GrabRequest,
 ) -> Result<Vec<DownloadClientRow>, GrabError> {
-    let all = downloads::download_clients(pool).await?;
+    let all = downloads::download_clients(pool, denkeeper_profiles::Library::Series).await?;
     if let Some(id) = request.download_client_id {
         return match all.into_iter().find(|client| client.id == id) {
             Some(client) => Ok(vec![client]),
@@ -609,6 +609,8 @@ mod tests {
     fn client(id: i32, priority: i32) -> DownloadClientRow {
         DownloadClientRow {
             id,
+            library: denkeeper_profiles::Library::Series,
+            link_id: id,
             definition: DownloadClientDefinition {
                 name: format!("client {id}"),
                 implementation: "Transmission".to_owned(),

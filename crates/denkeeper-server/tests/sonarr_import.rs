@@ -398,9 +398,10 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
         .unwrap();
     assert_eq!(log.failures, 0, "{:#?}", log.lines);
 
-    let clients = denkeeper_db::downloads::download_clients(&pool)
-        .await
-        .unwrap();
+    let clients =
+        denkeeper_db::downloads::download_clients(&pool, denkeeper_profiles::Library::Series)
+            .await
+            .unwrap();
     assert_eq!(clients.len(), 1);
     let transmission = &clients[0].definition;
     assert_eq!(

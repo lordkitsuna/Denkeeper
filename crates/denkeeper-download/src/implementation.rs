@@ -1,5 +1,6 @@
 //! [`Implementation`]: the download client kinds this build has.
 
+use denkeeper_profiles::Library;
 use denkeeper_provider::FieldDefinition;
 use denkeeper_provider::SettingsFailure;
 use serde_json::Map;
@@ -7,6 +8,7 @@ use serde_json::Value;
 
 use crate::blackhole;
 use crate::deluge;
+use crate::movie_settings;
 use crate::nzbget;
 use crate::qbittorrent;
 use crate::rtorrent;
@@ -44,24 +46,54 @@ pub struct Implementation {
 }
 
 impl Implementation {
+    /// The library's fields: Sonarr's, or Radarr's for the movies (D130).
     #[must_use]
-    pub fn fields(&self) -> Vec<FieldDefinition> {
-        (self.fields)()
+    pub fn fields(&self, library: Library) -> Vec<FieldDefinition> {
+        match library {
+            Library::Series => (self.fields)(),
+            Library::Movies => movie_settings::movie_fields(self.implementation, (self.fields)()),
+        }
     }
 
-    /// The settings validator's failures; empty when valid.
+    /// The settings validator's failures; empty when valid. A movie
+    /// copy's settings are checked under Sonarr's names and the failures
+    /// named back.
     #[must_use]
-    pub fn validate(&self, settings: &Map<String, Value>) -> Vec<SettingsFailure> {
-        (self.validate)(settings)
+    pub fn validate(
+        &self,
+        library: Library,
+        settings: &Map<String, Value>,
+    ) -> Vec<SettingsFailure> {
+        match library {
+            Library::Series => (self.validate)(settings),
+            Library::Movies => movie_settings::movie_failures((self.validate)(
+                &movie_settings::series_settings(settings),
+            )),
+        }
     }
 
     /// Upstream's `InfoLink`.
     #[must_use]
-    pub fn info_link(&self) -> String {
+    pub fn info_link(&self, library: Library) -> String {
+        let app = match library {
+            Library::Series => "sonarr",
+            Library::Movies => "radarr",
+        };
         format!(
-            "https://wiki.servarr.com/sonarr/supported#{}",
+            "https://wiki.servarr.com/{app}/supported#{}",
             self.implementation.to_lowercase()
         )
+    }
+
+    /// The settings linked copies share (D130): every field but the
+    /// library's own.
+    #[must_use]
+    pub fn shared_settings(&self) -> Vec<&'static str> {
+        (self.fields)()
+            .iter()
+            .map(|field| field.name)
+            .filter(|name| !movie_settings::is_library_setting(name))
+            .collect()
     }
 }
 

@@ -99,7 +99,8 @@ async fn pending_rows(api: &ApiState) -> Result<Vec<(TrackedDownload, PendingIte
     let delay_profiles = denkeeper_db::profiles::delay_profiles(&api.pool).await?;
     let indexers =
         denkeeper_db::indexers::indexers(&api.pool, denkeeper_profiles::Library::Series).await?;
-    let clients = downloads::download_clients(&api.pool).await?;
+    let clients =
+        downloads::download_clients(&api.pool, denkeeper_profiles::Library::Series).await?;
     let next_rss = denkeeper_db::commands::scheduled_tasks(&api.pool)
         .await?
         .into_iter()

@@ -1,17 +1,30 @@
-//! Download client rows: the provider definitions behind `/api/v5/downloadclient`.
+//! Download client rows: the provider definitions behind
+//! `/api/v5/downloadclient` and Radarr's `/api/v3/downloadclient`, one copy
+//! per library, linked (D130).
 
 use chrono::DateTime;
 use chrono::Utc;
+use denkeeper_profiles::Library;
 use serde_json::Map;
 use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::SaveProviderError;
 
+fn column(library: Library) -> &'static str {
+    match library {
+        Library::Series => "series",
+        Library::Movies => "movies",
+    }
+}
+
 /// A stored download client.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DownloadClientRow {
     pub id: i32,
+    pub library: Library,
+    /// Shared by the copies of one client in the two libraries (D130).
+    pub link_id: i32,
     pub definition: DownloadClientDefinition,
     pub polled_at: Option<DateTime<Utc>>,
     pub poll_error: Option<String>,
@@ -38,6 +51,8 @@ pub struct DownloadClientDefinition {
 
 struct Row {
     id: i32,
+    library: String,
+    link_id: i32,
     name: String,
     implementation: String,
     config_contract: String,
@@ -60,6 +75,12 @@ impl From<Row> for DownloadClientRow {
         };
         Self {
             id: row.id,
+            library: if row.library == "movies" {
+                Library::Movies
+            } else {
+                Library::Series
+            },
+            link_id: row.link_id,
             definition: DownloadClientDefinition {
                 name: row.name,
                 implementation: row.implementation,
@@ -78,27 +99,33 @@ impl From<Row> for DownloadClientRow {
     }
 }
 
-/// Every download client, by id.
-pub async fn download_clients(pool: &PgPool) -> Result<Vec<DownloadClientRow>, sqlx::Error> {
+/// Every download client of the library, by id.
+pub async fn download_clients(
+    pool: &PgPool,
+    library: Library,
+) -> Result<Vec<DownloadClientRow>, sqlx::Error> {
     let rows = sqlx::query_as!(
         Row,
         r#"
-        SELECT c.id, c.name, c.implementation, c.config_contract, c.settings, c.enable,
+        SELECT c.id, c.library, c.link_id, c.name, c.implementation, c.config_contract, c.settings, c.enable,
                c.protocol, c.priority, c.remove_completed_downloads, c.remove_failed_downloads,
                coalesce(array_agg(t.tag_id ORDER BY t.tag_id) FILTER (WHERE t.tag_id IS NOT NULL),
                         '{}') AS "tags!",
                c.polled_at, c.poll_error
         FROM download_clients c
         LEFT JOIN download_client_tags t ON t.download_client_id = c.id
+        WHERE c.library = $1
         GROUP BY c.id
         ORDER BY c.id
-        "#
+        "#,
+        column(library)
     )
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(DownloadClientRow::from).collect())
 }
 
+/// A download client of either library, as a tracked download names it.
 pub async fn download_client(
     pool: &PgPool,
     id: i32,
@@ -106,7 +133,7 @@ pub async fn download_client(
     let row = sqlx::query_as!(
         Row,
         r#"
-        SELECT c.id, c.name, c.implementation, c.config_contract, c.settings, c.enable,
+        SELECT c.id, c.library, c.link_id, c.name, c.implementation, c.config_contract, c.settings, c.enable,
                c.protocol, c.priority, c.remove_completed_downloads, c.remove_failed_downloads,
                coalesce(array_agg(t.tag_id ORDER BY t.tag_id) FILTER (WHERE t.tag_id IS NOT NULL),
                         '{}') AS "tags!",
@@ -123,18 +150,23 @@ pub async fn download_client(
     Ok(row.map(DownloadClientRow::from))
 }
 
-/// Adds a download client with its tags in one transaction.
+/// Adds a download client to the library with its tags in one
+/// transaction: joining the link `link_id` (a copy of a client the other
+/// library has), or a new one.
 pub async fn insert_download_client(
     pool: &PgPool,
+    library: Library,
     definition: &DownloadClientDefinition,
+    link_id: Option<i32>,
 ) -> Result<i32, SaveProviderError> {
     let mut transaction = pool.begin().await?;
     let inserted = sqlx::query_scalar!(
         r#"
         INSERT INTO download_clients (name, implementation, config_contract, settings, enable,
                                       protocol, priority, remove_completed_downloads,
-                                      remove_failed_downloads)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                                      remove_failed_downloads, library, link_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+                coalesce($11, nextval('download_client_links')::integer))
         RETURNING id
         "#,
         definition.name,
@@ -146,6 +178,8 @@ pub async fn insert_download_client(
         definition.priority,
         definition.remove_completed_downloads,
         definition.remove_failed_downloads,
+        column(library),
+        link_id,
     )
     .fetch_one(&mut *transaction)
     .await
@@ -155,11 +189,16 @@ pub async fn insert_download_client(
     Ok(inserted)
 }
 
-/// Replaces a download client's definition; `false` if there is none.
+/// Replaces a download client's definition; `false` if the library has
+/// none with that id. Its linked copy gets the shared fields in the same
+/// transaction (D130): name, enable, priority and the `shared_settings`
+/// keys. A copy changed to another implementation leaves its link.
 pub async fn update_download_client(
     pool: &PgPool,
+    library: Library,
     id: i32,
     definition: &DownloadClientDefinition,
+    shared_settings: &[&str],
 ) -> Result<bool, SaveProviderError> {
     let mut transaction = pool.begin().await?;
     let updated = sqlx::query!(
@@ -167,8 +206,10 @@ pub async fn update_download_client(
         UPDATE download_clients
         SET name = $2, implementation = $3, config_contract = $4, settings = $5, enable = $6,
             protocol = $7, priority = $8, remove_completed_downloads = $9,
-            remove_failed_downloads = $10
-        WHERE id = $1
+            remove_failed_downloads = $10,
+            link_id = CASE WHEN implementation = $3 THEN link_id
+                           ELSE nextval('download_client_links')::integer END
+        WHERE id = $1 AND library = $11
         "#,
         id,
         definition.name,
@@ -180,6 +221,7 @@ pub async fn update_download_client(
         definition.priority,
         definition.remove_completed_downloads,
         definition.remove_failed_downloads,
+        column(library),
     )
     .execute(&mut *transaction)
     .await
@@ -187,6 +229,31 @@ pub async fn update_download_client(
     if updated.rows_affected() == 0 {
         return Ok(false);
     }
+    let shared: Map<String, Value> = definition
+        .settings
+        .iter()
+        .filter(|(key, _)| shared_settings.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let keys: Vec<String> = shared_settings
+        .iter()
+        .map(|key| (*key).to_owned())
+        .collect();
+    sqlx::query!(
+        r#"
+        UPDATE download_clients o
+        SET name = s.name, enable = s.enable, priority = s.priority,
+            settings = (o.settings - $2::text[]) || $3::jsonb
+        FROM download_clients s
+        WHERE s.id = $1 AND o.link_id = s.link_id AND o.id <> s.id
+        "#,
+        id,
+        &keys,
+        Value::Object(shared),
+    )
+    .execute(&mut *transaction)
+    .await
+    .map_err(|error| SaveProviderError::from_insert(error, &definition.name))?;
     sqlx::query!(
         "DELETE FROM download_client_tags WHERE download_client_id = $1",
         id
@@ -224,12 +291,20 @@ async fn set_tags(
     Ok(())
 }
 
-/// Deletes download clients and, by cascade, their tracked downloads.
-/// Returns how many existed.
-pub async fn delete_download_clients(pool: &PgPool, ids: &[i32]) -> Result<u64, sqlx::Error> {
-    let deleted = sqlx::query!("DELETE FROM download_clients WHERE id = ANY($1)", ids)
-        .execute(pool)
-        .await?;
+/// Deletes the library's download clients and, by cascade, their tracked
+/// downloads; their linked copies stay. Returns how many existed.
+pub async fn delete_download_clients(
+    pool: &PgPool,
+    library: Library,
+    ids: &[i32],
+) -> Result<u64, sqlx::Error> {
+    let deleted = sqlx::query!(
+        "DELETE FROM download_clients WHERE id = ANY($1) AND library = $2",
+        ids,
+        column(library)
+    )
+    .execute(pool)
+    .await?;
     Ok(deleted.rows_affected())
 }
 

@@ -827,7 +827,7 @@ impl Placement<'_> {
         let (client_name, client_type, download_id) = match self.tracked {
             Some(tracked) => (
                 tracked.download_client_name.clone(),
-                downloads::download_clients(pool)
+                downloads::download_clients(pool, denkeeper_profiles::Library::Series)
                     .await?
                     .into_iter()
                     .find(|client| client.id == tracked.download_client_id)

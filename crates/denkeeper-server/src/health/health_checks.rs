@@ -535,20 +535,21 @@ pub async fn health_report(
     let series_paths = denkeeper_db::library::series_paths(pool).await?;
     let folders = series_root_folders(&roots, &series_paths);
     let stored = denkeeper_db::downloads::client_folders(pool).await?;
-    let mut clients: Vec<ClientState> = denkeeper_db::downloads::download_clients(pool)
-        .await?
-        .into_iter()
-        .map(|client| ClientState {
-            folders: stored
-                .iter()
-                .find(|(id, _)| *id == client.id)
-                .and_then(|(_, folders)| folders.as_ref())
-                .map(stored_folders),
-            name: client.definition.name,
-            enabled: client.definition.enable,
-            poll_error: client.poll_error,
-        })
-        .collect();
+    let mut clients: Vec<ClientState> =
+        denkeeper_db::downloads::download_clients(pool, denkeeper_profiles::Library::Series)
+            .await?
+            .into_iter()
+            .map(|client| ClientState {
+                folders: stored
+                    .iter()
+                    .find(|(id, _)| *id == client.id)
+                    .and_then(|(_, folders)| folders.as_ref())
+                    .map(stored_folders),
+                name: client.definition.name,
+                enabled: client.definition.enable,
+                poll_error: client.poll_error,
+            })
+            .collect();
     let (root_folders, clients) = tokio::task::spawn_blocking(move || {
         let root_folders = folders
             .into_iter()

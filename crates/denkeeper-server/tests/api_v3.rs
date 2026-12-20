@@ -101,6 +101,17 @@ const ROUTES: &[(&str, &str)] = &[
     ("post", "/api/v3/indexer/test"),
     ("post", "/api/v3/indexer/testall"),
     ("post", "/api/v3/indexer/action/{name}"),
+    ("get", "/api/v3/downloadclient"),
+    ("post", "/api/v3/downloadclient"),
+    ("get", "/api/v3/downloadclient/{id}"),
+    ("put", "/api/v3/downloadclient/{id}"),
+    ("delete", "/api/v3/downloadclient/{id}"),
+    ("put", "/api/v3/downloadclient/bulk"),
+    ("delete", "/api/v3/downloadclient/bulk"),
+    ("get", "/api/v3/downloadclient/schema"),
+    ("post", "/api/v3/downloadclient/test"),
+    ("post", "/api/v3/downloadclient/testall"),
+    ("post", "/api/v3/downloadclient/action/{name}"),
 ];
 
 struct Spec {
@@ -1349,5 +1360,195 @@ async fn indexers_are_each_librarys_copy_linked(pool: PgPool) {
     assert_eq!(left.body.as_array().unwrap().len(), 1);
     let none = send(&app, "GET", "/api/v3/indexer", None).await;
     spec.check("get", "/api/v3/indexer", none.status, &none.body);
+    assert_eq!(none.body, json!([]));
+}
+
+/// A disabled Transmission (so saving doesn't test it) on a closed port.
+fn transmission(name: &str, category: (&str, &str)) -> Value {
+    json!({
+        "name": name, "implementation": "Transmission", "configContract": "TransmissionSettings",
+        "enable": false, "priority": 1, "removeCompletedDownloads": true,
+        "removeFailedDownloads": true, "tags": [],
+        "fields": [
+            {"name": "host", "value": "127.0.0.1"},
+            {"name": "port", "value": 1},
+            {"name": category.0, "value": category.1},
+        ]
+    })
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn download_clients_are_each_librarys_copy_linked(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool, None);
+
+    // Radarr's names, defaults and help texts.
+    let schema = send(&app, "GET", "/api/v3/downloadclient/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v3/downloadclient/schema",
+        schema.status,
+        &schema.body,
+    );
+    let template = |name: &str| {
+        schema
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|template| template["implementation"] == name)
+            .unwrap()
+            .clone()
+    };
+    let qbittorrent = template("QBittorrent");
+    assert_eq!(
+        qbittorrent["infoLink"],
+        "https://wiki.servarr.com/radarr/supported#qbittorrent"
+    );
+    assert_eq!(field(&qbittorrent, "movieCategory"), "radarr");
+    assert_eq!(field(&template("Sabnzbd"), "movieCategory"), "movies");
+    assert_eq!(field(&template("Nzbget"), "movieCategory"), "Movies");
+    let names: Vec<&str> = qbittorrent["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| field["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"recentMoviePriority"));
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.starts_with("tv") || *name == "addSeriesTags")
+    );
+    let older = qbittorrent["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field| field["name"] == "olderMoviePriority")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        older["helpText"],
+        "Priority to use when grabbing movies that aired over 21 days ago"
+    );
+
+    // A movie client is the movies' only; the same client added to the
+    // shows links to it.
+    let movies = send(
+        &app,
+        "POST",
+        "/api/v3/downloadclient",
+        Some(transmission("Box", ("movieCategory", "films"))),
+    )
+    .await;
+    assert_eq!(movies.status, StatusCode::CREATED, "{}", movies.body);
+    spec.check(
+        "post",
+        "/api/v3/downloadclient",
+        movies.status,
+        &movies.body,
+    );
+    let movie_id = movies.body["id"].as_i64().unwrap();
+    assert_eq!(field(&movies.body, "movieCategory"), "films");
+    assert_eq!(
+        send(&app, "GET", "/api/v5/downloadclient", None).await.body,
+        json!([])
+    );
+    let wrong = send(
+        &app,
+        "GET",
+        &format!("/api/v5/downloadclient/{movie_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::NOT_FOUND);
+    let show = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient",
+        Some(transmission("Box", ("tvCategory", "shows"))),
+    )
+    .await;
+    assert_eq!(show.status, StatusCode::CREATED, "{}", show.body);
+    let show_id = show.body["id"].as_i64().unwrap();
+
+    // Shared fields reach the other copy; the category stays its own.
+    let mut edited = show.body.clone();
+    edited["priority"] = json!(5);
+    for field in edited["fields"].as_array_mut().unwrap() {
+        if field["name"] == "host" {
+            field["value"] = json!("127.0.0.2");
+        }
+    }
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/downloadclient/{show_id}"),
+        Some(edited),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let movie = send(
+        &app,
+        "GET",
+        &format!("/api/v3/downloadclient/{movie_id}"),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v3/downloadclient/{id}",
+        movie.status,
+        &movie.body,
+    );
+    assert_eq!(movie.body["priority"], 5);
+    assert_eq!(field(&movie.body, "host"), "127.0.0.2");
+    assert_eq!(field(&movie.body, "movieCategory"), "films");
+
+    // An indexer's client is one of its own library's.
+    let mut indexer = torznab("Tracker", json!([2000]));
+    indexer["downloadClientId"] = json!(show_id);
+    let refused = send(&app, "POST", "/api/v3/indexer", Some(indexer.clone())).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused.body[0]["errorMessage"],
+        "Download Client does not exist"
+    );
+    indexer["downloadClientId"] = json!(movie_id);
+    let added = send(&app, "POST", "/api/v3/indexer", Some(indexer)).await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let indexer_id = added.body["id"].as_i64().unwrap();
+
+    // Radarr's validator under Radarr's names.
+    let mut bad = transmission("Other", ("movieCategory", "no spaces"));
+    bad["enable"] = json!(true);
+    let refused = send(&app, "POST", "/api/v3/downloadclient", Some(bad)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused.body[0]["propertyName"], "MovieCategory");
+
+    // Deleting the movies' copy leaves the shows' and clears the indexer's
+    // choice.
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/downloadclient/{movie_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert_eq!(deleted.body, json!({}));
+    assert_eq!(
+        send(&app, "GET", "/api/v5/downloadclient", None)
+            .await
+            .body
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let indexer = send(&app, "GET", &format!("/api/v3/indexer/{indexer_id}"), None).await;
+    assert_eq!(indexer.body["downloadClientId"], 0);
+    let none = send(&app, "GET", "/api/v3/downloadclient", None).await;
+    spec.check("get", "/api/v3/downloadclient", none.status, &none.body);
     assert_eq!(none.body, json!([]));
 }

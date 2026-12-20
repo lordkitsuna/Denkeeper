@@ -239,7 +239,7 @@ impl<const MOVIES: bool> ProviderKind for IndexerKind<MOVIES> {
         if options.download_client_id != 0
             && downloads::download_client(&api.pool, options.download_client_id)
                 .await?
-                .is_none()
+                .is_none_or(|client| client.library != Self::LIBRARY)
         {
             failures.add(
                 "DownloadClientId",

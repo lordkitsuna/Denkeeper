@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE download_clients\n        SET name = $2, implementation = $3, config_contract = $4, settings = $5, enable = $6,\n            protocol = $7, priority = $8, remove_completed_downloads = $9,\n            remove_failed_downloads = $10,\n            link_id = CASE WHEN implementation = $3 THEN link_id\n                           ELSE nextval('download_client_links')::integer END\n        WHERE id = $1 AND library = $11\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Bool",
+        "Text",
+        "Int4",
+        "Bool",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d58dc7c56cb0a45b75f5b769656a9e8ac0e53747327e4e1f297570fdb75ca729"
+}

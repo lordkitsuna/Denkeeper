@@ -40,9 +40,11 @@ pub async fn apply_providers(
         else {
             continue;
         };
-        let settings = match settings(client, &implementation.fields(), |settings| {
-            implementation.validate(settings)
-        }) {
+        let settings = match settings(
+            client,
+            &implementation.fields(denkeeper_profiles::Library::Series),
+            |settings| implementation.validate(denkeeper_profiles::Library::Series, settings),
+        ) {
             Ok(settings) => settings,
             Err(reason) => {
                 log.failed(format!("download client {}: {reason}", client.name));
@@ -61,7 +63,14 @@ pub async fn apply_providers(
             remove_failed_downloads: client.remove_failed_downloads,
             tags: tags(client, ids),
         };
-        match downloads::insert_download_client(pool, &definition).await {
+        match downloads::insert_download_client(
+            pool,
+            denkeeper_profiles::Library::Series,
+            &definition,
+            None,
+        )
+        .await
+        {
             Ok(id) => {
                 clients.insert(client.id, id);
                 log.done(format!("Download client {} added", client.name));
@@ -70,7 +79,7 @@ pub async fn apply_providers(
         }
     }
     // Indexers may name a client Denkeeper already had under that name.
-    let existing = downloads::download_clients(pool).await?;
+    let existing = downloads::download_clients(pool, denkeeper_profiles::Library::Series).await?;
     for client in &data.download_clients {
         if !clients.contains_key(&client.id)
             && let Some(row) = existing
@@ -453,7 +462,7 @@ mod tests {
     fn enum_names_become_option_values() {
         let fields = denkeeper_download::find_implementation("Transmission")
             .unwrap()
-            .fields();
+            .fields(denkeeper_profiles::Library::Series);
         let Value::Object(settings) = json!({
             "host": "localhost", "port": 9091, "recentTvPriority": "last",
             "olderTvPriority": "First", "notAField": 1

@@ -1692,3 +1692,15 @@ Radarr's validator and options, and deleting one copy.
 the other cover tests do: its series 1 poster, in the covers folder all
 tests share, made `series_reads_match_the_spec`'s list and single reads
 differ under load (the flaky failure at api_v5.rs:871).
+
+## 2026-12-19: Download clients for both libraries
+Step 17f2 (D130). Migration 59 gives each download client a library and
+a link id and keeps an indexer's client in its library with a composite
+foreign key. denkeeper-download has `movie_settings.rs`: Radarr's
+setting names, defaults and help texts over Sonarr's clients, and the
+mapping both ways; `Implementation` takes the library and lists the
+settings linked copies share. denkeeper-db's client functions take the
+library, a link to join and the shared settings. `/api/v3/downloadclient`
+serves the movies' clients. Checked on a copy of the real database.
+`api_v3` tests schema, linking, shared and own fields, the indexer's
+client rule, Radarr's validator and deleting one copy.

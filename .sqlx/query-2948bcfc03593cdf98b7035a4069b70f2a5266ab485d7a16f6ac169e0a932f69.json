@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO download_clients (name, implementation, config_contract, settings, enable,\n                                      protocol, priority, remove_completed_downloads,\n                                      remove_failed_downloads, library, link_id)\n        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,\n                coalesce($11, nextval('download_client_links')::integer))\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "download_clients",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Bool",
+        "Text",
+        "Int4",
+        "Bool",
+        "Bool",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2948bcfc03593cdf98b7035a4069b70f2a5266ab485d7a16f6ac169e0a932f69"
+}

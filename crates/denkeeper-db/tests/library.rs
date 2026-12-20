@@ -1009,8 +1009,8 @@ async fn archived_history_reads_as_before(pool: PgPool) {
     .unwrap();
     // D3's download is still in the client: its grabs stay in history.
     sqlx::query(
-        "INSERT INTO download_clients (name, implementation, config_contract, protocol)
-         VALUES ('Transmission', 'Transmission', 'TransmissionSettings', 'torrent')",
+        "INSERT INTO download_clients (name, implementation, config_contract, protocol, library)
+         VALUES ('Transmission', 'Transmission', 'TransmissionSettings', 'torrent', 'series')",
     )
     .execute(&pool)
     .await
