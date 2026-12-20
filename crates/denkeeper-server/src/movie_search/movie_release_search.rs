@@ -32,7 +32,8 @@ use crate::movie_search::movie_decision::{
     stored_quality, unprocessable,
 };
 use crate::movie_search::movie_specs::{
-    Availability, ImportedGrab, LastMovieEvent, MovieDecisionSettings, MovieFacts, flag_bits,
+    Availability, ImportedGrab, LastMovieEvent, MovieDecisionSettings, MovieFacts, QueuedMovie,
+    flag_bits,
 };
 use crate::search::release_search::{SearchMemos, memos_for};
 use crate::search::release_specs::{FreeSpace, Mode};
@@ -136,8 +137,15 @@ pub async fn load_movie(pool: &PgPool, movie_id: i32) -> Result<Option<LoadedMov
         delay,
         pending: movies::movie_pending_of(pool, movie_id).await?,
         imported_grab: imported_grab(&history),
+        queued: Vec::new(),
     };
     judge.last_event = history.first().map(|event| last_event(&judge, event));
+    let in_clients = denkeeper_db::downloads::movie_queue_downloads(pool).await?;
+    judge.queued = in_clients
+        .iter()
+        .filter(|row| row.movie_id == Some(movie_id))
+        .filter_map(|row| queued_movie(&judge, &history, row))
+        .collect();
     Ok(Some(LoadedMovie {
         row,
         judge,
@@ -203,6 +211,42 @@ fn last_event(judge: &MovieJudge, event: &MovieHistoryRow) -> LastMovieEvent {
         quality: as_quality_model(&quality),
         format_score,
     }
+}
+
+/// A download of the movie as Radarr's queue reads it: the title's quality
+/// and languages, the grab's flags, scored in the movie's profile. A title
+/// that doesn't parse has nothing to compare and is left out, as Radarr's
+/// queue item without a parsed release.
+fn queued_movie(
+    judge: &MovieJudge,
+    history: &[MovieHistoryRow],
+    row: &denkeeper_db::downloads::TrackedDownload,
+) -> Option<QueuedMovie> {
+    let parsed = parse_movie_title(&row.view.title, false)?;
+    let languages: Vec<i32> = parsed
+        .languages
+        .iter()
+        .map(|language| language.id)
+        .collect();
+    let flags = history
+        .iter()
+        .find(|event| {
+            event.event_type == "grabbed"
+                && event.download_id.as_deref() == Some(row.view.download_id.as_str())
+        })
+        .map_or(0, history_flags);
+    let (_, format_score) = judge.recorded_formats(
+        &row.view.title,
+        parsed.quality,
+        &languages,
+        row.view.total_size,
+        flags,
+    );
+    Some(QueuedMovie {
+        quality: as_quality_model(&parsed.quality),
+        format_score,
+        failed_pending: row.state == "failedPending",
+    })
 }
 
 /// Radarr's `AlreadyImportedSpecification`'s reading of the history

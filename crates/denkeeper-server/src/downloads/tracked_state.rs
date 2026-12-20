@@ -1,6 +1,7 @@
 //! A tracked download's state after a poll: upstream's `TrackDownload`
 //! warnings with `FailedDownloadService.Check` and
-//! `CompletedDownloadService.Check`, before any import (that is step 7d).
+//! `CompletedDownloadService.Check`, before any import (that is step 7d);
+//! Radarr's for movie downloads (D138).
 
 use denkeeper_db::downloads::StatusMessage;
 use denkeeper_download::DownloadClientItem;
@@ -96,6 +97,87 @@ pub fn evaluate(
         _ => warnings.extend(ambiguous_series),
     }
 
+    let messages = if warnings.is_empty() {
+        Vec::new()
+    } else {
+        vec![StatusMessage {
+            title: item.title.clone(),
+            messages: warnings,
+        }]
+    };
+    Some(Evaluation {
+        state,
+        status: if messages.is_empty() { "ok" } else { "warning" },
+        messages,
+    })
+}
+
+/// What a movie download's checks read (Radarr's `CompletedDownloadService`
+/// and `FailedDownloadService`; D138).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MovieTrack {
+    /// The movie the title names (Radarr's `GetMovie`).
+    pub by_title: Option<i32>,
+    /// The movie the grab history names.
+    pub grabbed_movie: Option<i32>,
+    /// The grab matched the movie by id outside an interactive search.
+    pub grabbed_by_id: bool,
+}
+
+/// Radarr's checks for a movie download: as [`evaluate`], with its
+/// messages. A title naming no movie falls back on the grab's movie,
+/// unless the grab matched by id away from an interactive search.
+pub fn evaluate_movie(
+    known: Known<'_>,
+    item: &DownloadClientItem,
+    track: MovieTrack,
+) -> Option<Evaluation> {
+    if !matches!(known.state, "downloading" | "importBlocked") {
+        return None;
+    }
+    let mut state = if known.state == "importBlocked" {
+        "importBlocked"
+    } else {
+        "downloading"
+    };
+    let mut warnings = Vec::new();
+    match item.status {
+        DownloadItemStatus::Failed if !known.grabbed => warnings.push(
+            "Download has failed wasn't grabbed by Denkeeper, skipping automatic download handling"
+                .to_owned(),
+        ),
+        DownloadItemStatus::Failed => state = "failedPending",
+        DownloadItemStatus::Completed => {
+            if !known.grabbed
+                && item
+                    .category
+                    .as_deref()
+                    .is_none_or(|category| category.trim().is_empty())
+            {
+                warnings.push(
+                    "Download wasn't grabbed by Denkeeper and not in a category, Skipping."
+                        .to_owned(),
+                );
+            } else if track.by_title.is_some() {
+                state = "importPending";
+            } else if track.grabbed_movie.is_none() {
+                warnings.push(
+                    "Movie title mismatch, automatic import is not possible. Manual Import required."
+                        .to_owned(),
+                );
+                state = "importBlocked";
+            } else if track.grabbed_by_id {
+                warnings.push(
+                    "Found matching movie via grab history, but release was matched to movie by ID. Manual Import required."
+                        .to_owned(),
+                );
+                state = "importBlocked";
+            } else {
+                state = "importPending";
+            }
+        }
+        _ => {}
+    }
     let messages = if warnings.is_empty() {
         Vec::new()
     } else {
@@ -299,5 +381,60 @@ mod tests {
         let evaluation =
             evaluate(grabbed, &failed, &matched(SeriesFound::Found(1), false)).expect("checked");
         assert_eq!(evaluation.state, "failedPending");
+    }
+
+    #[test]
+    fn movie_downloads_follow_radarrs_checks() {
+        let grabbed = Known {
+            state: "downloading",
+            grabbed: true,
+        };
+        let done = item(DownloadItemStatus::Completed, Some("radarr"));
+        let by_title = MovieTrack {
+            by_title: Some(1),
+            ..MovieTrack::default()
+        };
+        assert_eq!(
+            evaluate_movie(grabbed, &done, by_title).unwrap().state,
+            "importPending"
+        );
+        let from_history = MovieTrack {
+            grabbed_movie: Some(1),
+            ..MovieTrack::default()
+        };
+        assert_eq!(
+            evaluate_movie(grabbed, &done, from_history).unwrap().state,
+            "importPending"
+        );
+        let by_id = MovieTrack {
+            grabbed_by_id: true,
+            ..from_history
+        };
+        let blocked = evaluate_movie(grabbed, &done, by_id).unwrap();
+        assert_eq!(
+            (blocked.state, blocked.status),
+            ("importBlocked", "warning")
+        );
+        let unknown = evaluate_movie(grabbed, &done, MovieTrack::default()).unwrap();
+        assert!(unknown.messages[0].messages[0].starts_with("Movie title mismatch"));
+        let failed = item(DownloadItemStatus::Failed, Some("radarr"));
+        assert_eq!(
+            evaluate_movie(grabbed, &failed, by_title).unwrap().state,
+            "failedPending"
+        );
+        let stranger = Known {
+            state: "downloading",
+            grabbed: false,
+        };
+        let loose = item(DownloadItemStatus::Completed, None);
+        assert_eq!(
+            evaluate_movie(stranger, &loose, by_title).unwrap().state,
+            "downloading"
+        );
+        let imported = Known {
+            state: "imported",
+            grabbed: true,
+        };
+        assert_eq!(evaluate_movie(imported, &done, by_title), None);
     }
 }

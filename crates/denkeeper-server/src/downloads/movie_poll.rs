@@ -1,0 +1,106 @@
+//! A movie client's poll (Radarr's `DownloadMonitoringService` with
+//! `TrackedDownloadService.TrackDownload`; D138): what the client holds,
+//! matched to movies and checked as Radarr checks it, written to
+//! `tracked_downloads`. Failed downloads and imports are handled later
+//! (17g4, 17h); their rows wait in `failedPending` and `importPending`.
+
+use denkeeper_db::downloads::{self, ClientView, DownloadClientRow, MatchUpdate, TrackedUpdate};
+use denkeeper_db::movies;
+use denkeeper_db::sqlx::PgPool;
+use denkeeper_matching::find_movie::{MovieIdentity, MovieMatch, find_movie};
+use denkeeper_parser::movie_title_parser::parse_movie_title;
+use denkeeper_profiles::Library;
+
+use crate::downloads::monitor::{PollError, client_view, record_folders};
+use crate::downloads::tracked_state::{Known, MovieTrack, evaluate_movie};
+use crate::search::grab::connect;
+
+/// Polls one movie client. `identities` is loaded once per command, on the
+/// first title that needs matching.
+pub(crate) async fn poll_movie_client(
+    pool: &PgPool,
+    client: &DownloadClientRow,
+    identities: &mut Option<Vec<MovieIdentity>>,
+) -> Result<(), PollError> {
+    let connection = connect(client, Library::Movies)
+        .map_err(PollError::Client)?
+        .with_path_mappings(crate::downloads::path_mappings::path_mappings(pool).await?);
+    let items = connection.items().await.map_err(PollError::Client)?;
+    let existing = downloads::tracked_downloads_of_client(pool, client.id).await?;
+    let mut updates = Vec::with_capacity(items.len());
+    for item in &items {
+        let known = existing
+            .iter()
+            .find(|row| row.view.download_id == item.download_id);
+        if identities.is_none() {
+            *identities = Some(movies::movie_identities(pool).await?);
+        }
+        let by_title = title_movie(identities.as_deref().unwrap_or_default(), &item.title);
+        let grab = movies::movie_grab_of_download(pool, &item.download_id).await?;
+        let track = MovieTrack {
+            by_title,
+            grabbed_movie: grab.as_ref().map(|grab| grab.movie_id),
+            grabbed_by_id: grab.as_ref().is_some_and(|grab| {
+                grab.data["movieMatchType"] == "Id"
+                    && grab.data["releaseSource"] != "InteractiveSearch"
+            }),
+        };
+        // A grabbed download keeps the grab's movie, as the shows' keep the
+        // grab's episodes (D14); others follow their title.
+        let matched = match known {
+            Some(row) if row.added.is_some() => None,
+            Some(row)
+                if row.matched_title.as_deref() == Some(item.title.as_str())
+                    && row.movie_id.is_some() =>
+            {
+                None
+            }
+            _ => Some(MatchUpdate {
+                title: item.title.clone(),
+                series_id: None,
+                episode_ids: Vec::new(),
+                movie_id: by_title.or(track.grabbed_movie),
+                ambiguous: false,
+            }),
+        };
+        let state = Known {
+            state: known.map_or("downloading", |row| row.state.as_str()),
+            grabbed: known.is_some_and(|row| row.added.is_some()) || grab.is_some(),
+        };
+        let view: ClientView = client_view(item);
+        let update = match evaluate_movie(state, item, track) {
+            Some(evaluation) => TrackedUpdate {
+                view,
+                state: evaluation.state.to_owned(),
+                status: evaluation.status.to_owned(),
+                status_messages: evaluation.messages,
+                matched,
+            },
+            None => {
+                let row = known.expect("evaluate keeps the state only of stored rows");
+                TrackedUpdate {
+                    view,
+                    state: row.state.clone(),
+                    status: row.status.clone(),
+                    status_messages: row.status_messages.clone(),
+                    matched,
+                }
+            }
+        };
+        updates.push(update);
+    }
+    downloads::apply_poll(pool, client.id, &client.definition.protocol, &updates).await?;
+    record_folders(pool, client.id, &connection).await?;
+    Ok(())
+}
+
+/// Radarr's `GetMovie` for a download's title: the parsed title (and an
+/// IMDb id in it) against the library; several fitting is none.
+fn title_movie(identities: &[MovieIdentity], title: &str) -> Option<i32> {
+    let parsed = parse_movie_title(title, false)?;
+    let imdb_id = parsed.imdb_id.clone();
+    match find_movie(identities, &parsed, &imdb_id, 0, None) {
+        MovieMatch::Found { movie_id, .. } => Some(movie_id),
+        MovieMatch::Ambiguous { .. } | MovieMatch::NotFound => None,
+    }
+}

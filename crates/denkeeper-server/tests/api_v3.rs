@@ -78,6 +78,9 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v3/release"),
     ("post", "/api/v3/release"),
     ("post", "/api/v3/release/push"),
+    ("get", "/api/v3/queue"),
+    ("get", "/api/v3/queue/details"),
+    ("get", "/api/v3/queue/status"),
     ("get", "/api/v3/history"),
     ("get", "/api/v3/history/since"),
     ("get", "/api/v3/history/movie"),
@@ -2281,6 +2284,44 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
             .unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].0, "delay");
+    // The held release is in the movie queue until its delay is over.
+    let queue = send(&app, "GET", "/api/v3/queue?includeMovie=true", None).await;
+    assert_eq!(queue.status, StatusCode::OK, "{}", queue.body);
+    spec.check("get", "/api/v3/queue", queue.status, &queue.body);
+    assert_eq!(queue.body["totalRecords"], 1, "{}", queue.body);
+    let held_item = &queue.body["records"][0];
+    assert_eq!(held_item["status"], "delay");
+    assert_eq!(held_item["trackedDownloadState"], "downloading");
+    assert_eq!(held_item["movieId"], movie_id);
+    assert_eq!(held_item["movie"]["id"], movie_id);
+    assert_eq!(held_item["quality"]["quality"]["name"], "Bluray-1080p");
+    assert_eq!(held_item["indexer"], "Usenet films");
+    assert!(held_item.get("downloadId").is_none());
+    assert!(held_item["estimatedCompletionTime"].is_string());
+    let counts = send(&app, "GET", "/api/v3/queue/status", None).await;
+    spec.check("get", "/api/v3/queue/status", counts.status, &counts.body);
+    assert_eq!(
+        (
+            counts.body["totalCount"].clone(),
+            counts.body["count"].clone()
+        ),
+        (json!(1), json!(1))
+    );
+    let details = send(
+        &app,
+        "GET",
+        &format!("/api/v3/queue/details?movieId={movie_id}"),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v3/queue/details",
+        details.status,
+        &details.body,
+    );
+    assert_eq!(details.body.as_array().unwrap().len(), 1);
+    assert!(details.body[0].get("movie").is_none());
     sqlx::query("UPDATE movie_delay_profiles SET usenet_delay = 0")
         .execute(&pool)
         .await
@@ -2344,6 +2385,64 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     )
     .await;
     assert_eq!(unparsed.status, StatusCode::BAD_REQUEST);
+
+    // The movie client's poll: a download in the watch folder is matched to
+    // the movie by its title and shown in the movie queue, not the shows'.
+    let folder = watch_folder
+        .path()
+        .join("Possible.Heist.2021.1080p.BluRay.x264-OTHER");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("movie.mkv"), b"film").unwrap();
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let tracked: (Option<i32>, String) = sqlx::query_as(
+        "SELECT movie_id, state FROM tracked_downloads WHERE title LIKE 'Possible.Heist%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        tracked,
+        (
+            Some(i32::try_from(movie_id).unwrap()),
+            "downloading".to_owned()
+        )
+    );
+    let queue = send(&app, "GET", "/api/v3/queue", None).await;
+    spec.check("get", "/api/v3/queue", queue.status, &queue.body);
+    assert_eq!(queue.body["totalRecords"], 1, "{}", queue.body);
+    let item = &queue.body["records"][0];
+    assert_eq!(item["movieId"], movie_id);
+    assert_eq!(item["status"], "downloading");
+    assert_eq!(item["trackedDownloadStatus"], "ok");
+    assert_eq!(item["statusMessages"], json!([]));
+    assert_eq!(item["downloadClient"], "Film drop");
+    assert_eq!(item["quality"]["quality"]["name"], "Bluray-1080p");
+    assert!(item["downloadId"].is_string());
+    let shows = send(&app, "GET", "/api/v5/queue", None).await;
+    assert_eq!(
+        shows.body["totalRecords"], 0,
+        "the shows' queue has its own"
+    );
+    // Radarr's QueueSpecification: the queued download meets the cutoff.
+    sqlx::query("DELETE FROM movie_history")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let queued = send(
+        &app,
+        "POST",
+        "/api/v3/release/push",
+        Some(pushed("Possible.Heist.2021.1080p.WEB-DL.DD5.1.H.264-PUSH")),
+    )
+    .await;
+    assert_eq!(
+        queued.body[0]["rejections"],
+        json!(["Quality for release in queue already meets cutoff: Bluray-1080p v1"]),
+        "{}",
+        queued.body
+    );
 
     let no_movie = send(&app, "GET", "/api/v3/release", None).await;
     assert_eq!(no_movie.status, StatusCode::BAD_REQUEST);

@@ -1,6 +1,7 @@
 //! The `RefreshMonitoredDownloads` command (upstream's
-//! `DownloadMonitoringService.Refresh`): poll every enabled client and write
-//! what it holds to `tracked_downloads`, one transaction per client.
+//! `DownloadMonitoringService.Refresh`): poll every enabled client, the
+//! shows' then the movies' (D138), and write what it holds to
+//! `tracked_downloads`, one transaction per client.
 
 use denkeeper_db::commands::{CommandError, HandlerResult};
 use denkeeper_db::downloads::{
@@ -22,10 +23,24 @@ pub async fn refresh_monitored_downloads(pool: &PgPool) -> HandlerResult {
     let clients = downloads::download_clients(pool, denkeeper_profiles::Library::Series)
         .await
         .map_err(database)?;
+    let movie_clients = downloads::download_clients(pool, denkeeper_profiles::Library::Movies)
+        .await
+        .map_err(database)?;
     let mut identities = None;
+    let mut movie_identities = None;
     let mut unreachable = Vec::new();
-    for client in clients.iter().filter(|client| client.definition.enable) {
-        match poll_client(pool, client, &mut identities).await {
+    let polls = clients
+        .iter()
+        .map(|client| (client, false))
+        .chain(movie_clients.iter().map(|client| (client, true)));
+    for (client, movies) in polls.filter(|(client, _)| client.definition.enable) {
+        let polled = if movies {
+            crate::downloads::movie_poll::poll_movie_client(pool, client, &mut movie_identities)
+                .await
+        } else {
+            poll_client(pool, client, &mut identities).await
+        };
+        match polled {
             Ok(()) => downloads::record_poll(pool, client.id, None)
                 .await
                 .map_err(database)?,
@@ -47,7 +62,7 @@ pub async fn refresh_monitored_downloads(pool: &PgPool) -> HandlerResult {
     }
 }
 
-enum PollError {
+pub(crate) enum PollError {
     Client(DownloadClientError),
     Database(denkeeper_db::sqlx::Error),
 }
@@ -100,6 +115,7 @@ async fn poll_client(
                     title: item.title.clone(),
                     series_id: matched.series_id(),
                     episode_ids: matched.episode_ids.clone(),
+                    movie_id: None,
                     ambiguous: matched.episodes_ambiguous,
                 };
                 (matched, Some(update))
@@ -175,7 +191,7 @@ const FOLDERS_EVERY_MINUTES: i32 = 15;
 
 /// Stores the client's folders (D15, D36) when they're due. A client that
 /// can't say is left as last read: health shouldn't flap on one bad call.
-async fn record_folders(
+pub(crate) async fn record_folders(
     pool: &PgPool,
     client_id: i32,
     connection: &DownloadClient,
@@ -219,7 +235,7 @@ fn stored_match(row: &TrackedDownload) -> ReleaseMatch {
     }
 }
 
-fn client_view(item: &DownloadClientItem) -> ClientView {
+pub(crate) fn client_view(item: &DownloadClientItem) -> ClientView {
     ClientView {
         download_id: item.download_id.clone(),
         title: item.title.clone(),

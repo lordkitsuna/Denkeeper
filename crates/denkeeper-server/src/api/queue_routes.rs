@@ -187,6 +187,7 @@ async fn pending_rows(api: &ApiState) -> Result<Vec<(TrackedDownload, PendingIte
             status_messages: Vec::new(),
             series_id: Some(pending.series_id),
             episode_ids: pending.episode_ids.clone(),
+            movie_id: None,
             matched_title: None,
             match_ambiguous: false,
             added: Some(pending.added),

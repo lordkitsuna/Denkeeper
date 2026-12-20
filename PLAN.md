@@ -1016,10 +1016,14 @@ its own PR, in this order:
       specifications reading them, history in release resources.
     - 17g3c (D137): pending releases and the delay for movies, push,
       already imported.
-  - 17g4: tracked movie downloads and the movie queue (`/api/v3/queue`
-    and its specification, pending releases in it), failed downloads
-    (with `POST /api/v3/history/failed/{id}`), RSS sync and the movie
-    search commands.
+  - 17g4: tracked movie downloads, the queue, failed downloads, RSS sync
+    and searches (D138):
+    - 17g4a (D138): polling the movie clients, the queue's reads
+      (`/api/v3/queue`, details, status, pending releases in it) and
+      its specification.
+    - 17g4b: removing and grabbing from the queue, failed downloads
+      (with `POST /api/v3/history/failed/{id}`).
+    - 17g4c: RSS sync and the movie search commands.
 - 17h: importing movies: movie files placed and named by Radarr's naming
   settings, media management, rename, disk scan, extras and metadata
   files; manual import.

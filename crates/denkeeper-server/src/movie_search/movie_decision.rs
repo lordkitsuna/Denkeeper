@@ -22,7 +22,7 @@ use denkeeper_profiles::upgradable::ProperDownloadTypes;
 use crate::movie_search::movie_languages::{LanguageMovie, release_languages};
 use crate::movie_search::movie_specs::{
     ImportedGrab, JudgeFacts, LastMovieEvent, MovieDecisionSettings, MovieFacts, MovieFileFacts,
-    MovieSourceFacts, MovieSubject, movie_rejections,
+    MovieSourceFacts, MovieSubject, QueuedMovie, movie_rejections,
 };
 use crate::search::release_comparer::{Recorded, blocklisted};
 use crate::search::release_search::Rejection;
@@ -53,6 +53,8 @@ pub struct MovieJudge {
     /// The movie's pending releases.
     pub pending: Vec<MoviePendingRelease>,
     pub imported_grab: Option<ImportedGrab>,
+    /// The movie's downloads in the clients (D138).
+    pub queued: Vec<QueuedMovie>,
 }
 
 impl MovieJudge {
@@ -369,6 +371,7 @@ pub fn decide_movie(
             .min(),
         has_pending: !judge.pending.is_empty(),
         imported_grab: judge.imported_grab.as_ref(),
+        queued: &judge.queued,
     };
     let blocklisted = judge.blocklisted(&decision.release, &decision.source.name);
     let subject = MovieSubject {
@@ -677,6 +680,7 @@ mod tests {
             delay: crate::movie_search::movie_specs::tests::no_delay(),
             pending: Vec::new(),
             imported_grab: None,
+            queued: Vec::new(),
         }
     }
 

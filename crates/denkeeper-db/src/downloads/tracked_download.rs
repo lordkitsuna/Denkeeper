@@ -23,6 +23,8 @@ pub struct TrackedDownload {
     pub status_messages: Vec<StatusMessage>,
     pub series_id: Option<i32>,
     pub episode_ids: Vec<i32>,
+    /// A movie client's download: the movie (D138).
+    pub movie_id: Option<i32>,
     /// The title the match was made from; `None` before the first match.
     pub matched_title: Option<String>,
     pub match_ambiguous: bool,
@@ -77,6 +79,8 @@ pub struct MatchUpdate {
     pub title: String,
     pub series_id: Option<i32>,
     pub episode_ids: Vec<i32>,
+    /// A movie client's match (D138); never with a series.
+    pub movie_id: Option<i32>,
     pub ambiguous: bool,
 }
 
@@ -103,6 +107,7 @@ struct Row {
     status_messages: Value,
     series_id: Option<i32>,
     episode_ids: Vec<i32>,
+    movie_id: Option<i32>,
     matched_title: Option<String>,
     match_ambiguous: bool,
     added: Option<DateTime<Utc>>,
@@ -141,6 +146,7 @@ impl From<Row> for TrackedDownload {
             status_messages: serde_json::from_value(row.status_messages).unwrap_or_default(),
             series_id: row.series_id,
             episode_ids: row.episode_ids,
+            movie_id: row.movie_id,
             matched_title: row.matched_title,
             match_ambiguous: row.match_ambiguous,
             added: row.added,
@@ -163,7 +169,7 @@ pub async fn queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx
                d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
                d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
                d.can_move_files, d.has_post_import_category, d.state, d.status,
-               d.status_messages, d.series_id,
+               d.status_messages, d.series_id, d.movie_id,
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
                          WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
@@ -173,6 +179,33 @@ pub async fn queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx
         JOIN download_clients c ON c.id = d.download_client_id
         WHERE d.gone_at IS NULL AND d.state NOT IN ('imported', 'failed', 'ignored')
           AND c.library = 'series'
+        ORDER BY d.remaining_ms NULLS LAST, d.id
+        "#
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(TrackedDownload::from).collect())
+}
+
+/// The movies' queue: as [`queue_downloads`], the movie clients' (D138).
+pub async fn movie_queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx::Error> {
+    let rows = sqlx::query_as!(
+        Row,
+        r#"
+        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
+               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
+               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
+               d.can_move_files, d.has_post_import_category, d.state, d.status,
+               d.status_messages, d.series_id, d.movie_id,
+               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
+                         FROM tracked_download_episodes e
+                         WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
+               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
+               d.gone_at
+        FROM tracked_downloads d
+        JOIN download_clients c ON c.id = d.download_client_id
+        WHERE d.gone_at IS NULL AND d.state NOT IN ('imported', 'failed', 'ignored')
+          AND c.library = 'movies'
         ORDER BY d.remaining_ms NULLS LAST, d.id
         "#
     )
@@ -193,7 +226,7 @@ pub async fn tracked_downloads_of_client(
                d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
                d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
                d.can_move_files, d.has_post_import_category, d.state, d.status,
-               d.status_messages, d.series_id,
+               d.status_messages, d.series_id, d.movie_id,
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
                          WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
@@ -222,7 +255,7 @@ pub async fn tracked_download(
                d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
                d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
                d.can_move_files, d.has_post_import_category, d.state, d.status,
-               d.status_messages, d.series_id,
+               d.status_messages, d.series_id, d.movie_id,
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
                          WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
@@ -253,7 +286,7 @@ pub async fn tracked_download_by_download_id(
                d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
                d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
                d.can_move_files, d.has_post_import_category, d.state, d.status,
-               d.status_messages, d.series_id,
+               d.status_messages, d.series_id, d.movie_id,
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
                          WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
@@ -292,9 +325,10 @@ pub async fn apply_poll(
                 download_client_id, download_id, protocol, title, category, output_path,
                 total_size, remaining_size, remaining_ms, seed_ratio, client_status,
                 client_message, can_be_removed, can_move_files, has_post_import_category,
-                state, status, status_messages, series_id, matched_title, match_ambiguous)
+                state, status, status_messages, series_id, matched_title, match_ambiguous,
+                movie_id)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                    $18, $20, $21, coalesce($22, false))
+                    $18, $20, $21, coalesce($22, false), $23)
             ON CONFLICT (download_client_id, download_id) DO UPDATE SET
                 title = excluded.title, category = excluded.category,
                 output_path = excluded.output_path, total_size = excluded.total_size,
@@ -308,6 +342,8 @@ pub async fn apply_poll(
                 status_messages = excluded.status_messages,
                 series_id = CASE WHEN $19 THEN excluded.series_id
                                  ELSE tracked_downloads.series_id END,
+                movie_id = CASE WHEN $19 THEN excluded.movie_id
+                                ELSE tracked_downloads.movie_id END,
                 matched_title = CASE WHEN $19 THEN excluded.matched_title
                                      ELSE tracked_downloads.matched_title END,
                 match_ambiguous = CASE WHEN $19 THEN excluded.match_ambiguous
@@ -337,6 +373,7 @@ pub async fn apply_poll(
             matched.and_then(|matched| matched.series_id),
             matched.map(|matched| matched.title.as_str()),
             matched.map(|matched| matched.ambiguous),
+            matched.and_then(|matched| matched.movie_id),
         )
         .fetch_one(&mut *transaction)
         .await?;

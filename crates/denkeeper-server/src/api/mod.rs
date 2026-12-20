@@ -37,6 +37,7 @@ mod media_management_routes;
 pub(crate) mod metadata_provider;
 mod movie_blocklist_routes;
 mod movie_history_routes;
+mod movie_queue_routes;
 mod movie_release_profile_routes;
 mod movie_release_push;
 mod movie_release_routes;

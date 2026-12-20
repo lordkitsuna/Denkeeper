@@ -223,3 +223,26 @@ pub async fn movie_history_of(
     .fetch_all(pool)
     .await
 }
+
+/// The most recent grab of a download (Radarr's grabbed
+/// `FindByDownloadId`).
+pub async fn movie_grab_of_download(
+    pool: &PgPool,
+    download_id: &str,
+) -> Result<Option<MovieHistoryRow>, sqlx::Error> {
+    sqlx::query_as!(
+        MovieHistoryRow,
+        r#"
+        SELECT id, movie_id, event_type::text AS "event_type!", date, quality_id,
+               revision_version, revision_real, revision_is_repack, source_title, download_id,
+               languages, data
+        FROM movie_history
+        WHERE download_id = $1 AND event_type = 'grabbed'
+        ORDER BY date DESC, id DESC
+        LIMIT 1
+        "#,
+        download_id,
+    )
+    .fetch_optional(pool)
+    .await
+}

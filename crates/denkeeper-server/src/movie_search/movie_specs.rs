@@ -130,6 +130,18 @@ pub struct LastMovieEvent {
     pub format_score: i32,
 }
 
+/// A download of the movie in a client (Radarr's queue items, which its
+/// `QueueSpecification` reads; D138).
+#[derive(Debug, Clone)]
+pub struct QueuedMovie {
+    /// The title's, in the shared shape.
+    pub quality: QualityModel,
+    /// Its custom formats' score in the movie's profile.
+    pub format_score: i32,
+    /// Failed and waiting for its handling: Radarr skips these.
+    pub failed_pending: bool,
+}
+
 /// The movie's last grab, when a download of it was imported at another
 /// quality (Radarr's `AlreadyImportedSpecification` reads this).
 #[derive(Debug, Clone)]
@@ -174,6 +186,7 @@ pub struct JudgeFacts<'a> {
     /// The movie has a pending release.
     pub has_pending: bool,
     pub imported_grab: Option<&'a ImportedGrab>,
+    pub queued: &'a [QueuedMovie],
 }
 
 /// The indexer a release came from.
@@ -255,6 +268,7 @@ pub fn movie_rejections(
     permanent.extend(not_sample(subject));
     permanent.extend(protocol(facts, subject));
     permanent.extend(quality_allowed(facts, subject));
+    permanent.extend(queue(facts, subject));
     permanent.extend(raw_disk(subject));
     permanent.extend(release_restrictions(facts, subject));
     permanent.extend(repack(facts, subject));
@@ -1008,6 +1022,90 @@ fn history(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure
     })
 }
 
+/// Radarr's `QueueSpecification`: a download of the movie already in a
+/// client at the cutoff, or not worse, keeps the release back.
+fn queue(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
+    let profile = facts.profile;
+    for queued in facts.queued.iter().filter(|queued| !queued.failed_pending) {
+        let label = quality_label(&queued.quality);
+        let recorded = Scored {
+            quality: &queued.quality,
+            format_score: queued.format_score,
+        };
+        if !profile.cutoff_not_met(recorded, Some(subject.quality)) {
+            return Some((
+                "queueCutoffMet",
+                format!("Quality for release in queue already meets cutoff: {label}"),
+            ));
+        }
+        let failure = match profile.is_upgradable(
+            recorded,
+            release_scored(subject),
+            facts.settings.propers,
+        ) {
+            Ok(()) => None,
+            Err(UpgradeRejection::BetterQuality) => Some((
+                "queueHigherPreference",
+                format!("Release in queue is of equal or higher preference: {label}"),
+            )),
+            Err(UpgradeRejection::BetterRevision) => Some((
+                "queueHigherRevision",
+                format!(
+                    "Release in queue is of equal or higher revision: {}",
+                    revision_label(&queued.quality.revision)
+                ),
+            )),
+            Err(UpgradeRejection::QualityCutoff) => Some((
+                "queueCutoffMet",
+                format!(
+                    "Release in queue meets quality cutoff: {}",
+                    profile.cutoff_entry().label()
+                ),
+            )),
+            Err(UpgradeRejection::CustomFormatCutoff) => Some((
+                "queueCustomFormatCutoffMet",
+                format!(
+                    "Release in queue meets Custom Format cutoff: {}",
+                    profile.cutoff_format_score
+                ),
+            )),
+            Err(UpgradeRejection::CustomFormatScore) => Some((
+                "queueCustomFormatScore",
+                format!(
+                    "Release in queue has an equal or higher Custom Format score: {}",
+                    queued.format_score
+                ),
+            )),
+            Err(UpgradeRejection::MinCustomFormatScore) => Some((
+                "queueCustomFormatScoreIncrement",
+                format!(
+                    "Release in queue has Custom Format score within Custom Format score increment: {}",
+                    profile.min_upgrade_format_score
+                ),
+            )),
+            Err(UpgradeRejection::UpgradesNotAllowed) => Some((
+                "queueUpgradesNotAllowed",
+                format!(
+                    "Release in queue and Quality Profile '{}' does not allow upgrades",
+                    profile.name
+                ),
+            )),
+        };
+        if failure.is_some() {
+            return failure;
+        }
+        if is_revision_upgrade(&queued.quality, subject.quality)
+            && facts.settings.propers == ProperDownloadTypes::DoNotUpgrade
+        {
+            return Some((
+                "queuePropersDisabled",
+                "Proper downloading is disabled".to_owned(),
+            ));
+        }
+    }
+    None
+}
+
 /// Radarr's `FreeSpaceSpecification`.
 fn free_space(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
     let space = facts.free_space?;
@@ -1117,6 +1215,7 @@ pub(crate) mod tests {
         oldest_pending: Option<DateTime<Utc>>,
         has_pending: bool,
         imported_grab: Option<ImportedGrab>,
+        queued: Vec<QueuedMovie>,
         pushed: bool,
         age_hours: i64,
         info_hash: Option<String>,
@@ -1145,6 +1244,7 @@ pub(crate) mod tests {
                 oldest_pending: None,
                 has_pending: false,
                 imported_grab: None,
+                queued: Vec::new(),
                 pushed: false,
                 age_hours: 0,
                 info_hash: None,
@@ -1180,6 +1280,7 @@ pub(crate) mod tests {
                 oldest_pending: self.oldest_pending,
                 has_pending: self.has_pending,
                 imported_grab: self.imported_grab.as_ref(),
+                queued: &self.queued,
             };
             let subject = MovieSubject {
                 mode: self.mode,
@@ -1376,6 +1477,39 @@ pub(crate) mod tests {
         case.title = "Another.Name.2020.1080p.BluRay.x264-GROUP".to_owned();
         case.info_hash = Some("abcdef".to_owned());
         assert!(case.rejections().contains(&"alreadyImportedSameHash"));
+    }
+
+    #[test]
+    fn a_queued_download_keeps_a_release_back() {
+        let mut case = Case::new();
+        case.quality = model(Q::HDTV_720P, 1, false);
+        case.queued = vec![QueuedMovie {
+            quality: model(Q::HDTV_720P, 1, false),
+            format_score: 0,
+            failed_pending: false,
+        }];
+        assert_eq!(
+            case.rejections(),
+            ["queueCustomFormatScore"],
+            "equal quality"
+        );
+        case.queued[0].quality = model(Q::BLURAY_720P, 1, false);
+        assert_eq!(case.rejections(), ["queueHigherPreference"]);
+        case.queued[0].quality = model(Q::BLURAY_1080P, 1, false);
+        assert_eq!(case.rejections(), ["queueCutoffMet"]);
+        assert_eq!(
+            case.failures()[0].1,
+            "Quality for release in queue already meets cutoff: Bluray-1080p v1"
+        );
+        case.queued[0].failed_pending = true;
+        assert!(case.rejections().is_empty(), "failed, awaiting handling");
+        case.queued[0] = QueuedMovie {
+            quality: model(Q::HDTV_720P, 1, false),
+            format_score: 0,
+            failed_pending: false,
+        };
+        case.quality = model(Q::BLURAY_1080P, 1, false);
+        assert!(case.rejections().is_empty(), "an upgrade of the queued");
     }
 
     #[test]

@@ -3212,3 +3212,34 @@ it.
   release) are dropped. Only those trackers set them and Denkeeper reads
   Newznab and Torznab.
 
+## D138. Tracked movie downloads and the movie queue (2026-12-20)
+Step 17g4a. 17g4 is split: 17g4a polls the movie clients and serves the
+queue's reads with Radarr's queue specification; 17g4b removes and grabs
+from the queue and handles failed movie downloads (with
+`POST /api/v3/history/failed/{id}`); 17g4c is RSS sync and the movie
+search commands.
+- `RefreshMonitoredDownloads` polls the movies' client copies after the
+  shows' (`downloads/movie_poll.rs`), one transaction per client as
+  theirs, into the same `tracked_downloads` rows with `movie_id`
+  (migration 62). A movie's match is Radarr's `GetMovie` on the title,
+  else the grab's movie; a grabbed download keeps its grab's movie.
+- The state checks are Radarr's (`tracked_state::evaluate_movie`):
+  its messages, a grab matched by id outside an interactive search
+  blocked for a manual import. "Radarr" in its messages reads
+  "Denkeeper", as the shows' read it for "Sonarr". Rows reaching
+  `failedPending` and `importPending` wait for 17g4b and 17h.
+- `/api/v3/queue`, `/queue/details` and `/queue/status` are Radarr's
+  controllers over `movie_queue_downloads` and the movies' pending
+  releases (the best per movie, Radarr's `GetPendingQueue`). Radarr's
+  queue differs from v5's: `includeUnknownMovieItems` is off by
+  default, pending releases give `ok` and `downloading` for the tracked
+  status and state (its enum defaults), the `quality` sort follows its
+  default profile's weights, and a page past the end falls back by
+  whole-number division as Radarr's does. A download keeps its row id as
+  its queue id, as the shows'; a pending release's is Radarr's hash of
+  `pending-{id}-movie{movieId}`.
+- The queued downloads' quality, languages (Radarr's aggregation) and
+  custom formats (with the grab's indexer flags) are read from their
+  titles as Radarr's `TrackDownload` reads them; the movie judge loads
+  them for Radarr's `QueueSpecification` (failed-pending ones skipped).
+

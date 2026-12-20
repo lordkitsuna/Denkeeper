@@ -1,9 +1,11 @@
 //! Watching download clients (D8, D22): matching what they hold, the
-//! tracked download states, and the poll that keeps the rows current.
+//! tracked download states, and the poll that keeps the rows current,
+//! the movies' too (D138).
 
 pub mod cleanup;
 pub mod failed;
 pub mod monitor;
+pub mod movie_poll;
 pub mod path_mappings;
 pub mod release_match;
 pub mod tracked_state;

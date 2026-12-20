@@ -1790,3 +1790,16 @@ validator shared; `POST /api/v3/release/push`. Tests: the
 specifications' cases, and pushes held by the delay, kept waiting by a
 pending release, grabbed once free, unknown and unparsed.
 
+## 2026-12-20: Tracked movie downloads and the movie queue
+Step 17g4a (D138). denkeeper-db: `movie_id` on tracked rows and poll
+matches, `movie_queue_downloads`, `movie_grab_of_download`.
+denkeeper-api: `MovieQueueResource`. denkeeper-server:
+`downloads/movie_poll.rs` (the movie clients in
+`RefreshMonitoredDownloads`), `tracked_state::evaluate_movie` (Radarr's
+completed and failed checks), the movie judge's queued downloads and
+Radarr's `QueueSpecification`, `api/movie_queue_routes.rs`
+(`GET /api/v3/queue`, `/queue/details`, `/queue/status`). Tests: the
+state checks and the queue specification's cases; a held push in the
+queue, its status and details; a blackhole download polled, matched to
+its movie and queued apart from the shows'; a push rejected by it.
+

@@ -91,6 +91,21 @@ impl RecordedMovies {
         )
     }
 
+    pub(crate) fn movie(&self, movie_id: i32) -> Option<&MovieRow> {
+        self.movies.get(&movie_id).map(|(row, ..)| row)
+    }
+
+    pub(crate) fn facts(&self, movie_id: i32) -> Option<&MovieFacts> {
+        self.movies.get(&movie_id).map(|(_, facts, _)| facts)
+    }
+
+    /// The movie's profile in the shared shape.
+    pub(crate) fn profile(&self, movie_id: i32) -> Option<&QualityProfile> {
+        self.movies
+            .get(&movie_id)
+            .and_then(|(_, _, profile)| profile.as_ref())
+    }
+
     /// Radarr's `QualityCutoffNotMet` for the movie's profile.
     fn cutoff_not_met(&self, movie_id: i32, recording: &Recording<'_>) -> bool {
         self.movies

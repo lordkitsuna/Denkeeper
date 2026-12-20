@@ -143,6 +143,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     movie's blocklist and history, D136), `movie_process.rs` (Radarr's
     `ProcessDecisions`, pending releases; D137).
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
+    `movie_poll.rs` (a movie client's poll; D138),
     `failed.rs` (failing a download: blocklist, history, redownload; D26),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
     (upstream's checks deciding a tracked download's state; D8, D22),
@@ -281,6 +282,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     status, root folders, tags, qualities; D101),
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and
     grab; D134, D135), `movie_release_push.rs` (Radarr's push; D137),
+    `movie_queue_routes.rs` (Radarr's queue; D138),
     `movie_history_routes.rs` and
     `movie_blocklist_routes.rs` (Radarr's history and blocklist; D136),
     `movie_release_profile_routes.rs` (Radarr's release profiles; the
@@ -305,7 +307,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `openapi/v5.json`: Sonarr's spec, vendored (see `openapi/README.md`);
     `openapi/radarr-v3.json`: Radarr's (D101). `src/movie_resource.rs`:
     the movie resources; `src/movie_history_resource.rs`: Radarr's
-    history and blocklist resources (D136).
+    history and blocklist resources (D136); `src/movie_queue_resource.rs`:
+    Radarr's queue resource (D138).
   - `src/case_insensitive.rs`: case-insensitive JSON input, as Sonarr's STJson.
   - `src/command_resource.rs`, `error_model.rs`, `validation_failure.rs`,
     `api_info_resource.rs`, `series_resource.rs`, `episode_resource.rs`,

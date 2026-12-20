@@ -219,6 +219,7 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
         title: "Droned.S01E01E02".to_owned(),
         series_id: Some(series_id),
         episode_ids: vec![episodes[1], episodes[0]],
+        movie_id: None,
         ambiguous: false,
     };
     downloads::apply_poll(
