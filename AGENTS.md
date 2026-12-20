@@ -262,7 +262,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `root_folder_routes.rs`, `parse_routes.rs` (`/api/v5/parse`, D21),
     `episode_routes.rs`, `episode_file_routes.rs` (D50), `provider_routes.rs` (generic provider routes, v5 and Radarr's v3) with
     `download_client_provider.rs`, `indexer_provider.rs` and
-    `connection_provider.rs` (D37), `metadata_provider.rs` (D70); the
+    `connection_provider.rs` (D37), `metadata_provider.rs` (D70; Radarr's `/api/v3/metadata`, D148); the
     indexers, download clients and connections also as Radarr's
     `/api/v3/indexer`, `/api/v3/downloadclient` and `/api/v3/notification`
     (D129, D130, D131), `queue_routes.rs`,
@@ -492,7 +492,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     custom format, delay profile (D38) and release profile (D40) rows; `src/import_lists/`: import list rows (D45), exclusions (D46) and what
     the sync keeps: items, statuses, the clean library settings (D47); `src/connections/`: connection rows (one copy per library, linked;
     D131), the notification outbox, notice data and announced health issues (D37); `src/metadata/`: metadata
-    consumer rows (D70); `src/log_events.rs`: the database log (D124);
+    consumer rows, per library (D70, D148); `src/log_events.rs`: the database log (D124);
     `src/save_provider_error.rs`.
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).
   - `migrations/`: embedded SQL migrations.

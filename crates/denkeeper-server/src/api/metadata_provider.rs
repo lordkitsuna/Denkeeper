@@ -1,20 +1,37 @@
 //! [`MetadataConsumers`]: `/api/v5/metadata` as a provider kind (upstream's
-//! `Sonarr.Api.V5/Metadata`: `MetadataController`, `MetadataResource`; D70).
-//! Upstream's v5 controller has no bulk routes; neither has this.
+//! `Sonarr.Api.V5/Metadata`: `MetadataController`, `MetadataResource`; D70),
+//! and [`MovieMetadataConsumers`]: Radarr's `/api/v3/metadata` with
+//! Radarr's four consumers and their settings (D148). Neither controller
+//! has bulk routes; neither has this.
 
 use denkeeper_db::SaveProviderError;
 use denkeeper_db::metadata::{self, MetadataDefinition};
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_profiles::Library;
 use denkeeper_provider::{FieldDefinition, FieldType, SettingsFailure, ValueKind};
 use serde_json::{Map, Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::provider_routes::{Definition, ProviderImplementation, ProviderKind};
+use crate::api::provider_routes::{Definition, ProviderApi, ProviderImplementation, ProviderKind};
 use crate::api::series_add::Failures;
 use crate::metadata_files::other_consumers::{PLEX, ROKSBOX, WDTV};
 
-pub(crate) struct MetadataConsumers;
+/// The metadata consumers of one library: the movies' when `MOVIES`.
+pub(crate) struct MetadataKind<const MOVIES: bool>;
+
+/// The shows' consumers, `/api/v5/metadata`.
+pub(crate) type MetadataConsumers = MetadataKind<false>;
+/// The movies' consumers, Radarr's `/api/v3/metadata`.
+pub(crate) type MovieMetadataConsumers = MetadataKind<true>;
+
+/// A consumer: its class, name, settings contract and fields.
+type Consumer = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Vec<FieldDefinition>,
+);
 
 /// `MetadataResource`'s own property.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -24,6 +41,8 @@ pub(crate) struct MetadataOptions {
 
 /// Upstream's Kodi consumer class name, also its files' `consumer`.
 pub(crate) const KODI: &str = "XbmcMetadata";
+/// Radarr's Emby (Legacy) consumer.
+pub(crate) const MEDIA_BROWSER: &str = "MediaBrowserMetadata";
 
 /// A checkbox field, as upstream's `XbmcMetadataSettings` declares them.
 fn checkbox(name: &'static str, label: &str, help_text: &str, default: bool) -> FieldDefinition {
@@ -134,6 +153,147 @@ fn plex_fields() -> Vec<FieldDefinition> {
     ]
 }
 
+/// A Radarr checkbox in a section of the form (`metadata`, `image`),
+/// with no help text unless given.
+fn movie_checkbox(
+    name: &'static str,
+    label: &str,
+    help_text: Option<&str>,
+    section: &'static str,
+    default: bool,
+) -> FieldDefinition {
+    let field = FieldDefinition::new(
+        name,
+        label,
+        FieldType::Checkbox,
+        ValueKind::Bool,
+        json!(default),
+    )
+    .with_section(section);
+    match help_text {
+        Some(help_text) => field.with_help_text(help_text),
+        None => field,
+    }
+}
+
+/// Radarr's `XbmcMetadataSettings`, with its English labels.
+fn kodi_movie_fields() -> Vec<FieldDefinition> {
+    vec![
+        movie_checkbox(
+            "movieMetadata",
+            "Movie Metadata",
+            Some(".nfo with full movie metadata"),
+            "metadata",
+            true,
+        ),
+        movie_checkbox(
+            "useMovieNfo",
+            "Use movie.nfo",
+            Some("Write metadata to movie.nfo instead of the default <movie-filename>.nfo"),
+            "metadata",
+            false,
+        ),
+        FieldDefinition::new(
+            "movieMetadataLanguage",
+            "Movie Metadata Language",
+            FieldType::Select,
+            ValueKind::Integer,
+            json!(1),
+        )
+        .with_select_options(denkeeper_indexers::movie_language_options())
+        .with_help_text("Include selected language if available in .nfo")
+        .with_section("metadata"),
+        movie_checkbox(
+            "movieMetadataURL",
+            "Movie Metadata URL",
+            Some("Include TMDb and IMDb movie URLs in .nfo"),
+            "metadata",
+            false,
+        )
+        .advanced(),
+        movie_checkbox(
+            "addCollectionName",
+            "Movie Collection Name",
+            Some("Include collection name in .nfo"),
+            "metadata",
+            true,
+        )
+        .advanced(),
+        movie_checkbox(
+            "movieImages",
+            "Movie Images",
+            Some("fanart.jpg, poster.jpg"),
+            "image",
+            true,
+        ),
+    ]
+}
+
+/// Radarr's `RoksboxMetadataSettings` and `WdtvMetadataSettings`.
+fn movie_player_fields() -> Vec<FieldDefinition> {
+    vec![
+        movie_checkbox("movieMetadata", "Movie Metadata", None, "metadata", true),
+        movie_checkbox("movieImages", "Movie Images", None, "image", true),
+    ]
+}
+
+/// Radarr's consumers, by name as Radarr's schema lists them.
+fn movie_implementations() -> Vec<Consumer> {
+    vec![
+        (
+            MEDIA_BROWSER,
+            "Emby (Legacy)",
+            "MediaBrowserMetadataSettings",
+            vec![movie_checkbox(
+                "movieMetadata",
+                "Movie Metadata",
+                None,
+                "metadata",
+                true,
+            )],
+        ),
+        (
+            KODI,
+            "Kodi (XBMC) / Emby",
+            "XbmcMetadataSettings",
+            kodi_movie_fields(),
+        ),
+        (
+            ROKSBOX,
+            "Roksbox",
+            "RoksboxMetadataSettings",
+            movie_player_fields(),
+        ),
+        (WDTV, "WDTV", "WdtvMetadataSettings", movie_player_fields()),
+    ]
+}
+
+/// Upstream's consumers, in the order `/api/v5/metadata/schema` has
+/// listed them since D70 (upstream sorts by name; D148).
+fn series_implementations() -> Vec<Consumer> {
+    vec![
+        (
+            KODI,
+            "Kodi (XBMC) / Emby",
+            "XbmcMetadataSettings",
+            kodi_fields(),
+        ),
+        (
+            ROKSBOX,
+            "Roksbox",
+            "RoksboxMetadataSettings",
+            player_fields(&ROKSBOX_HELP),
+        ),
+        (
+            WDTV,
+            "WDTV",
+            "WdtvMetadataSettings",
+            player_fields(&WDTV_HELP),
+        ),
+        (PLEX, "Plex", "PlexMetadataSettings", plex_fields()),
+    ]
+}
+
 fn to_definition(row: MetadataDefinition) -> Definition<MetadataOptions> {
     Definition {
         name: row.name,
@@ -156,55 +316,54 @@ fn to_row(definition: &Definition<MetadataOptions>) -> MetadataDefinition {
     }
 }
 
-impl ProviderKind for MetadataConsumers {
+impl<const MOVIES: bool> MetadataKind<MOVIES> {
+    const LIBRARY: Library = if MOVIES {
+        Library::Movies
+    } else {
+        Library::Series
+    };
+}
+
+impl<const MOVIES: bool> ProviderKind for MetadataKind<MOVIES> {
     type Options = MetadataOptions;
 
     const PATH: &'static str = "metadata";
     const NOUN: &'static str = "metadata";
     const BULK: bool = false;
+    const API: ProviderApi = if MOVIES {
+        ProviderApi::V3
+    } else {
+        ProviderApi::V5
+    };
 
-    /// Upstream's four consumers (D70, D91).
+    /// Upstream's four consumers (D70, D91), or Radarr's (D148).
     fn implementations() -> Vec<ProviderImplementation> {
-        [
-            (
-                KODI,
-                "Kodi (XBMC) / Emby",
-                "XbmcMetadataSettings",
-                kodi_fields(),
-            ),
-            (
-                ROKSBOX,
-                "Roksbox",
-                "RoksboxMetadataSettings",
-                player_fields(&ROKSBOX_HELP),
-            ),
-            (
-                WDTV,
-                "WDTV",
-                "WdtvMetadataSettings",
-                player_fields(&WDTV_HELP),
-            ),
-            (PLEX, "Plex", "PlexMetadataSettings", plex_fields()),
-        ]
-        .into_iter()
-        .map(
-            |(implementation, implementation_name, config_contract, fields)| {
-                ProviderImplementation {
-                    implementation,
-                    implementation_name,
-                    config_contract,
-                    protocol: "",
-                    fields,
-                    info_link: format!(
-                        "https://wiki.servarr.com/sonarr/supported#{}",
-                        implementation.to_lowercase()
-                    ),
-                    presets: Vec::new(),
-                    validate: Box::new(|_| Vec::new()),
-                }
-            },
-        )
-        .collect()
+        let consumers = if MOVIES {
+            movie_implementations()
+        } else {
+            series_implementations()
+        };
+        let app = if MOVIES { "radarr" } else { "sonarr" };
+        consumers
+            .into_iter()
+            .map(
+                |(implementation, implementation_name, config_contract, fields)| {
+                    ProviderImplementation {
+                        implementation,
+                        implementation_name,
+                        config_contract,
+                        protocol: "",
+                        fields,
+                        info_link: format!(
+                            "https://wiki.servarr.com/{app}/supported#{}",
+                            implementation.to_lowercase()
+                        ),
+                        presets: Vec::new(),
+                        validate: Box::new(|_| Vec::new()),
+                    }
+                },
+            )
+            .collect()
     }
 
     /// Upstream's `MetadataDefinition` default: off.
@@ -239,11 +398,22 @@ impl ProviderKind for MetadataConsumers {
         Ok(())
     }
 
+    /// `enable`, and Radarr's deprecation warning on Emby (Legacy)
+    /// (`MediaBrowserMetadata.Message`).
     fn options_json(
         options: &MetadataOptions,
-        _implementation: Option<&ProviderImplementation>,
+        implementation: Option<&ProviderImplementation>,
     ) -> Map<String, Value> {
         let mut map = Map::new();
+        if MOVIES && implementation.is_some_and(|found| found.implementation == MEDIA_BROWSER) {
+            map.insert(
+                "message".to_owned(),
+                json!({
+                    "message": "Media Browser metadata is deprecated, support will be removed completely in v6.",
+                    "type": "warning"
+                }),
+            );
+        }
         map.insert("enable".to_owned(), Value::Bool(options.enable));
         map
     }
@@ -258,7 +428,7 @@ impl ProviderKind for MetadataConsumers {
     }
 
     async fn list(pool: &PgPool) -> Result<Vec<(i32, Definition<MetadataOptions>)>, ApiError> {
-        Ok(metadata::metadata_consumers(pool)
+        Ok(metadata::metadata_consumers(pool, Self::LIBRARY)
             .await?
             .into_iter()
             .map(|row| (row.id, to_definition(row.definition)))
@@ -266,7 +436,7 @@ impl ProviderKind for MetadataConsumers {
     }
 
     async fn get(pool: &PgPool, id: i32) -> Result<Option<Definition<MetadataOptions>>, ApiError> {
-        Ok(metadata::metadata_consumer(pool, id)
+        Ok(metadata::metadata_consumer(pool, Self::LIBRARY, id)
             .await?
             .map(|row| to_definition(row.definition)))
     }
@@ -275,7 +445,7 @@ impl ProviderKind for MetadataConsumers {
         pool: &PgPool,
         definition: &Definition<MetadataOptions>,
     ) -> Result<i32, SaveProviderError> {
-        metadata::insert_metadata_consumer(pool, &to_row(definition)).await
+        metadata::insert_metadata_consumer(pool, Self::LIBRARY, &to_row(definition)).await
     }
 
     async fn update(
@@ -283,11 +453,11 @@ impl ProviderKind for MetadataConsumers {
         id: i32,
         definition: &Definition<MetadataOptions>,
     ) -> Result<bool, SaveProviderError> {
-        metadata::update_metadata_consumer(pool, id, &to_row(definition)).await
+        metadata::update_metadata_consumer(pool, Self::LIBRARY, id, &to_row(definition)).await
     }
 
     async fn delete(pool: &PgPool, ids: &[i32]) -> Result<(), ApiError> {
-        metadata::delete_metadata_consumers(pool, ids).await?;
+        metadata::delete_metadata_consumers(pool, Self::LIBRARY, ids).await?;
         Ok(())
     }
 

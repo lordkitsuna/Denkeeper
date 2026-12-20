@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM metadata_consumers WHERE id = ANY($1) AND library = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b355026c87ac882257d00db1bf3c5f9a188e3e87350582d9a3b96f8e7a6f56e0"
+}

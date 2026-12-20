@@ -4703,6 +4703,64 @@ async fn kodi_metadata_is_turned_on_from_the_metadata_page(pool: PgPool) {
     };
     assert_eq!(value("seriesMetadata"), Some(json!(true)));
     assert_eq!(value("seriesImages"), Some(json!(false)), "unchecked");
+
+    // The movies' consumers are listed too, each edited on its own (D148).
+    assert!(page.body.contains("Emby (Legacy)"), "{}", page.body);
+    let movie_kodi = api_json(&app, "/api/v3/metadata")
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|consumer| consumer["implementation"] == "XbmcMetadata")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let form = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/metadata/{movie_kodi}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        form.body.contains("Use movie.nfo") && form.body.contains("Movie Metadata Language"),
+        "{}",
+        form.body
+    );
+    let posted = format!(
+        "id={movie_kodi}&implementation=XbmcMetadata&intent=save&name=Kodi+%28XBMC%29+%2F+Emby\
+         &enable=on&field.movieMetadata=on&field.movieMetadataLanguage=2&field.movieImages=on"
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/metadata/save",
+        &cookie,
+        Some(&posted),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/metadata?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let movies = api_json(&app, "/api/v3/metadata").await;
+    let kodi = movies
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|consumer| consumer["id"] == movie_kodi)
+        .unwrap();
+    assert_eq!(kodi["enable"], true);
+    assert_eq!(kodi["fields"][1]["value"], false, "useMovieNfo unchecked");
+    assert_eq!(kodi["fields"][2]["value"], 2, "French");
+    assert_eq!(
+        api_json(&app, "/api/v5/metadata").await[0]["fields"][0]["name"],
+        "seriesMetadata",
+        "the shows' Kodi is apart"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

@@ -22,6 +22,9 @@ pub struct FieldDefinition {
     pub select_options_provider_action: Option<&'static str>,
     /// The value a new provider starts with.
     pub default: serde_json::Value,
+    /// Radarr's `Section`: which part of a metadata consumer's form the
+    /// field is in (`metadata`, `image`).
+    pub section: Option<&'static str>,
 }
 
 impl FieldDefinition {
@@ -49,7 +52,14 @@ impl FieldDefinition {
             select_options: Vec::new(),
             select_options_provider_action: None,
             default,
+            section: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_section(mut self, section: &'static str) -> Self {
+        self.section = Some(section);
+        self
     }
 
     #[must_use]

@@ -3,7 +3,8 @@
 //! settings, with each kind's form built from its API field list (step 8e2).
 //! Indexers, download clients and connections have a copy per library
 //! (D129–D131): a page lists each once, and its form edits one copy with
-//! a checkbox adding or removing the other library's (D132).
+//! a checkbox adding or removing the other library's (D132). Metadata
+//! consumers are each library's own (D148).
 
 use askama::Template;
 use axum::Extension;
@@ -36,12 +37,13 @@ pub enum ProviderKind {
 
 impl ProviderKind {
     /// Where the library's copies are served: Radarr's `/api/v3` for the
-    /// movies'. Import lists and metadata are the shows' only.
+    /// movies'. Import lists are the shows' only.
     fn api(self, library: Library) -> &'static str {
         match (self, library) {
             (Self::Indexers, Library::Movies) => "/api/v3/indexer",
             (Self::DownloadClients, Library::Movies) => "/api/v3/downloadclient",
             (Self::Connections, Library::Movies) => "/api/v3/notification",
+            (Self::Metadata, Library::Movies) => "/api/v3/metadata",
             (Self::Indexers, _) => "/api/v5/indexer",
             (Self::DownloadClients, _) => "/api/v5/downloadclient",
             (Self::Connections, _) => "/api/v5/connection",
@@ -58,9 +60,10 @@ impl ProviderKind {
         )
     }
 
-    /// The libraries with copies of this kind.
+    /// The libraries with providers of this kind: metadata consumers are
+    /// each library's own, not linked (D148).
     fn libraries(self) -> &'static [Library] {
-        if self.linked() {
+        if self.linked() || self == Self::Metadata {
             &[Library::Series, Library::Movies]
         } else {
             &[Library::Series]
@@ -247,6 +250,15 @@ async fn library_of(
     kind: ProviderKind,
     id: i32,
 ) -> Result<Option<Library>, denkeeper_db::sqlx::Error> {
+    if kind == ProviderKind::Metadata {
+        let movies =
+            denkeeper_db::metadata::metadata_consumer(&ui.pool, Library::Movies, id).await?;
+        return Ok(Some(if movies.is_some() {
+            Library::Movies
+        } else {
+            Library::Series
+        }));
+    }
     if !kind.linked() {
         return Ok(Some(Library::Series));
     }
@@ -861,7 +873,7 @@ pub struct NewQuery {
 
 /// The library a form posts or a query names: `movies`, or the shows'.
 fn posted_library(kind: ProviderKind, value: Option<&str>) -> Library {
-    if kind.linked() && value == Some("movies") {
+    if kind.libraries().contains(&Library::Movies) && value == Some("movies") {
         Library::Movies
     } else {
         Library::Series

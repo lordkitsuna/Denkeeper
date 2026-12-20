@@ -1908,3 +1908,15 @@ resources; `GET /api/v3/credit`, `/api/v3/credit/{id}`,
 `/MediaCover/Movies/...`. The v3, UI and Sonarr import suites' TMDB
 clients now take images from the fake too. Tests: credit mapping, movie
 cover URLs; credits and covers through two refreshes and a delete.
+
+## 2026-12-20: Metadata consumers per library
+Step 17h4b2 (D148). Migration 69: `metadata_consumers.library`, names
+unique per library, Radarr's four consumers seeded off. denkeeper-db:
+the consumer queries take a library. denkeeper-provider and
+denkeeper-api: a field's `section` (Radarr's). denkeeper-indexers
+exports Radarr's language options. denkeeper-server: the metadata
+provider kind per library, Radarr's `/api/v3/metadata` with Radarr's
+fields and Emby (Legacy)'s deprecation message; Settings > Metadata
+lists and edits both libraries' consumers. Tests: Radarr's schema,
+seeded consumers, a save, the libraries kept apart; the movies' Kodi
+edited from the page.

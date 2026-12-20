@@ -1,6 +1,7 @@
 //! Metadata consumer rows with their tags, saved as upstream's provider
-//! definitions are (D70).
+//! definitions are (D70), each library's its own (D148).
 
+use denkeeper_profiles::Library;
 use serde_json::{Map, Value};
 use sqlx::PgPool;
 
@@ -52,8 +53,18 @@ impl From<Row> for MetadataRow {
     }
 }
 
-/// Every consumer, by id.
-pub async fn metadata_consumers(pool: &PgPool) -> Result<Vec<MetadataRow>, sqlx::Error> {
+fn column(library: Library) -> &'static str {
+    match library {
+        Library::Series => "series",
+        Library::Movies => "movies",
+    }
+}
+
+/// Every consumer of the library, by id.
+pub async fn metadata_consumers(
+    pool: &PgPool,
+    library: Library,
+) -> Result<Vec<MetadataRow>, sqlx::Error> {
     let rows = sqlx::query_as!(
         Row,
         r#"
@@ -62,16 +73,23 @@ pub async fn metadata_consumers(pool: &PgPool) -> Result<Vec<MetadataRow>, sqlx:
                         '{}') AS "tags!"
         FROM metadata_consumers c
         LEFT JOIN metadata_consumer_tags t ON t.metadata_consumer_id = c.id
+        WHERE c.library = $1
         GROUP BY c.id
         ORDER BY c.id
-        "#
+        "#,
+        column(library)
     )
     .fetch_all(pool)
     .await?;
     Ok(rows.into_iter().map(MetadataRow::from).collect())
 }
 
-pub async fn metadata_consumer(pool: &PgPool, id: i32) -> Result<Option<MetadataRow>, sqlx::Error> {
+/// One consumer of the library; `None` for an id of the other library's.
+pub async fn metadata_consumer(
+    pool: &PgPool,
+    library: Library,
+    id: i32,
+) -> Result<Option<MetadataRow>, sqlx::Error> {
     let row = sqlx::query_as!(
         Row,
         r#"
@@ -80,10 +98,11 @@ pub async fn metadata_consumer(pool: &PgPool, id: i32) -> Result<Option<Metadata
                         '{}') AS "tags!"
         FROM metadata_consumers c
         LEFT JOIN metadata_consumer_tags t ON t.metadata_consumer_id = c.id
-        WHERE c.id = $1
+        WHERE c.id = $1 AND c.library = $2
         GROUP BY c.id
         "#,
-        id
+        id,
+        column(library)
     )
     .fetch_optional(pool)
     .await?;
@@ -93,13 +112,15 @@ pub async fn metadata_consumer(pool: &PgPool, id: i32) -> Result<Option<Metadata
 /// Adds a consumer with its tags in one transaction.
 pub async fn insert_metadata_consumer(
     pool: &PgPool,
+    library: Library,
     definition: &MetadataDefinition,
 ) -> Result<i32, SaveProviderError> {
     let mut transaction = pool.begin().await?;
     let inserted = sqlx::query_scalar!(
         r#"
-        INSERT INTO metadata_consumers (name, implementation, config_contract, settings, enable)
-        VALUES ($1, $2, $3, $4, $5)
+        INSERT INTO metadata_consumers (name, implementation, config_contract, settings, enable,
+                                        library)
+        VALUES ($1, $2, $3, $4, $5, $6)
         RETURNING id
         "#,
         definition.name,
@@ -107,6 +128,7 @@ pub async fn insert_metadata_consumer(
         definition.config_contract,
         Value::Object(definition.settings.clone()),
         definition.enable,
+        column(library),
     )
     .fetch_one(&mut *transaction)
     .await
@@ -116,9 +138,11 @@ pub async fn insert_metadata_consumer(
     Ok(inserted)
 }
 
-/// Replaces a consumer's definition; `false` if there is none.
+/// Replaces a consumer's definition; `false` if the library has none
+/// with the id.
 pub async fn update_metadata_consumer(
     pool: &PgPool,
+    library: Library,
     id: i32,
     definition: &MetadataDefinition,
 ) -> Result<bool, SaveProviderError> {
@@ -127,7 +151,7 @@ pub async fn update_metadata_consumer(
         r#"
         UPDATE metadata_consumers
         SET name = $2, implementation = $3, config_contract = $4, settings = $5, enable = $6
-        WHERE id = $1
+        WHERE id = $1 AND library = $7
         "#,
         id,
         definition.name,
@@ -135,6 +159,7 @@ pub async fn update_metadata_consumer(
         definition.config_contract,
         Value::Object(definition.settings.clone()),
         definition.enable,
+        column(library),
     )
     .execute(&mut *transaction)
     .await
@@ -179,10 +204,18 @@ async fn set_tags(
     Ok(())
 }
 
-/// Deletes consumers; returns how many existed.
-pub async fn delete_metadata_consumers(pool: &PgPool, ids: &[i32]) -> Result<u64, sqlx::Error> {
-    let deleted = sqlx::query!("DELETE FROM metadata_consumers WHERE id = ANY($1)", ids)
-        .execute(pool)
-        .await?;
+/// Deletes the library's consumers; returns how many existed.
+pub async fn delete_metadata_consumers(
+    pool: &PgPool,
+    library: Library,
+    ids: &[i32],
+) -> Result<u64, sqlx::Error> {
+    let deleted = sqlx::query!(
+        "DELETE FROM metadata_consumers WHERE id = ANY($1) AND library = $2",
+        ids,
+        column(library)
+    )
+    .execute(pool)
+    .await?;
     Ok(deleted.rows_affected())
 }

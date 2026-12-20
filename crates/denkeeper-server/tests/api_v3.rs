@@ -161,6 +161,15 @@ const ROUTES: &[(&str, &str)] = &[
     ("post", "/api/v3/notification/test"),
     ("post", "/api/v3/notification/testall"),
     ("post", "/api/v3/notification/action/{name}"),
+    ("get", "/api/v3/metadata"),
+    ("post", "/api/v3/metadata"),
+    ("get", "/api/v3/metadata/{id}"),
+    ("put", "/api/v3/metadata/{id}"),
+    ("delete", "/api/v3/metadata/{id}"),
+    ("get", "/api/v3/metadata/schema"),
+    ("post", "/api/v3/metadata/test"),
+    ("post", "/api/v3/metadata/testall"),
+    ("post", "/api/v3/metadata/action/{name}"),
 ];
 
 struct Spec {
@@ -1791,6 +1800,122 @@ async fn connections_are_each_librarys_copy_linked(pool: PgPool) {
     let none = send(&app, "GET", "/api/v3/notification", None).await;
     spec.check("get", "/api/v3/notification", none.status, &none.body);
     assert_eq!(none.body, json!([]));
+}
+
+/// Radarr's metadata consumers are the movies' own (D148).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_metadata_consumers_are_radarrs(pool: PgPool) {
+    let app = app(pool.clone(), None);
+    let spec = Spec::load();
+    let schema = send(&app, "GET", "/api/v3/metadata/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v3/metadata/schema",
+        schema.status,
+        &schema.body,
+    );
+    let names: Vec<&str> = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|template| template["implementationName"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["Emby (Legacy)", "Kodi (XBMC) / Emby", "Roksbox", "WDTV"]
+    );
+    let kodi = &schema.body[1];
+    assert_eq!(
+        kodi["infoLink"],
+        "https://wiki.servarr.com/radarr/supported#xbmcmetadata"
+    );
+    let fields: Vec<(&str, &str)> = kodi["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| {
+            (
+                field["name"].as_str().unwrap(),
+                field["section"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("movieMetadata", "metadata"),
+            ("useMovieNfo", "metadata"),
+            ("movieMetadataLanguage", "metadata"),
+            ("movieMetadataURL", "metadata"),
+            ("addCollectionName", "metadata"),
+            ("movieImages", "image"),
+        ]
+    );
+    let language = &kodi["fields"][2];
+    assert_eq!(language["value"], 1);
+    assert_eq!(
+        language["selectOptions"][0],
+        json!({"value": -2, "name": "Original", "order": 0, "dividerAfter": true})
+    );
+
+    let listed = send(&app, "GET", "/api/v3/metadata", None).await;
+    spec.check("get", "/api/v3/metadata", listed.status, &listed.body);
+    let consumers = listed.body.as_array().unwrap();
+    assert_eq!(consumers.len(), 4, "Radarr's four, seeded");
+    assert!(consumers.iter().all(|consumer| consumer["enable"] == false));
+    let emby = consumers
+        .iter()
+        .find(|consumer| consumer["implementation"] == "MediaBrowserMetadata")
+        .unwrap();
+    assert_eq!(
+        emby["message"],
+        json!({"message": "Media Browser metadata is deprecated, support will be removed completely in v6.",
+               "type": "warning"})
+    );
+    let mut kodi = consumers
+        .iter()
+        .find(|consumer| consumer["implementation"] == "XbmcMetadata")
+        .unwrap()
+        .clone();
+    assert!(kodi.get("message").is_none());
+    let kodi_id = kodi["id"].as_i64().unwrap();
+    kodi["enable"] = json!(true);
+    for field in kodi["fields"].as_array_mut().unwrap() {
+        if field["name"] == "useMovieNfo" {
+            field["value"] = json!(true);
+        }
+    }
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/metadata/{kodi_id}"),
+        Some(kodi),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check("put", "/api/v3/metadata/{id}", saved.status, &saved.body);
+    let shown = send(&app, "GET", &format!("/api/v3/metadata/{kodi_id}"), None).await;
+    assert_eq!(shown.body["enable"], true);
+    assert_eq!(shown.body["fields"][1]["value"], true);
+
+    // The shows' consumers are apart: still off, with Sonarr's fields.
+    let shows = send(&app, "GET", "/api/v5/metadata", None).await;
+    let show_kodi = shows
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|consumer| consumer["implementation"] == "XbmcMetadata")
+        .unwrap();
+    assert_eq!(show_kodi["enable"], false);
+    assert_eq!(show_kodi["fields"][0]["name"], "seriesMetadata");
+    assert!(show_kodi["fields"][0].get("section").is_none());
+    let show_id = show_kodi["id"].as_i64().unwrap();
+    let wrong = send(&app, "GET", &format!("/api/v3/metadata/{show_id}"), None).await;
+    assert_eq!(wrong.status, StatusCode::NOT_FOUND);
+    let wrong = send(&app, "GET", &format!("/api/v5/metadata/{kodi_id}"), None).await;
+    assert_eq!(wrong.status, StatusCode::NOT_FOUND);
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

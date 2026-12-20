@@ -83,6 +83,7 @@ fn schema_of(stored: &StoredSpecification, library: Library) -> CustomFormatSpec
                         .collect()
                 }),
                 select_options_provider_action: None,
+                section: None,
                 privacy: "normal".to_owned(),
                 placeholder: None,
                 // Size's limits are doubles; Year's are ints (Radarr).

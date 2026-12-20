@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT c.id, c.name, c.implementation, c.config_contract, c.settings, c.enable,\n               coalesce(array_agg(t.tag_id ORDER BY t.tag_id) FILTER (WHERE t.tag_id IS NOT NULL),\n                        '{}') AS \"tags!\"\n        FROM metadata_consumers c\n        LEFT JOIN metadata_consumer_tags t ON t.metadata_consumer_id = c.id\n        WHERE c.id = $1\n        GROUP BY c.id\n        ",
+  "query": "\n        SELECT c.id, c.name, c.implementation, c.config_contract, c.settings, c.enable,\n               coalesce(array_agg(t.tag_id ORDER BY t.tag_id) FILTER (WHERE t.tag_id IS NOT NULL),\n                        '{}') AS \"tags!\"\n        FROM metadata_consumers c\n        LEFT JOIN metadata_consumer_tags t ON t.metadata_consumer_id = c.id\n        WHERE c.id = $1 AND c.library = $2\n        GROUP BY c.id\n        ",
   "describe": {
     "columns": [
       {
@@ -78,7 +78,8 @@
     ],
     "parameters": {
       "Left": [
-        "Int4"
+        "Int4",
+        "Text"
       ]
     },
     "nullable": [
@@ -91,5 +92,5 @@
       null
     ]
   },
-  "hash": "40797679b5d0de82c68857dc1fec3a0031265c8c7e6b8e52885aa26c51d84c5f"
+  "hash": "20c5103d83ee7d272da8a698818291914efabc374fbd13ea181f022530761e73"
 }

@@ -1048,8 +1048,9 @@ its own PR, in this order:
       `/api/v3/extrafile`).
     - 17h4b1 (D147): movie covers kept on disk and movie credits
       (`/api/v3/mediacover`, `/api/v3/credit`), which the NFOs need.
-    - 17h4b2: metadata consumers per library (linked copies, as D129 to
-      D131) and Radarr's `/api/v3/metadata`.
+    - 17h4b2 (D148): metadata consumers per library (each library's
+      own, not linked) and Radarr's `/api/v3/metadata`; its
+      `/api/v3/config/metadata` (certification country) comes in 17i.
     - 17h4b3: the consumers' movie files (Kodi NFO and images, Emby's
       `movie.xml`, Roksbox, WDTV) and the existing ones after a scan.
   - 17h5: manual import for movies; the movie naming settings and the
@@ -1058,7 +1059,8 @@ its own PR, in this order:
   its `moveFiles` a `MoveMovie` per movie), a new movie's scan and its
   `searchForMovie` (Radarr's `RefreshMovie` with `isNewMovie`), calendar
   and its iCal feed, wanted
-  (missing, cutoff unmet), collections, credits, alternative titles,
+  (missing, cutoff unmet), collections, alternative titles,
+  `/api/v3/config/metadata` (the certification country refreshes use),
   import lists and exclusions, connection events for movies, health,
   and what the two APIs share (logs, backups, system).
 - 17j: import from Radarr, like the Sonarr import (owner).

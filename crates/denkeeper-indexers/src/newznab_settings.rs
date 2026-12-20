@@ -341,7 +341,8 @@ const INDEXER_FLAGS: &[(i32, &str)] = &[
 /// Radarr's `RealLanguageFieldConverter`: every language but Unknown and
 /// Any, the special ones (negative ids) first, then by name, a divider
 /// after Original.
-fn movie_language_options() -> Vec<SelectOption> {
+#[must_use]
+pub fn movie_language_options() -> Vec<SelectOption> {
     let mut languages: Vec<MovieLanguage> = MovieLanguage::ALL
         .iter()
         .copied()

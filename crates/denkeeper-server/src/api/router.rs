@@ -9,7 +9,7 @@ use crate::api::connection_provider::{Connections, MovieConnections};
 use crate::api::download_client_provider::{DownloadClients, MovieDownloadClients};
 use crate::api::import_list_provider::ImportLists;
 use crate::api::indexer_provider::{Indexers, MovieIndexers};
-use crate::api::metadata_provider::MetadataConsumers;
+use crate::api::metadata_provider::{MetadataConsumers, MovieMetadataConsumers};
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
     api_info, api_key, auto_tagging_routes, backup_routes, blocklist_routes, calendar_feed,
@@ -70,6 +70,9 @@ fn radarr_router() -> Router<ApiState> {
     Router::new()
         .merge(provider_router::<MovieIndexers>("/api/v3/indexer"))
         .merge(provider_router::<MovieConnections>("/api/v3/notification"))
+        .merge(provider_router::<MovieMetadataConsumers>(
+            "/api/v3/metadata",
+        ))
         .merge(provider_router::<MovieDownloadClients>(
             "/api/v3/downloadclient",
         ))

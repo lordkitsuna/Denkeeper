@@ -47,11 +47,13 @@ struct Context {
 
 /// The enabled Kodi consumer's settings; `None` when it is off.
 async fn enabled_kodi(pool: &PgPool) -> Result<Option<KodiSettings>, sqlx::Error> {
-    Ok(metadata::metadata_consumers(pool)
-        .await?
-        .into_iter()
-        .find(|row| row.definition.enable && row.definition.implementation == CONSUMER)
-        .map(|row| KodiSettings::from_settings(&row.definition.settings)))
+    Ok(
+        metadata::metadata_consumers(pool, denkeeper_profiles::Library::Series)
+            .await?
+            .into_iter()
+            .find(|row| row.definition.enable && row.definition.implementation == CONSUMER)
+            .map(|row| KodiSettings::from_settings(&row.definition.settings)),
+    )
 }
 
 async fn load(pool: &PgPool, series_id: i32) -> Result<Option<Context>, sqlx::Error> {

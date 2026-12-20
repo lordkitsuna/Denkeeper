@@ -11247,12 +11247,15 @@ async fn roksbox_wdtv_and_plex_files_are_written(pool: PgPool) {
     let enable = |implementation: &'static str, on: bool| {
         let pool = pool.clone();
         async move {
-            sqlx::query("UPDATE metadata_consumers SET enable = $2 WHERE implementation = $1")
-                .bind(implementation)
-                .bind(on)
-                .execute(&pool)
-                .await
-                .unwrap();
+            sqlx::query(
+                "UPDATE metadata_consumers SET enable = $2
+                 WHERE implementation = $1 AND library = 'series'",
+            )
+            .bind(implementation)
+            .bind(on)
+            .execute(&pool)
+            .await
+            .unwrap();
         }
     };
     enable("RoksboxMetadata", true).await;

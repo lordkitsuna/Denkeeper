@@ -33,6 +33,9 @@ pub struct FieldResource {
     pub select_options: Option<Vec<SelectOptionResource>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub select_options_provider_action: Option<String>,
+    /// Radarr's, on metadata consumers' fields only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
     pub privacy: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub placeholder: Option<String>,
@@ -87,6 +90,7 @@ impl FieldResource {
             select_options_provider_action: definition
                 .select_options_provider_action
                 .map(str::to_owned),
+            section: definition.section.map(str::to_owned),
             privacy: definition.privacy.as_str().to_owned(),
             placeholder: definition.placeholder.map(str::to_owned),
             is_float: matches!(

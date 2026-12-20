@@ -3493,3 +3493,26 @@ Step 17h4b1. Radarr's `MediaCoverService` for movies, `Credits` with
   proxy, which Denkeeper doesn't have.
 - Tests: the v3, UI and Sonarr import suites' TMDB clients took images
   from TMDB itself; they now use the fake, as the v5 suite does.
+
+## D148. Metadata consumers per library (2026-12-20)
+Step 17h4b2. Radarr's `Extras/Metadata` consumers' settings and
+`MetadataController`.
+- Each consumer row has a `library` (migration 69; existing rows are
+  the shows'); names are unique per library. Unlike indexers, download
+  clients and connections (D129 to D131) the libraries' consumers aren't
+  linked: Radarr's write other files and have other settings, so nothing
+  would be shared. Radarr's four (Emby (Legacy), Kodi (XBMC) / Emby,
+  Roksbox, WDTV) are seeded off with their defaults, as Radarr's
+  `MetadataFactory` adds them.
+- Radarr's fields carry `section` (`metadata` or `image`); Sonarr's
+  don't, so it is left out there. Kodi's language select uses Radarr's
+  `RealLanguageFieldConverter` (the indexers' options, now shared).
+  Emby (Legacy) has Radarr's deprecation `message`.
+- Radarr's schema lists consumers by implementation name, and so does
+  `/api/v3/metadata/schema`. Sonarr sorts the same way, but every
+  `/api/v5/.../schema` here lists templates in each kind's own order.
+  Changing that touches every provider kind, so it is a separate change.
+- Settings > Metadata lists both libraries' consumers and edits each on
+  its own; there is still nothing to add or remove.
+- Radarr's `/api/v3/config/metadata` (the certification country) comes
+  with 17i. Writing the movies' files comes in 17h4b3.

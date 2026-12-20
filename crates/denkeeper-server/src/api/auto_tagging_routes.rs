@@ -54,6 +54,7 @@ fn schema_of(condition: &StoredCondition) -> AutoTaggingSpecificationSchema {
                     .collect()
             }),
             select_options_provider_action: None,
+            section: None,
             privacy: "normal".to_owned(),
             placeholder: None,
             is_float: false,

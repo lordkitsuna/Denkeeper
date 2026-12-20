@@ -398,7 +398,7 @@ struct Enabled {
 
 async fn enabled(pool: &PgPool) -> Result<Enabled, sqlx::Error> {
     let mut found = Enabled::default();
-    for row in metadata::metadata_consumers(pool).await? {
+    for row in metadata::metadata_consumers(pool, denkeeper_profiles::Library::Series).await? {
         let definition = row.definition;
         if !definition.enable {
             continue;
