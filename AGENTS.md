@@ -109,7 +109,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     series, episodes and quality titles as `denkeeper-organizer` inputs, and
     the series folder by the settings (D43).
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
-    `RefreshMonitoredDownloads`, `RssSync`, the search commands,
+    `RefreshMonitoredDownloads`, `RssSync` (both libraries, D140), the
+    search commands (the movies' too),
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
     `ImportSonarr`, `CheckHealth`, `ImportListSync`, `MoveSeries`,
     `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
@@ -142,7 +143,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_grab.rs` (grabbing a movie release; D135; its judge reads the
     movie's blocklist and history, D136), `movie_process.rs` (Radarr's
     `ProcessDecisions`, pending releases; D137), `movie_search_commands.rs`
-    (`MoviesSearch`; D139).
+    (`MoviesSearch`, D139; `MissingMoviesSearch`, D140), `movie_rss_sync.rs`
+    (RSS sync for movies; D140).
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
     `movie_poll.rs` (a movie client's poll; D138), `movie_failed.rs`
     (failing a movie download; D139),

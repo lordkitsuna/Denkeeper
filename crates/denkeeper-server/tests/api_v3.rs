@@ -2685,8 +2685,51 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
         "{message}"
     );
 
-    let no_movie = send(&app, "GET", "/api/v3/release", None).await;
-    assert_eq!(no_movie.status, StatusCode::BAD_REQUEST);
+    // MissingMoviesSearch: monitored movies without a file, not queued.
+    let message = denkeeper_server::movie_search::movie_search_commands::missing_movies_search(
+        &pool,
+        &command("MissingMoviesSearch", json!({})),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        message.starts_with("Completed search for 1 movies."),
+        "{message}"
+    );
+
+    // Without a movie, Radarr lists the feeds judged as RSS.
+    let feeds = send(&app, "GET", "/api/v3/release", None).await;
+    assert_eq!(feeds.status, StatusCode::OK, "{}", feeds.body);
+    spec.check("get", "/api/v3/release", feeds.status, &feeds.body);
+    let listed = feeds.body.as_array().unwrap();
+    assert!(!listed.is_empty());
+    assert!(
+        listed
+            .iter()
+            .any(|release| release["mappedMovieId"] == movie_id),
+        "{}",
+        feeds.body
+    );
+    let last = fake.requests().last().cloned().unwrap();
+    assert!(
+        last.contains("t=movie") && !last.contains("imdbid"),
+        "{last}"
+    );
+
+    // RssSync: the shows' feeds (none here) and the movies'.
+    let synced = denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap()
+        .unwrap();
+    let found: usize = synced
+        .trim_start_matches("RSS Sync Completed. Reports found: ")
+        .split(',')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(found >= listed.len(), "{synced}");
     let unknown = send(&app, "GET", "/api/v3/release?movieId=999", None).await;
     assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
     assert_eq!(unknown.body["message"], "Movie with ID 999 does not exist");

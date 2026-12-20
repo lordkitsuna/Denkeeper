@@ -3275,3 +3275,22 @@ download's redownload pushes it.
   monitored and available ones unless a user started it, least recently
   searched first, each searched by its automatic indexers and processed.
 
+## D140. RSS sync for movies and the missing movie search (2026-12-20)
+Step 17g4c.
+- One `RssSync` command and scheduled task serve both libraries, as a
+  client of either API expects: the shows' feeds, then the movies'
+  (`movie_search/movie_rss_sync.rs`, Radarr's `RssSyncService`: the
+  RSS-enabled movie indexers not backing off, their recent movie
+  releases and the movies' held releases, judged as RSS and processed).
+  The message is upstream's, with both libraries' counts added together.
+- `GET /api/v3/release` without `movieId` is Radarr's `GetRss`: the
+  feeds judged as RSS, best first, kept for a grab, nothing grabbed or
+  held, no history.
+- `MissingMoviesSearch` (Radarr's): monitored movies of a known year
+  without a file and not in the queue, searched as `MoviesSearch`
+  searches. Until movie files exist (17h) every movie has none.
+  `CutoffUnmetMoviesSearch` reads the files' qualities, so it comes with
+  17h.
+- The bulk searches load each movie's judge as they reach it, not all
+  first: a large library would hold every history in memory otherwise.
+

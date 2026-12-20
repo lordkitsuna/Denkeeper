@@ -1023,11 +1023,11 @@ its own PR, in this order:
       its specification.
     - 17g4b (D139): removing and grabbing from the queue, failed
       downloads (with `POST /api/v3/history/failed/{id}`), `MoviesSearch`.
-    - 17g4c: RSS sync for movies, the missing and cutoff unmet movie
-      searches.
+    - 17g4c (D140): RSS sync for movies, the missing movie search
+      (cutoff unmet comes with movie files in 17h).
 - 17h: importing movies: movie files placed and named by Radarr's naming
   settings, media management, rename, disk scan, extras and metadata
-  files; manual import.
+  files; manual import; `CutoffUnmetMoviesSearch` (D140).
 - 17i: the rest of `/api/v3`: calendar and its iCal feed, wanted
   (missing, cutoff unmet), collections, credits, alternative titles,
   import lists and exclusions, connection events for movies, health,

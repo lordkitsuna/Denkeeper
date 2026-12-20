@@ -27,17 +27,26 @@ use crate::movie_search::movie_specs::flag_names;
 use crate::search::grab::{GrabError, ReleaseSource};
 use crate::search::release_comparer::{Recorded, same_nzb, same_torrent};
 
-/// Searches for `movieId`. Radarr lists the RSS feeds without one; that
-/// comes with the movies' RSS sync (17g4), until then a 400.
+/// Searches for `movieId`; without one, Radarr's `GetRss`: the movie
+/// indexers' feeds judged as RSS, best first, nothing grabbed (D140).
 pub async fn search(
     State(api): State<ApiState>,
     RawQuery(raw): RawQuery,
 ) -> Result<Json<Vec<MovieReleaseResource>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
     let Some(movie_id) = query.int("movieId")? else {
-        return Err(ApiError::BadRequest(
-            "Listing the RSS feeds isn't supported yet: search with movieId".to_owned(),
-        ));
+        let mut decisions =
+            crate::movie_search::movie_rss_sync::movie_rss_releases(&api.pool).await?;
+        crate::movie_search::movie_decision::prioritize_movies(&mut decisions, chrono::Utc::now());
+        api.releases.store_movies(&decisions).await;
+        let resources = decisions
+            .iter()
+            .enumerate()
+            .map(|(weight, decision)| {
+                resource(decision, None, i32::try_from(weight).unwrap_or(i32::MAX))
+            })
+            .collect();
+        return Ok(Json(resources));
     };
     let decisions = match interactive_movie_search(&api.pool, movie_id).await {
         Ok(decisions) => decisions,

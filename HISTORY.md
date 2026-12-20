@@ -1815,3 +1815,11 @@ blocklisted from the queue, another ignored, a held release grabbed and
 then marked failed from the history (a search pushed), one removed with
 a blocklist, unknown ids, and a MoviesSearch run.
 
+## 2026-12-20: RSS sync for movies and the missing movie search
+Step 17g4c (D140). denkeeper-server: `movie_search/movie_rss_sync.rs`
+(the movie feeds and held releases judged and processed, and Radarr's
+`GetRss`), `RssSync` running it after the shows', `MissingMoviesSearch`,
+the bulk searches loading judges as they go, `GET /api/v3/release`
+without `movieId`. Tests: the missing search, the feeds listed and
+mapped to the movie, an RSS sync counting the movie feed.
+
