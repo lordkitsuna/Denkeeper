@@ -3135,6 +3135,43 @@ async fn alternative_titles_and_the_certification_country(pool: PgPool) {
         .unwrap();
     let movie = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
     assert_eq!(movie.body["certification"], "15");
+
+    // The scheduled refresh of every movie skips one fetched within 12
+    // hours; a user's fetches it (D156).
+    let fetches = || {
+        tmdb.seen()
+            .iter()
+            .filter(|seen| seen.path == format!("/movie/{MOVIE}"))
+            .count()
+    };
+    let before = fetches();
+    let mut scheduled = command("RefreshMovie", json!({}));
+    scheduled.trigger = denkeeper_db::commands::Trigger::Scheduled;
+    registry
+        .get("RefreshMovie")
+        .unwrap()
+        .start(scheduled.clone())
+        .await
+        .unwrap();
+    assert_eq!(fetches(), before, "fresh: skipped");
+    sqlx::query("UPDATE movies SET last_refreshed = now() - interval '181 days'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    registry
+        .get("RefreshMovie")
+        .unwrap()
+        .start(scheduled)
+        .await
+        .unwrap();
+    assert_eq!(fetches(), before + 1, "half a year on: fetched");
+    registry
+        .get("RefreshMovie")
+        .unwrap()
+        .start(command("RefreshMovie", json!({})))
+        .await
+        .unwrap();
+    assert_eq!(fetches(), before + 2, "a user's refresh fetches all");
 }
 
 /// The calendar, its iCal feed and the Wanted lists (D154).

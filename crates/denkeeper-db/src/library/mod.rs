@@ -67,11 +67,11 @@ pub use scene_numbering::{
 };
 pub use series::{
     ExternalProvider, MetadataProvider, NewSeries, Series, SeriesChoices, SeriesEdit,
-    SeriesMetadata, SeriesStatus, SeriesType, delete_series, delete_series_in, external_ids,
-    finish_series_move, get_series, insert_series, missing_tags, series_by_external_id,
-    series_external_id, series_id_by_slug, series_ids_by_provider, series_path_for_move,
-    set_series_choices, set_series_external_id, set_series_pending_path, set_series_tags,
-    update_series, update_series_metadata,
+    SeriesMetadata, SeriesRefreshFacts, SeriesStatus, SeriesType, delete_series, delete_series_in,
+    external_ids, finish_series_move, get_series, insert_series, missing_tags,
+    series_by_external_id, series_external_id, series_id_by_slug, series_ids_by_provider,
+    series_path_for_move, series_refresh_facts, set_series_choices, set_series_external_id,
+    set_series_pending_path, set_series_tags, update_series, update_series_metadata,
 };
 pub use tag::{
     Tag, TagChangeError, TagUsage, add_tag, delete_tag, ensure_tag, rename_tag, tag, tag_usage,

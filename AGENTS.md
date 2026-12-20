@@ -123,6 +123,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
     `ClearLog`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
+  - `src/refresh_rules.rs`: which series and movies a scheduled refresh
+    fetches (upstream's should-refresh rules; D156).
   - `src/series_adding.rs`: adding a series from TMDB details with the
     add choices, shared by `POST /api/v5/series` and the list sync.
   - `src/import_lists/`: the import list sync (D47): `list_fetch.rs`

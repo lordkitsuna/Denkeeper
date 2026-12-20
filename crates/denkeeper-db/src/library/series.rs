@@ -414,6 +414,55 @@ pub async fn series_ids_by_provider(
     .await
 }
 
+/// What upstream's `ShouldRefreshSeries` reads of a series (D156).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesRefreshFacts {
+    pub id: i32,
+    pub ended: bool,
+    pub last_refreshed: Option<DateTime<Utc>>,
+    /// The latest episode air time.
+    pub last_air_utc: Option<DateTime<Utc>>,
+    /// A regular-season episode has aired with no title yet (upstream's
+    /// `TBA` title; TMDB leaves it empty).
+    pub aired_without_title: bool,
+}
+
+/// The refresh facts of the series whose metadata comes from `provider`,
+/// by sort title as upstream's scheduled refresh goes through them.
+pub async fn series_refresh_facts(
+    pool: &PgPool,
+    provider: MetadataProvider,
+) -> Result<Vec<SeriesRefreshFacts>, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT s.id, s.status = 'ended' AS "ended!", s.last_refreshed,
+               (SELECT max(e.air_date_utc) FROM episodes e WHERE e.series_id = s.id)
+                   AS last_air_utc,
+               EXISTS (SELECT 1 FROM episodes e
+                       WHERE e.series_id = s.id AND e.display_season_number > 0
+                         AND e.air_date_utc < now()
+                         AND (e.title IS NULL OR e.title IN ('', 'TBA')))
+                   AS "aired_without_title!"
+        FROM series s
+        WHERE s.metadata_provider = $1
+        ORDER BY s.sort_title, s.id
+        "#,
+        provider as MetadataProvider,
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| SeriesRefreshFacts {
+            id: row.id,
+            ended: row.ended,
+            last_refreshed: row.last_refreshed,
+            last_air_utc: row.last_air_utc,
+            aired_without_title: row.aired_without_title,
+        })
+        .collect())
+}
+
 /// The fields `PUT /api/v5/series/{id}` may change (upstream's `ApplyChanges`
 /// minus seasons, season type and tags, which have their own functions).
 #[derive(Debug, Clone, PartialEq, Eq)]

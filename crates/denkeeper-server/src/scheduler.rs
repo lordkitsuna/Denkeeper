@@ -27,6 +27,10 @@ const TASKS: &[(&str, i32, Priority)] = &[
     // Upstream checks on events and every six hours; with checks this
     // cheap, every five minutes catches changes for notifications (D37).
     ("CheckHealth", 5, Priority::Low),
+    // Sonarr's every 12 hours and Radarr's daily; each fetches only what
+    // upstream's should-refresh rules pick (D156).
+    ("RefreshSeries", 720, Priority::Low),
+    ("RefreshMovie", 1440, Priority::Low),
     // Upstream's `ImportListSyncCommand` every 5 minutes; each list is
     // only fetched once its own minimum refresh interval passed (D47).
     ("ImportListSync", 5, Priority::Low),

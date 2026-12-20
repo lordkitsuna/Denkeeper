@@ -1435,6 +1435,43 @@ async fn a_new_series_is_searched_after_its_first_refresh(pool: PgPool) {
     );
     refresh().await;
     assert_eq!(searches().await.len(), 1, "an add searches once");
+
+    // The scheduled refresh of everything skips a series fetched within
+    // six hours; a user's fetches it (D156).
+    let fetches = || {
+        fake.seen()
+            .iter()
+            .filter(|seen| seen.path == format!("/tv/{SHOW}"))
+            .count()
+    };
+    let before = fetches();
+    let mut scheduled = command("RefreshSeries", json!({}));
+    scheduled.trigger = denkeeper_db::commands::Trigger::Scheduled;
+    registry
+        .get("RefreshSeries")
+        .unwrap()
+        .start(scheduled.clone())
+        .await
+        .unwrap();
+    assert_eq!(fetches(), before, "fresh: skipped");
+    sqlx::query("UPDATE series SET last_refreshed = now() - interval '31 days'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    registry
+        .get("RefreshSeries")
+        .unwrap()
+        .start(scheduled)
+        .await
+        .unwrap();
+    assert_eq!(fetches(), before + 1, "a month on: fetched");
+    registry
+        .get("RefreshSeries")
+        .unwrap()
+        .start(command("RefreshSeries", json!({})))
+        .await
+        .unwrap();
+    assert_eq!(fetches(), before + 2, "a user's refresh fetches all");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

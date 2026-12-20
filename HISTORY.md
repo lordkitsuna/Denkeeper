@@ -1997,3 +1997,12 @@ denkeeper-api: `MovieMetadataConfigResource`. denkeeper-server:
 country; Settings > Movies edits it. Tests: titles by movie, metadata
 id, all and id; the country read, refused, saved, and used by the next
 refresh; the settings form.
+
+## 2026-12-20: Scheduled library refreshes
+D156, a fix found during 17i4's reading. denkeeper-db:
+`series_refresh_facts`. denkeeper-server: `refresh_rules.rs` holds
+Sonarr's and Radarr's should-refresh rules; `RefreshSeries` (12 hours)
+and `RefreshMovie` (daily) are scheduled, and a scheduled refresh of
+everything fetches only what the rules pick, tagging and scanning the
+rest. Tests: the rules; a scheduled refresh skipping a fresh series and
+movie, fetching a stale one, and a user's refresh fetching all.

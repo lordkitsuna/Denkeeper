@@ -3709,3 +3709,30 @@ Step 17i3. Ported from Radarr's `AlternativeTitleController`,
   it in place of the fixed US; a movie shows the new country's
   certification and release dates after its next refresh, as in Radarr.
 - Settings > Movies gets a Movie Metadata section with the country.
+
+## D156. Scheduled library refreshes (2026-12-20)
+Found while reading Radarr's task list for 17i4: neither `RefreshSeries`
+nor `RefreshMovie` was a scheduled task, so a library was only fetched
+again when someone asked, and new episodes never showed up on their own.
+Ported from Sonarr's `TaskManager`, `RefreshSeriesService` and
+`ShouldRefreshSeries`, and Radarr's `TaskManager`,
+`RefreshMovieService` and `ShouldRefreshMovie`:
+- `RefreshSeries` runs every 12 hours and `RefreshMovie` daily, as
+  upstream. Like every new task, each is due on the first tick after
+  the upgrade.
+- A refresh of everything started by a user fetches every series or
+  movie, as upstream. A scheduled one fetches those the rules pick and
+  only tags and scans the rest (by "Rescan Series Folder after
+  Refresh", D93):
+  - a series: fetched over 30 days ago, or an aired regular episode
+    still without a title (Sonarr's `TBA`; TMDB leaves it empty);
+    else not within 6 hours of its last fetch; else anything not
+    ended, or ended with an episode aired in the last 30 days;
+  - a movie: fetched over 180 days ago; else not within 12 hours;
+    else announced or in cinemas, or released with its physical
+    release (in cinemas plus 90 days without one) in the last 30 days
+    or still to come.
+  Never fetched counts as long ago.
+- Radarr also asks its metadata server which movies changed since the
+  last run; TMDB's changes list is not used here, so the rules alone
+  decide.

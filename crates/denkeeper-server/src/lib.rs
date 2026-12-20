@@ -28,6 +28,7 @@ pub mod naming_inputs;
 pub mod notifications;
 pub mod outbound_proxy;
 pub mod ping;
+pub mod refresh_rules;
 pub mod scheduler;
 pub mod search;
 pub(crate) mod series_adding;

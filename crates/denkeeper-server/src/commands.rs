@@ -458,13 +458,32 @@ async fn refresh_movies(
                 CommandError::new(format!("Invalid RefreshMovie arguments: {error}"))
             })?;
     let mut ids = arguments.movie_ids;
+    // Every movie: a user's refresh fetches all, a scheduled one those
+    // Radarr's `ShouldRefreshMovie` picks; the rest are scanned as after a
+    // refresh (D156).
     if ids.is_empty() {
-        ids = denkeeper_db::movies::movies(pool)
+        let now = chrono::Utc::now();
+        let mut skipped = Vec::new();
+        for movie in denkeeper_db::movies::movies(pool)
             .await
             .map_err(|error| CommandError::new(format!("Could not list movies: {error}")))?
-            .iter()
-            .map(|movie| movie.id)
-            .collect();
+        {
+            if command.trigger == commands::Trigger::Manual
+                || crate::refresh_rules::should_refresh_movie(&movie, now)
+            {
+                ids.push(movie.id);
+            } else {
+                skipped.push(movie.id);
+            }
+        }
+        let rescan = crate::media_settings::media_management(pool)
+            .await
+            .is_ok_and(|media| rescan_after_refresh(&media.rescan_after_refresh, command.trigger));
+        for id in skipped.iter().filter(|_| rescan) {
+            if let Err(error) = crate::import::movie_disk_scan::scan_movie(pool, *id).await {
+                tracing::warn!(movie_id = id, %error, "movie rescan failed");
+            }
+        }
     }
     // Radarr's `CertificationCountry` (D155).
     let country = denkeeper_db::movies::movie_certification_country(pool)
@@ -764,10 +783,36 @@ async fn refresh(
         return Err(CommandError::new(NO_TMDB_KEY.to_owned()));
     };
     let mut ids = series_to_refresh(&command.body)?;
+    // Every series: a user's refresh fetches all, a scheduled one those
+    // upstream's `ShouldRefreshSeries` picks; the rest are tagged and
+    // scanned as after a refresh (D156).
+    let mut skipped = Vec::new();
     if ids.is_empty() {
-        ids = library::series_ids_by_provider(pool, MetadataProvider::Tmdb)
+        let now = chrono::Utc::now();
+        for facts in library::series_refresh_facts(pool, MetadataProvider::Tmdb)
             .await
-            .map_err(|error| CommandError::new(format!("Could not list series: {error}")))?;
+            .map_err(|error| CommandError::new(format!("Could not list series: {error}")))?
+        {
+            if command.trigger == commands::Trigger::Manual
+                || crate::refresh_rules::should_refresh_series(&facts, now)
+            {
+                ids.push(facts.id);
+            } else {
+                skipped.push(facts.id);
+            }
+        }
+    }
+    for id in &skipped {
+        tracing::debug!(series_id = id, "skipping refresh of series");
+        if let Err(error) = crate::auto_tagging::apply::apply_auto_tags(pool, &[*id]).await {
+            tracing::warn!(series_id = id, %error, "auto tags not applied");
+        }
+        let rescan = crate::media_settings::media_management(pool)
+            .await
+            .is_ok_and(|media| rescan_after_refresh(&media.rescan_after_refresh, command.trigger));
+        if rescan && let Err(error) = crate::import::disk_scan::scan_series(pool, *id).await {
+            tracing::warn!(series_id = id, %error, "series scan failed");
+        }
     }
     // One series failing doesn't stop the others; the command fails at the end
     // if any did, naming them.
