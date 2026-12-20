@@ -129,6 +129,13 @@ pub fn registry(
         let pool = move_pool.clone();
         async move { crate::import::series_folder::move_series(&pool, &command).await }
     });
+    // Radarr's `MoveMovieCommand`, queued by a movie PUT with
+    // `moveFiles=true` (D145).
+    let move_movie_pool = pool.clone();
+    registry.register("MoveMovie", disk, move |command| {
+        let pool = move_movie_pool.clone();
+        async move { crate::import::series_folder::move_movie(&pool, &command).await }
+    });
     // Upstream's `ManualImportCommand` (D63).
     let manual_pool = pool.clone();
     registry.register("ManualImport", disk, move |command| {

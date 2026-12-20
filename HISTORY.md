@@ -1875,3 +1875,12 @@ history, sizes updated, a file found in place judged and recorded), the
 `RescanMovie` command, `RefreshMovie` scanning after each refresh by
 the setting (`isNewMovie` always). Tests: the root folder guard; a size
 change, a vanished file and a file put in by hand, through the command.
+
+## 2026-12-20: Moving movie folders
+Step 17h3c (D145). Migration 66: `movies.pending_path`. denkeeper-db:
+`movie_path_for_move`, `set_movie_pending_path`, `finish_movie_move`;
+`update_movie_settings` joins the caller's transaction. denkeeper-server:
+`MoveMovie` beside `MoveSeries` in `import/series_folder.rs` (one move
+for both libraries), the movie PUT's `moveFiles`. Tests: a folder moved
+by the command after the PUT, a second move while one is pending, the
+plain path change; the move body read for either library.

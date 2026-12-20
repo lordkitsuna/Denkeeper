@@ -243,6 +243,11 @@ fn app(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
         denkeeper_db::commands::CommandFlags::default(),
         |_| async { Ok(None) },
     );
+    registry.register(
+        "MoveMovie",
+        denkeeper_db::commands::CommandFlags::default(),
+        |_| async { Ok(None) },
+    );
     let config = Config::from_sources(None, |_| None).unwrap();
     denkeeper_server::app::router(
         &config.server,
@@ -2664,6 +2669,110 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
         queue.body["records"][0]["statusMessages"][0]["messages"],
         json!(["Unable to parse download, automatic import is not possible."])
     );
+}
+
+/// A movie PUT with `moveFiles` (D145): the path changes once `MoveMovie`
+/// has moved the folder; a second move waits for the first.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_folder_is_moved(pool: PgPool) {
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let (old_root, new_root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for root in [&old_root, &new_root] {
+        let added = send(
+            &app,
+            "POST",
+            "/api/v3/rootfolder",
+            Some(json!({"path": root.path().display().to_string()})),
+        )
+        .await;
+        assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    }
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": old_root.path().display().to_string(),
+                    "monitored": true, "minimumAvailability": "announced",
+                    "addOptions": {"searchForMovie": false}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = added.body["id"].as_i64().unwrap();
+    let old_folder = std::path::PathBuf::from(added.body["path"].as_str().unwrap());
+    std::fs::create_dir_all(&old_folder).unwrap();
+    std::fs::write(old_folder.join("movie.mkv"), b"film").unwrap();
+    let new_folder = new_root.path().join("Possible Heist (2021)");
+    let mut edited = added.body.clone();
+    edited["path"] = json!(new_folder.display().to_string());
+    let put = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/movie/{movie_id}?moveFiles=true"),
+        Some(edited.clone()),
+    )
+    .await;
+    assert_eq!(put.status, StatusCode::ACCEPTED, "{}", put.body);
+    assert_eq!(
+        put.body["path"],
+        old_folder.display().to_string(),
+        "the path changes when the folder has moved"
+    );
+    let queued: (String, Value) =
+        sqlx::query_as("SELECT name, body FROM commands WHERE name = 'MoveMovie'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        queued.1["destinationPath"],
+        new_folder.display().to_string()
+    );
+
+    // A second move while the first is pending changes nothing.
+    let mut elsewhere = edited.clone();
+    elsewhere["path"] = json!(new_root.path().join("Elsewhere").display().to_string());
+    let again = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/movie/{movie_id}?moveFiles=true"),
+        Some(elsewhere),
+    )
+    .await;
+    assert_eq!(again.body["path"], old_folder.display().to_string());
+
+    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let message = registry
+        .get("MoveMovie")
+        .unwrap()
+        .start(command("MoveMovie", queued.1))
+        .await
+        .unwrap();
+    assert_eq!(message, Some(format!("Moved to {}", new_folder.display())));
+    assert!(new_folder.join("movie.mkv").exists());
+    assert!(!old_folder.exists());
+    let shown = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
+    assert_eq!(shown.body["path"], new_folder.display().to_string());
+    let pending: Option<String> = sqlx::query_scalar("SELECT pending_path FROM movies")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(pending, None);
+
+    // Without moveFiles the path changes at once.
+    let mut plain = shown.body.clone();
+    plain["path"] = json!(old_folder.display().to_string());
+    let put = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/movie/{movie_id}"),
+        Some(plain),
+    )
+    .await;
+    assert_eq!(put.body["path"], old_folder.display().to_string());
 }
 
 const MOVIE_CAPS: &str = r#"<caps><limits max="100" default="100"/><searching>

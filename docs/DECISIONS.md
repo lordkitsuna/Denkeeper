@@ -3433,3 +3433,19 @@ with `MediaFileTableCleanupService` and `RefreshMovieService.RescanMovie`.
   setting allows (shared with the shows), and always for `isNewMovie`.
   Adding a movie doesn't refresh or scan it yet (17i). Extras found by
   the scan come with 17h4.
+
+## D145. Moving movie folders (2026-12-20)
+Step 17h3c. Radarr's `MoveMovieService` (`MoveMovieCommand`) and the
+movie PUT's `moveFiles`.
+- Radarr sets the new path at once and puts the old one back when the
+  move fails (`RevertPath`). As for the shows (D49), the path changes
+  only when the folder has moved: the PUT records the destination as
+  `pending_path` (migration 66) and queues `MoveMovie` in the same
+  transaction; a PUT changing the path while a move is pending leaves it.
+  Without `moveFiles` the path changes at once, as before.
+- `MoveMovie` (`movieId`, `sourcePath`, `destinationPath`) is the
+  shows' move (`series_folder.rs`, shared): a missing or invalid source
+  only sets the path; a failed move keeps the old one and fails the
+  command with the reason.
+- `BulkMoveMovie` and the movie editor's `moveFiles` come with the movie
+  editor (17i).

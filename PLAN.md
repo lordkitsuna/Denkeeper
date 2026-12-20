@@ -1040,12 +1040,13 @@ its own PR, in this order:
       `RenameFiles` with a `movieId`).
     - 17h3b (D144): disk scan (`RescanMovie`, after refreshes): files
       added and removed.
-    - 17h3c: moving movie folders (`MoveMovie`, the movie PUT's and the
-      movie editor's `moveFiles`).
+    - 17h3c (D145): moving movie folders (`MoveMovie`, the movie PUT's
+      `moveFiles`; the movie editor's comes with the editor in 17i).
   - 17h4: extras and metadata files for movies.
   - 17h5: manual import for movies; the movie naming settings and the
     movie's file on the Movies pages.
-- 17i: the rest of `/api/v3`: a new movie's scan and its
+- 17i: the rest of `/api/v3`: the movie editor (`/api/v3/movie/editor`,
+  its `moveFiles` a `MoveMovie` per movie), a new movie's scan and its
   `searchForMovie` (Radarr's `RefreshMovie` with `isNewMovie`), calendar
   and its iCal feed, wanted
   (missing, cutoff unmet), collections, credits, alternative titles,

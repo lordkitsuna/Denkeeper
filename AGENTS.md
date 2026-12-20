@@ -114,7 +114,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
     `ImportSonarr`, `CheckHealth`, `ImportListSync`, `MoveSeries`,
     `RenameFiles` (both libraries) and `RenameMovie` (D143), `RescanMovie`
-    (D144),
+    (D144), `MoveMovie` (D145),
     `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
     `ClearLog`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
@@ -165,7 +165,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     state, run on each `GET /api/v5/health` (D36).
   - `src/import/`: `media_files.rs` (video files of a folder, samples),
     `scene_name.rs` (upstream's scene name; D43), `series_folder.rs`
-    (`MoveSeries`, deleting a deleted series' folder; D49), `recycle_bin.rs` (the recycle bin and
+    (`MoveSeries` and `MoveMovie`, D49, D145; deleting a deleted series' folder), `recycle_bin.rs` (the recycle bin and
     `CleanUpRecycleBin`; D54), `rename.rs` (rename
     previews and the rename commands; D44), `import_decision.rs` (upstream's import
     specifications per file), `transfer.rs` (hardlink or copy, move, via a

@@ -1,5 +1,6 @@
-//! A series' folder as a whole (D49): `MoveSeries` (upstream's
+//! A series' or movie's folder as a whole (D49): `MoveSeries` (upstream's
 //! `MoveSeriesService` with `DiskTransferService.TransferFolder`) and
+//! `MoveMovie` (Radarr's `MoveMovieService`; D145), and
 //! deleting it with the series (upstream's `MediaFileDeletionService` for
 //! `SeriesDeletedEvent`).
 
@@ -87,14 +88,15 @@ fn move_contents(source: &Path, destination: &Path) -> io::Result<()> {
     fs::remove_dir_all(source)
 }
 
-/// `MoveSeries`' body: `{seriesId, sourcePath, destinationPath}`.
+/// A move command's body: `{seriesId | movieId, sourcePath,
+/// destinationPath}`.
 struct MoveRequest {
-    series_id: i32,
+    id: i32,
     source: String,
     destination: String,
 }
 
-fn move_request(body: &Value) -> Option<MoveRequest> {
+fn move_request(body: &Value, id_field: &str) -> Option<MoveRequest> {
     let field = |name: &str| {
         body.as_object()?
             .iter()
@@ -102,7 +104,7 @@ fn move_request(body: &Value) -> Option<MoveRequest> {
             .map(|(_, value)| value)
     };
     Some(MoveRequest {
-        series_id: i32::try_from(field("seriesId")?.as_i64()?).ok()?,
+        id: i32::try_from(field(id_field)?.as_i64()?).ok()?,
         source: field("sourcePath")?.as_str()?.to_owned(),
         destination: field("destinationPath")?.as_str()?.to_owned(),
     })
@@ -110,6 +112,32 @@ fn move_request(body: &Value) -> Option<MoveRequest> {
 
 fn database(error: denkeeper_db::sqlx::Error) -> CommandError {
     CommandError::new(format!("Database error: {error}"))
+}
+
+/// Which library's folder a move is for.
+#[derive(Clone, Copy)]
+enum Kind {
+    Series,
+    Movie,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Series => "series",
+            Self::Movie => "movie",
+        }
+    }
+
+    /// Sets the path and clears the pending move.
+    async fn finish(self, pool: &PgPool, id: i32, path: &str) -> Result<(), CommandError> {
+        match self {
+            Self::Series => library::finish_series_move(pool, id, path).await,
+            Self::Movie => denkeeper_db::movies::finish_movie_move(pool, id, path).await,
+        }
+        .map(|_| ())
+        .map_err(database)
+    }
 }
 
 /// Upstream's `MoveSingleSeries`: moves the folder and sets the series'
@@ -120,22 +148,34 @@ fn database(error: denkeeper_db::sqlx::Error) -> CommandError {
 /// # Errors
 /// An unreadable body, the database, or the move failing.
 pub async fn move_series(pool: &PgPool, command: &Command) -> HandlerResult {
-    let request = move_request(&command.body).ok_or_else(|| {
+    let request = move_request(&command.body, "seriesId").ok_or_else(|| {
         CommandError::new("MoveSeries needs seriesId, sourcePath and destinationPath".to_owned())
     })?;
+    move_library_folder(pool, Kind::Series, request).await
+}
+
+/// Radarr's `MoveMovieCommand` (`MoveSingleMovie`; D145), as
+/// [`move_series`].
+///
+/// # Errors
+/// An unreadable body, the database, or the move failing.
+pub async fn move_movie(pool: &PgPool, command: &Command) -> HandlerResult {
+    let request = move_request(&command.body, "movieId").ok_or_else(|| {
+        CommandError::new("MoveMovie needs movieId, sourcePath and destinationPath".to_owned())
+    })?;
+    move_library_folder(pool, Kind::Movie, request).await
+}
+
+async fn move_library_folder(pool: &PgPool, kind: Kind, request: MoveRequest) -> HandlerResult {
     let MoveRequest {
-        series_id,
+        id,
         source,
         destination,
     } = request;
-    let finish = |path: String| async move {
-        library::finish_series_move(pool, series_id, &path)
-            .await
-            .map_err(database)
-    };
+    let what = kind.name();
     if !disk::is_valid_path(&source) {
-        tracing::warn!(%source, "series folder is invalid, unable to move series; move the files yourself");
-        finish(destination.clone()).await?;
+        tracing::warn!(%source, kind = what, "folder is invalid, unable to move; move the files yourself");
+        kind.finish(pool, id, &destination).await?;
         return Ok(Some(format!(
             "Path set to {destination}; the old folder was invalid"
         )));
@@ -152,22 +192,22 @@ pub async fn move_series(pool: &PgPool, command: &Command) -> HandlerResult {
     .map_err(|error| CommandError::new(format!("The move stopped: {error}")))?;
     match outcome {
         Ok(true) => {
-            finish(destination.clone()).await?;
-            tracing::info!(series_id, %source, %destination, "series moved");
+            kind.finish(pool, id, &destination).await?;
+            tracing::info!(id, kind = what, %source, %destination, "folder moved");
             Ok(Some(format!("Moved to {destination}")))
         }
         Ok(false) => {
-            tracing::warn!(series_id, %source, %destination, "series folder doesn't exist; path updated anyway");
-            finish(destination.clone()).await?;
+            tracing::warn!(id, kind = what, %source, %destination, "folder doesn't exist; path updated anyway");
+            kind.finish(pool, id, &destination).await?;
             Ok(Some(format!(
                 "{source} didn't exist; path set to {destination}"
             )))
         }
         Err(error) => {
-            tracing::error!(series_id, %source, %destination, %error, "unable to move series; move the files yourself");
-            finish(source.clone()).await?;
+            tracing::error!(id, kind = what, %source, %destination, %error, "unable to move; move the files yourself");
+            kind.finish(pool, id, &source).await?;
             Err(CommandError::new(format!(
-                "Unable to move series from '{source}' to '{destination}': {error}"
+                "Unable to move {what} from '{source}' to '{destination}': {error}"
             )))
         }
     }
@@ -314,18 +354,28 @@ mod tests {
 
     #[test]
     fn the_body_is_read_case_insensitively() {
-        let request = move_request(&serde_json::json!({
-            "SeriesId": 3, "sourcePath": "/tv/A", "DESTINATIONPATH": "/tv/B"
-        }))
+        let request = move_request(
+            &serde_json::json!({
+                "SeriesId": 3, "sourcePath": "/tv/A", "DESTINATIONPATH": "/tv/B"
+            }),
+            "seriesId",
+        )
         .expect("a full body");
         assert_eq!(
             (
-                request.series_id,
+                request.id,
                 request.source.as_str(),
                 request.destination.as_str()
             ),
             (3, "/tv/A", "/tv/B")
         );
-        assert!(move_request(&serde_json::json!({"seriesId": 3})).is_none());
+        assert!(move_request(&serde_json::json!({"seriesId": 3}), "seriesId").is_none());
+        let movie =
+            serde_json::json!({"movieId": 4, "sourcePath": "/m/A", "destinationPath": "/m/B"});
+        assert_eq!(
+            move_request(&movie, "movieId").map(|request| request.id),
+            Some(4)
+        );
+        assert!(move_request(&movie, "seriesId").is_none());
     }
 }

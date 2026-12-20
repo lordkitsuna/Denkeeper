@@ -11,6 +11,7 @@ use denkeeper_api::{
     AlternativeTitleResource, MovieCollectionResource, MovieRequest, MovieResource,
     MovieStatisticsResource, parse_minimum_availability,
 };
+use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::library;
 use denkeeper_db::movies::{self, MovieFileRow, MovieMetadata, MovieRow, NewMovie};
 use denkeeper_metadata::{DEFAULT_CERTIFICATION_COUNTRY, MovieCandidate};
@@ -688,14 +689,17 @@ pub async fn create(
 }
 
 /// 202 with the movie: the user's settings (monitored, minimum
-/// availability, profile, path, tags). The folder isn't moved
-/// (`moveFiles` waits for movie files, 17h).
+/// availability, profile, path, tags). With `moveFiles=true` a new path
+/// is where `MoveMovie` moves the folder to: the path changes when the
+/// folder has moved (D145).
 pub async fn update(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
+    RawQuery(raw): RawQuery,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
+    let move_files = Query::parse(raw.as_deref())?.bool("moveFiles", false)?;
     let request: MovieRequest = read_body(&headers, &body, "movie")?;
     let current = movies::movie(&api.pool, id)
         .await?
@@ -745,18 +749,46 @@ pub async fn update(
             "Tag {unknown} does not exist"
         )));
     }
+    let mut transaction = api.pool.begin().await?;
+    let (stored_path, pending) = movies::movie_path_for_move(&mut transaction, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let changed = disk::clean_path(&path) != disk::clean_path(&stored_path);
+    let saved_path = if pending.is_some() && changed {
+        tracing::warn!(
+            movie_id = id,
+            "movie is already being moved; path not changed"
+        );
+        stored_path.clone()
+    } else if move_files && changed {
+        movies::set_movie_pending_path(&mut transaction, id, &path).await?;
+        let command = api
+            .registry
+            .new_command(
+                "MoveMovie",
+                json!({"movieId": id, "sourcePath": stored_path, "destinationPath": path}),
+                Priority::Normal,
+                Trigger::Manual,
+            )
+            .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
+        commands::push_in(&mut transaction, &command).await?;
+        stored_path.clone()
+    } else {
+        path
+    };
     movies::update_movie_settings(
-        &api.pool,
+        &mut transaction,
         id,
         &movies::MovieSettings {
             monitored: request.monitored.unwrap_or(current.monitored),
             minimum_availability: minimum,
             quality_profile_id: profile,
-            path,
+            path: saved_path,
             tags,
         },
     )
     .await?;
+    transaction.commit().await?;
     Ok((StatusCode::ACCEPTED, Json(movie_resource(&api, id).await?)).into_response())
 }
 

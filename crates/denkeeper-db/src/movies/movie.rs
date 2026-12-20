@@ -409,11 +409,11 @@ pub struct MovieSettings {
 /// Writes a movie's settings and replaces its tags, in one transaction;
 /// `false` if the movie is gone.
 pub async fn update_movie_settings(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     id: i32,
     settings: &MovieSettings,
 ) -> Result<bool, sqlx::Error> {
-    let mut transaction = pool.begin().await?;
+    let mut transaction = sqlx::Connection::begin(connection).await?;
     let done = sqlx::query!(
         r#"
         UPDATE movies SET monitored = $2, minimum_availability = $3, quality_profile_id = $4,
@@ -455,6 +455,55 @@ pub async fn set_movie_status(pool: &PgPool, id: i32, status: &str) -> Result<()
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// The movie's path and the move in progress (`pending_path`), read under
+/// a lock on the row, so a second move waits for the first's decision.
+pub async fn movie_path_for_move(
+    connection: &mut PgConnection,
+    movie_id: i32,
+) -> Result<Option<(String, Option<String>)>, sqlx::Error> {
+    let row = sqlx::query!(
+        "SELECT path, pending_path FROM movies WHERE id = $1 FOR UPDATE",
+        movie_id
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    Ok(row.map(|row| (row.path, row.pending_path)))
+}
+
+/// Records where the movie is being moved (D145).
+pub async fn set_movie_pending_path(
+    connection: &mut PgConnection,
+    movie_id: i32,
+    pending_path: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE movies SET pending_path = $2 WHERE id = $1",
+        movie_id,
+        pending_path
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
+/// Ends a move: the movie's path becomes `path` (the new folder, or the
+/// old one when the move failed; Radarr's `RevertPath`) and nothing is
+/// pending. `false` when the movie is gone.
+pub async fn finish_movie_move(
+    pool: &PgPool,
+    movie_id: i32,
+    path: &str,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "UPDATE movies SET path = $2, pending_path = NULL WHERE id = $1",
+        movie_id,
+        path
+    )
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() > 0)
 }
 
 /// Sets whether a movie is monitored, alone (Radarr's unmonitoring of a
