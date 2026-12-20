@@ -20,7 +20,7 @@ const NAME: &str = "Sonarr TV Schedule";
 
 /// Tags by id or label, as upstream's `GetTag(string)`; unknown ones match
 /// nothing.
-async fn tag_ids(api: &ApiState, text: &str) -> Result<Vec<i32>, ApiError> {
+pub(crate) async fn tag_ids(api: &ApiState, text: &str) -> Result<Vec<i32>, ApiError> {
     let wanted: Vec<&str> = text
         .split(',')
         .map(str::trim)
@@ -104,7 +104,9 @@ pub async fn get(
             (Some(at), _) if as_all_day => (When::Day(at.date_naive()), None),
             (Some(at), _) => (
                 When::At(at),
-                Some(at + TimeDelta::minutes(i64::from(series.runtime.unwrap_or(0)))),
+                Some(When::At(
+                    at + TimeDelta::minutes(i64::from(series.runtime.unwrap_or(0))),
+                )),
             ),
             (None, Some(day)) => (When::Day(day), None),
             (None, None) => continue,

@@ -1066,11 +1066,13 @@ its own PR, in this order:
     `moveFiles` a `MoveMovie` per movie), a new movie's refresh, scan
     and `searchForMovie` (Radarr's `RefreshMovie` with `isNewMovie`);
     the shows' searches after an add, which never ran.
-  - 17i2 and on: calendar and its iCal feed, wanted (missing, cutoff
-    unmet), collections, alternative titles, `/api/v3/config/metadata`
-    (the certification country refreshes use), import lists and
-    exclusions, connection events for movies, health, and what the two
-    APIs share (logs, backups, system).
+  - 17i2 (D154): the calendar and its iCal feed, Wanted (missing,
+    cutoff unmet).
+  - 17i3 and on: collections, alternative titles,
+    `/api/v3/config/metadata` (the certification country refreshes
+    use), import lists and exclusions, connection events for movies,
+    health, what the two APIs share (logs, backups, system), and the
+    movies on the Calendar and Wanted pages.
 - 17j: import from Radarr, like the Sonarr import (owner).
 
 ## Step 18: the Sonarr UI's missing tools (D108)

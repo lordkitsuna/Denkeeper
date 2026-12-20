@@ -74,18 +74,11 @@ async fn queued_movies(pool: &PgPool) -> Result<Vec<i32>, CommandError> {
 /// A database error.
 pub async fn missing_movies_search(pool: &PgPool, command: &Command) -> HandlerResult {
     let queued = queued_movies(pool).await?;
-    let with_files: Vec<i32> = movies::movie_files(pool, None, None)
+    let mut movies: Vec<MovieRow> = movies_without_files(pool, true)
         .await
         .map_err(database)?
         .into_iter()
-        .map(|file| file.movie_id)
-        .collect();
-    let mut movies: Vec<MovieRow> = movies::movies(pool)
-        .await
-        .map_err(database)?
-        .into_iter()
-        .filter(|row| row.monitored && row.year > 0)
-        .filter(|row| !with_files.contains(&row.id) && !queued.contains(&row.id))
+        .filter(|row| !queued.contains(&row.id))
         .collect();
     movies.sort_by_key(|row| row.id);
     let searched = movies.len();
@@ -103,23 +96,63 @@ pub async fn missing_movies_search(pool: &PgPool, command: &Command) -> HandlerR
 /// A database error.
 pub async fn cutoff_unmet_movies_search(pool: &PgPool, command: &Command) -> HandlerResult {
     let queued = queued_movies(pool).await?;
-    let definitions = movies::movie_quality_definitions(pool)
-        .await
-        .map_err(database)?;
-    let profiles: Vec<QualityProfile> = movies::movie_quality_profiles(pool)
-        .await
-        .map_err(database)?
-        .iter()
-        .map(|profile| movie_profile(profile, &definitions))
-        .collect();
-    let files = movies::movie_files(pool, None, None)
-        .await
-        .map_err(database)?;
-    let mut movies: Vec<MovieRow> = movies::movies(pool)
+    let mut movies: Vec<MovieRow> = movies_below_cutoff(pool, true)
         .await
         .map_err(database)?
         .into_iter()
-        .filter(|row| row.monitored && !queued.contains(&row.id))
+        .filter(|row| !queued.contains(&row.id))
+        .collect();
+    movies.sort_by_key(|row| row.id);
+    let searched = movies.len();
+    let grabbed = search_movies(pool, movies, command.trigger == Trigger::Manual).await?;
+    Ok(Some(format!(
+        "Completed search for {searched} movies. {grabbed} reports downloaded."
+    )))
+}
+
+/// Radarr's `MoviesWithoutFiles`: the movies of a known year without a
+/// file, monitored or not as asked (Wanted > Missing and its search).
+///
+/// # Errors
+/// A database error.
+pub(crate) async fn movies_without_files(
+    pool: &PgPool,
+    monitored: bool,
+) -> Result<Vec<MovieRow>, denkeeper_db::sqlx::Error> {
+    let with_files: std::collections::HashSet<i32> = movies::movie_files(pool, None, None)
+        .await?
+        .into_iter()
+        .map(|file| file.movie_id)
+        .collect();
+    Ok(movies::movies(pool)
+        .await?
+        .into_iter()
+        .filter(|row| row.monitored == monitored && row.year > 0)
+        .filter(|row| !with_files.contains(&row.id))
+        .collect())
+}
+
+/// Radarr's `MovieCutoffService.MoviesWhereCutoffUnmet`: the movies,
+/// monitored or not as asked, whose file's quality is below their
+/// profile's cutoff (the first allowed quality when upgrades are off).
+///
+/// # Errors
+/// A database error.
+pub(crate) async fn movies_below_cutoff(
+    pool: &PgPool,
+    monitored: bool,
+) -> Result<Vec<MovieRow>, denkeeper_db::sqlx::Error> {
+    let definitions = movies::movie_quality_definitions(pool).await?;
+    let profiles: Vec<QualityProfile> = movies::movie_quality_profiles(pool)
+        .await?
+        .iter()
+        .map(|profile| movie_profile(profile, &definitions))
+        .collect();
+    let files = movies::movie_files(pool, None, None).await?;
+    Ok(movies::movies(pool)
+        .await?
+        .into_iter()
+        .filter(|row| row.monitored == monitored)
         .filter(|row| {
             let Some(file) = files.iter().find(|file| file.movie_id == row.id) else {
                 return false;
@@ -134,13 +167,7 @@ pub async fn cutoff_unmet_movies_search(pool: &PgPool, command: &Command) -> Han
             let quality = stored_quality(file.quality_id, 1, 0, false);
             profile.quality_cutoff_not_met(&as_quality_model(&quality), None)
         })
-        .collect();
-    movies.sort_by_key(|row| row.id);
-    let searched = movies.len();
-    let grabbed = search_movies(pool, movies, command.trigger == Trigger::Manual).await?;
-    Ok(Some(format!(
-        "Completed search for {searched} movies. {grabbed} reports downloaded."
-    )))
+        .collect())
 }
 
 /// Radarr's `SearchForBulkMovies`: each movie in turn, least recently

@@ -36,6 +36,7 @@ pub(crate) mod media_cover_routes;
 mod media_management_routes;
 pub(crate) mod metadata_provider;
 mod movie_blocklist_routes;
+mod movie_calendar_routes;
 mod movie_credit_routes;
 mod movie_editor_routes;
 mod movie_extra_file_routes;

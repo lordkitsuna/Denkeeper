@@ -25,8 +25,7 @@ pub(crate) struct Event<'a> {
     pub description: Option<&'a str>,
     pub category: Option<&'a str>,
     pub start: When,
-    /// Only for a moment.
-    pub end: Option<DateTime<Utc>>,
+    pub end: Option<When>,
     pub summary: &'a str,
     pub stamp: DateTime<Utc>,
 }
@@ -52,11 +51,17 @@ fn moment(when: DateTime<Utc>) -> String {
 }
 
 impl Ical {
-    /// A calendar with upstream's product id and name.
+    /// A calendar with Sonarr's product id and the name.
     pub(crate) fn new(name: &str) -> Self {
+        Self::with_product("-//sonarr.tv//Sonarr//EN", name)
+    }
+
+    /// A calendar with this product id (Radarr's is
+    /// `-//radarr.video//Radarr//EN`) and name.
+    pub(crate) fn with_product(product: &str, name: &str) -> Self {
         let mut calendar = Self { out: String::new() };
         calendar.line("BEGIN:VCALENDAR");
-        calendar.line("PRODID:-//sonarr.tv//Sonarr//EN");
+        calendar.line(&format!("PRODID:{product}"));
         calendar.line("VERSION:2.0");
         calendar.line(&format!("NAME:{}", escape(name)));
         calendar.line(&format!("X-WR-CALNAME:{}", escape(name)));
@@ -86,8 +91,12 @@ impl Ical {
         if let Some(description) = event.description.filter(|text| !text.is_empty()) {
             self.line(&format!("DESCRIPTION:{}", escape(description)));
         }
-        if let Some(end) = event.end {
-            self.line(&format!("DTEND:{}", moment(end)));
+        match event.end {
+            Some(When::At(at)) => self.line(&format!("DTEND:{}", moment(at))),
+            Some(When::Day(day)) => {
+                self.line(&format!("DTEND;VALUE=DATE:{}", day.format("%Y%m%d")))
+            }
+            None => {}
         }
         self.line(&format!("DTSTAMP:{}", moment(event.stamp)));
         let mut start = String::new();
@@ -131,7 +140,7 @@ mod tests {
             description: Some("One; two, three\nfour"),
             category: Some("Net"),
             start: When::At(stamp),
-            end: Some("2026-12-15T10:30:00Z".parse().unwrap()),
+            end: Some(When::At("2026-12-15T10:30:00Z".parse().unwrap())),
             summary: "Show - 1x02 - Title",
             stamp,
         });
@@ -141,7 +150,7 @@ mod tests {
             description: Some(&"é".repeat(60)),
             category: None,
             start: When::Day(NaiveDate::from_ymd_opt(2026, 12, 16).unwrap()),
-            end: None,
+            end: Some(When::Day(NaiveDate::from_ymd_opt(2026, 12, 16).unwrap())),
             summary: "Show - Daily",
             stamp,
         });
@@ -155,6 +164,11 @@ mod tests {
         assert!(text.contains("DTEND:20261215T103000Z\r\n"), "{text}");
         assert!(text.contains("STATUS:TENTATIVE\r\n") && text.contains("STATUS:CONFIRMED\r\n"));
         assert!(text.contains("DTSTART;VALUE=DATE:20261216\r\n"), "{text}");
+        assert!(text.contains("DTEND;VALUE=DATE:20261216\r\n"), "{text}");
+        let radarr = Ical::with_product("-//radarr.video//Radarr//EN", "Radarr Movies Calendar");
+        assert!(radarr.finish().starts_with(
+            "BEGIN:VCALENDAR\r\nPRODID:-//radarr.video//Radarr//EN\r\nVERSION:2.0\r\nNAME:Radarr Movies Calendar\r\n"
+        ));
         assert!(text.ends_with("END:VCALENDAR\r\n"));
         for line in text.split("\r\n") {
             assert!(line.len() <= 75, "{line}");

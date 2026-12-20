@@ -1978,3 +1978,12 @@ Movie page asks whether to search. Tests: the refreshes queued and run,
 one search for the movie that asked, the bulk edit, its refusals, root
 folder changes with and without moving, the bulk delete; a new series'
 missing search queued once; the search choices.
+
+## 2026-12-20: The movie calendar, its feed and Wanted
+Step 17i2 (D154). denkeeper-server: `api/movie_calendar_routes.rs`
+serves Radarr's `/api/v3/calendar`, `/feed/v3/calendar/radarr.ics`,
+`/api/v3/wanted/missing` and `/api/v3/wanted/cutoff`; the movie
+searches' missing and cutoff unmet selections are shared with them;
+`Ical` writes Radarr's product id and all-day ends. Tests: calendar
+windows by release kind, monitoring and tag; the feed's events, kinds
+and monitoring; missing and cutoff unmet pages, sorting and paging.

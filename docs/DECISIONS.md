@@ -3668,3 +3668,27 @@ and Sonarr's `SeriesScannedHandler`:
 - Commands queued this way have the unspecified trigger, as upstream's
   event handlers push them: a search after an add isn't user-invoked.
 - The Add Movie page gets "Start search for missing movie".
+
+## D154. The movie calendar, its feed and Wanted (2026-12-20)
+Step 17i2. Ported from Radarr's `CalendarController`,
+`CalendarFeedController`, `MissingController`, `CutoffController`,
+`MovieRepository.MoviesBetweenDates` and `MovieCutoffService`:
+- `GET /api/v3/calendar` lists the movies with a cinema, digital or
+  physical release from `start` to `end` (both included; today to two
+  days on by default), monitored ones unless `unmonitored`, with any of
+  `tags` (by id or label, as the shows' feed reads them). Ordered by
+  the three dates, no date first as .NET orders nullable dates.
+- `/feed/v3/calendar/radarr.ics` (and `Radarr.ics`) is the iCalendar:
+  a week back and four weeks on, Radarr's product id and name, the
+  movies in the order they were added, an all-day event per release
+  date of the `releaseTypes` asked for (by name or number; all when
+  none), its end the same day, `TENTATIVE` while announced. Radarr's
+  UID names the movie's metadata id; here a movie has one metadata, so
+  its id. Behind the API key as the shows' feed (D75).
+- `/api/v3/wanted/missing` and `/api/v3/wanted/cutoff` share the movie
+  searches' selections (D140, D141): no file and a known year; a file
+  below the profile's cutoff. Monitored ones unless `monitored=false`,
+  Radarr's six sort keys (case ignored; anything else the sort title),
+  ascending unless asked, paged. Filtered and sorted in memory as the
+  searches are: movie libraries are thousands of rows, not the shows'
+  hundreds of thousands of episodes.

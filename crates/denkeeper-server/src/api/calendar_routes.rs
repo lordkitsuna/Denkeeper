@@ -13,7 +13,7 @@ use crate::api::query::Query;
 use crate::api::wanted_routes;
 
 /// An ISO date or date-time; a bare date is its start (UTC).
-fn instant(text: &str) -> Result<DateTime<Utc>, ApiError> {
+pub(crate) fn instant(text: &str) -> Result<DateTime<Utc>, ApiError> {
     let text = text.trim();
     if let Ok(when) = text.parse::<DateTime<Utc>>() {
         return Ok(when);
