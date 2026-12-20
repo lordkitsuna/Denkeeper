@@ -979,7 +979,7 @@ its own PR, in this order:
   - 17e1 (D106): Radarr's quality parser (the title parser needs it).
   - 17e2 (D107): the movie title parser: titles, year, edition, ids,
     release group, hashes, hardcoded subs.
-  - 17e3: Radarr's languages and language parser (and the language
+  - 17e3 (D126): Radarr's languages and language parser (and the language
     half of `ParserFixture.should_not_parse_wrong_language_in_title`).
   - 17e4: matching a parsed release to a movie (stored clean titles
     switch to `clean_movie_title`).

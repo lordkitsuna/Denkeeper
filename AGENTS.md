@@ -311,7 +311,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/upstream_regex.rs`: upstream's .NET patterns on fancy-regex, with
     capture history, duplicate names, .NET numbering and extended mode.
   - `src/quality.rs`, `src/language.rs`: upstream's quality and language
-    tables; `src/movie_quality.rs`: Radarr's qualities (D100); `src/quality_parser.rs`, `src/language_parser.rs`: the parsers;
+    tables; `src/movie_quality.rs`: Radarr's qualities (D100);
+    `src/movie_language.rs`: Radarr's languages and ISO table (D126);
+    `src/quality_parser.rs`, `src/language_parser.rs`: the parsers;
+    `src/movie_language_parser.rs`: Radarr's language parser (D126);
     `src/movie_quality_parser.rs`: Radarr's quality parser (D106);
     `src/movie_title_parser.rs`: Radarr's title parser, clean titles,
     slugs, scene names; `src/movie_release_group_parser.rs`;

@@ -1,7 +1,7 @@
 //! What parsing a movie release title yields: Radarr's `ParsedMovieInfo`
-//! (GPLv3, Copyright Team Radarr). Languages come with Radarr's language
-//! parser (step 17e3).
+//! (GPLv3, Copyright Team Radarr).
 
+use crate::movie_language::MovieLanguage;
 use crate::movie_quality_parser::MovieQualityModel;
 
 /// Radarr's `ParsedMovieInfo`. Absent text values are empty strings where
@@ -33,6 +33,9 @@ pub struct ParsedMovieInfo {
     /// The subtitle tag (`KORSUB`), `Generic Hardcoded Subs` for `HC` or
     /// `SUBBED`, or `None`.
     pub hardcoded_subs: Option<String>,
+    /// Radarr's language parser's reading of the simple release title
+    /// (D126): `[Unknown]` when it names none.
+    pub languages: Vec<MovieLanguage>,
 }
 
 impl ParsedMovieInfo {

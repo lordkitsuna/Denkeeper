@@ -1644,3 +1644,14 @@ again. Unit tests for the defaults and the mapping; the UI settings test
 checks the default attributes and the saved ones on a page and on the
 sign-in page. Light, dark, gradient and colour-impaired renders were
 checked by eye in headless Chromium on a sample page.
+
+## 2026-12-19: Radarr's languages and language parser
+Step 17e3 (D126): `movie_language.rs` (Radarr's languages and ISO table,
+generated from its source) and `movie_language_parser.rs` in
+denkeeper-parser; `ParsedMovieInfo.languages`, filled by
+`parse_movie_title`; `language_parser`'s subtitle helpers shared and its
+`SubtitleTitleInfo` generic over the language. Radarr's
+`LanguageParserFixture` and `IsoLanguagesFixture` converted into
+`corpus/radarr/` and run by `tests/movie_language_parser.rs` (all 250
+cases pass); `should_not_parse_wrong_language_in_title` now asserts the
+languages, so DIFFERENCES.md no longer lists it as waiting.

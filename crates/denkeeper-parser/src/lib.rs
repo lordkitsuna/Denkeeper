@@ -4,6 +4,8 @@
 
 pub mod language;
 pub mod language_parser;
+pub mod movie_language;
+pub mod movie_language_parser;
 pub mod movie_quality;
 pub mod movie_quality_parser;
 pub mod movie_release_group_parser;

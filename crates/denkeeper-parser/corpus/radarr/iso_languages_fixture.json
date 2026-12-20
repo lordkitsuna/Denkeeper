@@ -1,0 +1,341 @@
+{
+ "source": "NzbDrone.Core.Test/ParserTests/IsoLanguagesFixture.cs",
+ "methods": {
+  "should_return_iso_language_for_English": [
+   {
+    "args": [
+     "en"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "eng"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "en-US"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "en-GB"
+    ],
+    "named": {}
+   }
+  ],
+  "unknown_or_invalid_code_should_return_null": [
+   {
+    "args": [
+     "enus"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "enusa"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "wo"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "fr-CA"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_portuguese": [
+   {
+    "args": [
+     "pt"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "por"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "pt-PT"
+    ],
+    "named": {}
+   }
+  ],
+  "should_not_return_portuguese": [
+   {
+    "args": [
+     "de-AU"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_telugu": [
+   {
+    "args": [
+     "te"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "tel"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "te-IN"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_afrikaans": [
+   {
+    "args": [
+     "af"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "afr"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "af-ZA"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_marathi": [
+   {
+    "args": [
+     "mr"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "mar"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "mr-IN"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_tagalog": [
+   {
+    "args": [
+     "tl"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "tgl"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "tl-PH"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_urdu": [
+   {
+    "args": [
+     "ur"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "urd"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "ur-PK"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_romansh": [
+   {
+    "args": [
+     "rm"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "roh"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "rm-CH"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_mongolian": [
+   {
+    "args": [
+     "mn"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "mon"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "khk"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "mvf"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "mn-Cyrl"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_bengali": [
+   {
+    "args": [
+     "bn"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "ben"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "bn-BD"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "bn-IN"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_georgian": [
+   {
+    "args": [
+     "ka"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "geo"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "kat"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "ka-GE"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_irish": [
+   {
+    "args": [
+     "ga"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "gle"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "ga-IE"
+    ],
+    "named": {}
+   }
+  ],
+  "should_return_romanian": [
+   {
+    "args": [
+     "ro"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "rum"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "ro-RO"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "mo"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "mol"
+    ],
+    "named": {}
+   }
+  ]
+ }
+}

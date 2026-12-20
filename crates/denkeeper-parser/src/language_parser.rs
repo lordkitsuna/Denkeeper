@@ -49,12 +49,13 @@ static SUBTITLE_TITLE: LazyLock<UpstreamRegex> = LazyLock::new(|| {
     )
 });
 
-/// Upstream's `SubtitleTitleInfo`.
+/// Upstream's `SubtitleTitleInfo`; `L` is the shows' [`Language`] or
+/// Radarr's movie language.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubtitleTitleInfo {
+pub struct SubtitleTitleInfo<L = Language> {
     /// Lowercase (`forced`, `sdh`, ...).
     pub language_tags: Vec<String>,
-    pub language: Language,
+    pub language: L,
     pub raw_title: Option<String>,
     pub title: Option<String>,
     /// The ` - 2` copy number after a title; 0 without one.
@@ -191,9 +192,8 @@ fn regex_languages(title: &str) -> Vec<Language> {
 #[must_use]
 pub fn parse_subtitle_language(file_name: &str) -> Language {
     let simple = file_stem(file_name);
-    if let Some(found) = SUBTITLE_LANGUAGE.captures(simple) {
-        return IsoLanguage::find(&found.value("iso_code").to_lowercase())
-            .map_or(Language::UNKNOWN, |iso| iso.language);
+    if let Some(code) = subtitle_iso_code(simple) {
+        return IsoLanguage::find(&code).map_or(Language::UNKNOWN, |iso| iso.language);
     }
     let lower = simple.to_lowercase();
     Language::ALL
@@ -220,15 +220,32 @@ pub fn parse_basic_subtitle(file_name: &str) -> SubtitleTitleInfo {
 /// without exactly one ISO code and a title.
 #[must_use]
 pub fn parse_subtitle_language_information(file_name: &str) -> SubtitleTitleInfo {
-    let simple = file_stem(file_name);
-    let Some(found) = SUBTITLE_LANGUAGE_TITLE.captures(simple) else {
-        return parse_basic_subtitle(file_name);
-    };
+    subtitle_information(file_name, |code| {
+        IsoLanguage::find(code).map_or(Language::UNKNOWN, |iso| iso.language)
+    })
+    .unwrap_or_else(|| parse_basic_subtitle(file_name))
+}
+
+/// The ISO code before a subtitle's tags, lowercase; shared with Radarr's
+/// parser, whose pattern is the same.
+pub(crate) fn subtitle_iso_code(simple_file_name: &str) -> Option<String> {
+    SUBTITLE_LANGUAGE
+        .captures(simple_file_name)
+        .map(|found| found.value("iso_code").to_lowercase())
+}
+
+/// `ParseSubtitleLanguageInformation` up to its fallback, with `language`
+/// reading the ISO code; `None` without exactly one code and a title.
+/// Radarr's is the same but for its languages.
+pub(crate) fn subtitle_information<L>(
+    file_name: &str,
+    language: impl FnOnce(&str) -> L,
+) -> Option<SubtitleTitleInfo<L>> {
+    let found = SUBTITLE_LANGUAGE_TITLE.captures(file_stem(file_name))?;
     if !found.success("title") || found.all("iso_code").len() != 1 {
-        return parse_basic_subtitle(file_name);
+        return None;
     }
-    let language = IsoLanguage::find(&found.value("iso_code").to_lowercase())
-        .map_or(Language::UNKNOWN, |iso| iso.language);
+    let language = language(&found.value("iso_code").to_lowercase());
     let mut tags: Vec<String> = Vec::new();
     for tag in found.all("tags1").into_iter().chain(found.all("tags2")) {
         let tag = tag.as_str().to_lowercase();
@@ -245,11 +262,11 @@ pub fn parse_subtitle_language_information(file_name: &str) -> SubtitleTitleInfo
         title_first: found.all("tags1").is_empty(),
     };
     update_title_and_copy_from_title(&mut info);
-    info
+    Some(info)
 }
 
 /// Splits `raw_title` into title and copy number (`Commentary - 2`).
-pub fn update_title_and_copy_from_title(info: &mut SubtitleTitleInfo) {
+pub fn update_title_and_copy_from_title<L>(info: &mut SubtitleTitleInfo<L>) {
     let Some(raw) = info.raw_title.clone() else {
         info.title = None;
         info.copy = 0;
@@ -283,7 +300,7 @@ pub fn parse_language_tags(file_name: &str) -> Vec<String> {
 }
 
 /// .NET `Path.GetFileNameWithoutExtension`.
-fn file_stem(path: &str) -> &str {
+pub(crate) fn file_stem(path: &str) -> &str {
     let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
     file.rfind('.').map_or(file, |index| &file[..index])
 }

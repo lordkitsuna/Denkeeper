@@ -6,10 +6,11 @@
 //! The order of the title patterns and of every check is upstream's and
 //! decides which reading wins, so it is kept as is. Indices taken from the
 //! simplified title and used on the release title are UTF-16 positions, as
-//! in .NET. Languages come with Radarr's language parser (step 17e3).
+//! in .NET. Languages are Radarr's language parser's (D126).
 
 use std::sync::LazyLock;
 
+use crate::movie_language_parser::parse_movie_languages;
 use crate::movie_quality::MovieQuality;
 use crate::movie_quality_parser::{
     MovieQualityModel, parse_movie_quality, parse_movie_quality_name,
@@ -200,6 +201,14 @@ pub fn parse_movie_title(title: &str, is_dir: bool) -> Option<ParsedMovieInfo> {
             result.release_group = Some(sub_group.to_owned());
         }
         result.hardcoded_subs = parse_hardcoded_subs(&title);
+        // The group stands as `RlsGrp`, so a group named like a language
+        // doesn't count as one.
+        result.languages = match result.release_group.as_deref() {
+            Some(group) if !group.trim().is_empty() => {
+                parse_movie_languages(&simple_release_title.replace(group, "RlsGrp"))
+            }
+            _ => parse_movie_languages(&simple_release_title),
+        };
         result.quality = parse_movie_quality(&title);
         if result.edition.trim().is_empty() {
             result.edition = parse_edition(&simple_release_title);
@@ -284,6 +293,7 @@ fn parse_movie_match(found: &Captures<'_>) -> Option<ParsedMovieInfo> {
         imdb_id: String::new(),
         tmdb_id: 0,
         hardcoded_subs: None,
+        languages: Vec::new(),
     })
 }
 

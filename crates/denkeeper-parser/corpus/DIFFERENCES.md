@@ -23,13 +23,6 @@ ported by hand in the matching file under `tests/`.
 |---|---|
 | `ValidateParsedEpisodeInfoFixture` | It checks a parse against a library series, so it lives with matching: `crates/denkeeper-matching/tests/matching.rs` (`specials_by_title_and_daily_rules`: a daily release matches nothing for a standard series and its episode for a daily one). Upstream's other two cases (not daily, warning logging) have no separate behaviour here. |
 
-## Waiting for a later step
-
-- Radarr's `ParserFixture.should_not_parse_wrong_language_in_title` (7
-  cases) also checks that the parsed languages are only Unknown. Radarr's
-  language parser is step 17e3; until then the cases check that each title
-  parses, and 17e3 adds the language assertion.
-
 ## Behaving differently from upstream
 
 - Radarr's `ParseMovieTitle` means to turn reversed titles (`p0801`)

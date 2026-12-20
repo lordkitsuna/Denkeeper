@@ -863,6 +863,39 @@ only".
   for unmonitored. The patterns are defined only in that mode, so the
   rules using them fall back to no image elsewhere.
 
+## D126. Radarr's languages and language parser (2026-12-19)
+Step 17e3. `movie_language.rs` in denkeeper-parser holds Radarr's
+`Language` table and ISO 639 table; `movie_language_parser.rs` ports its
+`LanguageParser`. `ParsedMovieInfo.languages` is filled as Radarr's
+`ParseMovieTitle` fills it: the simple release title with the release
+group replaced by `RlsGrp`.
+- A table of its own, as the movie qualities are (D100): Radarr's ids
+  differ from Sonarr's from 26 on (Hindi is 26, not 27; Portuguese
+  (Brazil) 30, not 33), it has languages Sonarr lacks (Bengali, Telugu,
+  Kannada, Albanian, Afrikaans, Marathi, Tagalog, Mongolian) and lacks
+  some of Sonarr's (Azerbaijani, Uzbek, Malay), and it keeps `Any` (-1).
+  Its `All` order isn't its id order (Romanian before Hindi); both are
+  copied, generated from upstream's source.
+- Radarr's ISO table carries English names (`FindByName` reads those,
+  trimmed), adds Norwegian Nynorsk, drops Flemish's duplicate `nl`
+  and gives Portuguese (Brazil) no three-letter code. Its alternate codes
+  (`cn`, `mo`) are checked before anything else, and its 639-2/B map
+  adds `khk`, `mvf` and `mol`.
+- The parser differs from the shows' in keywords, patterns and order:
+  no series-title cut, English checked first by keyword, case-sensitive
+  `EN` and `ES` (every match, not only the first), Telugu, Vietnamese,
+  Korean and Mongolian in the pattern. Upstream also checks a `dutch`
+  group its pattern lacks; that check can never succeed, so it is left
+  out. The subtitle patterns are the same as the shows', so
+  `language_parser`'s subtitle helpers are shared (its
+  `SubtitleTitleInfo` takes the language type as a parameter, the shows'
+  by default).
+- A subtitle named after a language ends-with check tries upstream's
+  whole list, `Any` included, as upstream does.
+- Radarr's `LanguageParserFixture` (199 cases) and `IsoLanguagesFixture`
+  (51) are converted into `corpus/radarr/` and all run; `ParserFixture`'s
+  `should_not_parse_wrong_language_in_title` now checks its languages.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

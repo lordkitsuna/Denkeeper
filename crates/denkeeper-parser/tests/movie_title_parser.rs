@@ -5,6 +5,7 @@
 mod corpus;
 
 use corpus::{Case, expect_eq, load, run};
+use denkeeper_parser::movie_language::MovieLanguage;
 use denkeeper_parser::movie_quality::MovieQuality;
 use denkeeper_parser::movie_release_group_parser::parse_movie_release_group;
 use denkeeper_parser::movie_title_parser::{
@@ -96,10 +97,8 @@ fn check(method: &str, case: &Case) -> Option<Check> {
         "should_parse_tmdb_id" => {
             parsed(case.str(0), false).and_then(|r| expect_eq("tmdb", r.tmdb_id, int(case, 1)))
         }
-        // Upstream checks the languages are only Unknown; Radarr's language
-        // parser is step 17e3, so this checks the title parses
-        // (corpus/DIFFERENCES.md).
-        "should_not_parse_wrong_language_in_title" => parsed(case.str(0), true).map(|_| ()),
+        "should_not_parse_wrong_language_in_title" => parsed(case.str(0), true)
+            .and_then(|r| expect_eq("languages", r.languages, vec![MovieLanguage::UNKNOWN])),
         "should_parse_hardcoded_subs" => parsed(case.str(0), false)
             .and_then(|r| expect_eq("subs", r.hardcoded_subs.as_deref(), text(case, 1))),
         "should_parse_imdb_in_title" => parsed(case.str(0), true)
