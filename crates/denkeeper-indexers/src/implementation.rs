@@ -1,5 +1,6 @@
 //! [`Implementation`]: the indexer kinds this build has, for `schema`.
 
+use denkeeper_profiles::Library;
 use denkeeper_provider::FieldDefinition;
 use denkeeper_provider::SettingsFailure;
 use serde_json::Map;
@@ -21,22 +22,32 @@ pub struct Implementation {
 }
 
 impl Implementation {
+    /// The library's fields: Sonarr's for the shows, Radarr's for the
+    /// movies (D129).
     #[must_use]
-    pub fn fields(&self) -> Vec<FieldDefinition> {
-        newznab_settings::fields(self.flavor)
+    pub fn fields(&self, library: Library) -> Vec<FieldDefinition> {
+        newznab_settings::fields(self.flavor, library)
     }
 
     /// The settings validator's failures (warnings included); empty when
     /// valid.
     #[must_use]
-    pub fn validate(&self, settings: &Map<String, Value>) -> Vec<SettingsFailure> {
-        newznab_settings::validate(self.flavor, settings)
+    pub fn validate(
+        &self,
+        library: Library,
+        settings: &Map<String, Value>,
+    ) -> Vec<SettingsFailure> {
+        newznab_settings::validate(self.flavor, library, settings)
     }
 
     #[must_use]
-    pub fn info_link(&self) -> String {
+    pub fn info_link(&self, library: Library) -> String {
+        let app = match library {
+            Library::Series => "sonarr",
+            Library::Movies => "radarr",
+        };
         format!(
-            "https://wiki.servarr.com/sonarr/supported#{}",
+            "https://wiki.servarr.com/{app}/supported#{}",
             self.implementation.to_lowercase()
         )
     }
@@ -44,7 +55,7 @@ impl Implementation {
     /// Upstream's presets (`DefaultDefinitions` with a name): name and the
     /// settings that differ from the defaults.
     #[must_use]
-    pub fn presets(&self) -> Vec<(&'static str, Map<String, Value>)> {
+    pub fn presets(&self, library: Library) -> Vec<(&'static str, Map<String, Value>)> {
         if self.flavor != Flavor::Newznab {
             return Vec::new();
         }
@@ -56,6 +67,33 @@ impl Implementation {
             }
             (name, settings)
         };
+        if library == Library::Movies {
+            // Radarr's `Newznab.DefaultDefinitions`.
+            return vec![
+                preset("DOGnzb", "https://api.dognzb.cr", json!({})),
+                preset("DrunkenSlug", "https://drunkenslug.com", json!({})),
+                preset("Nzb.su", "https://api.nzb.su", json!({})),
+                preset("NZBCat", "https://nzb.cat", json!({})),
+                preset(
+                    "NZBFinder.ws",
+                    "https://nzbfinder.ws",
+                    json!({"categories": [2030, 2040, 2045, 2050, 2060, 2070]}),
+                ),
+                preset("NZBgeek", "https://api.nzbgeek.info", json!({})),
+                preset("nzbplanet.net", "https://api.nzbplanet.net", json!({})),
+                preset("SimplyNZBs", "https://simplynzbs.com", json!({})),
+                preset(
+                    "Tabula Rasa",
+                    "https://www.tabula-rasa.pw",
+                    json!({"apiPath": "/api/v1/api"}),
+                ),
+                preset(
+                    "Usenet Crawler",
+                    "https://www.usenet-crawler.com",
+                    json!({}),
+                ),
+            ];
+        }
         vec![
             preset("DOGnzb", "https://api.dognzb.cr", json!({})),
             preset("DrunkenSlug", "https://drunkenslug.com", json!({})),

@@ -8,7 +8,7 @@ use crate::api::api_state::ApiState;
 use crate::api::connection_provider::Connections;
 use crate::api::download_client_provider::DownloadClients;
 use crate::api::import_list_provider::ImportLists;
-use crate::api::indexer_provider::Indexers;
+use crate::api::indexer_provider::{Indexers, MovieIndexers};
 use crate::api::metadata_provider::MetadataConsumers;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
@@ -66,6 +66,7 @@ fn provider_router<K: ProviderKind>(base: &str) -> Router<ApiState> {
 /// The movie routes under `/api/v3`, Radarr's API (D98, D101).
 fn radarr_router() -> Router<ApiState> {
     Router::new()
+        .merge(provider_router::<MovieIndexers>("/api/v3/indexer"))
         .route("/api/v3/system/status", routing::get(radarr_routes::status))
         .route(
             "/api/v3/command",

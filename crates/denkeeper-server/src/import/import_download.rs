@@ -108,11 +108,12 @@ async fn handle_rejected_files(
     else {
         return Ok(false);
     };
-    let fail_downloads = denkeeper_db::indexers::indexers(pool)
-        .await?
-        .into_iter()
-        .find(|row| row.definition.name == indexer)
-        .map(|row| rejected_files::fail_downloads(&row.definition.settings));
+    let fail_downloads =
+        denkeeper_db::indexers::indexers(pool, denkeeper_profiles::Library::Series)
+            .await?
+            .into_iter()
+            .find(|row| row.definition.name == indexer)
+            .map(|row| rejected_files::fail_downloads(&row.definition.settings));
     let messages = vec![StatusMessage {
         title: tracked.view.title.clone(),
         messages: vec![found.message.clone()],

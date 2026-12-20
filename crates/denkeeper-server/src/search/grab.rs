@@ -198,7 +198,13 @@ async fn check_torrent_files(
     hash: &str,
 ) -> Result<(), GrabError> {
     let decision = &request.decision;
-    let Some(indexer) = indexers::indexer(pool, decision.indexer_id).await? else {
+    let Some(indexer) = indexers::indexer(
+        pool,
+        denkeeper_profiles::Library::Series,
+        decision.indexer_id,
+    )
+    .await?
+    else {
         return Ok(());
     };
     let fail_downloads = rejected_files::fail_downloads(&indexer.definition.settings);
@@ -265,7 +271,12 @@ async fn candidate_clients(
         };
     }
     let protocol = request.decision.release.protocol.as_str();
-    let indexer = indexers::indexer(pool, request.decision.indexer_id).await?;
+    let indexer = indexers::indexer(
+        pool,
+        denkeeper_profiles::Library::Series,
+        request.decision.indexer_id,
+    )
+    .await?;
     if let Some(id) = indexer.and_then(|indexer| indexer.definition.download_client_id) {
         let chosen: Vec<DownloadClientRow> = all
             .into_iter()
@@ -340,7 +351,13 @@ async fn seed_goal(pool: &PgPool, decision: &ReleaseDecision) -> Result<SeedGoal
     if decision.release.protocol != denkeeper_indexers::DownloadProtocol::Torrent {
         return Ok(SeedGoal::default());
     }
-    let Some(row) = indexers::indexer(pool, decision.indexer_id).await? else {
+    let Some(row) = indexers::indexer(
+        pool,
+        denkeeper_profiles::Library::Series,
+        decision.indexer_id,
+    )
+    .await?
+    else {
         return Ok(SeedGoal::default());
     };
     let Ok(indexer) = client_cache::indexer(

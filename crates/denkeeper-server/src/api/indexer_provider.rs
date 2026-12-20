@@ -1,21 +1,76 @@
 //! [`Indexers`]: `/api/v5/indexer` as a provider kind (upstream's
-//! `IndexerController` and `IndexerResource`).
+//! `IndexerController` and `IndexerResource`), and [`MovieIndexers`]:
+//! Radarr's `/api/v3/indexer` (D129). Each library has its own copy of an
+//! indexer; a copy saved through either API brings its linked copy's
+//! shared fields along.
 
 use denkeeper_db::SaveProviderError;
 use denkeeper_db::downloads;
 use denkeeper_db::indexers::{self, IndexerDefinition};
 use denkeeper_db::sqlx::PgPool;
-use denkeeper_indexers::{Indexer, implementations};
+use denkeeper_indexers::{Indexer, SHARED_SETTINGS, implementations};
+use denkeeper_profiles::Library;
 use denkeeper_provider::SettingsFailure;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::provider_routes::{Definition, ProviderImplementation, ProviderKind};
+use crate::api::provider_routes::{Definition, ProviderApi, ProviderImplementation, ProviderKind};
 use crate::api::series_add::Failures;
 
-pub(crate) struct Indexers;
+/// The indexers of one library: the movies' when `MOVIES`.
+pub(crate) struct IndexerKind<const MOVIES: bool>;
+
+/// The shows' indexers, `/api/v5/indexer`.
+pub(crate) type Indexers = IndexerKind<false>;
+/// The movies' indexers, Radarr's `/api/v3/indexer`.
+pub(crate) type MovieIndexers = IndexerKind<true>;
+
+impl<const MOVIES: bool> IndexerKind<MOVIES> {
+    const LIBRARY: Library = if MOVIES {
+        Library::Movies
+    } else {
+        Library::Series
+    };
+
+    /// The other library's copy to link a new one to: same implementation,
+    /// name (ignoring case), URL, API path and key, not yet linked to a copy
+    /// here. Prowlarr adds an indexer to each app this way.
+    async fn link_for(
+        pool: &PgPool,
+        definition: &IndexerDefinition,
+    ) -> Result<Option<i32>, denkeeper_db::sqlx::Error> {
+        let other = if MOVIES {
+            Library::Series
+        } else {
+            Library::Movies
+        };
+        let here: Vec<i32> = indexers::indexers(pool, Self::LIBRARY)
+            .await?
+            .iter()
+            .map(|row| row.link_id)
+            .collect();
+        let same = |row: &IndexerDefinition, key: &str| {
+            row.settings.get(key).unwrap_or(&Value::Null)
+                == definition.settings.get(key).unwrap_or(&Value::Null)
+        };
+        Ok(indexers::indexers(pool, other)
+            .await?
+            .into_iter()
+            .find(|row| {
+                row.definition
+                    .implementation
+                    .eq_ignore_ascii_case(&definition.implementation)
+                    && row.definition.name.to_lowercase() == definition.name.to_lowercase()
+                    && ["baseUrl", "apiPath", "apiKey"]
+                        .iter()
+                        .all(|key| same(&row.definition, key))
+                    && !here.contains(&row.link_id)
+            })
+            .map(|row| row.link_id))
+    }
+}
 
 /// `IndexerResource`'s own properties.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,11 +147,16 @@ fn to_row(definition: &Definition<IndexerOptions>) -> IndexerDefinition {
     }
 }
 
-impl ProviderKind for Indexers {
+impl<const MOVIES: bool> ProviderKind for IndexerKind<MOVIES> {
     type Options = IndexerOptions;
 
     const PATH: &'static str = "indexer";
     const NOUN: &'static str = "indexer";
+    const API: ProviderApi = if MOVIES {
+        ProviderApi::V3
+    } else {
+        ProviderApi::V5
+    };
 
     fn implementations() -> Vec<ProviderImplementation> {
         implementations()
@@ -106,10 +166,10 @@ impl ProviderKind for Indexers {
                 implementation_name: implementation.implementation_name,
                 config_contract: implementation.config_contract,
                 protocol: implementation.protocol.as_str(),
-                fields: implementation.fields(),
-                info_link: implementation.info_link(),
-                presets: implementation.presets(),
-                validate: Box::new(|settings| implementation.validate(settings)),
+                fields: implementation.fields(Self::LIBRARY),
+                info_link: implementation.info_link(Self::LIBRARY),
+                presets: implementation.presets(Self::LIBRARY),
+                validate: Box::new(|settings| implementation.validate(Self::LIBRARY, settings)),
             })
             .collect()
     }
@@ -139,7 +199,12 @@ impl ProviderKind for Indexers {
             enable_interactive_search: body.enable_interactive_search,
             protocol: implementation.protocol.to_owned(),
             priority: body.priority,
-            season_search_maximum_single_episode_age: body.season_search_maximum_single_episode_age,
+            // Radarr has no season searches.
+            season_search_maximum_single_episode_age: if MOVIES {
+                0
+            } else {
+                body.season_search_maximum_single_episode_age
+            },
             download_client_id: body.download_client_id,
         })
     }
@@ -187,13 +252,14 @@ impl ProviderKind for Indexers {
     }
 
     /// `supportsRss` and `supportsSearch` come from the implementation:
-    /// both Newznab and Torznab have them.
+    /// both Newznab and Torznab have them. Radarr's resource has no
+    /// `seasonSearchMaximumSingleEpisodeAge`.
     fn options_json(
         options: &IndexerOptions,
         implementation: Option<&ProviderImplementation>,
     ) -> Map<String, Value> {
         let supported = implementation.is_some();
-        let value = json!({
+        let mut value = json!({
             "enableRss": options.enable_rss,
             "enableAutomaticSearch": options.enable_automatic_search,
             "enableInteractiveSearch": options.enable_interactive_search,
@@ -204,6 +270,9 @@ impl ProviderKind for Indexers {
             "seasonSearchMaximumSingleEpisodeAge": options.season_search_maximum_single_episode_age,
             "downloadClientId": options.download_client_id,
         });
+        if MOVIES && let Value::Object(map) = &mut value {
+            map.remove("seasonSearchMaximumSingleEpisodeAge");
+        }
         match value {
             Value::Object(map) => map,
             _ => Map::new(),
@@ -226,14 +295,16 @@ impl ProviderKind for Indexers {
             .enable_interactive_search
             .unwrap_or(options.enable_interactive_search);
         options.priority = bulk.priority.unwrap_or(options.priority);
-        options.season_search_maximum_single_episode_age = bulk
-            .season_search_maximum_single_episode_age
-            .unwrap_or(options.season_search_maximum_single_episode_age);
+        if !MOVIES {
+            options.season_search_maximum_single_episode_age = bulk
+                .season_search_maximum_single_episode_age
+                .unwrap_or(options.season_search_maximum_single_episode_age);
+        }
         Ok(())
     }
 
     async fn list(pool: &PgPool) -> Result<Vec<(i32, Definition<IndexerOptions>)>, ApiError> {
-        let rows = indexers::indexers(pool).await?;
+        let rows = indexers::indexers(pool, Self::LIBRARY).await?;
         Ok(rows
             .into_iter()
             .map(|row| (row.id, to_definition(row.definition)))
@@ -241,7 +312,7 @@ impl ProviderKind for Indexers {
     }
 
     async fn get(pool: &PgPool, id: i32) -> Result<Option<Definition<IndexerOptions>>, ApiError> {
-        Ok(indexers::indexer(pool, id)
+        Ok(indexers::indexer(pool, Self::LIBRARY, id)
             .await?
             .map(|row| to_definition(row.definition)))
     }
@@ -250,7 +321,9 @@ impl ProviderKind for Indexers {
         pool: &PgPool,
         definition: &Definition<IndexerOptions>,
     ) -> Result<i32, SaveProviderError> {
-        indexers::insert_indexer(pool, &to_row(definition)).await
+        let row = to_row(definition);
+        let link = Self::link_for(pool, &row).await?;
+        indexers::insert_indexer(pool, Self::LIBRARY, &row, link).await
     }
 
     async fn update(
@@ -258,11 +331,18 @@ impl ProviderKind for Indexers {
         id: i32,
         definition: &Definition<IndexerOptions>,
     ) -> Result<bool, SaveProviderError> {
-        indexers::update_indexer(pool, id, &to_row(definition)).await
+        indexers::update_indexer(
+            pool,
+            Self::LIBRARY,
+            id,
+            &to_row(definition),
+            SHARED_SETTINGS,
+        )
+        .await
     }
 
     async fn delete(pool: &PgPool, ids: &[i32]) -> Result<(), ApiError> {
-        indexers::delete_indexers(pool, ids).await?;
+        indexers::delete_indexers(pool, Self::LIBRARY, ids).await?;
         Ok(())
     }
 

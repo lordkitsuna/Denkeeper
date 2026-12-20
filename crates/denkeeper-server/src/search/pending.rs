@@ -339,7 +339,7 @@ pub async fn grab_now(pool: &PgPool, pending: &PendingRelease) -> Result<(), Gra
 
     let source = match pending.indexer_id {
         Some(indexer_id) => Source::of(
-            &denkeeper_db::indexers::indexer(pool, indexer_id)
+            &denkeeper_db::indexers::indexer(pool, denkeeper_profiles::Library::Series, indexer_id)
                 .await?
                 .ok_or_else(|| {
                     GrabNowError::Unavailable("the release's indexer no longer exists".to_owned())

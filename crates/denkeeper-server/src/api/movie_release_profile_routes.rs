@@ -63,10 +63,10 @@ async fn validate(
             "'Must not contain' should not contain whitespaces or an empty string",
         ));
     }
-    // The indexers are shared until 17f gives each library its view.
+    // The movies' own indexers (D129).
     if request.enabled
         && request.indexer_id != 0
-        && !indexers::indexers(&api.pool)
+        && !indexers::indexers(&api.pool, denkeeper_profiles::Library::Movies)
             .await?
             .iter()
             .any(|indexer| indexer.id == request.indexer_id)

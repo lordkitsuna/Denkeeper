@@ -547,6 +547,7 @@ dependencies = [
  "chrono",
  "denkeeper-http",
  "denkeeper-parser",
+ "denkeeper-profiles",
  "denkeeper-provider",
  "reqwest",
  "roxmltree",

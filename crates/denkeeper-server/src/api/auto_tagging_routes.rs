@@ -49,6 +49,7 @@ fn schema_of(condition: &StoredCondition) -> AutoTaggingSpecificationSchema {
                         name: name.clone(),
                         order: *order,
                         hint: None,
+                        divider_after: None,
                     })
                     .collect()
             }),

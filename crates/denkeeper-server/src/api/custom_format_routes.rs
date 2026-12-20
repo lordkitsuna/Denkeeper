@@ -78,6 +78,7 @@ fn schema_of(stored: &StoredSpecification, library: Library) -> CustomFormatSpec
                             // and hint their value; the rest order by value.
                             order: if release_type || converter { 0 } else { *value },
                             hint: (release_type && *value > 0).then(|| format!("({value})")),
+                            divider_after: None,
                         })
                         .collect()
                 }),

@@ -17,7 +17,7 @@ pub use implementation::{Implementation, find_implementation, implementations};
 pub use indexer_error::IndexerError;
 pub use newznab_capabilities::{Capabilities, Category, parse_capabilities};
 pub use newznab_indexer::{Indexer, SearchMemo, page_size};
-pub use newznab_settings::{Flavor, NewznabSettings};
+pub use newznab_settings::{Flavor, NewznabSettings, SHARED_SETTINGS};
 pub use release_info::{DownloadProtocol, IndexerFlags, ReleaseInfo};
 pub use request_generator::{PagedRequest, RequestChain, recent_requests, search_requests};
 pub use rss_parser::parse_feed;

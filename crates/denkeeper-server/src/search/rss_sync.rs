@@ -28,7 +28,9 @@ pub async fn rss_sync(pool: &PgPool) -> HandlerResult {
     // Upstream: the held releases are judged again with the feeds (D38).
     let available = crate::search::indexer_health::available(
         pool,
-        indexers::indexers(pool).await.map_err(database)?,
+        indexers::indexers(pool, denkeeper_profiles::Library::Series)
+            .await
+            .map_err(database)?,
     )
     .await;
     releases.extend(
@@ -103,7 +105,7 @@ async fn fetch_feeds(
     pool: &PgPool,
 ) -> Result<Vec<(Source, ReleaseInfo)>, denkeeper_db::sqlx::Error> {
     let mut tasks = JoinSet::new();
-    let enabled = indexers::indexers(pool)
+    let enabled = indexers::indexers(pool, denkeeper_profiles::Library::Series)
         .await?
         .into_iter()
         .filter(|row| row.definition.enable_rss)

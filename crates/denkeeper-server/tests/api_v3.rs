@@ -90,6 +90,17 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v3/releaseprofile/{id}"),
     ("put", "/api/v3/releaseprofile/{id}"),
     ("delete", "/api/v3/releaseprofile/{id}"),
+    ("get", "/api/v3/indexer"),
+    ("post", "/api/v3/indexer"),
+    ("get", "/api/v3/indexer/{id}"),
+    ("put", "/api/v3/indexer/{id}"),
+    ("delete", "/api/v3/indexer/{id}"),
+    ("put", "/api/v3/indexer/bulk"),
+    ("delete", "/api/v3/indexer/bulk"),
+    ("get", "/api/v3/indexer/schema"),
+    ("post", "/api/v3/indexer/test"),
+    ("post", "/api/v3/indexer/testall"),
+    ("post", "/api/v3/indexer/action/{name}"),
 ];
 
 struct Spec {
@@ -1112,4 +1123,231 @@ async fn movie_delay_and_release_profiles_are_their_own(pool: PgPool) {
     assert_eq!(deleted.status, StatusCode::OK);
     let left = send(&app, "GET", "/api/v3/delayprofile", None).await.body;
     assert_eq!(order_of(&left, first_id), 1);
+}
+
+/// The value of the field `name` in a provider resource.
+fn field(resource: &Value, name: &str) -> Value {
+    resource["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field| field["name"] == name)
+        .map_or(Value::Null, |field| field["value"].clone())
+}
+
+/// A disabled Torznab indexer (so saving doesn't test it) on a closed port.
+fn torznab(name: &str, categories: Value) -> Value {
+    json!({
+        "name": name, "implementation": "Torznab", "configContract": "TorznabSettings",
+        "enableRss": false, "enableAutomaticSearch": false, "enableInteractiveSearch": false,
+        "priority": 25, "downloadClientId": 0, "tags": [],
+        "fields": [
+            {"name": "baseUrl", "value": "http://127.0.0.1:1/7/"},
+            {"name": "apiPath", "value": "/api"},
+            {"name": "apiKey", "value": "abc123"},
+            {"name": "categories", "value": categories},
+        ]
+    })
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn indexers_are_each_librarys_copy_linked(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool, None);
+
+    // Radarr's fields, presets and info link.
+    let schema = send(&app, "GET", "/api/v3/indexer/schema", None).await;
+    spec.check("get", "/api/v3/indexer/schema", schema.status, &schema.body);
+    let newznab = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|template| template["implementation"] == "Newznab")
+        .unwrap();
+    assert_eq!(
+        newznab["infoLink"],
+        "https://wiki.servarr.com/radarr/supported#newznab"
+    );
+    assert_eq!(
+        field(newznab, "categories"),
+        json!([2000, 2010, 2020, 2030, 2040, 2045, 2050, 2060])
+    );
+    assert_eq!(field(newznab, "removeYear"), json!(false));
+    assert_eq!(newznab.get("seasonSearchMaximumSingleEpisodeAge"), None);
+    assert!(
+        newznab["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|field| field["name"] != "animeCategories")
+    );
+    assert_eq!(newznab["presets"].as_array().unwrap().len(), 10);
+    let languages = newznab["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field| field["name"] == "multiLanguages")
+        .unwrap();
+    assert_eq!(languages["selectOptions"][0]["name"], "Original");
+    assert_eq!(languages["selectOptions"][0]["dividerAfter"], true);
+    assert_eq!(languages["selectOptions"][1]["dividerAfter"], false);
+    let shows_schema = send(&app, "GET", "/api/v5/indexer/schema", None).await;
+    let shows_languages = shows_schema.body[0]["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field| field["name"] == "multiLanguages")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        shows_languages["selectOptions"][0].get("dividerAfter"),
+        None,
+        "v5 has none"
+    );
+
+    // A movie indexer is the movies' only.
+    let movies = send(
+        &app,
+        "POST",
+        "/api/v3/indexer",
+        Some(torznab("Tracker", json!([2000]))),
+    )
+    .await;
+    assert_eq!(movies.status, StatusCode::CREATED, "{}", movies.body);
+    spec.check("post", "/api/v3/indexer", movies.status, &movies.body);
+    let movie_id = movies.body["id"].as_i64().unwrap();
+    assert_eq!(
+        movies.location.as_deref(),
+        Some(format!("/api/v3/indexer/{movie_id}").as_str())
+    );
+    assert_eq!(field(&movies.body, "requiredFlags"), json!([]));
+    let shows = send(&app, "GET", "/api/v5/indexer", None).await;
+    assert_eq!(shows.body, json!([]));
+    let wrong = send(&app, "GET", &format!("/api/v5/indexer/{movie_id}"), None).await;
+    assert_eq!(wrong.status, StatusCode::NOT_FOUND);
+
+    // The same indexer added to the shows (as Prowlarr adds it to each
+    // app) links to it; the name is unique per library only.
+    let mut show_body = torznab("Tracker", json!([5030]));
+    show_body["seasonSearchMaximumSingleEpisodeAge"] = json!(7);
+    let show = send(&app, "POST", "/api/v5/indexer", Some(show_body)).await;
+    assert_eq!(show.status, StatusCode::CREATED, "{}", show.body);
+    let show_id = show.body["id"].as_i64().unwrap();
+    assert_ne!(show_id, movie_id);
+    let duplicate = send(
+        &app,
+        "POST",
+        "/api/v3/indexer",
+        Some(torznab("tracker", json!([2000]))),
+    )
+    .await;
+    assert_eq!(duplicate.status, StatusCode::BAD_REQUEST);
+    assert_eq!(duplicate.body[0]["errorMessage"], "Should be unique");
+
+    // A change to the shared fields reaches the other copy; categories and
+    // the shows' own fields stay.
+    let mut edited = movies.body.clone();
+    edited["name"] = json!("Tracker 2");
+    edited["priority"] = json!(10);
+    for field in edited["fields"].as_array_mut().unwrap() {
+        match field["name"].as_str().unwrap() {
+            "baseUrl" => field["value"] = json!("http://127.0.0.1:1/8/"),
+            "categories" => field["value"] = json!([2000, 2040]),
+            _ => {}
+        }
+    }
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/indexer/{movie_id}"),
+        Some(edited),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check("put", "/api/v3/indexer/{id}", saved.status, &saved.body);
+    let show = send(&app, "GET", &format!("/api/v5/indexer/{show_id}"), None).await;
+    assert_eq!(show.body["name"], "Tracker 2");
+    assert_eq!(show.body["priority"], 10);
+    assert_eq!(field(&show.body, "baseUrl"), "http://127.0.0.1:1/8/");
+    assert_eq!(field(&show.body, "categories"), json!([5030]));
+    assert_eq!(show.body["seasonSearchMaximumSingleEpisodeAge"], 7);
+    let mut back = show.body.clone();
+    back["enableRss"] = json!(false);
+    back["priority"] = json!(30);
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/indexer/{show_id}"),
+        Some(back),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let movie = send(&app, "GET", &format!("/api/v3/indexer/{movie_id}"), None).await;
+    spec.check("get", "/api/v3/indexer/{id}", movie.status, &movie.body);
+    assert_eq!(movie.body["priority"], 30);
+    assert_eq!(field(&movie.body, "categories"), json!([2000, 2040]));
+
+    // A release profile picks among the movies' indexers.
+    let profile = |indexer: i64| json!({"name": "Only here", "enabled": true, "required": ["x"], "ignored": [], "indexerId": indexer, "tags": []});
+    let refused = send(
+        &app,
+        "POST",
+        "/api/v3/releaseprofile",
+        Some(profile(show_id)),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused.body[0]["errorMessage"], "Indexer does not exist");
+    let taken = send(
+        &app,
+        "POST",
+        "/api/v3/releaseprofile",
+        Some(profile(movie_id)),
+    )
+    .await;
+    assert_eq!(taken.status, StatusCode::CREATED, "{}", taken.body);
+
+    // Radarr's validator and options: categories required; forceTest lets
+    // the settings' warnings through, so the test itself then fails.
+    let mut empty = torznab("Other", json!([]));
+    empty["enableRss"] = json!(true);
+    let refused = send(&app, "POST", "/api/v3/indexer/test", Some(empty)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused.body[0]["errorMessage"],
+        "'Categories' must be provided"
+    );
+    let mut warned = torznab("Other", json!([2000]));
+    warned["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "seedCriteria.seedRatio", "value": 0}));
+    let refused = send(&app, "POST", "/api/v3/indexer/test", Some(warned.clone())).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused.body[0]["propertyName"], "SeedCriteria.SeedRatio");
+    assert_eq!(refused.body[0]["severity"], "warning");
+    let forced = send(
+        &app,
+        "POST",
+        "/api/v3/indexer/test?forceTest=true",
+        Some(warned),
+    )
+    .await;
+    assert_eq!(forced.status, StatusCode::BAD_REQUEST);
+    assert_ne!(
+        forced.body[0]["propertyName"], "SeedCriteria.SeedRatio",
+        "{}",
+        forced.body
+    );
+
+    // Deleting a copy leaves the other library's; v3 answers 200 `{}`.
+    let deleted = send(&app, "DELETE", &format!("/api/v3/indexer/{movie_id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert_eq!(deleted.body, json!({}));
+    let left = send(&app, "GET", "/api/v5/indexer", None).await;
+    assert_eq!(left.body.as_array().unwrap().len(), 1);
+    let none = send(&app, "GET", "/api/v3/indexer", None).await;
+    spec.check("get", "/api/v3/indexer", none.status, &none.body);
+    assert_eq!(none.body, json!([]));
 }

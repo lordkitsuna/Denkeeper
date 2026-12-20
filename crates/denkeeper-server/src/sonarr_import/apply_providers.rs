@@ -89,9 +89,11 @@ pub async fn apply_providers(
         else {
             continue;
         };
-        let settings = match settings(indexer, &implementation.fields(), |settings| {
-            implementation.validate(settings)
-        }) {
+        let settings = match settings(
+            indexer,
+            &implementation.fields(denkeeper_profiles::Library::Series),
+            |settings| implementation.validate(denkeeper_profiles::Library::Series, settings),
+        ) {
             Ok(settings) => settings,
             Err(reason) => {
                 log.failed(format!("indexer {}: {reason}", indexer.name));
@@ -127,7 +129,9 @@ pub async fn apply_providers(
             download_client_id,
             tags: tags(indexer, ids),
         };
-        match indexers::insert_indexer(pool, &definition).await {
+        match indexers::insert_indexer(pool, denkeeper_profiles::Library::Series, &definition, None)
+            .await
+        {
             Ok(id) => {
                 indexer_ids.insert(indexer.id, id);
                 log.done(format!("Indexer {} added", indexer.name));
@@ -136,7 +140,7 @@ pub async fn apply_providers(
         }
     }
     // Release profiles may name an indexer Denkeeper already had.
-    for row in indexers::indexers(pool).await? {
+    for row in indexers::indexers(pool, denkeeper_profiles::Library::Series).await? {
         if let Some(indexer) = data
             .indexers
             .iter()

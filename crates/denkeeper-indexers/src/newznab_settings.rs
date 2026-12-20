@@ -1,7 +1,10 @@
-//! Newznab and Torznab settings: the fields, upstream's validators, and the
-//! settings read from stored field values.
+//! Newznab and Torznab settings: the fields, upstream's validators (the
+//! shows' from Sonarr, the movies' from Radarr; D129), and the settings
+//! read from stored field values.
 
 use denkeeper_parser::language::Language;
+use denkeeper_parser::movie_language::MovieLanguage;
+use denkeeper_profiles::Library;
 use denkeeper_provider::FieldDefinition;
 use denkeeper_provider::FieldType;
 use denkeeper_provider::Privacy;
@@ -20,6 +23,32 @@ pub enum Flavor {
     Newznab,
     Torznab,
 }
+
+/// Settings a linked copy in the other library shares (D129): how to reach
+/// the indexer and what it is, not what to search it for.
+pub const SHARED_SETTINGS: &[&str] = &[
+    "baseUrl",
+    "apiPath",
+    "apiKey",
+    "additionalParameters",
+    "multiLanguages",
+    "failDownloads",
+    "minimumSeeders",
+    "seedCriteria.seedRatio",
+    "seedCriteria.seedTime",
+    "rejectBlocklistedTorrentHashesWhileGrabbing",
+];
+
+/// Radarr's hosts that need an API key (Newznab only).
+const RADARR_API_KEY_HOSTS: &[&str] = &[
+    "nzbs.org",
+    "nzb.su",
+    "dognzb.cr",
+    "nzbplanet.net",
+    "nzbid.org",
+    "nzbndx.com",
+    "nzbindex.in",
+];
 
 /// Hosts upstream requires an API key for (Newznab only).
 const API_KEY_HOSTS: &[&str] = &[
@@ -83,7 +112,7 @@ impl NewznabSettings {
         stored: &Map<String, Value>,
     ) -> Result<Self, serde_json::Error> {
         let mut full = Map::new();
-        for definition in fields(flavor) {
+        for definition in fields(flavor, Library::Series) {
             let value = stored
                 .get(definition.name)
                 .cloned()
@@ -102,7 +131,10 @@ impl NewznabSettings {
 }
 
 /// The fields in upstream's order, English labels and help text.
-pub(crate) fn fields(flavor: Flavor) -> Vec<FieldDefinition> {
+pub(crate) fn fields(flavor: Flavor, library: Library) -> Vec<FieldDefinition> {
+    if library == Library::Movies {
+        return radarr_fields(flavor);
+    }
     let fail_default = match flavor {
         Flavor::Newznab => json!([]),
         Flavor::Torznab => json!([0, 1]),
@@ -201,6 +233,114 @@ pub(crate) fn fields(flavor: Flavor) -> Vec<FieldDefinition> {
     fields
 }
 
+/// Radarr's `NewznabSettings` and `TorznabSettings` fields.
+fn radarr_fields(flavor: Flavor) -> Vec<FieldDefinition> {
+    let mut fields = vec![
+        FieldDefinition::new("baseUrl", "URL", FieldType::Textbox, ValueKind::Text, Value::Null),
+        FieldDefinition::new("apiPath", "API Path", FieldType::Textbox, ValueKind::Text, json!("/api"))
+            .with_help_text("Path to the api, usually /api")
+            .advanced(),
+        FieldDefinition::new("apiKey", "API Key", FieldType::Textbox, ValueKind::Text, Value::Null)
+            .with_privacy(Privacy::ApiKey),
+        FieldDefinition::new(
+            "categories",
+            "Categories",
+            FieldType::Select,
+            ValueKind::IntegerList,
+            json!([2000, 2010, 2020, 2030, 2040, 2045, 2050, 2060]),
+        )
+        .with_help_text("Drop down list, at least one category must be selected.")
+        .with_options_action("newznabCategories"),
+        FieldDefinition::new("additionalParameters", "Additional Parameters", FieldType::Textbox, ValueKind::Text, Value::Null)
+            .with_help_text("Additional Newznab parameters")
+            .advanced(),
+        FieldDefinition::new("multiLanguages", "Multi Languages", FieldType::Select, ValueKind::IntegerList, json!([]))
+            .with_help_text("What languages are normally in a multi release on this indexer?")
+            .with_select_options(movie_language_options())
+            .advanced(),
+        FieldDefinition::new("failDownloads", "Fail Downloads", FieldType::Select, ValueKind::IntegerList, json!([]))
+            .with_help_text("While processing completed downloads Denkeeper will treat these selected filetypes as failed downloads.")
+            .with_select_options(vec![
+                SelectOption::labelled(0, "Executables", 7),
+                SelectOption::labelled(1, "Potentially Dangerous", 10),
+            ])
+            .advanced(),
+        FieldDefinition::new("removeYear", "Remove year from search query", FieldType::Checkbox, ValueKind::Bool, json!(false))
+            .with_help_text("Should Denkeeper remove the year after the title when searching this indexer?")
+            .advanced(),
+    ];
+    if flavor == Flavor::Torznab {
+        fields.extend([
+            FieldDefinition::new("minimumSeeders", "Minimum Seeders", FieldType::Number, ValueKind::Integer, json!(1))
+                .with_help_text("Minimum number of seeders required.")
+                .advanced(),
+            FieldDefinition::new("seedCriteria.seedRatio", "Seed Ratio", FieldType::Number, ValueKind::OptionalFloat, Value::Null)
+                .with_help_text("The ratio a torrent should reach before stopping, empty uses the download client's default. Ratio should be at least 1.0 and follow the indexers rules"),
+            FieldDefinition::new("seedCriteria.seedTime", "Seed Time", FieldType::Number, ValueKind::OptionalInteger, Value::Null)
+                .with_unit("minutes")
+                .with_help_text("The time a torrent should be seeded before stopping, empty uses the download client's default")
+                .advanced(),
+            FieldDefinition::new(
+                "rejectBlocklistedTorrentHashesWhileGrabbing",
+                "Reject Blocklisted Torrent Hashes While Grabbing",
+                FieldType::Checkbox,
+                ValueKind::Bool,
+                json!(false),
+            )
+            .with_help_text("If a torrent is blocked by hash it may not properly be rejected during RSS/Search for some indexers, enabling this will allow it to be rejected after the torrent is grabbed, but before it is sent to the client.")
+            .advanced(),
+            FieldDefinition::new("requiredFlags", "Required Flags", FieldType::Select, ValueKind::IntegerList, json!([]))
+                .with_help_text("Select which indexer flags should be mandatory. Leave blank to use with all flags.")
+                .with_help_link("https://wiki.servarr.com/radarr/settings#indexer-flags")
+                .with_select_options(
+                    INDEXER_FLAGS
+                        .iter()
+                        .map(|(value, name)| SelectOption::new(*value, name))
+                        .collect(),
+                )
+                .advanced(),
+        ]);
+    }
+    fields
+}
+
+/// Radarr's `IndexerFlags`, names with `_` as a space, as its schema lists
+/// an enum without `FieldOption`s.
+const INDEXER_FLAGS: &[(i32, &str)] = &[
+    (1, "G Freeleech"),
+    (2, "G Halfleech"),
+    (4, "G DoubleUpload"),
+    (8, "PTP Golden"),
+    (16, "PTP Approved"),
+    (32, "G Internal"),
+    (64, "AHD Internal"),
+    (128, "G Scene"),
+    (1024, "AHD UserRelease"),
+    (2048, "Nuked"),
+];
+
+/// Radarr's `RealLanguageFieldConverter`: every language but Unknown and
+/// Any, the special ones (negative ids) first, then by name, a divider
+/// after Original.
+fn movie_language_options() -> Vec<SelectOption> {
+    let mut languages: Vec<MovieLanguage> = MovieLanguage::ALL
+        .iter()
+        .copied()
+        .filter(|language| *language != MovieLanguage::UNKNOWN && *language != MovieLanguage::ANY)
+        .collect();
+    languages.sort_by(|a, b| (a.id > 0).cmp(&(b.id > 0)).then(a.name.cmp(b.name)));
+    languages
+        .iter()
+        .map(|language| SelectOption {
+            value: language.id,
+            name: language.name.to_owned(),
+            order: 0,
+            hint: None,
+            divider_after: *language == MovieLanguage::ORIGINAL,
+        })
+        .collect()
+}
+
 /// Upstream's `RealLanguageFieldConverter`: every language but Unknown, the
 /// special ones (negative ids) first, then by name.
 fn language_options() -> Vec<SelectOption> {
@@ -217,13 +357,18 @@ fn language_options() -> Vec<SelectOption> {
             name: language.name.to_owned(),
             order: 0,
             hint: None,
+            divider_after: false,
         })
         .collect()
 }
 
 /// Upstream's `NewznabSettingsValidator` / `TorznabSettingsValidator` with
-/// FluentValidation's messages.
-pub(crate) fn validate(flavor: Flavor, stored: &Map<String, Value>) -> Vec<SettingsFailure> {
+/// FluentValidation's messages; Radarr's for the movies.
+pub(crate) fn validate(
+    flavor: Flavor,
+    library: Library,
+    stored: &Map<String, Value>,
+) -> Vec<SettingsFailure> {
     let mut failures = Vec::new();
     let text = |name: &str| stored.get(name).and_then(Value::as_str);
     let list_empty = |name: &str| {
@@ -232,7 +377,16 @@ pub(crate) fn validate(flavor: Flavor, stored: &Map<String, Value>) -> Vec<Setti
             .and_then(Value::as_array)
             .is_none_or(Vec::is_empty)
     };
-    if list_empty("categories") && list_empty("animeCategories") {
+    if library == Library::Movies {
+        if list_empty("categories") {
+            failures.push(SettingsFailure::new(
+                "",
+                "'Categories' must be provided".to_owned(),
+                Value::Null,
+                "",
+            ));
+        }
+    } else if list_empty("categories") && list_empty("animeCategories") {
         failures.push(SettingsFailure::new(
             "",
             "Either 'Categories' or 'Anime Categories' must be provided".to_owned(),
@@ -287,7 +441,11 @@ pub(crate) fn validate(flavor: Flavor, stored: &Map<String, Value>) -> Vec<Setti
     let needs_key = flavor == Flavor::Newznab
         && base_url.is_some_and(|url| {
             let lower = url.to_lowercase();
-            API_KEY_HOSTS.iter().any(|host| lower.contains(host))
+            let hosts = match library {
+                Library::Series => API_KEY_HOSTS,
+                Library::Movies => RADARR_API_KEY_HOSTS,
+            };
+            hosts.iter().any(|host| lower.contains(host))
         });
     if needs_key && text("apiKey").is_none_or(|key| key.trim().is_empty()) {
         failures.push(SettingsFailure::new(
@@ -363,9 +521,9 @@ mod tests {
             json!({"baseUrl": "http://localhost:9117/", "apiPath": "/api", "categories": [5000]}),
         );
         assert!(
-            validate(Flavor::Torznab, &ok).is_empty(),
+            validate(Flavor::Torznab, Library::Series, &ok).is_empty(),
             "{:?}",
-            validate(Flavor::Torznab, &ok)
+            validate(Flavor::Torznab, Library::Series, &ok)
         );
     }
 
@@ -379,7 +537,7 @@ mod tests {
             "additionalParameters": "nothing",
             "seedCriteria.seedRatio": 0.0,
         }));
-        let failures = validate(Flavor::Torznab, &bad);
+        let failures = validate(Flavor::Torznab, Library::Series, &bad);
         let names: Vec<&str> = failures.iter().map(|f| f.property_name.as_str()).collect();
         assert_eq!(
             names,
@@ -395,11 +553,11 @@ mod tests {
         assert!(failures[4].is_warning, "seed goals only warn");
 
         let key = stored(json!({"baseUrl": "https://api.dognzb.cr", "categories": [5030]}));
-        let failures = validate(Flavor::Newznab, &key);
+        let failures = validate(Flavor::Newznab, Library::Series, &key);
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert_eq!(failures[0].property_name, "ApiKey", "{failures:?}");
         assert!(
-            validate(Flavor::Torznab, &key).is_empty(),
+            validate(Flavor::Torznab, Library::Series, &key).is_empty(),
             "Torznab has no key list"
         );
     }

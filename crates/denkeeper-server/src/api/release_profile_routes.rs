@@ -78,7 +78,7 @@ async fn validate(
         ));
     }
     if request.enabled && !indexer_ids.is_empty() {
-        let known: Vec<i32> = indexers::indexers(&api.pool)
+        let known: Vec<i32> = indexers::indexers(&api.pool, denkeeper_profiles::Library::Series)
             .await?
             .iter()
             .map(|indexer| indexer.id)

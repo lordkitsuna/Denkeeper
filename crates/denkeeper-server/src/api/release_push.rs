@@ -150,7 +150,7 @@ fn release(
 /// Upstream's `ResolveIndexer`: by id (which must exist) or name (logged
 /// when unknown); both must agree. Unknown means no indexer.
 async fn source(pool: &PgPool, push: &ReleasePushResource) -> Result<Source, ApiError> {
-    let all = indexers::indexers(pool).await?;
+    let all = indexers::indexers(pool, denkeeper_profiles::Library::Series).await?;
     let name = push
         .indexer
         .as_deref()

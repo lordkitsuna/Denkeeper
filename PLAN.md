@@ -989,7 +989,15 @@ its own PR, in this order:
   (owner): one entry in the UI with a checkbox per library; stored as a
   linked copy per library so each API shows an exact record, the shared
   fields kept in step, the library fields (categories) per copy; `/api/v3`
-  provider routes.
+  provider routes. Split:
+  - 17f1 (D129): indexers: library and link per row, Radarr's Newznab and
+    Torznab fields, `/api/v3/indexer`.
+  - 17f2: download clients the same way (Radarr's movie categories and
+    priorities), `/api/v3/downloadclient`; a movie indexer's client then
+    the movies' copy.
+  - 17f3: connections, `/api/v3/notification`.
+  - 17f4: the UI: one entry per linked indexer, client and connection
+    with a checkbox per library.
 - 17g: finding movies: Radarr's decision specifications (minimum
   availability and the rest), interactive search, RSS sync, the movie
   search commands, grabs, the queue, tracked downloads, history,

@@ -235,9 +235,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `series_editor_routes.rs` (bulk edit and delete; D52),
     `season_pass_routes.rs` (`/seasonpass`; D115),
     `root_folder_routes.rs`, `parse_routes.rs` (`/api/v5/parse`, D21),
-    `episode_routes.rs`, `episode_file_routes.rs` (D50), `provider_routes.rs` (generic provider routes) with
+    `episode_routes.rs`, `episode_file_routes.rs` (D50), `provider_routes.rs` (generic provider routes, v5 and Radarr's v3) with
     `download_client_provider.rs`, `indexer_provider.rs` and
-    `connection_provider.rs` (D37), `metadata_provider.rs` (D70), `queue_routes.rs`,
+    `connection_provider.rs` (D37), `metadata_provider.rs` (D70); the
+    indexers also as Radarr's `/api/v3/indexer` (D129), `queue_routes.rs`,
     `release_routes.rs` (search and grab), `release_push.rs` (D76), `history_routes.rs`,
     `quality_routes.rs` (quality definitions and profiles),
     `delay_profile_routes.rs` (D38), `calendar_feed.rs` with `ical.rs`
@@ -393,7 +394,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   is a fake webhook receiver.
 - `crates/denkeeper-indexers/`: Newznab and Torznab (D23). `src/request_generator.rs`
   (search and feed URLs), `src/rss_parser.rs` (feeds), `src/newznab_capabilities.rs`,
-  `src/newznab_settings.rs` (fields, validators), `src/newznab_indexer.rs`
+  `src/newznab_settings.rs` (fields, validators; Sonarr's and Radarr's,
+  the settings linked copies share; D129), `src/newznab_indexer.rs`
   (fetching, paging, test), `src/search_criteria.rs`; `tests/fixtures/` holds
   upstream's feed files, `tests/support/` the fake indexer.
 - `crates/denkeeper-db/`: PostgreSQL access.
@@ -429,7 +431,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/downloads/`: download client rows and tracked downloads (one poll per
     transaction, the queue read, state changes, grabs), remote path
     mappings (D41).
-  - `src/indexers/`: indexer rows and back-off status; `src/history/`:
+  - `src/indexers/`: indexer rows, one copy per library, linked (D129),
+    and back-off status; `src/history/`:
     history rows (event type an enum, quality as id and
     revision, JSON rebuilt from `qualities`, migration 23; older rows
     packed per series and year in `history_archive`, migration 24, read

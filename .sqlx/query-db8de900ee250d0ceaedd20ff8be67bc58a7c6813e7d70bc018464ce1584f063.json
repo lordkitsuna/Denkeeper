@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT i.id, i.name, i.implementation, i.config_contract, i.settings, i.enable_rss,\n               i.enable_automatic_search, i.enable_interactive_search, i.protocol, i.priority,\n               i.season_search_maximum_single_episode_age, i.download_client_id,\n               coalesce(array_agg(t.tag_id ORDER BY t.tag_id) FILTER (WHERE t.tag_id IS NOT NULL),\n                        '{}') AS \"tags!\"\n        FROM indexers i\n        LEFT JOIN indexer_tags t ON t.indexer_id = i.id\n        WHERE i.id = $1\n        GROUP BY i.id\n        ",
+  "query": "\n        SELECT i.id, i.link_id, i.name, i.implementation, i.config_contract, i.settings,\n               i.enable_rss, i.enable_automatic_search, i.enable_interactive_search, i.protocol,\n               i.priority, i.season_search_maximum_single_episode_age, i.download_client_id,\n               coalesce(array_agg(t.tag_id ORDER BY t.tag_id) FILTER (WHERE t.tag_id IS NOT NULL),\n                        '{}') AS \"tags!\"\n        FROM indexers i\n        LEFT JOIN indexer_tags t ON t.indexer_id = i.id\n        WHERE i.id = $1 AND i.library = $2\n        GROUP BY i.id\n        ",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "link_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "indexers",
+            "name": "link_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "implementation",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "config_contract",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "settings",
         "type_info": "Jsonb",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "enable_rss",
         "type_info": "Bool",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "enable_automatic_search",
         "type_info": "Bool",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "enable_interactive_search",
         "type_info": "Bool",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "protocol",
         "type_info": "Text",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "priority",
         "type_info": "Int4",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "season_search_maximum_single_episode_age",
         "type_info": "Int4",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "download_client_id",
         "type_info": "Int4",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "tags!",
         "type_info": "Int4Array",
         "origin": "Expression"
@@ -144,10 +155,12 @@
     ],
     "parameters": {
       "Left": [
-        "Int4"
+        "Int4",
+        "Text"
       ]
     },
     "nullable": [
+      false,
       false,
       false,
       false,
@@ -163,5 +176,5 @@
       null
     ]
   },
-  "hash": "f5bcbb24735cbaba90d68c38a9d8551e969527d6870cc04ee23de492ac55120f"
+  "hash": "db8de900ee250d0ceaedd20ff8be67bc58a7c6813e7d70bc018464ce1584f063"
 }

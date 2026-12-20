@@ -87,7 +87,7 @@ pub async fn existing(pool: &PgPool) -> Result<Existing, denkeeper_db::sqlx::Err
             .iter()
             .filter_map(|id| id.parse().ok())
             .collect(),
-        indexers: denkeeper_db::indexers::indexers(pool)
+        indexers: denkeeper_db::indexers::indexers(pool, denkeeper_profiles::Library::Series)
             .await?
             .into_iter()
             .map(|row| row.definition.name)

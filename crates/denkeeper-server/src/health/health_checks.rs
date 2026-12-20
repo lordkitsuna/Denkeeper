@@ -572,7 +572,7 @@ pub async fn health_report(
     .await
     .unwrap_or_default();
     let statuses = denkeeper_db::indexers::indexer_statuses(pool).await?;
-    let indexers = denkeeper_db::indexers::indexers(pool)
+    let indexers = denkeeper_db::indexers::indexers(pool, denkeeper_profiles::Library::Series)
         .await?
         .into_iter()
         .map(|indexer| {

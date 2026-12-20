@@ -414,7 +414,9 @@ async fn indexers_and_download_clients_come_over_as_the_api_saves_them(pool: PgP
     assert_eq!(transmission.settings["password"], "not-a-real-password");
     assert!(transmission.remove_completed_downloads && !transmission.remove_failed_downloads);
 
-    let indexers = denkeeper_db::indexers::indexers(&pool).await.unwrap();
+    let indexers = denkeeper_db::indexers::indexers(&pool, denkeeper_profiles::Library::Series)
+        .await
+        .unwrap();
     assert_eq!(indexers.len(), 2);
     let jackett = &indexers[0].definition;
     assert_eq!(jackett.settings["apiKey"], "not-a-real-key");

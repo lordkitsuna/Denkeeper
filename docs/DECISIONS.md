@@ -2898,3 +2898,46 @@ detection source).
   quality; here the returned copy carries it, nothing shared changes.
 - Radarr's fixtures are converted with the same `convert.py` into
   `corpus/radarr/` (GPLv3, Copyright Team Radarr); all 312 cases run.
+
+## D129. Indexers per library, linked (2026-12-19)
+Step 17f1, the first part of D98's providers. Each indexer row has a
+`library` (`series` or `movies`) and a `link_id` (migration 58); the
+existing ones are the shows'. `/api/v5/indexer` lists the shows' copies,
+Radarr's `/api/v3/indexer` the movies', each exactly upstream's resource
+(Radarr's has no `seasonSearchMaximumSingleEpisodeAge`).
+- Names are unique per library, ignoring case; one copy per library in a
+  link.
+- Shared, kept in step when either copy is saved (same transaction):
+  name, the three enable flags, priority, and the settings that say how
+  to reach the indexer and what it is (`SHARED_SETTINGS`: URL, API path
+  and key, additional parameters, multi languages, fail downloads,
+  minimum seeders, seed ratio and time, rejecting blocklisted hashes).
+  Per copy: categories and each app's own settings (anime categories,
+  season pack seeding, remove year, required flags), tags and the
+  download client.
+- A copy added through either API links to the other library's copy
+  with the same implementation, name, URL, API path and key that has no
+  copy here yet: that is how Prowlarr adds one indexer to both apps.
+  Anything else starts a link of its own; a copy changed to another
+  implementation leaves its link.
+- Deleting through an API deletes that library's copy only; the UI (17f4)
+  will delete both.
+- The movies' fields, defaults (Radarr's movie categories), validator
+  (categories required; Radarr's API key hosts), presets and info link
+  are Radarr's. Its `SelectOption` has `dividerAfter`, written on every
+  option under `/api/v3` only (`true` after Original in the language
+  list).
+- Radarr's provider controller differs from v5's in its options:
+  `forceSave` lets warnings through (and skips the test on `PUT`),
+  `forceTest` lets the settings' warnings through; `DELETE` answers 200
+  with `{}`; `PUT` falls back to the body's id. `ProviderKind::API`
+  picks the behaviour, so the download clients and connections reuse it.
+- v5's `skipValidation=all` no longer fails on a test's failures (it
+  did): upstream's `VerifyValidationResult` throws nothing then, so the
+  test isn't run. With `warnings`, only the errors are returned, as
+  upstream's `result.Errors`.
+- Everything that searches, grabs or reports reads the shows' indexers;
+  the movie release profiles' indexer check reads the movies'. The
+  movies' indexer back-off and searching come with 17g.
+- Until 17f2, a movie indexer's `downloadClientId` names one of the
+  shows' clients, the only ones there are.

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM indexers WHERE id = ANY($1) AND library = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "95384019435bcafdf481b57734ca92ac5cc586871207e0c5382976cba2730890"
+}

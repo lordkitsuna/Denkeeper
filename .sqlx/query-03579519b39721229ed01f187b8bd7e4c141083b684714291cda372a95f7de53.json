@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE indexers o\n        SET name = s.name, enable_rss = s.enable_rss,\n            enable_automatic_search = s.enable_automatic_search,\n            enable_interactive_search = s.enable_interactive_search, priority = s.priority,\n            settings = (o.settings - $2::text[]) || $3::jsonb\n        FROM indexers s\n        WHERE s.id = $1 AND o.link_id = s.link_id AND o.id <> s.id\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "03579519b39721229ed01f187b8bd7e4c141083b684714291cda372a95f7de53"
+}

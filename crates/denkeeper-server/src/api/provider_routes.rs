@@ -1,6 +1,8 @@
-//! Provider routes shared by `/api/v5/downloadclient` and `/api/v5/indexer`
-//! (upstream's `ProviderControllerBase`). Each kind implements
-//! [`ProviderKind`]: its table, its own properties and its implementations.
+//! Provider routes shared by `/api/v5/downloadclient`, `/api/v5/indexer`
+//! and the other provider kinds (upstream's `ProviderControllerBase`), and
+//! by Radarr's under `/api/v3` (its `ProviderControllerBase`; D129). Each
+//! kind implements [`ProviderKind`]: its table, its own properties and its
+//! implementations.
 
 use std::future::Future;
 
@@ -55,6 +57,24 @@ pub(crate) struct Definition<O> {
     pub options: O,
 }
 
+/// Which API serves a kind: Sonarr's v5 or Radarr's v3, whose controllers
+/// differ in the query options, the answer to `DELETE` and select options'
+/// `dividerAfter`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProviderApi {
+    V5,
+    V3,
+}
+
+impl ProviderApi {
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::V5 => "/api/v5",
+            Self::V3 => "/api/v3",
+        }
+    }
+}
+
 /// One kind of provider.
 pub(crate) trait ProviderKind: Send + Sync + 'static {
     /// The kind's own properties (enable flags, priority, ...).
@@ -66,6 +86,7 @@ pub(crate) trait ProviderKind: Send + Sync + 'static {
     const NOUN: &'static str;
     /// Whether the kind has `PUT`/`DELETE …/bulk` (v5's connections don't).
     const BULK: bool = true;
+    const API: ProviderApi = ProviderApi::V5;
 
     fn implementations() -> Vec<ProviderImplementation>;
 
@@ -138,38 +159,82 @@ pub(crate) trait ProviderKind: Send + Sync + 'static {
     }
 }
 
-/// Upstream's `SkipValidation`.
+/// Which failures stop a save or a test (upstream's `SkipValidation` in
+/// v5, `includeWarnings` in Radarr's v3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SkipValidation {
-    None,
-    Warnings,
-    All,
+enum Blocking {
+    /// Errors and warnings.
+    Any,
+    /// Errors only.
+    Errors,
 }
 
-/// Whether a saved definition is tested first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Testing {
-    Test,
-    Skip,
+impl Blocking {
+    /// The failures that stop it, if any: all of them, or the errors.
+    fn blocked(self, failures: &[SettingsFailure]) -> Option<Vec<SettingsFailure>> {
+        let blocking: Vec<SettingsFailure> = match self {
+            Self::Any => failures.to_vec(),
+            Self::Errors => failures
+                .iter()
+                .filter(|failure| !failure.is_warning)
+                .cloned()
+                .collect(),
+        };
+        let stops = match self {
+            Self::Any => !failures.is_empty(),
+            Self::Errors => !blocking.is_empty(),
+        };
+        stops.then_some(blocking)
+    }
 }
 
+/// What a save or a test checks: `None` skips the step.
 struct Options {
-    testing: Testing,
-    skip_validation: SkipValidation,
+    validation: Option<Blocking>,
+    testing: Option<Blocking>,
 }
 
-fn options(raw: Option<&str>) -> Result<Options, ApiError> {
+/// The request's options. v5: `skipTesting` and `skipValidation` (`all`
+/// skips validating, and a test then can't fail, so it isn't run). v3:
+/// `forceSave` lets warnings through and, on `PUT`, skips the test;
+/// `forceTest` lets the settings' warnings through.
+fn options(raw: Option<&str>, api: ProviderApi, method: Method) -> Result<Options, ApiError> {
     let query = Query::parse(raw)?;
-    let testing = if query.bool("skipTesting", false)? {
-        Testing::Skip
-    } else {
-        Testing::Test
-    };
-    let skip_validation = match query.text("skipValidation").map(str::trim) {
-        None | Some("") => SkipValidation::None,
-        Some(text) if text.eq_ignore_ascii_case("none") => SkipValidation::None,
-        Some(text) if text.eq_ignore_ascii_case("warnings") => SkipValidation::Warnings,
-        Some(text) if text.eq_ignore_ascii_case("all") => SkipValidation::All,
+    if api == ProviderApi::V3 {
+        let forced = |name: &str| -> Result<Blocking, ApiError> {
+            Ok(if query.bool(name, false)? {
+                Blocking::Errors
+            } else {
+                Blocking::Any
+            })
+        };
+        return Ok(match method {
+            Method::Test => Options {
+                validation: Some(forced("forceTest")?),
+                testing: Some(Blocking::Any),
+            },
+            Method::Put => {
+                let validation = forced("forceSave")?;
+                Options {
+                    validation: Some(validation),
+                    testing: (validation == Blocking::Any).then_some(Blocking::Any),
+                }
+            }
+            Method::Post | Method::Action => {
+                let validation = forced("forceSave")?;
+                Options {
+                    validation: Some(validation),
+                    testing: Some(validation),
+                }
+            }
+        });
+    }
+    let skip_testing = method != Method::Test && query.bool("skipTesting", false)?;
+    let blocking = match query.text("skipValidation").map(str::trim) {
+        None | Some("") => Some(Blocking::Any),
+        Some(text) if text.eq_ignore_ascii_case("none") => Some(Blocking::Any),
+        Some(text) if text.eq_ignore_ascii_case("warnings") => Some(Blocking::Errors),
+        Some(text) if text.eq_ignore_ascii_case("all") => None,
         Some(text) => {
             return Err(ApiError::BadRequest(format!(
                 "The value '{text}' is not valid for skipValidation."
@@ -177,8 +242,8 @@ fn options(raw: Option<&str>) -> Result<Options, ApiError> {
         }
     };
     Ok(Options {
-        testing,
-        skip_validation,
+        validation: blocking,
+        testing: if skip_testing { None } else { blocking },
     })
 }
 
@@ -253,7 +318,7 @@ pub async fn create<K: ProviderKind>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let options = options(raw.as_deref())?;
+    let options = options(raw.as_deref(), K::API, Method::Post)?;
     let (request, body) = request::<K>(&headers, &body)?;
     let definition = definition::<K>(&api, &request, &body, None, Method::Post).await?;
     check::<K>(&definition, &options, Check::WhenEnabled).await?;
@@ -262,7 +327,7 @@ pub async fn create<K: ProviderKind>(
         .map_err(|error| save_error(error, &definition.name))?;
     K::saved(&api, id).await?;
     let stored = K::get(&api.pool, id).await?.ok_or(ApiError::NotFound)?;
-    let location = format!("{}/api/v5/{}/{id}", api.url_base, K::PATH);
+    let location = format!("{}{}/{}/{id}", api.url_base, K::API.prefix(), K::PATH);
     Ok((
         StatusCode::CREATED,
         [(header::LOCATION, location)],
@@ -272,7 +337,8 @@ pub async fn create<K: ProviderKind>(
 }
 
 /// 202 with the provider. A changed, enabled provider is tested unless
-/// `skipTesting`; an unchanged one isn't saved again.
+/// `skipTesting`; an unchanged one isn't saved again. v3 falls back to the
+/// body's id when the path's is unknown, as Radarr.
 pub async fn update<K: ProviderKind>(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
@@ -280,9 +346,18 @@ pub async fn update<K: ProviderKind>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let options = options(raw.as_deref())?;
+    let options = options(raw.as_deref(), K::API, Method::Put)?;
     let (request, body) = request::<K>(&headers, &body)?;
-    let existing = K::get(&api.pool, id).await?.ok_or(ApiError::NotFound)?;
+    let (id, existing) = match K::get(&api.pool, id).await? {
+        Some(existing) => (id, existing),
+        None if K::API == ProviderApi::V3 && request.id > 0 => (
+            request.id,
+            K::get(&api.pool, request.id)
+                .await?
+                .ok_or(ApiError::NotFound)?,
+        ),
+        None => return Err(ApiError::NotFound),
+    };
     let definition =
         definition::<K>(&api, &request, &body, Some((id, &existing)), Method::Put).await?;
     if definition != existing {
@@ -299,13 +374,21 @@ pub async fn update<K: ProviderKind>(
     Ok((StatusCode::ACCEPTED, Json(resource::<K>(id, &stored))).into_response())
 }
 
-/// 204 whether or not it existed, as upstream.
+/// 204 whether or not it existed, as upstream; Radarr's v3 answers 200
+/// with `{}`.
 pub async fn delete<K: ProviderKind>(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
     K::delete(&api.pool, &[id]).await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(deleted::<K>())
+}
+
+fn deleted<K: ProviderKind>() -> Response {
+    match K::API {
+        ProviderApi::V5 => StatusCode::NO_CONTENT.into_response(),
+        ProviderApi::V3 => (StatusCode::OK, Json(json!({}))).into_response(),
+    }
 }
 
 /// Bulk edit: tags (add, remove or replace) and the kind's own properties.
@@ -367,12 +450,12 @@ pub async fn bulk_delete<K: ProviderKind>(
     State(api): State<ApiState>,
     headers: HeaderMap,
     body: Bytes,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
     let value: Value = read_body(&headers, &body, K::NOUN)?;
     let request: ProviderBulkRequest = denkeeper_api::case_insensitive::from_value(value)
         .map_err(|error| ApiError::BadRequest(format!("Invalid {}: {error}", K::NOUN)))?;
     K::delete(&api.pool, &request.ids).await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(deleted::<K>())
 }
 
 /// 204 when the provider works; 400 with what stops it. Settings are
@@ -383,7 +466,7 @@ pub async fn test<K: ProviderKind>(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
-    let options = options(raw.as_deref())?;
+    let options = options(raw.as_deref(), K::API, Method::Test)?;
     let (request, body) = request::<K>(&headers, &body)?;
     let existing = if request.id > 0 {
         K::get(&api.pool, request.id).await?
@@ -392,10 +475,6 @@ pub async fn test<K: ProviderKind>(
     };
     let existing = existing.as_ref().map(|definition| (request.id, definition));
     let definition = definition::<K>(&api, &request, &body, existing, Method::Test).await?;
-    let options = Options {
-        testing: Testing::Test,
-        ..options
-    };
     check::<K>(&definition, &options, Check::Always).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -569,8 +648,8 @@ enum Check {
     Always,
 }
 
-/// Upstream's `Validate` then `Test`. Warnings block too, unless
-/// `skipValidation=warnings`.
+/// Upstream's `Validate` then `Test`, each stopping on what the options
+/// let block.
 async fn check<K: ProviderKind>(
     definition: &Definition<K::Options>,
     options: &Options,
@@ -579,27 +658,20 @@ async fn check<K: ProviderKind>(
     if when == Check::WhenEnabled && !K::is_enabled(&definition.options) {
         return Ok(());
     }
-    let blocking = |failures: &[SettingsFailure]| match options.skip_validation {
-        SkipValidation::Warnings => failures.iter().any(|failure| !failure.is_warning),
-        SkipValidation::None | SkipValidation::All => !failures.is_empty(),
+    let refuse = |failures: Vec<SettingsFailure>| {
+        ApiError::Validation(failures.iter().map(validation_failure).collect())
     };
-    if options.skip_validation != SkipValidation::All {
+    if let Some(blocking) = options.validation {
         let implementation = find::<K>(&definition.implementation)
             .ok_or_else(|| ApiError::BadRequest(format!("Unknown {} implementation", K::NOUN)))?;
-        let failures = (implementation.validate)(&definition.settings);
-        if blocking(&failures) {
-            return Err(ApiError::Validation(
-                failures.iter().map(validation_failure).collect(),
-            ));
+        if let Some(failures) = blocking.blocked(&(implementation.validate)(&definition.settings)) {
+            return Err(refuse(failures));
         }
     }
-    if options.testing == Testing::Test {
-        let failures = K::test(definition).await;
-        if blocking(&failures) {
-            return Err(ApiError::Validation(
-                failures.iter().map(validation_failure).collect(),
-            ));
-        }
+    if let Some(blocking) = options.testing
+        && let Some(failures) = blocking.blocked(&K::test(definition).await)
+    {
+        return Err(refuse(failures));
     }
     Ok(())
 }
@@ -666,7 +738,11 @@ fn implementation_resource<K: ProviderKind>(
         .enumerate()
     {
         let order = i32::try_from(order).unwrap_or(i32::MAX);
-        fields.push(FieldResource::from_value(order, field));
+        let resource = FieldResource::from_value(order, field);
+        fields.push(match K::API {
+            ProviderApi::V5 => resource,
+            ProviderApi::V3 => resource.with_dividers(field),
+        });
     }
     ProviderResource {
         id,

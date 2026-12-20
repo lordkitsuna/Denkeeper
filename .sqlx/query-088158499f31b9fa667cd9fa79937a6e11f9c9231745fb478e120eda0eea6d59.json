@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE indexers\n        SET name = $2, implementation = $3, config_contract = $4, settings = $5, enable_rss = $6,\n            enable_automatic_search = $7, enable_interactive_search = $8, protocol = $9,\n            priority = $10, season_search_maximum_single_episode_age = $11,\n            download_client_id = $12,\n            link_id = CASE WHEN implementation = $3 THEN link_id\n                           ELSE nextval('indexer_links')::integer END\n        WHERE id = $1 AND library = $13\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Bool",
+        "Bool",
+        "Bool",
+        "Text",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "088158499f31b9fa667cd9fa79937a6e11f9c9231745fb478e120eda0eea6d59"
+}

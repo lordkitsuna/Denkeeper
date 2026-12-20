@@ -97,7 +97,8 @@ async fn pending_rows(api: &ApiState) -> Result<Vec<(TrackedDownload, PendingIte
     }
     let now = Utc::now();
     let delay_profiles = denkeeper_db::profiles::delay_profiles(&api.pool).await?;
-    let indexers = denkeeper_db::indexers::indexers(&api.pool).await?;
+    let indexers =
+        denkeeper_db::indexers::indexers(&api.pool, denkeeper_profiles::Library::Series).await?;
     let clients = downloads::download_clients(&api.pool).await?;
     let next_rss = denkeeper_db::commands::scheduled_tasks(&api.pool)
         .await?
@@ -802,11 +803,14 @@ async fn remove_pending(
             published_date: Some(release.publish_date),
             size: Some(release.size),
             protocol: release.protocol.as_str().to_owned(),
-            indexer: denkeeper_db::indexers::indexers(&api.pool)
-                .await?
-                .into_iter()
-                .find(|row| Some(row.id) == target.indexer_id)
-                .map(|row| row.definition.name),
+            indexer: denkeeper_db::indexers::indexers(
+                &api.pool,
+                denkeeper_profiles::Library::Series,
+            )
+            .await?
+            .into_iter()
+            .find(|row| Some(row.id) == target.indexer_id)
+            .map(|row| row.definition.name),
             indexer_flags: release.indexer_flags.0,
             release_type: parsed.as_ref().map(|parsed| {
                 crate::import::import_download::release_type_name(parsed.release_type()).to_owned()

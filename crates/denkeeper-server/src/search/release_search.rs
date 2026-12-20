@@ -142,7 +142,7 @@ pub async fn search_indexers(
     series_tags: &[i32],
     interactive: bool,
 ) -> Result<Vec<IndexerRow>, denkeeper_db::sqlx::Error> {
-    let rows: Vec<IndexerRow> = indexers::indexers(pool)
+    let rows: Vec<IndexerRow> = indexers::indexers(pool, denkeeper_profiles::Library::Series)
         .await?
         .into_iter()
         .filter(|row| {

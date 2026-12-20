@@ -1675,3 +1675,20 @@ Step 17e4b (D128): `find_movie.rs` in denkeeper-matching (`find_movie`,
 ports Radarr's `MapFixture`, `FindByTitleFixture` and `GetMovieFixture`
 by outcome and adds id, year, numeral and translation cases (11 tests);
 the movies db test checks the loaded identity after a refresh.
+
+## 2026-12-19: Indexers for both libraries
+Step 17f1 (D129). Migration 58 gives each indexer a library and a link
+id. denkeeper-indexers has Radarr's Newznab and Torznab fields,
+validator, presets and info link beside Sonarr's, and `SHARED_SETTINGS`;
+denkeeper-db's indexer functions take the library, `insert_indexer` a
+link to join and `update_indexer` keeps the linked copy's shared fields
+in step. The provider routes have a v3 flavour (Radarr's `forceSave`,
+`forceTest`, 200 on delete, `/api/v3` locations, `dividerAfter`), and
+`/api/v3/indexer` serves the movies' indexers. Checked on a copy of the
+real database: its indexer became the shows', with its own link.
+`api_v3` tests schema, linking, shared and own fields, release profiles,
+Radarr's validator and options, and deleting one copy.
+`series_covers_are_kept_and_served` now moves its series id to 70000, as
+the other cover tests do: its series 1 poster, in the covers folder all
+tests share, made `series_reads_match_the_spec`'s list and single reads
+differ under load (the flaky failure at api_v5.rs:871).

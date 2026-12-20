@@ -47,6 +47,9 @@ pub struct SelectOptionResource {
     pub order: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// Radarr's (`/api/v3`) only, where it is always written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub divider_after: Option<bool>,
 }
 
 impl FieldResource {
@@ -64,6 +67,7 @@ impl FieldResource {
                     name: option.name.clone(),
                     order: option.order,
                     hint: option.hint.clone(),
+                    divider_after: None,
                 });
             }
             Some(options)
@@ -90,6 +94,20 @@ impl FieldResource {
                 denkeeper_provider::ValueKind::Float | denkeeper_provider::ValueKind::OptionalFloat
             ),
         }
+    }
+}
+
+impl FieldResource {
+    /// The field as Radarr's `/api/v3` writes it: select options with
+    /// `dividerAfter`.
+    #[must_use]
+    pub fn with_dividers(mut self, field: &FieldValue<'_>) -> Self {
+        if let Some(options) = &mut self.select_options {
+            for (option, definition) in options.iter_mut().zip(&field.definition.select_options) {
+                option.divider_after = Some(definition.divider_after);
+            }
+        }
+        self
     }
 }
 

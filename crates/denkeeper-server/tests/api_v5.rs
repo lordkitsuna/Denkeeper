@@ -10070,6 +10070,12 @@ async fn series_on_disk_are_imported_all_or_none(pool: PgPool) {
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_covers_are_kept_and_served(pool: PgPool) {
+    // A series id no other test's covers use: the covers folder is shared,
+    // and series 1's covers showed up in other tests' reads.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('series', 'id'), 70000)")
+        .execute(&pool)
+        .await
+        .unwrap();
     let covers = tempfile::tempdir().unwrap().keep();
     denkeeper_server::media_cover::use_root(covers.clone());
     let root = denkeeper_server::media_cover::root_folder();
@@ -10788,7 +10794,9 @@ async fn pushed_releases_are_judged_grabbed_or_held(pool: PgPool) {
             .unwrap();
     assert_eq!(pending, [(None, "delay".to_owned())]);
     // Judged again with the next sync, under its own name.
-    let available = denkeeper_db::indexers::indexers(&pool).await.unwrap();
+    let available = denkeeper_db::indexers::indexers(&pool, denkeeper_profiles::Library::Series)
+        .await
+        .unwrap();
     let sources = denkeeper_server::search::pending::pending_sources(&pool, &available)
         .await
         .unwrap();

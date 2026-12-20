@@ -182,6 +182,8 @@ pub struct SelectOption {
     pub name: String,
     pub order: i32,
     pub hint: Option<String>,
+    /// Radarr's `DividerAfter`: a line after this option in the list.
+    pub divider_after: bool,
 }
 
 impl SelectOption {
@@ -193,6 +195,7 @@ impl SelectOption {
             name: name.to_owned(),
             order: value,
             hint: None,
+            divider_after: false,
         }
     }
 
@@ -206,6 +209,7 @@ impl SelectOption {
             name: name.to_owned(),
             order,
             hint: Some(format!("({value})")),
+            divider_after: false,
         }
     }
 }
