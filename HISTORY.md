@@ -1667,3 +1667,11 @@ translations' languages (by country, by language, Unknown, none without
 a title). Migration 57 was also run by hand on a copy of the owner's
 real library with one movie added (the refresh queued) and on the
 library as it is (nothing queued).
+
+## 2026-12-19: Matching a release to a movie
+Step 17e4b (D128): `find_movie.rs` in denkeeper-matching (`find_movie`,
+`get_movie`, `find_by_title`, `title_candidates`) and
+`movies::movie_identities` in denkeeper-db. `tests/movie_matching.rs`
+ports Radarr's `MapFixture`, `FindByTitleFixture` and `GetMovieFixture`
+by outcome and adds id, year, numeral and translation cases (11 tests);
+the movies db test checks the loaded identity after a refresh.

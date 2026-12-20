@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT m.id, m.tmdb_id, m.imdb_id, m.year, m.secondary_year, m.clean_title,\n               m.clean_original_title,\n               COALESCE((SELECT array_agg(a.clean_title ORDER BY a.id)\n                         FROM movie_alternative_titles a\n                         WHERE a.movie_id = m.id AND a.clean_title <> ''), '{}')\n                   AS \"alternative_titles!\",\n               COALESCE((SELECT array_agg(t.clean_title ORDER BY t.id)\n                         FROM movie_translations t WHERE t.movie_id = m.id), '{}')\n                   AS \"translations!\"\n        FROM movies m\n        ORDER BY m.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tmdb_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "tmdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "imdb_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "imdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "year",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "year"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "secondary_year",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "secondary_year"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "clean_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "clean_title"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "clean_original_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "clean_original_title"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "alternative_titles!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "translations!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "f76b9cd572566547b556680c69188e38e07654c24dc4a34019eefc6227dad7b0"
+}

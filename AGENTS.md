@@ -336,7 +336,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     orderings with seasons and entries).
   - `src/find_series.rs`: upstream's series finding; `src/episode_match.rs`:
     readings per ordering and the choice between them; `src/season_parts.rs`.
-  - `tests/matching.rs`: scenarios on small fictional libraries.
+  - `src/find_movie.rs`: Radarr's movie finding (`Map`, `GetMovie`,
+    `FindByTitle`; D128).
+  - `tests/matching.rs`: scenarios on small fictional libraries;
+    `tests/movie_matching.rs`: Radarr's movie matching fixtures.
 - `crates/denkeeper-profiles/`: quality definitions and profiles (D24):
   `src/quality_definition.rs` (upstream's defaults), `src/quality_profile.rs`
   (model, index, comparer, default profiles; jsonb shape),
@@ -415,7 +418,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     loads what matching reads (D21); `wanted.rs` the Wanted lists' pages
     (filtered, sorted and paged in SQL); `calendar.rs` episodes airing in a window.
   - `src/movies/`: the movie library (D98, D99): `movie.rs` (movie rows,
-    tags, alternative titles, translations; D127), `movie_quality.rs` (movie quality
+    tags, alternative titles, translations; D127), `movie_match_data.rs`
+    (what movie matching loads; D128), `movie_quality.rs` (movie quality
     definitions and profiles; D100).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).

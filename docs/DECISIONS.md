@@ -916,6 +916,35 @@ approximation.
   Radarr stores none. TMDB lists translations of the overview only with
   an empty title; those are left out, as they can't match a release.
 
+## D128. Matching a release to a movie (2026-12-19)
+Step 17e4b. `find_movie.rs` in denkeeper-matching ports Radarr's
+`ParsingService.Map` and `GetMovie` with `MovieService.FindByTitle` and
+`FindByTitleCandidates`; `movies::movie_identities` loads every movie's
+identity (ids, years, clean titles, alternative and translated titles)
+in one query, as the shows' matching loads series (D21).
+- Upstream asks the database for title candidates; here they are picked
+  from the loaded identities by the same rules, in the same order (movie
+  titles, then alternative titles, then translations), so the result is
+  the same without a query per release.
+- Order as upstream: the indexer's IMDb id, then its TMDB id (each only
+  when the release has no year, one before 1800, or the movie's year or
+  secondary year), then the searched movie when there is one (its titles,
+  numbers 1 to 20 also as lower-case numerals, with the year; or the
+  release's ids), else the library by title, with the year when the
+  release has one after 1800.
+- Several movies fitting is `Ambiguous` where upstream throws
+  `MultipleMoviesFoundException`.
+- Upstream's numeral forms are kept as they behave: each number from 1
+  to 20 is replaced in turn (`12` becomes `I2`, then `III`), and the
+  "arabic" form looks for upper-case numerals in a lower-case title, so
+  it is the clean title itself; a stored `Rocky 2` doesn't match a
+  release named `Rocky II`, while a stored `Rocky II` matches `Rocky 2`.
+- Radarr's `MapFixture`, `FindByTitleFixture` and `GetMovieFixture` mock
+  the movie service; they are ported in `tests/movie_matching.rs` as the
+  same situations checked by their outcome.
+- Nothing calls it yet: the movie decisions, RSS sync, the queue's
+  tracked downloads and Radarr's parse route come with 17g and 17i.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

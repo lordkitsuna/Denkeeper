@@ -154,6 +154,25 @@ async fn movies_are_looked_up_added_and_refreshed(pool: PgPool) {
             ("O Último Golpe".to_owned(), "oultimogolpe".to_owned(), 30),
         ]
     );
+    // What movie matching loads (D128).
+    let identities = movies::movie_identities(&pool).await.unwrap();
+    assert_eq!(identities.len(), 1);
+    let identity = &identities[0];
+    assert_eq!(
+        (identity.id, identity.tmdb_id, identity.year),
+        (id, 910_001, 2021)
+    );
+    assert_eq!(identity.imdb_id.as_deref(), Some("tt9100010"));
+    assert_eq!(identity.clean_title, "possibleheistredux");
+    assert_eq!(
+        identity.clean_original_title.as_deref(),
+        Some("possibleheist")
+    );
+    assert_eq!(identity.alternative_titles, ["derletztecoup"]);
+    assert_eq!(
+        identity.translations,
+        ["oultimogolpe", "derletztecoup", "eincoup"]
+    );
 
     // Gone from TMDB: kept, marked deleted.
     fake.forget(&format!("/movie/{MOVIE}"));

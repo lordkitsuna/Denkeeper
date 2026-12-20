@@ -983,7 +983,7 @@ its own PR, in this order:
     half of `ParserFixture.should_not_parse_wrong_language_in_title`).
   - 17e4a (D127): movie translations kept, stored clean titles switch to
     `clean_movie_title`.
-  - 17e4b: matching a parsed release to a movie (Radarr's
+  - 17e4b (D128): matching a parsed release to a movie (Radarr's
     `ParsingService` and `FindByTitle`).
 - 17f: indexers, download clients and connections for both libraries
   (owner): one entry in the UI with a checkbox per library; stored as a
