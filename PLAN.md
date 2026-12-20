@@ -996,7 +996,7 @@ its own PR, in this order:
     categories and priorities), `/api/v3/downloadclient`; a movie
     indexer's client then the movies' copy.
   - 17f3 (D131): connections, `/api/v3/notification`.
-  - 17f4: the UI: one entry per linked indexer, client and connection
+  - 17f4 (D132): the UI: one entry per linked indexer, client and connection
     with a checkbox per library.
 - 17g: finding movies: Radarr's decision specifications (minimum
   availability and the rest), interactive search, RSS sync, the movie

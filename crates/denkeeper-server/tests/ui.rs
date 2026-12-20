@@ -3779,6 +3779,135 @@ async fn connections_are_added_through_the_connect_page(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_connection_is_kept_for_both_libraries_from_one_form(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let receiver = receiver_support::FakeReceiver::start().await;
+    let url = form_urlencoded::byte_serialize(receiver.url("/hook").as_bytes()).collect::<String>();
+    let form = |id: i64, other: bool| {
+        format!(
+            "id={id}&implementation=Webhook&library=series&intent=save&name=Hook&onGrab=on\
+             &field.url={url}&field.method=1&field.username=&field.password=secret\
+             &field.headers={}",
+            if other { "&otherLibrary=on" } else { "" }
+        )
+    };
+
+    // Ticking Movies adds the movies' copy, linked, with the secret as stored.
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/connect/save",
+        &cookie,
+        Some(&form(0, true)),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/connect?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let shows = api_json(&app, "/api/v5/connection").await;
+    let movies = api_json(&app, "/api/v3/notification").await;
+    assert_eq!(
+        (shows[0]["name"].clone(), movies[0]["name"].clone()),
+        (json!("Hook"), json!("Hook"))
+    );
+    assert_eq!(movies[0]["onGrab"], true);
+    let (show_id, movie_id) = (
+        shows[0]["id"].as_i64().unwrap(),
+        movies[0]["id"].as_i64().unwrap(),
+    );
+    let stored = denkeeper_db::connections::connection(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        i32::try_from(movie_id).unwrap(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(stored.definition.settings["password"], "secret");
+
+    // Listed once, with both libraries; each copy's form links the other.
+    let page = signed_in(&app, "GET", "/settings/connect", &cookie, None).await;
+    assert_eq!(page.body.matches(">Hook<").count(), 1, "{}", page.body);
+    assert!(
+        page.body.contains(r#"<span class="badge">Movies</span>"#),
+        "{}",
+        page.body
+    );
+    let movie_form = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/connect/{movie_id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        movie_form.body.contains("On Movie Added")
+            && movie_form
+                .body
+                .contains(&format!(r#"href="/settings/connect/{show_id}""#))
+            && movie_form.body.contains(r#"value="movies""#),
+        "{}",
+        movie_form.body
+    );
+
+    // Unticking removes the movies' copy; deleting the entry removes both.
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/connect/save",
+        &cookie,
+        Some(&form(show_id, false)),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/connect?notice=saved"),
+        "{}",
+        saved.body
+    );
+    assert_eq!(api_json(&app, "/api/v3/notification").await, json!([]));
+    signed_in(
+        &app,
+        "POST",
+        "/settings/connect/save",
+        &cookie,
+        Some(&form(show_id, true)),
+    )
+    .await;
+    assert_eq!(
+        api_json(&app, "/api/v3/notification")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/connect/{show_id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        deleted.location.as_deref(),
+        Some("/settings/connect?notice=deleted"),
+        "{} {}",
+        deleted.status,
+        deleted.body
+    );
+    assert_eq!(api_json(&app, "/api/v5/connection").await, json!([]));
+    assert_eq!(api_json(&app, "/api/v3/notification").await, json!([]));
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn naming_settings_are_shown_with_examples_and_saved(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");

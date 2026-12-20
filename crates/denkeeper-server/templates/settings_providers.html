@@ -8,12 +8,13 @@
   {% else %}
   <div class="table-scroll">
   <table class="list">
-    <thead><tr><th>Name</th><th>Type</th>{% if has_priority %}<th class="hide-small">Protocol</th>{% endif %}<th>Enabled</th>{% if has_priority %}<th class="numeric">Priority</th>{% endif %}<th></th></tr></thead>
+    <thead><tr><th>Name</th><th>Type</th>{% if linked %}<th>Libraries</th>{% endif %}{% if has_priority %}<th class="hide-small">Protocol</th>{% endif %}<th>Enabled</th>{% if has_priority %}<th class="numeric">Priority</th>{% endif %}<th></th></tr></thead>
     <tbody>
       {% for row in rows %}
       <tr{% if row.enabled.is_empty() %} class="unmonitored"{% endif %}>
         <td class="title"><a href="{{ here }}/{{ row.id }}">{{ row.name }}</a></td>
         <td>{{ row.implementation }}</td>
+        {% if linked %}<td>{% for label in row.libraries %}<span class="badge">{{ label }}</span> {% endfor %}</td>{% endif %}
         {% if has_priority %}<td class="hide-small">{{ row.protocol }}</td>{% endif %}
         <td>{% if row.enabled.is_empty() %}<span class="badge muted">Disabled</span>{% else %}{% for label in row.enabled %}<span class="badge success">{{ label }}</span> {% endfor %}{% endif %}</td>
         {% if has_priority %}<td class="numeric">{{ row.priority }}</td>{% endif %}
@@ -35,7 +36,7 @@
     <h2>Add {{ singular }}</h2>
     <ul class="settings-index">
       {% for (implementation, name) in implementations %}
-      <li><a href="{{ here }}/new?implementation={{ implementation }}"><strong>{{ name }}</strong></a></li>
+      <li><a href="{{ here }}/new?implementation={{ implementation }}"><strong>{{ name }}</strong></a>{% if linked %} <a class="muted" href="{{ here }}/new?implementation={{ implementation }}&amp;library=movies">for Movies</a>{% endif %}</li>
       {% endfor %}
     </ul>
   </section>

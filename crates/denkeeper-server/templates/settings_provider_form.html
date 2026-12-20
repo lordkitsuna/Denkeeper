@@ -12,6 +12,15 @@
     {% if tested %}<div class="alert info" role="status">Test passed.</div>{% endif %}
     <input type="hidden" name="id" value="{{ id }}">
     <input type="hidden" name="implementation" value="{{ implementation }}">
+    <input type="hidden" name="library" value="{{ library }}">
+    {% if let Some(other) = other %}
+    <fieldset class="field">
+      <legend>Libraries</legend>
+      <label class="checkbox"><input type="checkbox" checked disabled> {{ library_label }} (this copy)</label>
+      <label class="checkbox"><input type="checkbox" name="otherLibrary" value="on"{% if other.checked %} checked{% endif %}> {{ other.label }}</label>
+      <span class="help">Both copies share the name and the connection settings. Each has its own switches and library settings{% if let Some(url) = other.url %}: <a href="{{ url }}">edit the {{ other.label }} copy</a>{% endif %}. Unticking removes the {{ other.label }} copy.</span>
+    </fieldset>
+    {% endif %}
     <div class="field">
       <label for="name">Name</label>
       <input id="name" type="text" name="name" value="{{ name }}" required>

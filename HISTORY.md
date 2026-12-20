@@ -1717,3 +1717,13 @@ connections. The movie download clients' URL base message now gives
 Radarr's `/radarr` example. Checked on a copy of the real database.
 `api_v3` tests schema, events, linking, shared and own fields,
 `forceSave` on `PUT` and deleting one copy.
+
+## 2026-12-19: One settings entry per linked provider
+Step 17f4 (D132). `provider_pages.rs` reads each kind's copies (library
+and link id) from the database, lists a linked pair once with its
+libraries, edits a copy through its library's API, and adds or removes
+the other library's copy by a checkbox; deleting an entry deletes every
+copy. Templates gain the Libraries column, the "for Movies" add links
+and the Libraries checkboxes. `ui` tests a Webhook kept for both
+libraries: the movie copy's stored secret, the single list row, the
+links between copies, unticking and deleting.

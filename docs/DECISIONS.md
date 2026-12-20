@@ -3004,3 +3004,22 @@ Radarr's `/api/v3/notification` the movies'.
 - Sonarr's Telegram metadata-link options are plain here (no `(0)`
   hints, ordered by value) where upstream's `FieldOption` labels give
   hints and source-line order; Radarr's follow upstream. Left as it was.
+
+## D132. One settings entry per linked provider (2026-12-19)
+Step 17f4. Settings > Indexers, Download Clients and Connect list each
+provider once with a Libraries column (Shows, Movies), its linked
+copies read from the rows' link ids. The form edits one copy (through
+`/api/v5` or Radarr's `/api/v3`, by the copy's stored library) and has a
+checkbox for the other library:
+- Ticked with no copy there: the UI adds one through that library's API
+  from its schema entry, with this copy's name, tags, the switches both
+  have, priority, and the shared settings read from the stored row (the
+  API's responses mask secrets). The API links it (D129–D131). The add
+  is tested as any add is; if it fails, the save stands and the form
+  says what stopped the copy.
+- Unticked with a copy there: that copy is removed.
+- Each copy keeps its own switches and library settings; the form links
+  to the other copy's form. A movie connection's triggers are Radarr's.
+- Removing an entry from the list removes every copy. "for Movies" next
+  to each implementation adds a movie copy first.
+Import lists and metadata stay the shows' only.
