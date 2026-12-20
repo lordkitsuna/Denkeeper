@@ -211,6 +211,8 @@ pub async fn import_movie_download(
         client: downloads::download_client(pool, tracked.download_client_id)
             .await?
             .map(|client| (client.definition.implementation, client.definition.name)),
+        extras_recursive: is_folder,
+        copy_using_hardlinks: media.copy_using_hardlinks,
     };
     let decisions = decide_files(pool, &found, pending, is_folder, grab, &place).await?;
     for decision in decisions {
@@ -361,6 +363,9 @@ struct Placement<'a> {
     mode: transfer::Mode,
     /// The client's implementation and name, for history.
     client: Option<(String, String)>,
+    /// The download is a folder: its extras may be in subfolders.
+    extras_recursive: bool,
+    copy_using_hardlinks: bool,
 }
 
 impl Placement<'_> {
@@ -461,6 +466,13 @@ impl Placement<'_> {
                 )));
             }
         };
+        // The replaced file's extras go to the recycle bin with it; their
+        // rows go with its row.
+        let old_extras = crate::import::movie_extras::extras_to_recycle(
+            pool,
+            &old.iter().map(|old| old.id).collect::<Vec<_>>(),
+        )
+        .await?;
         let file_id = match self
             .record(pool, decision, &relative_path, old.as_ref())
             .await
@@ -475,6 +487,7 @@ impl Placement<'_> {
         let mode = self.mode;
         let old_path = old.as_ref().map(|old| movie_path.join(&old.relative_path));
         let old_relative = old.map(|old| old.relative_path).unwrap_or_default();
+        let extras_folder = movie_path.clone();
         let finished = tokio::task::spawn_blocking(move || {
             // Radarr's `UpgradeMovieFile`: the old file to the recycle bin
             // first (D54), so one of the same name isn't lost.
@@ -486,6 +499,11 @@ impl Placement<'_> {
                     tracing::warn!(path = %path.display(), %error, "replaced movie file not deleted");
                 }
             }
+            crate::import::movie_extras::recycle_movie_extras(
+                &media.recycle_bin,
+                &movie_path,
+                &old_extras,
+            );
             transfer::finish(&temporary, &destination, &source, mode).map_err(|error| {
                 format!("{} -> {}: {error}", temporary.display(), destination.display())
             })?;
@@ -498,6 +516,20 @@ impl Placement<'_> {
         .unwrap_or_else(|error| Err(error.to_string()));
         if let Err(error) = finished {
             tracing::error!(%error, "imported movie file recorded but not in place");
+            return Ok(Ok(file_id));
+        }
+        let extras = crate::import::movie_extras::MovieExtrasSource {
+            movie_id: movie.id,
+            movie_path: extras_folder,
+            movie_file_id: file_id,
+            movie_relative_path: relative_path,
+            source_video: decision.file.path.clone(),
+            recursive: self.extras_recursive,
+            read_only: self.mode != transfer::Mode::Move,
+            copy_using_hardlinks: self.copy_using_hardlinks,
+        };
+        if let Err(error) = crate::import::movie_extras::import_movie_extras(pool, extras).await {
+            tracing::warn!(%error, "movie extra files not recorded");
         }
         Ok(Ok(file_id))
     }

@@ -54,7 +54,7 @@ struct Planned {
 }
 
 /// Upstream's `ExtraFileExtensions`: `srt, .nfo` → `.srt`, `.nfo`.
-fn wanted_extensions(setting: &str) -> Vec<String> {
+pub(crate) fn wanted_extensions(setting: &str) -> Vec<String> {
     setting
         .split(',')
         .map(|extension| extension.trim_matches([' ', '.']))
@@ -69,13 +69,13 @@ pub(crate) fn extension_of(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn stem_of(path: &Path) -> String {
+pub(crate) fn stem_of(path: &Path) -> String {
     path.file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
 
-fn list_files(folder: &Path, recursive: bool) -> Vec<PathBuf> {
+pub(crate) fn list_files(folder: &Path, recursive: bool) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut folders = vec![folder.to_path_buf()];
     while let Some(current) = folders.pop() {
@@ -151,7 +151,11 @@ fn subtitle_suffix(
 }
 
 /// The episode file's folder and stem, relative to the series folder.
-fn target_relative(episode_relative_path: &str, suffix: &str, extension: &str) -> String {
+pub(crate) fn target_relative(
+    episode_relative_path: &str,
+    suffix: &str,
+    extension: &str,
+) -> String {
     let episode = Path::new(episode_relative_path);
     let name = format!("{}{suffix}{extension}", stem_of(episode));
     match episode

@@ -183,7 +183,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     specifications per file; D142), `movie_import_download.rs`
     (importing finished movie downloads; D142), `movie_rename.rs`
     (renaming movie files; D143), `movie_disk_scan.rs` (`RescanMovie`;
-    D144), `source_folder.rs` (deleting a
+    D144), `movie_extras.rs` (a movie file's subtitles and other
+    extras; D146), `source_folder.rs` (deleting a
     download folder once only samples are left; D89), `disk_scan.rs`
     (`RescanSeries`: files added and removed).
   - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a
@@ -298,6 +299,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     D139), `movie_file_routes.rs` (Radarr's `/api/v3/moviefile`; D141),
     `movie_naming_routes.rs` (Radarr's `/api/v3/config/naming`; D141),
     `movie_rename_routes.rs` (Radarr's `/api/v3/rename`; D143),
+    `movie_extra_file_routes.rs` (Radarr's `/api/v3/extrafile`; D146),
     `movie_history_routes.rs` and
     `movie_blocklist_routes.rs` (Radarr's history and blocklist; D136),
     `movie_release_profile_routes.rs` (Radarr's release profiles; the
@@ -468,7 +470,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     definitions and profiles; D100), `movie_history.rs` (D135),
     `movie_blocklist.rs` (D136), `movie_pending.rs` (D137),
     `movie_file.rs` and `movie_naming.rs` (movie files, Radarr's naming
-    settings; D141).
+    settings; D141), `movie_extra_file.rs` (their extras; D146).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

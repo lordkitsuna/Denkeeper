@@ -1884,3 +1884,14 @@ Step 17h3c (D145). Migration 66: `movies.pending_path`. denkeeper-db:
 for both libraries), the movie PUT's `moveFiles`. Tests: a folder moved
 by the command after the PUT, a second move while one is pending, the
 plain path change; the move body read for either library.
+
+## 2026-12-20: Movie extras
+Step 17h4a (D146). Migration 67: `movie_extra_files`. denkeeper-db:
+`movie_extra_file.rs` (upsert, by movie, by movie file, move, delete).
+denkeeper-api: `MovieExtraFileResource`. denkeeper-server:
+`import/movie_extras.rs` (Radarr's subtitle and other extra import,
+renames, the recycle bin, the existing extras after a scan), hooked into
+the movie import, `RenameFiles`/`RenameMovie`, the movie file deletion
+and `RescanMovie`; `GET /api/v3/extrafile`. Tests: matching, only-movie
+subtitles, copies, rename plans, subtitle titles; the import test follows
+a subtitle and an NFO through import, upgrade, renames and a scan.

@@ -88,8 +88,8 @@ pub use manual_import_resource::{
 };
 pub use media_management_settings_resource::MediaManagementSettingsResource;
 pub use movie_file_resource::{
-    MovieFileListResource, MovieFileRequest, MovieFileResource, MovieNamingConfigResource,
-    MovieNamingExampleResource, RenameMovieResource,
+    MovieExtraFileResource, MovieFileListResource, MovieFileRequest, MovieFileResource,
+    MovieNamingConfigResource, MovieNamingExampleResource, RenameMovieResource,
 };
 pub use movie_history_resource::{
     MovieBlocklistResource, MovieHistoryResource, movie_history_event_type,

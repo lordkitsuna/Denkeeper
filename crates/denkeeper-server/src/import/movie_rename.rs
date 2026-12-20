@@ -188,6 +188,11 @@ pub async fn rename_movie_files(
             crate::import::file_attributes::after_placing(&settings, &to, None, &made_folders);
         })
         .await;
+        // Radarr's `MoveFilesAfterRename`: the extras follow (D146).
+        crate::import::movie_extras::move_movie_extras_after_rename(
+            pool, &root, file.id, &new_path,
+        )
+        .await?;
         renamed += 1;
     }
     if renamed > 0 {

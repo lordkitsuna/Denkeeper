@@ -342,7 +342,12 @@ pub(crate) async fn delete_files(pool: &PgPool, files: &[MovieFileRow]) -> Resul
         let target = full.clone();
         let bin = media.recycle_bin.clone();
         let subfolder = crate::import::recycle_bin::subfolder(&movie_path, &file.relative_path);
+        // Radarr's `MovieFileDeletedEvent`: the file's extras go to the
+        // recycle bin too; their rows go with its row (D146).
+        let extras = crate::import::movie_extras::extras_to_recycle(pool, &[file.id]).await?;
+        let extras_folder = movie_path.clone();
         let removed = tokio::task::spawn_blocking(move || {
+            crate::import::movie_extras::recycle_movie_extras(&bin, &extras_folder, &extras);
             if target.is_file() {
                 crate::import::recycle_bin::recycle_file(&bin, &target, &subfolder).map(|()| true)
             } else {

@@ -1043,6 +1043,11 @@ its own PR, in this order:
     - 17h3c (D145): moving movie folders (`MoveMovie`, the movie PUT's
       `moveFiles`; the movie editor's comes with the editor in 17i).
   - 17h4: extras and metadata files for movies.
+    - 17h4a (D146): subtitles and other extras (imported with the movie
+      file, moved on renames, recycled with it, found by the scan;
+      `/api/v3/extrafile`).
+    - 17h4b: the metadata consumers' movie files (Kodi, Emby, Roksbox,
+      WDTV; Radarr's `/api/v3/metadata`).
   - 17h5: manual import for movies; the movie naming settings and the
     movie's file on the Movies pages.
 - 17i: the rest of `/api/v3`: the movie editor (`/api/v3/movie/editor`,

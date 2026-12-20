@@ -3449,3 +3449,24 @@ movie PUT's `moveFiles`.
   command with the reason.
 - `BulkMoveMovie` and the movie editor's `moveFiles` come with the movie
   editor (17i).
+
+## D146. Movie extras (2026-12-20)
+Step 17h4a. Radarr's `ExtraService`, `SubtitleService`,
+`OtherExtraService`, the existing subtitle and other importers, and
+`ExtraFileController`.
+- Their own table, `movie_extra_files` (migration 67), as the shows'
+  `extra_files` (D69) with `movie_id` and `movie_file_id`; a movie
+  file's extras must be the movie's (a foreign key on both), and their
+  rows go with the file's row (`ON DELETE CASCADE`), so the files are
+  recycled before the row goes.
+- Imports, renames and deletions follow Radarr. One change: Radarr names
+  every other extra `{movie file}{extension}`, so a second `.nfo` or
+  `.jpg` overwrites the first; here a second one of an extension gets a
+  copy number (`.1.jpg`), as the shows' others do.
+- The scan's existing extras: Radarr's importers take every subtitle and
+  every other file whose path parses as a movie. Here other files must
+  also carry an extension the settings name, so a scan doesn't claim
+  every stray file in the folder; Radarr's metadata importer comes with
+  17h4b.
+- `/api/v3/extrafile` lists subtitles, then metadata, then others, each
+  by path; without `movieId` it lists nothing (Radarr binds 0).

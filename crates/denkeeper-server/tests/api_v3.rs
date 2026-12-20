@@ -99,6 +99,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v3/config/naming/{id}"),
     ("put", "/api/v3/config/naming/{id}"),
     ("get", "/api/v3/config/naming/examples"),
+    ("get", "/api/v3/extrafile"),
     ("get", "/api/v3/moviefile"),
     ("get", "/api/v3/rename"),
     ("get", "/api/v3/moviefile/{id}"),
@@ -2355,6 +2356,34 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     )
     .await
     .unwrap();
+    // Extras come in with the movie file (D146).
+    let mut settings = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    settings["importExtraFiles"] = json!(true);
+    settings["extraFileExtensions"] = json!("srt, nfo");
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(settings),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let extras = |movie_id: i64| {
+        let app = app.clone();
+        async move {
+            let listed = send(
+                &app,
+                "GET",
+                &format!("/api/v3/extrafile?movieId={movie_id}"),
+                None,
+            )
+            .await;
+            Spec::load().check("get", "/api/v3/extrafile", listed.status, &listed.body);
+            listed.body
+        }
+    };
     // A download in the watch folder, tracked by the poll, then finished.
     let finish = |title: &'static str| {
         let pool = pool.clone();
@@ -2390,6 +2419,8 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
 
     let web = "Possible.Heist.2021.1080p.WEB-DL.DD5.1.H.264-GRP";
     let (tracked_id, download_id, folder) = finish(web).await;
+    std::fs::write(folder.join(format!("{web}.en.srt")), b"subtitle").unwrap();
+    std::fs::write(folder.join(format!("{web}.nfo")), b"nfo").unwrap();
     let mut connection = pool.acquire().await.unwrap();
     denkeeper_db::movies::NewMovieHistory {
         movie_id: i32::try_from(movie_id).unwrap(),
@@ -2461,10 +2492,26 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
         file["id"].as_i64(),
         "the download's file row names the movie file"
     );
+    let listed = extras(movie_id).await;
+    assert_eq!(
+        listed,
+        json!([{"id": listed[0]["id"], "movieId": movie_id, "movieFileId": file["id"],
+                "relativePath": "Possible Heist (2021) WEBDL-1080p.en.srt",
+                "extension": ".srt", "languageTags": [], "type": "subtitle"},
+               {"id": listed[1]["id"], "movieId": movie_id, "movieFileId": file["id"],
+                "relativePath": "Possible Heist (2021) WEBDL-1080p.nfo",
+                "extension": ".nfo", "type": "other"}])
+    );
+    assert!(
+        movie_folder
+            .join("Possible Heist (2021) WEBDL-1080p.en.srt")
+            .exists()
+    );
 
     // A Bluray replaces it: the old file's record goes with an Upgrade.
     let bluray = "Possible.Heist.2021.1080p.BluRay.x264-GRP";
-    let (tracked_id, _, _) = finish(bluray).await;
+    let (tracked_id, _, folder) = finish(bluray).await;
+    std::fs::write(folder.join(format!("{bluray}.en.forced.srt")), b"forced").unwrap();
     denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
         .await
         .unwrap();
@@ -2482,6 +2529,19 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(deleted, "Upgrade");
+    assert!(
+        !movie_folder
+            .join("Possible Heist (2021) WEBDL-1080p.en.srt")
+            .exists(),
+        "the replaced file's extras go with it"
+    );
+    let listed = extras(movie_id).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(
+        listed[0]["relativePath"],
+        "Possible Heist (2021) Bluray-1080p.en.forced.srt"
+    );
+    assert_eq!(listed[0]["languageTags"], json!(["forced"]));
 
     // A worse one is skipped, and the download leaves the queue all the same.
     let worse = "Possible.Heist.2021.1080p.HDTV.x264-GRP";
@@ -2548,6 +2608,12 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
             .join("Possible Heist [Bluray-1080p].mkv")
             .exists()
     );
+    assert!(
+        movie_folder
+            .join("Possible Heist [Bluray-1080p].en.forced.srt")
+            .exists(),
+        "the extras follow a rename"
+    );
     let renamed: (String, Value) = sqlx::query_as(
         "SELECT source_title, data FROM movie_history WHERE event_type = 'movieFileRenamed'",
     )
@@ -2582,6 +2648,10 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
         Some("1 movie files renamed for Possible Heist")
     );
     assert!(movie_folder.join("Possible.Heist.mkv").exists());
+    assert_eq!(
+        extras(movie_id).await[0]["relativePath"],
+        "Possible.Heist.en.forced.srt"
+    );
     let previews = send(
         &app,
         "GET",
@@ -2643,6 +2713,11 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
         "Possible.Heist.2021.720p.BluRay.x264-HAND.mkv"
     );
     assert_eq!(file["releaseGroup"], "HAND");
+    // The scan gives the found file the subtitles beside it (D146).
+    let listed = extras(movie_id).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed[0]["relativePath"], "Possible.Heist.en.forced.srt");
+    assert_eq!(listed[0]["movieFileId"], file["id"]);
     assert!(by_hand.exists(), "a file found in place stays put");
     assert_eq!(
         rescan(json!({"movieId": movie_id})).await.as_deref(),

@@ -101,3 +101,23 @@ pub struct RenameMovieResource {
     pub existing_path: String,
     pub new_path: String,
 }
+
+/// Radarr's `ExtraFileResource`: a movie's subtitle, metadata or other
+/// extra file. `languageTags` and `title` are a subtitle's only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovieExtraFileResource {
+    pub id: i32,
+    pub movie_id: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub movie_file_id: Option<i32>,
+    pub relative_path: String,
+    pub extension: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language_tags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// `subtitle`, `metadata` or `other`.
+    #[serde(rename = "type")]
+    pub kind: String,
+}

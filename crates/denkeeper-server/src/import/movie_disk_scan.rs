@@ -190,6 +190,11 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
         }
     }
 
+    // Radarr's `MovieScannedEvent`: the extras already in the folder.
+    if tokio::fs::try_exists(&folder).await.unwrap_or(false) {
+        crate::import::movie_extras::import_existing_movie_extras(pool, movie_id, &folder).await?;
+    }
+
     if media.delete_empty_folders {
         let folder = folder.clone();
         let _ = tokio::task::spawn_blocking(move || {
