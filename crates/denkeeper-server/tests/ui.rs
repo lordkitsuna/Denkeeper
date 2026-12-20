@@ -4672,12 +4672,17 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
 
     let ui = signed_in(&app, "GET", "/settings/ui", &cookie, None).await;
     assert_eq!(ui.status, StatusCode::OK);
+    assert!(
+        ui.body.contains(r#"<html lang="en" data-theme="auto">"#),
+        "upstream's defaults: Auto, full colour (D125): {}",
+        ui.body
+    );
     let saved = signed_in(
         &app,
         "POST",
         "/settings/ui",
         &cookie,
-        Some("firstDayOfWeek=1&shortDateFormat=YYYY-MM-DD&longDateFormat=dddd%2C+D+MMMM+YYYY&timeFormat=HH%3Amm&theme=dark&headerColor=gradient&calendarWeekColumnHeader=ddd+D%2FM"),
+        Some("firstDayOfWeek=1&shortDateFormat=YYYY-MM-DD&longDateFormat=dddd%2C+D+MMMM+YYYY&timeFormat=HH%3Amm&theme=dark&headerColor=gradient&enableColorImpairedMode=on&calendarWeekColumnHeader=ddd+D%2FM"),
     )
     .await;
     assert_eq!(
@@ -4689,6 +4694,12 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
     let stored = api_json(&app, "/api/v5/settings/ui").await;
     assert_eq!(stored["firstDayOfWeek"], 1);
     assert_eq!(stored["shortDateFormat"], "YYYY-MM-DD");
+    let styled =
+        r#"<html lang="en" data-theme="dark" data-header-color="gradient" data-color-impaired>"#;
+    let series = signed_in(&app, "GET", "/series", &cookie, None).await;
+    assert!(series.body.contains(styled), "{}", series.body);
+    let login = send(&app, Call::get("/login")).await;
+    assert!(login.body.contains(styled), "{}", login.body);
 }
 
 /// A fictional movie; nothing here is real TMDB data.

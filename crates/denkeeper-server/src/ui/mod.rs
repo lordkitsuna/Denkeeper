@@ -4,6 +4,7 @@ pub mod activity_pages;
 pub mod add_import_page;
 pub mod add_series_page;
 pub mod api_client;
+pub mod appearance;
 pub mod assets;
 pub mod auto_tag_pages;
 pub mod backup_page;

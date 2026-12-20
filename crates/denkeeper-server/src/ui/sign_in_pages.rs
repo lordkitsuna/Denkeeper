@@ -13,6 +13,7 @@ use denkeeper_db::Secret;
 use serde::Deserialize;
 
 use crate::client_info::ClientInfo;
+use crate::ui::appearance::Appearance;
 use crate::ui::assets;
 use crate::ui::credentials;
 use crate::ui::page_frame;
@@ -29,10 +30,11 @@ struct LoginPage {
     return_url: String,
     username: String,
     error: Option<String>,
+    appearance: Appearance,
 }
 
 impl LoginPage {
-    fn new(ui: &UiState, return_url: &str) -> Self {
+    fn new(ui: &UiState, return_url: &str, appearance: Appearance) -> Self {
         Self {
             base: ui.url_base.to_string(),
             css: assets::asset_url(&ui.url_base, "denkeeper.css"),
@@ -41,6 +43,7 @@ impl LoginPage {
             return_url: return_url.to_owned(),
             username: String::new(),
             error: None,
+            appearance,
         }
     }
 }
@@ -61,7 +64,10 @@ pub async fn show(
     let return_path = ui_access::safe_return_path(query.return_url.as_deref());
     match already_in(&ui, &headers).await {
         Ok(true) => Redirect::to(&format!("{}{return_path}", ui.url_base)).into_response(),
-        Ok(false) => page_frame::render(&LoginPage::new(&ui, return_path), StatusCode::OK),
+        Ok(false) => page_frame::render(
+            &LoginPage::new(&ui, return_path, Appearance::read(&ui.pool).await),
+            StatusCode::OK,
+        ),
         Err(error) => page_frame::server_error(&error),
     }
 }
@@ -103,8 +109,9 @@ pub async fn submit(
 ) -> Response {
     let address = client.ip;
     let return_path = ui_access::safe_return_path(form.return_url.as_deref()).to_owned();
+    let appearance = Appearance::read(&ui.pool).await;
     let refuse = |message: String, status: StatusCode| {
-        let mut page = LoginPage::new(&ui, &return_path);
+        let mut page = LoginPage::new(&ui, &return_path, appearance);
         page.username = form.username.clone();
         page.error = Some(message);
         page_frame::render(&page, status)

@@ -434,7 +434,7 @@ const UI_SETTINGS: Section = Section {
                 setting(
                     "theme",
                     "Theme",
-                    "For apps that read it: this UI is dark only (Ember, D86)",
+                    "Change Application UI Theme, 'Auto' Theme will use your OS Theme to set Light or Dark mode",
                     Kind::Select(THEMES),
                 ),
                 setting(
@@ -446,7 +446,7 @@ const UI_SETTINGS: Section = Section {
                 setting(
                     "headerColor",
                     "Header Color",
-                    "For apps that read it",
+                    "Color of the bar at the top of the page",
                     Kind::Select(HEADER_COLORS),
                 ),
             ],

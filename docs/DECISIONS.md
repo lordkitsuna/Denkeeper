@@ -841,6 +841,28 @@ them 50 a page with upstream's All / Info / Warn / Error filter,
 Refresh and Clear. Backups dump every schema, so a restore (D61) now
 drops `logs` along with `public` before replaying the dump.
 
+## D125. The UI settings' style in use (2026-12-19)
+Step 18h. The pages now follow three of the v5 UI settings (D55), as
+upstream's `ApplyTheme` does: `data-theme`, `data-header-color` and
+`data-color-impaired` on `<html>`, read with the sign-in state on every
+page (one small query) and on the sign-in page. This ends D86's "dark
+only".
+- Theme: Auto (upstream's default), Light or Dark. Each Ember token is
+  `light-dark(light, dark)` and the theme sets `color-scheme`, so Auto
+  follows the browser with no script and no flash (the CSP allows no
+  inline script). The brand guide has only dark values; the light ones
+  are Denkeeper's own in the same warm family (cream paper, the same
+  orange fills, darker orange for text and the focus ring so they read
+  on cream), until the guide gains a light set.
+- Header colour: full colour (upstream's default) is the theme's own
+  header; gradient is upstream's look, the accent fading into the bar
+  from the left (at Ember's tint, so the brand text stays readable).
+- Colour-impaired mode: upstream's stripes. Missing and unmonitored
+  progress bars get their patterns, and the calendar's events and legend
+  get straight stripes for on air, missing and unaired, diagonal ones
+  for unmonitored. The patterns are defined only in that mode, so the
+  rules using them fall back to no image elsewhere.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

@@ -1632,3 +1632,15 @@ layer's levels, targets and fields and the level badges; API test:
 paging, direction, level filter, trimming, clearing; UI test: paging,
 the filter, escaping, Clear queued. The UI tests' stub registry gained
 `ClearLog`.
+
+## 2026-12-19: The UI settings' style in use
+Step 18h (D125): `ui/appearance.rs` (the style from the stored UI
+settings), read in `ui_access::require_viewer` into `Viewer` and so
+`PageFrame`, and on the sign-in page; `data-*` attributes in
+`base.html` and `login.html`; the stylesheet's tokens as `light-dark()`
+pairs with a light Ember set, the gradient header and the
+colour-impaired patterns; Settings > UI's help texts are upstream's
+again. Unit tests for the defaults and the mapping; the UI settings test
+checks the default attributes and the saved ones on a page and on the
+sign-in page. Light, dark, gradient and colour-impaired renders were
+checked by eye in headless Chromium on a sample page.

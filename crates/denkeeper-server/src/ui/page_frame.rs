@@ -5,6 +5,7 @@ use askama::Template;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
+use crate::ui::appearance::Appearance;
 use crate::ui::assets;
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
@@ -113,6 +114,7 @@ pub struct PageFrame {
     /// Shown with a sign-out button; `None` when signed in without an
     /// account (external, or a local address).
     pub username: Option<String>,
+    pub appearance: Appearance,
 }
 
 impl PageFrame {
@@ -150,6 +152,7 @@ impl PageFrame {
             nav,
             search: String::new(),
             username: viewer.username.clone(),
+            appearance: viewer.appearance,
         }
     }
 }

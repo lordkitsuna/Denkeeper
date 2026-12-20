@@ -1,6 +1,6 @@
 //! `/api/v5/settings/ui` (upstream's v5 `UiSettingsController`; D55): the
-//! UI options, kept for clients (the server-rendered UI doesn't read them
-//! yet).
+//! UI options. The server-rendered UI uses the theme, header colour and
+//! colour-impaired mode (D125); the rest are kept for clients.
 
 use axum::Json;
 use axum::body::Bytes;

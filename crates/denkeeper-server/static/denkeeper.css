@@ -1,41 +1,48 @@
 /*
  * Denkeeper web UI, in Foxden's Ember theme (D86): fox orange and amber on
- * a warm near-black, cream text, dark only. Values are the Foxden brand
- * guide's tokens; the names on the left are this stylesheet's own roles.
+ * a warm near-black, cream text. Dark values are the Foxden brand guide's
+ * tokens; the light ones are Denkeeper's own, the same warm family on
+ * cream (D125). Each token is `light-dark(light, dark)`; the UI settings'
+ * theme picks the `color-scheme` (`data-theme` on `<html>`), and Auto
+ * follows the browser's. The names further down are this stylesheet's
+ * own roles.
  */
 
 :root {
   color-scheme: dark;
 
   /* Ember tokens, as the brand guide names them. */
-  --bg: #120e0b;
-  --bg-raised: #1c1612;
-  --bg-hover: #271e18;
-  --bg-sunken: #17120e;
-  --line: #3a2d24;
-  --fg: #f6eee5;
-  --muted: #b8a796;
+  --bg: light-dark(#fbf6f0, #120e0b);
+  --bg-raised: light-dark(#ffffff, #1c1612);
+  --bg-hover: light-dark(#f3e9df, #271e18);
+  --bg-sunken: light-dark(#f6efe7, #17120e);
+  --line: light-dark(#e2d3c4, #3a2d24);
+  --fg: light-dark(#2a1d14, #f6eee5);
+  --muted: light-dark(#73604f, #b8a796);
   --accent: #f2762e;
   --accent-2: #f6a33b;
   --on-accent: #1c0f06;
   --accent-wash: #f2762e29;
   --accent-tint: #f2762e47;
-  --accent-tint-ink: #ffc08f;
-  --focus: var(--accent-2);
+  --accent-tint-ink: light-dark(#8a3c10, #ffc08f);
+  /* Orange text and rings, dark enough to read on cream. */
+  --accent-ink: light-dark(#a84a14, var(--accent));
+  --accent-2-ink: light-dark(#8a3c10, var(--accent-2));
+  --focus: light-dark(#c85d1c, var(--accent-2));
   --danger: #c0392b;
   --on-danger: #ffffff;
-  --error-ink: #ff7a7a;
+  --error-ink: light-dark(#b42318, #ff7a7a);
   --success: #1f9d55;
   --rating: #f5c518;
-  --scrim: #0000008c;
+  --scrim: light-dark(#2a1d1466, #0000008c);
   --gradient: linear-gradient(135deg, var(--accent), var(--accent-2));
   --radius-xs: 6px;
   --radius-sm: 8px;
   --radius: 10px;
   --radius-xl: 16px;
   --radius-pill: 999px;
-  --shadow: 0 10px 30px rgb(0 0 0 / 0.45);
-  --shadow-card: 0 2px 8px rgb(0 0 0 / 0.35);
+  --shadow: 0 10px 30px light-dark(rgb(60 40 20 / 0.16), rgb(0 0 0 / 0.45));
+  --shadow-card: 0 2px 8px light-dark(rgb(60 40 20 / 0.1), rgb(0 0 0 / 0.35));
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 
   /* The roles the rules below use. */
@@ -58,9 +65,10 @@
   --successColor: var(--success);
   --dangerColor: var(--danger);
   --warningColor: var(--rating);
-  --linkColor: var(--accent);
-  --linkHoverColor: var(--accent-2);
-  --pageHeaderBackgroundColor: rgb(18 14 11 / 0.85);
+  --linkColor: var(--accent-ink);
+  --linkHoverColor: var(--accent-2-ink);
+  --pageHeaderBackgroundColor: light-dark(rgb(251 246 240 / 0.85), rgb(18 14 11 / 0.85));
+  --pageHeaderBackgroundImage: none;
   --pageHeaderBorderColor: var(--line);
   --pageHeaderColor: var(--fg);
   --pageHeaderHoverBackgroundColor: var(--bg-hover);
@@ -73,12 +81,36 @@
   --inputBackgroundColor: var(--bg-sunken);
   --tableRowHoverBackgroundColor: var(--bg-hover);
   --progressBarBackgroundColor: var(--bg-hover);
+  /* Keeps a bar's dark label readable over red and green on cream. */
+  --progressLabelHalo: light-dark(#ffffff, transparent);
   --alertDangerBackgroundColor: rgb(192 57 43 / 0.16);
   --alertInfoBackgroundColor: var(--accent-wash);
 
   --defaultFontFamily: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
   --headerHeight: 60px;
   --sidebarWidth: 240px;
+}
+
+/* The UI settings' style (D125), as upstream's `ApplyTheme` sets them. */
+[data-theme=light] { color-scheme: light; }
+[data-theme=auto] { color-scheme: light dark; }
+
+/* Upstream's gradient header: the accent fading into the bar from the
+   left. Full colour, the default, is the theme's own header. */
+[data-header-color=gradient] {
+  --pageHeaderBackgroundImage: linear-gradient(90deg in oklab, var(--accent-tint) min(var(--sidebarWidth), 25%), transparent max(40%, min(calc(var(--sidebarWidth) + 160px), 70%)));
+}
+
+/* Colour-impaired mode: upstream's stripes on the colour-coded calendar
+   events and progress bars, so they differ by more than hue. The patterns
+   exist only in this mode; elsewhere `background-image` falls back to
+   none. */
+[data-color-impaired] {
+  --colorImpairedGradient: light-dark(#e2cdb8, #3f3128);
+  --calendarColorImpairedPattern: repeating-linear-gradient(90deg, transparent, transparent 5px, var(--colorImpairedGradient) 5px, var(--colorImpairedGradient) 10px);
+  --calendarColorImpairedDiagonalPattern: repeating-linear-gradient(45deg, transparent, transparent 5px, var(--colorImpairedGradient) 5px, var(--colorImpairedGradient) 10px);
+  --progressBarDangerPattern: repeating-linear-gradient(90deg, color-mix(in oklab, var(--dangerColor) 95%, black), color-mix(in oklab, var(--dangerColor) 95%, black) 5px, color-mix(in oklab, var(--dangerColor) 80%, black) 5px, color-mix(in oklab, var(--dangerColor) 80%, black) 10px);
+  --progressBarWarningPattern: repeating-linear-gradient(45deg, var(--warningColor), var(--warningColor) 5px, color-mix(in oklab, var(--warningColor) 75%, white) 5px, color-mix(in oklab, var(--warningColor) 75%, white) 10px);
 }
 
 * { box-sizing: border-box; }
@@ -113,6 +145,7 @@ a:hover { color: var(--linkHoverColor); text-decoration: underline; }
   height: var(--headerHeight);
   padding: 0 16px;
   background: var(--pageHeaderBackgroundColor);
+  background-image: var(--pageHeaderBackgroundImage);
   border-bottom: 1px solid var(--pageHeaderBorderColor);
   color: var(--pageHeaderColor);
   backdrop-filter: blur(12px);
@@ -189,7 +222,7 @@ a:hover { color: var(--linkHoverColor); text-decoration: underline; }
 .sidebar .section.active > a { background: var(--sidebarActiveBackgroundColor); }
 .sidebar .children a { padding: 6px 12px 6px 28px; font-size: 13.5px; color: var(--muted); }
 .sidebar .children a:hover { color: var(--fg); }
-.sidebar .children a.active { color: var(--accent); font-weight: 650; }
+.sidebar .children a.active { color: var(--accent-ink); font-weight: 650; }
 .sidebar .section:not(.active) .children { display: none; }
 
 .page-content { flex: 1; margin-left: var(--sidebarWidth); min-width: 0; }
@@ -271,9 +304,9 @@ table.list .title a { color: var(--ink); font-weight: 500; }
 }
 .progress .bar { position: absolute; inset: 0 auto 0 0; }
 .progress .bar.complete { background: var(--successColor); }
-.progress .bar.partial { background: var(--dangerColor); }
-.progress .bar.unmonitored-bar { background: var(--warningColor); }
-.progress .label { position: relative; display: block; text-align: center; color: var(--ink); line-height: 20px; }
+.progress .bar.partial { background: var(--dangerColor); background-image: var(--progressBarDangerPattern); }
+.progress .bar.unmonitored-bar { background: var(--warningColor); background-image: var(--progressBarWarningPattern); }
+.progress .label { position: relative; display: block; text-align: center; color: var(--ink); line-height: 20px; font-weight: 600; text-shadow: 0 0 2px var(--progressLabelHalo), 0 0 4px var(--progressLabelHalo); }
 
 /* Forms */
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
@@ -522,8 +555,8 @@ table.list td select { height: 30px; max-width: 220px; padding: 0 6px; border: 1
 .menu-list { width: 220px; padding: 6px; display: flex; flex-direction: column; }
 .menu-list a { padding: 6px 10px; border-radius: var(--radius-xs); color: var(--ink); }
 .menu-list a:hover { background: var(--bg-hover); text-decoration: none; }
-.menu-list a.active { color: var(--accent); font-weight: 600; }
-.tool-button.filtered { color: var(--accent); }
+.menu-list a.active { color: var(--accent-ink); font-weight: 600; }
+.tool-button.filtered { color: var(--accent-ink); }
 .sort-link { color: inherit; }
 .sort-link:hover { color: var(--ink); text-decoration: none; }
 
@@ -607,8 +640,8 @@ table.list td select { height: 30px; max-width: 220px; padding: 0 6px; border: 1
 .index-footer .legend .bar { width: 16px; height: 10px; border-radius: 2px; display: inline-block; }
 .index-footer .bar.primary { background: var(--gradient); }
 .index-footer .bar.complete { background: var(--successColor); }
-.index-footer .bar.partial { background: var(--dangerColor); }
-.index-footer .bar.unmonitored-bar { background: var(--warningColor); }
+.index-footer .bar.partial { background: var(--dangerColor); background-image: var(--progressBarDangerPattern); }
+.index-footer .bar.unmonitored-bar { background: var(--warningColor); background-image: var(--progressBarWarningPattern); }
 .index-footer .totals { display: grid; grid-template-columns: repeat(4, auto); gap: 4px 24px; margin: 0; }
 .index-footer .totals div { display: flex; gap: 8px; }
 .index-footer .totals dt { color: var(--inkMuted); }
@@ -648,7 +681,7 @@ td.narrow a.icon-button { text-decoration: none; }
 div.episode-actions { display: flex; gap: 4px; align-items: center; justify-content: flex-end; }
 div.episode-actions form { margin: 0; }
 a.episode-title { color: var(--ink); }
-a.episode-title:hover { color: var(--accent); }
+a.episode-title:hover { color: var(--accent-ink); }
 
 /* Series select mode (D116). */
 .select-footer { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 14px; margin: 12px 0; background: var(--paperCard); border: 1px solid var(--line); border-radius: var(--radius); }
@@ -680,6 +713,10 @@ label.poster-card:has(.select-box:checked) { outline: 2px solid var(--accent); }
 .calendar-event.unaired, .legend-item.unaired { border-left-color: var(--accent); }
 .calendar-event.onAir, .legend-item.onAir { border-left-color: var(--accent-2); }
 .calendar-event.downloading, .legend-item.downloading { border-left-color: var(--statusDownloading); }
+.calendar-event.unmonitored, .legend-item.unmonitored { background-image: var(--calendarColorImpairedDiagonalPattern); }
+.calendar-event.onAir, .legend-item.onAir,
+.calendar-event.missing, .legend-item.missing,
+.calendar-event.unaired, .legend-item.unaired { background-image: var(--calendarColorImpairedPattern); }
 .event-mark { display: inline-block; margin-right: 4px; padding: 0 4px; border-radius: 3px; font-size: 10px; font-weight: 650; text-transform: uppercase; vertical-align: 1px; }
 .calendar-event .event-mark { font-size: 0; padding: 0; width: 8px; height: 8px; border-radius: 50%; vertical-align: 0; }
 .event-mark.premiere, .legend-mark.premiere::before { background: var(--statusDownloading); color: var(--ink); }

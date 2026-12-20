@@ -11,6 +11,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{TimeDelta, Utc};
 
 use crate::client_info::ClientInfo;
+use crate::ui::appearance::Appearance;
 use crate::ui::credentials;
 use crate::ui::ui_state::UiState;
 
@@ -26,6 +27,8 @@ pub struct Viewer {
     pub username: Option<String>,
     /// The session's token hash, to sign it out.
     pub session: Option<Vec<u8>>,
+    /// The UI settings' style, for the page frame (D125).
+    pub appearance: Appearance,
 }
 
 /// Middleware: lets a request through with a [`Viewer`], or sends it to the
@@ -43,7 +46,7 @@ pub async fn require_viewer(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let Some((viewer, refresh)) = viewer else {
+    let Some((mut viewer, refresh)) = viewer else {
         let target = request
             .uri()
             .path_and_query()
@@ -51,6 +54,7 @@ pub async fn require_viewer(
         let login = format!("{}/login?returnUrl={}", ui.url_base, percent_encode(target));
         return Redirect::to(&login).into_response();
     };
+    viewer.appearance = Appearance::read(&ui.pool).await;
     request.extensions_mut().insert(viewer);
     let mut response = next.run(request).await;
     if let Some(cookie) = refresh
@@ -85,6 +89,7 @@ async fn viewer(
                 Viewer {
                     username: Some(session.username),
                     session: Some(hash),
+                    appearance: Appearance::default(),
                 },
                 refresh,
             )));
@@ -103,6 +108,7 @@ fn anonymous() -> Viewer {
     Viewer {
         username: None,
         session: None,
+        appearance: Appearance::default(),
     }
 }
 
