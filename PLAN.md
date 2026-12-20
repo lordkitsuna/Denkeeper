@@ -1061,14 +1061,16 @@ its own PR, in this order:
       command for movies and `DownloadedMoviesScan`.
     - 17h5b (D152): the pages: manual import for movies, the movie
       naming settings, the movie's file on its page.
-- 17i: the rest of `/api/v3`: the movie editor (`/api/v3/movie/editor`,
-  its `moveFiles` a `MoveMovie` per movie), a new movie's scan and its
-  `searchForMovie` (Radarr's `RefreshMovie` with `isNewMovie`), calendar
-  and its iCal feed, wanted
-  (missing, cutoff unmet), collections, alternative titles,
-  `/api/v3/config/metadata` (the certification country refreshes use),
-  import lists and exclusions, connection events for movies, health,
-  and what the two APIs share (logs, backups, system).
+- 17i: the rest of `/api/v3`, in parts:
+  - 17i1 (D153): the movie editor (`/api/v3/movie/editor`, its
+    `moveFiles` a `MoveMovie` per movie), a new movie's refresh, scan
+    and `searchForMovie` (Radarr's `RefreshMovie` with `isNewMovie`);
+    the shows' searches after an add, which never ran.
+  - 17i2 and on: calendar and its iCal feed, wanted (missing, cutoff
+    unmet), collections, alternative titles, `/api/v3/config/metadata`
+    (the certification country refreshes use), import lists and
+    exclusions, connection events for movies, health, and what the two
+    APIs share (logs, backups, system).
 - 17j: import from Radarr, like the Sonarr import (owner).
 
 ## Step 18: the Sonarr UI's missing tools (D108)

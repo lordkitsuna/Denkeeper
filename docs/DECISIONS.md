@@ -3638,3 +3638,33 @@ Radarr's `/api/v3` in process (D30):
   file and folder formats, each with the examples route's sample for
   what is typed. Validation messages show beside the form as for the
   shows' naming (D42).
+
+## D153. The movie editor and searches after an add (2026-12-20)
+Step 17i1. Ported from Radarr's `MovieEditorController`,
+`MovieEditorValidator`, `MovieAddedHandler` and `MovieScannedHandler`,
+and Sonarr's `SeriesScannedHandler`:
+- `PUT /api/v3/movie/editor` checks everything first (a valid path of a
+  movie root folder, the profile, the tags), then changes the movies in
+  one transaction: monitored, profile, minimum availability, tags (add,
+  remove, replace). A new root folder changes the path with the folder
+  name kept, or with `moveFiles` queues a `MoveMovie` per movie to the
+  folder the naming gives (Radarr's one `BulkMoveMovie`; D145, as the
+  shows' D52); the path changes once the folder has moved. Unknown ids
+  are skipped. `DELETE` deletes each as `DELETE /api/v3/movie/{id}` and
+  answers `{}`; `addImportExclusion` waits for movie import lists.
+- Adding a movie queues `RefreshMovie` with `isNewMovie` in the add's
+  transaction, as Radarr's `MovieAddedHandler`: covers, the scan
+  (always for a new movie, D144) and then the add options. With
+  `searchForMovie`, `MoviesSearch` for the movie is queued in the
+  transaction that clears the options, so it happens once. A scan that
+  fails leaves the options for the next refresh. `movieAndCollection`
+  monitoring waits for collections.
+- The shows' searches after an add never ran: the refresh logged that
+  they waited for the search step, long after D10. Now, after the new
+  series' refresh and scan, `searchForMissingEpisodes` and
+  `searchForCutoffUnmetEpisodes` queue upstream's commands (both: one
+  `SeriesSearch`). They are pushed after the refresh's transaction, as
+  the add notice is: a crash between the two loses them.
+- Commands queued this way have the unspecified trigger, as upstream's
+  event handlers push them: a search after an add isn't user-invoked.
+- The Add Movie page gets "Start search for missing movie".

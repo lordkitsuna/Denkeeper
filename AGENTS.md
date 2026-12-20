@@ -307,7 +307,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_queue_routes.rs` (Radarr's queue; D138; removal and grabs,
     D139), `movie_file_routes.rs` (Radarr's `/api/v3/moviefile`; D141),
     `movie_manual_import_routes.rs` (Radarr's `/api/v3/manualimport`;
-    D151),
+    D151), `movie_editor_routes.rs` (Radarr's `/api/v3/movie/editor`;
+    D153),
     `movie_naming_routes.rs` (Radarr's `/api/v3/config/naming`; D141),
     `movie_rename_routes.rs` (Radarr's `/api/v3/rename`; D143),
     `movie_extra_file_routes.rs` (Radarr's `/api/v3/extrafile`; D146),

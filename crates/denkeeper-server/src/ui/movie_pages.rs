@@ -795,6 +795,8 @@ pub struct AddForm {
     quality_profile_id: i32,
     minimum_availability: String,
     monitored: Option<String>,
+    /// Radarr's "Start search for missing movie".
+    search: Option<String>,
 }
 
 /// `POST /movies/add`: `POST /api/v3/movie`, then the movie's page.
@@ -814,7 +816,7 @@ pub async fn add(
         "monitored": monitored,
         "addOptions": {
             "monitor": if monitored { "movieOnly" } else { "none" },
-            "searchForMovie": false,
+            "searchForMovie": form.search.is_some(),
         },
     });
     let sent = ui

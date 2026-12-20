@@ -540,6 +540,25 @@ pub async fn set_movie_last_search_time(
     Ok(())
 }
 
+/// Clears a movie's add options and returns what they were: `None` when
+/// it had none (Radarr's `RemoveAddOptions` after the post-add actions).
+/// Run in the transaction that queues those actions, so they happen once.
+pub async fn take_movie_add_options(
+    connection: &mut PgConnection,
+    id: i32,
+) -> Result<Option<Value>, sqlx::Error> {
+    let taken = sqlx::query_scalar!(
+        r#"UPDATE movies m SET add_options = NULL
+           FROM (SELECT id, add_options FROM movies WHERE id = $1 FOR UPDATE) old
+           WHERE m.id = old.id AND old.add_options IS NOT NULL
+           RETURNING old.add_options AS "add_options!""#,
+        id
+    )
+    .fetch_optional(connection)
+    .await?;
+    Ok(taken)
+}
+
 /// Deletes a movie (its tags and titles go with it); `false` if it was gone.
 pub async fn delete_movie(pool: &PgPool, id: i32) -> Result<bool, sqlx::Error> {
     let done = sqlx::query!("DELETE FROM movies WHERE id = $1", id)

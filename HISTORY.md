@@ -1966,3 +1966,15 @@ is Movies > Manual Import over `/api/v3/manualimport` and the
 Naming over `/api/v3/config/naming` with its examples. Tests: naming
 saved and refused with its messages, the commands queued, a download
 folder listed, rechecked and imported, the file shown and deleted.
+
+## 2026-12-20: The movie editor and searches after an add
+Step 17i1 (D153). denkeeper-server: `api/movie_editor_routes.rs` serves
+Radarr's `/api/v3/movie/editor` (bulk edit with root folder moves, bulk
+delete). A new movie queues `RefreshMovie` with `isNewMovie`; after its
+scan the add options are spent and `searchForMovie` queues
+`MoviesSearch`. The shows' refresh now queues the add's missing or
+cutoff unmet searches. denkeeper-db: `take_movie_add_options`. The Add
+Movie page asks whether to search. Tests: the refreshes queued and run,
+one search for the movie that asked, the bulk edit, its refusals, root
+folder changes with and without moving, the bulk delete; a new series'
+missing search queued once; the search choices.

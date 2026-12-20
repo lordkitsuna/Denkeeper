@@ -1375,6 +1375,68 @@ async fn new_series_folders_follow_the_series_folder_format(pool: PgPool) {
     );
 }
 
+/// The add's search choice is queued after the new series' refresh and
+/// scan, once (upstream's `SeriesScannedHandler`; D153).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_new_series_is_searched_after_its_first_refresh(pool: PgPool) {
+    // A series id no other test's covers use: the covers folder is shared.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('series', 'id'), 71000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let tmdb = tmdb_client(&fake);
+    let app = app_with_tmdb(pool.clone(), Some(tmdb.clone()));
+    let (_disk, root) = root_folder(&app).await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v5/series",
+        Some(json!({
+            "title": "Possible Agents", "tmdbId": SHOW, "rootFolderPath": root,
+            "qualityProfileId": 1, "seasonType": "official", "monitored": true,
+            "seasonFolder": true, "tags": [],
+            "addOptions": {"monitor": "all", "searchForMissingEpisodes": true}
+        })),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let id = added.body["id"].as_i64().unwrap();
+    let searches = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, Value)>(
+                "SELECT name, body FROM commands WHERE name LIKE '%Search' ORDER BY id",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert!(searches().await.is_empty(), "nothing before the refresh");
+    let registry = denkeeper_server::commands::registry(pool.clone(), Some(tmdb), None);
+    let refresh = || async {
+        registry
+            .get("RefreshSeries")
+            .unwrap()
+            .start(command(
+                "RefreshSeries",
+                json!({"seriesIds": [id], "isNewSeries": true}),
+            ))
+            .await
+            .unwrap()
+    };
+    refresh().await;
+    assert_eq!(
+        searches().await,
+        vec![("MissingEpisodeSearch".to_owned(), json!({"seriesId": id}))]
+    );
+    refresh().await;
+    assert_eq!(searches().await.len(), 1, "an add searches once");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn add_refresh_and_delete_a_series(pool: PgPool) {
     let spec = Spec::load();

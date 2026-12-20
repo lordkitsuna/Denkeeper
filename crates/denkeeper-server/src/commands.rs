@@ -498,6 +498,11 @@ async fn refresh_movies(
                 });
         if rescan && let Err(error) = crate::import::movie_disk_scan::scan_movie(pool, *id).await {
             tracing::warn!(movie_id = id, %error, "movie rescan failed");
+            continue;
+        }
+        // Radarr's `MovieScannedHandler`, scanned or not (D153).
+        if let Err(error) = finish_movie_add(pool, *id).await {
+            tracing::warn!(movie_id = id, %error, "post-add actions not queued");
         }
     }
     if failures.is_empty() {
@@ -507,6 +512,77 @@ async fn refresh_movies(
             "Refresh failed for {}",
             failures.join("; ")
         )))
+    }
+}
+
+/// A command a handler queues after its own work, as upstream's event
+/// handlers push one: unspecified trigger, the registered defaults of
+/// the searches queued this way.
+fn follow_up(name: &str, body: Value) -> commands::NewCommand {
+    commands::NewCommand {
+        name: name.to_owned(),
+        body,
+        priority: commands::Priority::Normal,
+        trigger: commands::Trigger::Unspecified,
+        flags: CommandFlags::default(),
+        send_updates_to_client: false,
+        update_scheduled_task: true,
+        client_user_agent: None,
+        max_attempts: 2,
+        suppress_messages: false,
+    }
+}
+
+/// Radarr's `MovieScannedHandler.HandleScanEvents` for a new movie: with
+/// `searchForMovie`, `MoviesSearch` for it; the add options are cleared
+/// in the same transaction, so this happens once. `true` when a search
+/// was queued. (`movieAndCollection` monitoring waits for collections.)
+async fn finish_movie_add(pool: &PgPool, id: i32) -> Result<bool, denkeeper_db::sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let Some(options) = denkeeper_db::movies::take_movie_add_options(&mut transaction, id).await?
+    else {
+        return Ok(false);
+    };
+    let search = search_for_movie(&options);
+    if search {
+        commands::push_in(
+            &mut transaction,
+            &follow_up("MoviesSearch", serde_json::json!({"movieIds": [id]})),
+        )
+        .await?;
+    }
+    transaction.commit().await?;
+    tracing::info!(
+        movie_id = id,
+        search,
+        "recently added movie: post-add actions done"
+    );
+    Ok(search)
+}
+
+/// `searchForMovie` in stored add options, in any letter case.
+fn search_for_movie(options: &Value) -> bool {
+    options.as_object().is_some_and(|options| {
+        options
+            .iter()
+            .any(|(key, value)| key.eq_ignore_ascii_case("searchForMovie") && *value == true)
+    })
+}
+
+/// Sonarr's `SeriesScannedHandler` for a new series: both searches are
+/// one `SeriesSearch`, else `MissingEpisodeSearch` or
+/// `CutoffUnmetEpisodeSearch` for the series (D153).
+fn post_add_searches(
+    series_id: i32,
+    missing: bool,
+    cutoff_unmet: bool,
+) -> Vec<commands::NewCommand> {
+    let body = serde_json::json!({"seriesId": series_id});
+    match (missing, cutoff_unmet) {
+        (true, true) => vec![follow_up("SeriesSearch", body)],
+        (true, false) => vec![follow_up("MissingEpisodeSearch", body)],
+        (false, true) => vec![follow_up("CutoffUnmetEpisodeSearch", body)],
+        (false, false) => Vec::new(),
     }
 }
 
@@ -747,6 +823,20 @@ async fn refresh(
         } else if let Err(error) = crate::import::disk_scan::scan_series(pool, *id).await {
             tracing::warn!(series_id = id, %error, "series scan failed");
         }
+        // The add's searches, after the scan as upstream's
+        // `SeriesScannedHandler`. Queued after the refresh's transaction,
+        // as the add notice is: a crash between the two loses them.
+        if let Some(applied) = &report.applied_add {
+            for search in post_add_searches(
+                *id,
+                applied.search_for_missing_episodes,
+                applied.search_for_cutoff_unmet_episodes,
+            ) {
+                if let Err(error) = commands::push(pool, &search).await {
+                    tracing::warn!(series_id = id, %error, "search after add not queued");
+                }
+            }
+        }
         // Upstream's `MediaCoverService` on `SeriesUpdatedEvent` (D67).
         match library::series_views(pool, Some(&[*id])).await {
             Ok(views) => {
@@ -782,6 +872,28 @@ mod tests {
     use denkeeper_db::commands::{CommandResult, Priority, Status, Trigger};
     use denkeeper_db::sqlx::postgres::PgPoolOptions;
     use serde_json::json;
+
+    #[test]
+    fn searches_after_an_add_follow_the_choices() {
+        let names = |missing, cutoff| -> Vec<String> {
+            post_add_searches(7, missing, cutoff)
+                .into_iter()
+                .map(|command| {
+                    assert_eq!(command.body, json!({"seriesId": 7}));
+                    assert_eq!(command.trigger, Trigger::Unspecified);
+                    command.name
+                })
+                .collect()
+        };
+        assert_eq!(names(true, true), ["SeriesSearch"]);
+        assert_eq!(names(true, false), ["MissingEpisodeSearch"]);
+        assert_eq!(names(false, true), ["CutoffUnmetEpisodeSearch"]);
+        assert!(names(false, false).is_empty());
+        assert!(search_for_movie(&json!({"searchForMovie": true})));
+        assert!(search_for_movie(&json!({"SearchForMovie": true})));
+        assert!(!search_for_movie(&json!({"searchForMovie": false})));
+        assert!(!search_for_movie(&json!(null)));
+    }
 
     #[test]
     fn rescans_after_refresh_follow_the_setting() {

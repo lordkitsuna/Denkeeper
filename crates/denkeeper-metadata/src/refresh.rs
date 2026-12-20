@@ -259,12 +259,6 @@ async fn write(
             seasons = ?applied.monitored_seasons,
             "applied the choices made when the series was added"
         );
-        if applied.search_for_missing_episodes || applied.search_for_cutoff_unmet_episodes {
-            tracing::info!(
-                series_id,
-                "searching after add waits for the search step; nothing searched"
-            );
-        }
     }
     Ok(report)
 }

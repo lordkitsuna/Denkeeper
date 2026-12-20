@@ -531,7 +531,7 @@ async fn movie_paths(api: &ApiState, except: Option<i32>) -> Result<Vec<String>,
     Ok(paths)
 }
 
-async fn profile_exists(api: &ApiState, id: i32) -> Result<bool, ApiError> {
+pub(crate) async fn profile_exists(api: &ApiState, id: i32) -> Result<bool, ApiError> {
     Ok(movies::movie_quality_profiles(&api.pool)
         .await?
         .iter()
@@ -689,6 +689,18 @@ pub async fn create(
         Err(error) => return Err(error.into()),
     };
     movies::update_movie_metadata(&mut transaction, id, &new.metadata).await?;
+    // Radarr's `MovieAddedHandler`: refresh the new movie, which scans its
+    // folder and then runs the add options (D153).
+    let refresh = api
+        .registry
+        .new_command(
+            "RefreshMovie",
+            json!({"movieIds": [id], "isNewMovie": true}),
+            Priority::Normal,
+            Trigger::Unspecified,
+        )
+        .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
+    commands::push_in(&mut transaction, &refresh).await?;
     transaction.commit().await?;
     tracing::info!(movie_id = id, title = %new.metadata.title, "movie added");
     let location = format!("{}/api/v3/movie/{id}", api.url_base);
@@ -814,11 +826,25 @@ pub async fn delete(
 ) -> Result<StatusCode, ApiError> {
     let query = Query::parse(raw.as_deref())?;
     let delete_files = query.bool("deleteFiles", false)?;
-    let row = movies::movie(&api.pool, id)
-        .await?
-        .ok_or(ApiError::NotFound)?;
+    if remove_movie(&api, id, delete_files).await? {
+        Ok(StatusCode::OK)
+    } else {
+        Err(ApiError::NotFound)
+    }
+}
+
+/// Deletes a movie, its covers, and with `delete_files` its folder (in
+/// the background); `false` when there is no such movie.
+pub(crate) async fn remove_movie(
+    api: &ApiState,
+    id: i32,
+    delete_files: bool,
+) -> Result<bool, ApiError> {
+    let Some(row) = movies::movie(&api.pool, id).await? else {
+        return Ok(false);
+    };
     if !movies::delete_movie(&api.pool, id).await? {
-        return Err(ApiError::NotFound);
+        return Ok(false);
     }
     tracing::info!(movie_id = id, delete_files, "movie deleted");
     // Radarr's `MediaCoverService` on `MoviesDeletedEvent` (D147).
@@ -833,7 +859,7 @@ pub async fn delete(
             crate::import::series_folder::delete_series_folder(&pool, row.path).await;
         });
     }
-    Ok(StatusCode::OK)
+    Ok(true)
 }
 
 #[cfg(test)]

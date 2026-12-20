@@ -49,6 +49,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v3/movie/{id}"),
     ("put", "/api/v3/movie/{id}"),
     ("delete", "/api/v3/movie/{id}"),
+    ("put", "/api/v3/movie/editor"),
+    ("delete", "/api/v3/movie/editor"),
     ("get", "/api/v3/movie/lookup"),
     ("get", "/api/v3/movie/lookup/tmdb"),
     ("get", "/api/v3/movie/lookup/imdb"),
@@ -3004,6 +3006,235 @@ const MOVIE_FEED: &str = r#"<rss version="2.0" xmlns:newznab="http://www.newznab
 <pubDate>Sat, 14 Mar 2026 17:10:42 -0400</pubDate>
 <enclosure url="http://example.invalid/garbage.nzb" length="1000" type="application/x-nzb"/></item>
 </channel></rss>"#;
+
+/// A new movie is refreshed and scanned, then searched when asked; the
+/// editor changes movies in bulk and deletes them (D153).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn new_movies_are_searched_and_movies_are_edited_in_bulk(pool: PgPool) {
+    // Movie ids no other test's covers use: the covers folder is shared.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 83000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let covers = tempfile::tempdir().unwrap().keep();
+    denkeeper_server::media_cover::use_root(covers);
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let mut other = movie_details();
+    other["id"] = json!(MOVIE + 1);
+    other["imdb_id"] = json!("tt9100011");
+    other["title"] = json!("Probable Heist");
+    other["original_title"] = json!("Probable Heist");
+    other["belongs_to_collection"] = Value::Null;
+    tmdb.serve(&format!("/movie/{}", MOVIE + 1), other);
+    let client = tmdb_client(&tmdb);
+    let app = app(pool.clone(), Some(client.clone()));
+    let spec = Spec::load();
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere_path = elsewhere.path().display().to_string();
+    for path in [&movies_path, &elsewhere_path] {
+        send(
+            &app,
+            "POST",
+            "/api/v3/rootfolder",
+            Some(json!({"path": path})),
+        )
+        .await;
+    }
+    let add = |tmdb_id: i64, title: &str, search: bool| {
+        json!({"tmdbId": tmdb_id, "title": title, "qualityProfileId": 4,
+               "rootFolderPath": movies_path, "monitored": true,
+               "addOptions": {"searchForMovie": search}})
+    };
+    let first = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(add(MOVIE, "Possible Heist", true)),
+    )
+    .await;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+    let second = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(add(MOVIE + 1, "Probable Heist", false)),
+    )
+    .await;
+    assert_eq!(second.status, StatusCode::CREATED, "{}", second.body);
+    let first_id = first.body["id"].as_i64().unwrap();
+    let second_id = second.body["id"].as_i64().unwrap();
+
+    // Each add queued Radarr's refresh of a new movie.
+    let queued = |name: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Value>(
+                "SELECT body FROM commands WHERE name = $1 AND status = 'queued' ORDER BY id",
+            )
+            .bind(name)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(
+        queued("RefreshMovie").await,
+        vec![
+            json!({"movieIds": [first_id], "isNewMovie": true}),
+            json!({"movieIds": [second_id], "isNewMovie": true}),
+        ]
+    );
+    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    for id in [first_id, second_id] {
+        registry
+            .get("RefreshMovie")
+            .unwrap()
+            .start(command(
+                "RefreshMovie",
+                json!({"movieIds": [id], "isNewMovie": true}),
+            ))
+            .await
+            .unwrap();
+    }
+    // Only the first asked for a search; both add options are spent.
+    assert_eq!(
+        queued("MoviesSearch").await,
+        vec![json!({"movieIds": [first_id]})]
+    );
+    let options: Vec<Option<Value>> =
+        sqlx::query_scalar("SELECT add_options FROM movies ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(options, vec![None, None]);
+    // A second refresh doesn't search again.
+    registry
+        .get("RefreshMovie")
+        .unwrap()
+        .start(command("RefreshMovie", json!({"movieIds": [first_id]})))
+        .await
+        .unwrap();
+    assert_eq!(queued("MoviesSearch").await.len(), 1);
+
+    // Bulk edit: settings and tags; an unknown id is skipped.
+    let tag = send(&app, "POST", "/api/v3/tag", Some(json!({"label": "kept"}))).await;
+    let tag_id = tag.body["id"].as_i64().unwrap();
+    let edited = send(
+        &app,
+        "PUT",
+        "/api/v3/movie/editor",
+        Some(
+            json!({"movieIds": [first_id, second_id, 999_999], "monitored": false,
+                    "qualityProfileId": 5, "minimumAvailability": "inCinemas",
+                    "tags": [tag_id], "applyTags": "add"}),
+        ),
+    )
+    .await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.body);
+    spec.check("put", "/api/v3/movie/editor", edited.status, &edited.body);
+    let edited = edited.body.as_array().unwrap().clone();
+    assert_eq!(edited.len(), 2);
+    for movie in &edited {
+        assert_eq!(movie["monitored"], false);
+        assert_eq!(movie["qualityProfileId"], 5);
+        assert_eq!(movie["minimumAvailability"], "inCinemas");
+        assert_eq!(movie["tags"], json!([tag_id]));
+    }
+
+    // Refused: a root folder that isn't one, a missing profile and tag.
+    let refused = send(
+        &app,
+        "PUT",
+        "/api/v3/movie/editor",
+        Some(json!({"movieIds": [first_id], "rootFolderPath": "/nowhere",
+                    "qualityProfileId": 999, "tags": [999]})),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let rules: Vec<&str> = refused
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|failure| failure["errorCode"].as_str())
+        .collect();
+    assert_eq!(
+        rules,
+        [
+            "RootFolderExistsValidator",
+            "QualityProfileExistsValidator",
+            "TagExistsValidator"
+        ]
+    );
+
+    // A new root folder: the path alone keeps the folder's name...
+    let moved = send(
+        &app,
+        "PUT",
+        "/api/v3/movie/editor",
+        Some(
+            json!({"movieIds": [second_id], "rootFolderPath": elsewhere_path,
+                    "tags": [tag_id], "applyTags": "remove"}),
+        ),
+    )
+    .await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
+    assert_eq!(
+        moved.body[0]["path"],
+        format!("{elsewhere_path}/Probable Heist (2021)")
+    );
+    assert_eq!(moved.body[0]["tags"], json!([]));
+    // ...and moveFiles queues a move to the folder the naming gives.
+    let moving = send(
+        &app,
+        "PUT",
+        "/api/v3/movie/editor",
+        Some(
+            json!({"movieIds": [first_id], "rootFolderPath": elsewhere_path,
+                    "moveFiles": true}),
+        ),
+    )
+    .await;
+    assert_eq!(moving.status, StatusCode::OK, "{}", moving.body);
+    assert_eq!(
+        moving.body[0]["path"],
+        format!("{movies_path}/Possible Heist (2021)"),
+        "the path changes once the folder has moved"
+    );
+    assert_eq!(
+        queued("MoveMovie").await,
+        vec![json!({"movieId": first_id,
+                    "sourcePath": format!("{movies_path}/Possible Heist (2021)"),
+                    "destinationPath": format!("{elsewhere_path}/Possible Heist (2021)")})]
+    );
+
+    // Bulk delete.
+    let deleted = send(
+        &app,
+        "DELETE",
+        "/api/v3/movie/editor",
+        Some(
+            json!({"movieIds": [first_id, second_id, 999_999], "deleteFiles": false,
+                    "addImportExclusion": true}),
+        ),
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
+    assert_eq!(deleted.body, json!({}));
+    spec.check(
+        "delete",
+        "/api/v3/movie/editor",
+        deleted.status,
+        &deleted.body,
+    );
+    assert_eq!(
+        send(&app, "GET", "/api/v3/movie", None).await.body,
+        json!([])
+    );
+}
 
 /// A refresh keeps the movie's cast and crew and its covers (D147).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

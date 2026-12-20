@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE movies m SET add_options = NULL\n           FROM (SELECT id, add_options FROM movies WHERE id = $1 FOR UPDATE) old\n           WHERE m.id = old.id AND old.add_options IS NOT NULL\n           RETURNING old.add_options AS \"add_options!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "add_options!",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "add_options"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "86bfdf984f0ae5693c5146fb15ce4f6b15b9f61efb940859b449e49c2aee4828"
+}
