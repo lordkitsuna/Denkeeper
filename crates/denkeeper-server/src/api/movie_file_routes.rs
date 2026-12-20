@@ -12,7 +12,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use denkeeper_api::{MovieFileListResource, MovieFileRequest, MovieFileResource};
 use denkeeper_db::movies::{self, MovieFileEdit, MovieFileRow, MovieRow, NewMovieHistory};
-use denkeeper_db::sqlx::{Connection, PgPool};
+use denkeeper_db::sqlx::{self, Connection, PgConnection, PgPool};
 use denkeeper_parser::movie_quality::MovieQuality;
 use denkeeper_parser::movie_title_parser::movie_scene_title;
 use serde_json::{Value, json};
@@ -400,7 +400,20 @@ pub(crate) async fn forget(
     if movies::delete_movie_files(&mut *transaction, &[file.id]).await? == 0 {
         return Ok(());
     }
-    let path = FilePath::new(&movie.path).join(&file.relative_path);
+    deleted_history(&mut transaction, &movie.path, file, reason).await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// Radarr's `movieFileDeleted` history row for a file whose record is
+/// gone, with Radarr's `DeleteMediaFileReason` (`Manual`, `Upgrade`, ...).
+pub(crate) async fn deleted_history(
+    connection: &mut PgConnection,
+    movie_path: &str,
+    file: &MovieFileRow,
+    reason: &str,
+) -> Result<(), sqlx::Error> {
+    let path = FilePath::new(movie_path).join(&file.relative_path);
     let mut data = serde_json::Map::new();
     data.insert("reason".to_owned(), json!(reason));
     if let Some(group) = &file.release_group {
@@ -423,8 +436,7 @@ pub(crate) async fn forget(
         languages: file.languages.clone(),
         data: Value::Object(data),
     }
-    .insert(&mut transaction)
+    .insert(connection)
     .await?;
-    transaction.commit().await?;
     Ok(())
 }

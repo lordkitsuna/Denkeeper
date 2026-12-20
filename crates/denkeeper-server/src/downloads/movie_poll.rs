@@ -1,8 +1,8 @@
 //! A movie client's poll (Radarr's `DownloadMonitoringService` with
 //! `TrackedDownloadService.TrackDownload`; D138): what the client holds,
 //! matched to movies and checked as Radarr checks it, written to
-//! `tracked_downloads`; failed ones are then failed (D139). Imports come
-//! with 17h; their rows wait in `importPending`.
+//! `tracked_downloads`; failed ones are then failed (D139) and finished
+//! ones imported (D142).
 
 use denkeeper_db::downloads::{self, ClientView, DownloadClientRow, MatchUpdate, TrackedUpdate};
 use denkeeper_db::movies;
@@ -11,7 +11,7 @@ use denkeeper_matching::find_movie::{MovieIdentity, MovieMatch, find_movie};
 use denkeeper_parser::movie_title_parser::parse_movie_title;
 use denkeeper_profiles::Library;
 
-use crate::downloads::monitor::{PollError, client_view, record_folders};
+use crate::downloads::monitor::{PollError, client_view, record_folders, remove_imported};
 use crate::downloads::tracked_state::{Known, MovieTrack, evaluate_movie};
 use crate::search::grab::connect;
 
@@ -91,6 +91,17 @@ pub(crate) async fn poll_movie_client(
     }
     downloads::apply_poll(pool, client.id, &client.definition.protocol, &updates).await?;
     crate::downloads::movie_failed::process_failed_movies(pool, client.id).await?;
+    // Radarr's completed download handling: off leaves finished downloads
+    // for a manual import (D53).
+    if denkeeper_db::client_settings::download_client_settings(pool)
+        .await?
+        .enable_completed_download_handling
+    {
+        crate::import::movie_import_download::process_movie_imports(pool, client.id).await?;
+    }
+    if client.definition.remove_completed_downloads {
+        remove_imported(pool, client.id, &connection).await?;
+    }
     record_folders(pool, client.id, &connection).await?;
     Ok(())
 }

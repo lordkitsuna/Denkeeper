@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO download_files (tracked_download_id, relative_path, size, modified, state,\n                                    episode_file_id, movie_file_id, reasons)\n        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)\n        ON CONFLICT (tracked_download_id, relative_path) DO UPDATE\n        SET size = EXCLUDED.size, modified = EXCLUDED.modified, state = EXCLUDED.state,\n            episode_file_id = EXCLUDED.episode_file_id, movie_file_id = EXCLUDED.movie_file_id,\n            reasons = EXCLUDED.reasons,\n            updated_at = now()\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Int8",
+        "Timestamptz",
+        "Text",
+        "Int4",
+        "Int4",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d0980f1c51eeebecb1ee818c55a5fc38320304a664ee43aeab026775389da9b6"
+}

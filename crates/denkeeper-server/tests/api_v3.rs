@@ -2287,6 +2287,238 @@ async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
     assert_eq!(kept.status, StatusCode::OK);
 }
 
+/// Radarr's completed download handling (D142): a finished download's
+/// movie file is named by the naming settings and moved in; a better one
+/// replaces it, a worse one is skipped and the download still leaves the
+/// queue (D8).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn finished_movie_downloads_are_imported(pool: PgPool) {
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    let root = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "minimumAvailability": "announced",
+                    "addOptions": {"searchForMovie": false, "monitor": "movieOnly"}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = added.body["id"].as_i64().unwrap();
+    let movie_folder = std::path::PathBuf::from(added.body["path"].as_str().unwrap());
+    sqlx::query("UPDATE movie_naming_config SET rename_movies = true")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let nzb_folder = tempfile::tempdir().unwrap();
+    let watch_folder = tempfile::tempdir().unwrap();
+    let blackhole = json!({"nzbFolder": nzb_folder.path().display().to_string(),
+                           "watchFolder": watch_folder.path().display().to_string()});
+    let client_id = denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Film drop".to_owned(),
+            implementation: "UsenetBlackhole".to_owned(),
+            config_contract: "UsenetBlackholeSettings".to_owned(),
+            settings: blackhole.as_object().unwrap().clone(),
+            enable: true,
+            protocol: "usenet".to_owned(),
+            priority: 1,
+            remove_completed_downloads: false,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    // A download in the watch folder, tracked by the poll, then finished.
+    let finish = |title: &'static str| {
+        let pool = pool.clone();
+        let folder = watch_folder.path().join(title);
+        async move {
+            std::fs::create_dir_all(folder.join("Sample")).unwrap();
+            std::fs::write(folder.join(format!("{title}.mkv")), vec![7_u8; 2048]).unwrap();
+            std::fs::write(folder.join("Sample").join("sample.mkv"), b"s").unwrap();
+            denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+                .await
+                .unwrap();
+            let (tracked_id, download_id): (i32, String) = sqlx::query_as(
+                "UPDATE tracked_downloads SET state = 'importPending' WHERE title = $1
+                 RETURNING id, download_id",
+            )
+            .bind(title)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            (tracked_id, download_id, folder)
+        }
+    };
+    let state = |tracked_id: i32| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT state FROM tracked_downloads WHERE id = $1")
+                .bind(tracked_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+
+    let web = "Possible.Heist.2021.1080p.WEB-DL.DD5.1.H.264-GRP";
+    let (tracked_id, download_id, folder) = finish(web).await;
+    let mut connection = pool.acquire().await.unwrap();
+    denkeeper_db::movies::NewMovieHistory {
+        movie_id: i32::try_from(movie_id).unwrap(),
+        event_type: "grabbed",
+        quality_id: 3,
+        revision_version: 1,
+        revision_real: 0,
+        revision_is_repack: false,
+        source_title: web.to_owned(),
+        download_id: Some(download_id.clone()),
+        languages: vec![1],
+        data: json!({"indexer": "Usenet films", "indexerFlags": "G_Freeleech"}),
+    }
+    .insert(&mut connection)
+    .await
+    .unwrap();
+    drop(connection);
+    let imported =
+        denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
+            .await
+            .unwrap();
+    assert_eq!(imported, 1);
+    assert_eq!(state(tracked_id).await, "imported");
+    let first = movie_folder.join("Possible Heist (2021) WEBDL-1080p.mkv");
+    assert!(first.exists(), "{}", first.display());
+    assert!(
+        !folder.join(format!("{web}.mkv")).exists(),
+        "a usenet download's file is moved"
+    );
+    let shown = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
+    assert_eq!(shown.body["hasFile"], true, "{}", shown.body);
+    let file = &shown.body["movieFile"];
+    assert_eq!(file["quality"]["quality"]["name"], "WEBDL-1080p");
+    assert_eq!(
+        file["relativePath"],
+        "Possible Heist (2021) WEBDL-1080p.mkv"
+    );
+    assert_eq!(file["sceneName"], web);
+    assert_eq!(file["releaseGroup"], "GRP");
+    assert_eq!(file["indexerFlags"], 1);
+    assert_eq!(file["originalFilePath"], format!("{web}/{web}.mkv"));
+    let history: (String, Value) = sqlx::query_as(
+        "SELECT source_title, data FROM movie_history
+         WHERE event_type = 'downloadFolderImported'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(history.0, web);
+    assert_eq!(history.1["importedPath"], first.to_string_lossy().as_ref());
+    assert_eq!(history.1["downloadClientName"], "Film drop");
+    assert_eq!(history.1["indexerFlags"], "G_Freeleech");
+    let files: Vec<(String, String, Option<i32>)> = sqlx::query_as(
+        "SELECT relative_path, state, movie_file_id FROM download_files
+         WHERE tracked_download_id = $1",
+    )
+    .bind(tracked_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        files.len(),
+        1,
+        "the sample's folder isn't listed: {files:?}"
+    );
+    assert_eq!(files[0].1, "imported");
+    assert_eq!(
+        files[0].2.map(i64::from),
+        file["id"].as_i64(),
+        "the download's file row names the movie file"
+    );
+
+    // A Bluray replaces it: the old file's record goes with an Upgrade.
+    let bluray = "Possible.Heist.2021.1080p.BluRay.x264-GRP";
+    let (tracked_id, _, _) = finish(bluray).await;
+    denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
+        .await
+        .unwrap();
+    assert_eq!(state(tracked_id).await, "imported");
+    assert!(!first.exists(), "the replaced file is gone");
+    assert!(
+        movie_folder
+            .join("Possible Heist (2021) Bluray-1080p.mkv")
+            .exists()
+    );
+    let deleted: String = sqlx::query_scalar(
+        "SELECT data->>'reason' FROM movie_history WHERE event_type = 'movieFileDeleted'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(deleted, "Upgrade");
+
+    // A worse one is skipped, and the download leaves the queue all the same.
+    let worse = "Possible.Heist.2021.1080p.HDTV.x264-GRP";
+    let (tracked_id, _, folder) = finish(worse).await;
+    denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
+        .await
+        .unwrap();
+    assert_eq!(state(tracked_id).await, "imported");
+    assert!(folder.join(format!("{worse}.mkv")).exists(), "left alone");
+    let reasons: Vec<String> =
+        sqlx::query_scalar("SELECT reasons FROM download_files WHERE tracked_download_id = $1")
+            .bind(tracked_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        reasons,
+        [
+            "Not an upgrade for existing movie file. Existing quality: Bluray-1080p. New Quality HDTV-1080p."
+        ]
+    );
+
+    // A download no movie matches needs the user.
+    let unknown = "Some.Other.Film.1999.1080p.BluRay.x264-GRP";
+    let (tracked_id, _, _) = finish(unknown).await;
+    denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
+        .await
+        .unwrap();
+    assert_eq!(state(tracked_id).await, "importBlocked");
+    let queue = send(
+        &app,
+        "GET",
+        "/api/v3/queue?includeUnknownMovieItems=true",
+        None,
+    )
+    .await;
+    assert_eq!(queue.body["totalRecords"], 1, "{}", queue.body);
+    assert_eq!(
+        queue.body["records"][0]["statusMessages"][0]["messages"],
+        json!(["Unable to parse download, automatic import is not possible."])
+    );
+}
+
 const MOVIE_CAPS: &str = r#"<caps><limits max="100" default="100"/><searching>
 <search available="yes" supportedParams="q"/>
 <movie-search available="yes" supportedParams="q,imdbid,tmdbid"/>

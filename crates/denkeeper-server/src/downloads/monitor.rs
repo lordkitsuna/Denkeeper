@@ -163,26 +163,35 @@ async fn poll_client(
         &definition.implementation,
     )
     .await?;
-    // Upstream's `RemoveCompletedDownloads`: an imported download goes from
-    // the client once the client allows it (seed goal reached); the next
-    // poll finds it gone.
     if definition.remove_completed_downloads {
-        for row in downloads::tracked_downloads_of_client(pool, client.id).await? {
-            if row.state == "imported"
-                && row.view.can_be_removed
-                && row.gone_at.is_none()
-                && let Err(error) = connection
-                    .remove(
-                        &row.view.download_id,
-                        denkeeper_download::RemoveData::Delete,
-                    )
-                    .await
-            {
-                tracing::warn!(title = %row.view.title, %error, "imported download not removed");
-            }
-        }
+        remove_imported(pool, client.id, &connection).await?;
     }
     record_folders(pool, client.id, &connection).await?;
+    Ok(())
+}
+
+/// Upstream's `RemoveCompletedDownloads`: an imported download goes from
+/// the client once the client allows it (seed goal reached); the next
+/// poll finds it gone.
+pub(crate) async fn remove_imported(
+    pool: &PgPool,
+    client_id: i32,
+    connection: &DownloadClient,
+) -> Result<(), PollError> {
+    for row in downloads::tracked_downloads_of_client(pool, client_id).await? {
+        if row.state == "imported"
+            && row.view.can_be_removed
+            && row.gone_at.is_none()
+            && let Err(error) = connection
+                .remove(
+                    &row.view.download_id,
+                    denkeeper_download::RemoveData::Delete,
+                )
+                .await
+        {
+            tracing::warn!(title = %row.view.title, %error, "imported download not removed");
+        }
+    }
     Ok(())
 }
 

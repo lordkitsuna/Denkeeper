@@ -1032,7 +1032,7 @@ its own PR, in this order:
     resources, read by the judge), Radarr's naming settings
     (`/api/v3/config/naming`) and file name builder, new movies' folders
     by the folder format, `CutoffUnmetMoviesSearch`.
-  - 17h2: importing finished movie downloads (Radarr's import
+  - 17h2 (D142): importing finished movie downloads (Radarr's import
     specifications, placing and naming the file, `downloadFolderImported`
     history, the tracked download imported).
   - 17h3: rename (`/api/v3/rename`, `RenameMovie`), disk scan

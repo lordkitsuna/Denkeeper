@@ -147,7 +147,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `CutoffUnmetMoviesSearch`, D141), `movie_rss_sync.rs`
     (RSS sync for movies; D140).
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
-    `movie_poll.rs` (a movie client's poll; D138), `movie_failed.rs`
+    `movie_poll.rs` (a movie client's poll; D138; its imports, D142), `movie_failed.rs`
     (failing a movie download; D139),
     `failed.rs` (failing a download: blocklist, history, redownload; D26),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
@@ -176,7 +176,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     series folder, after a scan; D87), `file_attributes.rs` (permissions,
     file dates, empty folders; D93), `rejected_files.rs` (dangerous,
     executable and user-rejected files, Fail Downloads; D95),
-    `script_import.rs` (the import script and its output; D96), `source_folder.rs` (deleting a
+    `script_import.rs` (the import script and its output; D96),
+    `movie_import_decision.rs` (Radarr's aggregation and import
+    specifications per file; D142), `movie_import_download.rs`
+    (importing finished movie downloads; D142), `source_folder.rs` (deleting a
     download folder once only samples are left; D89), `disk_scan.rs`
     (`RescanSeries`: files added and removed).
   - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a

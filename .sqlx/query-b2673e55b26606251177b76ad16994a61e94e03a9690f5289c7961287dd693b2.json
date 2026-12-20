@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT tracked_download_id, relative_path, size, modified, state, episode_file_id, reasons\n        FROM download_files WHERE tracked_download_id = $1 ORDER BY relative_path\n        ",
+  "query": "\n        SELECT tracked_download_id, relative_path, size, modified, state, episode_file_id,\n               movie_file_id, reasons\n        FROM download_files WHERE tracked_download_id = $1 ORDER BY relative_path\n        ",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "movie_file_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "download_files",
+            "name": "movie_file_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "reasons",
         "type_info": "TextArray",
         "origin": {
@@ -93,8 +104,9 @@
       true,
       false,
       true,
+      true,
       false
     ]
   },
-  "hash": "a9ec163c0a81488e91dbb3de8f4a35ae1e67c0308841c7c440513b246e24528e"
+  "hash": "b2673e55b26606251177b76ad16994a61e94e03a9690f5289c7961287dd693b2"
 }

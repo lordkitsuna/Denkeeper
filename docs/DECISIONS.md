@@ -3348,3 +3348,43 @@ and the pages).
   quality (revision aside) is below the profile's cutoff, the first
   allowed quality when upgrades are off (Radarr's default profiles have
   them off), not in the queue.
+
+## D142. Importing finished movie downloads (2026-12-20)
+Step 17h2. Radarr's `CompletedDownloadService.Import`,
+`DownloadedMovieImportService`, `ImportDecisionMaker`, its aggregators
+and specifications, `ImportApprovedMovie` and `UpgradeMediaFileService`.
+- A file's quality is Radarr's `AggregateQuality` over the file's name,
+  the folder's, the download's and the grabbed release's title, each part
+  (source, resolution, modifier, revision) taken where it is surer.
+  Media info isn't read (D28), so its augmenter is missing; so is the
+  runtime check for samples: a movie file is a sample by its name, never
+  `.flv`, `.strm`, `.iso`, `.img` or `.m2ts`, as Radarr.
+- Languages: the movie's original language, replaced by each of the
+  file's, folder's and download's readings that names one (Radarr's
+  order). Release group and edition: the download's, else the folder's,
+  else the file's.
+- All the specifications run and each rejection is kept, as Radarr.
+  As for the shows (D8), "Sample", the three "not an upgrade" reasons and
+  "already imported" are skips; the rest need the user. The multi-part
+  message names Denkeeper.
+- The download is imported once a file of it became the movie's file
+  (Radarr's `VerifyImport`), or, as the shows (D8), once nothing in it
+  needs the user (a worse copy only skipped leaves the queue; Radarr
+  leaves it blocked). Only the biggest approved file is imported, then
+  "Movie has already been imported" for the rest, as Radarr.
+- Placing: the file goes in under its temporary name (D28), then one
+  transaction drops the old file's record (a `movieFileDeleted` row,
+  reason `Upgrade`), adds the new one with Radarr's
+  `downloadFolderImported` row and records the download's file
+  (`download_files.movie_file_id`, migration 65); then the old file goes
+  to the recycle bin before the new one takes its name, so a file of the
+  same name is kept in the bin. The file is named by the naming settings
+  (D141); renaming off keeps its name. `originalFilePath` is relative to
+  the folder holding the download, as Radarr.
+- Not yet: the import script (D96) and extras (17h4) for movies, movie
+  file dates (Radarr's cinema and release dates; the shows' setting reads
+  air dates), the "Import path is mapped to a movie folder" check beyond
+  the download's own movie, deleting the download folder afterwards
+  (the shows' automatic import doesn't either; the client's removal does
+  it), connection events (17i). The movie poll now also removes imported
+  downloads when the client is set to (the shows' `remove_imported`).

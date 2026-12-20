@@ -1839,3 +1839,20 @@ title conditions reading the simple title, new movies' folders by the
 folder format, `MissingMoviesSearch` leaving out movies with a file,
 `CutoffUnmetMoviesSearch`. Tests: the naming settings and examples, the
 file routes, the judge's file, both searches.
+
+## 2026-12-20: Importing finished movie downloads
+Step 17h2 (D142). Migration 65: `download_files.movie_file_id`.
+denkeeper-server: `import/movie_import_decision.rs` (Radarr's quality,
+language, group, edition and scene name aggregation, the local file's
+custom formats before and after renaming, the import specifications),
+`import/movie_import_download.rs` (the import: files judged, the biggest
+approved one named, placed and recorded with `downloadFolderImported`
+history, the old file replaced with an `Upgrade` row, outcomes in
+`download_files`, the download imported or blocked); the movie poll
+imports when completed download handling is on and removes imported
+downloads as the shows' poll does (`remove_imported`, shared);
+`deleted_history` shared with the file routes;
+`handle_rejected_files_of` taking the library. Tests: the aggregation,
+multi-part files, samples, which rejections block; a finished download
+imported, replaced by a better one, a worse one skipped, an unknown one
+blocked.

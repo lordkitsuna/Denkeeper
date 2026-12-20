@@ -63,11 +63,12 @@ fn file_row(
         modified: file.modified,
         state: state.to_owned(),
         episode_file_id,
+        movie_file_id: None,
         reasons,
     }
 }
 
-async fn block(
+pub(crate) async fn block(
     pool: &PgPool,
     tracked: &TrackedDownload,
     messages: Vec<StatusMessage>,
@@ -94,6 +95,25 @@ async fn handle_rejected_files(
     else {
         return Ok(false);
     };
+    handle_rejected_files_of(
+        pool,
+        tracked,
+        root,
+        &indexer,
+        denkeeper_profiles::Library::Series,
+    )
+    .await
+}
+
+/// [`handle_rejected_files`] once the grab's indexer is known, the
+/// library's indexers deciding whether the download fails.
+pub(crate) async fn handle_rejected_files_of(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+    root: &Path,
+    indexer: &str,
+    library: denkeeper_profiles::Library,
+) -> Result<bool, sqlx::Error> {
     let files = {
         let root = root.to_path_buf();
         tokio::task::spawn_blocking(move || list_other_files(&root))
@@ -108,12 +128,11 @@ async fn handle_rejected_files(
     else {
         return Ok(false);
     };
-    let fail_downloads =
-        denkeeper_db::indexers::indexers(pool, denkeeper_profiles::Library::Series)
-            .await?
-            .into_iter()
-            .find(|row| row.definition.name == indexer)
-            .map(|row| rejected_files::fail_downloads(&row.definition.settings));
+    let fail_downloads = denkeeper_db::indexers::indexers(pool, library)
+        .await?
+        .into_iter()
+        .find(|row| row.definition.name == indexer)
+        .map(|row| rejected_files::fail_downloads(&row.definition.settings));
     let messages = vec![StatusMessage {
         title: tracked.view.title.clone(),
         messages: vec![found.message.clone()],
@@ -415,7 +434,7 @@ pub(crate) async fn import_complete_notice(
     Ok(notice)
 }
 
-fn display_name(file: &FoundFile) -> String {
+pub(crate) fn display_name(file: &FoundFile) -> String {
     file.path.file_name().map_or_else(
         || file.relative_path.clone(),
         |name| name.to_string_lossy().into_owned(),

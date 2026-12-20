@@ -1,0 +1,615 @@
+//! Importing a finished movie download (Radarr's
+//! `CompletedDownloadService.Import` with `DownloadedMovieImportService`,
+//! `ImportApprovedMovie` and `UpgradeMediaFileService`; D142): each file
+//! judged, the biggest approved one placed by the naming settings and
+//! recorded in one transaction (the file it replaces, its history and the
+//! file's outcome with it), every outcome kept in `download_files` (D8).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use denkeeper_db::downloads::{self, DownloadFile, StatusMessage, TrackedDownload};
+use denkeeper_db::movies::{self, MovieFileRow, MovieRow, NewMovieFile, NewMovieHistory};
+use denkeeper_db::sqlx::{self, Connection, PgPool};
+use denkeeper_organizer::NamingFormat;
+use denkeeper_organizer::movie_file_name_builder::{
+    MovieNamingConfig, NamingMovie, NamingMovieFile, build_movie_file_name,
+};
+use denkeeper_parser::movie_title_parser::parse_movie_title;
+use denkeeper_parser::parsed_movie_info::ParsedMovieInfo;
+use denkeeper_profiles::Library;
+use serde_json::{Map, Value, json};
+
+use crate::import::import_decision::Outcome;
+use crate::import::import_download::{
+    block, display_name, download_mode, free_space, handle_rejected_files_of,
+};
+use crate::import::media_files::{FoundFile, list_video_files};
+use crate::import::movie_import_decision::{
+    MovieFileDecision, MovieImportContext, decide_movie_file, is_movie_sample,
+};
+use crate::import::transfer;
+use crate::movie_search::movie_release_search::{LoadedMovie, load_movie};
+use crate::movie_search::movie_specs::flag_names;
+
+/// Each `importPending` movie download of the client, imported (Radarr's
+/// `CompletedDownloadService.Import` on every poll).
+///
+/// # Errors
+/// A database error; the download stays pending and is tried next poll.
+pub async fn process_movie_imports(pool: &PgPool, client_id: i32) -> Result<usize, sqlx::Error> {
+    let mut imported = 0;
+    for tracked in downloads::tracked_downloads_of_client(pool, client_id).await? {
+        if tracked.state != "importPending" || tracked.gone_at.is_some() {
+            continue;
+        }
+        if import_movie_download(pool, &tracked).await? {
+            imported += 1;
+        }
+    }
+    Ok(imported)
+}
+
+fn message(tracked: &TrackedDownload, text: String) -> Vec<StatusMessage> {
+    vec![StatusMessage {
+        title: tracked.view.title.clone(),
+        messages: vec![text],
+    }]
+}
+
+fn file_row(
+    tracked: &TrackedDownload,
+    file: &FoundFile,
+    state: &str,
+    movie_file_id: Option<i32>,
+    reasons: Vec<String>,
+) -> DownloadFile {
+    DownloadFile {
+        tracked_download_id: tracked.id,
+        relative_path: file.relative_path.clone(),
+        size: file.size,
+        modified: file.modified,
+        state: state.to_owned(),
+        episode_file_id: None,
+        movie_file_id,
+        reasons,
+    }
+}
+
+/// Radarr's `GetCleanedUpFolderName`.
+fn cleaned_folder_name(name: &str) -> String {
+    name.replace("_UNPACK_", "").replace("_FAILED_", "")
+}
+
+/// The naming input of a stored movie, its translations included.
+pub(crate) async fn naming_movie_of(
+    pool: &PgPool,
+    row: &MovieRow,
+) -> Result<NamingMovie, sqlx::Error> {
+    let translations = movies::translations(pool, &[row.id])
+        .await?
+        .into_iter()
+        .map(|(_, translation)| (translation.language_id, translation.title))
+        .collect();
+    Ok(NamingMovie {
+        title: row.title.clone(),
+        original_title: row.original_title.clone(),
+        year: row.year,
+        imdb_id: row.imdb_id.clone(),
+        tmdb_id: row.tmdb_id.into(),
+        certification: row.certification.clone(),
+        collection_title: row.collection_title.clone(),
+        translations,
+    })
+}
+
+/// Each movie quality's definition title, by Radarr quality id.
+pub(crate) async fn movie_quality_titles(
+    pool: &PgPool,
+) -> Result<HashMap<i32, String>, sqlx::Error> {
+    Ok(movies::movie_quality_definitions(pool)
+        .await?
+        .into_iter()
+        .map(|definition| (definition.quality, definition.title))
+        .collect())
+}
+
+/// Imports one movie download. True when it is done (`imported`).
+///
+/// # Errors
+/// A database error.
+pub async fn import_movie_download(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+) -> Result<bool, sqlx::Error> {
+    let unparsed = || {
+        message(
+            tracked,
+            "Unable to parse download, automatic import is not possible.".to_owned(),
+        )
+    };
+    let Some(movie_id) = tracked.movie_id else {
+        return block(pool, tracked, unparsed()).await;
+    };
+    let Some(loaded) = load_movie(pool, movie_id).await? else {
+        return block(pool, tracked, unparsed()).await;
+    };
+    let root = PathBuf::from(&tracked.view.output_path);
+    if !loaded.row.path.is_empty() && root == Path::new(&loaded.row.path) {
+        return block(
+            pool,
+            tracked,
+            message(
+                tracked,
+                "Import path is mapped to a movie folder".to_owned(),
+            ),
+        )
+        .await;
+    }
+    let listed = {
+        let root = root.clone();
+        tokio::task::spawn_blocking(move || {
+            let is_folder = root.is_dir();
+            list_video_files(&root).map(|found| (found, is_folder))
+        })
+        .await
+        .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+    };
+    let (found, is_folder) = match listed {
+        Ok(listed) => listed,
+        Err(error) => {
+            let text = format!(
+                "Import failed, path does not exist or is not accessible by Denkeeper: {} ({error})",
+                root.display()
+            );
+            return block(pool, tracked, message(tracked, text)).await;
+        }
+    };
+    let grab = movies::movie_grab_of_download(pool, &tracked.view.download_id).await?;
+    if found.is_empty() {
+        let indexer = grab
+            .as_ref()
+            .and_then(|grab| grab.data.get("indexer")?.as_str().map(str::to_owned));
+        if let Some(indexer) = indexer
+            && handle_rejected_files_of(pool, tracked, &root, &indexer, Library::Movies).await?
+        {
+            return Ok(false);
+        }
+        let text = format!(
+            "No files found are eligible for import in {}",
+            root.display()
+        );
+        return block(pool, tracked, message(tracked, text)).await;
+    }
+
+    let known = downloads::download_files(pool, tracked.id).await?;
+    // Files already settled from this download stay settled (D8).
+    let pending: Vec<FoundFile> = found
+        .iter()
+        .filter(|file| {
+            !known.iter().any(|row| {
+                row.relative_path == file.relative_path
+                    && row.size == file.size
+                    && row.state != "rejected"
+            })
+        })
+        .cloned()
+        .collect();
+    let mut imported_one = known.iter().any(|row| row.state == "imported");
+
+    let media = crate::media_settings::media_management(pool).await?;
+    let naming = movies::movie_naming_config(pool).await?;
+    let naming_movie = naming_movie_of(pool, &loaded.row).await?;
+    let quality_titles = movie_quality_titles(pool).await?;
+    let place = Placement {
+        tracked,
+        loaded: &loaded,
+        naming: &naming,
+        naming_movie: &naming_movie,
+        quality_titles: &quality_titles,
+        mode: download_mode(tracked, media.copy_using_hardlinks),
+        client: downloads::download_client(pool, tracked.download_client_id)
+            .await?
+            .map(|client| (client.definition.implementation, client.definition.name)),
+    };
+    let decisions = decide_files(pool, &found, pending, is_folder, grab, &place).await?;
+    for decision in decisions {
+        let (state, file_id, reasons) = match decision.outcome.clone() {
+            Outcome::Approved if imported_one => (
+                "skipped",
+                None,
+                vec!["Movie has already been imported".to_owned()],
+            ),
+            Outcome::Approved => match place.import(pool, &decision).await? {
+                // The placement recorded the file's row with the import.
+                Ok(file_id) => {
+                    imported_one = true;
+                    tracing::info!(file = %decision.file.relative_path, file_id, "movie imported");
+                    continue;
+                }
+                Err(reason) => ("rejected", None, vec![reason]),
+            },
+            Outcome::Skipped(reasons) => ("skipped", None, reasons),
+            Outcome::Rejected(reasons) => ("rejected", None, reasons),
+        };
+        let mut connection = pool.acquire().await?;
+        downloads::set_download_file(
+            &mut connection,
+            &file_row(tracked, &decision.file, state, file_id, reasons),
+        )
+        .await?;
+    }
+
+    // Radarr's `VerifyImport`: the movie was imported from this download;
+    // else, as the shows (D8), done when nothing needs the user.
+    let rows = downloads::download_files(pool, tracked.id).await?;
+    let mut messages = Vec::new();
+    for file in &found {
+        match rows
+            .iter()
+            .find(|row| row.relative_path == file.relative_path)
+        {
+            Some(row) if row.state == "rejected" => messages.push(StatusMessage {
+                title: display_name(file),
+                messages: row.reasons.clone(),
+            }),
+            Some(_) => {}
+            None => messages.push(StatusMessage {
+                title: display_name(file),
+                messages: vec!["Not processed".to_owned()],
+            }),
+        }
+    }
+    if imported_one || messages.is_empty() {
+        downloads::set_import_outcome(pool, tracked.id, "imported", "ok", &[]).await?;
+        tracing::info!(title = %tracked.view.title, "movie download imported");
+        return Ok(true);
+    }
+    messages.insert(
+        0,
+        StatusMessage {
+            title: "One or more movies expected in this release were not imported or missing"
+                .to_owned(),
+            messages: Vec::new(),
+        },
+    );
+    block(pool, tracked, messages).await
+}
+
+/// Judges the pending files, in Radarr's import order: biggest first,
+/// then the better quality.
+async fn decide_files(
+    pool: &PgPool,
+    found: &[FoundFile],
+    pending: Vec<FoundFile>,
+    is_folder: bool,
+    grab: Option<movies::MovieHistoryRow>,
+    naming: &Placement<'_>,
+) -> Result<Vec<MovieFileDecision>, sqlx::Error> {
+    let (tracked, loaded) = (naming.tracked, naming.loaded);
+    let download: Option<ParsedMovieInfo> = parse_movie_title(
+        tracked
+            .matched_title
+            .as_deref()
+            .unwrap_or(&tracked.view.title),
+        false,
+    );
+    let root = Path::new(&tracked.view.output_path);
+    let folder: Option<ParsedMovieInfo> = is_folder
+        .then(|| root.file_name())
+        .flatten()
+        .and_then(|name| parse_movie_title(&cleaned_folder_name(&name.to_string_lossy()), false));
+    let working_folders: Vec<String> =
+        denkeeper_db::client_settings::download_client_settings(pool)
+            .await?
+            .download_client_working_folders
+            .split('|')
+            .map(str::to_owned)
+            .collect();
+    let media = crate::media_settings::media_management(pool).await?;
+    let propers = crate::media_settings::propers(&media);
+    let siblings: Vec<PathBuf> = found.iter().map(|file| file.path.clone()).collect();
+    let non_samples = found.iter().filter(|file| !is_movie_sample(file)).count();
+    let grabs: Vec<movies::MovieHistoryRow> = grab.into_iter().collect();
+    let movie_path = PathBuf::from(&loaded.row.path);
+    let context = MovieImportContext {
+        judge: &loaded.judge,
+        movie_path: &movie_path,
+        download: download.as_ref(),
+        folder: folder.as_ref(),
+        grabs: &grabs,
+        history: &loaded.history,
+        download_id: Some(tracked.view.download_id.as_str()),
+        other_video_files: non_samples > 1,
+        siblings: &siblings,
+        free_space: free_space(&loaded.row.path),
+        minimum_free_space: (!media.skip_free_space_check_when_importing)
+            .then(|| i64::from(media.minimum_free_space_when_importing) * 1024 * 1024),
+        working_folders: &working_folders,
+        propers,
+        naming: naming.naming,
+        naming_movie: naming.naming_movie,
+        quality_titles: naming.quality_titles,
+    };
+    let mut decisions: Vec<MovieFileDecision> = pending
+        .into_iter()
+        .map(|file| decide_movie_file(&context, file))
+        .collect();
+    let profile = &loaded.judge.profile;
+    decisions.sort_by(|a, b| {
+        b.file.size.cmp(&a.file.size).then_with(|| {
+            profile
+                .compare_qualities(b.quality.quality.id, a.quality.quality.id, false)
+                .then(b.quality.revision.cmp(&a.quality.revision))
+        })
+    });
+    // Rejections are recorded after the imports, as Radarr adds them.
+    decisions.sort_by_key(|decision| match decision.outcome {
+        Outcome::Approved => 0,
+        _ => 1,
+    });
+    Ok(decisions)
+}
+
+/// Where and how an approved file goes.
+struct Placement<'a> {
+    tracked: &'a TrackedDownload,
+    loaded: &'a LoadedMovie,
+    naming: &'a MovieNamingConfig,
+    naming_movie: &'a NamingMovie,
+    quality_titles: &'a HashMap<i32, String>,
+    mode: transfer::Mode,
+    /// The client's implementation and name, for history.
+    client: Option<(String, String)>,
+}
+
+impl Placement<'_> {
+    /// The file's path in the movie folder by the naming settings.
+    fn relative_path(&self, decision: &MovieFileDecision) -> Result<String, String> {
+        let formats: Vec<NamingFormat> = decision
+            .custom_formats
+            .iter()
+            .filter_map(|(id, _)| {
+                self.loaded
+                    .judge
+                    .formats
+                    .iter()
+                    .find(|format| format.id == *id)
+            })
+            .map(|format| NamingFormat {
+                name: format.name.clone(),
+                include_when_renaming: format.include_when_renaming,
+            })
+            .collect();
+        let file = NamingMovieFile {
+            scene_name: decision.scene_name.clone(),
+            relative_path: None,
+            path: Some(decision.file.path.to_string_lossy().into_owned()),
+            release_group: decision.release_group.clone(),
+            edition: decision.edition.clone(),
+            quality_title: self
+                .quality_titles
+                .get(&decision.quality.quality.id)
+                .cloned()
+                .unwrap_or_else(|| decision.quality.quality.name.to_owned()),
+            revision_version: decision.quality.revision.version,
+            revision_real: decision.quality.revision.real,
+        };
+        let name = build_movie_file_name(self.naming, self.naming_movie, &file, &formats)
+            .map_err(|error| error.to_string())?;
+        let extension = decision
+            .file
+            .path
+            .extension()
+            .map(|extension| format!(".{}", extension.to_string_lossy()))
+            .unwrap_or_default();
+        Ok(format!("{name}{extension}"))
+    }
+
+    /// Places and records the file (Radarr's `UpgradeMovieFile`): the
+    /// file goes in under a temporary name, the records change in one
+    /// transaction, then the old file goes to the recycle bin and the new
+    /// one takes its name. `Ok(Err(reason))` when it couldn't be placed.
+    async fn import(
+        &self,
+        pool: &PgPool,
+        decision: &MovieFileDecision,
+    ) -> Result<Result<i32, String>, sqlx::Error> {
+        let movie = &self.loaded.row;
+        let movie_path = PathBuf::from(&movie.path);
+        let relative_path = match self.relative_path(decision) {
+            Ok(path) => path,
+            Err(error) => return Ok(Err(error)),
+        };
+        let root_exists = movie_path.parent().is_some_and(Path::is_dir);
+        if movie.path.is_empty() || !root_exists {
+            return Ok(Err(
+                "Failed to import movie, Root folder missing.".to_owned()
+            ));
+        }
+        let destination = movie_path.join(&relative_path);
+        let old: Option<MovieFileRow> = movies::movie_files(pool, Some(&[movie.id]), None)
+            .await?
+            .into_iter()
+            .next();
+        let replaced_here = old
+            .as_ref()
+            .is_some_and(|old| movie_path.join(&old.relative_path) == destination);
+        if destination.exists() && !replaced_here {
+            return Ok(Err(
+                "Failed to import movie, Destination already exists.".to_owned()
+            ));
+        }
+        let media = crate::media_settings::media_management(pool).await?;
+        let placed = {
+            let (source, destination) = (decision.file.path.clone(), destination.clone());
+            let (folder, mode) = (movie_path.clone(), self.mode);
+            tokio::task::spawn_blocking(move || {
+                // The folders this import makes get the permissions (D93).
+                let made = crate::import::file_attributes::missing_folders(&folder, &destination);
+                transfer::place(&source, &destination, mode).map(|temporary| (temporary, made))
+            })
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+        };
+        let (temporary, made_folders) = match placed {
+            Ok(placed) => placed,
+            Err(error) => {
+                return Ok(Err(format!(
+                    "Failed to import movie: {} ({error})",
+                    destination.display()
+                )));
+            }
+        };
+        let file_id = match self
+            .record(pool, decision, &relative_path, old.as_ref())
+            .await
+        {
+            Ok(file_id) => file_id,
+            Err(error) => {
+                transfer::abandon(&temporary);
+                return Err(error);
+            }
+        };
+        let source = decision.file.path.clone();
+        let mode = self.mode;
+        let old_path = old.as_ref().map(|old| movie_path.join(&old.relative_path));
+        let old_relative = old.map(|old| old.relative_path).unwrap_or_default();
+        let finished = tokio::task::spawn_blocking(move || {
+            // Radarr's `UpgradeMovieFile`: the old file to the recycle bin
+            // first (D54), so one of the same name isn't lost.
+            if let Some(path) = old_path.filter(|path| path.is_file()) {
+                let subfolder = crate::import::recycle_bin::subfolder(&movie_path, &old_relative);
+                if let Err(error) =
+                    crate::import::recycle_bin::recycle_file(&media.recycle_bin, &path, &subfolder)
+                {
+                    tracing::warn!(path = %path.display(), %error, "replaced movie file not deleted");
+                }
+            }
+            transfer::finish(&temporary, &destination, &source, mode).map_err(|error| {
+                format!("{} -> {}: {error}", temporary.display(), destination.display())
+            })?;
+            // Permissions after the move (D93); movie file dates aren't
+            // set yet (D142).
+            crate::import::file_attributes::after_placing(&media, &destination, None, &made_folders);
+            Ok::<(), String>(())
+        })
+        .await
+        .unwrap_or_else(|error| Err(error.to_string()));
+        if let Err(error) = finished {
+            tracing::error!(%error, "imported movie file recorded but not in place");
+        }
+        Ok(Ok(file_id))
+    }
+
+    /// One transaction: the replaced file's record goes (history `Upgrade`),
+    /// the new file's is added with Radarr's `downloadFolderImported`
+    /// history and the download's file row.
+    async fn record(
+        &self,
+        pool: &PgPool,
+        decision: &MovieFileDecision,
+        relative_path: &str,
+        old: Option<&MovieFileRow>,
+    ) -> Result<i32, sqlx::Error> {
+        let movie = &self.loaded.row;
+        let tracked = self.tracked;
+        let output = Path::new(&tracked.view.output_path);
+        let original_file_path = output
+            .parent()
+            .and_then(|parent| decision.file.path.strip_prefix(parent).ok())
+            .map(|relative| relative.to_string_lossy().into_owned());
+        let revision = decision.quality.revision;
+        let mut connection = pool.acquire().await?;
+        let mut transaction = connection.begin().await?;
+        if let Some(old) = old
+            && movies::delete_movie_files(&mut *transaction, &[old.id]).await? > 0
+        {
+            crate::api::movie_file_routes::deleted_history(
+                &mut transaction,
+                &movie.path,
+                old,
+                "Upgrade",
+            )
+            .await?;
+        }
+        let file_id = NewMovieFile {
+            movie_id: movie.id,
+            relative_path: relative_path.to_owned(),
+            size: decision.file.size,
+            scene_name: decision.scene_name.clone(),
+            release_group: decision.release_group.clone(),
+            edition: decision.edition.clone(),
+            original_file_path,
+            indexer_flags: decision.indexer_flags,
+            quality_id: decision.quality.quality.id,
+            revision_version: i16::try_from(revision.version).unwrap_or(1),
+            revision_real: i16::try_from(revision.real).unwrap_or(0),
+            revision_is_repack: revision.is_repack,
+            languages: decision.languages.clone(),
+        }
+        .insert(&mut transaction)
+        .await?;
+        let mut data = Map::new();
+        data.insert("fileId".to_owned(), json!(file_id.to_string()));
+        data.insert(
+            "droppedPath".to_owned(),
+            json!(decision.file.path.to_string_lossy()),
+        );
+        data.insert(
+            "importedPath".to_owned(),
+            json!(Path::new(&movie.path).join(relative_path).to_string_lossy()),
+        );
+        if let Some((implementation, name)) = &self.client {
+            data.insert("downloadClient".to_owned(), json!(implementation));
+            data.insert("downloadClientName".to_owned(), json!(name));
+        }
+        if let Some(group) = &decision.release_group {
+            data.insert("releaseGroup".to_owned(), json!(group));
+        }
+        data.insert(
+            "customFormatScore".to_owned(),
+            json!(decision.format_score.to_string()),
+        );
+        data.insert("size".to_owned(), json!(decision.file.size.to_string()));
+        data.insert(
+            "indexerFlags".to_owned(),
+            json!(flag_names(decision.indexer_flags)),
+        );
+        let source_title = decision.scene_name.clone().unwrap_or_else(|| {
+            decision
+                .file
+                .path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
+        NewMovieHistory {
+            movie_id: movie.id,
+            event_type: "downloadFolderImported",
+            quality_id: decision.quality.quality.id,
+            revision_version: i16::try_from(revision.version).unwrap_or(1),
+            revision_real: i16::try_from(revision.real).unwrap_or(0),
+            revision_is_repack: revision.is_repack,
+            source_title,
+            download_id: Some(tracked.view.download_id.clone()),
+            languages: decision.languages.clone(),
+            data: Value::Object(data),
+        }
+        .insert(&mut transaction)
+        .await?;
+        downloads::set_download_file(
+            &mut transaction,
+            &file_row(
+                tracked,
+                &decision.file,
+                "imported",
+                Some(file_id),
+                Vec::new(),
+            ),
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(file_id)
+    }
+}
