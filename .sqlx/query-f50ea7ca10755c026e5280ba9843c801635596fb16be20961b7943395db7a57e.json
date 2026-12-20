@@ -1,0 +1,208 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, movie_id, source_title, quality_id, revision_version, revision_real,\n               revision_is_repack, languages, date, published_date, size, protocol, indexer,\n               indexer_flags, message, torrent_info_hash\n        FROM movie_blocklist WHERE movie_id = $1 ORDER BY date DESC, id DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "movie_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "movie_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "source_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "source_title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "quality_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "quality_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "revision_version",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "revision_version"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "revision_real",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "revision_real"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "revision_is_repack",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "revision_is_repack"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "languages",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "languages"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "date"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "published_date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "published_date"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "protocol",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "protocol"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "indexer",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "indexer"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "indexer_flags",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "indexer_flags"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "message"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "torrent_info_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "torrent_info_hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "f50ea7ca10755c026e5280ba9843c801635596fb16be20961b7943395db7a57e"
+}

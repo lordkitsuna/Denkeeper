@@ -290,7 +290,10 @@ fn folder_name(title: &str, year: i32) -> String {
     }
 }
 
-async fn resources(api: &ApiState, rows: &[MovieRow]) -> Result<Vec<MovieResource>, ApiError> {
+pub(crate) async fn resources(
+    api: &ApiState,
+    rows: &[MovieRow],
+) -> Result<Vec<MovieResource>, ApiError> {
     let ids: Vec<i32> = rows.iter().map(|row| row.id).collect();
     let titles = movies::alternative_titles(&api.pool, &ids).await?;
     let roots = library::movie_root_folders(&api.pool).await?;

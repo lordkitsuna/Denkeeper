@@ -17,12 +17,13 @@ use crate::api::{
     custom_format_routes, delay_profile_routes, episode_file_routes, episode_routes,
     filesystem_routes, general_settings_routes, health_routes, history_routes,
     import_list_exclusion_routes, import_list_settings_routes, language_routes, log_routes,
-    manual_import_routes, media_cover_routes, media_management_routes,
-    movie_release_profile_routes, movie_release_routes, movie_routes, naming_routes, parse_routes,
-    provider_routes, quality_routes, queue_routes, radarr_routes, release_profile_routes,
-    release_push, release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
-    season_pass_routes, series_add, series_edit, series_editor_routes, series_routes,
-    system_routes, tag_routes, ui_settings_routes, wanted_routes,
+    manual_import_routes, media_cover_routes, media_management_routes, movie_blocklist_routes,
+    movie_history_routes, movie_release_profile_routes, movie_release_routes, movie_routes,
+    naming_routes, parse_routes, provider_routes, quality_routes, queue_routes, radarr_routes,
+    release_profile_routes, release_push, release_routes, remote_path_mapping_routes,
+    rename_routes, root_folder_routes, season_pass_routes, series_add, series_edit,
+    series_editor_routes, series_routes, system_routes, tag_routes, ui_settings_routes,
+    wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -202,6 +203,31 @@ fn radarr_router() -> Router<ApiState> {
         .route(
             "/api/v3/release",
             routing::get(movie_release_routes::search).post(movie_release_routes::grab),
+        )
+        .route("/api/v3/history", routing::get(movie_history_routes::list))
+        .route(
+            "/api/v3/history/since",
+            routing::get(movie_history_routes::since),
+        )
+        .route(
+            "/api/v3/history/movie",
+            routing::get(movie_history_routes::movie),
+        )
+        .route(
+            "/api/v3/blocklist",
+            routing::get(movie_blocklist_routes::list),
+        )
+        .route(
+            "/api/v3/blocklist/movie",
+            routing::get(movie_blocklist_routes::movie),
+        )
+        .route(
+            "/api/v3/blocklist/bulk",
+            routing::delete(movie_blocklist_routes::bulk_delete),
+        )
+        .route(
+            "/api/v3/blocklist/{id}",
+            routing::delete(movie_blocklist_routes::delete),
         )
         .route(
             "/api/v3/config/indexer",

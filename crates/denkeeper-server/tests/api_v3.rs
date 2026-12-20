@@ -77,6 +77,13 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v3/config/indexer"),
     ("get", "/api/v3/release"),
     ("post", "/api/v3/release"),
+    ("get", "/api/v3/history"),
+    ("get", "/api/v3/history/since"),
+    ("get", "/api/v3/history/movie"),
+    ("get", "/api/v3/blocklist"),
+    ("get", "/api/v3/blocklist/movie"),
+    ("delete", "/api/v3/blocklist/{id}"),
+    ("delete", "/api/v3/blocklist/bulk"),
     ("get", "/api/v3/config/indexer/{id}"),
     ("put", "/api/v3/config/indexer/{id}"),
     ("get", "/api/v3/customformat"),
@@ -2064,6 +2071,167 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     assert_eq!(expired.status, StatusCode::NOT_FOUND);
     let invalid = send(&app, "POST", "/api/v3/release", Some(json!({"guid": ""}))).await;
     assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+
+    // The grab in the history, Radarr's shape.
+    let history = send(&app, "GET", "/api/v3/history?includeMovie=true", None).await;
+    assert_eq!(history.status, StatusCode::OK, "{}", history.body);
+    spec.check("get", "/api/v3/history", history.status, &history.body);
+    assert_eq!(history.body["totalRecords"], 1);
+    assert_eq!(history.body["sortKey"], "date");
+    let grab = &history.body["records"][0];
+    assert_eq!(grab["eventType"], "grabbed");
+    assert_eq!(grab["movieId"], movie_id);
+    assert_eq!(grab["quality"]["quality"]["id"], 7);
+    assert_eq!(grab["languages"][0]["name"], "English");
+    assert_eq!(grab["movie"]["id"], movie_id);
+    assert_eq!(grab["data"]["indexer"], "Usenet films");
+    assert!(grab.get("downloadId").is_none(), "a blackhole gives none");
+    let filtered = send(&app, "GET", "/api/v3/history?eventType=4", None).await;
+    assert_eq!(filtered.body["totalRecords"], 0, "no failures");
+    let by_quality = send(&app, "GET", "/api/v3/history?quality=7&languages=1", None).await;
+    assert_eq!(by_quality.body["totalRecords"], 1);
+    let of_movie = send(
+        &app,
+        "GET",
+        &format!("/api/v3/history/movie?movieId={movie_id}&eventType=grabbed"),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v3/history/movie",
+        of_movie.status,
+        &of_movie.body,
+    );
+    assert_eq!(of_movie.body.as_array().unwrap().len(), 1);
+    assert!(of_movie.body[0].get("movie").is_none());
+    let since = send(
+        &app,
+        "GET",
+        "/api/v3/history/since?date=2000-01-01T00:00:00Z&eventType=1",
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v3/history/since", since.status, &since.body);
+    assert_eq!(since.body.as_array().unwrap().len(), 1);
+    let unknown_event = send(
+        &app,
+        "GET",
+        "/api/v3/history/movie?movieId=1&eventType=nope",
+        None,
+    )
+    .await;
+    assert_eq!(unknown_event.status, StatusCode::BAD_REQUEST);
+
+    // A blocklisted release: rejected, listed, then removed.
+    let mut transaction = pool.begin().await.unwrap();
+    let blocked = denkeeper_db::movies::NewMovieBlocklist {
+        movie_id: i32::try_from(movie_id).unwrap(),
+        source_title: "Possible.Heist.2021.720p.WEB-DL.DD5.1.H.264-GRP".to_owned(),
+        quality_id: 3,
+        revision_version: 1,
+        revision_real: 0,
+        revision_is_repack: false,
+        languages: vec![1],
+        published_date: Some(
+            chrono::DateTime::parse_from_rfc3339("2026-03-14T21:10:42Z")
+                .unwrap()
+                .into(),
+        ),
+        size: Some(4_294_967_296),
+        protocol: "usenet".to_owned(),
+        indexer: Some("Usenet films".to_owned()),
+        indexer_flags: 0,
+        message: Some("Manually marked as failed".to_owned()),
+        torrent_info_hash: None,
+    };
+    let blocked_id = blocked.insert(&mut transaction).await.unwrap();
+    transaction.commit().await.unwrap();
+    let again = send(
+        &app,
+        "GET",
+        &format!("/api/v3/release?movieId={movie_id}"),
+        None,
+    )
+    .await;
+    let by_guid = |guid: &str| {
+        again
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["guid"] == guid)
+            .unwrap()
+            .clone()
+    };
+    let web = by_guid("web");
+    assert!(
+        web["rejections"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Release is blocklisted")),
+        "{web}"
+    );
+    assert!(web.get("history").is_none());
+    let bluray = by_guid("bluray");
+    assert!(bluray["history"]["grabbed"].is_string(), "{bluray}");
+    assert!(bluray["history"].get("failed").is_none());
+    let blocklist = send(
+        &app,
+        "GET",
+        "/api/v3/blocklist?sortKey=movieMetadata.sortTitle",
+        None,
+    )
+    .await;
+    assert_eq!(blocklist.status, StatusCode::OK, "{}", blocklist.body);
+    spec.check(
+        "get",
+        "/api/v3/blocklist",
+        blocklist.status,
+        &blocklist.body,
+    );
+    assert_eq!(blocklist.body["sortKey"], "movieMetadata.sortTitle");
+    let row = &blocklist.body["records"][0];
+    assert_eq!(row["protocol"], "usenet");
+    assert_eq!(row["quality"]["quality"]["id"], 3);
+    assert_eq!(row["movie"]["id"], movie_id);
+    let torrents = send(&app, "GET", "/api/v3/blocklist?protocols=torrent", None).await;
+    assert_eq!(torrents.body["totalRecords"], 0);
+    let of_movie = send(
+        &app,
+        "GET",
+        &format!("/api/v3/blocklist/movie?movieId={movie_id}"),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v3/blocklist/movie",
+        of_movie.status,
+        &of_movie.body,
+    );
+    assert_eq!(of_movie.body.as_array().unwrap().len(), 1);
+    let removed = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/blocklist/{blocked_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::OK);
+    let bulk = send(
+        &app,
+        "DELETE",
+        "/api/v3/blocklist/bulk",
+        Some(json!({"ids": [blocked_id]})),
+    )
+    .await;
+    assert_eq!(
+        (bulk.status, bulk.body.clone()),
+        (StatusCode::OK, json!({}))
+    );
+    let empty = send(&app, "GET", "/api/v3/blocklist", None).await;
+    assert_eq!(empty.body["totalRecords"], 0);
 
     let no_movie = send(&app, "GET", "/api/v3/release", None).await;
     assert_eq!(no_movie.status, StatusCode::BAD_REQUEST);

@@ -1,7 +1,7 @@
-//! Radarr's decision engine specifications that need no download state
-//! (D133), as pure functions of [`MovieFacts`] and a [`MovieSubject`]. The
-//! queue, history, blocklist, pending, delay and already-imported ones
-//! come with the movie downloads (17g3).
+//! Radarr's decision engine specifications (D133), as pure functions of
+//! [`MovieFacts`] and a [`MovieSubject`]; the history and blocklist ones
+//! read what the judge loaded of them (D136). The queue, pending, delay
+//! and already-imported ones come with the movie queue (17g3c).
 
 use chrono::{DateTime, Duration, Utc};
 use denkeeper_db::client_settings::IndexerSettings;
@@ -117,6 +117,17 @@ pub struct MovieFileFacts {
     pub date_added: DateTime<Utc>,
 }
 
+/// The movie's most recent history event (Radarr's `MostRecentForMovie`).
+#[derive(Debug, Clone)]
+pub struct LastMovieEvent {
+    pub grabbed: bool,
+    pub date: DateTime<Utc>,
+    /// In the shared shape.
+    pub quality: QualityModel,
+    /// Its custom formats' score in the movie's profile.
+    pub format_score: i32,
+}
+
 /// Radarr's settings these specifications read.
 #[derive(Debug, Clone, Default)]
 pub struct MovieDecisionSettings {
@@ -146,6 +157,7 @@ pub struct JudgeFacts<'a> {
     pub settings: &'a MovieDecisionSettings,
     /// The movie folder's free space; `None` when unknown or unchecked.
     pub free_space: Option<FreeSpace>,
+    pub last_event: Option<&'a LastMovieEvent>,
 }
 
 /// The indexer a release came from.
@@ -182,6 +194,8 @@ pub struct MovieSubject<'a> {
     pub format_names: &'a [String],
     pub format_score: i32,
     pub source: &'a MovieSourceFacts<'a>,
+    /// The movie's blocklist holds it (Radarr's `Blocklisted`).
+    pub blocklisted: bool,
     pub now: DateTime<Utc>,
 }
 
@@ -212,6 +226,7 @@ pub fn movie_rejections(
     let mut temporary: Vec<Failure> = Vec::new();
     permanent.extend(acceptable_size(facts, subject));
     temporary.extend(blocked_indexer(subject));
+    permanent.extend(blocklist(subject));
     permanent.extend(custom_format_allowed(facts, subject));
     permanent.extend(hardcoded_subs(facts, subject));
     permanent.extend(language(facts, subject));
@@ -226,6 +241,7 @@ pub fn movie_rejections(
     permanent.extend(required_indexer_flags(subject));
     permanent.extend(retention(facts, subject));
     permanent.extend(availability(facts, subject));
+    permanent.extend(history(facts, subject));
     permanent.extend(indexer_tag(facts, subject));
     permanent.extend(monitored_movie(facts, subject));
     permanent.extend(proper(facts, subject));
@@ -550,21 +566,24 @@ fn required_indexer_flags(subject: &MovieSubject<'_>) -> Option<Failure> {
 }
 
 /// .NET's `[Flags]` `ToString()` of Radarr's `IndexerFlags`.
+const FLAGS: [(i32, &str); 12] = [
+    (1, "G_Freeleech"),
+    (2, "G_Halfleech"),
+    (4, "G_DoubleUpload"),
+    (8, "PTP_Golden"),
+    (16, "PTP_Approved"),
+    (32, "G_Internal"),
+    (64, "AHD_Internal"),
+    (128, "G_Scene"),
+    (256, "G_Freeleech75"),
+    (512, "G_Freeleech25"),
+    (1024, "AHD_UserRelease"),
+    (2048, "Nuked"),
+];
+
+/// Radarr's `IndexerFlags` as `ToString()` writes them: names joined by
+/// ", ", `0` for none, the number when no name fits.
 pub(crate) fn flag_names(bits: i32) -> String {
-    const FLAGS: [(i32, &str); 12] = [
-        (1, "G_Freeleech"),
-        (2, "G_Halfleech"),
-        (4, "G_DoubleUpload"),
-        (8, "PTP_Golden"),
-        (16, "PTP_Approved"),
-        (32, "G_Internal"),
-        (64, "AHD_Internal"),
-        (128, "G_Scene"),
-        (256, "G_Freeleech75"),
-        (512, "G_Freeleech25"),
-        (1024, "AHD_UserRelease"),
-        (2048, "Nuked"),
-    ];
     if bits == 0 {
         return "0".to_owned();
     }
@@ -578,6 +597,25 @@ pub(crate) fn flag_names(bits: i32) -> String {
     } else {
         names.join(", ")
     }
+}
+
+/// The reverse, as `Enum.TryParse` reads history data: a number, or names
+/// separated by commas (case ignored); 0 for anything else.
+pub(crate) fn flag_bits(text: &str) -> i32 {
+    if let Ok(bits) = text.trim().parse() {
+        return bits;
+    }
+    let mut bits = 0;
+    for name in text.split(',').map(str::trim) {
+        match FLAGS
+            .iter()
+            .find(|(_, known)| known.eq_ignore_ascii_case(name))
+        {
+            Some((bit, _)) => bits |= bit,
+            None => return 0,
+        }
+    }
+    bits
 }
 
 /// Radarr's `RetentionSpecification`: usenet older than the retention days.
@@ -769,6 +807,89 @@ fn upgrade_disk(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Fa
     })
 }
 
+/// Radarr's `BlocklistSpecification`.
+fn blocklist(subject: &MovieSubject<'_>) -> Option<Failure> {
+    subject
+        .blocklisted
+        .then(|| ("blocklisted", "Release is blocklisted".to_owned()))
+}
+
+/// Radarr's `HistorySpecification` (RSS only): a grab in the last 12 hours
+/// stands for the download it started. Completed download handling is
+/// always on, so older grabs don't count.
+fn history(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
+    if subject.mode.is_search() {
+        return None;
+    }
+    let event = facts.last_event.filter(|event| event.grabbed)?;
+    if event.date <= subject.now - Duration::hours(12) {
+        return None;
+    }
+    let profile = facts.profile;
+    let label = quality_label(&event.quality);
+    let recorded = Scored {
+        quality: &event.quality,
+        format_score: event.format_score,
+    };
+    if !profile.cutoff_not_met(recorded, Some(subject.quality)) {
+        return Some((
+            "historyRecentCutoffMet",
+            format!("Recent grab event in history already meets cutoff: {label}"),
+        ));
+    }
+    let rejection = profile
+        .is_upgradable(recorded, release_scored(subject), facts.settings.propers)
+        .err()?;
+    Some(match rejection {
+        UpgradeRejection::BetterQuality => (
+            "historyHigherPreference",
+            format!("Recent grab event in history is of equal or higher preference: {label}"),
+        ),
+        UpgradeRejection::BetterRevision => (
+            "historyHigherRevision",
+            format!(
+                "Recent grab event in history is of equal or higher revision: {}",
+                revision_label(&event.quality.revision)
+            ),
+        ),
+        UpgradeRejection::QualityCutoff => (
+            "historyCutoffMet",
+            format!(
+                "Recent grab event in history meets quality cutoff: {}",
+                profile.cutoff_entry().label()
+            ),
+        ),
+        UpgradeRejection::CustomFormatCutoff => (
+            "historyCustomFormatCutoffMet",
+            format!(
+                "Recent grab event in history meets Custom Format cutoff: {}",
+                profile.cutoff_format_score
+            ),
+        ),
+        UpgradeRejection::CustomFormatScore => (
+            "historyCustomFormatScore",
+            format!(
+                "Recent grab event in history has an equal or higher Custom Format score: {}",
+                event.format_score
+            ),
+        ),
+        UpgradeRejection::MinCustomFormatScore => (
+            "historyCustomFormatScoreIncrement",
+            format!(
+                "Recent grab event in history has Custom Format score within Custom Format score increment: {}",
+                profile.min_upgrade_format_score
+            ),
+        ),
+        UpgradeRejection::UpgradesNotAllowed => (
+            "historyUpgradesNotAllowed",
+            format!(
+                "Recent grab event in history and Quality Profile '{}' does not allow upgrades",
+                profile.name
+            ),
+        ),
+    })
+}
+
 /// Radarr's `FreeSpaceSpecification`.
 fn free_space(facts: &JudgeFacts<'_>, subject: &MovieSubject<'_>) -> Option<Failure> {
     let space = facts.free_space?;
@@ -872,6 +993,8 @@ mod tests {
         languages: Vec<i32>,
         flags: i32,
         required_flags: Vec<i32>,
+        last_event: Option<LastMovieEvent>,
+        blocklisted: bool,
     }
 
     impl Case {
@@ -891,6 +1014,8 @@ mod tests {
                 languages: vec![1],
                 flags: 0,
                 required_flags: Vec::new(),
+                last_event: None,
+                blocklisted: false,
             }
         }
 
@@ -918,6 +1043,7 @@ mod tests {
                 release_profiles: &[],
                 settings: &self.settings,
                 free_space: None,
+                last_event: self.last_event.as_ref(),
             };
             let subject = MovieSubject {
                 mode: self.mode,
@@ -935,6 +1061,7 @@ mod tests {
                 format_names: &[],
                 format_score: 0,
                 source: &source,
+                blocklisted: self.blocklisted,
                 now: now(),
             };
             let (mut permanent, temporary) = movie_rejections(&facts, &subject);
@@ -997,6 +1124,50 @@ mod tests {
             case.title = title.to_owned();
             assert!(case.rejections().is_empty(), "{title}");
         }
+    }
+
+    #[test]
+    fn a_recent_grab_in_history_holds_off_rss() {
+        let mut case = Case::new();
+        case.quality = model(Q::BLURAY_720P, 1, false);
+        let grab = |hours, quality| LastMovieEvent {
+            grabbed: true,
+            date: now() - Duration::hours(hours),
+            quality: model(quality, 1, false),
+            format_score: 0,
+        };
+        case.last_event = Some(grab(2, Q::BLURAY_1080P));
+        assert_eq!(case.rejections(), ["historyRecentCutoffMet"]);
+        assert_eq!(
+            case.failures()[0].1,
+            "Recent grab event in history already meets cutoff: Bluray-1080p v1"
+        );
+        case.last_event = Some(grab(2, Q::DVD));
+        assert!(case.rejections().is_empty(), "an upgrade on the grab");
+        // The same quality goes on to the formats: no better score.
+        case.last_event = Some(grab(2, Q::BLURAY_720P));
+        assert_eq!(case.rejections(), ["historyCustomFormatScore"]);
+        case.last_event = Some(grab(13, Q::BLURAY_1080P));
+        assert!(case.rejections().is_empty(), "older than 12 hours");
+        case.last_event = Some(grab(2, Q::BLURAY_1080P));
+        case.mode = Mode::Interactive;
+        assert!(case.rejections().is_empty(), "searches skip it");
+    }
+
+    #[test]
+    fn a_blocklisted_release_is_rejected() {
+        let mut case = Case::new();
+        case.blocklisted = true;
+        assert_eq!(case.rejections(), ["blocklisted"]);
+        assert_eq!(case.failures()[0].1, "Release is blocklisted");
+    }
+
+    #[test]
+    fn indexer_flags_read_back_from_history_data() {
+        assert_eq!(flag_bits(&flag_names(32 | 128)), 160);
+        assert_eq!(flag_bits("0"), 0);
+        assert_eq!(flag_bits("g_freeleech"), 1);
+        assert_eq!(flag_bits("Nothing"), 0);
     }
 
     #[test]

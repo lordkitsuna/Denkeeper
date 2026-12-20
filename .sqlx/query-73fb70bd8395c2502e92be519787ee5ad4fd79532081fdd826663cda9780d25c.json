@@ -1,0 +1,163 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT h.id, h.movie_id, h.event_type::text AS \"event_type!\", h.date, h.quality_id,\n               h.revision_version, h.revision_real, h.revision_is_repack, h.source_title,\n               h.download_id, h.languages, h.data\n        FROM movie_history h JOIN movies m ON m.id = h.movie_id\n        WHERE (cardinality($1::text[]) = 0 OR h.event_type::text = ANY($1))\n          AND ($2::text IS NULL OR h.download_id = $2)\n          AND (cardinality($3::int4[]) = 0 OR h.movie_id = ANY($3))\n          AND (cardinality($4::int4[]) = 0 OR h.languages && $4)\n          AND (cardinality($5::int4[]) = 0 OR h.quality_id = ANY($5))\n        ORDER BY\n            CASE WHEN $6 = 'date' AND $7 THEN h.date END ASC,\n            CASE WHEN $6 = 'date' AND NOT $7 THEN h.date END DESC,\n            CASE WHEN $6 = 'languages' AND $7 THEN h.languages END ASC,\n            CASE WHEN $6 = 'languages' AND NOT $7 THEN h.languages END DESC,\n            CASE WHEN $6 = 'sortTitle' AND $7 THEN m.sort_title END ASC,\n            CASE WHEN $6 = 'sortTitle' AND NOT $7 THEN m.sort_title END DESC,\n            CASE WHEN $6 = 'quality' AND $7 THEN h.quality_id END ASC,\n            CASE WHEN $6 = 'quality' AND NOT $7 THEN h.quality_id END DESC,\n            h.id\n        LIMIT $8 OFFSET $9\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "movie_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "movie_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "event_type!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "date"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "quality_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "quality_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "revision_version",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "revision_version"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "revision_real",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "revision_real"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "revision_is_repack",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "revision_is_repack"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "source_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "source_title"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "languages",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "languages"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "data",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "data"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Text",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array",
+        "Text",
+        "Bool",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "73fb70bd8395c2502e92be519787ee5ad4fd79532081fdd826663cda9780d25c"
+}

@@ -1,0 +1,213 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT b.id, b.movie_id, b.source_title, b.quality_id, b.revision_version,\n               b.revision_real, b.revision_is_repack, b.languages, b.date, b.published_date,\n               b.size, b.protocol, b.indexer, b.indexer_flags, b.message, b.torrent_info_hash\n        FROM movie_blocklist b JOIN movies m ON m.id = b.movie_id\n        WHERE (cardinality($1::int4[]) = 0 OR b.movie_id = ANY($1))\n          AND (cardinality($2::text[]) = 0 OR b.protocol = ANY($2))\n        ORDER BY\n            CASE WHEN $3 = 'date' AND $4 THEN b.date END ASC,\n            CASE WHEN $3 = 'date' AND NOT $4 THEN b.date END DESC,\n            CASE WHEN $3 = 'indexer' AND $4 THEN b.indexer END ASC,\n            CASE WHEN $3 = 'indexer' AND NOT $4 THEN b.indexer END DESC,\n            CASE WHEN $3 = 'languages' AND $4 THEN b.languages END ASC,\n            CASE WHEN $3 = 'languages' AND NOT $4 THEN b.languages END DESC,\n            CASE WHEN $3 = 'sortTitle' AND $4 THEN m.sort_title END ASC,\n            CASE WHEN $3 = 'sortTitle' AND NOT $4 THEN m.sort_title END DESC,\n            CASE WHEN $3 = 'quality' AND $4 THEN b.quality_id END ASC,\n            CASE WHEN $3 = 'quality' AND NOT $4 THEN b.quality_id END DESC,\n            CASE WHEN $3 = 'sourceTitle' AND $4 THEN b.source_title END ASC,\n            CASE WHEN $3 = 'sourceTitle' AND NOT $4 THEN b.source_title END DESC,\n            b.id\n        LIMIT $5 OFFSET $6\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "movie_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "movie_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "source_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "source_title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "quality_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "quality_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "revision_version",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "revision_version"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "revision_real",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "revision_real"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "revision_is_repack",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "revision_is_repack"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "languages",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "languages"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "date"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "published_date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "published_date"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "protocol",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "protocol"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "indexer",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "indexer"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "indexer_flags",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "indexer_flags"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "message"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "torrent_info_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "torrent_info_hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "TextArray",
+        "Text",
+        "Bool",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "4a02047956c8659368a0b4859db3130aeb2eea9ab97e72671e81f54ae00260e9"
+}

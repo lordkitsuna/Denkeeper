@@ -5,9 +5,14 @@
 use std::cmp::Ordering;
 
 use chrono::{DateTime, Utc};
+use denkeeper_db::movies::MovieBlocklistRow;
 use denkeeper_indexers::{DownloadProtocol, ReleaseInfo};
 use denkeeper_matching::find_movie::MovieMatchType;
+use denkeeper_parser::movie_quality::MovieQuality;
+use denkeeper_parser::movie_quality_parser::MovieQualityModel;
+use denkeeper_parser::movie_title_parser::parse_movie_title;
 use denkeeper_parser::parsed_movie_info::ParsedMovieInfo;
+use denkeeper_parser::quality::Revision;
 use denkeeper_profiles::custom_format::{CustomFormat, FormatInput};
 use denkeeper_profiles::quality_profile::QualityProfile;
 use denkeeper_profiles::release_profile::ReleaseProfile;
@@ -15,9 +20,10 @@ use denkeeper_profiles::upgradable::ProperDownloadTypes;
 
 use crate::movie_search::movie_languages::{LanguageMovie, release_languages};
 use crate::movie_search::movie_specs::{
-    JudgeFacts, MovieDecisionSettings, MovieFacts, MovieFileFacts, MovieSourceFacts, MovieSubject,
-    movie_rejections,
+    JudgeFacts, LastMovieEvent, MovieDecisionSettings, MovieFacts, MovieFileFacts,
+    MovieSourceFacts, MovieSubject, movie_rejections,
 };
+use crate::search::release_comparer::{Recorded, blocklisted};
 use crate::search::release_search::Rejection;
 use crate::search::release_specs::{FreeSpace, Mode};
 use crate::search::series_judge::formats_of;
@@ -39,6 +45,120 @@ pub struct MovieJudge {
     pub preferred_protocol: DownloadProtocol,
     pub release_profiles: Vec<ReleaseProfile>,
     pub free_space: Option<FreeSpace>,
+    pub blocklist: Vec<MovieBlocklistRow>,
+    pub last_event: Option<LastMovieEvent>,
+}
+
+impl MovieJudge {
+    /// Radarr's `BlocklistService.Blocklisted` over the movie's rows (D136).
+    #[must_use]
+    pub fn blocklisted(&self, release: &ReleaseInfo, indexer: &str) -> bool {
+        blocklisted(
+            self.blocklist.iter().map(|row| Recorded {
+                title: &row.source_title,
+                protocol: &row.protocol,
+                indexer: row.indexer.as_deref(),
+                published_date: row.published_date,
+                size: row.size.unwrap_or(0),
+                torrent_info_hash: row.torrent_info_hash.as_deref(),
+            }),
+            release,
+            indexer,
+        )
+    }
+
+    /// [`recorded_formats`] for this movie.
+    #[must_use]
+    pub fn recorded_formats(
+        &self,
+        title: &str,
+        quality: MovieQualityModel,
+        languages: &[i32],
+        size: i64,
+        indexer_flags: i32,
+    ) -> (Vec<(i32, String)>, i32) {
+        recorded_formats(
+            &self.profile,
+            &self.formats,
+            &self.movie,
+            &Recording {
+                title,
+                quality,
+                languages,
+                size,
+                indexer_flags,
+            },
+        )
+    }
+}
+
+/// A recorded release (a history or blocklist row), as Radarr's
+/// `ParseCustomFormat` reads it.
+#[derive(Debug, Clone, Copy)]
+pub struct Recording<'a> {
+    pub title: &'a str,
+    pub quality: MovieQualityModel,
+    /// Radarr ids.
+    pub languages: &'a [i32],
+    /// Bytes; 0 when unknown.
+    pub size: i64,
+    /// Radarr's bits.
+    pub indexer_flags: i32,
+}
+
+/// Radarr's `ParseCustomFormat` for a recorded release: the title parsed
+/// for its group and edition, with the recorded quality, languages, size
+/// and flags and the movie's year. The formats (id, name) and their score
+/// in `profile`.
+#[must_use]
+pub fn recorded_formats(
+    profile: &QualityProfile,
+    formats: &[CustomFormat],
+    movie: &MovieFacts,
+    recording: &Recording<'_>,
+) -> (Vec<(i32, String)>, i32) {
+    let title = recording.title;
+    let mut parsed = parse_movie_title(title, false).unwrap_or_else(|| ParsedMovieInfo {
+        movie_titles: vec![movie.title.clone()],
+        original_title: title.to_owned(),
+        release_title: title.to_owned(),
+        simple_release_title: title.to_owned(),
+        quality: recording.quality,
+        release_group: None,
+        release_hash: String::new(),
+        edition: String::new(),
+        year: 0,
+        imdb_id: String::new(),
+        tmdb_id: 0,
+        hardcoded_subs: None,
+        languages: Vec::new(),
+    });
+    parsed.quality = recording.quality;
+    parsed.year = movie.year;
+    let mut input = FormatInput::from_movie(
+        &parsed,
+        recording.size,
+        recording.languages,
+        Some(movie.year),
+        Some(movie.original_language),
+    );
+    input.indexer_flags = recording.indexer_flags;
+    formats_of(profile, formats, &input)
+}
+
+/// A stored quality id and revision as Radarr's `QualityModel`; an unknown
+/// id is Unknown.
+#[must_use]
+pub fn stored_quality(id: i32, version: i16, real: i16, is_repack: bool) -> MovieQualityModel {
+    MovieQualityModel {
+        quality: MovieQuality::find_by_id(id).unwrap_or(MovieQuality::UNKNOWN),
+        revision: Revision {
+            version: i32::from(version),
+            real: i32::from(real),
+            is_repack,
+        },
+        ..MovieQualityModel::default()
+    }
 }
 
 /// The indexer a release came from.
@@ -234,7 +354,9 @@ pub fn decide_movie(
         release_profiles: &judge.release_profiles,
         settings: &context.settings,
         free_space: judge.free_space,
+        last_event: judge.last_event.as_ref(),
     };
+    let blocklisted = judge.blocklisted(&decision.release, &decision.source.name);
     let subject = MovieSubject {
         mode: context.mode,
         searched_movie: context.searched_movie,
@@ -251,6 +373,7 @@ pub fn decide_movie(
         format_names: &format_names,
         format_score: custom_format_score,
         source: &source_facts,
+        blocklisted,
         now: context.now,
     };
     let (permanent, temporary) = movie_rejections(&facts, &subject);
@@ -529,6 +652,8 @@ mod tests {
             preferred_protocol: DownloadProtocol::Usenet,
             release_profiles: Vec::new(),
             free_space: None,
+            blocklist: Vec::new(),
+            last_event: None,
         }
     }
 

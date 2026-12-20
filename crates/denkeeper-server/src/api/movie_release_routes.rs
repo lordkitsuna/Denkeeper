@@ -7,7 +7,8 @@ use axum::extract::{RawQuery, State};
 use axum::http::HeaderMap;
 use chrono::Utc;
 use denkeeper_api::{MovieReleaseResource, ValidationFailure};
-use denkeeper_db::movies;
+use denkeeper_db::movies::{self, MovieHistoryRow};
+use denkeeper_indexers::{DownloadProtocol, ReleaseInfo};
 use denkeeper_parser::movie_language::MovieLanguage;
 use denkeeper_parser::movie_quality_parser::{MovieQualityModel, parse_movie_quality};
 use serde::Deserialize;
@@ -19,9 +20,12 @@ use crate::api::query::Query;
 use crate::api::series_edit::read_body;
 use crate::movie_search::movie_decision::MovieDecision;
 use crate::movie_search::movie_grab::{MovieGrabRequest, grab_movie, is_recent_movie};
-use crate::movie_search::movie_release_search::{MovieSearchError, interactive_movie_search};
+use crate::movie_search::movie_release_search::{
+    MovieSearchError, history_size, interactive_movie_search,
+};
 use crate::movie_search::movie_specs::flag_names;
 use crate::search::grab::{GrabError, ReleaseSource};
+use crate::search::release_comparer::{Recorded, same_nzb, same_torrent};
 
 /// Searches for `movieId`. Radarr lists the RSS feeds without one; that
 /// comes with the movies' RSS sync (17g4), until then a 400.
@@ -41,18 +45,88 @@ pub async fn search(
         Err(MovieSearchError::Database(error)) => return Err(error.into()),
     };
     api.releases.store_movies(&decisions).await;
+    let history = movies::movie_history_of(&api.pool, movie_id, None).await?;
     let resources = decisions
         .iter()
         .enumerate()
         .map(|(weight, decision)| {
-            resource(
+            let mut resource = resource(
                 decision,
                 Some(movie_id),
                 i32::try_from(weight).unwrap_or(i32::MAX),
-            )
+            );
+            resource.history = release_history(&decision.release, &decision.source.name, &history);
+            resource
         })
         .collect();
     Ok(Json(resources))
+}
+
+/// Radarr's `AddHistory`: the movie's grab of this release (by guid or info
+/// URL; else a torrent by hash, then by title and indexer; an NZB as the
+/// blocklist compares them, D136) and that download's failure, if any.
+fn release_history(
+    release: &ReleaseInfo,
+    indexer: &str,
+    history: &[MovieHistoryRow],
+) -> Option<Value> {
+    let grabs = || history.iter().filter(|row| row.event_type == "grabbed");
+    let text = |row: &'_ MovieHistoryRow, key: &str| -> Option<String> {
+        row.data[key].as_str().map(str::to_owned)
+    };
+    let recorded = |row: &MovieHistoryRow| (text(row, "indexer"), history_size(row));
+    let same = |row: &MovieHistoryRow, check: fn(&Recorded<'_>, &ReleaseInfo, &str) -> bool| {
+        let (row_indexer, size) = recorded(row);
+        check(
+            &Recorded {
+                title: &row.source_title,
+                protocol: "",
+                indexer: row_indexer.as_deref(),
+                // Radarr compares the grab's date here.
+                published_date: Some(row.date),
+                size,
+                torrent_info_hash: None,
+            },
+            release,
+            indexer,
+        )
+    };
+    let mut grabbed = grabs().find(|row| {
+        text(row, "guid").is_some_and(|guid| guid == release.guid)
+            || text(row, "nzbInfoUrl").is_some_and(|url| {
+                !url.trim().is_empty() && release.info_url.as_deref() == Some(url.as_str())
+            })
+    });
+    if grabbed.is_none() {
+        grabbed = match release.protocol {
+            DownloadProtocol::Torrent => {
+                let hashed = release
+                    .info_hash
+                    .as_deref()
+                    .is_some_and(|hash| !hash.trim().is_empty());
+                hashed
+                    .then(|| grabs().find(|row| same(row, same_torrent)))
+                    .flatten()
+                    .or_else(|| {
+                        grabs().find(|row| {
+                            row.source_title == release.title
+                                && text(row, "protocol").as_deref() == Some("2")
+                                && same(row, same_torrent)
+                        })
+                    })
+            }
+            DownloadProtocol::Usenet => grabs().find(|row| same(row, same_nzb)),
+        };
+    }
+    let grabbed = grabbed?;
+    let failed = history
+        .iter()
+        .find(|row| row.event_type == "downloadFailed" && row.download_id == grabbed.download_id);
+    let mut resource = json!({"grabbed": grabbed.date});
+    if let Some(failed) = failed {
+        resource["failed"] = json!(failed.date);
+    }
+    Some(resource)
 }
 
 /// What a grab reads of the posted `ReleaseResource`.
@@ -189,7 +263,7 @@ fn overridden_quality(quality: &mut MovieQualityModel, given: &Value) {
     }
 }
 
-fn quality_json(quality: &MovieQualityModel) -> Value {
+pub(crate) fn quality_json(quality: &MovieQualityModel) -> Value {
     json!({
         "quality": serde_json::to_value(quality.quality).unwrap_or(Value::Null),
         "revision": {

@@ -15,8 +15,8 @@ pub struct MovieReleaseResource {
     /// `{id, name}` per format.
     pub custom_formats: Vec<Value>,
     pub custom_format_score: i32,
-    /// `{grabbed, failed}` from the movie's history; none until movie
-    /// history exists.
+    /// `{grabbed, failed}` from the movie's history: when this release
+    /// was grabbed and that download failed; none when it never was.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history: Option<Value>,
     /// The profile's index ×100, then `REAL` ×10 and the version.

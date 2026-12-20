@@ -9,7 +9,9 @@ use std::sync::Arc;
 use chrono::Utc;
 use denkeeper_db::client_settings::{self, IndexerSettings};
 use denkeeper_db::indexers::{self, IndexerRow};
-use denkeeper_db::movies::{self, MovieRow};
+use denkeeper_db::movies::{
+    self, MovieHistoryRow, MovieQualityDefinitionRow, MovieQualityProfileRow, MovieRow,
+};
 use denkeeper_db::profiles;
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_indexers::{DownloadProtocol, Flavor, MovieSearchCriteria, ReleaseInfo};
@@ -19,16 +21,19 @@ use denkeeper_parser::movie_title_parser::parse_movie_title;
 use denkeeper_parser::parsed_movie_info::ParsedMovieInfo;
 use denkeeper_profiles::Library;
 use denkeeper_profiles::custom_format::{Condition, CustomFormat};
-use denkeeper_profiles::movie_profiles::as_quality_profile;
+use denkeeper_profiles::movie_profiles::{as_quality_model, as_quality_profile};
+use denkeeper_profiles::quality_profile::QualityProfile;
 use denkeeper_profiles::release_profile::ReleaseProfile;
 use tokio::task::JoinSet;
 
 use crate::client_cache;
 use crate::movie_search::movie_decision::{
     MovieContext, MovieDecision, MovieJudge, MovieSource, decide_movie, prioritize_movies,
-    unprocessable,
+    stored_quality, unprocessable,
 };
-use crate::movie_search::movie_specs::{Availability, MovieDecisionSettings, MovieFacts};
+use crate::movie_search::movie_specs::{
+    Availability, LastMovieEvent, MovieDecisionSettings, MovieFacts, flag_bits,
+};
 use crate::search::release_search::{SearchMemos, memos_for};
 use crate::search::release_specs::{FreeSpace, Mode};
 
@@ -48,6 +53,8 @@ pub struct LoadedMovie {
     /// Radarr's `GetAcceptableLanguages`: languages of the profile's
     /// positively scored language formats, then the profile's own.
     pub wanted_languages: Vec<i32>,
+    /// The movie's history, newest first (Radarr's `FindByMovieId`).
+    pub history: Vec<MovieHistoryRow>,
 }
 
 /// Loads `movie_id`'s judge; `None` when there is no such movie.
@@ -64,32 +71,7 @@ pub async fn load_movie(pool: &PgPool, movie_id: i32) -> Result<Option<LoadedMov
         .find(|profile| profile.id == row.quality_profile_id)
         .ok_or(sqlx::Error::RowNotFound)?;
     let definitions = movies::movie_quality_definitions(pool).await?;
-    let sizes = move |quality: i32| {
-        definitions
-            .iter()
-            .find(|definition| definition.quality == quality)
-            .map_or((None, None, None), |definition| {
-                (
-                    definition.min_size,
-                    definition.max_size,
-                    definition.preferred_size,
-                )
-            })
-    };
-    let profile = as_quality_profile(
-        profile_row.id,
-        &profile_row.name,
-        profile_row.upgrade_allowed,
-        profile_row.cutoff,
-        &profile_row.items,
-        (
-            profile_row.min_format_score,
-            profile_row.cutoff_format_score,
-            profile_row.min_upgrade_format_score,
-        ),
-        &profile_row.format_items,
-        &sizes,
-    );
+    let profile = movie_profile(&profile_row, &definitions);
     let formats = profiles::formats_in(pool, Library::Movies).await?;
     let wanted_languages =
         wanted_languages(&profile_row.format_items, &formats, profile_row.language);
@@ -131,7 +113,9 @@ pub async fn load_movie(pool: &PgPool, movie_id: i32) -> Result<Option<LoadedMov
             minimum: i64::from(media.minimum_free_space_when_importing) * 1024 * 1024,
         })
     };
-    let judge = MovieJudge {
+    let blocklist = movies::movie_blocklist_of(pool, movie_id).await?;
+    let history = movies::movie_history_of(pool, movie_id, None).await?;
+    let mut judge = MovieJudge {
         movie: movie_facts(&row),
         profile,
         profile_language: profile_row.language,
@@ -147,15 +131,94 @@ pub async fn load_movie(pool: &PgPool, movie_id: i32) -> Result<Option<LoadedMov
         },
         release_profiles,
         free_space,
+        blocklist,
+        last_event: None,
     };
+    judge.last_event = history.first().map(|event| last_event(&judge, event));
     Ok(Some(LoadedMovie {
         row,
         judge,
         wanted_languages,
+        history,
     }))
 }
 
-fn movie_facts(row: &MovieRow) -> MovieFacts {
+/// A movie profile in the shared shape, with its definitions' sizes.
+#[must_use]
+pub fn movie_profile(
+    row: &MovieQualityProfileRow,
+    definitions: &[MovieQualityDefinitionRow],
+) -> QualityProfile {
+    // `MovieSizes` is `'static`.
+    let definitions = definitions.to_vec();
+    let sizes = move |quality: i32| {
+        definitions
+            .iter()
+            .find(|definition| definition.quality == quality)
+            .map_or((None, None, None), |definition| {
+                (
+                    definition.min_size,
+                    definition.max_size,
+                    definition.preferred_size,
+                )
+            })
+    };
+    as_quality_profile(
+        row.id,
+        &row.name,
+        row.upgrade_allowed,
+        row.cutoff,
+        &row.items,
+        (
+            row.min_format_score,
+            row.cutoff_format_score,
+            row.min_upgrade_format_score,
+        ),
+        &row.format_items,
+        &sizes,
+    )
+}
+
+/// The history spec's view of a row: its quality and its formats' score.
+fn last_event(judge: &MovieJudge, event: &MovieHistoryRow) -> LastMovieEvent {
+    let quality = stored_quality(
+        event.quality_id,
+        event.revision_version,
+        event.revision_real,
+        event.revision_is_repack,
+    );
+    let (_, format_score) = judge.recorded_formats(
+        &event.source_title,
+        quality,
+        &event.languages,
+        history_size(event),
+        history_flags(event),
+    );
+    LastMovieEvent {
+        grabbed: event.event_type == "grabbed",
+        date: event.date,
+        quality: as_quality_model(&quality),
+        format_score,
+    }
+}
+
+/// The history data's `size`; 0 when absent.
+#[must_use]
+pub fn history_size(event: &MovieHistoryRow) -> i64 {
+    event.data["size"]
+        .as_str()
+        .and_then(|size| size.parse().ok())
+        .unwrap_or(0)
+}
+
+/// The history data's `indexerFlags` as bits.
+#[must_use]
+pub fn history_flags(event: &MovieHistoryRow) -> i32 {
+    event.data["indexerFlags"].as_str().map_or(0, flag_bits)
+}
+
+#[must_use]
+pub fn movie_facts(row: &MovieRow) -> MovieFacts {
     MovieFacts {
         id: row.id,
         tmdb_id: row.tmdb_id,

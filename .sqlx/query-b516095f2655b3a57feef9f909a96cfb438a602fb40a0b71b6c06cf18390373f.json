@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO movie_blocklist (movie_id, source_title, quality_id, revision_version,\n                                         revision_real, revision_is_repack, languages,\n                                         published_date, size, protocol, indexer, indexer_flags,\n                                         message, torrent_info_hash)\n            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, upper($14))\n            RETURNING id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_blocklist",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Int4",
+        "Int2",
+        "Int2",
+        "Bool",
+        "Int4Array",
+        "Timestamptz",
+        "Int8",
+        "Text",
+        "Text",
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b516095f2655b3a57feef9f909a96cfb438a602fb40a0b71b6c06cf18390373f"
+}

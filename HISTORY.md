@@ -1767,3 +1767,15 @@ seed goals and grabbed history data); `MovieDecision.match_type`;
 Tests grab a searched movie through a usenet blackhole end to end and
 keep a movie grab out of the shows' queue.
 
+## 2026-12-20: Movie history and blocklist
+Step 17g3b (D136). denkeeper-db: movie history reads (paged, filtered,
+sorted; since; per movie) and `movie_blocklist.rs`. denkeeper-api:
+`movie_history_resource.rs`. denkeeper-server: Radarr's
+`/api/v3/history`, `/history/since`, `/history/movie` and the
+`/api/v3/blocklist` routes; the movie judge's Blocklist and History
+specifications; `history` in movie release resources;
+`search/release_comparer.rs`, upstream's `ReleaseComparer` for both
+libraries, fixing the shows' NZB comparison. Tests: the comparer's
+cases, the specifications, and the grabbed movie's history, a
+blocklisted release rejected, listed and removed through the API.
+

@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT count(*) AS \"count!\" FROM movie_history\n        WHERE (cardinality($1::text[]) = 0 OR event_type::text = ANY($1))\n          AND ($2::text IS NULL OR download_id = $2)\n          AND (cardinality($3::int4[]) = 0 OR movie_id = ANY($3))\n          AND (cardinality($4::int4[]) = 0 OR languages && $4)\n          AND (cardinality($5::int4[]) = 0 OR quality_id = ANY($5))\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Text",
+        "Int4Array",
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "2658e91edadd1596610f9e14d2182700cfb4e68af079fa0a2324c2e85b20ef33"
+}

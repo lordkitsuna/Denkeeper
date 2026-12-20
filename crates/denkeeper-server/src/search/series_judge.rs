@@ -20,6 +20,7 @@ use denkeeper_profiles::{ProperDownloadTypes, QualityProfile};
 
 use crate::search::languages::{original_language, release_languages, stored_languages};
 use crate::search::profile_specs::{self, LatestEvent, Queued, SeriesFacts};
+use crate::search::release_comparer::Recorded;
 
 pub struct SeriesJudge {
     pub info: SeriesSearchInfo,
@@ -262,43 +263,22 @@ impl SeriesJudge {
 }
 
 impl SeriesJudge {
-    /// Upstream's `BlocklistService.Blocklisted` with `ReleaseComparer`: a
-    /// torrent by its info hash when it has one, else by title and indexer
-    /// (and, for usenet, publish date).
+    /// Upstream's `BlocklistService.Blocklisted` with `ReleaseComparer`
+    /// (D136).
     #[must_use]
     pub fn blocklisted(&self, release: &denkeeper_indexers::ReleaseInfo, indexer: &str) -> bool {
-        let same_indexer = |entry: &BlocklistEntry| {
-            entry.indexer.as_deref().is_none_or(|blocked| {
-                blocked.trim().is_empty() || blocked.eq_ignore_ascii_case(indexer)
-            })
-        };
-        match release.protocol {
-            denkeeper_indexers::DownloadProtocol::Torrent => {
-                match release
-                    .info_hash
-                    .as_deref()
-                    .filter(|hash| !hash.trim().is_empty())
-                {
-                    Some(hash) => self.blocklist.iter().any(|entry| {
-                        entry
-                            .torrent_info_hash
-                            .as_deref()
-                            .is_some_and(|blocked| blocked.eq_ignore_ascii_case(hash))
-                    }),
-                    None => self.blocklist.iter().any(|entry| {
-                        entry.protocol == "torrent"
-                            && entry.source_title == release.title
-                            && same_indexer(entry)
-                    }),
-                }
-            }
-            denkeeper_indexers::DownloadProtocol::Usenet => self.blocklist.iter().any(|entry| {
-                entry.protocol == "usenet"
-                    && entry.source_title == release.title
-                    && same_indexer(entry)
-                    && entry.published_date == Some(release.publish_date)
+        crate::search::release_comparer::blocklisted(
+            self.blocklist.iter().map(|entry| Recorded {
+                title: &entry.source_title,
+                protocol: &entry.protocol,
+                indexer: entry.indexer.as_deref(),
+                published_date: entry.published_date,
+                size: entry.size.unwrap_or(0),
+                torrent_info_hash: entry.torrent_info_hash.as_deref(),
             }),
-        }
+            release,
+            indexer,
+        )
     }
 }
 

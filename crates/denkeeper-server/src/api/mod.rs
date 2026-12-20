@@ -35,6 +35,8 @@ mod manual_import_routes;
 pub(crate) mod media_cover_routes;
 mod media_management_routes;
 pub(crate) mod metadata_provider;
+mod movie_blocklist_routes;
+mod movie_history_routes;
 mod movie_release_profile_routes;
 mod movie_release_routes;
 mod movie_routes;

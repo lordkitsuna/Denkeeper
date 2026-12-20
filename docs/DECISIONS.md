@@ -3144,3 +3144,32 @@ with the specifications reading them).
   fetch is 409 "Getting release from indexer failed"; the request is
   echoed. The movie page's Interactive Search grabs through it.
 
+## D136. Movie history and blocklist (2026-12-20)
+Step 17g3b; PLAN splits 17g3 once more: 17g3c is the queue, pending
+releases, the delay and push.
+- Radarr's `/api/v3/history` (paged with its filters: event types by
+  number, download id, movies, languages and qualities matching any;
+  its sort keys, `movieMetadata.sortTitle` included), `/history/since`
+  and `/history/movie` (event type by name or number), and
+  `/api/v3/blocklist` (paged, by movie and protocol; per movie; delete one
+  or many, 200 as Radarr, not Sonarr's 204). `POST /history/failed/{id}`
+  comes with failed movie downloads (17g4).
+- Each row's custom formats are Radarr's `ParseCustomFormat` for a
+  recorded release: its title parsed for the group and edition, the
+  recorded quality, languages, size and flags (history data's
+  `indexerFlags` read back from Radarr's names), the movie's year;
+  scored in the movie's profile. `qualityCutoffNotMet` is the profile's
+  quality cutoff.
+- The movie judge loads the movie's blocklist and history. Radarr's
+  `BlocklistSpecification` and `HistorySpecification` (RSS only; a grab
+  in the last 12 hours, completed download handling being always on)
+  join the decisions in Radarr's order.
+- A search's release resources carry `history` (Radarr's `AddHistory`:
+  the movie's grab of the release by guid or info URL, else by the
+  release comparer; that download's failure).
+- `search/release_comparer.rs` ports upstream's `ReleaseComparer` and
+  `Blocklisted` once for both libraries. Fixes the shows' check, which
+  compared an NZB by title, the same indexer and the exact publish date:
+  upstream takes the exact publish date from any indexer, or a repost on
+  another indexer within two minutes and 2 MB.
+
