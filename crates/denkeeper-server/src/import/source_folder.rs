@@ -96,10 +96,12 @@ fn guarded(folder: &Path, library_folders: &[String]) -> bool {
 /// The database's.
 pub async fn delete_if_done(pool: &PgPool, folder: &Path) -> Result<bool, sqlx::Error> {
     let mut library_folders = library::series_paths(pool).await?;
+    library_folders.extend(library::movie_paths(pool).await?);
     library_folders.extend(
         library::root_folders(pool)
             .await?
             .into_iter()
+            .chain(library::movie_root_folders(pool).await?)
             .map(|root| root.path),
     );
     let folder = folder.to_path_buf();

@@ -251,7 +251,7 @@ pub async fn grab(
 
 /// The user's quality in place of the parsed one: a known quality id and
 /// the revision's numbers, where given.
-fn overridden_quality(quality: &mut MovieQualityModel, given: &Value) {
+pub(crate) fn overridden_quality(quality: &mut MovieQualityModel, given: &Value) {
     if let Some(found) = given["quality"]["id"]
         .as_i64()
         .and_then(|id| i32::try_from(id).ok())

@@ -3572,3 +3572,45 @@ Step 17h4b4. Radarr's `MediaBrowserMetadata`, `RoksboxMetadata`,
 - A found image belongs to the movie rather than its file (Radarr gives
   it the movie's file id), like the images the writer makes, so deleting
   or replacing the file leaves it.
+
+## D151. Manual import for movies (2026-12-20)
+Step 17h5a. Radarr's `ManualImportService`, `ManualImportController` and
+`DownloadedMovieCommandService`.
+- `GET /api/v3/manualimport` lists a movie's folder (`movieId`: its file
+  with `movieFileId` and formats, the other videos bare; 404 for an
+  unknown movie), a download's output (`downloadId`) or a folder
+  (`folder`). A folder's movie comes from `movieId`, its name or the
+  download; without one its own videos are each matched alone (first
+  folder, path, download, then the parsed title and year) and each
+  subfolder in turn, Radarr's recursion walked as a work list; past 100
+  videos they are listed unjudged. Every rejection is `permanent`: none
+  of Radarr's import specifications is temporary.
+- `POST` judges each item again for the chosen movie (404 for one that
+  doesn't exist) with the user's quality, languages and group; unknown
+  ones are read from the name, unknown languages falling back to the
+  movie's own, as Radarr's `ReprocessItem`. A name nothing parses isn't
+  rejected there: the movie was chosen. The answer is Radarr's
+  reprocess resource with the movie, formats, score and rejections.
+- `ManualImport` is shared: a body whose files name a `movieId` (and no
+  `seriesId`) is Radarr's. Each file is imported without the
+  specifications, at the user's quality (an unknown one is read from
+  the name), group and valid languages. A file outside the movie folder
+  is placed as a download's is (history `downloadFolderImported` without
+  a download id; the original path from the folder named in the request,
+  else the grandparent folder, as Radarr's `GetOriginalFilePath`); one
+  already in the movie folder is recorded where it is, without history,
+  as Radarr's `newDownload = false`. A movie keeps one file (D141), so
+  that record replaces the movie's file row whatever its path, with
+  `movieFileDeleted` (`ManualOverride`); the replaced file stays on
+  disk. One file per movie per command, as `ImportApprovedMovie`.
+- `auto` imports a download's file its client's way and anything else
+  by moving; `copy` hardlinks when the settings say so. A download with
+  a file imported is `imported`, its folder deleted once only samples
+  are left when its client lets files move (D89).
+- `DownloadedMoviesScan` lists the path as manual import does, imports
+  the approved files biggest first, and deletes a folder imported by
+  moving once only samples are left. A path that isn't there or nothing
+  imported fails the command, as for the shows (D68).
+- Deleting a download folder now also refuses movie folders and the
+  movies' root folders.
+- The pages come in 17h5b.

@@ -12,6 +12,7 @@ pub mod movie_disk_scan;
 pub mod movie_extras;
 pub mod movie_import_decision;
 pub mod movie_import_download;
+pub mod movie_manual_import;
 pub mod movie_rename;
 pub mod recycle_bin;
 pub mod rejected_files;

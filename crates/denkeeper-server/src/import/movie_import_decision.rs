@@ -424,9 +424,41 @@ fn blocks(message: &str) -> bool {
     !SKIPS.iter().any(|skip| message.starts_with(skip))
 }
 
+/// What the user chose for a file in manual import; `None` keeps what
+/// was read.
+#[derive(Debug, Clone, Default)]
+pub struct ChosenMovieFile {
+    pub quality: Option<MovieQualityModel>,
+    /// Radarr language ids.
+    pub languages: Option<Vec<i32>>,
+    pub release_group: Option<String>,
+    pub indexer_flags: Option<i32>,
+}
+
 /// Judges one file. `file.path` is where it is now.
 #[must_use]
 pub fn decide_movie_file(context: &MovieImportContext<'_>, file: FoundFile) -> MovieFileDecision {
+    decide(context, file, None)
+}
+
+/// Manual import's judging (Radarr's `ReprocessItem`): the file read,
+/// the user's choices put over what was read, then the formats and the
+/// specifications. A name nothing parses isn't rejected: the movie was
+/// chosen (D151).
+#[must_use]
+pub fn decide_chosen_movie_file(
+    context: &MovieImportContext<'_>,
+    file: FoundFile,
+    chosen: &ChosenMovieFile,
+) -> MovieFileDecision {
+    decide(context, file, Some(chosen))
+}
+
+fn decide(
+    context: &MovieImportContext<'_>,
+    file: FoundFile,
+    chosen: Option<&ChosenMovieFile>,
+) -> MovieFileDecision {
     let judge = context.judge;
     let path_text = file.path.to_string_lossy().into_owned();
     let file_info = parse_movie_path(&path_text);
@@ -462,8 +494,26 @@ pub fn decide_movie_file(context: &MovieImportContext<'_>, file: FoundFile) -> M
         file_info,
         file,
     };
+    if let Some(chosen) = chosen {
+        if let Some(quality) = &chosen.quality {
+            decision.quality = *quality;
+        }
+        if let Some(languages) = &chosen.languages {
+            decision.languages.clone_from(languages);
+        }
+        if chosen.release_group.is_some() {
+            decision.release_group.clone_from(&chosen.release_group);
+        }
+        if let Some(flags) = chosen.indexer_flags {
+            decision.indexer_flags = flags;
+        }
+    }
     // Radarr's `Augment`: nothing parsed from any name.
-    if decision.file_info.is_none() && context.folder.is_none() && context.download.is_none() {
+    if chosen.is_none()
+        && decision.file_info.is_none()
+        && context.folder.is_none()
+        && context.download.is_none()
+    {
         decision.outcome = Outcome::Rejected(vec!["Unable to parse file".to_owned()]);
         return decision;
     }

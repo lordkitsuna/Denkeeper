@@ -1942,3 +1942,17 @@ extras scan records the consumers' files it finds first. Tests: the
 three players' files, names and images, finding existing files; through
 the API: files found with every consumer off, Emby and WDTV writing,
 a rename.
+
+## 2026-12-20: Manual import for movies
+Step 17h5a (D151). denkeeper-api: Radarr's manual import and reprocess
+resources. denkeeper-server: `import/movie_manual_import.rs` lists a
+movie's, a download's or a folder's videos with Radarr's decisions,
+judges an item again with the user's choices, and imports picks
+(`ManualImport` with movie files) and scanned paths
+(`DownloadedMoviesScan`); a file already in the movie folder is
+recorded in place. `/api/v3/manualimport` serves both. The movie
+import's placement works without a download; its decisions take the
+user's choices. Download folder deletion guards movie folders too.
+Tests: a folder listed (judged, sample, unknown), an item judged again,
+a copy import, the movie's own listing, an in-place record, a scan
+moving a release in; command bodies told apart, original paths.

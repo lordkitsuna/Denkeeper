@@ -117,7 +117,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     search commands (the movies' too),
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
     `ImportSonarr`, `CheckHealth`, `ImportListSync`, `MoveSeries`,
-    `RenameFiles` (both libraries) and `RenameMovie` (D143), `RescanMovie`
+    `RenameFiles` and `ManualImport` (both libraries; D151),
+    `DownloadedMoviesScan` (D151), `RenameMovie` (D143), `RescanMovie`
     (D144), `MoveMovie` (D145),
     `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
     `ClearLog`).
@@ -185,7 +186,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `script_import.rs` (the import script and its output; D96),
     `movie_import_decision.rs` (Radarr's aggregation and import
     specifications per file; D142), `movie_import_download.rs`
-    (importing finished movie downloads; D142), `movie_rename.rs`
+    (importing finished movie downloads; D142), `movie_manual_import.rs`
+    (listing, reprocessing, `ManualImport` for movies and
+    `DownloadedMoviesScan`; D151), `movie_rename.rs`
     (renaming movie files; D143), `movie_disk_scan.rs` (`RescanMovie`;
     D144), `movie_extras.rs` (a movie file's subtitles and other
     extras, and the consumers' files found by a scan; D146, D150), `source_folder.rs` (deleting a
@@ -301,6 +304,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     grab; D134, D135), `movie_release_push.rs` (Radarr's push; D137),
     `movie_queue_routes.rs` (Radarr's queue; D138; removal and grabs,
     D139), `movie_file_routes.rs` (Radarr's `/api/v3/moviefile`; D141),
+    `movie_manual_import_routes.rs` (Radarr's `/api/v3/manualimport`;
+    D151),
     `movie_naming_routes.rs` (Radarr's `/api/v3/config/naming`; D141),
     `movie_rename_routes.rs` (Radarr's `/api/v3/rename`; D143),
     `movie_extra_file_routes.rs` (Radarr's `/api/v3/extrafile`; D146),

@@ -76,6 +76,32 @@ fn file_row(
     }
 }
 
+/// Radarr's `LocalMovie.GetOriginalFilePath` without a download: from
+/// the parent of the folder named `folder_name` when the path is inside
+/// one, else from the file's grandparent folder.
+fn original_path(path: &Path, folder_name: Option<&str>) -> String {
+    let relative_to = |base: &Path| {
+        path.strip_prefix(base)
+            .ok()
+            .map(|relative| relative.to_string_lossy().into_owned())
+    };
+    folder_name
+        .filter(|name| !name.trim().is_empty())
+        .and_then(|name| {
+            path.ancestors()
+                .skip(1)
+                .find(|ancestor| ancestor.file_name().is_some_and(|own| own == name))
+        })
+        .and_then(Path::parent)
+        .and_then(relative_to)
+        .or_else(|| path.parent()?.parent().and_then(relative_to))
+        .unwrap_or_else(|| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        })
+}
+
 /// Radarr's `GetCleanedUpFolderName`.
 fn cleaned_folder_name(name: &str) -> String {
     name.replace("_UNPACK_", "").replace("_FAILED_", "")
@@ -202,7 +228,8 @@ pub async fn import_movie_download(
     let naming_movie = naming_movie_of(pool, &loaded.row).await?;
     let quality_titles = movie_quality_titles(pool).await?;
     let place = Placement {
-        tracked,
+        tracked: Some(tracked),
+        folder_name: None,
         loaded: &loaded,
         naming: &naming,
         naming_movie: &naming_movie,
@@ -214,7 +241,7 @@ pub async fn import_movie_download(
         extras_recursive: is_folder,
         copy_using_hardlinks: media.copy_using_hardlinks,
     };
-    let decisions = decide_files(pool, &found, pending, is_folder, grab, &place).await?;
+    let decisions = decide_files(pool, tracked, &found, pending, is_folder, grab, &place).await?;
     for decision in decisions {
         let (state, file_id, reasons) = match decision.outcome.clone() {
             Outcome::Approved if imported_one => (
@@ -282,13 +309,14 @@ pub async fn import_movie_download(
 /// then the better quality.
 async fn decide_files(
     pool: &PgPool,
+    tracked: &TrackedDownload,
     found: &[FoundFile],
     pending: Vec<FoundFile>,
     is_folder: bool,
     grab: Option<movies::MovieHistoryRow>,
     naming: &Placement<'_>,
 ) -> Result<Vec<MovieFileDecision>, sqlx::Error> {
-    let (tracked, loaded) = (naming.tracked, naming.loaded);
+    let loaded = naming.loaded;
     let download: Option<ParsedMovieInfo> = parse_movie_title(
         tracked
             .matched_title
@@ -354,18 +382,23 @@ async fn decide_files(
 }
 
 /// Where and how an approved file goes.
-struct Placement<'a> {
-    tracked: &'a TrackedDownload,
-    loaded: &'a LoadedMovie,
-    naming: &'a MovieNamingConfig,
-    naming_movie: &'a NamingMovie,
-    quality_titles: &'a HashMap<i32, String>,
-    mode: transfer::Mode,
+pub(crate) struct Placement<'a> {
+    /// The download the file is from; `None` for a manual import of a
+    /// folder no download owns.
+    pub tracked: Option<&'a TrackedDownload>,
+    /// Manual import's folder name (Radarr's `FolderMovieInfo`'s title),
+    /// for the original path without a download.
+    pub folder_name: Option<&'a str>,
+    pub loaded: &'a LoadedMovie,
+    pub naming: &'a MovieNamingConfig,
+    pub naming_movie: &'a NamingMovie,
+    pub quality_titles: &'a HashMap<i32, String>,
+    pub mode: transfer::Mode,
     /// The client's implementation and name, for history.
-    client: Option<(String, String)>,
+    pub client: Option<(String, String)>,
     /// The download is a folder: its extras may be in subfolders.
-    extras_recursive: bool,
-    copy_using_hardlinks: bool,
+    pub extras_recursive: bool,
+    pub copy_using_hardlinks: bool,
 }
 
 impl Placement<'_> {
@@ -415,7 +448,7 @@ impl Placement<'_> {
     /// file goes in under a temporary name, the records change in one
     /// transaction, then the old file goes to the recycle bin and the new
     /// one takes its name. `Ok(Err(reason))` when it couldn't be placed.
-    async fn import(
+    pub(crate) async fn import(
         &self,
         pool: &PgPool,
         decision: &MovieFileDecision,
@@ -554,12 +587,13 @@ impl Placement<'_> {
         old: Option<&MovieFileRow>,
     ) -> Result<i32, sqlx::Error> {
         let movie = &self.loaded.row;
-        let tracked = self.tracked;
-        let output = Path::new(&tracked.view.output_path);
-        let original_file_path = output
-            .parent()
-            .and_then(|parent| decision.file.path.strip_prefix(parent).ok())
-            .map(|relative| relative.to_string_lossy().into_owned());
+        let original_file_path = match self.tracked {
+            Some(tracked) => Path::new(&tracked.view.output_path)
+                .parent()
+                .and_then(|parent| decision.file.path.strip_prefix(parent).ok())
+                .map(|relative| relative.to_string_lossy().into_owned()),
+            None => Some(original_path(&decision.file.path, self.folder_name)),
+        };
         let revision = decision.quality.revision;
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
@@ -633,24 +667,47 @@ impl Placement<'_> {
             revision_real: i16::try_from(revision.real).unwrap_or(0),
             revision_is_repack: revision.is_repack,
             source_title,
-            download_id: Some(tracked.view.download_id.clone()),
+            download_id: self.tracked.map(|tracked| tracked.view.download_id.clone()),
             languages: decision.languages.clone(),
             data: Value::Object(data),
         }
         .insert(&mut transaction)
         .await?;
-        downloads::set_download_file(
-            &mut transaction,
-            &file_row(
-                tracked,
-                &decision.file,
-                "imported",
-                Some(file_id),
-                Vec::new(),
-            ),
-        )
-        .await?;
+        if let Some(tracked) = self.tracked {
+            downloads::set_download_file(
+                &mut transaction,
+                &file_row(
+                    tracked,
+                    &decision.file,
+                    "imported",
+                    Some(file_id),
+                    Vec::new(),
+                ),
+            )
+            .await?;
+        }
         transaction.commit().await?;
         Ok(file_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn original_paths_without_a_download() {
+        let path = Path::new("/downloads/Movie.2021.1080p-GRP/Sub/movie.mkv");
+        assert_eq!(
+            original_path(path, Some("Movie.2021.1080p-GRP")),
+            "Movie.2021.1080p-GRP/Sub/movie.mkv",
+            "from the named folder's parent"
+        );
+        assert_eq!(
+            original_path(path, None),
+            "Sub/movie.mkv",
+            "from the grandparent"
+        );
+        assert_eq!(original_path(Path::new("/movie.mkv"), None), "movie.mkv");
     }
 }

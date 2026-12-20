@@ -136,11 +136,18 @@ pub fn registry(
         let pool = move_movie_pool.clone();
         async move { crate::import::series_folder::move_movie(&pool, &command).await }
     });
-    // Upstream's `ManualImportCommand` (D63).
+    // Upstream's `ManualImportCommand` (D63); Radarr's when its files
+    // name movies (D151).
     let manual_pool = pool.clone();
     registry.register("ManualImport", disk, move |command| {
         let pool = manual_pool.clone();
-        async move { crate::import::manual_import::run_manual_import(&pool, &command).await }
+        async move {
+            if crate::import::movie_manual_import::is_movie_import(&command.body) {
+                crate::import::movie_manual_import::run_movie_manual_import(&pool, &command).await
+            } else {
+                crate::import::manual_import::run_manual_import(&pool, &command).await
+            }
+        }
     });
     // Upstream's `DownloadedEpisodesScanCommand` (D68), as scripts send it.
     let scan_pool = pool.clone();
@@ -152,6 +159,14 @@ pub fn registry(
     registry.register("DownloadedEpisodesScan", scan_flags, move |command| {
         let pool = scan_pool.clone();
         async move { crate::import::manual_import::run_downloaded_episodes_scan(&pool, &command).await }
+    });
+    // Radarr's `DownloadedMoviesScanCommand` (D151), as scripts send it.
+    let movie_scan_pool = pool.clone();
+    registry.register("DownloadedMoviesScan", scan_flags, move |command| {
+        let pool = movie_scan_pool.clone();
+        async move {
+            crate::import::movie_manual_import::run_downloaded_movies_scan(&pool, &command).await
+        }
     });
     // Upstream's `CleanUpRecycleBinCommand`, daily (D54).
     let recycle_pool = pool.clone();

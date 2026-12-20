@@ -1056,7 +1056,11 @@ its own PR, in this order:
     - 17h4b4 (D150): Emby (Legacy)'s `movie.xml`, Roksbox's and WDTV's
       files, and metadata files already in a movie folder after a scan.
   - 17h5: manual import for movies; the movie naming settings and the
-    movie's file on the Movies pages.
+    movie's file on the Movies pages. In two:
+    - 17h5a (D151): Radarr's `/api/v3/manualimport`, the `ManualImport`
+      command for movies and `DownloadedMoviesScan`.
+    - 17h5b: the pages: manual import for movies, the movie naming
+      settings, the movie's file on its page.
 - 17i: the rest of `/api/v3`: the movie editor (`/api/v3/movie/editor`,
   its `moveFiles` a `MoveMovie` per movie), a new movie's scan and its
   `searchForMovie` (Radarr's `RefreshMovie` with `isNewMovie`), calendar
