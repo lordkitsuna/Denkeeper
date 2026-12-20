@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT movie_id, id, title, clean_title, source_type\n         FROM movie_alternative_titles WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "movie_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_alternative_titles",
+            "name": "movie_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_alternative_titles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_alternative_titles",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "clean_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_alternative_titles",
+            "name": "clean_title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "source_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_alternative_titles",
+            "name": "source_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "85d0ca29fccbd4bffcbd581e7cdbd813aed07f82d340a9b811ca5adfc89943d9"
+}

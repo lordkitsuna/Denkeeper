@@ -396,6 +396,30 @@ pub async fn alternative_titles(
         .collect())
 }
 
+/// One alternative title by id, as `(movie id, title id, title, clean
+/// title, source type)`.
+pub async fn alternative_title(
+    pool: &PgPool,
+    id: i32,
+) -> Result<Option<(i32, i32, String, String, String)>, sqlx::Error> {
+    let row = sqlx::query!(
+        "SELECT movie_id, id, title, clean_title, source_type
+         FROM movie_alternative_titles WHERE id = $1",
+        id,
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| {
+        (
+            row.movie_id,
+            row.id,
+            row.title,
+            row.clean_title,
+            row.source_type,
+        )
+    }))
+}
+
 /// The settings a movie edit changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MovieSettings {

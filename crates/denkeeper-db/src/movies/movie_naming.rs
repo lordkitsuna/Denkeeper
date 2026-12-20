@@ -1,5 +1,6 @@
-//! Radarr's naming settings (its `NamingConfigRepository`; D141): one row,
-//! seeded with Radarr's defaults by the migration.
+//! Radarr's naming settings (its `NamingConfigRepository`; D141) and its
+//! metadata settings (D155): a row each, seeded with Radarr's defaults by
+//! the migrations.
 
 use denkeeper_organizer::ColonReplacement;
 use denkeeper_organizer::movie_file_name_builder::MovieNamingConfig;
@@ -50,6 +51,31 @@ pub async fn save_movie_naming_config(
         colon.number(),
         config.standard_movie_format,
         config.movie_folder_format,
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+/// Radarr's `CertificationCountry` (D155): a lower-case `TMDbCountryCode`
+/// name, `us` by default.
+pub async fn movie_certification_country(
+    executor: impl PgExecutor<'_>,
+) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar!("SELECT certification_country FROM movie_metadata_config WHERE id = 1")
+        .fetch_one(executor)
+        .await
+}
+
+/// Saves the certification country; the schema refuses a name Radarr
+/// doesn't have.
+pub async fn save_movie_certification_country(
+    executor: impl PgExecutor<'_>,
+    country: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE movie_metadata_config SET certification_country = $1 WHERE id = 1",
+        country
     )
     .execute(executor)
     .await?;

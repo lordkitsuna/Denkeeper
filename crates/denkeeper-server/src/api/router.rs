@@ -21,9 +21,9 @@ use crate::api::{
     movie_calendar_routes, movie_credit_routes, movie_editor_routes, movie_extra_file_routes,
     movie_file_routes, movie_history_routes, movie_manual_import_routes, movie_naming_routes,
     movie_queue_routes, movie_release_profile_routes, movie_release_push, movie_release_routes,
-    movie_rename_routes, movie_routes, naming_routes, parse_routes, provider_routes,
-    quality_routes, queue_routes, radarr_routes, release_profile_routes, release_push,
-    release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
+    movie_rename_routes, movie_routes, movie_title_routes, naming_routes, parse_routes,
+    provider_routes, quality_routes, queue_routes, radarr_routes, release_profile_routes,
+    release_push, release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
     season_pass_routes, series_add, series_edit, series_editor_routes, series_routes,
     system_routes, tag_routes, ui_settings_routes, wanted_routes,
 };
@@ -81,6 +81,19 @@ fn radarr_router() -> Router<ApiState> {
         .route(
             "/api/v3/calendar",
             routing::get(movie_calendar_routes::list),
+        )
+        .route("/api/v3/alttitle", routing::get(movie_title_routes::list))
+        .route(
+            "/api/v3/alttitle/{id}",
+            routing::get(movie_title_routes::get),
+        )
+        .route(
+            "/api/v3/config/metadata",
+            routing::get(movie_title_routes::config),
+        )
+        .route(
+            "/api/v3/config/metadata/{id}",
+            routing::get(movie_title_routes::config_by_id).put(movie_title_routes::update_config),
         )
         // Radarr's routes ignore case; calendar apps keep `Radarr.ics`.
         .route(

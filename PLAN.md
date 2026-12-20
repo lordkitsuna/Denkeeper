@@ -1068,11 +1068,12 @@ its own PR, in this order:
     the shows' searches after an add, which never ran.
   - 17i2 (D154): the calendar and its iCal feed, Wanted (missing,
     cutoff unmet).
-  - 17i3 and on: collections, alternative titles,
-    `/api/v3/config/metadata` (the certification country refreshes
-    use), import lists and exclusions, connection events for movies,
-    health, what the two APIs share (logs, backups, system), and the
-    movies on the Calendar and Wanted pages.
+  - 17i3 (D155): alternative titles, `/api/v3/config/metadata` (the
+    certification country refreshes use) with its setting on Settings >
+    Movies.
+  - 17i4 and on: collections, import lists and exclusions, connection
+    events for movies, health, what the two APIs share (logs, backups,
+    system), and the movies on the Calendar and Wanted pages.
 - 17j: import from Radarr, like the Sonarr import (owner).
 
 ## Step 18: the Sonarr UI's missing tools (D108)

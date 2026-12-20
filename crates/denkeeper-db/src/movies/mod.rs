@@ -3,7 +3,7 @@
 //! quality definitions and profiles, delay and release profiles (D105),
 //! history and blocklist (D135, D136), pending releases (D137), movie
 //! files and Radarr's naming settings (D141), their extra files (D146),
-//! cast and crew (D147).
+//! cast and crew (D147), Radarr's metadata settings (D155).
 
 mod movie;
 mod movie_blocklist;
@@ -19,9 +19,9 @@ mod movie_quality;
 mod movie_release_profile;
 
 pub use movie::{
-    MovieMetadata, MovieRow, MovieSettings, MovieTranslation, NewMovie, alternative_titles,
-    delete_movie, finish_movie_move, insert_movie, movie, movie_by_slug, movie_by_tmdb_id,
-    movie_path_for_move, movies, set_movie_last_search_time, set_movie_monitored,
+    MovieMetadata, MovieRow, MovieSettings, MovieTranslation, NewMovie, alternative_title,
+    alternative_titles, delete_movie, finish_movie_move, insert_movie, movie, movie_by_slug,
+    movie_by_tmdb_id, movie_path_for_move, movies, set_movie_last_search_time, set_movie_monitored,
     set_movie_pending_path, set_movie_status, take_movie_add_options, translations,
     update_movie_metadata, update_movie_settings,
 };
@@ -50,7 +50,10 @@ pub use movie_history::{
     movie_history_since,
 };
 pub use movie_match_data::movie_identities;
-pub use movie_naming::{movie_naming_config, save_movie_naming_config};
+pub use movie_naming::{
+    movie_certification_country, movie_naming_config, save_movie_certification_country,
+    save_movie_naming_config,
+};
 pub use movie_pending::{
     MoviePendingRelease, NewMoviePendingRelease, delete_movie_pending_releases, hold_movie_release,
     movie_pending_of, movie_pending_releases,

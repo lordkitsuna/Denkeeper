@@ -51,6 +51,11 @@ const ROUTES: &[(&str, &str)] = &[
     ("delete", "/api/v3/movie/{id}"),
     ("put", "/api/v3/movie/editor"),
     ("get", "/api/v3/calendar"),
+    ("get", "/api/v3/alttitle"),
+    ("get", "/api/v3/alttitle/{id}"),
+    ("get", "/api/v3/config/metadata"),
+    ("get", "/api/v3/config/metadata/{id}"),
+    ("put", "/api/v3/config/metadata/{id}"),
     ("get", "/feed/v3/calendar/radarr.ics"),
     ("get", "/api/v3/wanted/missing"),
     ("get", "/api/v3/wanted/cutoff"),
@@ -3010,6 +3015,127 @@ const MOVIE_FEED: &str = r#"<rss version="2.0" xmlns:newznab="http://www.newznab
 <pubDate>Sat, 14 Mar 2026 17:10:42 -0400</pubDate>
 <enclosure url="http://example.invalid/garbage.nzb" length="1000" type="application/x-nzb"/></item>
 </channel></rss>"#;
+
+/// Alternative titles, and the certification country refreshes use
+/// (D155).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn alternative_titles_and_the_certification_country(pool: PgPool) {
+    // Movie ids no other test's covers use: the covers folder is shared.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 84000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let tmdb = FakeTmdb::start().await;
+    let mut details = movie_details();
+    details["release_dates"]["results"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"iso_3166_1": "GB", "release_dates": [
+            {"type": 3, "release_date": "2021-03-12T00:00:00.000Z", "certification": "15"}]}));
+    tmdb.serve(&format!("/movie/{MOVIE}"), details);
+    let client = tmdb_client(&tmdb);
+    let app = app(pool.clone(), Some(client.clone()));
+    let spec = Spec::load();
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(json!({"tmdbId": MOVIE, "qualityProfileId": 4, "rootFolderPath": movies_path})),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    assert_eq!(added.body["certification"], "PG-13", "Radarr's default: us");
+    let movie_id = added.body["id"].as_i64().unwrap();
+
+    // Alternative titles: a movie's, every one, one by id.
+    let titles = send(
+        &app,
+        "GET",
+        &format!("/api/v3/alttitle?movieId={movie_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(titles.status, StatusCode::OK, "{}", titles.body);
+    spec.check("get", "/api/v3/alttitle", titles.status, &titles.body);
+    assert_eq!(titles.body[0]["title"], "Der letzte Coup");
+    assert_eq!(titles.body[0]["movieMetadataId"], movie_id);
+    let by_metadata = send(
+        &app,
+        "GET",
+        &format!("/api/v3/alttitle?movieMetadataId={movie_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(by_metadata.body, titles.body);
+    assert_eq!(
+        send(&app, "GET", "/api/v3/alttitle", None).await.body,
+        titles.body
+    );
+    let gone = send(&app, "GET", "/api/v3/alttitle?movieId=999999", None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    let id = titles.body[0]["id"].as_i64().unwrap();
+    let one = send(&app, "GET", &format!("/api/v3/alttitle/{id}"), None).await;
+    spec.check("get", "/api/v3/alttitle/{id}", one.status, &one.body);
+    assert_eq!(one.body, titles.body[0]);
+    let missing = send(&app, "GET", "/api/v3/alttitle/999999", None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    // The certification country.
+    let config = send(&app, "GET", "/api/v3/config/metadata", None).await;
+    spec.check(
+        "get",
+        "/api/v3/config/metadata",
+        config.status,
+        &config.body,
+    );
+    assert_eq!(config.body, json!({"id": 1, "certificationCountry": "us"}));
+    let refused = send(
+        &app,
+        "PUT",
+        "/api/v3/config/metadata/1",
+        Some(json!({"id": 1, "certificationCountry": "xx"})),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v3/config/metadata/1",
+        Some(json!({"id": 1, "certificationCountry": "GB"})),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v3/config/metadata/{id}",
+        saved.status,
+        &saved.body,
+    );
+    assert_eq!(saved.body["certificationCountry"], "gb");
+    let by_id = send(&app, "GET", "/api/v3/config/metadata/1", None).await;
+    assert_eq!(by_id.body["certificationCountry"], "gb");
+
+    // The next refresh shows that country's certification.
+    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    registry
+        .get("RefreshMovie")
+        .unwrap()
+        .start(command("RefreshMovie", json!({"movieIds": [movie_id]})))
+        .await
+        .unwrap();
+    let movie = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
+    assert_eq!(movie.body["certification"], "15");
+}
 
 /// The calendar, its iCal feed and the Wanted lists (D154).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

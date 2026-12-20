@@ -162,6 +162,10 @@ pub fn router(ui: UiState) -> Router {
         )
         .route("/settings/movies", routing::get(movie_pages::settings))
         .route(
+            "/settings/movies/metadata",
+            routing::post(movie_pages::save_metadata),
+        )
+        .route(
             "/settings/movies/naming",
             routing::get(movie_naming_page::page).post(movie_naming_page::save),
         )

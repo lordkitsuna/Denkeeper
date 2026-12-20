@@ -309,7 +309,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_manual_import_routes.rs` (Radarr's `/api/v3/manualimport`;
     D151), `movie_editor_routes.rs` (Radarr's `/api/v3/movie/editor`;
     D153), `movie_calendar_routes.rs` (Radarr's calendar, its iCal
-    feed and Wanted; D154),
+    feed and Wanted; D154), `movie_title_routes.rs` (Radarr's
+    `/api/v3/alttitle` and `/api/v3/config/metadata`; D155),
     `movie_naming_routes.rs` (Radarr's `/api/v3/config/naming`; D141),
     `movie_rename_routes.rs` (Radarr's `/api/v3/rename`; D143),
     `movie_extra_file_routes.rs` (Radarr's `/api/v3/extrafile`; D146),
@@ -484,7 +485,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     definitions and profiles; D100), `movie_history.rs` (D135),
     `movie_blocklist.rs` (D136), `movie_pending.rs` (D137),
     `movie_file.rs` and `movie_naming.rs` (movie files, Radarr's naming
-    settings; D141), `movie_extra_file.rs` (their extras; D146),
+    settings; D141; its metadata settings, D155), `movie_extra_file.rs` (their extras; D146),
     `movie_credit.rs` (cast and crew; D147).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).

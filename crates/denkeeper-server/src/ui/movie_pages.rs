@@ -853,7 +853,26 @@ struct MovieSettingsPage {
     path: String,
     folders: Vec<FolderRow>,
     profiles: Vec<String>,
+    /// Radarr's certification countries, the saved one selected (D155).
+    countries: Vec<Choice>,
 }
+
+/// Radarr's `TMDbCountryCode` names with the countries' names.
+const COUNTRIES: &[(&str, &str)] = &[
+    ("au", "Australia"),
+    ("br", "Brazil"),
+    ("ca", "Canada"),
+    ("fr", "France"),
+    ("de", "Germany"),
+    ("gb", "United Kingdom"),
+    ("in", "India"),
+    ("ie", "Ireland"),
+    ("it", "Italy"),
+    ("nz", "New Zealand"),
+    ("ro", "Romania"),
+    ("es", "Spain"),
+    ("us", "United States"),
+];
 
 struct FolderRow {
     id: i32,
@@ -888,6 +907,7 @@ pub async fn settings(
     let notice = match query.notice.as_deref() {
         Some("added") => Some("Root folder added."),
         Some("deleted") => Some("Root folder removed."),
+        Some("metadata") => Some("Certification country saved."),
         _ => None,
     };
     settings_page(&ui, &viewer, notice, None, String::new()).await
@@ -906,6 +926,10 @@ async fn settings_page(
     };
     let profiles = match movie_profiles(ui).await {
         Ok(profiles) => profiles,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let metadata: Value = match ui.api().get("/api/v3/config/metadata").await {
+        Ok(metadata) => metadata,
         Err(error) => return page_frame::server_error(&error),
     };
     let status = if error.is_some() {
@@ -933,8 +957,42 @@ async fn settings_page(
             })
             .collect(),
         profiles: profiles.into_iter().map(|profile| profile.name).collect(),
+        countries: series_edit_page::choices(
+            COUNTRIES,
+            metadata["certificationCountry"].as_str().unwrap_or("us"),
+        ),
     };
     page_frame::render(&page, status)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MetadataForm {
+    certification_country: String,
+}
+
+/// `POST /settings/movies/metadata`: `PUT /api/v3/config/metadata/1`.
+pub async fn save_metadata(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Form(form): Form<MetadataForm>,
+) -> Response {
+    let body = json!({"id": 1, "certificationCountry": form.certification_country});
+    match ui
+        .api()
+        .send(
+            Method::PUT,
+            "/api/v3/config/metadata/1",
+            Some(&body),
+            Some(&client),
+        )
+        .await
+    {
+        Ok(_) => Redirect::to(&format!("{}/settings/movies?notice=metadata", ui.url_base))
+            .into_response(),
+        Err(error) => settings_page(&ui, &viewer, None, Some(error.summary()), String::new()).await,
+    }
 }
 
 #[derive(Debug, Deserialize)]

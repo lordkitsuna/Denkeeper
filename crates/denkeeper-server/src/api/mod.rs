@@ -50,6 +50,7 @@ mod movie_release_push;
 pub(crate) mod movie_release_routes;
 mod movie_rename_routes;
 mod movie_routes;
+mod movie_title_routes;
 mod naming_routes;
 mod parse_routes;
 mod provider_routes;

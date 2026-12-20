@@ -466,16 +466,13 @@ async fn refresh_movies(
             .map(|movie| movie.id)
             .collect();
     }
+    // Radarr's `CertificationCountry` (D155).
+    let country = denkeeper_db::movies::movie_certification_country(pool)
+        .await
+        .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
     let mut failures = Vec::new();
     for id in &ids {
-        if let Err(error) = denkeeper_metadata::refresh_movie(
-            pool,
-            tmdb,
-            *id,
-            denkeeper_metadata::DEFAULT_CERTIFICATION_COUNTRY,
-        )
-        .await
-        {
+        if let Err(error) = denkeeper_metadata::refresh_movie(pool, tmdb, *id, &country).await {
             tracing::warn!(movie_id = id, %error, "movie refresh failed");
             failures.push(format!("movie {id}: {error}"));
         } else if let Ok(Some(movie)) = denkeeper_db::movies::movie(pool, *id).await {

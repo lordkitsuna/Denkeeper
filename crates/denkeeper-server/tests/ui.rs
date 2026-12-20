@@ -5177,6 +5177,31 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
     // Settings > Movies > Naming, with Radarr's examples.
     let settings = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
     assert!(settings.body.contains(r#"href="/settings/movies/naming""#));
+    assert!(
+        settings
+            .body
+            .contains(r#"<option value="us" selected>United States</option>"#),
+        "{}",
+        settings.body
+    );
+    let country = signed_in(
+        &app,
+        "POST",
+        "/settings/movies/metadata",
+        &cookie,
+        Some("certificationCountry=gb"),
+    )
+    .await;
+    assert_eq!(
+        country.location.as_deref(),
+        Some("/settings/movies?notice=metadata"),
+        "{}",
+        country.body
+    );
+    assert_eq!(
+        api_json(&app, "/api/v3/config/metadata").await["certificationCountry"],
+        "gb"
+    );
     let naming = signed_in(&app, "GET", "/settings/movies/naming", &cookie, None).await;
     assert_eq!(naming.status, StatusCode::OK, "{}", naming.body);
     assert!(naming.body.contains("Rename Movies"), "{}", naming.body);

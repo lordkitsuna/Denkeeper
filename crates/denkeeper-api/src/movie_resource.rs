@@ -81,6 +81,16 @@ pub struct AlternativeTitleResource {
     pub clean_title: String,
 }
 
+/// Radarr's `MetadataConfigResource` (D155): `certificationCountry` is a
+/// lower-case `TMDbCountryCode` name; reading, a name in any case or its
+/// number.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MovieMetadataConfigResource {
+    pub id: i32,
+    pub certification_country: Value,
+}
+
 /// Radarr's `CreditResource` (D147): a role in a movie's cast or crew.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

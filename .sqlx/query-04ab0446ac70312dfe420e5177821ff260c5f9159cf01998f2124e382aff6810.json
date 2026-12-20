@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT certification_country FROM movie_metadata_config WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "certification_country",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_metadata_config",
+            "name": "certification_country"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "04ab0446ac70312dfe420e5177821ff260c5f9159cf01998f2124e382aff6810"
+}

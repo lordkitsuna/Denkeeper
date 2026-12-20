@@ -1987,3 +1987,13 @@ searches' missing and cutoff unmet selections are shared with them;
 `Ical` writes Radarr's product id and all-day ends. Tests: calendar
 windows by release kind, monitoring and tag; the feed's events, kinds
 and monitoring; missing and cutoff unmet pages, sorting and paging.
+
+## 2026-12-20: Alternative titles and the certification country
+Step 17i3 (D155). denkeeper-db: migration 70, `movie_metadata_config`;
+`alternative_title`, the certification country read and saved.
+denkeeper-api: `MovieMetadataConfigResource`. denkeeper-server:
+`api/movie_title_routes.rs` serves Radarr's `/api/v3/alttitle` and
+`/api/v3/config/metadata`; refreshes, adds and lookups use the saved
+country; Settings > Movies edits it. Tests: titles by movie, metadata
+id, all and id; the country read, refused, saved, and used by the next
+refresh; the settings form.

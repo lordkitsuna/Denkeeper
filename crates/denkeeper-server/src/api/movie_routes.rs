@@ -14,7 +14,7 @@ use denkeeper_api::{
 use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::library;
 use denkeeper_db::movies::{self, MovieFileRow, MovieMetadata, MovieRow, NewMovie};
-use denkeeper_metadata::{DEFAULT_CERTIFICATION_COUNTRY, MovieCandidate};
+use denkeeper_metadata::MovieCandidate;
 use denkeeper_organizer::movie_file_name_builder::{MovieNamingConfig, NamingMovie, movie_folder};
 use denkeeper_parser::language::{IsoLanguage, Language};
 use serde_json::{Value, json};
@@ -410,13 +410,13 @@ fn tmdb(api: &ApiState) -> Result<&denkeeper_metadata::tmdb::TmdbClient, ApiErro
 /// Candidates for a term; those in the library come as the library has
 /// them, as upstream.
 async fn lookup_term(api: &ApiState, term: &str) -> Result<Vec<MovieResource>, ApiError> {
-    let candidates =
-        denkeeper_metadata::lookup_movies(tmdb(api)?, term, DEFAULT_CERTIFICATION_COUNTRY)
-            .await
-            .map_err(|error| {
-                tracing::warn!(%error, "movie lookup failed at TMDB");
-                ApiError::Unavailable(format!("TMDB lookup failed: {error}"))
-            })?;
+    let country = movies::movie_certification_country(&api.pool).await?;
+    let candidates = denkeeper_metadata::lookup_movies(tmdb(api)?, term, &country)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "movie lookup failed at TMDB");
+            ApiError::Unavailable(format!("TMDB lookup failed: {error}"))
+        })?;
     let naming = movies::movie_naming_config(&api.pool).await?;
     let now = Utc::now();
     let mut found = Vec::with_capacity(candidates.len());
@@ -630,8 +630,11 @@ pub async fn create(
             )));
         }
     };
-    let metadata: MovieMetadata =
-        denkeeper_metadata::movie_metadata(&details, DEFAULT_CERTIFICATION_COUNTRY, Utc::now());
+    let metadata: MovieMetadata = denkeeper_metadata::movie_metadata(
+        &details,
+        &movies::movie_certification_country(&api.pool).await?,
+        Utc::now(),
+    );
     let movie_path = match path.filter(|path| !path.trim().is_empty()) {
         Some(path) => disk::clean_path(path),
         None => {

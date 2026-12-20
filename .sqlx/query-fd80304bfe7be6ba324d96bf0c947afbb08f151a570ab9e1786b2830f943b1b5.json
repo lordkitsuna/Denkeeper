@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE movie_metadata_config SET certification_country = $1 WHERE id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fd80304bfe7be6ba324d96bf0c947afbb08f151a570ab9e1786b2830f943b1b5"
+}

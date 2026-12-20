@@ -3692,3 +3692,20 @@ Step 17i2. Ported from Radarr's `CalendarController`,
   ascending unless asked, paged. Filtered and sorted in memory as the
   searches are: movie libraries are thousands of rows, not the shows'
   hundreds of thousands of episodes.
+
+## D155. Alternative titles and the certification country (2026-12-20)
+Step 17i3. Ported from Radarr's `AlternativeTitleController`,
+`MetadataConfigController` and `ConfigService.CertificationCountry`:
+- `GET /api/v3/alttitle` lists a movie's alternative titles by
+  `movieMetadataId` or `movieId` (404 for a movie that doesn't exist,
+  as Radarr's `GetMovie`), or every one; `/api/v3/alttitle/{id}` one.
+  A movie here has one metadata, so its id is the metadata id (as the
+  movie resource's titles already say).
+- `/api/v3/config/metadata` keeps Radarr's certification country in a
+  one-row table (migration 70), `us` by default: one of Radarr's
+  thirteen `TMDbCountryCode` names, written lower case, read by name in
+  any case or by number; anything else is a 400. `PUT` answers 202, as
+  Radarr's config controllers. Movie refreshes, adds and lookups read
+  it in place of the fixed US; a movie shows the new country's
+  certification and release dates after its next refresh, as in Radarr.
+- Settings > Movies gets a Movie Metadata section with the country.
