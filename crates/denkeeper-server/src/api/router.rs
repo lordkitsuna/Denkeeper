@@ -18,9 +18,9 @@ use crate::api::{
     filesystem_routes, general_settings_routes, health_routes, history_routes,
     import_list_exclusion_routes, import_list_settings_routes, language_routes, log_routes,
     manual_import_routes, media_cover_routes, media_management_routes,
-    movie_release_profile_routes, movie_routes, naming_routes, parse_routes, provider_routes,
-    quality_routes, queue_routes, radarr_routes, release_profile_routes, release_push,
-    release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
+    movie_release_profile_routes, movie_release_routes, movie_routes, naming_routes, parse_routes,
+    provider_routes, quality_routes, queue_routes, radarr_routes, release_profile_routes,
+    release_push, release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
     season_pass_routes, series_add, series_edit, series_editor_routes, series_routes,
     system_routes, tag_routes, ui_settings_routes, wanted_routes,
 };
@@ -198,6 +198,19 @@ fn radarr_router() -> Router<ApiState> {
             routing::get(radarr_routes::get_profile)
                 .put(radarr_routes::update_profile)
                 .delete(radarr_routes::delete_profile),
+        )
+        .route(
+            "/api/v3/release",
+            routing::get(movie_release_routes::search),
+        )
+        .route(
+            "/api/v3/config/indexer",
+            routing::get(client_settings_routes::get_movie_indexer),
+        )
+        .route(
+            "/api/v3/config/indexer/{id}",
+            routing::get(client_settings_routes::get_movie_indexer_by_id)
+                .put(client_settings_routes::update_movie_indexer),
         )
 }
 

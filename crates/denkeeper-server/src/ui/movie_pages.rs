@@ -30,14 +30,14 @@ const AVAILABILITY: &[(&str, &str)] = &[
 /// The fields of `MovieResource` the pages read.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MovieSummary {
-    id: i32,
-    title: String,
+pub(crate) struct MovieSummary {
+    pub(crate) id: i32,
+    pub(crate) title: String,
     #[serde(default)]
     title_slug: String,
     sort_title: String,
     #[serde(default)]
-    year: i32,
+    pub(crate) year: i32,
     #[serde(default)]
     overview: Option<String>,
     status: String,
@@ -95,7 +95,7 @@ fn profile_name(profiles: &[NamedItem], id: i32) -> String {
 }
 
 /// The movie with this slug, with its raw resource for a `PUT`.
-async fn movie_by_slug(
+pub(crate) async fn movie_by_slug(
     ui: &UiState,
     slug: &str,
 ) -> Result<Option<(MovieSummary, Value)>, ApiCallError> {

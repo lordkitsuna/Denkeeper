@@ -19,6 +19,11 @@ pub use newznab_capabilities::{Capabilities, Category, parse_capabilities};
 pub use newznab_indexer::{Indexer, SearchMemo, page_size};
 pub use newznab_settings::{Flavor, NewznabSettings, SHARED_SETTINGS};
 pub use release_info::{DownloadProtocol, IndexerFlags, ReleaseInfo};
-pub use request_generator::{PagedRequest, RequestChain, recent_requests, search_requests};
+pub use request_generator::{
+    PagedRequest, RequestChain, movie_recent_requests, movie_search_requests, recent_requests,
+    search_requests,
+};
 pub use rss_parser::parse_feed;
-pub use search_criteria::{SearchCriteria, SearchKind, SeriesIds, clean_scene_title};
+pub use search_criteria::{
+    MovieSearchCriteria, SearchCriteria, SearchKind, SeriesIds, clean_scene_title,
+};

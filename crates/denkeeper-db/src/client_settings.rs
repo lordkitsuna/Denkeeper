@@ -58,6 +58,59 @@ pub async fn save_indexer_settings(
     Ok(())
 }
 
+/// Radarr's own indexer options (`/api/v3/config/indexer`; D134), kept on
+/// the same row as the shared ones.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MovieIndexerSettings {
+    /// Days after the minimum availability; may be negative, as Radarr.
+    pub availability_delay: i32,
+    pub prefer_indexer_flags: bool,
+    pub allow_hardcoded_subs: bool,
+    /// Comma-separated subtitle tags allowed despite hardcoded subs.
+    pub whitelisted_hardcoded_subs: String,
+}
+
+pub async fn movie_indexer_settings(pool: &PgPool) -> Result<MovieIndexerSettings, sqlx::Error> {
+    sqlx::query_as!(
+        MovieIndexerSettings,
+        r#"
+        SELECT availability_delay, prefer_indexer_flags, allow_hardcoded_subs,
+               whitelisted_hardcoded_subs
+        FROM indexer_config WHERE id = 1
+        "#
+    )
+    .fetch_one(pool)
+    .await
+}
+
+/// Saves the shared options and Radarr's own together.
+pub async fn save_movie_indexer_settings(
+    pool: &PgPool,
+    shared: &IndexerSettings,
+    movies: &MovieIndexerSettings,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"
+        UPDATE indexer_config
+        SET minimum_age = $1, retention = $2, maximum_size = $3, rss_sync_interval = $4,
+            availability_delay = $5, prefer_indexer_flags = $6, allow_hardcoded_subs = $7,
+            whitelisted_hardcoded_subs = $8
+        WHERE id = 1
+        "#,
+        shared.minimum_age,
+        shared.retention,
+        shared.maximum_size,
+        shared.rss_sync_interval,
+        movies.availability_delay,
+        movies.prefer_indexer_flags,
+        movies.allow_hardcoded_subs,
+        movies.whitelisted_hardcoded_subs,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadClientSettings {
     /// `|`-separated names of folders a client is still writing.

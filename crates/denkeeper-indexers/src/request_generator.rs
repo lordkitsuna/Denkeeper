@@ -5,6 +5,7 @@ use crate::Capabilities;
 use crate::NewznabSettings;
 use crate::SearchCriteria;
 use crate::SearchKind;
+use crate::search_criteria::MovieSearchCriteria;
 
 /// How many pages one paged request may fetch (upstream's `MaxPages`).
 const MAX_PAGES: i32 = 30;
@@ -453,6 +454,81 @@ impl Generator<'_> {
             page_size: self.page_size,
         }
     }
+}
+
+/// Radarr's RSS feed: movie search when the indexer has it, else plain
+/// search, over the movie categories.
+#[must_use]
+pub fn movie_recent_requests(
+    settings: &NewznabSettings,
+    capabilities: &Capabilities,
+    page_size: i32,
+) -> RequestChain {
+    let generator = Generator {
+        settings,
+        capabilities,
+        page_size,
+    };
+    let mut chain = RequestChain::new();
+    if capabilities.movie_search_parameters.is_some() {
+        chain.add(generator.paged(&settings.categories, "movie", ""));
+    } else if capabilities.search_parameters.is_some() {
+        chain.add(generator.paged(&settings.categories, "search", ""));
+    }
+    chain
+}
+
+/// Radarr's `GetSearchRequests(MovieSearchCriteria)`: the TMDB and IMDb ids
+/// (together when the indexer takes several, else TMDB first), then a tier
+/// of title searches with the year (unless the indexer removes it).
+#[must_use]
+pub fn movie_search_requests(
+    settings: &NewznabSettings,
+    capabilities: &Capabilities,
+    page_size: i32,
+    criteria: &MovieSearchCriteria,
+) -> RequestChain {
+    let generator = Generator {
+        settings,
+        capabilities,
+        page_size,
+    };
+    let mut chain = RequestChain::new();
+    let categories = &settings.categories;
+    let tmdb = (capabilities.supports_movie_search("tmdbid") && criteria.tmdb_id > 0)
+        .then(|| format!("&tmdbid={}", criteria.tmdb_id));
+    let imdb = criteria
+        .imdb_id
+        .as_deref()
+        .filter(|id| capabilities.supports_movie_search("imdbid") && !id.trim().is_empty())
+        .map(|id| format!("&imdbid={}", id.get(2..).unwrap_or_default()));
+    if capabilities.supports_aggregate_movie_id_search && (tmdb.is_some() || imdb.is_some()) {
+        let ids = format!("{}{}", tmdb.unwrap_or_default(), imdb.unwrap_or_default());
+        chain.add(generator.paged(categories, "movie", &ids));
+    } else if let Some(ids) = tmdb.or(imdb) {
+        chain.add(generator.paged(categories, "movie", &ids));
+    }
+    if capabilities.supports_search("q") && criteria.year > 0 {
+        chain.add_tier();
+        let titles = if capabilities.text_search_engine == "raw" {
+            criteria.scene_titles.clone()
+        } else {
+            criteria.clean_scene_titles()
+        };
+        for title in titles {
+            let query = if settings.remove_year {
+                title
+            } else {
+                format!("{title} {}", criteria.year)
+            };
+            chain.add(generator.paged(
+                categories,
+                "search",
+                &format!("&q={}", newznabify_title(&query)),
+            ));
+        }
+    }
+    chain
 }
 
 /// NNTMux reads `season=0` as no season; `00` works everywhere.

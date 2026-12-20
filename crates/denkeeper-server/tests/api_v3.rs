@@ -10,6 +10,9 @@
 // The fake TMDB lives with the metadata crate's tests.
 #[path = "../../denkeeper-metadata/tests/support/mod.rs"]
 mod support;
+// The fake Newznab/Torznab lives with the indexer crate's tests.
+#[path = "../../denkeeper-indexers/tests/support/mod.rs"]
+mod indexer_support;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -71,6 +74,10 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v3/qualityprofile/{id}"),
     ("delete", "/api/v3/qualityprofile/{id}"),
     ("get", "/api/v3/qualityprofile/schema"),
+    ("get", "/api/v3/config/indexer"),
+    ("get", "/api/v3/release"),
+    ("get", "/api/v3/config/indexer/{id}"),
+    ("put", "/api/v3/config/indexer/{id}"),
     ("get", "/api/v3/customformat"),
     ("post", "/api/v3/customformat"),
     ("get", "/api/v3/customformat/{id}"),
@@ -1274,6 +1281,8 @@ async fn indexers_are_each_librarys_copy_linked(pool: PgPool) {
         match field["name"].as_str().unwrap() {
             "baseUrl" => field["value"] = json!("http://127.0.0.1:1/8/"),
             "categories" => field["value"] = json!([2000, 2040]),
+            // Radarr's Hindi; Sonarr's 26 is Arabic, so it stays here.
+            "multiLanguages" => field["value"] = json!([26]),
             _ => {}
         }
     }
@@ -1291,6 +1300,7 @@ async fn indexers_are_each_librarys_copy_linked(pool: PgPool) {
     assert_eq!(show.body["priority"], 10);
     assert_eq!(field(&show.body, "baseUrl"), "http://127.0.0.1:1/8/");
     assert_eq!(field(&show.body, "categories"), json!([5030]));
+    assert_eq!(field(&show.body, "multiLanguages"), json!([]));
     assert_eq!(show.body["seasonSearchMaximumSingleEpisodeAge"], 7);
     let mut back = show.body.clone();
     back["enableRss"] = json!(false);
@@ -1741,4 +1751,236 @@ async fn connections_are_each_librarys_copy_linked(pool: PgPool) {
     let none = send(&app, "GET", "/api/v3/notification", None).await;
     spec.check("get", "/api/v3/notification", none.status, &none.body);
     assert_eq!(none.body, json!([]));
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_indexer_options_share_the_shows_and_add_radarrs(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool, None);
+    let config = send(&app, "GET", "/api/v3/config/indexer", None).await;
+    spec.check("get", "/api/v3/config/indexer", config.status, &config.body);
+    assert_eq!(
+        config.body,
+        json!({
+            "id": 1, "minimumAge": 0, "maximumSize": 0, "retention": 0,
+            "rssSyncInterval": 15, "preferIndexerFlags": false, "availabilityDelay": 0,
+            "allowHardcodedSubs": false, "whitelistedHardcodedSubs": "",
+        })
+    );
+    let mut changed = config.body.clone();
+    changed["retention"] = json!(1500);
+    changed["availabilityDelay"] = json!(-2);
+    changed["allowHardcodedSubs"] = json!(true);
+    changed["whitelistedHardcodedSubs"] = json!("eng,fr");
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v3/config/indexer/1",
+        Some(changed.clone()),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED);
+    spec.check(
+        "put",
+        "/api/v3/config/indexer/{id}",
+        saved.status,
+        &saved.body,
+    );
+    assert_eq!(saved.body, changed);
+    let again = send(&app, "GET", "/api/v3/config/indexer/1", None).await;
+    assert_eq!(again.body, changed);
+    let shows = send(&app, "GET", "/api/v5/settings/indexer", None).await;
+    assert_eq!(shows.body["retention"], 1500, "the shows share it");
+
+    let mut wrong = changed;
+    wrong["rssSyncInterval"] = json!(5);
+    wrong["minimumAge"] = json!(-1);
+    let refused = send(&app, "PUT", "/api/v3/config/indexer/1", Some(wrong)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let properties: Vec<&str> = refused
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["propertyName"].as_str().unwrap())
+        .collect();
+    assert_eq!(properties, ["MinimumAge", "RssSyncInterval"]);
+}
+
+const MOVIE_CAPS: &str = r#"<caps><limits max="100" default="100"/><searching>
+<search available="yes" supportedParams="q"/>
+<movie-search available="yes" supportedParams="q,imdbid,tmdbid"/>
+</searching><categories><category id="2000" name="Movies"/></categories></caps>"#;
+
+const MOVIE_FEED: &str = r#"<rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel>
+<item><title>Possible.Heist.2021.720p.WEB-DL.DD5.1.H.264-GRP</title><guid>web</guid>
+<pubDate>Sat, 14 Mar 2026 17:10:42 -0400</pubDate>
+<enclosure url="http://example.invalid/web.nzb" length="4294967296" type="application/x-nzb"/>
+<newznab:attr name="size" value="4294967296"/><newznab:attr name="tmdbid" value="910001"/></item>
+<item><title>Possible.Heist.2021.1080p.BluRay.x264-GRP</title><guid>bluray</guid>
+<pubDate>Sat, 14 Mar 2026 17:10:42 -0400</pubDate>
+<enclosure url="http://example.invalid/bluray.nzb" length="10737418240" type="application/x-nzb"/>
+<newznab:attr name="size" value="10737418240"/><newznab:attr name="tmdbid" value="910001"/>
+<newznab:attr name="language" value="English, French"/></item>
+<item><title>Another.Film.2019.1080p.BluRay.x264-GRP</title><guid>other</guid>
+<pubDate>Sat, 14 Mar 2026 17:10:42 -0400</pubDate>
+<enclosure url="http://example.invalid/other.nzb" length="10737418240" type="application/x-nzb"/></item>
+<item><title>random-garbage</title><guid>garbage</guid>
+<pubDate>Sat, 14 Mar 2026 17:10:42 -0400</pubDate>
+<enclosure url="http://example.invalid/garbage.nzb" length="1000" type="application/x-nzb"/></item>
+</channel></rss>"#;
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
+    let spec = Spec::load();
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let app = app(pool.clone(), Some(tmdb_client(&tmdb)));
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    let root = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "minimumAvailability": "announced",
+                    "addOptions": {"searchForMovie": false, "monitor": "movieOnly"}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = added.body["id"].as_i64().unwrap();
+
+    let fake = indexer_support::FakeIndexer::start().await;
+    fake.with(|state| {
+        state.caps = MOVIE_CAPS.to_owned();
+        state.feed = MOVIE_FEED.to_owned();
+    });
+    let settings = json!({"baseUrl": fake.base_url(), "apiPath": "/api", "apiKey": "movie-key",
+                          "categories": [2000]});
+    denkeeper_db::indexers::insert_indexer(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        &denkeeper_db::indexers::IndexerDefinition {
+            name: "Usenet films".to_owned(),
+            implementation: "Newznab".to_owned(),
+            config_contract: "NewznabSettings".to_owned(),
+            settings: settings.as_object().unwrap().clone(),
+            enable_rss: true,
+            enable_automatic_search: true,
+            enable_interactive_search: true,
+            protocol: "usenet".to_owned(),
+            priority: 25,
+            season_search_maximum_single_episode_age: 0,
+            download_client_id: None,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+
+    // The test folder's disk may be nearly full; that check has its own tests.
+    let mut media = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    media["skipFreeSpaceCheckWhenGrabbing"] = json!(true);
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(media),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+
+    let found = send(
+        &app,
+        "GET",
+        &format!("/api/v3/release?movieId={movie_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(found.status, StatusCode::OK, "{}", found.body);
+    spec.check("get", "/api/v3/release", found.status, &found.body);
+    // Radarr's id search, both ids at once; the title tier isn't needed.
+    let searches: Vec<String> = fake
+        .requests()
+        .into_iter()
+        .filter(|query| !query.contains("t=caps"))
+        .collect();
+    assert!(
+        searches[0].starts_with("t=movie&cat=2000&extended=1&apikey=movie-key&offset=0&limit=100")
+            && searches[0].ends_with("&tmdbid=910001&imdbid=9100010"),
+        "{searches:?}"
+    );
+    assert!(searches.iter().all(|query| !query.contains("q=")));
+
+    let releases = found.body.as_array().unwrap();
+    let titles: Vec<&str> = releases
+        .iter()
+        .map(|r| r["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Possible.Heist.2021.1080p.BluRay.x264-GRP",
+            "Possible.Heist.2021.720p.WEB-DL.DD5.1.H.264-GRP",
+            "Another.Film.2019.1080p.BluRay.x264-GRP",
+            "random-garbage",
+        ],
+        "the searched movie's best first, then the others in order"
+    );
+    let best = &releases[0];
+    assert_eq!(best["approved"], true, "{best}");
+    assert_eq!(best["mappedMovieId"], movie_id);
+    assert_eq!(best["movieRequested"], true);
+    assert_eq!(best["downloadAllowed"], true);
+    assert_eq!(best["quality"]["quality"]["name"], "Bluray-1080p");
+    assert_eq!(best["tmdbId"], 910_001);
+    assert_eq!(best["releaseGroup"], "GRP");
+    assert_eq!(best["movieTitles"], json!(["Possible Heist"]));
+    assert_eq!(
+        best["languages"],
+        json!([{"id": 1, "name": "English"}, {"id": 2, "name": "French"}]),
+        "the indexer's languages, as Radarr's"
+    );
+    assert_eq!(best["releaseWeight"], 0);
+    assert_eq!(best["indexer"], "Usenet films");
+    assert_eq!(best["protocol"], "usenet");
+    assert_eq!(releases[1]["rejected"], true);
+    assert_eq!(
+        releases[1]["rejections"],
+        json!(["WEBDL-720p is not wanted in profile"])
+    );
+    assert_eq!(
+        releases[2]["rejections"],
+        json!(["Unknown Movie. Unable to match to correct movie using release title."])
+    );
+    assert_eq!(releases[2]["mappedMovieId"], Value::Null);
+    assert_eq!(releases[2]["downloadAllowed"], false);
+    assert_eq!(
+        releases[3]["rejections"],
+        json!(["Unable to parse release"])
+    );
+    assert_eq!(releases[3]["quality"]["quality"]["name"], "Unknown");
+
+    let shown = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
+    assert!(shown.body["lastSearchTime"].is_string(), "{}", shown.body);
+
+    let no_movie = send(&app, "GET", "/api/v3/release", None).await;
+    assert_eq!(no_movie.status, StatusCode::BAD_REQUEST);
+    let unknown = send(&app, "GET", "/api/v3/release?movieId=999", None).await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
+    assert_eq!(unknown.body["message"], "Movie with ID 999 does not exist");
 }

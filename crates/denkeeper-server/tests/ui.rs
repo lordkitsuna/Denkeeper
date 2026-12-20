@@ -4748,7 +4748,10 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
         "POST",
         "/settings/indexers/options",
         &cookie,
-        Some("minimumAge=0&retention=30&maximumSize=0&rssSyncInterval=60"),
+        Some(
+            "minimumAge=0&retention=30&maximumSize=0&rssSyncInterval=60\
+             &availabilityDelay=3&whitelistedHardcodedSubs=eng&allowHardcodedSubs=on",
+        ),
     )
     .await;
     assert_eq!(
@@ -4762,6 +4765,17 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
             stored["rssSyncInterval"].clone()
         ),
         (json!(30), json!(60))
+    );
+    let movies = api_json(&app, "/api/v3/config/indexer").await;
+    assert_eq!(
+        (
+            movies["availabilityDelay"].clone(),
+            movies["whitelistedHardcodedSubs"].clone(),
+            movies["allowHardcodedSubs"].clone(),
+            movies["preferIndexerFlags"].clone(),
+        ),
+        (json!(3), json!("eng"), json!(true), json!(false)),
+        "the movies' options are on the same page"
     );
 
     let saved = signed_in(
@@ -4989,6 +5003,21 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     assert_eq!(movie[0]["minimumAvailability"], "announced");
     assert_eq!(movie[0]["qualityProfileId"], 5);
     assert_eq!(movie[0]["monitored"], true);
+
+    // Interactive search, with no movie indexers to ask.
+    let search = signed_in(
+        &app,
+        "GET",
+        &format!("/movies/{slug}/search"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(search.status, StatusCode::OK, "{}", search.body);
+    assert!(search.body.contains("Interactive Search: Possible Heist"));
+    assert!(search.body.contains("Possible Heist (2021)"));
+    assert!(search.body.contains("No results found."));
+    assert!(search.body.contains("Back to Movie"));
 
     // Delete.
     let confirm = signed_in(

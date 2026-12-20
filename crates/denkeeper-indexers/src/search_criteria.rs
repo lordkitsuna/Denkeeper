@@ -97,6 +97,30 @@ impl SearchCriteria {
     }
 }
 
+/// A movie search (Radarr's `MovieSearchCriteria`): the movie's ids and
+/// year, and its titles (its title, original title and the translations in
+/// wanted languages).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovieSearchCriteria {
+    pub tmdb_id: i32,
+    /// `tt0133093`; `None` when TMDB gave none.
+    pub imdb_id: Option<String>,
+    pub year: i32,
+    pub scene_titles: Vec<String>,
+}
+
+impl MovieSearchCriteria {
+    /// Radarr's `CleanSceneTitles`.
+    #[must_use]
+    pub fn clean_scene_titles(&self) -> Vec<String> {
+        dedup(
+            self.scene_titles
+                .iter()
+                .map(|title| clean_scene_title(title)),
+        )
+    }
+}
+
 fn dedup(titles: impl Iterator<Item = String>) -> Vec<String> {
     let mut unique: Vec<String> = Vec::new();
     for title in titles {

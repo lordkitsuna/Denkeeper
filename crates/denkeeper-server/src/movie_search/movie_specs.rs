@@ -550,7 +550,7 @@ fn required_indexer_flags(subject: &MovieSubject<'_>) -> Option<Failure> {
 }
 
 /// .NET's `[Flags]` `ToString()` of Radarr's `IndexerFlags`.
-fn flag_names(bits: i32) -> String {
+pub(crate) fn flag_names(bits: i32) -> String {
     const FLAGS: [(i32, &str); 12] = [
         (1, "G_Freeleech"),
         (2, "G_Halfleech"),

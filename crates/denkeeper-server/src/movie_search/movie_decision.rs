@@ -202,7 +202,8 @@ pub fn decide_movie(
         Some(judge.movie.year),
         Some(judge.movie.original_language),
     );
-    input.indexer_flags = decision.release.indexer_flags.0;
+    let flags = decision.release.indexer_flags.radarr_bits();
+    input.indexer_flags = flags;
     let (custom_formats, custom_format_score) = formats_of(&judge.profile, &judge.formats, &input);
     let format_names: Vec<String> = custom_formats
         .iter()
@@ -237,7 +238,7 @@ pub fn decide_movie(
         publish_date: decision.release.publish_date,
         usenet,
         seeders: decision.release.seeders,
-        indexer_flags: decision.release.indexer_flags.0,
+        indexer_flags: flags,
         quality: &quality,
         release_group: parsed.release_group.as_deref(),
         hardcoded_subs: parsed.hardcoded_subs.as_deref(),
@@ -266,7 +267,7 @@ pub fn decide_movie(
         flag_score: context
             .settings
             .prefer_indexer_flags
-            .then(|| flag_score(decision.release.indexer_flags.0)),
+            .then(|| flag_score(flags)),
     };
     decision.quality_weight = i32::try_from(quality_index).unwrap_or(i32::MAX / 100) * 100
         + quality.revision.real * 10
@@ -279,11 +280,40 @@ pub fn decide_movie(
     Some(decision)
 }
 
-/// The indexer's languages for the release, as Radarr ids. Newznab and
-/// Torznab give them as Sonarr's languages here; their ids are only
-/// mapped once movie searches read indexers (17g2).
-fn indexer_languages(_release: &ReleaseInfo) -> Vec<i32> {
-    Vec::new()
+/// Radarr's decision when a release can't be processed (its catch in
+/// `GetDecisions`): several movies fit the title (upstream's
+/// `MultipleMoviesFoundException`).
+#[must_use]
+pub fn unprocessable(
+    release: ReleaseInfo,
+    source: MovieSource,
+    parsed: ParsedMovieInfo,
+) -> MovieDecision {
+    MovieDecision {
+        languages: parsed
+            .languages
+            .iter()
+            .map(|language| language.id)
+            .collect(),
+        release,
+        source,
+        parsed: Some(parsed),
+        movie_id: None,
+        custom_formats: Vec::new(),
+        custom_format_score: 0,
+        rejections: vec![rejection(
+            "error",
+            "Unexpected error processing release".to_owned(),
+            false,
+        )],
+        quality_weight: 0,
+        ranking: MovieRanking::default(),
+    }
+}
+
+/// The indexer's languages for the release, as Radarr ids.
+fn indexer_languages(release: &ReleaseInfo) -> Vec<i32> {
+    release.movie_languages.clone()
 }
 
 /// Bytes at the quality's preferred size for the movie's runtime; `None`
@@ -513,6 +543,8 @@ mod tests {
             languages: Vec::new(),
             tvdb_id: 0,
             tvrage_id: 0,
+            tmdb_id: 0,
+            movie_languages: Vec::new(),
             imdb_id: None,
             indexer_flags: IndexerFlags::default(),
             protocol,

@@ -1,7 +1,9 @@
 //! Interactive search for an episode or a season (upstream's
 //! `InteractiveSearch`; D114) at `/series/{slug}/search`, through
 //! `GET /api/v5/release` (results in upstream's order: the release
-//! weight) and grabbing one through `POST /api/v5/release`.
+//! weight) and grabbing one through `POST /api/v5/release`; a movie's at
+//! `/movies/{slug}/search` through Radarr's `GET /api/v3/release` (D134;
+//! grabbing those comes with movie downloads, 17g3).
 
 use askama::Template;
 use axum::Extension;
@@ -32,7 +34,9 @@ pub struct SearchQuery {
 struct SearchPage {
     frame: PageFrame,
     back: String,
-    grab: String,
+    back_label: &'static str,
+    /// Where grabs post; `None` where grabbing isn't built yet.
+    grab: Option<String>,
     /// What was searched, as the heading says it.
     subject: String,
     episode: Option<i32>,
@@ -130,6 +134,93 @@ fn release_row(item: &Value) -> ReleaseRow {
     }
 }
 
+/// A row of Radarr's flat `ReleaseResource`.
+fn movie_release_row(item: &Value) -> ReleaseRow {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let protocol = text(&item["protocol"]);
+    let approved = item["approved"].as_bool().unwrap_or(false);
+    ReleaseRow {
+        guid: text(&item["guid"]),
+        indexer_id: item["indexerId"].as_i64().unwrap_or_default(),
+        age: age(item),
+        title: text(&item["title"]),
+        info_url: item["infoUrl"]
+            .as_str()
+            .or_else(|| item["commentUrl"].as_str())
+            .filter(|url| url.starts_with("http://") || url.starts_with("https://"))
+            .unwrap_or_default()
+            .to_owned(),
+        indexer: text(&item["indexer"]),
+        size: format_bytes(item["size"].as_i64().unwrap_or_default()),
+        peers: if protocol == "torrent" {
+            format!(
+                "{} / {}",
+                item["seeders"].as_i64().unwrap_or_default(),
+                item["leechers"].as_i64().unwrap_or_default()
+            )
+        } else {
+            String::new()
+        },
+        protocol,
+        languages: names(&item["languages"]),
+        quality: item["quality"]["quality"]["name"]
+            .as_str()
+            .unwrap_or("Unknown")
+            .to_owned(),
+        score: item["customFormatScore"].as_i64().unwrap_or_default(),
+        formats: names(&item["customFormats"]),
+        approved,
+        rejections: item["rejections"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+    }
+}
+
+/// `GET /movies/{slug}/search`: searches the movie's indexers and lists
+/// what they found with Radarr's decisions.
+pub async fn show_movie(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(slug): Path<String>,
+) -> Response {
+    let here = format!("/movies/{slug}/search");
+    let movie = match crate::ui::movie_pages::movie_by_slug(&ui, &slug).await {
+        Ok(Some((movie, _))) => movie,
+        Ok(None) => return other_pages::not_found_page(&ui, &viewer, &here),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let path = format!("/api/v3/release?movieId={}", movie.id);
+    let (rows, error) = match ui.api().get::<Vec<Value>>(&path).await {
+        Ok(found) => (found.iter().map(movie_release_row).collect(), None),
+        Err(error) => (Vec::new(), Some(error.summary())),
+    };
+    let page = SearchPage {
+        frame: PageFrame::new(
+            &ui,
+            &viewer,
+            &format!("Interactive Search: {}", movie.title),
+            "/movies",
+        ),
+        back: format!("{}/movies/{slug}", ui.url_base),
+        back_label: "Back to Movie",
+        grab: None,
+        subject: if movie.year > 0 {
+            format!("{} ({})", movie.title, movie.year)
+        } else {
+            movie.title.clone()
+        },
+        episode: None,
+        season: None,
+        rows,
+        error,
+    };
+    page_frame::render(&page, StatusCode::OK)
+}
+
 /// `GET /series/{slug}/search?episode=` or `?season=`: searches the
 /// indexers and lists what they found with the decisions.
 pub async fn show(
@@ -187,7 +278,8 @@ pub async fn show(
             &here,
         ),
         back: format!("{}/series/{slug}", ui.url_base),
-        grab: format!("{}{here}/grab", ui.url_base),
+        back_label: "Back to Series",
+        grab: Some(format!("{}{here}/grab", ui.url_base)),
         subject,
         episode: query.episode,
         season: query.season,

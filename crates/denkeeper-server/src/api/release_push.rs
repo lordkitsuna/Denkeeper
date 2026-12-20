@@ -132,6 +132,8 @@ fn release(
         languages: Vec::new(),
         tvdb_id: push.tvdb_id,
         tvrage_id: push.tv_rage_id,
+        tmdb_id: 0,
+        movie_languages: Vec::new(),
         imdb_id: filled(&push.imdb_id),
         indexer_flags: IndexerFlags(push.indexer_flags),
         protocol,

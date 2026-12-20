@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE indexer_config\n        SET minimum_age = $1, retention = $2, maximum_size = $3, rss_sync_interval = $4,\n            availability_delay = $5, prefer_indexer_flags = $6, allow_hardcoded_subs = $7,\n            whitelisted_hardcoded_subs = $8\n        WHERE id = 1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Bool",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "15dd5ee79185061fc2122fce2b4bb93983bf9e2f55186ff0e65ce723ddd7bcfe"
+}

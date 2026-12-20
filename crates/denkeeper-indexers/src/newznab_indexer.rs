@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use denkeeper_parser::language::Language;
 use denkeeper_parser::title_parser::has_multiple_languages;
+use denkeeper_profiles::Library;
 use denkeeper_provider::SettingsFailure;
 use reqwest::StatusCode;
 use serde_json::Map;
@@ -19,10 +20,13 @@ use crate::Capabilities;
 use crate::Category;
 use crate::Flavor;
 use crate::IndexerError;
+use crate::MovieSearchCriteria;
 use crate::NewznabSettings;
 use crate::ReleaseInfo;
 use crate::RequestChain;
 use crate::SearchCriteria;
+use crate::movie_recent_requests;
+use crate::movie_search_requests;
 use crate::parse_capabilities;
 use crate::parse_feed;
 use crate::recent_requests;
@@ -100,6 +104,16 @@ impl Indexer {
     /// The indexer for `implementation` (`Newznab` or `Torznab`, any case)
     /// with its stored settings.
     pub fn new(implementation: &str, stored: &Map<String, Value>) -> Result<Self, IndexerError> {
+        Self::new_for(Library::Series, implementation, stored)
+    }
+
+    /// [`Indexer::new`] for a library's copy (D129): a movie copy's
+    /// settings are read with the movies' defaults.
+    pub fn new_for(
+        library: Library,
+        implementation: &str,
+        stored: &Map<String, Value>,
+    ) -> Result<Self, IndexerError> {
         let flavor = if implementation.eq_ignore_ascii_case("Torznab") {
             Flavor::Torznab
         } else if implementation.eq_ignore_ascii_case("Newznab") {
@@ -109,7 +123,7 @@ impl Indexer {
                 "unknown indexer implementation {implementation}"
             )));
         };
-        let settings = NewznabSettings::from_stored(flavor, stored)
+        let settings = NewznabSettings::from_stored_for(flavor, library, stored)
             .map_err(|error| IndexerError::Settings(error.to_string()))?;
         install_ring_provider();
         let http = reqwest::Client::builder()
@@ -185,6 +199,29 @@ impl Indexer {
         let capabilities = self.capabilities().await?;
         let chain = recent_requests(&self.settings, &capabilities, page_size(&capabilities));
         self.fetch(&chain, None).await
+    }
+
+    /// Radarr's RSS feed over the movie categories.
+    pub async fn fetch_recent_movies(&self) -> Result<Vec<ReleaseInfo>, IndexerError> {
+        let capabilities = self.capabilities().await?;
+        let chain = movie_recent_requests(&self.settings, &capabilities, page_size(&capabilities));
+        self.fetch(&chain, None).await
+    }
+
+    /// Radarr's movie search, answering pages `memo` already holds.
+    pub async fn search_movie(
+        &self,
+        criteria: &MovieSearchCriteria,
+        memo: Option<&SearchMemo>,
+    ) -> Result<Vec<ReleaseInfo>, IndexerError> {
+        let capabilities = self.capabilities().await?;
+        let chain = movie_search_requests(
+            &self.settings,
+            &capabilities,
+            page_size(&capabilities),
+            criteria,
+        );
+        self.fetch(&chain, memo).await
     }
 
     pub async fn search(

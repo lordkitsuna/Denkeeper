@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span><span class="toolbar-gap"></span><a class="tool-button" href="{{ back }}">Back to Series</a></div>
+<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span><span class="toolbar-gap"></span><a class="tool-button" href="{{ back }}">{{ back_label }}</a></div>
 <div class="content">
   <h2>{{ subject }}</h2>
   {% if let Some(error) = error %}
@@ -11,7 +11,7 @@
   <div class="table-scroll">
   <table class="list releases">
     <thead>
-      <tr><th>Source</th><th>Age</th><th>Title</th><th>Indexer</th><th class="numeric">Size</th><th>Peers</th><th>Languages</th><th>Quality</th><th class="numeric" title="Custom format score">Score</th><th></th><th></th></tr>
+      <tr><th>Source</th><th>Age</th><th>Title</th><th>Indexer</th><th class="numeric">Size</th><th>Peers</th><th>Languages</th><th>Quality</th><th class="numeric" title="Custom format score">Score</th><th></th>{% if grab.is_some() %}<th></th>{% endif %}</tr>
     </thead>
     <tbody>
       {% for row in rows %}
@@ -26,6 +26,7 @@
         <td><span class="badge muted">{{ row.quality }}</span></td>
         <td class="numeric"{% if !row.formats.is_empty() %} title="{{ row.formats }}"{% endif %}>{{ row.score }}</td>
         <td class="narrow">{% if row.approved %}<span class="badge success" title="Approved">&#10003;</span>{% else %}<span class="badge warning" title="{% for rejection in row.rejections %}{{ rejection }}&#10;{% endfor %}">!</span>{% endif %}</td>
+        {% if let Some(grab) = grab %}
         <td class="narrow">
           <form action="{{ grab }}" method="post">
             <input type="hidden" name="guid" value="{{ row.guid }}">
@@ -35,6 +36,7 @@
             <button class="icon-button" type="submit" title="{% if row.approved %}Grab{% else %}Grab anyway{% endif %}" aria-label="Grab {{ row.title }}">&#8681;</button>
           </form>
         </td>
+        {% endif %}
       </tr>
       {% endfor %}
     </tbody>

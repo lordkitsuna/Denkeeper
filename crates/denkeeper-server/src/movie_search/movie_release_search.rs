@@ -1,0 +1,527 @@
+//! Radarr's movie search (`ReleaseSearchService.MovieSearch`; D134): the
+//! movie's [`MovieJudge`] loaded from the library, its indexers searched
+//! with Radarr's requests, every release decided, deduplicated and
+//! ordered.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use chrono::Utc;
+use denkeeper_db::client_settings::{self, IndexerSettings};
+use denkeeper_db::indexers::{self, IndexerRow};
+use denkeeper_db::movies::{self, MovieRow};
+use denkeeper_db::profiles;
+use denkeeper_db::sqlx::{self, PgPool};
+use denkeeper_indexers::{DownloadProtocol, Flavor, MovieSearchCriteria, ReleaseInfo};
+use denkeeper_matching::find_movie::{MovieIdentity, MovieMatch, find_movie};
+use denkeeper_parser::movie_language::{MovieIsoLanguage, MovieLanguage};
+use denkeeper_parser::movie_title_parser::parse_movie_title;
+use denkeeper_parser::parsed_movie_info::ParsedMovieInfo;
+use denkeeper_profiles::Library;
+use denkeeper_profiles::custom_format::{Condition, CustomFormat};
+use denkeeper_profiles::movie_profiles::as_quality_profile;
+use denkeeper_profiles::release_profile::ReleaseProfile;
+use tokio::task::JoinSet;
+
+use crate::client_cache;
+use crate::movie_search::movie_decision::{
+    MovieContext, MovieDecision, MovieJudge, MovieSource, decide_movie, prioritize_movies,
+    unprocessable,
+};
+use crate::movie_search::movie_specs::{Availability, MovieDecisionSettings, MovieFacts};
+use crate::search::release_search::{SearchMemos, memos_for};
+use crate::search::release_specs::{FreeSpace, Mode};
+
+#[derive(Debug, thiserror::Error)]
+pub enum MovieSearchError {
+    /// Radarr's `SearchFailedException` and missing movies: a 400.
+    #[error("{0}")]
+    Failed(String),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// A movie with what deciding on its releases reads.
+pub struct LoadedMovie {
+    pub row: MovieRow,
+    pub judge: MovieJudge,
+    /// Radarr's `GetAcceptableLanguages`: languages of the profile's
+    /// positively scored language formats, then the profile's own.
+    pub wanted_languages: Vec<i32>,
+}
+
+/// Loads `movie_id`'s judge; `None` when there is no such movie.
+///
+/// # Errors
+/// The database's; a movie whose profile is gone is `RowNotFound`.
+pub async fn load_movie(pool: &PgPool, movie_id: i32) -> Result<Option<LoadedMovie>, sqlx::Error> {
+    let Some(row) = movies::movie(pool, movie_id).await? else {
+        return Ok(None);
+    };
+    let profile_row = movies::movie_quality_profiles(pool)
+        .await?
+        .into_iter()
+        .find(|profile| profile.id == row.quality_profile_id)
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let definitions = movies::movie_quality_definitions(pool).await?;
+    let sizes = move |quality: i32| {
+        definitions
+            .iter()
+            .find(|definition| definition.quality == quality)
+            .map_or((None, None, None), |definition| {
+                (
+                    definition.min_size,
+                    definition.max_size,
+                    definition.preferred_size,
+                )
+            })
+    };
+    let profile = as_quality_profile(
+        profile_row.id,
+        &profile_row.name,
+        profile_row.upgrade_allowed,
+        profile_row.cutoff,
+        &profile_row.items,
+        (
+            profile_row.min_format_score,
+            profile_row.cutoff_format_score,
+            profile_row.min_upgrade_format_score,
+        ),
+        &profile_row.format_items,
+        &sizes,
+    );
+    let formats = profiles::formats_in(pool, Library::Movies).await?;
+    let wanted_languages =
+        wanted_languages(&profile_row.format_items, &formats, profile_row.language);
+    let delay_profiles = movies::movie_delay_profiles(pool).await?;
+    // Profile 1 always applies when no other does.
+    let delay = profiles::DelayProfile::best_for(&delay_profiles, &row.tags)
+        .cloned()
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let release_profiles = movies::movie_release_profiles(pool)
+        .await?
+        .into_iter()
+        .map(|profile| ReleaseProfile {
+            id: profile.id,
+            name: profile.name,
+            enabled: profile.enabled,
+            required: profile.required,
+            ignored: profile.ignored,
+            indexer_ids: if profile.indexer_id == 0 {
+                Vec::new()
+            } else {
+                vec![profile.indexer_id]
+            },
+            tags: profile.tags,
+            ..ReleaseProfile::default()
+        })
+        .collect();
+    let media = crate::media_settings::media_management(pool).await?;
+    let free_space = if media.skip_free_space_check_when_grabbing || row.path.is_empty() {
+        None
+    } else {
+        let path = row.path.clone();
+        let available =
+            tokio::task::spawn_blocking(move || crate::import::import_download::free_space(&path))
+                .await
+                .ok()
+                .flatten();
+        available.map(|available| FreeSpace {
+            available,
+            minimum: i64::from(media.minimum_free_space_when_importing) * 1024 * 1024,
+        })
+    };
+    let judge = MovieJudge {
+        movie: movie_facts(&row),
+        profile,
+        profile_language: profile_row.language,
+        formats,
+        // Movie files come with movie imports.
+        file: None,
+        usenet_enabled: delay.enable_usenet,
+        torrent_enabled: delay.enable_torrent,
+        preferred_protocol: if delay.preferred_protocol == "torrent" {
+            DownloadProtocol::Torrent
+        } else {
+            DownloadProtocol::Usenet
+        },
+        release_profiles,
+        free_space,
+    };
+    Ok(Some(LoadedMovie {
+        row,
+        judge,
+        wanted_languages,
+    }))
+}
+
+fn movie_facts(row: &MovieRow) -> MovieFacts {
+    MovieFacts {
+        id: row.id,
+        tmdb_id: row.tmdb_id,
+        imdb_id: row.imdb_id.clone(),
+        title: row.title.clone(),
+        year: row.year,
+        monitored: row.monitored,
+        minimum_availability: Availability::parse(&row.minimum_availability),
+        in_cinemas: row.in_cinemas,
+        physical_release: row.physical_release,
+        digital_release: row.digital_release,
+        runtime: row.runtime,
+        original_language: original_language(row.original_language.as_deref()),
+        tags: row.tags.clone(),
+    }
+}
+
+/// Radarr's id for TMDB's language code; English when unknown, as its
+/// `MapMovie`.
+fn original_language(code: Option<&str>) -> i32 {
+    code.and_then(|code| MovieIsoLanguage::find(&code.to_lowercase()))
+        .map_or(MovieLanguage::ENGLISH.id, |iso| iso.language.id)
+}
+
+fn wanted_languages(
+    format_items: &[(i32, i32)],
+    formats: &[CustomFormat],
+    profile_language: i32,
+) -> Vec<i32> {
+    let mut wanted: Vec<i32> = Vec::new();
+    for format in formats {
+        let scored = format_items
+            .iter()
+            .any(|(id, score)| *id == format.id && *score > 0);
+        if !scored {
+            continue;
+        }
+        for specification in &format.specifications {
+            if let Condition::Language { value, .. } = &specification.condition
+                && !specification.negate
+                && *value > 0
+                && !wanted.contains(value)
+            {
+                wanted.push(*value);
+            }
+        }
+    }
+    wanted.push(profile_language);
+    wanted
+}
+
+/// Radarr's search criteria: the movie's ids and year; its title, original
+/// title and translations into wanted languages, blank ones and repeats
+/// (ignoring case) left out.
+async fn criteria(pool: &PgPool, movie: &LoadedMovie) -> Result<MovieSearchCriteria, sqlx::Error> {
+    let translations = movies::translations(pool, &[movie.row.id]).await?;
+    let mut titles: Vec<String> = Vec::new();
+    let candidates = [
+        Some(movie.row.title.clone()),
+        movie.row.original_title.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(
+        translations
+            .into_iter()
+            .filter(|(_, translation)| movie.wanted_languages.contains(&translation.language_id))
+            .map(|(_, translation)| translation.title),
+    );
+    for title in candidates {
+        if !title.trim().is_empty()
+            && !titles
+                .iter()
+                .any(|known| known.to_lowercase() == title.to_lowercase())
+        {
+            titles.push(title);
+        }
+    }
+    Ok(MovieSearchCriteria {
+        tmdb_id: movie.row.tmdb_id,
+        imdb_id: movie.row.imdb_id.clone(),
+        year: movie.row.year,
+        scene_titles: titles,
+    })
+}
+
+/// Movie indexers enabled for the search kind that share a tag with the
+/// movie, or have none, and aren't backing off.
+pub async fn movie_search_indexers(
+    pool: &PgPool,
+    movie_tags: &[i32],
+    interactive: bool,
+) -> Result<Vec<IndexerRow>, sqlx::Error> {
+    let rows: Vec<IndexerRow> = indexers::indexers(pool, Library::Movies)
+        .await?
+        .into_iter()
+        .filter(|row| {
+            if interactive {
+                row.definition.enable_interactive_search
+            } else {
+                row.definition.enable_automatic_search
+            }
+        })
+        .filter(|row| {
+            row.definition.tags.is_empty()
+                || row
+                    .definition
+                    .tags
+                    .iter()
+                    .any(|tag| movie_tags.contains(tag))
+        })
+        .collect();
+    Ok(crate::search::indexer_health::available(pool, rows).await)
+}
+
+/// Radarr's decision settings: the shared indexer options, its own, and
+/// the propers setting (D54's, shared with the shows).
+///
+/// # Errors
+/// The database's.
+pub async fn movie_decision_settings(pool: &PgPool) -> Result<MovieDecisionSettings, sqlx::Error> {
+    let indexer = match client_settings::indexer_settings(pool).await {
+        Ok(settings) => settings,
+        Err(error) => {
+            tracing::warn!(%error, "indexer settings unreadable; upstream's defaults used");
+            IndexerSettings::default()
+        }
+    };
+    let movies = client_settings::movie_indexer_settings(pool).await?;
+    let media = crate::media_settings::media_management(pool).await?;
+    Ok(MovieDecisionSettings {
+        indexer,
+        availability_delay: movies.availability_delay,
+        allow_hardcoded_subs: movies.allow_hardcoded_subs,
+        whitelisted_hardcoded_subs: movies.whitelisted_hardcoded_subs,
+        propers: crate::media_settings::propers(&media),
+        prefer_indexer_flags: movies.prefer_indexer_flags,
+    })
+}
+
+/// Radarr's interactive search for `movie_id`, best first.
+///
+/// # Errors
+/// [`MovieSearchError::Failed`] for a movie that doesn't exist.
+pub async fn interactive_movie_search(
+    pool: &PgPool,
+    movie_id: i32,
+) -> Result<Vec<MovieDecision>, MovieSearchError> {
+    let Some(movie) = load_movie(pool, movie_id).await? else {
+        return Err(MovieSearchError::Failed(format!(
+            "Movie with ID {movie_id} does not exist"
+        )));
+    };
+    let indexers = movie_search_indexers(pool, &movie.row.tags, true).await?;
+    tracing::info!(movie = %movie.row.title, indexers = indexers.len(), "searching indexers");
+    let criteria = criteria(pool, &movie).await?;
+    let memos = memos_for(&indexers);
+    let releases = dispatch(pool, &indexers, &criteria, &memos).await;
+    if !indexers.is_empty() {
+        movies::set_movie_last_search_time(pool, movie_id, Utc::now()).await?;
+    }
+    let context = MovieContext {
+        mode: Mode::Interactive,
+        searched_movie: Some(movie_id),
+        pushed: false,
+        settings: movie_decision_settings(pool).await?,
+        now: Utc::now(),
+    };
+    let identities = movies::movie_identities(pool).await?;
+    let target = identities.iter().find(|identity| identity.id == movie_id);
+    let matched: Vec<(MovieSource, ReleaseInfo, Matched)> = releases
+        .into_iter()
+        .map(|(source, release)| {
+            let matched = match_release(&identities, target, &release);
+            (source, release, matched)
+        })
+        .collect();
+    // Releases another library movie's ids point to are judged as that
+    // movie, which Radarr then rejects as the wrong one.
+    let mut judges: HashMap<i32, MovieJudge> = HashMap::from([(movie_id, movie.judge)]);
+    for (_, _, matched) in &matched {
+        if let Matched::Movie(_, id) = matched
+            && !judges.contains_key(id)
+            && let Some(other) = load_movie(pool, *id).await?
+        {
+            judges.insert(*id, other.judge);
+        }
+    }
+    let decisions = matched
+        .into_iter()
+        .filter_map(|(source, release, matched)| match matched {
+            Matched::Unparsed(parsed) => decide_movie(release, source, parsed, None, &context),
+            Matched::Ambiguous(parsed) => Some(unprocessable(release, source, parsed)),
+            Matched::Unknown(parsed) => decide_movie(release, source, Some(parsed), None, &context),
+            Matched::Movie(parsed, id) => {
+                decide_movie(release, source, Some(parsed), judges.get(&id), &context)
+            }
+        })
+        .collect();
+    let mut decisions = dedupe(decisions);
+    prioritize_movies(&mut decisions, context.now);
+    Ok(decisions)
+}
+
+/// What a release's title and ids found.
+enum Matched {
+    /// No title parsed (what parsed, if anything).
+    Unparsed(Option<ParsedMovieInfo>),
+    /// Several movies fit (upstream's `MultipleMoviesFoundException`).
+    Ambiguous(ParsedMovieInfo),
+    Unknown(ParsedMovieInfo),
+    Movie(ParsedMovieInfo, i32),
+}
+
+/// Radarr's `Map` with search criteria: the indexer's ids first (any
+/// library movie), then the searched movie by title.
+fn match_release(
+    identities: &[MovieIdentity],
+    target: Option<&MovieIdentity>,
+    release: &ReleaseInfo,
+) -> Matched {
+    let parsed = parse_movie_title(&release.title, false);
+    let Some(parsed) = parsed.filter(|parsed| {
+        parsed
+            .movie_titles
+            .first()
+            .is_some_and(|title| !title.trim().is_empty())
+    }) else {
+        return Matched::Unparsed(parse_movie_title(&release.title, false));
+    };
+    let imdb_id = release.imdb_id.clone().unwrap_or_default();
+    match find_movie(identities, &parsed, &imdb_id, release.tmdb_id, target) {
+        MovieMatch::Found { movie_id, .. } => Matched::Movie(parsed, movie_id),
+        MovieMatch::Ambiguous { .. } => Matched::Ambiguous(parsed),
+        MovieMatch::NotFound => Matched::Unknown(parsed),
+    }
+}
+
+/// Radarr's `DeDupeDecisions`: one decision per guid, the one with the
+/// fewest rejections, then the indexer of the highest priority.
+fn dedupe(decisions: Vec<MovieDecision>) -> Vec<MovieDecision> {
+    let mut kept: Vec<MovieDecision> = Vec::new();
+    for decision in decisions {
+        match kept
+            .iter_mut()
+            .find(|known| known.release.guid == decision.release.guid)
+        {
+            Some(known) => {
+                let better = (decision.rejections.len(), decision.source.priority)
+                    < (known.rejections.len(), known.source.priority);
+                if better {
+                    *known = decision;
+                }
+            }
+            None => kept.push(decision),
+        }
+    }
+    kept
+}
+
+/// Every indexer at once; one failing is logged and contributes nothing.
+async fn dispatch(
+    pool: &PgPool,
+    indexers: &[IndexerRow],
+    criteria: &MovieSearchCriteria,
+    memos: &SearchMemos,
+) -> Vec<(MovieSource, ReleaseInfo)> {
+    let mut tasks = JoinSet::new();
+    for row in indexers {
+        let definition = row.definition.clone();
+        let indexer_id = row.id;
+        let criteria = criteria.clone();
+        let memos = Arc::clone(memos);
+        let pool = pool.clone();
+        tasks.spawn(async move {
+            let indexer = match client_cache::movie_indexer(
+                indexer_id,
+                &definition.implementation,
+                &definition.settings,
+            ) {
+                Ok(indexer) => indexer,
+                Err(error) => {
+                    tracing::warn!(indexer = %definition.name, %error, "indexer can't be built");
+                    return Vec::new();
+                }
+            };
+            let torznab = indexer.flavor() == Flavor::Torznab;
+            let settings = indexer.settings();
+            let source = MovieSource {
+                id: indexer_id,
+                name: definition.name.clone(),
+                priority: definition.priority,
+                tags: definition.tags.clone(),
+                minimum_seeders: torznab.then_some(settings.minimum_seeders),
+                required_flags: if torznab {
+                    settings.required_flags.clone()
+                } else {
+                    Vec::new()
+                },
+                multi_languages: settings.multi_languages.clone(),
+                blocked_till: None,
+            };
+            let outcome = indexer
+                .search_movie(&criteria, memos.get(&indexer_id))
+                .await;
+            crate::search::indexer_health::record(&pool, indexer_id, &definition.name, &outcome)
+                .await;
+            match outcome {
+                Ok(releases) => releases
+                    .into_iter()
+                    .map(|release| (source.clone(), release))
+                    .collect(),
+                Err(error) => {
+                    tracing::warn!(indexer = %definition.name, %error, "indexer search failed");
+                    Vec::new()
+                }
+            }
+        });
+    }
+    let mut releases = Vec::new();
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok(found) => releases.extend(found),
+            Err(error) => tracing::error!(%error, "indexer search task failed"),
+        }
+    }
+    releases
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use denkeeper_profiles::custom_format::Specification;
+
+    fn language_format(id: i32, value: i32, negate: bool) -> CustomFormat {
+        CustomFormat {
+            id,
+            name: format!("Language {value}"),
+            include_when_renaming: false,
+            specifications: vec![Specification {
+                name: "Language".to_owned(),
+                negate,
+                required: false,
+                condition: Condition::Language {
+                    value,
+                    except: false,
+                },
+            }],
+        }
+    }
+
+    #[test]
+    fn wanted_languages_are_the_scored_language_formats_and_the_profiles() {
+        let formats = [
+            language_format(1, 2, false),
+            language_format(2, 3, false),
+            language_format(3, 4, true),
+            language_format(4, -2, false),
+        ];
+        let items = [(1, 10), (2, 0), (3, 10), (4, 10)];
+        assert_eq!(wanted_languages(&items, &formats, -1), [2, -1]);
+    }
+
+    #[test]
+    fn original_languages_are_radarrs_ids() {
+        assert_eq!(original_language(Some("fr")), MovieLanguage::FRENCH.id);
+        assert_eq!(original_language(None), MovieLanguage::ENGLISH.id);
+    }
+}

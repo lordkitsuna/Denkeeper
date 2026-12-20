@@ -16,9 +16,13 @@ pub struct ReleaseInfo {
     pub comment_url: Option<String>,
     pub publish_date: DateTime<Utc>,
     pub languages: Vec<Language>,
+    /// The same languages as Radarr reads them: its ids.
+    pub movie_languages: Vec<i32>,
     /// 0 when the feed doesn't say, as upstream.
     pub tvdb_id: i32,
     pub tvrage_id: i32,
+    /// Radarr's: the feed's `tmdbid`, 0 when none.
+    pub tmdb_id: i32,
     pub imdb_id: Option<String>,
     pub indexer_flags: IndexerFlags,
     pub protocol: DownloadProtocol,
@@ -66,7 +70,47 @@ impl IndexerFlags {
         self.0 & flag == flag
     }
 
+    /// The same flags as Radarr numbers them (its `IndexerFlags`: internal
+    /// 32, scene 128, freeleech 75 and 25 at 256 and 512, nuked 2048); its
+    /// feeds read them alike, and Radarr has no subtitles flag.
+    #[must_use]
+    pub fn radarr_bits(self) -> i32 {
+        const MAP: [(i32, i32); 8] = [
+            (IndexerFlags::FREELEECH, 1),
+            (IndexerFlags::HALFLEECH, 2),
+            (IndexerFlags::DOUBLE_UPLOAD, 4),
+            (IndexerFlags::INTERNAL, 32),
+            (IndexerFlags::SCENE, 128),
+            (IndexerFlags::FREELEECH_75, 256),
+            (IndexerFlags::FREELEECH_25, 512),
+            (IndexerFlags::NUKED, 2048),
+        ];
+        MAP.iter()
+            .filter(|(sonarr, _)| self.contains(*sonarr))
+            .map(|(_, radarr)| radarr)
+            .sum()
+    }
+
     pub(crate) fn insert(&mut self, flag: i32) {
         self.0 |= flag;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flags_read_as_radarr_numbers_them() {
+        let mut flags = IndexerFlags::default();
+        flags.insert(IndexerFlags::FREELEECH);
+        flags.insert(IndexerFlags::INTERNAL);
+        flags.insert(IndexerFlags::SCENE);
+        flags.insert(IndexerFlags::SUBTITLES);
+        assert_eq!(flags.radarr_bits(), 1 + 32 + 128);
+        let mut nuked = IndexerFlags::default();
+        nuked.insert(IndexerFlags::NUKED);
+        nuked.insert(IndexerFlags::FREELEECH_25);
+        assert_eq!(nuked.radarr_bits(), 2048 + 512);
     }
 }

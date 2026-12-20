@@ -347,7 +347,11 @@ impl<const MOVIES: bool> ProviderKind for IndexerKind<MOVIES> {
     }
 
     async fn test(definition: &Definition<IndexerOptions>) -> Vec<SettingsFailure> {
-        match Indexer::new(&definition.implementation, &definition.settings) {
+        match Indexer::new_for(
+            Self::LIBRARY,
+            &definition.implementation,
+            &definition.settings,
+        ) {
             Ok(indexer) => indexer.test().await,
             Err(error) => vec![SettingsFailure::new(
                 "",
@@ -365,7 +369,11 @@ impl<const MOVIES: bool> ProviderKind for IndexerKind<MOVIES> {
         if name != "newznabCategories" {
             return Value::Null;
         }
-        match Indexer::new(&definition.implementation, &definition.settings) {
+        match Indexer::new_for(
+            Self::LIBRARY,
+            &definition.implementation,
+            &definition.settings,
+        ) {
             Ok(indexer) => indexer.category_options().await,
             Err(_) => Value::Null,
         }

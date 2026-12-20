@@ -1740,3 +1740,18 @@ download state) and `movie_decision.rs` (a decision per release, its
 comparer). Tests port Radarr's AcceptableSize, RawDisk, Repack and
 prioritization fixtures and cover availability, languages, hardcoded
 subtitles, indexer flags and upgrades. PLAN splits 17g into 17g1-17g4.
+
+## 2026-12-20: Searching for a movie
+Step 17g2 (D134). denkeeper-indexers: Radarr's movie caps,
+`MovieSearchCriteria`, `movie_search_requests` and `movie_recent_requests`,
+`Indexer::new_for` and `search_movie`, `tmdbid` and Radarr's languages
+from feeds, `IndexerFlags::radarr_bits`; `multiLanguages` no longer synced
+between linked copies. denkeeper-db: migration 61 (Radarr's indexer
+options), `movie_indexer_settings`, `set_movie_last_search_time`.
+denkeeper-server: `movie_search/movie_release_search.rs` (judge loading,
+dispatch, matching, dedupe), `GET /api/v3/release`,
+`/api/v3/config/indexer`, the movie release cache, the movie page's
+Interactive Search and the movie options on Indexers > Options. Tests
+port Radarr's `NewznabRequestGeneratorFixture` and search a movie end to
+end against the fake TMDB and Newznab.
+

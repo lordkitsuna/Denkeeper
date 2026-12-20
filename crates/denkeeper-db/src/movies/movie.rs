@@ -457,6 +457,23 @@ pub async fn set_movie_status(pool: &PgPool, id: i32, status: &str) -> Result<()
     Ok(())
 }
 
+/// Records when a movie's indexers were last searched (Radarr's
+/// `UpdateLastSearchTime`).
+pub async fn set_movie_last_search_time(
+    pool: &PgPool,
+    id: i32,
+    at: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE movies SET last_search_time = $2 WHERE id = $1",
+        id,
+        at
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Deletes a movie (its tags and titles go with it); `false` if it was gone.
 pub async fn delete_movie(pool: &PgPool, id: i32) -> Result<bool, sqlx::Error> {
     let done = sqlx::query!("DELETE FROM movies WHERE id = $1", id)

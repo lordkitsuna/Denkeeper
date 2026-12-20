@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT availability_delay, prefer_indexer_flags, allow_hardcoded_subs,\n               whitelisted_hardcoded_subs\n        FROM indexer_config WHERE id = 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "availability_delay",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "indexer_config",
+            "name": "availability_delay"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "prefer_indexer_flags",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "indexer_config",
+            "name": "prefer_indexer_flags"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "allow_hardcoded_subs",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "indexer_config",
+            "name": "allow_hardcoded_subs"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "whitelisted_hardcoded_subs",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexer_config",
+            "name": "whitelisted_hardcoded_subs"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d1b5a1f26cf31009d731195753a66b7829a7d47cc37c7e58420407d043af87c9"
+}

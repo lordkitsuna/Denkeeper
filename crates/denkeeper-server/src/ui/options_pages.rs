@@ -1,6 +1,8 @@
 //! The options sections of Settings (D92): Indexers > Options, Download
 //! Clients > Options, Media Management > Options and the UI page, each a
-//! form over its `/api/v5/settings/...` resource. Upstream:
+//! form over its `/api/v5/settings/...` resource (Indexers > Options over
+//! Radarr's `/api/v3/config/indexer`, which adds the movies' options).
+//! Upstream:
 //! `frontend/src/Settings/{Indexers,DownloadClients}/Options`,
 //! `Settings/MediaManagement` and `Settings/UI`, with their English labels.
 
@@ -78,36 +80,68 @@ const INDEXER_OPTIONS: Section = Section {
     title: "Indexer Options",
     page: "/settings/indexers/options",
     parent: "/settings/indexers",
-    api: "/api/v5/settings/indexer",
-    groups: &[Group {
-        title: "Options",
-        settings: &[
-            setting(
-                "minimumAge",
-                "Minimum Age",
-                "Usenet only: Minimum age in minutes of NZBs before they are grabbed. Use this to give new releases time to propagate to your usenet provider.",
-                Kind::Number("minutes"),
-            ),
-            setting(
-                "retention",
-                "Retention",
-                "Usenet only: Set to zero to set for unlimited retention",
-                Kind::Number("days"),
-            ),
-            setting(
-                "maximumSize",
-                "Maximum Size",
-                "Maximum size for a release to be grabbed in MB. Set to zero to set to unlimited",
-                Kind::Number("MB"),
-            ),
-            setting(
-                "rssSyncInterval",
-                "RSS Sync Interval",
-                "Interval in minutes. Set to zero to disable (this will stop all automatic release grabbing)",
-                Kind::Number("minutes"),
-            ),
-        ],
-    }],
+    // Radarr's resource: the shared options and the movies' own (D134).
+    api: "/api/v3/config/indexer",
+    groups: &[
+        Group {
+            title: "Options",
+            settings: &[
+                setting(
+                    "minimumAge",
+                    "Minimum Age",
+                    "Usenet only: Minimum age in minutes of NZBs before they are grabbed. Use this to give new releases time to propagate to your usenet provider.",
+                    Kind::Number("minutes"),
+                ),
+                setting(
+                    "retention",
+                    "Retention",
+                    "Usenet only: Set to zero to set for unlimited retention",
+                    Kind::Number("days"),
+                ),
+                setting(
+                    "maximumSize",
+                    "Maximum Size",
+                    "Maximum size for a release to be grabbed in MB. Set to zero to set to unlimited",
+                    Kind::Number("MB"),
+                ),
+                setting(
+                    "rssSyncInterval",
+                    "RSS Sync Interval",
+                    "Interval in minutes. Set to zero to disable (this will stop all automatic release grabbing)",
+                    Kind::Number("minutes"),
+                ),
+            ],
+        },
+        Group {
+            title: "Movies",
+            settings: &[
+                setting(
+                    "preferIndexerFlags",
+                    "Prefer Indexer Flags",
+                    "Prioritize releases with special flags",
+                    Kind::Toggle,
+                ),
+                setting(
+                    "availabilityDelay",
+                    "Availability Delay",
+                    "Amount of time before or after available date to search for Movie",
+                    Kind::Number("days"),
+                ),
+                setting(
+                    "whitelistedHardcodedSubs",
+                    "Whitelisted Subtitle Tags",
+                    "Subtitle tags set here will not be considered hardcoded",
+                    Kind::Text,
+                ),
+                setting(
+                    "allowHardcodedSubs",
+                    "Allow Hardcoded Subs",
+                    "Detected hardcoded subs will be automatically downloaded",
+                    Kind::Toggle,
+                ),
+            ],
+        },
+    ],
 };
 
 const DOWNLOAD_CLIENT_OPTIONS: Section = Section {

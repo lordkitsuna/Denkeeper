@@ -4,6 +4,7 @@
 use chrono::Utc;
 use denkeeper_parser::language::IsoLanguage;
 use denkeeper_parser::language::Language;
+use denkeeper_parser::movie_language::MovieIsoLanguage;
 use reqwest::Url;
 use roxmltree::Document;
 use roxmltree::Node;
@@ -360,6 +361,7 @@ impl Context {
             Some(size) => size,
             None => self.enclosure(item).map_or(0, |enclosure| enclosure.length),
         };
+        let language_names = self.language_names(item);
         let mut release = ReleaseInfo {
             guid,
             title,
@@ -368,9 +370,11 @@ impl Context {
             info_url,
             comment_url,
             publish_date,
-            languages: self.languages(item),
+            languages: self.languages(&language_names),
+            movie_languages: Self::movie_languages(&language_names),
             tvdb_id: self.int_attribute(item, "tvdbid").unwrap_or(0),
             tvrage_id: self.int_attribute(item, "rageid").unwrap_or(0),
+            tmdb_id: self.int_attribute(item, "tmdbid").unwrap_or(0),
             imdb_id: self
                 .int_attribute(item, "imdb")
                 .filter(|id| *id > 0)
@@ -513,7 +517,9 @@ impl Context {
         }
     }
 
-    fn languages(&self, item: Node<'_, '_>) -> Vec<Language> {
+    /// The language names an item gives (Newznab splits comma lists;
+    /// Torznab takes each value whole).
+    fn language_names(&self, item: Node<'_, '_>) -> Vec<String> {
         let mut values: Vec<String> = self
             .attributes(item, "language")
             .into_iter()
@@ -526,24 +532,37 @@ impl Context {
                 .map(|node| node.text().unwrap_or_default().to_owned())
                 .collect();
         }
-        let mut languages = Vec::new();
+        let mut names = Vec::new();
         for value in values {
-            // Newznab splits comma lists; Torznab takes each value whole.
-            let names: Vec<&str> = match self.flavor {
-                Flavor::Newznab => value
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())
-                    .collect(),
-                Flavor::Torznab => vec![value.as_str()],
-            };
-            for name in names {
-                if let Some(iso) = IsoLanguage::find_by_name(name) {
-                    languages.push(iso.language);
-                }
+            match self.flavor {
+                Flavor::Newznab => names.extend(
+                    value
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned),
+                ),
+                Flavor::Torznab => names.push(value),
             }
         }
-        languages
+        names
+    }
+
+    fn languages(&self, names: &[String]) -> Vec<Language> {
+        names
+            .iter()
+            .filter_map(|name| IsoLanguage::find_by_name(name))
+            .map(|iso| iso.language)
+            .collect()
+    }
+
+    /// Radarr's reading of the same names: its own ISO table.
+    fn movie_languages(names: &[String]) -> Vec<i32> {
+        names
+            .iter()
+            .filter_map(|name| MovieIsoLanguage::find_by_name(name))
+            .map(|iso| iso.language.id)
+            .collect()
     }
 
     fn flags(&self, item: Node<'_, '_>) -> IndexerFlags {

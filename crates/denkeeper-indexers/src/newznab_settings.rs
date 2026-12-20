@@ -25,13 +25,13 @@ pub enum Flavor {
 }
 
 /// Settings a linked copy in the other library shares (D129): how to reach
-/// the indexer and what it is, not what to search it for.
+/// the indexer and what it is, not what to search it for. Not the multi
+/// languages: Sonarr's and Radarr's language ids differ (D134).
 pub const SHARED_SETTINGS: &[&str] = &[
     "baseUrl",
     "apiPath",
     "apiKey",
     "additionalParameters",
-    "multiLanguages",
     "failDownloads",
     "minimumSeeders",
     "seedCriteria.seedRatio",
@@ -69,9 +69,18 @@ pub struct NewznabSettings {
     pub api_path: String,
     pub api_key: Option<String>,
     pub categories: Vec<i32>,
+    /// The shows' only.
+    #[serde(default)]
     pub anime_categories: Vec<i32>,
     #[serde(default)]
     pub anime_standard_format_search: bool,
+    /// The movies' only: searches leave out the year.
+    #[serde(default)]
+    pub remove_year: bool,
+    /// The movies' Torznab only: `IndexerFlags` bits, any of which a
+    /// release must have.
+    #[serde(default)]
+    pub required_flags: Vec<i32>,
     pub additional_parameters: Option<String>,
     #[serde(default)]
     pub multi_languages: Vec<i32>,
@@ -111,8 +120,18 @@ impl NewznabSettings {
         flavor: Flavor,
         stored: &Map<String, Value>,
     ) -> Result<Self, serde_json::Error> {
+        Self::from_stored_for(flavor, Library::Series, stored)
+    }
+
+    /// [`NewznabSettings::from_stored`] for a library's copy: the movies'
+    /// defaults fill a movie copy's gaps (D129).
+    pub fn from_stored_for(
+        flavor: Flavor,
+        library: Library,
+        stored: &Map<String, Value>,
+    ) -> Result<Self, serde_json::Error> {
         let mut full = Map::new();
-        for definition in fields(flavor, Library::Series) {
+        for definition in fields(flavor, library) {
             let value = stored
                 .get(definition.name)
                 .cloned()

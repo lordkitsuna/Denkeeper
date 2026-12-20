@@ -24,6 +24,7 @@ mod language_resource;
 mod log_file_resource;
 mod manual_import_resource;
 mod media_management_settings_resource;
+mod movie_release_resource;
 mod movie_resource;
 mod naming_settings_resource;
 mod paging_resource;
@@ -50,7 +51,9 @@ pub use auto_tagging_resource::{
 };
 pub use backup_resource::{BackupResource, BackupRestoreErrorResource, BackupRestoreResource};
 pub use blocklist_resource::{BlocklistBulkResource, BlocklistResource};
-pub use client_settings_resource::{DownloadClientSettingsResource, IndexerSettingsResource};
+pub use client_settings_resource::{
+    DownloadClientSettingsResource, IndexerConfigResource, IndexerSettingsResource,
+};
 pub use command_resource::{
     CommandRequest, CommandRequestError, CommandResource, sort_for_listing,
 };
@@ -81,6 +84,7 @@ pub use manual_import_resource::{
     ImportRejectionResource, ManualImportReprocessRequest, ManualImportResource,
 };
 pub use media_management_settings_resource::MediaManagementSettingsResource;
+pub use movie_release_resource::MovieReleaseResource;
 pub use movie_resource::{
     AddMovieOptions, AlternativeTitleResource, MovieCollectionResource, MovieRequest,
     MovieResource, MovieStatisticsResource, parse_minimum_availability,

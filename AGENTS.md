@@ -135,7 +135,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/movie_search/`: Radarr's release decisions (D133):
     `movie_languages.rs` (`AggregateLanguages`), `movie_specs.rs` (the
     specifications without download state), `movie_decision.rs` (a
-    decision per release, Radarr's ordering).
+    decision per release, Radarr's ordering), `movie_release_search.rs`
+    (a movie's judge from the library, its interactive search; D134).
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
     `failed.rs` (failing a download: blocklist, history, redownload; D26),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
@@ -255,7 +256,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     D44), `import_list_provider.rs` (import lists as providers; D45),
     `import_list_exclusion_routes.rs` (D46),
     `import_list_settings_routes.rs` (`/api/v5/settings/importlist`; D47),
-    `client_settings_routes.rs` (`/settings/indexer`, `/settings/downloadclient`; D53),
+    `client_settings_routes.rs` (`/settings/indexer`, `/settings/downloadclient`; D53;
+    Radarr's `/api/v3/config/indexer`, D134),
     `media_management_routes.rs` (`/settings/mediamanagement`; D54),
     `ui_settings_routes.rs` (`/settings/ui`; D55),
     `general_settings_routes.rs` (`/settings/general`; D56),
@@ -272,6 +274,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (formats and scores for history and queue resources),
     `movie_routes.rs` and `radarr_routes.rs` (Radarr's `/api/v3`: movies,
     status, root folders, tags, qualities; D101),
+    `movie_release_routes.rs` (Radarr's `GET /api/v3/release`; D134),
     `movie_release_profile_routes.rs` (Radarr's release profiles; the
     custom format and delay profile routes serve both libraries; D104,
     D105),

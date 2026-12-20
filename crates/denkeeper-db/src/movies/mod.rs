@@ -10,8 +10,9 @@ mod movie_release_profile;
 
 pub use movie::{
     MovieMetadata, MovieRow, MovieSettings, MovieTranslation, NewMovie, alternative_titles,
-    delete_movie, insert_movie, movie, movie_by_slug, movie_by_tmdb_id, movies, set_movie_status,
-    translations, update_movie_metadata, update_movie_settings,
+    delete_movie, insert_movie, movie, movie_by_slug, movie_by_tmdb_id, movies,
+    set_movie_last_search_time, set_movie_status, translations, update_movie_metadata,
+    update_movie_settings,
 };
 pub use movie_delay_profile::{
     delete_movie_delay_profile, insert_movie_delay_profile, movie_delay_profile,

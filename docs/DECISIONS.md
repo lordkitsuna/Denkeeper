@@ -3056,3 +3056,54 @@ Step 17g1: the pure half of Radarr's `DownloadDecisionMaker`, in
   preferring indexer flags) are inputs with Radarr's defaults until
   `/api/v3/config/indexer` stores them (17g2). The indexers' own
   languages reach the aggregation once movie searches read them (17g2).
+
+## D134. Searching for a movie (2026-12-20)
+Step 17g2: Radarr's movie searches over the movie copies of the indexers.
+- denkeeper-indexers reads Radarr's `movie-search` caps
+  (`movie_search_parameters`, its own aggregate-id flag and text search
+  engine, Radarr's defaults) and builds Radarr's requests:
+  `movie_search_requests` (TMDB and IMDb ids together when the indexer
+  lists its movie parameters, else TMDB first; then a tier of
+  `t=search&q=title year` per scene title, the year left out with
+  `removeYear`) and `movie_recent_requests` (`t=movie`, else plain search,
+  for 17g4). `Indexer::new_for(Library::Movies, ..)` reads a movie copy's
+  settings with the movies' defaults; the cache builds movie copies with
+  it, and testing a movie copy uses it too.
+- Feeds give each item's `tmdbid`, and its languages a second time as
+  Radarr reads them (its ISO table and ids). Indexer flags stay in
+  Sonarr's numbering on `ReleaseInfo`; `IndexerFlags::radarr_bits` gives
+  Radarr's (internal 32, scene 128, the freeleech grades 256 and 512,
+  nuked 2048; Sonarr's subtitles flag has no Radarr bit), which movie
+  custom formats, required flags and flag ranking read. 17g1 read
+  Sonarr's bits there; fixed.
+- `multiLanguages` is no longer shared between linked indexer copies
+  (D129): Sonarr's and Radarr's language ids differ from 26 on (26 is
+  Arabic in one, Hindi in the other), so a synced list meant other
+  languages in the other library. Each copy keeps its own.
+- `/api/v3/config/indexer` is Radarr's resource over the same
+  `indexer_config` row: the shared options (minimum age, retention,
+  maximum size, RSS interval, saved for the shows too) and Radarr's own
+  (availability delay, preferring indexer flags, hardcoded subtitles and
+  allowed subtitle tags), migration 61 with Radarr's defaults. The
+  Indexers > Options page edits it, the movies' options as their own
+  group. The propers setting and the free space check read the shared
+  media management settings until the movies have their own.
+- `GET /api/v3/release?movieId=` is Radarr's `MovieSearch`: the movie's
+  judge loaded (profile with its definitions' sizes, movie formats,
+  delay and release profiles, free space at the movie's folder; no
+  movie file until movie imports), its scene titles (title, original
+  title, translations in the profile's wanted languages, Radarr's
+  `GetAcceptableLanguages`), the movie indexers with interactive search
+  and a tag in common (or none), backing-off ones left out. A release
+  whose ids point to another library movie is judged as that movie (and
+  rejected as the wrong one), as Radarr's `Map`; several fitting is
+  Radarr's "Unexpected error processing release". Decisions are
+  deduplicated by guid (fewest rejections, then indexer priority) and
+  ordered by Radarr's comparer; the movie's last search time is set when
+  an indexer was asked. Without `movieId` Radarr lists the RSS feeds:
+  that comes with the movies' RSS sync (17g4) and is a 400 until then.
+- The resource is Radarr's flat `ReleaseResource`; `history` is left out
+  until movie history exists (17g3). Results stay in the release cache
+  beside the shows' for 30 minutes, for grabbing in 17g3. The movie page
+  has Interactive Search, the shows' page without the grab column.
+

@@ -1006,8 +1006,8 @@ its own PR, in this order:
     releases, movie profiles through the shared upgrade rules, Radarr's
     language aggregation, its specifications that need no download state
     and its release ordering. Pure, with Radarr's test cases.
-  - 17g2: movie searches: Radarr's indexer requests, interactive search
-    (`GET /api/v3/release`), the release cache, the movie page's
+  - 17g2 (D134): movie searches: Radarr's indexer requests, interactive
+    search (`GET /api/v3/release`), the release cache, the movie page's
     Interactive Search; Radarr's movie indexer settings.
   - 17g3: grabbing movies: downloads, history, blocklist and pending
     releases for movies; `POST /api/v3/release` and push; the queue,

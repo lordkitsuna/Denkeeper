@@ -63,6 +63,8 @@ pub fn release_from_json(value: &Value) -> Option<ReleaseInfo> {
             .collect(),
         tvdb_id: int("tvdbId").unwrap_or(0),
         tvrage_id: int("tvRageId").unwrap_or(0),
+        tmdb_id: 0,
+        movie_languages: Vec::new(),
         imdb_id: text("imdbId"),
         indexer_flags: IndexerFlags(int("indexerFlags").unwrap_or(0)),
         protocol: match value["protocol"].as_str()? {
@@ -294,6 +296,8 @@ mod tests {
             languages: vec![Language::ENGLISH],
             tvdb_id: 5,
             tvrage_id: 0,
+            tmdb_id: 0,
+            movie_languages: Vec::new(),
             imdb_id: Some("tt1".to_owned()),
             indexer_flags: IndexerFlags(9),
             protocol: DownloadProtocol::Torrent,
