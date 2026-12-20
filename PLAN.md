@@ -981,8 +981,10 @@ its own PR, in this order:
     release group, hashes, hardcoded subs.
   - 17e3 (D126): Radarr's languages and language parser (and the language
     half of `ParserFixture.should_not_parse_wrong_language_in_title`).
-  - 17e4: matching a parsed release to a movie (stored clean titles
-    switch to `clean_movie_title`).
+  - 17e4a (D127): movie translations kept, stored clean titles switch to
+    `clean_movie_title`.
+  - 17e4b: matching a parsed release to a movie (Radarr's
+    `ParsingService` and `FindByTitle`).
 - 17f: indexers, download clients and connections for both libraries
   (owner): one entry in the UI with a checkbox per library; stored as a
   linked copy per library so each API shows an exact record, the shared

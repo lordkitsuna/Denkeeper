@@ -37,7 +37,13 @@ fn details(title: &str) -> Value {
             {"type": 4, "release_date": "2021-04-20T00:00:00.000Z", "certification": ""}
         ]}]},
         "videos": {"results": [{"key": "trailer1", "site": "YouTube", "type": "Trailer", "official": true}]},
-        "keywords": {"keywords": [{"id": 1, "name": "heist"}]}
+        "keywords": {"keywords": [{"id": 1, "name": "heist"}]},
+        "translations": {"translations": [
+            {"iso_639_1": "pt", "iso_3166_1": "BR", "data": {"title": "O Último Golpe", "overview": "Um último trabalho."}},
+            {"iso_639_1": "de", "iso_3166_1": "AT", "data": {"title": "Der letzte Coup", "overview": ""}},
+            {"iso_639_1": "xx", "iso_3166_1": "XX", "data": {"title": "Ein Coup", "overview": ""}},
+            {"iso_639_1": "fr", "iso_3166_1": "FR", "data": {"title": "", "overview": "Un dernier coup."}}
+        ]}
     })
 }
 
@@ -130,6 +136,24 @@ async fn movies_are_looked_up_added_and_refreshed(pool: PgPool) {
     assert_eq!(refreshed.path, "/movies/Possible Heist (2021)");
     assert!(refreshed.last_refreshed.is_some());
     assert_eq!(refreshed.youtube_trailer_id.as_deref(), Some("trailer1"));
+    // Radarr's CleanMovieTitle, and the translations with Radarr's
+    // language ids: Portuguese (Brazil) by country, German by language
+    // alone, Unknown for a code Radarr lacks; none without a title (D127).
+    assert_eq!(refreshed.clean_title, "possibleheistredux");
+    let translated: Vec<(String, String, i32)> = movies::translations(&pool, &[id])
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, t)| (t.title, t.clean_title, t.language_id))
+        .collect();
+    assert_eq!(
+        translated,
+        [
+            ("Ein Coup".to_owned(), "eincoup".to_owned(), 0),
+            ("Der letzte Coup".to_owned(), "derletztecoup".to_owned(), 4),
+            ("O Último Golpe".to_owned(), "oultimogolpe".to_owned(), 30),
+        ]
+    );
 
     // Gone from TMDB: kept, marked deleted.
     fake.forget(&format!("/movie/{MOVIE}"));
@@ -141,6 +165,7 @@ async fn movies_are_looked_up_added_and_refreshed(pool: PgPool) {
         Err(MovieRefreshError::MissingMovie(_))
     ));
     assert!(movies::delete_movie(&pool, id).await.unwrap());
+    assert!(movies::translations(&pool, &[id]).await.unwrap().is_empty());
     assert!(
         movies::alternative_titles(&pool, &[id])
             .await

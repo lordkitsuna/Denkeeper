@@ -242,8 +242,8 @@ pub struct FindResults {
     pub movie_results: Vec<MovieSearchResult>,
 }
 
-/// `GET /movie/{id}?append_to_response=alternative_titles,release_dates,videos,keywords`
-/// (D99).
+/// `GET /movie/{id}?append_to_response=alternative_titles,release_dates,videos,keywords,translations`
+/// (D99, D127).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct MovieDetails {
     pub id: i64,
@@ -293,6 +293,36 @@ pub struct MovieDetails {
     /// Present when requested through `append_to_response`.
     #[serde(default)]
     pub keywords: Option<Keywords>,
+    /// Present when requested through `append_to_response`.
+    #[serde(default)]
+    pub translations: Option<Translations>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Translations {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub translations: Vec<Translation>,
+}
+
+/// One of TMDB's translations: a language (`pt`) in a country (`BR`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Translation {
+    #[serde(default)]
+    pub iso_639_1: Option<String>,
+    #[serde(default)]
+    pub iso_3166_1: Option<String>,
+    #[serde(default)]
+    pub data: Option<TranslationData>,
+}
+
+/// Often holds only some fields: a title may be empty where the overview
+/// is translated.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TranslationData {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub overview: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

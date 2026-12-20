@@ -575,6 +575,7 @@ dependencies = [
  "chrono",
  "denkeeper-db",
  "denkeeper-http",
+ "denkeeper-parser",
  "reqwest",
  "rustls",
  "serde",

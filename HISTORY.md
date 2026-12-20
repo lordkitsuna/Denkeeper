@@ -1655,3 +1655,15 @@ denkeeper-parser; `ParsedMovieInfo.languages`, filled by
 `corpus/radarr/` and run by `tests/movie_language_parser.rs` (all 250
 cases pass); `should_not_parse_wrong_language_in_title` now asserts the
 languages, so DIFFERENCES.md no longer lists it as waiting.
+
+## 2026-12-19: Movie translations and Radarr's clean titles
+Step 17e4a (D127): migration 57 (`movie_translations`, and one queued
+`RefreshMovie` when there are movies), `MovieTranslation` with
+`movies::translations` and the refresh writing them, TMDB's
+`translations` in the movie details, and `CleanMovieTitle` for every
+stored movie clean title (denkeeper-metadata now depends on
+denkeeper-parser). The movies db test checks the clean title and the
+translations' languages (by country, by language, Unknown, none without
+a title). Migration 57 was also run by hand on a copy of the owner's
+real library with one movie added (the refresh queued) and on the
+library as it is (nothing queued).

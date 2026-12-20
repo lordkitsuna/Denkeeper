@@ -415,7 +415,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     loads what matching reads (D21); `wanted.rs` the Wanted lists' pages
     (filtered, sorted and paged in SQL); `calendar.rs` episodes airing in a window.
   - `src/movies/`: the movie library (D98, D99): `movie.rs` (movie rows,
-    tags, alternative titles), `movie_quality.rs` (movie quality
+    tags, alternative titles, translations; D127), `movie_quality.rs` (movie quality
     definitions and profiles; D100).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).

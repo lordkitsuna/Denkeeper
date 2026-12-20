@@ -896,6 +896,26 @@ group replaced by `RlsGrp`.
   (51) are converted into `corpus/radarr/` and all run; `ParserFixture`'s
   `should_not_parse_wrong_language_in_title` now checks its languages.
 
+## D127. Movie translations and Radarr's clean titles (2026-12-19)
+Step 17e4a, ahead of matching releases to movies (17e4b), which needs
+both. Ends D99's "not kept: translations" and its clean-title
+approximation.
+- Clean titles of movies, their original titles, alternative titles and
+  translations are Radarr's `CleanMovieTitle` (D107), not the shows'
+  form. Only the program computes it, so migration 57 queues one
+  `RefreshMovie` of every movie (with the flags it is registered with)
+  when there are movies; the refresh stores the new forms and the
+  translations. Until it has run, stored forms are the old ones.
+- Translations come from TMDB (`append_to_response=translations`) into
+  `movie_translations` (migration 57), replaced on each refresh as the
+  TMDB alternative titles are. Radarr's metadata server gives a language
+  code that its `MapTranslation` looks up in its ISO table; TMDB gives a
+  language and a country, so the lookup tries `pt-br` first (Portuguese
+  (Brazil), Spanish (Latino)) and then the language alone (`de-at` is
+  German); a code Radarr's table lacks is stored as Unknown (0), where
+  Radarr stores none. TMDB lists translations of the overview only with
+  an empty title; those are left out, as they can't match a release.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

@@ -44,6 +44,19 @@ pub struct MovieMetadata {
     pub collection_title: Option<String>,
     /// TMDB's titles in other countries, with their clean forms.
     pub alternative_titles: Vec<(String, String)>,
+    /// TMDB's titles in other languages (D127).
+    pub translations: Vec<MovieTranslation>,
+}
+
+/// Radarr's `MovieTranslation`: a title, and its overview, in a language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovieTranslation {
+    pub title: String,
+    /// `CleanMovieTitle` of the title; never empty.
+    pub clean_title: String,
+    pub overview: Option<String>,
+    /// A Radarr language id; 0 (Unknown) for codes its table lacks.
+    pub language_id: i32,
 }
 
 /// A movie being added.
@@ -225,7 +238,81 @@ async fn write_metadata(
     )
     .execute(&mut *connection)
     .await?;
+    write_translations(connection, movie_id, &meta.translations).await?;
     Ok(true)
+}
+
+/// The translations of these movies, by movie id then language and title.
+///
+/// # Errors
+/// The database's.
+pub async fn translations(
+    pool: &PgPool,
+    movie_ids: &[i32],
+) -> Result<Vec<(i32, MovieTranslation)>, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT movie_id, title, clean_title, overview, language_id
+        FROM movie_translations WHERE movie_id = ANY($1)
+        ORDER BY movie_id, language_id, title
+        "#,
+        movie_ids,
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.movie_id,
+                MovieTranslation {
+                    title: row.title,
+                    clean_title: row.clean_title,
+                    overview: row.overview,
+                    language_id: row.language_id,
+                },
+            )
+        })
+        .collect())
+}
+
+/// Replaces the movie's translations with `translations` (D127).
+async fn write_translations(
+    connection: &mut PgConnection,
+    movie_id: i32,
+    translations: &[MovieTranslation],
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "DELETE FROM movie_translations WHERE movie_id = $1",
+        movie_id
+    )
+    .execute(&mut *connection)
+    .await?;
+    let titles: Vec<&str> = translations.iter().map(|t| t.title.as_str()).collect();
+    let clean: Vec<&str> = translations
+        .iter()
+        .map(|t| t.clean_title.as_str())
+        .collect();
+    let overviews: Vec<Option<&str>> = translations.iter().map(|t| t.overview.as_deref()).collect();
+    let languages: Vec<i32> = translations.iter().map(|t| t.language_id).collect();
+    sqlx::query!(
+        r#"
+        INSERT INTO movie_translations (movie_id, title, clean_title, overview, language_id)
+        SELECT $1, title, clean, overview, language
+        FROM unnest($2::text[], $3::text[], $4::text[], $5::int[])
+            AS t (title, clean, overview, language)
+        WHERE title <> '' AND clean <> ''
+        ON CONFLICT (movie_id, language_id, clean_title) DO NOTHING
+        "#,
+        movie_id,
+        &titles as &[&str],
+        &clean as &[&str],
+        &overviews as &[Option<&str>],
+        &languages,
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
 }
 
 macro_rules! movie_rows {

@@ -3,11 +3,13 @@
 //! reads TMDB), the movie lookup and the movie refresh.
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeZone, Utc};
-use denkeeper_db::movies::{self, MovieMetadata};
+use denkeeper_db::movies::{self, MovieMetadata, MovieTranslation};
 use denkeeper_db::sqlx::{self, PgPool};
+use denkeeper_parser::movie_language::{MovieIsoLanguage, MovieLanguage};
+use denkeeper_parser::movie_title_parser::clean_movie_title;
 use serde_json::{Value, json};
 
-use crate::refresh::{IMAGE_BASE, clean_title};
+use crate::refresh::IMAGE_BASE;
 use crate::title_slug;
 use crate::tmdb::models::{MovieDetails, MovieSearchResult, ReleaseDate};
 use crate::tmdb::{TmdbClient, TmdbError};
@@ -122,9 +124,9 @@ pub fn movie_metadata(
         .flat_map(|titles| &titles.titles)
         .filter_map(|found| found.title.clone())
     {
-        let clean = clean_title(&found);
+        let clean = clean_movie_title(&found);
         if !clean.is_empty()
-            && clean != clean_title(&title)
+            && clean != clean_movie_title(&title)
             && !alternative_titles.iter().any(|(_, seen)| *seen == clean)
         {
             alternative_titles.push((found, clean));
@@ -134,8 +136,8 @@ pub fn movie_metadata(
         tmdb_id: i32::try_from(details.id).unwrap_or_default(),
         imdb_id: details.imdb_id.clone().filter(|id| !id.is_empty()),
         sort_title: sort_title(&title, details.id),
-        clean_title: clean_title(&title),
-        clean_original_title: original_title.as_deref().map(clean_title),
+        clean_title: clean_movie_title(&title),
+        clean_original_title: original_title.as_deref().map(clean_movie_title),
         original_title,
         status: status(in_cinemas, digital_release, physical_release, now).to_owned(),
         overview: details.overview.clone().filter(|text| !text.is_empty()),
@@ -181,7 +183,50 @@ pub fn movie_metadata(
             .and_then(|collection| collection.name.clone()),
         title,
         alternative_titles,
+        translations: translations(details),
     }
+}
+
+/// Radarr's `MapTranslation` over TMDB's translations (D127). The language
+/// is Radarr's ISO table's entry for language and country (`pt-br`) where
+/// it has one, else for the language alone; Unknown when neither. A
+/// translation without a title can't match a release, so it is left out.
+fn translations(details: &MovieDetails) -> Vec<MovieTranslation> {
+    details
+        .translations
+        .iter()
+        .flat_map(|translations| &translations.translations)
+        .filter_map(|translation| {
+            let data = translation.data.as_ref()?;
+            let title = data
+                .title
+                .clone()
+                .filter(|title| !title.trim().is_empty())?;
+            let clean_title = clean_movie_title(&title);
+            if clean_title.is_empty() {
+                return None;
+            }
+            let code = translation
+                .iso_639_1
+                .as_deref()
+                .unwrap_or_default()
+                .to_lowercase();
+            let country = translation
+                .iso_3166_1
+                .as_deref()
+                .unwrap_or_default()
+                .to_lowercase();
+            let language = MovieIsoLanguage::find(&format!("{code}-{country}"))
+                .or_else(|| MovieIsoLanguage::find(&code))
+                .map_or(MovieLanguage::UNKNOWN, |iso| iso.language);
+            Some(MovieTranslation {
+                title,
+                clean_title,
+                overview: data.overview.clone().filter(|text| !text.is_empty()),
+                language_id: language.id,
+            })
+        })
+        .collect()
 }
 
 /// Upstream's status rule (`MapMovie`).
@@ -434,8 +479,8 @@ fn search_metadata(result: &MovieSearchResult, now: DateTime<Utc>) -> MovieMetad
     MovieMetadata {
         tmdb_id: i32::try_from(result.id).unwrap_or_default(),
         sort_title: sort_title(&title, result.id),
-        clean_title: clean_title(&title),
-        clean_original_title: original_title.as_deref().map(clean_title),
+        clean_title: clean_movie_title(&title),
+        clean_original_title: original_title.as_deref().map(clean_movie_title),
         original_title,
         status: status(in_cinemas, None, None, now).to_owned(),
         overview: result.overview.clone().filter(|text| !text.is_empty()),
