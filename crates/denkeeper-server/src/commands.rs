@@ -466,7 +466,13 @@ async fn refresh_movies(
         } else if let Ok(Some(movie)) = denkeeper_db::movies::movie(pool, *id).await {
             // Radarr's `MediaCoverService` on `MovieUpdatedEvent` (D147).
             let root = crate::media_cover::movie_root(&crate::media_cover::root_folder());
-            crate::media_cover::ensure_covers(tmdb, &root, *id, &movie.images).await;
+            let written = crate::media_cover::ensure_covers(tmdb, &root, *id, &movie.images).await;
+            // Radarr's `CreateAfterMediaCoverUpdate` (D149).
+            if written > 0
+                && let Err(error) = crate::metadata_files::write_movie_images(pool, *id).await
+            {
+                tracing::warn!(movie_id = id, %error, "movie metadata images not written");
+            }
         }
         // Radarr's `RescanMovie` after each refresh, by the setting (D144).
         let rescan = arguments.is_new_movie

@@ -488,6 +488,8 @@ impl Placement<'_> {
         let old_path = old.as_ref().map(|old| movie_path.join(&old.relative_path));
         let old_relative = old.map(|old| old.relative_path).unwrap_or_default();
         let extras_folder = movie_path.clone();
+        // Radarr's `MovieFolderCreatedEvent`: the import made the folder.
+        let made_movie_folder = made_folders.contains(&movie_path);
         let finished = tokio::task::spawn_blocking(move || {
             // Radarr's `UpgradeMovieFile`: the old file to the recycle bin
             // first (D54), so one of the same name isn't lost.
@@ -530,6 +532,13 @@ impl Placement<'_> {
         };
         if let Err(error) = crate::import::movie_extras::import_movie_extras(pool, extras).await {
             tracing::warn!(%error, "movie extra files not recorded");
+        }
+        // Radarr's `MetadataService.CreateAfterMovieImport` (D149).
+        if let Err(error) =
+            crate::metadata_files::write_imported_movie(pool, movie.id, file_id, made_movie_folder)
+                .await
+        {
+            tracing::warn!(%error, "movie metadata files not written");
         }
         Ok(Ok(file_id))
     }

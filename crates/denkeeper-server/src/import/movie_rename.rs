@@ -193,6 +193,10 @@ pub async fn rename_movie_files(
             pool, &root, file.id, &new_path,
         )
         .await?;
+        crate::metadata_files::move_movie_metadata_after_rename(
+            pool, &root, movie_id, file.id, &new_path,
+        )
+        .await?;
         renamed += 1;
     }
     if renamed > 0 {

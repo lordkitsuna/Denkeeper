@@ -88,7 +88,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/metadata_files/`: the Kodi (XBMC) / Emby consumer's NFOs and
     images in series folders (`kodi.rs` renders, `writer.rs` writes and
     tracks them in `extra_files`; D71), and the Roksbox, WDTV and Plex
-    consumers' files (`other_consumers.rs`; D91).
+    consumers' files (`other_consumers.rs`; D91); Radarr's Kodi movie
+    files (`movie_kodi.rs` renders, `movie_writer.rs` writes and tracks
+    them in `movie_extra_files`; D149).
   - `src/upstream_hash.rs`: upstream's `GetHashInt31` ids.
   - `src/auto_tagging/`: auto tagging (D122): `rules.rs` (upstream's
     conditions, validators, `GetTagChanges`), `apply.rs` (the rules on

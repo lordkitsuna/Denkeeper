@@ -3516,3 +3516,32 @@ Step 17h4b2. Radarr's `Extras/Metadata` consumers' settings and
   its own; there is still nothing to add or remove.
 - Radarr's `/api/v3/config/metadata` (the certification country) comes
   with 17i. Writing the movies' files comes in 17h4b3.
+
+## D149. Kodi's movie files (2026-12-20)
+Step 17h4b3. Radarr's `MetadataService` and `XbmcMetadata` for movies.
+- The movies' Kodi (XBMC) / Emby consumer writes Radarr's NFO (the
+  file's name with `.nfo`, or `movie.nfo` with Use Movie NFO) and copies
+  the kept covers (D147) as `poster.jpg` and `fanart.jpg`. Both are rows
+  of `movie_extra_files` with `kind = 'metadata'`, consumer
+  `XbmcMetadata` and type `MovieMetadata` or `MovieImage`; an NFO keeps
+  its SHA-256 and isn't rewritten while it says the same.
+- When, as Radarr: a scan (`RescanMovie`, and so a refresh's) writes
+  the images and each file's NFO after forgetting rows whose file is
+  gone; an import writes the file's NFO, and the images when it made the
+  folder; a refresh that fetched covers writes missing images; a rename
+  moves the NFO with its file. Images are written only when missing.
+- The NFO's title and plot come from the translation in the setting's
+  language (Original: the movie's own), else the movie's. `sorttitle`
+  is Sonarr's `normalize_title`: Radarr's `NormalizeTitle` differs only
+  by a pass removing characters the punctuation pass already removed.
+  A watched mark in the existing NFO is kept.
+- Radarr writes `<fileinfo>` and the actors only for a file with media
+  info. Denkeeper reads no media info yet, so there is no `<fileinfo>`
+  and the actors (cast with a character, with headshots) are always
+  written.
+- Radarr records an image it couldn't fetch too; here an image gets a
+  row only once it is in the folder, so the next scan tries again.
+- A release's own extra standing where a metadata file goes is moved
+  aside as `…-orig`, as Radarr's `OtherExtraFileRenamer`.
+- Emby (Legacy), Roksbox and WDTV, and metadata files already in a
+  folder (Radarr's `ExistingMetadataImporter`), come in 17h4b4.

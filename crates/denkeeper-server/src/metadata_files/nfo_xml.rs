@@ -42,8 +42,17 @@ impl NfoXml {
     }
 
     pub(crate) fn open(&mut self, name: &str) {
+        self.open_with(name, &[]);
+    }
+
+    /// An element to put others in, with attributes.
+    pub(crate) fn open_with(&mut self, name: &str, attributes: &[(&str, &str)]) {
         self.indent();
-        let _ = write!(self.out, "<{name}>");
+        let _ = write!(self.out, "<{name}");
+        for (key, value) in attributes {
+            let _ = write!(self.out, " {key}=\"{}\"", escape(value, true));
+        }
+        self.out.push('>');
         self.depth += 1;
     }
 

@@ -1920,3 +1920,14 @@ fields and Emby (Legacy)'s deprecation message; Settings > Metadata
 lists and edits both libraries' consumers. Tests: Radarr's schema,
 seeded consumers, a save, the libraries kept apart; the movies' Kodi
 edited from the page.
+
+## 2026-12-20: Kodi's movie files
+Step 17h4b3 (D149). denkeeper-server: `metadata_files/movie_kodi.rs`
+renders Radarr's movie NFO (ratings, thumbs, ids, collection, tags,
+credits, director, actors) and names its files; `movie_writer.rs`
+writes the NFO and copies the kept poster and fanart into the movie
+folder, tracked in `movie_extra_files` by hash, after scans, imports
+and refreshes, and moves the NFO on renames. `NfoXml` opens elements
+with attributes. Tests: the NFO as Radarr writes it, URL-only and empty
+NFOs, names and settings; through the API: off then on, a scan, an
+unchanged NFO kept, a rename and a file deletion.

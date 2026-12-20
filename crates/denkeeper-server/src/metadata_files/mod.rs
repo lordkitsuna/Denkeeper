@@ -1,10 +1,16 @@
 //! Metadata files for media servers (upstream's `Extras/Metadata`; D71):
 //! the Kodi (XBMC) / Emby consumer's NFOs and images in series folders, and
-//! the Roksbox, WDTV and Plex consumers' files (D91).
+//! the Roksbox, WDTV and Plex consumers' files (D91); Radarr's Kodi files
+//! in movie folders (D149).
 
 pub mod kodi;
+pub mod movie_kodi;
+mod movie_writer;
 mod nfo_xml;
 pub mod other_consumers;
 mod writer;
 
+pub use movie_writer::{
+    move_movie_metadata_after_rename, write_imported_movie, write_movie, write_movie_images,
+};
 pub use writer::{move_after_rename, write_imported, write_series};

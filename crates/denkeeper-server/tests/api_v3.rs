@@ -3168,6 +3168,170 @@ async fn credits_and_covers_come_with_a_refresh(pool: PgPool) {
     assert_eq!(credits.body, json!([]));
 }
 
+/// The movies' Kodi consumer writes Radarr's NFO and images (D149).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn kodi_files_are_written_for_movies(pool: PgPool) {
+    // Movie ids no other test's covers use: the covers folder is shared.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 81000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let covers = tempfile::tempdir().unwrap().keep();
+    denkeeper_server::media_cover::use_root(covers);
+    let tmdb = FakeTmdb::start().await;
+    let mut details = movie_details();
+    details["credits"] = json!({
+        "cast": [{"id": 930_001, "credit_id": "c-lead", "name": "Ada Example",
+                  "character": "The Planner", "order": 0}],
+        "crew": [{"id": 930_004, "credit_id": "c-director", "name": "Cy Example",
+                  "department": "Directing", "job": "Director"}]
+    });
+    tmdb.serve(&format!("/movie/{MOVIE}"), details);
+    for size in ["original", "w342", "w185"] {
+        tmdb.serve(&format!("/t/p/{size}/poster.jpg"), json!("poster bytes"));
+    }
+    let client = tmdb_client(&tmdb);
+    let app = app(pool.clone(), Some(client.clone()));
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "addOptions": {"searchForMovie": false}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = added.body["id"].as_i64().unwrap();
+    let folder = std::path::PathBuf::from(added.body["path"].as_str().unwrap());
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("Possible.Heist.2021.1080p.BluRay.x264-GRP.mkv"),
+        vec![7_u8; 2048],
+    )
+    .unwrap();
+    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let run = |name: &'static str, body: Value| {
+        let registry = &registry;
+        async move {
+            registry
+                .get(name)
+                .unwrap()
+                .start(command(name, body))
+                .await
+                .unwrap()
+        }
+    };
+    let nfo = folder.join("Possible.Heist.2021.1080p.BluRay.x264-GRP.nfo");
+
+    // Off: a refresh and its scan write nothing.
+    run(
+        "RefreshMovie",
+        json!({"movieIds": [movie_id], "isNewMovie": true}),
+    )
+    .await;
+    assert!(!nfo.exists() && !folder.join("poster.jpg").exists());
+
+    sqlx::query(
+        "UPDATE metadata_consumers SET enable = true
+         WHERE library = 'movies' AND implementation = 'XbmcMetadata'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    run("RescanMovie", json!({"movieId": movie_id})).await;
+    let text = std::fs::read_to_string(&nfo).unwrap();
+    assert!(text.contains("<title>Possible Heist</title>"), "{text}");
+    assert!(text.contains("<director>Cy Example</director>"), "{text}");
+    assert!(text.contains("<role>The Planner</role>"), "{text}");
+    assert!(text.contains("<mpaa>PG-13</mpaa>"), "{text}");
+    assert_eq!(
+        std::fs::read(folder.join("poster.jpg")).unwrap(),
+        br#""poster bytes""#,
+        "the kept cover, copied"
+    );
+    let listed = send(
+        &app,
+        "GET",
+        &format!("/api/v3/extrafile?movieId={movie_id}"),
+        None,
+    )
+    .await;
+    let metadata: Vec<&str> = listed
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|extra| extra["type"] == "metadata")
+        .map(|extra| extra["relativePath"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        metadata,
+        [
+            "Possible.Heist.2021.1080p.BluRay.x264-GRP.nfo",
+            "poster.jpg"
+        ],
+        "{}",
+        listed.body
+    );
+
+    // Unchanged: a second scan leaves the NFO as it is; a watched mark is
+    // kept when it is rewritten.
+    std::fs::write(
+        &nfo,
+        text.replace("<watched>false</watched>", "<watched>true</watched>"),
+    )
+    .unwrap();
+    run("RescanMovie", json!({"movieId": movie_id})).await;
+    assert!(
+        std::fs::read_to_string(&nfo)
+            .unwrap()
+            .contains("<watched>true</watched>"),
+        "same hash: not rewritten"
+    );
+
+    // A rename takes the NFO along.
+    sqlx::query(
+        "UPDATE movie_naming_config SET rename_movies = true,
+                standard_movie_format = '{Movie Title}'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    run("RenameMovie", json!({"movieIds": [movie_id]})).await;
+    let renamed = folder.join("Possible Heist.nfo");
+    assert!(renamed.exists() && !nfo.exists());
+    assert!(folder.join("Possible Heist.mkv").exists());
+
+    // Deleting the file recycles its NFO; the images stay.
+    let file_id = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None)
+        .await
+        .body["movieFile"]["id"]
+        .as_i64()
+        .unwrap();
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/moviefile/{file_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
+    assert!(!renamed.exists());
+    assert!(folder.join("poster.jpg").exists());
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     let spec = Spec::load();
