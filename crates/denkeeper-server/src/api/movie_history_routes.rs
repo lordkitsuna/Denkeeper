@@ -1,6 +1,6 @@
 //! Radarr's `/api/v3/history` (`HistoryController`; D136): paged, since a
 //! date and per movie, with each row's custom formats in its movie's
-//! profile. Marking a grab failed comes with failed movie downloads (17g4).
+//! profile; marking a row failed (D139).
 
 use std::collections::HashMap;
 
@@ -295,4 +295,41 @@ async fn resources(
             }
         })
         .collect())
+}
+
+/// `POST /api/v3/history/failed/{id}` (Radarr's `MarkAsFailed(historyId)`):
+/// the row's release blocklisted, a `downloadFailed` row, and a search for
+/// a replacement when the settings say so; a download of it still in the
+/// queue leaves it as failed but stays in its client. 200 with `{}`; 404
+/// for an unknown id.
+pub async fn mark_failed(
+    State(api): State<ApiState>,
+    axum::extract::Path(id): axum::extract::Path<i32>,
+) -> Result<Json<Value>, ApiError> {
+    let event = movies::movie_history_entry(&api.pool, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let failed_row = match event.download_id.as_deref() {
+        Some(download_id) if !download_id.trim().is_empty() => {
+            denkeeper_db::downloads::movie_queue_downloads(&api.pool)
+                .await?
+                .into_iter()
+                .find(|row| row.view.download_id.eq_ignore_ascii_case(download_id))
+                .map(|row| row.id)
+        }
+        _ => None,
+    };
+    crate::downloads::movie_failed::mark_movie_failed(
+        &api.pool,
+        &crate::downloads::movie_failed::FailedMovieDownload {
+            event: &event,
+            tracked: None,
+            failed_row,
+            message: "Manually marked as failed".to_owned(),
+            skip_redownload: false,
+            remove_from_client: false,
+        },
+    )
+    .await?;
+    Ok(Json(json!({})))
 }

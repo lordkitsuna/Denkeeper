@@ -1,8 +1,8 @@
 //! A movie client's poll (Radarr's `DownloadMonitoringService` with
 //! `TrackedDownloadService.TrackDownload`; D138): what the client holds,
 //! matched to movies and checked as Radarr checks it, written to
-//! `tracked_downloads`. Failed downloads and imports are handled later
-//! (17g4, 17h); their rows wait in `failedPending` and `importPending`.
+//! `tracked_downloads`; failed ones are then failed (D139). Imports come
+//! with 17h; their rows wait in `importPending`.
 
 use denkeeper_db::downloads::{self, ClientView, DownloadClientRow, MatchUpdate, TrackedUpdate};
 use denkeeper_db::movies;
@@ -90,6 +90,7 @@ pub(crate) async fn poll_movie_client(
         updates.push(update);
     }
     downloads::apply_poll(pool, client.id, &client.definition.protocol, &updates).await?;
+    crate::downloads::movie_failed::process_failed_movies(pool, client.id).await?;
     record_folders(pool, client.id, &connection).await?;
     Ok(())
 }

@@ -1803,3 +1803,15 @@ state checks and the queue specification's cases; a held push in the
 queue, its status and details; a blackhole download polled, matched to
 its movie and queued apart from the shows'; a push rejected by it.
 
+## 2026-12-20: Failed movie downloads, queue removal and MoviesSearch
+Step 17g4b (D139). denkeeper-db: `movie_history_entry`. denkeeper-server:
+`downloads/movie_failed.rs` (failing a movie download, the poll's
+failed handling), `movie_search/movie_search_commands.rs`
+(`MoviesSearch`), `search_movie` shared with the interactive search,
+`grab_pending_movie`; `DELETE /api/v3/queue/{id}`, `/queue/bulk`,
+`POST /api/v3/queue/grab/{id}`, `/queue/grab/bulk`,
+`POST /api/v3/history/failed/{id}`. Tests: a grabbed download
+blocklisted from the queue, another ignored, a held release grabbed and
+then marked failed from the history (a search pushed), one removed with
+a blocklist, unknown ids, and a MoviesSearch run.
+

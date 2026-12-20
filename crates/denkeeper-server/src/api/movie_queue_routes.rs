@@ -1,32 +1,40 @@
 //! Radarr's `/api/v3/queue` reads (`QueueController`, `QueueStatusController`,
 //! `QueueDetailsController`; D138): the movie clients' downloads not
-//! finished with and the movies' pending releases, the best per movie.
+//! finished with and the movies' pending releases, the best per movie;
+//! removing and grabbing them (`QueueActionController`; D139).
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use axum::Json;
-use axum::extract::{RawQuery, State};
+use axum::body::Bytes;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
 use denkeeper_api::{MovieQueueResource, MovieResource, PagingResource, StatusMessageResource};
-use denkeeper_db::downloads::{self, StatusMessage};
+use denkeeper_db::downloads::{self, StatusMessage, TrackedDownload};
 use denkeeper_db::movies::{self, MoviePendingRelease};
 use denkeeper_db::profiles::DelayProfile;
+use denkeeper_db::sqlx::Connection;
 use denkeeper_parser::movie_language::MovieLanguage;
 use denkeeper_parser::movie_quality_parser::MovieQualityModel;
 use denkeeper_parser::movie_title_parser::parse_movie_title;
 use denkeeper_profiles::Library;
 use denkeeper_profiles::movie_profiles::{as_quality_model, movie_default_definitions};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::movie_history_routes::{RecordedMovies, languages_json};
 use crate::api::movie_release_routes::quality_json;
 use crate::api::query::Query;
+use crate::downloads::movie_failed::{FailedMovieDownload, mark_movie_failed, remove_from};
 use crate::movie_search::movie_decision::Recording;
 use crate::movie_search::movie_languages::{LanguageMovie, release_languages};
+use crate::movie_search::movie_process::grab_pending_movie;
 use crate::movie_search::movie_release_search::history_flags;
+use crate::search::grab::{GrabError, connect};
+use crate::search::pending::GrabNowError;
 use crate::search::pending::release_from_json;
 use crate::upstream_hash::hash_int31;
 
@@ -75,6 +83,8 @@ struct Entry {
     languages: Vec<i32>,
     /// Radarr's bits, for the custom formats.
     indexer_flags: i32,
+    /// A pending release's row.
+    pending_id: Option<i32>,
 }
 
 impl Entry {
@@ -151,6 +161,7 @@ async fn entries(api: &ApiState) -> Result<(Vec<Entry>, RecordedMovies), ApiErro
             quality,
             languages,
             indexer_flags,
+            pending_id: None,
         });
     }
     entries.extend(pending_entries(api, pending, &recorded, now).await?);
@@ -254,6 +265,7 @@ async fn pending_entries(
             quality,
             languages,
             indexer_flags: info.indexer_flags.radarr_bits(),
+            pending_id: Some(release.id),
         };
         let profile = recorded.profile(release.movie_id);
         match best
@@ -591,4 +603,347 @@ pub async fn details(
         .collect();
     let movies = movie_resources(&api, &recorded, include_movie).await?;
     Ok(Json(resources(&selected, &recorded, &movies)))
+}
+
+/// What the removal's query asks (Radarr's `RemoveAction` arguments).
+#[derive(Debug, Clone, Copy)]
+struct Removal {
+    remove_from_client: bool,
+    blocklist: bool,
+    skip_redownload: bool,
+    change_category: bool,
+}
+
+fn removal(query: &Query) -> Result<Removal, ApiError> {
+    Ok(Removal {
+        remove_from_client: query.bool("removeFromClient", true)?,
+        blocklist: query.bool("blocklist", false)?,
+        skip_redownload: query.bool("skipRedownload", false)?,
+        change_category: query.bool("changeCategory", false)?,
+    })
+}
+
+/// A queue id's item: a pending release (Radarr's `FindPendingQueueItem`)
+/// or a tracked download; 404 for neither.
+enum Found {
+    Pending(MoviePendingRelease),
+    Tracked(Box<TrackedDownload>),
+}
+
+async fn find(api: &ApiState, entries: &[Entry], id: i32) -> Result<Found, ApiError> {
+    let entry = entries
+        .iter()
+        .find(|entry| entry.id == id)
+        .ok_or(ApiError::NotFound)?;
+    if let Some(pending_id) = entry.pending_id {
+        return movies::movie_pending_releases(&api.pool)
+            .await?
+            .into_iter()
+            .find(|release| release.id == pending_id)
+            .map(Found::Pending)
+            .ok_or(ApiError::NotFound);
+    }
+    downloads::movie_queue_downloads(&api.pool)
+        .await?
+        .into_iter()
+        .find(|row| row.id == id)
+        .map(|row| Found::Tracked(Box::new(row)))
+        .ok_or(ApiError::NotFound)
+}
+
+/// Radarr's pending `Remove`: blocklisted when asked ("Pending release
+/// manually blocklisted"), then the movie's held releases of the same
+/// title go (`RemovePendingQueueItems`).
+async fn remove_pending(
+    api: &ApiState,
+    target: &MoviePendingRelease,
+    blocklist: bool,
+) -> Result<(), ApiError> {
+    let parsed = parse_movie_title(&target.title, false);
+    if blocklist && let Some(release) = release_from_json(&target.release) {
+        let quality = parsed
+            .as_ref()
+            .map_or_else(MovieQualityModel::default, |parsed| parsed.quality);
+        let indexer = match target.indexer_id {
+            Some(id) => denkeeper_db::indexers::indexer(&api.pool, Library::Movies, id)
+                .await?
+                .map(|row| row.definition.name),
+            None => None,
+        };
+        let row = movies::NewMovieBlocklist {
+            movie_id: target.movie_id,
+            source_title: release.title.clone(),
+            quality_id: quality.quality.id,
+            revision_version: i16::try_from(quality.revision.version).unwrap_or(1),
+            revision_real: i16::try_from(quality.revision.real).unwrap_or(0),
+            revision_is_repack: quality.revision.is_repack,
+            languages: parsed.as_ref().map_or_else(Vec::new, |parsed| {
+                parsed
+                    .languages
+                    .iter()
+                    .map(|language| language.id)
+                    .collect()
+            }),
+            published_date: Some(release.publish_date),
+            size: Some(release.size),
+            protocol: release.protocol.as_str().to_owned(),
+            indexer,
+            indexer_flags: 0,
+            message: Some("Pending release manually blocklisted".to_owned()),
+            torrent_info_hash: release.info_hash.clone(),
+        };
+        let mut connection = api.pool.acquire().await?;
+        row.insert(&mut connection).await?;
+    }
+    let primary = |title: &str| {
+        parse_movie_title(title, false).and_then(|parsed| parsed.movie_titles.first().cloned())
+    };
+    let wanted = primary(&target.title);
+    let ids: Vec<i32> = movies::movie_pending_of(&api.pool, target.movie_id)
+        .await?
+        .iter()
+        .filter(|release| release.id == target.id || primary(&release.title) == wanted)
+        .map(|release| release.id)
+        .collect();
+    movies::delete_movie_pending_releases(&api.pool, &ids).await?;
+    Ok(())
+}
+
+/// Radarr's tracked `Remove` then `StopTracking`: the client removes the
+/// download or changes its category, a blocklist fails it, and with
+/// neither it is ignored. The row then leaves the queue: gone from the
+/// client, failed or ignored (Radarr reads these back from its download
+/// history at the next poll).
+async fn remove_tracked(
+    api: &ApiState,
+    row: &TrackedDownload,
+    removal: Removal,
+) -> Result<(), ApiError> {
+    let client = if removal.remove_from_client || removal.change_category {
+        Some(
+            downloads::download_client(&api.pool, row.download_client_id)
+                .await?
+                .ok_or_else(|| {
+                    ApiError::BadRequest("The download's client no longer exists".to_owned())
+                })?,
+        )
+    } else {
+        None
+    };
+    if let Some(client) = &client {
+        let done = if removal.remove_from_client {
+            remove_from(client, &row.view.download_id).await
+        } else {
+            match connect(client, Library::Movies) {
+                Ok(connection) => connection
+                    .mark_imported(&row.view.download_id)
+                    .await
+                    .map_err(|error| error.to_string()),
+                Err(error) => Err(error.to_string()),
+            }
+        };
+        done.map_err(|error| {
+            ApiError::Unavailable(format!("{}: {error}", client.definition.name))
+        })?;
+    }
+    if removal.blocklist {
+        // Radarr's `MarkAsFailed(trackedDownload)`: nothing without a grab.
+        if let Some(grab) = movies::movie_grab_of_download(&api.pool, &row.view.download_id).await?
+        {
+            mark_movie_failed(
+                &api.pool,
+                &FailedMovieDownload {
+                    event: &grab,
+                    tracked: Some(row),
+                    failed_row: Some(row.id),
+                    message: "Manually marked as failed".to_owned(),
+                    skip_redownload: removal.skip_redownload,
+                    remove_from_client: !removal.remove_from_client,
+                },
+            )
+            .await?;
+        }
+    } else if !removal.remove_from_client && !removal.change_category {
+        ignore(api, row).await?;
+    }
+    if client.is_some() {
+        downloads::stop_tracking(&api.pool, row.id).await?;
+    }
+    Ok(())
+}
+
+/// Radarr's `IgnoreDownload`: a `downloadIgnored` history row and the row
+/// ignored; a download of no known movie is left as it is.
+async fn ignore(api: &ApiState, row: &TrackedDownload) -> Result<(), ApiError> {
+    let Some(movie_id) = row.movie_id else {
+        return Ok(());
+    };
+    let parsed = parse_movie_title(&row.view.title, false);
+    let quality = parsed
+        .as_ref()
+        .map_or_else(MovieQualityModel::default, |parsed| parsed.quality);
+    let recorded = RecordedMovies::load(api, &[movie_id]).await?;
+    let languages = match &parsed {
+        Some(parsed) => release_languages(
+            parsed,
+            &row.view.title,
+            &[],
+            &[],
+            recorded.facts(movie_id).map(|facts| LanguageMovie {
+                title: &facts.title,
+                original_language: facts.original_language,
+            }),
+        ),
+        None => vec![MovieLanguage::UNKNOWN.id],
+    };
+    let implementation = downloads::download_client(&api.pool, row.download_client_id)
+        .await?
+        .map(|client| client.definition.implementation);
+    let mut data = serde_json::Map::new();
+    let mut put = |key: &str, value: Option<String>| {
+        if let Some(value) = value {
+            data.insert(key.to_owned(), Value::String(value));
+        }
+    };
+    put("downloadClient", implementation);
+    put("downloadClientName", Some(row.download_client_name.clone()));
+    put("message", Some("Manually ignored".to_owned()));
+    put(
+        "releaseGroup",
+        parsed
+            .as_ref()
+            .and_then(|parsed| parsed.release_group.clone()),
+    );
+    put("size", Some(row.view.total_size.to_string()));
+    put("indexer", row.indexer.clone());
+    let history = movies::NewMovieHistory {
+        movie_id,
+        event_type: "downloadIgnored",
+        quality_id: quality.quality.id,
+        revision_version: i16::try_from(quality.revision.version).unwrap_or(1),
+        revision_real: i16::try_from(quality.revision.real).unwrap_or(0),
+        revision_is_repack: quality.revision.is_repack,
+        source_title: row.view.title.clone(),
+        download_id: Some(row.view.download_id.clone()),
+        languages,
+        data: Value::Object(data),
+    };
+    let mut connection = api.pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
+    history.insert(&mut transaction).await?;
+    downloads::set_tracked_state(&mut *transaction, row.id, "ignored").await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// `DELETE /api/v3/queue/{id}`: 200 once removed; 404 for an unknown id.
+pub async fn delete(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    RawQuery(raw): RawQuery,
+) -> Result<StatusCode, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let removal = removal(&query)?;
+    let (entries, _) = entries(&api).await?;
+    match find(&api, &entries, id).await? {
+        Found::Pending(release) => remove_pending(&api, &release, removal.blocklist).await?,
+        Found::Tracked(row) => remove_tracked(&api, &row, removal).await?,
+    }
+    Ok(StatusCode::OK)
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct BulkRequest {
+    ids: Vec<i32>,
+}
+
+/// `DELETE /api/v3/queue/bulk`: every id found first (an unknown one is a
+/// 404 before anything is removed, as Radarr's), then the pending
+/// releases, then the downloads, each once; 200 with `{}`.
+pub async fn bulk_delete(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let removal = removal(&query)?;
+    let request: BulkRequest = crate::api::series_edit::read_body(&headers, &body, "queue items")?;
+    let (entries, _) = entries(&api).await?;
+    let mut pending: Vec<MoviePendingRelease> = Vec::new();
+    let mut tracked: Vec<TrackedDownload> = Vec::new();
+    for id in request.ids {
+        match find(&api, &entries, id).await? {
+            Found::Pending(release) => {
+                if !pending.iter().any(|known| known.id == release.id) {
+                    pending.push(release);
+                }
+            }
+            Found::Tracked(row) => {
+                if !tracked
+                    .iter()
+                    .any(|known| known.view.download_id == row.view.download_id)
+                {
+                    tracked.push(*row);
+                }
+            }
+        }
+    }
+    for release in &pending {
+        remove_pending(&api, release, removal.blocklist).await?;
+    }
+    for row in &tracked {
+        remove_tracked(&api, row, removal).await?;
+    }
+    Ok(Json(json!({})))
+}
+
+async fn grab_pending(api: &ApiState, release: &MoviePendingRelease) -> Result<(), ApiError> {
+    match grab_pending_movie(&api.pool, release).await {
+        Ok(()) => Ok(()),
+        Err(GrabNowError::Unavailable(message)) => Err(ApiError::Conflict(message)),
+        Err(GrabNowError::Grab(GrabError::Release(message))) => Err(ApiError::Conflict(format!(
+            "Getting release from indexer failed: {message}"
+        ))),
+        Err(GrabNowError::Grab(GrabError::Client(message))) => Err(ApiError::Unavailable(message)),
+        Err(GrabNowError::Grab(GrabError::Database(error)) | GrabNowError::Database(error)) => {
+            Err(error.into())
+        }
+    }
+}
+
+/// A pending queue item by queue id; 404 for anything else.
+async fn pending_item(api: &ApiState, id: i32) -> Result<MoviePendingRelease, ApiError> {
+    let (entries, _) = entries(api).await?;
+    match find(api, &entries, id).await? {
+        Found::Pending(release) => Ok(release),
+        Found::Tracked(_) => Err(ApiError::NotFound),
+    }
+}
+
+/// `POST /api/v3/queue/grab/{id}`: a held release sent to a client now;
+/// 200 with `{}`, 404 for an id that isn't a pending release.
+pub async fn grab(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<Value>, ApiError> {
+    let release = pending_item(&api, id).await?;
+    grab_pending(&api, &release).await?;
+    Ok(Json(json!({})))
+}
+
+/// `POST /api/v3/queue/grab/bulk`: each in turn; the first unknown id
+/// answers 404, the ones before it are grabbed, as Radarr's.
+pub async fn grab_bulk(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let request: BulkRequest = crate::api::series_edit::read_body(&headers, &body, "queue items")?;
+    for id in request.ids {
+        let release = pending_item(&api, id).await?;
+        grab_pending(&api, &release).await?;
+    }
+    Ok(Json(json!({})))
 }

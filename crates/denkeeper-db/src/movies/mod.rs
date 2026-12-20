@@ -28,7 +28,8 @@ pub use movie_delay_profile::{
 };
 pub use movie_history::{
     MovieHistoryFilter, MovieHistoryRow, MovieHistorySort, NewMovieHistory, movie_grab_of_download,
-    movie_history_count, movie_history_of, movie_history_page, movie_history_since,
+    movie_history_count, movie_history_entry, movie_history_of, movie_history_page,
+    movie_history_since,
 };
 pub use movie_match_data::movie_identities;
 pub use movie_pending::{

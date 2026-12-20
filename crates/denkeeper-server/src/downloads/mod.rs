@@ -5,6 +5,7 @@
 pub mod cleanup;
 pub mod failed;
 pub mod monitor;
+pub mod movie_failed;
 pub mod movie_poll;
 pub mod path_mappings;
 pub mod release_match;

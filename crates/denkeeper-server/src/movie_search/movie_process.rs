@@ -10,13 +10,20 @@ use denkeeper_db::movies::{self, MoviePendingRelease, NewMoviePendingRelease};
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_indexers::DownloadProtocol;
 use denkeeper_parser::movie_quality_parser::{MovieQualityModel, parse_movie_quality};
+use denkeeper_profiles::Library;
 use denkeeper_profiles::movie_profiles::as_quality_model;
 use serde_json::Value;
 
-use crate::movie_search::movie_decision::{MovieDecision, MovieJudge, prioritize_movies};
+use crate::movie_search::movie_decision::{
+    MovieContext, MovieDecision, MovieJudge, MovieSource, prioritize_movies,
+};
 use crate::movie_search::movie_grab::{MovieGrabRequest, grab_movie, is_recent_movie};
+use crate::movie_search::movie_release_search::{
+    decide_movie_releases, load_movie, movie_decision_settings, movie_source,
+};
 use crate::search::grab::{GrabError, ReleaseSource};
-use crate::search::pending::release_json;
+use crate::search::pending::{GrabNowError, release_from_json, release_json};
+use crate::search::release_specs::Mode;
 
 /// What a run did.
 #[derive(Debug, Default)]
@@ -224,6 +231,82 @@ async fn drop_grabbed(
         .collect();
     if !ids.is_empty() {
         movies::delete_movie_pending_releases(pool, &ids).await?;
+    }
+    Ok(())
+}
+
+/// Radarr's queue grab (`DownloadReport` for a pending queue item): the
+/// held release goes to a client now, judged again only to read it, as
+/// the movie it was held for; then it, and the movie's held releases at
+/// its quality or lower, go (Radarr's `RemoveGrabbed`).
+///
+/// # Errors
+/// [`GrabNowError`].
+pub async fn grab_pending_movie(
+    pool: &PgPool,
+    pending: &MoviePendingRelease,
+) -> Result<(), GrabNowError> {
+    let source = match pending.indexer_id {
+        Some(indexer_id) => movie_source(
+            &denkeeper_db::indexers::indexer(pool, Library::Movies, indexer_id)
+                .await?
+                .ok_or_else(|| {
+                    GrabNowError::Unavailable("the release's indexer no longer exists".to_owned())
+                })?,
+        ),
+        None => MovieSource {
+            name: pending.release["indexer"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            ..MovieSource::default()
+        },
+    };
+    let release = release_from_json(&pending.release)
+        .ok_or_else(|| GrabNowError::Unavailable("the held release can't be read".to_owned()))?;
+    let movie = load_movie(pool, pending.movie_id)
+        .await?
+        .ok_or_else(|| GrabNowError::Unavailable("the movie no longer exists".to_owned()))?;
+    let context = MovieContext {
+        mode: Mode::Rss,
+        searched_movie: Some(pending.movie_id),
+        pushed: false,
+        settings: movie_decision_settings(pool).await?,
+        now: Utc::now(),
+    };
+    let judges = HashMap::from([(pending.movie_id, movie.judge)]);
+    let (decisions, judges) =
+        decide_movie_releases(pool, vec![(source, release)], &context, judges).await?;
+    let decision = decisions
+        .into_iter()
+        .find(|decision| decision.movie_id == Some(pending.movie_id))
+        .ok_or_else(|| {
+            GrabNowError::Unavailable("the held release no longer matches its movie".to_owned())
+        })?;
+    let judge = judges
+        .get(&pending.movie_id)
+        .ok_or_else(|| GrabNowError::Unavailable("the movie no longer exists".to_owned()))?;
+    let quality = decision.parsed.as_ref().map(|parsed| parsed.quality);
+    let movie = &judge.movie;
+    let request = MovieGrabRequest {
+        decision,
+        movie_id: pending.movie_id,
+        download_client_id: None,
+        movie_tags: movie.tags.clone(),
+        recent: is_recent_movie(
+            movie.in_cinemas,
+            movie.physical_release,
+            movie.digital_release,
+            context.now,
+        ),
+        source: ReleaseSource::Rss,
+    };
+    grab_movie(pool, &request)
+        .await
+        .map_err(GrabNowError::Grab)?;
+    movies::delete_movie_pending_releases(pool, &[pending.id]).await?;
+    if let Some(quality) = quality {
+        drop_grabbed(pool, judge, &quality).await?;
     }
     Ok(())
 }

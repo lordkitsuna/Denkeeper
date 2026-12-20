@@ -246,3 +246,23 @@ pub async fn movie_grab_of_download(
     .fetch_optional(pool)
     .await
 }
+
+/// One history row by id.
+pub async fn movie_history_entry(
+    pool: &PgPool,
+    id: i32,
+) -> Result<Option<MovieHistoryRow>, sqlx::Error> {
+    sqlx::query_as!(
+        MovieHistoryRow,
+        r#"
+        SELECT id, movie_id, event_type::text AS "event_type!", date, quality_id,
+               revision_version, revision_real, revision_is_repack, source_title, download_id,
+               languages, data
+        FROM movie_history
+        WHERE id = $1
+        "#,
+        id,
+    )
+    .fetch_optional(pool)
+    .await
+}

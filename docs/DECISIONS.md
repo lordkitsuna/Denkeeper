@@ -3243,3 +3243,35 @@ search commands.
   titles as Radarr's `TrackDownload` reads them; the movie judge loads
   them for Radarr's `QueueSpecification` (failed-pending ones skipped).
 
+## D139. Failed movie downloads, queue removal and MoviesSearch (2026-12-20)
+Step 17g4b. `MoviesSearch` comes here, not with 17g4c, because a failed
+download's redownload pushes it.
+- `downloads/movie_failed.rs` is Radarr's `FailedDownloadService` with
+  the `DownloadFailedEvent` handlers: in one transaction the blocklist
+  row, the `downloadFailed` history row (camelCase data keys, as Radarr's
+  API writes them), the tracked row `failed` and, when the download
+  client settings allow (from interactive grabs too only when asked), a
+  `MoviesSearch` for the movie; then the client removes the download
+  when it removes failed ones. The poll fails each `failedPending`
+  download with a grab, as the shows'.
+- Radarr keeps tracked downloads in memory and reads a failure or an
+  ignore back from its download history at the next poll; Denkeeper
+  writes the row's state at once (`failed`, `ignored`), with the same
+  effect on the queue.
+- `POST /api/v3/history/failed/{id}` is Radarr's `MarkAsFailed(historyId)`:
+  any history row, Radarr's `skipRedownload` not offered, the client
+  left alone; a download of it still queued leaves the queue as failed.
+  200 with `{}`.
+- `DELETE /api/v3/queue/{id}` and `/bulk` take Radarr's
+  `removeFromClient` (default on), `blocklist`, `skipRedownload` and
+  `changeCategory`; with none of them the download is ignored (a known
+  movie's only). A pending release blocklisted is "Pending release
+  manually blocklisted", and the movie's held releases of the same title
+  go. Bulk finds every id first: an unknown one is a 404 before anything
+  is removed, as Radarr's. `POST /api/v3/queue/grab/{id}` and `/bulk`
+  send held releases to a client (Radarr's `DownloadReport`), then the
+  movie's held releases at that quality or lower go.
+- `MoviesSearch` (Radarr's `MoviesSearchService`): the movies asked for,
+  monitored and available ones unless a user started it, least recently
+  searched first, each searched by its automatic indexers and processed.
+

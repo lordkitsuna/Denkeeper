@@ -184,6 +184,12 @@ pub fn registry(
         let pool = series_pool.clone();
         async move { search_commands::series_search(&pool, &command).await }
     });
+    // Radarr's `MoviesSearchCommand` (D139).
+    let movies_pool = pool.clone();
+    registry.register("MoviesSearch", CommandFlags::default(), move |command| {
+        let pool = movies_pool.clone();
+        async move { crate::movie_search::movie_search_commands::movies_search(&pool, &command).await }
+    });
     // Upstream's `ClearBlocklistCommand` (D26).
     let clear_pool = pool.clone();
     registry.register("ClearBlocklist", CommandFlags::default(), move |_| {

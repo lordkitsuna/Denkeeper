@@ -79,6 +79,11 @@ const ROUTES: &[(&str, &str)] = &[
     ("post", "/api/v3/release"),
     ("post", "/api/v3/release/push"),
     ("get", "/api/v3/queue"),
+    ("delete", "/api/v3/queue/{id}"),
+    ("delete", "/api/v3/queue/bulk"),
+    ("post", "/api/v3/queue/grab/{id}"),
+    ("post", "/api/v3/queue/grab/bulk"),
+    ("post", "/api/v3/history/failed/{id}"),
     ("get", "/api/v3/queue/details"),
     ("get", "/api/v3/queue/status"),
     ("get", "/api/v3/history"),
@@ -2444,9 +2449,274 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
         queued.body
     );
 
+    // Removing from the movie queue. A download Denkeeper grabbed is failed
+    // when blocklisted, here without a search for a replacement.
+    let movie = i32::try_from(movie_id).unwrap();
+    let (tracked_id, download_id): (i32, String) = sqlx::query_as(
+        "SELECT id, download_id FROM tracked_downloads WHERE title LIKE 'Possible.Heist%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    denkeeper_db::movies::NewMovieHistory {
+        movie_id: movie,
+        event_type: "grabbed",
+        quality_id: 7,
+        revision_version: 1,
+        revision_real: 0,
+        revision_is_repack: false,
+        source_title: "Possible.Heist.2021.1080p.BluRay.x264-OTHER".to_owned(),
+        download_id: Some(download_id.clone()),
+        languages: vec![1],
+        data: json!({"indexer": "Usenet films", "protocol": "1", "size": "4",
+                     "publishedDate": "2026-12-01T00:00:00Z", "releaseSource": "Rss"}),
+    }
+    .insert(&mut connection)
+    .await
+    .unwrap();
+    drop(connection);
+    let failed = send(
+        &app,
+        "DELETE",
+        &format!(
+            "/api/v3/queue/{tracked_id}?removeFromClient=false&blocklist=true&skipRedownload=true"
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(failed.status, StatusCode::OK, "{}", failed.body);
+    spec.check("delete", "/api/v3/queue/{id}", failed.status, &failed.body);
+    let state: String = sqlx::query_scalar("SELECT state FROM tracked_downloads WHERE id = $1")
+        .bind(tracked_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "failed");
+    let blocked: (String, Option<String>) = sqlx::query_as(
+        "SELECT source_title, message FROM movie_blocklist ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        blocked,
+        (
+            "Possible.Heist.2021.1080p.BluRay.x264-OTHER".to_owned(),
+            Some("Manually marked as failed".to_owned())
+        )
+    );
+    let searches = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM commands WHERE name = 'MoviesSearch'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(searches().await, 0, "skipRedownload");
+    let gone = send(&app, "DELETE", &format!("/api/v3/queue/{tracked_id}"), None).await;
+    assert_eq!(
+        gone.status,
+        StatusCode::NOT_FOUND,
+        "failed, out of the queue"
+    );
+
+    // Neither removed nor blocklisted: ignored, with a history row.
+    let second = watch_folder
+        .path()
+        .join("Possible.Heist.2021.720p.BluRay.x264-OTHER");
+    std::fs::create_dir(&second).unwrap();
+    std::fs::write(second.join("movie.mkv"), b"film").unwrap();
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let queue = send(&app, "GET", "/api/v3/queue", None).await;
+    assert_eq!(queue.body["totalRecords"], 1, "{}", queue.body);
+    let second_id = queue.body["records"][0]["id"].as_i64().unwrap();
+    let ignored = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/queue/{second_id}?removeFromClient=false"),
+        None,
+    )
+    .await;
+    assert_eq!(ignored.status, StatusCode::OK, "{}", ignored.body);
+    let ignored_event: (String, Value) =
+        sqlx::query_as("SELECT event_type::text, data FROM movie_history ORDER BY id DESC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(ignored_event.0, "downloadIgnored");
+    assert_eq!(ignored_event.1["message"], "Manually ignored");
+    assert_eq!(ignored_event.1["downloadClientName"], "Film drop");
+    let empty = send(&app, "GET", "/api/v3/queue", None).await;
+    assert_eq!(empty.body["totalRecords"], 0, "{}", empty.body);
+
+    // A held release grabbed from the queue.
+    sqlx::query("UPDATE movie_delay_profiles SET usenet_delay = 60")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let held = send(
+        &app,
+        "POST",
+        "/api/v3/release/push",
+        Some(pushed("Possible.Heist.2021.1080p.BluRay.x264-HELD")),
+    )
+    .await;
+    assert_eq!(held.body[0]["temporarilyRejected"], true, "{}", held.body);
+    let queue = send(&app, "GET", "/api/v3/queue", None).await;
+    let pending_id = queue.body["records"][0]["id"].as_i64().unwrap();
+    let missing = send(&app, "POST", "/api/v3/queue/grab/12345", None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    let taken = send(
+        &app,
+        "POST",
+        &format!("/api/v3/queue/grab/{pending_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
+    spec.check("post", "/api/v3/queue/grab/{id}", taken.status, &taken.body);
+    assert!(
+        nzb_folder
+            .path()
+            .join("Possible.Heist.2021.1080p.BluRay.x264-HELD.nzb")
+            .exists()
+    );
+    let held_left: i64 = sqlx::query_scalar("SELECT count(*) FROM movie_pending_releases")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(held_left, 0);
+
+    // That grab marked failed from the history: blocklisted, and the movie
+    // searched again (the download client settings' default).
+    let grab_id: i32 = sqlx::query_scalar(
+        "SELECT id FROM movie_history WHERE event_type = 'grabbed' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let marked = send(
+        &app,
+        "POST",
+        &format!("/api/v3/history/failed/{grab_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(marked.status, StatusCode::OK, "{}", marked.body);
+    spec.check(
+        "post",
+        "/api/v3/history/failed/{id}",
+        marked.status,
+        &marked.body,
+    );
+    assert_eq!(marked.body, json!({}));
+    assert_eq!(searches().await, 1);
+    let blocked_title: String =
+        sqlx::query_scalar("SELECT source_title FROM movie_blocklist ORDER BY id DESC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(blocked_title, "Possible.Heist.2021.1080p.BluRay.x264-HELD");
+    let unknown_row = send(&app, "POST", "/api/v3/history/failed/99999", None).await;
+    assert_eq!(unknown_row.status, StatusCode::NOT_FOUND);
+
+    // A held release removed with a blocklist.
+    send(
+        &app,
+        "POST",
+        "/api/v3/release/push",
+        Some(pushed("Possible.Heist.2021.1080p.BluRay.x264-AGAIN")),
+    )
+    .await;
+    let queue = send(&app, "GET", "/api/v3/queue", None).await;
+    let again_id = queue.body["records"][0]["id"].as_i64().unwrap();
+    let not_found = send(
+        &app,
+        "DELETE",
+        "/api/v3/queue/bulk",
+        Some(json!({"ids": [again_id, 12345]})),
+    )
+    .await;
+    assert_eq!(not_found.status, StatusCode::NOT_FOUND, "nothing removed");
+    let removed = send(
+        &app,
+        "DELETE",
+        "/api/v3/queue/bulk?blocklist=true",
+        Some(json!({"ids": [again_id]})),
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    spec.check(
+        "delete",
+        "/api/v3/queue/bulk",
+        removed.status,
+        &removed.body,
+    );
+    let pending_message: Option<String> =
+        sqlx::query_scalar("SELECT message FROM movie_blocklist ORDER BY id DESC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        pending_message.as_deref(),
+        Some("Pending release manually blocklisted")
+    );
+    let bulk_grab = send(
+        &app,
+        "POST",
+        "/api/v3/queue/grab/bulk",
+        Some(json!({"ids": [12345]})),
+    )
+    .await;
+    assert_eq!(bulk_grab.status, StatusCode::NOT_FOUND);
+
+    // MoviesSearch: a user's search of the movie, judged and processed.
+    let message = denkeeper_server::movie_search::movie_search_commands::movies_search(
+        &pool,
+        &command("MoviesSearch", json!({"movieIds": [movie_id]})),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        message.starts_with("Completed search for 1 movies."),
+        "{message}"
+    );
+
     let no_movie = send(&app, "GET", "/api/v3/release", None).await;
     assert_eq!(no_movie.status, StatusCode::BAD_REQUEST);
     let unknown = send(&app, "GET", "/api/v3/release?movieId=999", None).await;
     assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
     assert_eq!(unknown.body["message"], "Movie with ID 999 does not exist");
+}
+
+/// A command as the worker hands it to a handler.
+fn command(name: &str, body: Value) -> denkeeper_db::commands::Command {
+    use denkeeper_db::commands::{Command, CommandResult, Priority, Status, Trigger};
+    Command {
+        id: 1,
+        name: name.to_owned(),
+        body,
+        priority: Priority::Normal,
+        trigger: Trigger::Manual,
+        status: Status::Started,
+        result: CommandResult::Unknown,
+        message: None,
+        exception: None,
+        requires_disk_access: false,
+        is_exclusive: false,
+        is_long_running: false,
+        send_updates_to_client: true,
+        update_scheduled_task: true,
+        client_user_agent: None,
+        queued_at: chrono::Utc::now(),
+        started_at: None,
+        ended_at: None,
+        state_changed_at: chrono::Utc::now(),
+        attempts: 1,
+        max_attempts: 1,
+        suppress_messages: false,
+    }
 }

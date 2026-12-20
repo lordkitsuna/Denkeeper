@@ -208,7 +208,27 @@ fn radarr_router() -> Router<ApiState> {
             "/api/v3/release/push",
             routing::post(movie_release_push::push),
         )
+        .route(
+            "/api/v3/history/failed/{id}",
+            routing::post(movie_history_routes::mark_failed),
+        )
         .route("/api/v3/queue", routing::get(movie_queue_routes::list))
+        .route(
+            "/api/v3/queue/{id}",
+            routing::delete(movie_queue_routes::delete),
+        )
+        .route(
+            "/api/v3/queue/bulk",
+            routing::delete(movie_queue_routes::bulk_delete),
+        )
+        .route(
+            "/api/v3/queue/grab/{id}",
+            routing::post(movie_queue_routes::grab),
+        )
+        .route(
+            "/api/v3/queue/grab/bulk",
+            routing::post(movie_queue_routes::grab_bulk),
+        )
         .route(
             "/api/v3/queue/details",
             routing::get(movie_queue_routes::details),

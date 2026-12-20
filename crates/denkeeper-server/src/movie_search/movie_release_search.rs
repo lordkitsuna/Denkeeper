@@ -441,7 +441,26 @@ pub async fn interactive_movie_search(
             "Movie with ID {movie_id} does not exist"
         )));
     };
-    let indexers = movie_search_indexers(pool, &movie.row.tags, true).await?;
+    let (decisions, _) = search_movie(pool, movie, Mode::Interactive).await?;
+    let mut decisions = decisions;
+    prioritize_movies(&mut decisions, Utc::now());
+    Ok(decisions)
+}
+
+/// Radarr's `MovieSearch`: the movie's indexers (interactive ones for
+/// [`Mode::Interactive`], automatic ones otherwise) searched and their
+/// releases judged, deduplicated; with the judges loaded.
+///
+/// # Errors
+/// The database's.
+pub async fn search_movie(
+    pool: &PgPool,
+    movie: LoadedMovie,
+    mode: Mode,
+) -> Result<(Vec<MovieDecision>, HashMap<i32, MovieJudge>), sqlx::Error> {
+    let movie_id = movie.row.id;
+    let interactive = mode == Mode::Interactive;
+    let indexers = movie_search_indexers(pool, &movie.row.tags, interactive).await?;
     tracing::info!(movie = %movie.row.title, indexers = indexers.len(), "searching indexers");
     let criteria = criteria(pool, &movie).await?;
     let memos = memos_for(&indexers);
@@ -450,17 +469,15 @@ pub async fn interactive_movie_search(
         movies::set_movie_last_search_time(pool, movie_id, Utc::now()).await?;
     }
     let context = MovieContext {
-        mode: Mode::Interactive,
+        mode,
         searched_movie: Some(movie_id),
         pushed: false,
         settings: movie_decision_settings(pool).await?,
         now: Utc::now(),
     };
     let judges = HashMap::from([(movie_id, movie.judge)]);
-    let (decisions, _) = decide_movie_releases(pool, releases, &context, judges).await?;
-    let mut decisions = dedupe(decisions);
-    prioritize_movies(&mut decisions, context.now);
-    Ok(decisions)
+    let (decisions, judges) = decide_movie_releases(pool, releases, &context, judges).await?;
+    Ok((dedupe(decisions), judges))
 }
 
 /// What a release's title and ids found.
