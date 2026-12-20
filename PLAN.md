@@ -1042,7 +1042,7 @@ reference commit. Each part is its own PR:
   unused tags.
 - 18g2a (D122): Auto Tagging's rules, `/api/v5/autotagging`, tags
   applied when series are refreshed or edited.
-- 18g2b: Auto Tagging on the Tags page: the rules and their form.
+- 18g2b (D123): Auto Tagging on the Tags page: the rules and their form.
 - 18g3: System > Events: the database log (D3) and `/api/v5/log`.
 - 18h: the UI settings in use: Light and Auto themes, colour-impaired
   mode, header colour.

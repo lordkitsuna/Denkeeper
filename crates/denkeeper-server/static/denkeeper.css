@@ -711,3 +711,5 @@ label.poster-card:has(.select-box:checked) { outline: 2px solid var(--accent); }
 .tag-details h3 { font-size: 14px; margin: 12px 0 4px; }
 .tag-details ul { margin: 0; padding-left: 18px; }
 .tag-details form { margin-top: 10px; }
+.auto-tag-card { display: flex; flex-direction: column; gap: 6px; color: inherit; }
+.auto-tag-card:hover { text-decoration: none; outline: 2px solid var(--accent-tint); }

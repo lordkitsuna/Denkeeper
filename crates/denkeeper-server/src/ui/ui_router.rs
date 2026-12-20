@@ -10,6 +10,7 @@ use crate::ui::activity_pages;
 use crate::ui::add_import_page;
 use crate::ui::add_series_page;
 use crate::ui::assets;
+use crate::ui::auto_tag_pages;
 use crate::ui::backup_page;
 use crate::ui::calendar_page;
 use crate::ui::cleanup_page;
@@ -415,6 +416,22 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/tags/{id}/delete",
             routing::post(tag_settings_page::delete),
+        )
+        .route(
+            "/settings/tags/autotagging/new",
+            routing::get(auto_tag_pages::new_rule),
+        )
+        .route(
+            "/settings/tags/autotagging/save",
+            routing::post(auto_tag_pages::save),
+        )
+        .route(
+            "/settings/tags/autotagging/{id}",
+            routing::get(auto_tag_pages::edit_rule),
+        )
+        .route(
+            "/settings/tags/autotagging/{id}/delete",
+            routing::post(auto_tag_pages::delete),
         )
         .route("/settings/metadata", routing::get(provider_pages::metadata))
         .route(

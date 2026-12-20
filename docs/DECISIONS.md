@@ -811,6 +811,17 @@ table) and the condition keeps upstream's 3-letter rule; an unknown tag
 id is a validation failure instead of a stored dangling id. The UI
 (the Tags page's section and the rule form) is 18g2b.
 
+## D123. Auto tagging on the Tags page (2026-12-18)
+Step 18g2b. The Tags page's Auto Tagging section, as upstream's: a card
+per rule with its condition count, tags and condition labels (red when
+negated, green when required), each opening the rule's form. The form
+works as the custom formats' (conditions added and removed by
+submitting it, no script). The API leaves the quality profile, root
+folder and series tag inputs for the frontend to fill, as upstream's
+does; the page turns them into selects of the profiles, root folders
+and tags. Tags are typed as labels, new ones created, as on the other
+settings forms. A tag's card counts and links the rules that give it.
+
 ## Gotchas
 
 ### G1. Don't use `Router::nest` for the URL base (2026-12-06)

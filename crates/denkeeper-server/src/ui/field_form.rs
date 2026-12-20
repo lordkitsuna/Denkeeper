@@ -45,7 +45,11 @@ pub fn form_fields(fields: &[Value], prefix: &str) -> Vec<FormField> {
                     Value::Array(chosen) => chosen.contains(option_value),
                     other => other == option_value,
                 };
-                (option_value.to_string(), text(&option["name"]), selected)
+                // Text values (root folder paths) as they are, not quoted.
+                let shown = option_value
+                    .as_str()
+                    .map_or_else(|| option_value.to_string(), str::to_owned);
+                (shown, text(&option["name"]), selected)
             })
             .collect();
         let control = match (kind, value, options.is_empty()) {

@@ -5,6 +5,7 @@ pub mod add_import_page;
 pub mod add_series_page;
 pub mod api_client;
 pub mod assets;
+pub mod auto_tag_pages;
 pub mod backup_page;
 pub mod calendar_page;
 pub mod cleanup_page;

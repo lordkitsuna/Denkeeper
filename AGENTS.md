@@ -207,7 +207,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `field_form.rs` (controls from API field lists and reading them back,
     shared by provider and condition forms), `system_pages.rs` (status,
     tasks, log files), `calendar_page.rs` (the calendar's views; D117),
-    `tag_settings_page.rs` (Settings > Tags; D121), `backup_page.rs` (System > Backup; D60),
+    `tag_settings_page.rs` (Settings > Tags; D121), `auto_tag_pages.rs`
+    (its Auto Tagging rules and their form; D123), `backup_page.rs` (System > Backup; D60),
     `other_pages.rs`
     (home, not-built pages, 404).
   - `templates/`: askama templates (`base.html` is the layout); `static/`:
