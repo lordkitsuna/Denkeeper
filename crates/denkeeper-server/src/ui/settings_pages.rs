@@ -96,6 +96,11 @@ pub async fn index(State(ui): State<UiState>, Extension(viewer): Extension<Viewe
             "NFO files and images for Kodi, Emby and Jellyfin",
         ),
         (
+            "Tags",
+            "/settings/tags",
+            "What each tag is on; deleting unused tags",
+        ),
+        (
             "General",
             "/settings/general",
             "Sign-in, account and API key",

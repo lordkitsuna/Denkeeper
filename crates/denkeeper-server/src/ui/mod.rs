@@ -41,6 +41,7 @@ pub mod series_summary;
 pub mod settings_pages;
 pub mod sign_in_pages;
 pub mod system_pages;
+pub mod tag_settings_page;
 pub mod ui_access;
 pub mod ui_router;
 pub mod ui_state;

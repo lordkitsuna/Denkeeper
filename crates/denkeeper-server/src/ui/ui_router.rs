@@ -40,6 +40,7 @@ use crate::ui::series_select_pages;
 use crate::ui::settings_pages;
 use crate::ui::sign_in_pages;
 use crate::ui::system_pages;
+use crate::ui::tag_settings_page;
 use crate::ui::ui_access;
 use crate::ui::ui_state::UiState;
 use crate::ui::wanted_pages;
@@ -67,6 +68,7 @@ const BUILT: &[&str] = &[
     "/settings/connect",
     "/settings/importlists",
     "/settings/metadata",
+    "/settings/tags",
     "/settings/profiles",
     "/settings/quality",
     "/settings/customformats",
@@ -408,6 +410,11 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/connect/{id}/delete",
             routing::post(provider_pages::delete_connection),
+        )
+        .route("/settings/tags", routing::get(tag_settings_page::page))
+        .route(
+            "/settings/tags/{id}/delete",
+            routing::post(tag_settings_page::delete),
         )
         .route("/settings/metadata", routing::get(provider_pages::metadata))
         .route(

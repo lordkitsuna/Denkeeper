@@ -1207,6 +1207,111 @@ async fn select_mode_edits_tags_monitors_renames_and_deletes(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_tags_page_shows_what_uses_each_tag_and_deletes_unused_ones(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+
+    let page = signed_in(&app, "GET", "/settings/tags", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body.contains("No tags have been added yet."),
+        "{}",
+        page.body
+    );
+
+    let saved = signed_in(&app, "POST", "/settings/profiles/delay/save", &cookie,
+        Some("id=0&enableUsenet=on&enableTorrent=on&preferredProtocol=torrent&usenetDelay=120&torrentDelay=0&minimumCustomFormatScore=0&tags=kids")).await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/profiles/release/save",
+        &cookie,
+        Some(
+            "id=0&name=HD&enabled=on&required=1080p&airDateGracePeriod=0&tags=hd&excludedTags=kids",
+        ),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    let (status, spare) = api_post(&app, "/api/v5/tag", &json!({"label": "spare"})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let tags = api_json(&app, "/api/v5/tag").await;
+    let kids = tags
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["label"] == "kids")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+
+    let page = signed_in(&app, "GET", "/settings/tags", &cookie, None).await;
+    let body = &page.body;
+    // Cards by label, with upstream's counts and the details.
+    let (hd, rest) = body.split_once(">kids<").unwrap();
+    assert!(
+        hd.contains(">hd<") && hd.contains("1 release profile"),
+        "{body}"
+    );
+    let (kids_card, spare_card) = rest.split_once(">spare<").unwrap();
+    assert!(
+        kids_card.contains("1 delay profile")
+            && kids_card.contains("1 release profile")
+            && kids_card.contains("Prefer Torrent · Usenet: 2 hours · Torrent: No Delay")
+            && kids_card.contains(r#"href="/settings/profiles/release/1">HD</a>"#)
+            && kids_card.contains("can't be deleted"),
+        "{kids_card}"
+    );
+    assert!(!kids_card.contains("/delete"), "{kids_card}");
+    assert!(
+        spare_card.contains("No links")
+            && spare_card.contains(&format!("/settings/tags/{}/delete", spare["id"])),
+        "{spare_card}"
+    );
+    assert!(
+        body.contains(r#"href="/settings/tags""#),
+        "the sidebar links the page"
+    );
+
+    // A tag in use stays; an unused one goes.
+    let reply = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/tags/{kids}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/settings/tags?notice=inuse")
+    );
+    let reply = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/tags/{}/delete", spare["id"]),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/settings/tags?notice=deleted")
+    );
+    let labels: Vec<Value> = api_json(&app, "/api/v5/tag")
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["label"].clone())
+        .collect();
+    assert_eq!(labels, vec![json!("hd"), json!("kids")]);
+    let page = signed_in(&app, "GET", "/settings/tags?notice=deleted", &cookie, None).await;
+    assert!(page.body.contains("Tag deleted."));
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_custom_filters_are_built_and_applied(pool: PgPool) {
     setup(&pool).await;
     add_series(&pool, "Zebra Show", true).await;

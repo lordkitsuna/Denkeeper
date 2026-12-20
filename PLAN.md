@@ -1038,6 +1038,10 @@ reference commit. Each part is its own PR:
   and removing several.
 - 18f3 (D120): Wanted selection, sorting, filters and Search All for cutoff
   unmet.
-- 18g: System > Events and Settings > Tags.
+- 18g1 (D121): Settings > Tags: each tag's uses and details, deleting
+  unused tags.
+- 18g2: Auto Tagging (upstream's rules, `/api/v5/autotagging`, tags
+  applied when series are refreshed), on the Tags page.
+- 18g3: System > Events: the database log (D3) and `/api/v5/log`.
 - 18h: the UI settings in use: Light and Auto themes, colour-impaired
   mode, header colour.

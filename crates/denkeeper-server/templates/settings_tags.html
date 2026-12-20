@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Tags</h1><span class="count">{{ cards.len() }}</span></div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  <p class="help">Tags link series and movies to delay profiles, release profiles, indexers, download clients, import lists and connections. Open a tag to see what uses it.</p>
+  {% if cards.is_empty() %}
+  <p class="muted">No tags have been added yet.</p>
+  {% else %}
+  <div class="tag-cards">
+    {% for card in cards %}
+    <details class="tag-card">
+      <summary aria-label="Tag details for {{ card.label }}">
+        <strong>{{ card.label }}</strong>
+        <span class="tag-uses">{% for count in card.counts %}<span class="badge muted">{{ count }}</span> {% else %}<span class="muted">No links</span>{% endfor %}</span>
+      </summary>
+      <div class="tag-details">
+        {% for section in card.sections %}
+        <h3>{{ section.title }}</h3>
+        <ul>{% for link in section.links %}<li><a href="{{ link.href }}">{{ link.text }}</a></li>{% endfor %}</ul>
+        {% endfor %}
+        {% if card.in_use() %}
+        <p class="muted">A tag can't be deleted while it's in use.</p>
+        {% else %}
+        <p>Tag is not used and can be deleted.</p>
+        <form action="{{ frame.base }}/settings/tags/{{ card.id }}/delete" method="post">
+          <button class="button danger" type="submit">Delete {{ card.label }}</button>
+        </form>
+        {% endif %}
+      </div>
+    </details>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

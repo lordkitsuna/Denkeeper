@@ -202,7 +202,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
     `field_form.rs` (controls from API field lists and reading them back,
     shared by provider and condition forms), `system_pages.rs` (status,
-    tasks, log files), `calendar_page.rs` (the calendar's views; D117), `backup_page.rs` (System > Backup; D60),
+    tasks, log files), `calendar_page.rs` (the calendar's views; D117),
+    `tag_settings_page.rs` (Settings > Tags; D121), `backup_page.rs` (System > Backup; D60),
     `other_pages.rs`
     (home, not-built pages, 404).
   - `templates/`: askama templates (`base.html` is the layout); `static/`:

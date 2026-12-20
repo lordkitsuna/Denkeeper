@@ -703,3 +703,11 @@ label.poster-card:has(.select-box:checked) { outline: 2px solid var(--accent); }
 .history-facts dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0 0 10px; font-size: 13px; }
 .history-facts dt { color: var(--inkMuted); }
 .history-facts dd { margin: 0; overflow-wrap: anywhere; }
+/* Settings > Tags (upstream's settings cards). */
+.tag-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; align-items: start; }
+.tag-card { background: var(--paperCard); border: 1px solid var(--hairline); border-radius: var(--radius); padding: 10px 14px; box-shadow: var(--shadow-card); }
+.tag-card > summary { cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
+.tag-uses { display: flex; flex-wrap: wrap; gap: 4px; }
+.tag-details h3 { font-size: 14px; margin: 12px 0 4px; }
+.tag-details ul { margin: 0; padding-left: 18px; }
+.tag-details form { margin-top: 10px; }
