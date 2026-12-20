@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO movie_credits (movie_id, credit_tmdb_id, person_tmdb_id, name, kind,\n                                   character, department, job, credit_order, headshot_url)\n        SELECT $1, *\n        FROM unnest($2::text[], $3::int[], $4::text[], $5::text[], $6::text[], $7::text[],\n                    $8::text[], $9::int[], $10::text[])\n        ON CONFLICT (movie_id, credit_tmdb_id) DO UPDATE\n        SET person_tmdb_id = excluded.person_tmdb_id,\n            name = excluded.name,\n            kind = excluded.kind,\n            character = excluded.character,\n            department = excluded.department,\n            job = excluded.job,\n            credit_order = excluded.credit_order,\n            headshot_url = excluded.headshot_url\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray",
+        "Int4Array",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "Int4Array",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fdd630cf45d19588f307fda023e113699044946fb70e399e4ba34646ca0c4b81"
+}

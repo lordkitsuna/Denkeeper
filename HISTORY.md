@@ -1895,3 +1895,16 @@ the movie import, `RenameFiles`/`RenameMovie`, the movie file deletion
 and `RescanMovie`; `GET /api/v3/extrafile`. Tests: matching, only-movie
 subtitles, copies, rename plans, subtitle titles; the import test follows
 a subtitle and an NFO through import, upgrade, renames and a scan.
+
+## 2026-12-20: Movie covers and credits
+Step 17h4b1 (D147). Migration 68: `movie_credits`. denkeeper-metadata:
+TMDB's `credits` with the movie details, `movie_credits` (Radarr's
+`MapCast`, `MapCrew`) stored on each refresh. denkeeper-db:
+`movie_credit.rs` (`replace_movie_credits` keeps unchanged roles' ids).
+denkeeper-server: covers under `MediaCover/Movies/{movieId}/` fetched
+after each movie refresh, removed with the movie, local `url`s on movie
+resources; `GET /api/v3/credit`, `/api/v3/credit/{id}`,
+`/api/v3/mediacover/{movieId}/{filename}` and the UI's
+`/MediaCover/Movies/...`. The v3, UI and Sonarr import suites' TMDB
+clients now take images from the fake too. Tests: credit mapping, movie
+cover URLs; credits and covers through two refreshes and a delete.

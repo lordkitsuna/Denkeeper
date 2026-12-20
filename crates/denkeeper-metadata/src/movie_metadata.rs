@@ -3,7 +3,7 @@
 //! reads TMDB), the movie lookup and the movie refresh.
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeZone, Utc};
-use denkeeper_db::movies::{self, MovieMetadata, MovieTranslation};
+use denkeeper_db::movies::{self, MovieMetadata, MovieTranslation, NewMovieCredit};
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_parser::movie_language::{MovieIsoLanguage, MovieLanguage};
 use denkeeper_parser::movie_title_parser::clean_movie_title;
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::refresh::IMAGE_BASE;
 use crate::title_slug;
-use crate::tmdb::models::{MovieDetails, MovieSearchResult, ReleaseDate};
+use crate::tmdb::models::{MovieCreditEntry, MovieDetails, MovieSearchResult, ReleaseDate};
 use crate::tmdb::{TmdbClient, TmdbError};
 
 /// Radarr's default `CertificationCountry`.
@@ -510,6 +510,56 @@ pub enum MovieRefreshError {
     MissingMovie(i32),
 }
 
+/// Radarr's `MapCast` and `MapCrew` over TMDB's credits (D147): the cast
+/// in billing order, then the crew numbered as TMDB lists it; a role
+/// without a `credit_id` or a name is dropped.
+pub fn movie_credits(details: &MovieDetails) -> Vec<NewMovieCredit> {
+    let Some(credits) = &details.credits else {
+        return Vec::new();
+    };
+    let credit = |entry: &MovieCreditEntry, kind: &str, order: i32| {
+        let credit_tmdb_id = entry.credit_id.clone().filter(|id| !id.is_empty())?;
+        let name = entry.name.clone().filter(|name| !name.is_empty())?;
+        Some(NewMovieCredit {
+            credit_tmdb_id,
+            person_tmdb_id: i32::try_from(entry.id).ok()?,
+            name,
+            kind: kind.to_owned(),
+            character: entry.character.clone(),
+            department: entry.department.clone(),
+            job: entry.job.clone(),
+            credit_order: order,
+            headshot_url: entry
+                .profile_path
+                .as_ref()
+                .map(|path| format!("{IMAGE_BASE}{path}")),
+        })
+    };
+    let cast = credits
+        .cast
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| {
+            let order = entry
+                .order
+                .unwrap_or_else(|| i32::try_from(index).unwrap_or(i32::MAX));
+            let mut cast = credit(entry, "cast", order)?;
+            cast.department = None;
+            cast.job = None;
+            Some(cast)
+        });
+    let crew = credits
+        .crew
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| {
+            let mut crew = credit(entry, "crew", i32::try_from(index).unwrap_or(i32::MAX))?;
+            crew.character = None;
+            Some(crew)
+        });
+    cast.chain(crew).collect()
+}
+
 /// Upstream's `RefreshMovieService` for one movie: TMDB's details written
 /// in one transaction. A movie TMDB no longer has is marked `deleted`, as
 /// upstream, and kept.
@@ -543,6 +593,7 @@ pub async fn refresh_movie(
     if !movies::update_movie_metadata(&mut transaction, movie_id, &metadata).await? {
         return Err(MovieRefreshError::MissingMovie(movie_id));
     }
+    movies::replace_movie_credits(&mut transaction, movie_id, &movie_credits(&details)).await?;
     transaction.commit().await?;
     tracing::info!(movie_id, title = %metadata.title, "movie refreshed");
     Ok(())
@@ -766,5 +817,54 @@ mod tests {
             "upstream reads a trailing year the same way"
         );
         assert_eq!(parse_movie_term("  "), MovieTerm::Nothing);
+    }
+
+    #[test]
+    fn credits_map_as_radarr_maps_them() {
+        let mut details = heat();
+        assert!(movie_credits(&details).is_empty(), "no credits asked for");
+        details.credits = serde_json::from_value(json!({
+            "cast": [
+                {"id": 1, "credit_id": "a", "name": "Lead", "character": "Thief",
+                 "order": 0, "profile_path": "/lead.jpg", "department": "Acting"},
+                {"id": 2, "credit_id": "b", "name": "", "order": 1},
+                {"id": 3, "credit_id": "c", "name": "Second", "character": "Cop"}
+            ],
+            "crew": [
+                {"id": 4, "credit_id": "d", "name": "Maker", "department": "Directing",
+                 "job": "Director", "character": "ignored"},
+                {"id": 5, "name": "No credit id", "job": "Writer"}
+            ]
+        }))
+        .unwrap();
+        let credits = movie_credits(&details);
+        // Id, kind, order, character, job.
+        type Shown<'a> = (&'a str, &'a str, i32, Option<&'a str>, Option<&'a str>);
+        let shown: Vec<Shown<'_>> = credits
+            .iter()
+            .map(|credit| {
+                (
+                    credit.credit_tmdb_id.as_str(),
+                    credit.kind.as_str(),
+                    credit.credit_order,
+                    credit.character.as_deref(),
+                    credit.job.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("a", "cast", 0, Some("Thief"), None),
+                ("c", "cast", 2, Some("Cop"), None),
+                ("d", "crew", 0, None, Some("Director")),
+            ],
+            "nameless and id-less roles dropped; a cast order defaults to the position"
+        );
+        assert_eq!(
+            credits[0].headshot_url.as_deref(),
+            Some("https://image.tmdb.org/t/p/original/lead.jpg")
+        );
+        assert_eq!(credits[0].department, None);
     }
 }

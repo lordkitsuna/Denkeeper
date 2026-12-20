@@ -100,6 +100,9 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v3/config/naming/{id}"),
     ("get", "/api/v3/config/naming/examples"),
     ("get", "/api/v3/extrafile"),
+    ("get", "/api/v3/credit"),
+    ("get", "/api/v3/credit/{id}"),
+    ("get", "/api/v3/mediacover/{movieId}/{filename}"),
     ("get", "/api/v3/moviefile"),
     ("get", "/api/v3/rename"),
     ("get", "/api/v3/moviefile/{id}"),
@@ -317,7 +320,9 @@ fn tmdb_client(fake: &FakeTmdb) -> Arc<TmdbClient> {
             fake.base_url.clone(),
             Duration::ZERO,
         )
-        .unwrap(),
+        .unwrap()
+        // Covers come from the fake too: no test calls TMDB.
+        .with_image_base(format!("{}/t/p", fake.base_url)),
     )
 }
 
@@ -2872,6 +2877,171 @@ const MOVIE_FEED: &str = r#"<rss version="2.0" xmlns:newznab="http://www.newznab
 <pubDate>Sat, 14 Mar 2026 17:10:42 -0400</pubDate>
 <enclosure url="http://example.invalid/garbage.nzb" length="1000" type="application/x-nzb"/></item>
 </channel></rss>"#;
+
+/// A refresh keeps the movie's cast and crew and its covers (D147).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn credits_and_covers_come_with_a_refresh(pool: PgPool) {
+    // Movie ids no other test's covers use: the covers folder is shared.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 80000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let covers = tempfile::tempdir().unwrap().keep();
+    denkeeper_server::media_cover::use_root(covers);
+    let tmdb = FakeTmdb::start().await;
+    let mut details = movie_details();
+    details["credits"] = json!({
+        "cast": [
+            {"id": 930_001, "credit_id": "c-lead", "name": "Ada Example",
+             "character": "The Planner", "order": 0, "profile_path": "/ada.jpg"},
+            {"id": 930_002, "credit_id": "c-second", "name": "Ben Example",
+             "character": "The Driver", "order": 1},
+            {"id": 930_003, "credit_id": "", "name": "No Credit Id", "order": 2}
+        ],
+        "crew": [
+            {"id": 930_004, "credit_id": "c-director", "name": "Cy Example",
+             "department": "Directing", "job": "Director"}
+        ]
+    });
+    tmdb.serve(&format!("/movie/{MOVIE}"), details.clone());
+    for (size, body) in [("original", "full"), ("w342", "mid"), ("w185", "small")] {
+        tmdb.serve(&format!("/t/p/{size}/poster.jpg"), json!(body));
+    }
+    let client = tmdb_client(&tmdb);
+    let app = app(pool.clone(), Some(client.clone()));
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "addOptions": {"searchForMovie": false}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = added.body["id"].as_i64().unwrap();
+    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let refresh = || async {
+        registry
+            .get("RefreshMovie")
+            .unwrap()
+            .start(command("RefreshMovie", json!({"movieIds": [movie_id]})))
+            .await
+            .unwrap()
+    };
+    refresh().await;
+
+    let spec = Spec::load();
+    let credits = send(
+        &app,
+        "GET",
+        &format!("/api/v3/credit?movieId={movie_id}"),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v3/credit", credits.status, &credits.body);
+    let lead_id = credits.body[0]["id"].clone();
+    assert_eq!(
+        credits.body,
+        json!([
+            {"id": lead_id, "personName": "Ada Example", "creditTmdbId": "c-lead",
+             "personTmdbId": 930_001, "movieMetadataId": movie_id,
+             "images": [{"coverType": "headshot",
+                         "url": "https://image.tmdb.org/t/p/original/ada.jpg",
+                         "remoteUrl": "https://image.tmdb.org/t/p/original/ada.jpg"}],
+             "character": "The Planner", "order": 0, "type": "cast"},
+            {"id": credits.body[1]["id"], "personName": "Ben Example",
+             "creditTmdbId": "c-second", "personTmdbId": 930_002,
+             "movieMetadataId": movie_id, "images": [], "character": "The Driver",
+             "order": 1, "type": "cast"},
+            {"id": credits.body[2]["id"], "personName": "Cy Example",
+             "creditTmdbId": "c-director", "personTmdbId": 930_004,
+             "movieMetadataId": movie_id, "images": [], "department": "Directing",
+             "job": "Director", "order": 0, "type": "crew"}
+        ]),
+        "the role without a credit id is dropped"
+    );
+    let one = send(&app, "GET", &format!("/api/v3/credit/{lead_id}"), None).await;
+    spec.check("get", "/api/v3/credit/{id}", one.status, &one.body);
+    assert_eq!(one.body, credits.body[0]);
+    let missing = send(&app, "GET", "/api/v3/credit/999999", None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    let all = send(&app, "GET", "/api/v3/credit", None).await;
+    assert_eq!(all.body, credits.body, "every movie's without an id");
+
+    // The poster is kept at three sizes and the movie points at it.
+    let shown = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
+    let url = shown.body["images"][0]["url"].as_str().unwrap().to_owned();
+    assert!(
+        url.starts_with(&format!(
+            "/MediaCover/Movies/{movie_id}/poster.jpg?lastWrite="
+        )),
+        "{url}"
+    );
+    let small = send(
+        &app,
+        "GET",
+        &format!("/api/v3/mediacover/{movie_id}/poster-250.jpg"),
+        None,
+    )
+    .await;
+    assert_eq!(small.status, StatusCode::OK);
+    assert_eq!(small.body, json!("small"));
+    let none = send(
+        &app,
+        "GET",
+        &format!("/api/v3/mediacover/{movie_id}/fanart.jpg"),
+        None,
+    )
+    .await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND);
+
+    // A second refresh: a changed role keeps its id, a dropped one goes.
+    details["credits"]["cast"][0]["character"] = json!("The Mastermind");
+    details["credits"]["crew"] = json!([]);
+    tmdb.serve(&format!("/movie/{MOVIE}"), details);
+    refresh().await;
+    let credits = send(
+        &app,
+        "GET",
+        &format!("/api/v3/credit?movieMetadataId={movie_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        credits.body.as_array().unwrap().len(),
+        2,
+        "{}",
+        credits.body
+    );
+    assert_eq!(credits.body[0]["id"], lead_id);
+    assert_eq!(credits.body[0]["character"], "The Mastermind");
+
+    // Deleting the movie takes its covers and credits.
+    let deleted = send(&app, "DELETE", &format!("/api/v3/movie/{movie_id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    let gone = send(
+        &app,
+        "GET",
+        &format!("/api/v3/mediacover/{movie_id}/poster.jpg"),
+        None,
+    )
+    .await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    let credits = send(&app, "GET", "/api/v3/credit", None).await;
+    assert_eq!(credits.body, json!([]));
+}
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {

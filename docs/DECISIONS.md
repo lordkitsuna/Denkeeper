@@ -3470,3 +3470,26 @@ Step 17h4a. Radarr's `ExtraService`, `SubtitleService`,
   17h4b.
 - `/api/v3/extrafile` lists subtitles, then metadata, then others, each
   by path; without `movieId` it lists nothing (Radarr binds 0).
+
+## D147. Movie covers and credits (2026-12-20)
+Step 17h4b1. Radarr's `MediaCoverService` for movies, `Credits` with
+`CreditService.UpdateCredits` and `CreditController`, and
+`MediaCoverController`; the Kodi NFO (17h4b3) needs both.
+- Covers: Radarr keeps them in `MediaCover/{movieId}/`, where series'
+  covers already are (D67), so movies' go in `MediaCover/Movies/{movieId}/`.
+  Movie resources point at `{urlBase}/MediaCover/Movies/{id}/poster.jpg
+  ?lastWrite=...`; Radarr's `/api/v3/mediacover/{movieId}/{filename}`
+  serves the same files. They are fetched after each movie refresh, as
+  the shows' are (same sizes, no resizing), and removed with the movie.
+- Credits come from TMDB's `credits` on the details request (no extra
+  call), into `movie_credits` (migration 68). Radarr's metadata server
+  numbers crew; TMDB doesn't, so crew are numbered as TMDB lists them.
+  Roles without a `credit_id` or a name are dropped; the first of each
+  `credit_id` is kept, and a stored role keeps its id (Radarr's
+  `UpdateCredits`).
+- `/api/v3/credit` reads `movieMetadataId` before `movieId` (one id
+  here) and lists every movie's credits without either, as Radarr. A
+  headshot's `url` is TMDB's address: Radarr routes it through its cover
+  proxy, which Denkeeper doesn't have.
+- Tests: the v3, UI and Sonarr import suites' TMDB clients took images
+  from TMDB itself; they now use the fake, as the v5 suite does.

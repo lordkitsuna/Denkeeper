@@ -1654,7 +1654,9 @@ fn tmdb_client(fake: &FakeTmdb) -> Arc<TmdbClient> {
             fake.base_url.clone(),
             Duration::ZERO,
         )
-        .unwrap(),
+        .unwrap()
+        // Covers come from the fake too: no test calls TMDB.
+        .with_image_base(format!("{}/t/p", fake.base_url)),
     )
 }
 

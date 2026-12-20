@@ -18,11 +18,11 @@ use crate::api::{
     filesystem_routes, general_settings_routes, health_routes, history_routes,
     import_list_exclusion_routes, import_list_settings_routes, language_routes, log_routes,
     manual_import_routes, media_cover_routes, media_management_routes, movie_blocklist_routes,
-    movie_extra_file_routes, movie_file_routes, movie_history_routes, movie_naming_routes,
-    movie_queue_routes, movie_release_profile_routes, movie_release_push, movie_release_routes,
-    movie_rename_routes, movie_routes, naming_routes, parse_routes, provider_routes,
-    quality_routes, queue_routes, radarr_routes, release_profile_routes, release_push,
-    release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
+    movie_credit_routes, movie_extra_file_routes, movie_file_routes, movie_history_routes,
+    movie_naming_routes, movie_queue_routes, movie_release_profile_routes, movie_release_push,
+    movie_release_routes, movie_rename_routes, movie_routes, naming_routes, parse_routes,
+    provider_routes, quality_routes, queue_routes, radarr_routes, release_profile_routes,
+    release_push, release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
     season_pass_routes, series_add, series_edit, series_editor_routes, series_routes,
     system_routes, tag_routes, ui_settings_routes, wanted_routes,
 };
@@ -287,6 +287,15 @@ fn radarr_router() -> Router<ApiState> {
         .route(
             "/api/v3/extrafile",
             routing::get(movie_extra_file_routes::list),
+        )
+        .route(
+            "/api/v3/mediacover/{movie_id}/{filename}",
+            routing::get(media_cover_routes::movie_cover),
+        )
+        .route("/api/v3/credit", routing::get(movie_credit_routes::list))
+        .route(
+            "/api/v3/credit/{id}",
+            routing::get(movie_credit_routes::get),
         )
         .route("/api/v3/moviefile", routing::get(movie_file_routes::list))
         .route(

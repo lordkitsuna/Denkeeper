@@ -242,8 +242,8 @@ pub struct FindResults {
     pub movie_results: Vec<MovieSearchResult>,
 }
 
-/// `GET /movie/{id}?append_to_response=alternative_titles,release_dates,videos,keywords,translations`
-/// (D99, D127).
+/// `GET /movie/{id}?append_to_response=alternative_titles,release_dates,videos,keywords,translations,credits`
+/// (D99, D127, D147).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct MovieDetails {
     pub id: i64,
@@ -296,6 +296,40 @@ pub struct MovieDetails {
     /// Present when requested through `append_to_response`.
     #[serde(default)]
     pub translations: Option<Translations>,
+    /// Present when requested through `append_to_response` (D147).
+    #[serde(default)]
+    pub credits: Option<MovieCredits>,
+}
+
+/// A movie's `credits`: cast in billing order, crew as TMDB lists it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct MovieCredits {
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub cast: Vec<MovieCreditEntry>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub crew: Vec<MovieCreditEntry>,
+}
+
+/// One role: the cast's `character` and `order`, the crew's `department`
+/// and `job`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MovieCreditEntry {
+    /// The person's TMDB id.
+    pub id: i64,
+    #[serde(default)]
+    pub credit_id: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub profile_path: Option<String>,
+    #[serde(default)]
+    pub character: Option<String>,
+    #[serde(default)]
+    pub order: Option<i32>,
+    #[serde(default)]
+    pub department: Option<String>,
+    #[serde(default)]
+    pub job: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

@@ -1,7 +1,8 @@
-//! Series images kept on disk (upstream's `MediaCoverService`; D67): each
-//! series' poster and fanart from TMDB, with the smaller sizes upstream's
-//! clients ask for, under `MediaCover/{seriesId}/` beside the config file.
-//! TMDB serves sized images, so nothing is resized here.
+//! Series and movie images kept on disk (upstream's and Radarr's
+//! `MediaCoverService`; D67, D147): each one's poster and fanart from
+//! TMDB, with the smaller sizes the clients ask for, under
+//! `MediaCover/{seriesId}/` and `MediaCover/Movies/{movieId}/` beside the
+//! config file. TMDB serves sized images, so nothing is resized here.
 
 use std::fs;
 use std::io::{self, Write};
@@ -61,6 +62,13 @@ pub fn root_folder() -> PathBuf {
         .and_then(|path| path.parent().map(Path::to_path_buf))
         .filter(|parent| !parent.as_os_str().is_empty())
         .map_or_else(|| PathBuf::from(FOLDER), |parent| parent.join(FOLDER))
+}
+
+/// Where movies' covers go: Radarr uses `MediaCover/{movieId}/`, which
+/// series ids already take (D147).
+#[must_use]
+pub fn movie_root(root: &Path) -> PathBuf {
+    root.join("Movies")
 }
 
 fn series_folder(root: &Path, series_id: i32) -> PathBuf {
@@ -183,7 +191,7 @@ pub async fn ensure_covers(
             let bytes = match tmdb.image(&path, size).await {
                 Ok(bytes) => bytes,
                 Err(error) => {
-                    tracing::warn!(series_id, cover = kind.name, size, %error, "cover not fetched");
+                    tracing::warn!(folder = %folder.display(), cover = kind.name, size, %error, "cover not fetched");
                     continue;
                 }
             };
@@ -197,7 +205,7 @@ pub async fn ensure_covers(
             match saved {
                 Ok(()) => written += 1,
                 Err(error) => {
-                    tracing::warn!(series_id, file = %file.display(), %error, "cover not saved");
+                    tracing::warn!(file = %file.display(), %error, "cover not saved");
                 }
             }
         }
@@ -210,7 +218,7 @@ pub async fn ensure_covers(
         let text = Value::Object(sources).to_string();
         let saved = tokio::task::spawn_blocking(move || fs::write(sources_path, text)).await;
         if let Ok(Err(error)) = saved {
-            tracing::warn!(series_id, %error, "cover sources not saved");
+            tracing::warn!(folder = %folder.display(), %error, "cover sources not saved");
         }
     }
     written
@@ -231,6 +239,23 @@ pub fn remove_covers(root: &Path, series_id: i32) {
 /// series resource gets `url`, the local copy's address with its last
 /// write, when there is one.
 pub fn add_local_urls(images: &mut Value, url_base: &str, root: &Path, series_id: i32) {
+    add_urls(images, &format!("{url_base}/MediaCover"), root, series_id);
+}
+
+/// [`add_local_urls`] for a movie resource (Radarr's `ConvertToLocalUrls`):
+/// `{url_base}/MediaCover/Movies/{movieId}/poster.jpg`.
+pub fn add_local_movie_urls(images: &mut Value, url_base: &str, root: &Path, movie_id: i32) {
+    add_urls(
+        images,
+        &format!("{url_base}/MediaCover/Movies"),
+        &movie_root(root),
+        movie_id,
+    );
+}
+
+/// `url` for each poster or fanart there is a local copy of, under
+/// `prefix`.
+fn add_urls(images: &mut Value, prefix: &str, root: &Path, id: i32) {
     for image in images.as_array_mut().into_iter().flatten() {
         let Some(kind) = image["coverType"].as_str().map(str::to_owned) else {
             continue;
@@ -238,10 +263,8 @@ pub fn add_local_urls(images: &mut Value, url_base: &str, root: &Path, series_id
         if !KINDS.iter().any(|known| known.name == kind) {
             continue;
         }
-        if let Some(written) = last_write(root, series_id, &kind) {
-            image["url"] = Value::String(format!(
-                "{url_base}/MediaCover/{series_id}/{kind}.jpg?lastWrite={written}"
-            ));
+        if let Some(written) = last_write(root, id, &kind) {
+            image["url"] = Value::String(format!("{prefix}/{id}/{kind}.jpg?lastWrite={written}"));
         }
     }
 }
@@ -303,6 +326,21 @@ mod tests {
             "{images}"
         );
         assert!(images[1].get("url").is_none(), "no fanart on disk");
+        let movies = movie_root(root.path());
+        fs::create_dir_all(movies.join("7")).unwrap();
+        fs::write(movies.join("7/fanart.jpg"), b"film").unwrap();
+        add_local_movie_urls(&mut images, "", root.path(), 7);
+        assert!(
+            images[1]["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("/MediaCover/Movies/7/fanart.jpg?lastWrite="),
+            "{images}"
+        );
+        assert_eq!(
+            cover_file(&movies, 7, "fanart-180.jpg"),
+            Some(movies.join("7/fanart.jpg"))
+        );
         remove_covers(root.path(), 7);
         assert!(!root.path().join("7").exists());
     }

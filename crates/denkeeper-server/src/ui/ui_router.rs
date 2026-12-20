@@ -658,6 +658,10 @@ pub fn router(ui: UiState) -> Router {
             routing::get(crate::api::media_cover_routes::cover),
         )
         .route(
+            "/MediaCover/Movies/{movie_id}/{filename}",
+            routing::get(crate::api::media_cover_routes::movie_cover),
+        )
+        .route(
             "/add/import",
             routing::get(add_import_page::page).post(add_import_page::submit),
         )

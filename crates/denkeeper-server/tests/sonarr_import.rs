@@ -26,6 +26,8 @@ fn tmdb_client(fake: &FakeTmdb) -> TmdbClient {
         Duration::ZERO,
     )
     .unwrap()
+    // Covers come from the fake too: no test calls TMDB.
+    .with_image_base(format!("{}/t/p", fake.base_url))
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

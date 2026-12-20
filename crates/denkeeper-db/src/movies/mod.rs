@@ -2,10 +2,12 @@
 //! titles and translations (D127), what matching reads (D128), movie
 //! quality definitions and profiles, delay and release profiles (D105),
 //! history and blocklist (D135, D136), pending releases (D137), movie
-//! files and Radarr's naming settings (D141), their extra files (D146).
+//! files and Radarr's naming settings (D141), their extra files (D146),
+//! cast and crew (D147).
 
 mod movie;
 mod movie_blocklist;
+mod movie_credit;
 mod movie_delay_profile;
 mod movie_extra_file;
 mod movie_file;
@@ -26,6 +28,9 @@ pub use movie::{
 pub use movie_blocklist::{
     MovieBlocklistFilter, MovieBlocklistRow, MovieBlocklistSort, NewMovieBlocklist,
     delete_movie_blocklist, movie_blocklist_count, movie_blocklist_of, movie_blocklist_page,
+};
+pub use movie_credit::{
+    MovieCredit, NewMovieCredit, movie_credit, movie_credits, replace_movie_credits,
 };
 pub use movie_delay_profile::{
     delete_movie_delay_profile, insert_movie_delay_profile, movie_delay_profile,

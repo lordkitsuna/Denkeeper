@@ -199,7 +199,7 @@ impl TmdbClient {
             &format!("/movie/{movie_id}"),
             &[(
                 "append_to_response",
-                "alternative_titles,release_dates,videos,keywords,translations",
+                "alternative_titles,release_dates,videos,keywords,translations,credits",
             )],
         )
         .await

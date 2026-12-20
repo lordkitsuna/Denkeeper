@@ -1046,8 +1046,12 @@ its own PR, in this order:
     - 17h4a (D146): subtitles and other extras (imported with the movie
       file, moved on renames, recycled with it, found by the scan;
       `/api/v3/extrafile`).
-    - 17h4b: the metadata consumers' movie files (Kodi, Emby, Roksbox,
-      WDTV; Radarr's `/api/v3/metadata`).
+    - 17h4b1 (D147): movie covers kept on disk and movie credits
+      (`/api/v3/mediacover`, `/api/v3/credit`), which the NFOs need.
+    - 17h4b2: metadata consumers per library (linked copies, as D129 to
+      D131) and Radarr's `/api/v3/metadata`.
+    - 17h4b3: the consumers' movie files (Kodi NFO and images, Emby's
+      `movie.xml`, Roksbox, WDTV) and the existing ones after a scan.
   - 17h5: manual import for movies; the movie naming settings and the
     movie's file on the Movies pages.
 - 17i: the rest of `/api/v3`: the movie editor (`/api/v3/movie/editor`,

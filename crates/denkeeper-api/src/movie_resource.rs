@@ -81,6 +81,30 @@ pub struct AlternativeTitleResource {
     pub clean_title: String,
 }
 
+/// Radarr's `CreditResource` (D147): a role in a movie's cast or crew.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreditResource {
+    pub id: i32,
+    pub person_name: String,
+    pub credit_tmdb_id: String,
+    pub person_tmdb_id: i32,
+    /// The movie's id: Denkeeper keeps no separate metadata rows.
+    pub movie_metadata_id: i32,
+    /// `MediaCover`s: the person's `headshot`, when TMDB has one.
+    pub images: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub department: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub character: Option<String>,
+    pub order: i32,
+    /// `cast` or `crew`.
+    #[serde(rename = "type")]
+    pub kind: String,
+}
+
 /// `MovieCollectionResource`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

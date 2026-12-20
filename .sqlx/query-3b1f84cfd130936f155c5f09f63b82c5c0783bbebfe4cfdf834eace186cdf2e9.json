@@ -1,0 +1,148 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, movie_id, credit_tmdb_id, person_tmdb_id, name, kind, character, department,\n               job, credit_order, headshot_url\n        FROM movie_credits\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_credits",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "movie_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_credits",
+            "name": "movie_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "credit_tmdb_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_credits",
+            "name": "credit_tmdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "person_tmdb_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_credits",
+            "name": "person_tmdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_credits",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_credits",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "character",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_credits",
+            "name": "character"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "department",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_credits",
+            "name": "department"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "job",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_credits",
+            "name": "job"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "credit_order",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_credits",
+            "name": "credit_order"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "headshot_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_credits",
+            "name": "headshot_url"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "3b1f84cfd130936f155c5f09f63b82c5c0783bbebfe4cfdf834eace186cdf2e9"
+}

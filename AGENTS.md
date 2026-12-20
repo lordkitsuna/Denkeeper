@@ -83,8 +83,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/backup.rs`: backups, the optional `pg_dump`, the `Backup`
     command (D60); `src/backup_restore.rs`: restoring one, the dump at
     the next start before the migrations (D61).
-  - `src/media_cover.rs`: series posters and fanart kept under
-    `MediaCover/` (D67).
+  - `src/media_cover.rs`: series and movie posters and fanart kept under
+    `MediaCover/` (D67; movies in `MediaCover/Movies/`, D147).
   - `src/metadata_files/`: the Kodi (XBMC) / Emby consumer's NFOs and
     images in series folders (`kodi.rs` renders, `writer.rs` writes and
     tracks them in `extra_files`; D71), and the Roksbox, WDTV and Plex
@@ -283,7 +283,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `filesystem_routes.rs` (`/diskspace`, `/filesystem`; D57),
     `language_routes.rs` (`/language`; D58),
     `manual_import_routes.rs` (`/manualimport`; D62),
-    `media_cover_routes.rs` (`/mediacover`; D67),
+    `media_cover_routes.rs` (`/mediacover`; D67; Radarr's, D147),
     `backup_routes.rs` (`/system/backup`, restore; D60, D61),
     `custom_filter_routes.rs` (`/customfilter`; D110),
     `auto_tagging_routes.rs` (`/autotagging`; D122),
@@ -300,6 +300,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_naming_routes.rs` (Radarr's `/api/v3/config/naming`; D141),
     `movie_rename_routes.rs` (Radarr's `/api/v3/rename`; D143),
     `movie_extra_file_routes.rs` (Radarr's `/api/v3/extrafile`; D146),
+    `movie_credit_routes.rs` (Radarr's `/api/v3/credit`; D147),
     `movie_history_routes.rs` and
     `movie_blocklist_routes.rs` (Radarr's history and blocklist; D136),
     `movie_release_profile_routes.rs` (Radarr's release profiles; the
@@ -470,7 +471,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     definitions and profiles; D100), `movie_history.rs` (D135),
     `movie_blocklist.rs` (D136), `movie_pending.rs` (D137),
     `movie_file.rs` and `movie_naming.rs` (movie files, Radarr's naming
-    settings; D141), `movie_extra_file.rs` (their extras; D146).
+    settings; D141), `movie_extra_file.rs` (their extras; D146),
+    `movie_credit.rs` (cast and crew; D147).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

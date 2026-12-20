@@ -241,8 +241,8 @@ fn language_value(code: Option<&str>) -> Value {
     json!({"id": language.id, "name": language.name})
 }
 
-/// Images with `url` set to the remote one (local covers for movies come
-/// with the movie pages).
+/// Images with `url` set to the remote one; a local copy's address
+/// replaces it where there is one (D147).
 fn with_urls(images: &Value) -> Value {
     let mut images = images.clone();
     if let Some(list) = images.as_array_mut() {
@@ -346,10 +346,22 @@ pub(crate) async fn resources(
         }
     }
     let now = Utc::now();
-    Ok(rows
+    let mut shown: Vec<MovieResource> = rows
         .iter()
         .map(|row| resource(row, &titles, &roots, by_movie.get(&row.id), now))
-        .collect())
+        .collect();
+    // Radarr's `ConvertToLocalUrls`: the covers kept on disk (D147).
+    let url_base = api.url_base.clone();
+    shown = tokio::task::spawn_blocking(move || {
+        let root = crate::media_cover::root_folder();
+        for movie in &mut shown {
+            crate::media_cover::add_local_movie_urls(&mut movie.images, &url_base, &root, movie.id);
+        }
+        shown
+    })
+    .await
+    .map_err(|error| ApiError::Internal(format!("cover check failed: {error}")))?;
+    Ok(shown)
 }
 
 /// One movie's resource; `NotFound` if it is gone.
@@ -809,6 +821,12 @@ pub async fn delete(
         return Err(ApiError::NotFound);
     }
     tracing::info!(movie_id = id, delete_files, "movie deleted");
+    // Radarr's `MediaCoverService` on `MoviesDeletedEvent` (D147).
+    let _ = tokio::task::spawn_blocking(move || {
+        let root = crate::media_cover::root_folder();
+        crate::media_cover::remove_covers(&crate::media_cover::movie_root(&root), id);
+    })
+    .await;
     if delete_files {
         let pool = api.pool.clone();
         tokio::spawn(async move {
