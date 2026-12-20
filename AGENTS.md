@@ -12,19 +12,14 @@ nginx on a Unix socket with TCP HTTP/1.1 as the fallback. Pure Rust where
 reasonably possible. Decisions and their reasons: `docs/DECISIONS.md`.
 
 ## Branches and commits
-- Base branch: `main`. The owner has allowed the primary agent to commit to
-  `main` directly. Larger changes still go on `feat/<topic>`, `fix/<topic>`,
-  `chore/<topic>` or `docs/<topic>` with a PR into `main`.
+- Base branch: `main`. Since 2026-12-19 the owner has the primary agent
+  commit each step straight to `main` and push it: no feature branches or
+  PRs unless the owner asks for one. Run every check in "Build and test"
+  (the database suites included) before each push; CI is disabled.
 - Conventional-commit titles (`feat(api): ...`). Body says what and why.
-- Each step's commit also updates `PROGRESS.md`, adds a `HISTORY.md` entry and
-  any lasting gotcha in `docs/`.
+- Each step's commit also updates `PROGRESS.md`, adds a `HISTORY.md` entry,
+  records decisions in `docs/DECISIONS.md` and keeps this file's map current.
 - Never force-push, never rewrite pushed history.
-- The owner allows stacking: while a PR waits for review, the next step may
-  branch from it and get its own PR, as long as the PRs merge cleanly one
-  after the other. Stop and ask only when something needs the owner's input.
-  Every stacked PR targets `main` (its description names the PR to merge
-  first): a PR based on another feature branch lands there, not on `main`,
-  once that branch is merged and deleted (#21 to #23 did; #24 fixed it).
 - Rust: latest stable only, never nightly or unstable features (D31).
 
 ## Build and test
