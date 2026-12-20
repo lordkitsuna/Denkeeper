@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Movie Naming</h1><span class="toolbar-gap"></span><a class="tool-button" href="{{ frame.base }}/settings/movies">Movies</a></div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if !errors.is_empty() %}
+  <div class="alert danger" role="alert">{% for error in errors %}<div>{{ error }}</div>{% endfor %}</div>
+  {% endif %}
+  <form action="{{ action }}" method="post">
+    <div class="form-page">
+      <label class="checkbox"><input type="checkbox" name="renameMovies" value="on"{% if rename_movies %} checked{% endif %}> Rename Movies</label>
+      <p class="help">Off: imported files keep their names.</p>
+      <label class="checkbox"><input type="checkbox" name="replaceIllegalCharacters" value="on"{% if replace_illegal_characters %} checked{% endif %}> Replace Illegal Characters</label>
+      <div class="field">
+        <label for="colonReplacementFormat">Colon Replacement</label>
+        <select id="colonReplacementFormat" name="colonReplacementFormat">
+          {% for choice in colon_replacements %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+        </select>
+      </div>
+      {% for format in formats %}
+      <div class="field">
+        <label for="{{ format.name }}">{{ format.label }}</label>
+        <input id="{{ format.name }}" type="text" name="{{ format.name }}" value="{{ format.value }}">
+        {% if let Some(example) = format.example %}<span class="help">Example: <code>{{ example }}</code></span>{% else %}<span class="help danger-text">No valid example</span>{% endif %}
+      </div>
+      {% endfor %}
+      <p class="help">Tokens as Radarr's: <code>{Movie Title}</code>, <code>{Movie CleanTitle}</code>, <code>{Release Year}</code>, <code>{Quality Full}</code>, <code>{Edition Tags}</code>, <code>{Release Group}</code>, <code>{ImdbId}</code>, <code>{TmdbId}</code>, <code>{Movie Collection}</code>. Media info tokens stay empty: Denkeeper reads no media info.</p>
+    </div>
+    <div class="form-actions form-page">
+      <button class="button primary" type="submit">Save Naming</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

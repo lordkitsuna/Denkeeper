@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Manual Import</h1>{% if !rows.is_empty() %}<span class="count">{{ rows.len() }}</span>{% endif %}</div>
+<div class="content">
+  <form class="inline-form" method="get" action="{{ here }}">
+    <div class="field grow">
+      <label for="folder">Folder</label>
+      <input id="folder" type="text" name="folder" value="{{ folder }}" placeholder="/downloads/Movie.Title.2021.1080p.BluRay-GROUP">
+    </div>
+    <button class="button primary" type="submit">Show files</button>
+  </form>
+  {% if let Some(error) = error %}
+  <div class="alert danger" role="alert">{{ error }}</div>
+  {% endif %}
+  {% if rows.is_empty() %}
+  {% if !folder.is_empty() || !download_id.is_empty() || movie_id > 0 %}<div class="empty"><h2>No video files found</h2></div>{% endif %}
+  {% else %}
+  <form method="post" action="{{ here }}">
+    <input type="hidden" name="folder" value="{{ folder }}">
+    <input type="hidden" name="downloadId" value="{{ download_id }}">
+    <input type="hidden" name="movieId" value="{{ movie_id }}">
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th></th><th>File</th><th>Movie</th><th>Quality</th><th>Language</th><th>Group</th><th class="hide-small">Size</th></tr></thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td class="narrow">
+            <input type="checkbox" name="import_{{ row.index }}" aria-label="Import {{ row.relative_path }}"{% if row.checked %} checked{% endif %}>
+            <input type="hidden" name="path_{{ row.index }}" value="{{ row.path }}">
+            <input type="hidden" name="relativePath_{{ row.index }}" value="{{ row.relative_path }}">
+            <input type="hidden" name="folderName_{{ row.index }}" value="{{ row.folder_name }}">
+            <input type="hidden" name="downloadId_{{ row.index }}" value="{{ row.download_id }}">
+            <input type="hidden" name="revisionVersion_{{ row.index }}" value="{{ row.revision_version }}">
+            <input type="hidden" name="revisionReal_{{ row.index }}" value="{{ row.revision_real }}">
+          </td>
+          <td class="release-title">{{ row.relative_path }}
+            {% for rejection in row.rejections %}<div class="row-message">{{ rejection }}</div>{% endfor %}
+          </td>
+          <td>
+            <select name="movie_{{ row.index }}" aria-label="Movie for {{ row.relative_path }}">
+              <option value="0"{% if row.movie_id == 0 %} selected{% endif %}>Select movie</option>
+              {% for choice in movies %}<option value="{{ choice.value }}"{% if choice.value == row.movie_id %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+          </td>
+          <td>
+            <select name="quality_{{ row.index }}" aria-label="Quality for {{ row.relative_path }}">
+              {% for choice in qualities %}<option value="{{ choice.value }}"{% if choice.value == row.quality_id %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+          </td>
+          <td>
+            <select name="language_{{ row.index }}" aria-label="Language for {{ row.relative_path }}">
+              {% for choice in languages %}<option value="{{ choice.value }}"{% if choice.value == row.language_id %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+          </td>
+          <td><input type="text" name="releaseGroup_{{ row.index }}" value="{{ row.release_group }}" aria-label="Release group for {{ row.relative_path }}"></td>
+          <td class="hide-small nowrap">{{ row.size }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <div class="form-actions">
+      <label for="importMode">Import mode</label>
+      <select id="importMode" name="importMode">
+        <option value="auto"{% if mode == "auto" %} selected{% endif %}>Auto (a download's own way, else move)</option>
+        <option value="move"{% if mode == "move" %} selected{% endif %}>Move files</option>
+        <option value="copy"{% if mode == "copy" %} selected{% endif %}>Copy (hardlink when on)</option>
+      </select>
+      <button class="button" type="submit" name="action" value="recheck">Recheck</button>
+      <button class="button primary" type="submit" name="action" value="import">Import</button>
+    </div>
+    <p class="help">One file per movie is imported. A file already in its movie's folder is recorded where it is. Recheck judges the rows again with what you changed.</p>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

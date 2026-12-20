@@ -24,6 +24,8 @@ use crate::ui::interactive_search_page;
 use crate::ui::list_sync_pages;
 use crate::ui::live_events;
 use crate::ui::manual_import_page;
+use crate::ui::movie_import_page;
+use crate::ui::movie_naming_page;
 use crate::ui::movie_pages;
 use crate::ui::naming_form;
 use crate::ui::options_pages;
@@ -52,6 +54,7 @@ const BUILT: &[&str] = &[
     "/series",
     "/movies",
     "/movies/add",
+    "/movies/import",
     "/settings/movies",
     "/add/new",
     "/add/import",
@@ -121,6 +124,10 @@ pub fn router(ui: UiState) -> Router {
         )
         .route("/movies", routing::get(movie_pages::index))
         .route(
+            "/movies/import",
+            routing::get(movie_import_page::page).post(movie_import_page::submit),
+        )
+        .route(
             "/movies/add",
             routing::get(movie_pages::show_add).post(movie_pages::add),
         )
@@ -142,6 +149,10 @@ pub fn router(ui: UiState) -> Router {
             routing::post(movie_pages::command),
         )
         .route(
+            "/movies/{slug}/file/{file_id}/delete",
+            routing::post(movie_pages::delete_file),
+        )
+        .route(
             "/movies/{slug}/edit",
             routing::get(movie_pages::show_edit).post(movie_pages::save_edit),
         )
@@ -150,6 +161,10 @@ pub fn router(ui: UiState) -> Router {
             routing::get(movie_pages::show_delete).post(movie_pages::delete),
         )
         .route("/settings/movies", routing::get(movie_pages::settings))
+        .route(
+            "/settings/movies/naming",
+            routing::get(movie_naming_page::page).post(movie_naming_page::save),
+        )
         .route(
             "/settings/movies/profiles",
             routing::get(profile_pages::movie_profiles),

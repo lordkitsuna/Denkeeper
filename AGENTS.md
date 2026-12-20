@@ -209,7 +209,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     grabbing; D114), `series_edit_page.rs` (edit,
     delete), `add_series_page.rs` (lookup and add), `add_import_page.rs` (Library
     Import; D66), `movie_pages.rs` (Movies: index, details, add, edit,
-    delete, Settings > Movies; D102), `activity_pages.rs`
+    delete, Settings > Movies; D102; the movie's file and commands,
+    D152), `movie_import_page.rs` (Movies > Manual Import; D152),
+    `movie_naming_page.rs` (Settings > Movies > Naming; D152), `activity_pages.rs`
     (queue with sorting and bulk actions, D118; history with filters,
     details and Mark as Failed, blocklist with bulk removal, D119), `live_events.rs` (`sonarr_ui`
     notifications to `GET /events`), `wanted_pages.rs` (missing, cutoff

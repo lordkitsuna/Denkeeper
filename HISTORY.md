@@ -1956,3 +1956,13 @@ user's choices. Download folder deletion guards movie folders too.
 Tests: a folder listed (judged, sample, unknown), an item judged again,
 a copy import, the movie's own listing, an in-place record, a scan
 moving a release in; command bodies told apart, original paths.
+
+## 2026-12-20: The movie pages for files, manual import and naming
+Step 17h5b (D152). denkeeper-server: a movie's details page shows its
+file with Delete, its extras, and Rescan, Search, Rename and Manual
+Import beside Refresh (`ui/movie_pages.rs`). `ui/movie_import_page.rs`
+is Movies > Manual Import over `/api/v3/manualimport` and the
+`ManualImport` command; `ui/movie_naming_page.rs` is Settings > Movies >
+Naming over `/api/v3/config/naming` with its examples. Tests: naming
+saved and refused with its messages, the commands queued, a download
+folder listed, rechecked and imported, the file shown and deleted.

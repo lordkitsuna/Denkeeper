@@ -1,6 +1,7 @@
 //! The Movies pages (D98, D102): the index, a movie's details with its
-//! monitoring and refresh, edit and delete, Add New from TMDB, and
-//! Settings > Movies (movie root folders, the movie quality profiles).
+//! monitoring, commands, file and extras (D152), edit and delete, Add New
+//! from TMDB, and Settings > Movies (movie root folders, the movie quality
+//! profiles).
 //! Every change goes through Radarr's `/api/v3` in process (D30).
 
 use askama::Template;
@@ -221,6 +222,67 @@ struct MovieDetailsPage {
     tmdb_link: String,
     imdb_link: Option<String>,
     notice: Option<&'static str>,
+    /// Manual import of the movie's folder.
+    import_link: String,
+    file: Option<FileRow>,
+    extras: Vec<ExtraRow>,
+}
+
+/// The movie's file as its page shows it.
+struct FileRow {
+    id: i64,
+    relative_path: String,
+    quality: String,
+    languages: String,
+    release_group: String,
+    formats: String,
+    size: String,
+}
+
+/// One of the file's extras.
+struct ExtraRow {
+    relative_path: String,
+    kind: String,
+}
+
+fn names(values: &Value) -> String {
+    values
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|value| value["name"].as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn file_row(file: &Value) -> FileRow {
+    FileRow {
+        id: file["id"].as_i64().unwrap_or_default(),
+        relative_path: file["relativePath"].as_str().unwrap_or_default().to_owned(),
+        quality: file["quality"]["quality"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        languages: names(&file["languages"]),
+        release_group: file["releaseGroup"].as_str().unwrap_or_default().to_owned(),
+        formats: names(&file["customFormats"]),
+        size: crate::ui::series_index_page::format_bytes(file["size"].as_i64().unwrap_or_default()),
+    }
+}
+
+fn extra_row(extra: &Value) -> ExtraRow {
+    ExtraRow {
+        relative_path: extra["relativePath"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        kind: match extra["type"].as_str().unwrap_or_default() {
+            "subtitle" => "Subtitle",
+            "metadata" => "Metadata",
+            _ => "Other",
+        }
+        .to_owned(),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -235,6 +297,10 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
         "RefreshMovie" => Some("Refresh queued."),
         "monitor" => Some("Monitoring changed."),
         "grabbed" => Some("Release sent to the download client."),
+        "RescanMovie" => Some("Rescan queued."),
+        "MoviesSearch" => Some("Search queued."),
+        "RenameMovie" => Some("Rename queued."),
+        "fileDeleted" => Some("Movie file deleted."),
         _ => None,
     }
 }
@@ -261,7 +327,27 @@ pub async fn details(
         Ok(profiles) => profiles,
         Err(error) => return page_frame::server_error(&error),
     };
+    let files: Vec<Value> = match ui
+        .api()
+        .get(&format!("/api/v3/moviefile?movieId={}", movie.id))
+        .await
+    {
+        Ok(files) => files,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let extras: Vec<Value> = match ui
+        .api()
+        .get(&format!("/api/v3/extrafile?movieId={}", movie.id))
+        .await
+    {
+        Ok(extras) => extras,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let import_link = format!("{}/movies/import?movieId={}", ui.url_base, movie.id);
     let page = MovieDetailsPage {
+        import_link,
+        file: files.first().map(file_row),
+        extras: extras.iter().map(extra_row).collect(),
         frame: PageFrame::new(&ui, &viewer, &movie.title, "/movies"),
         here: format!("{}/movies/{slug}", ui.url_base),
         poster: series_summary::small_poster(movie.remote_poster.as_deref()),
@@ -333,8 +419,8 @@ pub struct CommandForm {
     name: String,
 }
 
-/// `POST /movies/{slug}/command`: `RefreshMovie` for this movie (the
-/// search comes with 17g).
+/// `POST /movies/{slug}/command`: `RefreshMovie`, `RescanMovie`,
+/// `MoviesSearch` or `RenameMovie` for this movie.
 pub async fn command(
     State(ui): State<UiState>,
     Extension(client): Extension<ClientInfo>,
@@ -346,15 +432,51 @@ pub async fn command(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => return page_frame::server_error(&error),
     };
-    if form.name != "RefreshMovie" {
-        return (StatusCode::BAD_REQUEST, "Unknown command").into_response();
-    }
-    let body = json!({"name": "RefreshMovie", "movieIds": [movie.id]});
+    let body = match form.name.as_str() {
+        "RefreshMovie" | "MoviesSearch" | "RenameMovie" => {
+            json!({"name": form.name, "movieIds": [movie.id]})
+        }
+        "RescanMovie" => json!({"name": "RescanMovie", "movieId": movie.id}),
+        _ => return (StatusCode::BAD_REQUEST, "Unknown command").into_response(),
+    };
     let sent = ui
         .api()
         .send(Method::POST, "/api/v3/command", Some(&body), Some(&client))
         .await;
-    back(&ui, &slug, sent, "RefreshMovie")
+    back(&ui, &slug, sent, &form.name)
+}
+
+/// `POST /movies/{slug}/file/{id}/delete`: deletes the movie's file (to
+/// the recycle bin when there is one).
+pub async fn delete_file(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path((slug, file_id)): Path<(String, i32)>,
+) -> Response {
+    let movie = match movie_by_slug(&ui, &slug).await {
+        Ok(Some((movie, _))) => movie,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    // Only the movie's own file.
+    let file: Value = match ui.api().get(&format!("/api/v3/moviefile/{file_id}")).await {
+        Ok(file) => file,
+        Err(ApiCallError::NotFound) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    if file["movieId"].as_i64() != Some(i64::from(movie.id)) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let sent = ui
+        .api()
+        .send(
+            Method::DELETE,
+            &format!("/api/v3/moviefile/{file_id}"),
+            None,
+            Some(&client),
+        )
+        .await;
+    back(&ui, &slug, sent, "fileDeleted")
 }
 
 // ---- Edit and delete ----

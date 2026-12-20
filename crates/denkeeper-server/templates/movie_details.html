@@ -5,7 +5,20 @@
     <input type="hidden" name="name" value="RefreshMovie">
     <button class="tool-button" type="submit">Refresh</button>
   </form>
+  <form action="{{ here }}/command" method="post">
+    <input type="hidden" name="name" value="RescanMovie">
+    <button class="tool-button" type="submit">Rescan</button>
+  </form>
+  <form action="{{ here }}/command" method="post">
+    <input type="hidden" name="name" value="MoviesSearch">
+    <button class="tool-button" type="submit">Search</button>
+  </form>
   <a class="tool-button" href="{{ here }}/search">Interactive Search</a>
+  <form action="{{ here }}/command" method="post">
+    <input type="hidden" name="name" value="RenameMovie">
+    <button class="tool-button" type="submit">Rename</button>
+  </form>
+  <a class="tool-button" href="{{ import_link }}">Manual Import</a>
   <span class="toolbar-gap"></span>
   <a class="tool-button" href="{{ here }}/edit">Edit</a>
   <a class="tool-button" href="{{ here }}/delete">Delete</a>
@@ -45,6 +58,43 @@
       {% endif %}
     </div>
   </section>
-  <p class="muted">Movie files, searches and grabs come with the next movie steps.</p>
+  <section class="settings-section">
+    <h2>Files</h2>
+    {% if let Some(file) = file %}
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>File</th><th>Quality</th><th>Languages</th><th class="hide-small">Group</th><th class="hide-small">Formats</th><th class="numeric">Size</th><th></th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="release-title">{{ file.relative_path }}</td>
+          <td>{{ file.quality }}</td>
+          <td>{{ file.languages }}</td>
+          <td class="hide-small">{{ file.release_group }}</td>
+          <td class="hide-small">{{ file.formats }}</td>
+          <td class="numeric nowrap">{{ file.size }}</td>
+          <td class="narrow">
+            <form action="{{ here }}/file/{{ file.id }}/delete" method="post">
+              <button class="icon-button" type="submit" title="Delete file" aria-label="Delete {{ file.relative_path }}">&#10005;</button>
+            </form>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+    <p class="muted">No file yet.</p>
+    {% endif %}
+    {% if !extras.is_empty() %}
+    <h3>Extras</h3>
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>File</th><th>Type</th></tr></thead>
+      <tbody>
+        {% for extra in extras %}<tr><td class="release-title">{{ extra.relative_path }}</td><td>{{ extra.kind }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% endif %}
+  </section>
 </div>
 {% endblock %}

@@ -3613,4 +3613,28 @@ Step 17h5a. Radarr's `ManualImportService`, `ManualImportController` and
   imported fails the command, as for the shows (D68).
 - Deleting a download folder now also refuses movie folders and the
   movies' root folders.
-- The pages come in 17h5b.
+- The pages come in 17h5b (D152).
+
+## D152. The movie pages for files, manual import and naming (2026-12-20)
+Step 17h5b. The Movies pages get what 17h1 to 17h5a built, through
+Radarr's `/api/v3` in process (D30):
+- A movie's details page lists its file (quality, languages, group,
+  formats, size; a movie keeps one file, D141) with Delete, and its
+  extras. Delete only takes a file of the movie in the URL. Beside
+  Refresh: Rescan (`RescanMovie`), Search (`MoviesSearch`), Rename
+  (`RenameMovie`) and Manual Import of the movie's folder.
+- Movies > Manual Import (`/movies/import`) is Wanted > Manual Import's
+  form for movies: a folder, a download (`downloadId`) or a movie
+  (`movieId`) listed, each row's movie, quality, language and group
+  editable, Recheck (`POST /api/v3/manualimport`) and Import (a
+  `ManualImport` command with `movieId`s). It sits under Movies in the
+  sidebar, not under Wanted: Radarr has no Wanted > Manual Import, and
+  the shows' page stays the shows'. A row with a movie file already is
+  shown unpicked. The languages are Radarr's, without Any; the
+  qualities its definitions'.
+- Settings > Movies > Naming (`/settings/movies/naming`) is Radarr's
+  movie naming: Rename Movies, Replace Illegal Characters, colon
+  replacement by Radarr's names (no custom one: Radarr has none) and the
+  file and folder formats, each with the examples route's sample for
+  what is typed. Validation messages show beside the form as for the
+  shows' naming (D42).

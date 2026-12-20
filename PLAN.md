@@ -1059,8 +1059,8 @@ its own PR, in this order:
     movie's file on the Movies pages. In two:
     - 17h5a (D151): Radarr's `/api/v3/manualimport`, the `ManualImport`
       command for movies and `DownloadedMoviesScan`.
-    - 17h5b: the pages: manual import for movies, the movie naming
-      settings, the movie's file on its page.
+    - 17h5b (D152): the pages: manual import for movies, the movie
+      naming settings, the movie's file on its page.
 - 17i: the rest of `/api/v3`: the movie editor (`/api/v3/movie/editor`,
   its `moveFiles` a `MoveMovie` per movie), a new movie's scan and its
   `searchForMovie` (Radarr's `RefreshMovie` with `isNewMovie`), calendar

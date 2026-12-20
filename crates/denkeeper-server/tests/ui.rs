@@ -94,6 +94,9 @@ fn app_with_ui(
         "MoveSeries",
         "ManualImport",
         "RefreshMovie",
+        "RescanMovie",
+        "MoviesSearch",
+        "RenameMovie",
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
     }
@@ -5111,6 +5114,301 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     assert_eq!(api_json(&app, "/api/v3/movie").await, json!([]));
     let gone = signed_in(&app, "GET", &format!("/movies/{slug}"), &cookie, None).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
+}
+
+/// A finished command, as the worker would start it.
+fn movie_command(name: &str, body: Value) -> denkeeper_db::commands::Command {
+    use denkeeper_db::commands::{Command, CommandResult, Priority, Status, Trigger};
+    Command {
+        id: 1,
+        name: name.to_owned(),
+        body,
+        priority: Priority::Normal,
+        trigger: Trigger::Manual,
+        status: Status::Started,
+        result: CommandResult::Unknown,
+        message: None,
+        exception: None,
+        requires_disk_access: false,
+        is_exclusive: false,
+        is_long_running: false,
+        send_updates_to_client: true,
+        update_scheduled_task: true,
+        client_user_agent: None,
+        queued_at: chrono::Utc::now(),
+        started_at: None,
+        ended_at: None,
+        state_changed_at: chrono::Utc::now(),
+        attempts: 1,
+        max_attempts: 1,
+        suppress_messages: false,
+    }
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool) {
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    fake.serve(
+        &format!("/movie/{MOVIE}"),
+        json!({"id": MOVIE, "imdb_id": "tt9100010", "title": "Possible Heist",
+               "release_date": "2021-03-05", "runtime": 118, "overview": "One last job.",
+               "genres": [{"id": 80, "name": "Crime"}]}),
+    );
+    let client = tmdb_client(&fake);
+    let app = app_with_tmdb(&pool, "", Some(client.clone()));
+    let cookie = sign_in(&app, false).await;
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().join("movies");
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.to_str().unwrap().to_owned();
+    let (status, _) = api_post(&app, "/api/v3/rootfolder", &json!({"path": root})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, added) = api_post(
+        &app,
+        "/api/v3/movie",
+        &json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                "rootFolderPath": root, "monitored": true, "minimumAvailability": "released"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{added}");
+    let slug = format!("possible-heist-{MOVIE}");
+
+    // Settings > Movies > Naming, with Radarr's examples.
+    let settings = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
+    assert!(settings.body.contains(r#"href="/settings/movies/naming""#));
+    let naming = signed_in(&app, "GET", "/settings/movies/naming", &cookie, None).await;
+    assert_eq!(naming.status, StatusCode::OK, "{}", naming.body);
+    assert!(naming.body.contains("Rename Movies"), "{}", naming.body);
+    assert!(
+        naming.body.contains(r#"value="smart" selected"#),
+        "{}",
+        naming.body
+    );
+    assert!(naming.body.contains("Example: <code>"), "{}", naming.body);
+    let empty = signed_in(
+        &app,
+        "POST",
+        "/settings/movies/naming",
+        &cookie,
+        Some("renameMovies=on&colonReplacementFormat=dash&standardMovieFormat=&movieFolderFormat=%7BMovie+Title%7D"),
+    )
+    .await;
+    assert_eq!(empty.status, StatusCode::OK);
+    assert!(empty.body.contains("standardMovieFormat"), "{}", empty.body);
+    assert!(empty.body.contains("No valid example"), "{}", empty.body);
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/movies/naming",
+        &cookie,
+        Some("renameMovies=on&replaceIllegalCharacters=on&colonReplacementFormat=dash&standardMovieFormat=%7BMovie+Title%7D+%7BRelease+Year%7D+%7BQuality+Full%7D&movieFolderFormat=%7BMovie+Title%7D+%28%7BRelease+Year%7D%29"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/movies/naming?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let stored = api_json(&app, "/api/v3/config/naming").await;
+    assert_eq!(stored["renameMovies"], true);
+    assert_eq!(stored["colonReplacementFormat"], "dash");
+    assert_eq!(
+        stored["standardMovieFormat"],
+        "{Movie Title} {Release Year} {Quality Full}"
+    );
+
+    // The details page: no file yet, the commands and Manual Import.
+    let details = signed_in(&app, "GET", &format!("/movies/{slug}"), &cookie, None).await;
+    assert_eq!(details.status, StatusCode::OK, "{}", details.body);
+    assert!(details.body.contains("No file yet."), "{}", details.body);
+    let movie_id = added["id"].as_i64().unwrap();
+    assert!(
+        details
+            .body
+            .contains(&format!(r#"href="/movies/import?movieId={movie_id}""#)),
+        "{}",
+        details.body
+    );
+    for name in ["RescanMovie", "MoviesSearch", "RenameMovie"] {
+        let queued = signed_in(
+            &app,
+            "POST",
+            &format!("/movies/{slug}/command"),
+            &cookie,
+            Some(&format!("name={name}")),
+        )
+        .await;
+        assert_eq!(
+            queued.location,
+            Some(format!("/movies/{slug}?notice={name}")),
+            "{}",
+            queued.body
+        );
+    }
+    let commands = api_json(&app, "/api/v3/command").await;
+    let names: Vec<&str> = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|command| command["name"].as_str())
+        .collect();
+    assert!(names.contains(&"RescanMovie"), "{names:?}");
+    let unknown = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/command"),
+        &cookie,
+        Some("name=Backup"),
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
+
+    // Manual import of a download folder.
+    let downloads = tempfile::tempdir().unwrap();
+    let release = "Possible.Heist.2021.1080p.BluRay.x264-GROUP";
+    let folder = downloads.path().join(release);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(format!("{release}.mkv")), vec![1_u8; 4096]).unwrap();
+    std::fs::write(
+        downloads.path().join("Unrelated.Film.1999.720p.mkv"),
+        vec![1_u8; 512],
+    )
+    .unwrap();
+    let path = downloads.path().to_str().unwrap().to_owned();
+    let index = signed_in(&app, "GET", "/movies", &cookie, None).await;
+    assert!(
+        index.body.contains(r#"href="/movies/import""#),
+        "the sidebar"
+    );
+    let listed = signed_in(
+        &app,
+        "GET",
+        &format!("/movies/import?folder={}", path.replace('/', "%2F")),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    assert!(
+        listed.body.contains(&format!("{release}.mkv")),
+        "{}",
+        listed.body
+    );
+    assert!(
+        listed.body.contains(&format!(
+            r#"<option value="{movie_id}" selected>Possible Heist (2021)</option>"#
+        )),
+        "{}",
+        listed.body
+    );
+    assert!(listed.body.contains("Unknown Movie"), "{}", listed.body);
+
+    // Recheck keeps the unknown file unknown.
+    let file = format!("{}/{release}.mkv", folder.to_str().unwrap());
+    let stray = downloads.path().join("Unrelated.Film.1999.720p.mkv");
+    let encode =
+        |text: &str| -> String { url::form_urlencoded::byte_serialize(text.as_bytes()).collect() };
+    let rows = format!(
+        "folder={}&downloadId=&movieId=0&import_0=on&path_0={}&relativePath_0={}&folderName_0={release}&downloadId_0=&revisionVersion_0=1&revisionReal_0=0&movie_0={movie_id}&quality_0=7&language_0=1&releaseGroup_0=GROUP&path_1={}&relativePath_1=Unrelated.Film.1999.720p.mkv&folderName_1=&downloadId_1=&revisionVersion_1=1&revisionReal_1=0&movie_1=0&quality_1=4&language_1=1&releaseGroup_1=&importMode=copy",
+        encode(&path),
+        encode(&file),
+        encode(&format!("{release}/{release}.mkv")),
+        encode(stray.to_str().unwrap()),
+    );
+    let rechecked = signed_in(
+        &app,
+        "POST",
+        "/movies/import",
+        &cookie,
+        Some(&format!("{rows}&action=recheck")),
+    )
+    .await;
+    assert_eq!(rechecked.status, StatusCode::OK, "{}", rechecked.body);
+    assert!(
+        rechecked.body.contains("Unknown Movie"),
+        "{}",
+        rechecked.body
+    );
+    assert!(
+        rechecked.body.contains("Bluray-1080p"),
+        "{}",
+        rechecked.body
+    );
+    let imported = signed_in(
+        &app,
+        "POST",
+        "/movies/import",
+        &cookie,
+        Some(&format!("{rows}&action=import")),
+    )
+    .await;
+    assert_eq!(
+        imported.location.as_deref(),
+        Some("/system/tasks?queued=ManualImport"),
+        "{}",
+        imported.body
+    );
+    let commands = api_json(&app, "/api/v3/command").await;
+    let queued = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|command| command["name"] == "ManualImport")
+        .expect("ManualImport queued")
+        .clone();
+    let body = queued["body"].clone();
+    assert_eq!(body["files"][0]["movieId"], movie_id);
+    assert_eq!(body["files"].as_array().unwrap().len(), 1);
+
+    // Run it as the worker would; the file shows on the movie's page.
+    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    registry
+        .get("ManualImport")
+        .unwrap()
+        .start(movie_command("ManualImport", body))
+        .await
+        .unwrap();
+    let details = signed_in(&app, "GET", &format!("/movies/{slug}"), &cookie, None).await;
+    assert!(
+        details
+            .body
+            .contains("Possible Heist 2021 Bluray-1080p.mkv"),
+        "{}",
+        details.body
+    );
+    assert!(details.body.contains("GROUP"), "{}", details.body);
+    let file_id = api_json(&app, &format!("/api/v3/moviefile?movieId={movie_id}")).await[0]["id"]
+        .as_i64()
+        .unwrap();
+    let other = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/no-such-movie/file/{file_id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(other.status, StatusCode::NOT_FOUND);
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/file/{file_id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        deleted.location,
+        Some(format!("/movies/{slug}?notice=fileDeleted")),
+        "{}",
+        deleted.body
+    );
+    assert_eq!(
+        api_json(&app, &format!("/api/v3/moviefile?movieId={movie_id}")).await,
+        json!([])
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
