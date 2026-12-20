@@ -40,6 +40,14 @@ const IGNORE_CASE: Options = Options::IGNORE_CASE;
 
 pattern!(REPORT_EDITION, concat!(r"^.+?", edition!()), IGNORE_CASE);
 pattern!(
+    SPECIAL_WORD,
+    r"\b(part|special|edition|christmas)\b\s?",
+    IGNORE_CASE
+);
+pattern!(PUNCTUATION, r"[^\w\s]", Options::NONE);
+pattern!(DUPLICATE_SPACES, r"\s{2,}", Options::NONE);
+pattern!(MULTI, r"[_. ](?<multi>multi)[_. ]", IGNORE_CASE);
+pattern!(
     HARDCODED_SUBS,
     r"\b((?<hcsub>(\w+(?<!SOFT|MULTI|HORRIBLE)SUBS?))|(?<hc>(HC|SUBBED)))\b",
     Options {
@@ -410,6 +418,25 @@ pub fn parse_hardcoded_subs(title: &str) -> Option<String> {
     }
 }
 
+/// Radarr's `NormalizeMovieTitle`: without "part", "special", "edition"
+/// and "christmas", punctuation as spaces, single spaces, trimmed and
+/// lowercase.
+#[must_use]
+pub fn normalize_movie_title(title: &str) -> String {
+    let title = SPECIAL_WORD.replace_all(title, "");
+    let title = PUNCTUATION.replace_all(&title, " ");
+    DUPLICATE_SPACES
+        .replace_all(&title, " ")
+        .trim()
+        .to_lowercase()
+}
+
+/// Radarr's `HasMultipleLanguages`: `multi` between separators.
+#[must_use]
+pub fn has_multiple_movie_languages(title: &str) -> bool {
+    MULTI.is_match(title)
+}
+
 /// Upstream's `CleanMovieTitle`: letters and digits only, lowercase,
 /// without inner articles, German umlauts spelled out and accents removed;
 /// all-digit titles stay as they are.
@@ -553,6 +580,16 @@ fn release_hash(found: &Captures<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titles_normalize_and_multi_is_found_as_radarr() {
+        assert_eq!(
+            normalize_movie_title("Amélie: Special  Edition, Part II"),
+            "amélie ii"
+        );
+        assert!(has_multiple_movie_languages("Movie.2020.MULTi.1080p"));
+        assert!(!has_multiple_movie_languages("Movie.2020.Multilang.1080p"));
+    }
 
     #[test]
     fn reversed_titles_are_turned_around() {

@@ -3023,3 +3023,36 @@ checkbox for the other library:
 - Removing an entry from the list removes every copy. "for Movies" next
   to each implementation adds a movie copy first.
 Import lists and metadata stay the shows' only.
+
+## D133. Judging a movie release (2026-12-19)
+Step 17g1: the pure half of Radarr's `DownloadDecisionMaker`, in
+`movie_search/` (server) beside the shows' `search/`.
+- Radarr's `UpgradableSpecification` is Sonarr's line for line, so movie
+  profiles run through the shared `QualityProfile` rules:
+  `movie_profiles::as_quality_profile` maps each Radarr quality to a
+  `Quality` with its id and name (the nearest Sonarr source, unused by
+  the rules) and puts each definition's sizes on its item, as Radarr's
+  specifications read them per quality.
+- Custom formats match movie releases: `FormatInput.movie` carries
+  Radarr's source and modifier numbers, the edition, the year (parsed,
+  else the movie's) and Radarr language ids, which its Source, Language,
+  Edition, Quality Modifier and Year conditions read. A show's release
+  never matches a movie-only condition.
+- `movie_languages.rs` is Radarr's `AggregateLanguages` (with the
+  indexer's multi languages, which the shows' port lacks), on Radarr's
+  `NormalizeMovieTitle` and `HasMultipleLanguages`, added to the parser.
+- `movie_specs.rs` has the specifications that need no download state,
+  in the order of Radarr's files; FreeSpace (its one disk-priority
+  check) runs only when nothing else rejected, minimum age and a
+  blocked indexer are temporary. RawDisk tests titles only (no indexer
+  here gives a container). Queue, history, blocklist, pending, delay,
+  already imported and the deleted-file check come with movie downloads
+  and files (17g3, 17h).
+- `movie_decision.rs` decides one parsed, matched release (no decision
+  for an unparsable one in RSS, as Radarr) and orders them with
+  Radarr's comparer: no season or episode terms, indexer flags when
+  preferred, revisions ignored when propers aren't preferred.
+- Radarr's extra indexer settings (availability delay, hardcoded subs,
+  preferring indexer flags) are inputs with Radarr's defaults until
+  `/api/v3/config/indexer` stores them (17g2). The indexers' own
+  languages reach the aggregation once movie searches read them (17g2).

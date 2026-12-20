@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use denkeeper_parser::language::Language;
+use denkeeper_parser::movie_quality::{Modifier, MovieQualitySource};
 use denkeeper_parser::parsed_episode_info::{ParsedEpisodeInfo, ReleaseType};
+use denkeeper_parser::parsed_movie_info::ParsedMovieInfo;
 use denkeeper_parser::quality::QualitySource;
 use denkeeper_parser::upstream_regex::{Options, UpstreamRegex};
 use serde::{Deserialize, Serialize};
@@ -243,6 +245,26 @@ pub struct FormatInput<'a> {
     pub original_language: Option<Language>,
     /// `IndexerFlags` bits.
     pub indexer_flags: i32,
+    /// A movie release's or file's own parts; its conditions then read
+    /// these instead of the shows' source and languages (D133).
+    pub movie: Option<MovieFormatInput<'a>>,
+}
+
+/// What Radarr's conditions read beyond the shows' (its
+/// `CustomFormatInput.MovieInfo` and `Movie`): numbers in Radarr's enums.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MovieFormatInput<'a> {
+    /// Radarr's `Source`: 0 unknown to 9 bluray.
+    pub source: i32,
+    /// Radarr's `Modifier`: 0 none to 5 remux.
+    pub modifier: i32,
+    pub edition: Option<&'a str>,
+    /// The parsed year, else the movie's (Radarr's `YearSpecification`).
+    pub year: Option<i32>,
+    /// Radarr's language ids, as aggregated.
+    pub languages: &'a [i32],
+    /// The movie's original language id, when the movie is known.
+    pub original_language: Option<i32>,
 }
 
 impl<'a> FormatInput<'a> {
@@ -261,7 +283,66 @@ impl<'a> FormatInput<'a> {
             languages: &parsed.languages,
             original_language: None,
             indexer_flags: 0,
+            movie: None,
         }
+    }
+
+    /// A movie release as Radarr's parser read it (Radarr's
+    /// `ParseCustomFormat` for a remote movie): `languages` are Radarr's ids
+    /// as aggregated, `movie_year` and `original_language` the movie's.
+    #[must_use]
+    pub fn from_movie(
+        parsed: &'a ParsedMovieInfo,
+        size: i64,
+        languages: &'a [i32],
+        movie_year: Option<i32>,
+        original_language: Option<i32>,
+    ) -> Self {
+        Self {
+            release_title: Some(parsed.release_title.as_str()),
+            release_group: parsed.release_group.as_deref(),
+            resolution: parsed.quality.quality.resolution,
+            size,
+            movie: Some(MovieFormatInput {
+                source: movie_source_number(parsed.quality.quality.source),
+                modifier: modifier_number(parsed.quality.quality.modifier),
+                edition: Some(parsed.edition.as_str()),
+                year: Some(parsed.year).filter(|year| *year > 0).or(movie_year),
+                languages,
+                original_language,
+            }),
+            ..Self::default()
+        }
+    }
+}
+
+/// Radarr's `Source` numbers.
+#[must_use]
+pub fn movie_source_number(source: MovieQualitySource) -> i32 {
+    match source {
+        MovieQualitySource::Unknown => 0,
+        MovieQualitySource::Cam => 1,
+        MovieQualitySource::Telesync => 2,
+        MovieQualitySource::Telecine => 3,
+        MovieQualitySource::Workprint => 4,
+        MovieQualitySource::Dvd => 5,
+        MovieQualitySource::Tv => 6,
+        MovieQualitySource::Webdl => 7,
+        MovieQualitySource::Webrip => 8,
+        MovieQualitySource::Bluray => 9,
+    }
+}
+
+/// Radarr's `Modifier` numbers.
+#[must_use]
+pub fn modifier_number(modifier: Modifier) -> i32 {
+    match modifier {
+        Modifier::None => 0,
+        Modifier::Regional => 1,
+        Modifier::Screener => 2,
+        Modifier::Rawhd => 3,
+        Modifier::Brdisk => 4,
+        Modifier::Remux => 5,
     }
 }
 
@@ -319,13 +400,29 @@ impl Specification {
                 pattern.matches(input.release_title) || pattern.matches(input.filename)
             }
             Condition::ReleaseGroup(pattern) => pattern.matches(input.release_group),
-            Condition::Source(value) => input.source.map_or(0, source_number) == *value,
+            Condition::Source(value) => match input.movie {
+                Some(movie) => movie.source == *value,
+                None => input.source.map_or(0, source_number) == *value,
+            },
             Condition::Resolution(value) => input.resolution == *value,
             Condition::Size { min, max } => {
                 input.size > gigabytes(*min) && input.size <= gigabytes(*max)
             }
             Condition::ReleaseType(value) => {
                 input.release_type.map_or(0, release_type_number) == *value
+            }
+            Condition::Language { value, except } if input.movie.is_some() => {
+                let movie = input.movie.unwrap_or_default();
+                // Radarr's: `Original` is the movie's language when known.
+                let compared = match movie.original_language {
+                    Some(original) if *value == Language::ORIGINAL.id && original != 0 => original,
+                    _ => *value,
+                };
+                if *except {
+                    movie.languages.iter().any(|id| *id != compared)
+                } else {
+                    movie.languages.contains(&compared)
+                }
             }
             Condition::Language { value, except } => {
                 // `Original` is the series' language when that is known.
@@ -350,8 +447,17 @@ impl Specification {
                 }
             }
             Condition::IndexerFlag(flag) => input.indexer_flags & flag == *flag,
-            // The movie conditions match movie releases (17g).
-            Condition::Edition(_) | Condition::QualityModifier(_) | Condition::Year { .. } => false,
+            // Radarr's own conditions; never on a show's release.
+            Condition::Edition(pattern) => input
+                .movie
+                .is_some_and(|movie| pattern.matches(movie.edition)),
+            Condition::QualityModifier(value) => {
+                input.movie.map_or(0, |movie| movie.modifier) == *value
+            }
+            Condition::Year { min, max } => input
+                .movie
+                .and_then(|movie| movie.year)
+                .is_some_and(|year| year >= *min && year <= *max),
         };
         matched != self.negate
     }
@@ -943,6 +1049,67 @@ mod tests {
             language(-2, false),
             false,
             &with(japanese, Some(Language::UNKNOWN))
+        ));
+    }
+
+    #[test]
+    fn movie_conditions_read_the_movie_input() {
+        let edition = Pattern::new("imax").expect("pattern");
+        let languages = [8, 1];
+        let movie = |source: i32, modifier: i32, year: Option<i32>| FormatInput {
+            movie: Some(MovieFormatInput {
+                source,
+                modifier,
+                edition: Some("IMAX Enhanced"),
+                year,
+                languages: &languages,
+                original_language: Some(8),
+            }),
+            ..FormatInput::default()
+        };
+        let input = movie(9, 5, Some(2005));
+        let check = |condition: Condition, input: &FormatInput<'_>| {
+            spec("x", condition, false, false).is_satisfied_by(input)
+        };
+        assert!(check(Condition::Edition(edition.clone()), &input));
+        assert!(!check(Condition::Edition(edition), &FormatInput::default()));
+        assert!(check(Condition::QualityModifier(5), &input));
+        assert!(check(Condition::Source(9), &input));
+        assert!(!check(Condition::Source(6), &input), "Radarr's numbers");
+        assert!(check(
+            Condition::Year {
+                min: 2000,
+                max: 2005
+            },
+            &input
+        ));
+        assert!(!check(
+            Condition::Year {
+                min: 2000,
+                max: 2005
+            },
+            &movie(9, 5, None)
+        ));
+        assert!(check(
+            Condition::Language {
+                value: -2,
+                except: false
+            },
+            &input
+        ));
+        assert!(check(
+            Condition::Language {
+                value: 8,
+                except: true
+            },
+            &input
+        ));
+        assert!(!check(
+            Condition::Language {
+                value: 3,
+                except: false
+            },
+            &input
         ));
     }
 

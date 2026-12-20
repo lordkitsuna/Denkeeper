@@ -348,6 +348,7 @@ pub(crate) fn file_formats(
         languages: &languages,
         original_language: Some(original),
         indexer_flags: file.indexer_flags,
+        movie: None,
     };
     formats_of(profile, formats, &input)
 }

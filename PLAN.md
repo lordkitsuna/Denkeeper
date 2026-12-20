@@ -1001,7 +1001,19 @@ its own PR, in this order:
 - 17g: finding movies: Radarr's decision specifications (minimum
   availability and the rest), interactive search, RSS sync, the movie
   search commands, grabs, the queue, tracked downloads, history,
-  blocklist and failed downloads for movies.
+  blocklist and failed downloads for movies. In four steps:
+  - 17g1 (D133): judging a movie release: custom formats on movie
+    releases, movie profiles through the shared upgrade rules, Radarr's
+    language aggregation, its specifications that need no download state
+    and its release ordering. Pure, with Radarr's test cases.
+  - 17g2: movie searches: Radarr's indexer requests, interactive search
+    (`GET /api/v3/release`), the release cache, the movie page's
+    Interactive Search; Radarr's movie indexer settings.
+  - 17g3: grabbing movies: downloads, history, blocklist and pending
+    releases for movies; `POST /api/v3/release` and push; the queue,
+    history and blocklist routes and the specifications reading them.
+  - 17g4: tracked movie downloads, failed downloads, RSS sync and the
+    movie search commands.
 - 17h: importing movies: movie files placed and named by Radarr's naming
   settings, media management, rename, disk scan, extras and metadata
   files; manual import.

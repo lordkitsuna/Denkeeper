@@ -4,8 +4,12 @@
 //! (D98): Radarr's qualities, weights and sizes differ, and its profile
 //! items carry no sizes (Radarr keeps them on the definitions).
 
-use denkeeper_parser::movie_quality::MovieQuality;
+use denkeeper_parser::movie_quality::{MovieQuality, MovieQualitySource};
+use denkeeper_parser::movie_quality_parser::MovieQualityModel;
+use denkeeper_parser::quality::{Quality, QualityModel, QualitySource};
 use serde::{Deserialize, Serialize};
+
+use crate::quality_profile::{FormatItem, ProfileItem, QualityProfile};
 
 /// One row of Radarr's defaults. Qualities sharing a weight form a group
 /// named `group_name` in a default profile. Sizes in MB per minute.
@@ -357,9 +361,161 @@ pub fn validate_movie_profile(
     failures
 }
 
+/// A movie quality in the shows' quality shape: its id and name, the
+/// nearest source. Radarr's `UpgradableSpecification` is Sonarr's (D133),
+/// so movie profiles run through the shared rules this way; only ids,
+/// names and revisions count there.
+#[must_use]
+pub fn as_quality(quality: MovieQuality) -> Quality {
+    Quality {
+        id: quality.id,
+        name: quality.name,
+        source: match quality.source {
+            MovieQualitySource::Tv => QualitySource::Television,
+            MovieQualitySource::Webdl => QualitySource::Web,
+            MovieQualitySource::Webrip => QualitySource::WebRip,
+            MovieQualitySource::Dvd => QualitySource::Dvd,
+            MovieQualitySource::Bluray => QualitySource::Bluray,
+            MovieQualitySource::Unknown
+            | MovieQualitySource::Cam
+            | MovieQualitySource::Telesync
+            | MovieQualitySource::Telecine
+            | MovieQualitySource::Workprint => QualitySource::Unknown,
+        },
+        resolution: quality.resolution,
+    }
+}
+
+/// A parsed movie quality as the shared rules read it.
+#[must_use]
+pub fn as_quality_model(model: &MovieQualityModel) -> QualityModel {
+    QualityModel {
+        quality: as_quality(model.quality),
+        revision: model.revision,
+        ..QualityModel::default()
+    }
+}
+
+/// Sizes in MB per minute by Radarr quality id: (min, max, preferred).
+pub type MovieSizes = dyn Fn(i32) -> (Option<f64>, Option<f64>, Option<f64>);
+
+/// A movie profile as a [`QualityProfile`]: its items with Radarr's
+/// qualities, each item's sizes from its quality's definition
+/// (`sizes`), and the profile's format scores.
+#[must_use]
+#[expect(clippy::too_many_arguments, reason = "a profile row's columns")]
+pub fn as_quality_profile(
+    id: i32,
+    name: &str,
+    upgrade_allowed: bool,
+    cutoff: i32,
+    items: &[MovieProfileItem],
+    scores: (i32, i32, i32),
+    format_items: &[(i32, i32)],
+    sizes: &MovieSizes,
+) -> QualityProfile {
+    fn item(movie: &MovieProfileItem, sizes: &MovieSizes) -> ProfileItem {
+        let quality = movie
+            .quality
+            .and_then(MovieQuality::find_by_id)
+            .map(as_quality);
+        let (min_size, max_size, preferred_size) = movie.quality.map_or((None, None, None), sizes);
+        ProfileItem {
+            id: movie.id,
+            name: movie.name.clone(),
+            quality,
+            items: movie.items.iter().map(|inner| item(inner, sizes)).collect(),
+            allowed: movie.allowed,
+            min_size,
+            max_size,
+            preferred_size,
+        }
+    }
+    let (min_format_score, cutoff_format_score, min_upgrade_format_score) = scores;
+    QualityProfile {
+        id,
+        name: name.to_owned(),
+        upgrade_allowed,
+        cutoff,
+        items: items.iter().map(|movie| item(movie, sizes)).collect(),
+        min_format_score,
+        cutoff_format_score,
+        min_upgrade_format_score,
+        format_items: format_items
+            .iter()
+            .map(|(format_id, score)| FormatItem {
+                format_id: *format_id,
+                score: *score,
+            })
+            .collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::upgradable::{ProperDownloadTypes, Scored, UpgradeRejection};
+    use denkeeper_parser::quality::Revision;
+
+    #[test]
+    fn movie_profiles_run_through_the_shared_upgrade_rules() {
+        let default = movie_default_profile(
+            "HD-720p",
+            Q::BLURAY_720P,
+            &[Q::WEBDL_720P, Q::BLURAY_720P, Q::BLURAY_1080P],
+        );
+        let sizes = |id: i32| (Some(f64::from(id)), None, Some(95.0));
+        let profile = as_quality_profile(
+            1,
+            "HD-720p",
+            true,
+            default.cutoff,
+            &default.items,
+            (0, 0, 1),
+            &[(4, 10)],
+            &sizes,
+        );
+        let model = |quality: MovieQuality, version: i32| QualityModel {
+            quality: as_quality(quality),
+            revision: Revision {
+                version,
+                ..Revision::default()
+            },
+            ..QualityModel::default()
+        };
+        fn scored(model: &QualityModel) -> Scored<'_> {
+            Scored {
+                quality: model,
+                format_score: 0,
+            }
+        }
+        let (dvd, webdl, bluray, proper) = (
+            model(Q::DVD, 1),
+            model(Q::WEBDL_720P, 1),
+            model(Q::BLURAY_720P, 1),
+            model(Q::BLURAY_720P, 2),
+        );
+        assert_eq!(
+            profile.is_upgradable(scored(&dvd), scored(&webdl), ProperDownloadTypes::default()),
+            Ok(())
+        );
+        assert_eq!(
+            profile.is_upgradable(
+                scored(&bluray),
+                scored(&webdl),
+                ProperDownloadTypes::default()
+            ),
+            Err(UpgradeRejection::BetterQuality)
+        );
+        assert!(profile.quality_cutoff_not_met(&bluray, Some(&proper)));
+        assert!(!profile.quality_cutoff_not_met(&bluray, None));
+        assert_eq!(profile.effective_cutoff_label(), "Bluray-720p");
+        assert_eq!(
+            profile.sizes_for(as_quality(Q::WEBDL_720P)).min_size,
+            Some(5.0)
+        );
+        assert_eq!(profile.format_items[0].score, 10);
+    }
 
     #[test]
     fn profiles_are_checked_as_upstream() {

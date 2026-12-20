@@ -121,7 +121,7 @@ pub fn quality_label(quality: &QualityModel) -> String {
     )
 }
 
-fn revision_label(revision: &Revision) -> String {
+pub fn revision_label(revision: &Revision) -> String {
     if revision.real > 0 {
         format!("v{} Real:{}", revision.version, revision.real)
     } else {

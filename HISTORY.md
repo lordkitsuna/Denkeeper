@@ -1727,3 +1727,16 @@ copy. Templates gain the Libraries column, the "for Movies" add links
 and the Libraries checkboxes. `ui` tests a Webhook kept for both
 libraries: the movie copy's stored secret, the single list row, the
 links between copies, unticking and deleting.
+
+## 2026-12-19: Judging a movie release
+Step 17g1 (D133). denkeeper-profiles: `FormatInput.movie` and
+`FormatInput::from_movie` with Radarr's Source, Language, Edition,
+Quality Modifier and Year matching; `movie_profiles::as_quality_profile`
+and `as_quality_model` for the shared upgrade rules. denkeeper-parser:
+Radarr's `normalize_movie_title` and `has_multiple_movie_languages`.
+denkeeper-server `movie_search/`: `movie_languages.rs` (Radarr's
+`AggregateLanguages`), `movie_specs.rs` (its specifications without
+download state) and `movie_decision.rs` (a decision per release, its
+comparer). Tests port Radarr's AcceptableSize, RawDisk, Repack and
+prioritization fixtures and cover availability, languages, hardcoded
+subtitles, indexer flags and upgrades. PLAN splits 17g into 17g1-17g4.

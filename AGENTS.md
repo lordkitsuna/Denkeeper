@@ -132,6 +132,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `grab.rs` (client choice, torrent or magnet, recording the grab; D23),
     `languages.rs` (upstream's language aggregation, releases and files;
     D27), `pending.rs` (the delay and pending releases; D38).
+  - `src/movie_search/`: Radarr's release decisions (D133):
+    `movie_languages.rs` (`AggregateLanguages`), `movie_specs.rs` (the
+    specifications without download state), `movie_decision.rs` (a
+    decision per release, Radarr's ordering).
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
     `failed.rs` (failing a download: blocklist, history, redownload; D26),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
