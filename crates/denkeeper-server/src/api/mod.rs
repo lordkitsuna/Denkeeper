@@ -43,6 +43,7 @@ mod movie_queue_routes;
 mod movie_release_profile_routes;
 mod movie_release_push;
 mod movie_release_routes;
+mod movie_rename_routes;
 mod movie_routes;
 mod naming_routes;
 mod parse_routes;

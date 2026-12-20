@@ -3388,3 +3388,22 @@ and specifications, `ImportApprovedMovie` and `UpgradeMediaFileService`.
   (the shows' automatic import doesn't either; the client's removal does
   it), connection events (17i). The movie poll now also removes imported
   downloads when the client is set to (the shows' `remove_imported`).
+
+## D143. Renaming movie files (2026-12-20)
+Step 17h3a. Radarr's `RenameMovieFileService` and `RenameMovieController`.
+- Radarr's `RenameFilesCommand` has Sonarr's name with a `movieId`
+  where Sonarr has a `seriesId`: the one `RenameFiles` handler renames a
+  movie's files when the body names a movie and no series.
+  `RenameMovie` (`movieIds`) is Radarr's own.
+- A stored file is named as at import (D142): its formats are Radarr's
+  `ParseCustomFormat(MovieFile)` (D141), its quality title the
+  definition's, its extension kept. Files the format can't name are
+  left with a warning.
+- The move is the shows' (D44): never over another file (a change of
+  case only is allowed), folders made as needed, the record and its
+  `movieFileRenamed` row (Radarr's data keys) in one transaction, the
+  file put back when that fails, then empty subfolders of the movie's
+  folder removed. Previews and renames skip movies that don't exist;
+  ids are taken in ascending order.
+- Not yet: the extras following the file (17h4) and the
+  `MovieRenamed` connection event (17i).

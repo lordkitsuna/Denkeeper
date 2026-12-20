@@ -10,6 +10,7 @@ pub mod manual_import;
 pub mod media_files;
 pub mod movie_import_decision;
 pub mod movie_import_download;
+pub mod movie_rename;
 pub mod recycle_bin;
 pub mod rejected_files;
 pub mod rename;

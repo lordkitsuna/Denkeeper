@@ -89,3 +89,15 @@ pub struct MovieNamingExampleResource {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub movie_folder_example: Option<String>,
 }
+
+/// Radarr's `RenameMovieResource`: a file whose name would change. Its
+/// `id` is Radarr's unset `RestResource` id, 0.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameMovieResource {
+    pub id: i32,
+    pub movie_id: i32,
+    pub movie_file_id: i32,
+    pub existing_path: String,
+    pub new_path: String,
+}

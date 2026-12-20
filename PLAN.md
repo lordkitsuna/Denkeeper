@@ -1035,8 +1035,12 @@ its own PR, in this order:
   - 17h2 (D142): importing finished movie downloads (Radarr's import
     specifications, placing and naming the file, `downloadFolderImported`
     history, the tracked download imported).
-  - 17h3: rename (`/api/v3/rename`, `RenameMovie`), disk scan
-    (`RescanMovie`), moving movie folders.
+  - 17h3: rename, disk scan, moving movie folders. In three:
+    - 17h3a (D143): rename (`/api/v3/rename`, `RenameMovie`, Radarr's
+      `RenameFiles` with a `movieId`).
+    - 17h3b: disk scan (`RescanMovie`): files added and removed.
+    - 17h3c: moving movie folders (`MoveMovie`, the movie PUT's and the
+      movie editor's `moveFiles`).
   - 17h4: extras and metadata files for movies.
   - 17h5: manual import for movies; the movie naming settings and the
     movie's file on the Movies pages.

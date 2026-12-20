@@ -170,3 +170,20 @@ pub async fn delete_movie_files(
         .await?;
     Ok(deleted.rows_affected())
 }
+
+/// Moves the file's record to `relative_path` (a rename); whether there
+/// was one.
+pub async fn set_movie_file_path(
+    executor: impl PgExecutor<'_>,
+    id: i32,
+    relative_path: &str,
+) -> Result<bool, sqlx::Error> {
+    let updated = sqlx::query!(
+        "UPDATE movie_files SET relative_path = $2 WHERE id = $1",
+        id,
+        relative_path
+    )
+    .execute(executor)
+    .await?;
+    Ok(updated.rows_affected() > 0)
+}

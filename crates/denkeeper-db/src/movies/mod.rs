@@ -30,7 +30,8 @@ pub use movie_delay_profile::{
     movie_delay_profiles, reorder_movie_delay_profiles, update_movie_delay_profile,
 };
 pub use movie_file::{
-    MovieFileEdit, MovieFileRow, NewMovieFile, delete_movie_files, movie_files, update_movie_file,
+    MovieFileEdit, MovieFileRow, NewMovieFile, delete_movie_files, movie_files,
+    set_movie_file_path, update_movie_file,
 };
 pub use movie_history::{
     MovieHistoryFilter, MovieHistoryRow, MovieHistorySort, NewMovieHistory, movie_grab_of_download,

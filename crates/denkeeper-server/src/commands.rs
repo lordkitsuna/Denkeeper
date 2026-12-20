@@ -158,6 +158,13 @@ pub fn registry(
         let pool = backup_pool.clone();
         async move { crate::backup::run_backup(&pool, &command).await }
     });
+    // Radarr's `RenameMovieCommand` (D143); its `RenameFilesCommand` is
+    // the shows' `RenameFiles` with a `movieId`.
+    let rename_movie_pool = pool.clone();
+    registry.register("RenameMovie", disk, move |command| {
+        let pool = rename_movie_pool.clone();
+        async move { rename_movie(&pool, &command).await }
+    });
     let rename_series_pool = pool.clone();
     registry.register("RenameSeries", disk, move |command| {
         let pool = rename_series_pool.clone();
@@ -458,6 +465,9 @@ async fn refresh_movies(
 struct RenameFilesArguments {
     #[serde(default)]
     series_id: i32,
+    /// Radarr's `RenameFilesCommand` names a movie instead (D143).
+    #[serde(default)]
+    movie_id: i32,
     #[serde(default)]
     files: Vec<i32>,
 }
@@ -466,6 +476,20 @@ async fn rename_files(pool: &PgPool, command: &Command) -> HandlerResult {
     let arguments =
         denkeeper_api::case_insensitive::from_value::<RenameFilesArguments>(command.body.clone())
             .map_err(|error| CommandError::new(format!("Invalid RenameFiles arguments: {error}")))?;
+    if arguments.movie_id != 0 && arguments.series_id == 0 {
+        let result = crate::import::movie_rename::rename_movie_files(
+            pool,
+            arguments.movie_id,
+            Some(&arguments.files),
+        )
+        .await
+        .map_err(|error| CommandError::new(format!("Database error: {error}")))?
+        .ok_or_else(|| CommandError::new(format!("Movie {} doesn't exist", arguments.movie_id)))?;
+        return Ok(Some(format!(
+            "{} selected movie files renamed for {}",
+            result.renamed, result.title
+        )));
+    }
     let result = crate::import::rename::rename_series_files(
         pool,
         arguments.series_id,
@@ -491,6 +515,35 @@ async fn rename_series(pool: &PgPool, command: &Command) -> HandlerResult {
         if let Some(result) = result {
             message = Some(format!(
                 "{} episode files renamed for {}",
+                result.renamed, result.title
+            ));
+        }
+    }
+    Ok(message)
+}
+
+/// `RenameMovieCommand`'s arguments.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenameMovieArguments {
+    #[serde(default)]
+    movie_ids: Vec<i32>,
+}
+
+/// Radarr's `RenameMovieCommand` (D143); its message is the last movie's
+/// count.
+async fn rename_movie(pool: &PgPool, command: &Command) -> HandlerResult {
+    let arguments =
+        denkeeper_api::case_insensitive::from_value::<RenameMovieArguments>(command.body.clone())
+            .map_err(|error| CommandError::new(format!("Invalid RenameMovie arguments: {error}")))?;
+    let mut message = None;
+    for id in arguments.movie_ids {
+        let result = crate::import::movie_rename::rename_movie_files(pool, id, None)
+            .await
+            .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
+        if let Some(result) = result {
+            message = Some(format!(
+                "{} movie files renamed for {}",
                 result.renamed, result.title
             ));
         }

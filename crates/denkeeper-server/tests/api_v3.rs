@@ -100,6 +100,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v3/config/naming/{id}"),
     ("get", "/api/v3/config/naming/examples"),
     ("get", "/api/v3/moviefile"),
+    ("get", "/api/v3/rename"),
     ("get", "/api/v3/moviefile/{id}"),
     ("put", "/api/v3/moviefile/{id}"),
     ("delete", "/api/v3/moviefile/{id}"),
@@ -2497,6 +2498,93 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
             "Not an upgrade for existing movie file. Existing quality: Bluray-1080p. New Quality HDTV-1080p."
         ]
     );
+
+    // Renaming (D143): a new format, previewed, then each command.
+    let spec = Spec::load();
+    sqlx::query(
+        "UPDATE movie_naming_config SET standard_movie_format = '{Movie Title} [{Quality Title}]'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let none = send(&app, "GET", "/api/v3/rename", None).await;
+    assert_eq!(none.status, StatusCode::BAD_REQUEST);
+    let previews = send(
+        &app,
+        "GET",
+        &format!("/api/v3/rename?movieId={movie_id}&movieId=999"),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v3/rename", previews.status, &previews.body);
+    let file_id = previews.body[0]["movieFileId"].as_i64().unwrap();
+    assert_eq!(
+        previews.body,
+        json!([{"id": 0, "movieId": movie_id, "movieFileId": file_id,
+                "existingPath": "Possible Heist (2021) Bluray-1080p.mkv",
+                "newPath": "Possible Heist [Bluray-1080p].mkv"}])
+    );
+    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let message = registry
+        .get("RenameFiles")
+        .unwrap()
+        .start(command(
+            "RenameFiles",
+            json!({"movieId": movie_id, "files": [file_id]}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        message.as_deref(),
+        Some("1 selected movie files renamed for Possible Heist")
+    );
+    assert!(
+        movie_folder
+            .join("Possible Heist [Bluray-1080p].mkv")
+            .exists()
+    );
+    let renamed: (String, Value) = sqlx::query_as(
+        "SELECT source_title, data FROM movie_history WHERE event_type = 'movieFileRenamed'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        renamed.1["relativePath"], "Possible Heist [Bluray-1080p].mkv",
+        "{renamed:?}"
+    );
+    assert_eq!(
+        renamed.1["sourceRelativePath"],
+        "Possible Heist (2021) Bluray-1080p.mkv"
+    );
+    let shown = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
+    assert_eq!(
+        shown.body["movieFile"]["relativePath"],
+        "Possible Heist [Bluray-1080p].mkv"
+    );
+    sqlx::query("UPDATE movie_naming_config SET standard_movie_format = '{Movie.Title}'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let message = registry
+        .get("RenameMovie")
+        .unwrap()
+        .start(command("RenameMovie", json!({"movieIds": [movie_id]})))
+        .await
+        .unwrap();
+    assert_eq!(
+        message.as_deref(),
+        Some("1 movie files renamed for Possible Heist")
+    );
+    assert!(movie_folder.join("Possible.Heist.mkv").exists());
+    let previews = send(
+        &app,
+        "GET",
+        &format!("/api/v3/rename?movieId={movie_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(previews.body, json!([]), "nothing left to rename");
 
     // A download no movie matches needs the user.
     let unknown = "Some.Other.Film.1999.1080p.BluRay.x264-GRP";

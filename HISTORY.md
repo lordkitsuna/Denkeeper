@@ -1856,3 +1856,12 @@ downloads as the shows' poll does (`remove_imported`, shared);
 multi-part files, samples, which rejections block; a finished download
 imported, replaced by a better one, a worse one skipped, an unknown one
 blocked.
+
+## 2026-12-20: Renaming movie files
+Step 17h3a (D143). denkeeper-db: `set_movie_file_path`. denkeeper-api:
+`RenameMovieResource`. denkeeper-server: `import/movie_rename.rs`
+(previews and renaming by the naming settings, `movieFileRenamed`
+history), `GET /api/v3/rename`, the `RenameMovie` command and
+`RenameFiles` with a `movieId`. Tests: previews (400 without an id),
+both commands through the registry, the history row and the file's new
+path on the movie.

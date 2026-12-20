@@ -367,7 +367,7 @@ pub async fn rename_series_files(
 /// Moves a file within the series folder, its folders made as needed;
 /// refuses to replace another file (a change of letter case only is
 /// allowed: it's the same file).
-fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     let same_file = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
     if to.exists() && !same_file {
         return Err(std::io::Error::new(
@@ -382,7 +382,7 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Upstream's `RemoveEmptySubfolders`: folders under `root` left empty.
-fn remove_empty_subfolders(root: &Path) {
+pub(crate) fn remove_empty_subfolders(root: &Path) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
