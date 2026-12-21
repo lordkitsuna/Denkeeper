@@ -2518,3 +2518,12 @@ library (`copy.series`, `copy.movies`, `copy.music`), the Add list a
 link per library, and a music connection shows Lidarr's triggers.
 Tests: `ui`'s `an_indexer_is_kept_for_all_three_libraries_from_one_form`;
 the two-library connection test posts `copy.movies`.
+
+## 2026-12-21: 19g1, Lidarr's search requests
+D177. `denkeeper-indexers`: `MusicSearchCriteria` and `AlbumQuery`
+(Lidarr's artist and album criteria, `GetQueryTitle` as
+`music_query_title`), `music_recent_requests` and
+`music_search_requests` (its `NewznabRequestGenerator`), `audio-search`
+in the caps, `Indexer::fetch_recent_music` and `search_music`.
+Tests: `tests/music_requests.rs` with Lidarr's
+`AlbumSearchDefinitionFixture` and `NewznabRequestGeneratorFixture`.

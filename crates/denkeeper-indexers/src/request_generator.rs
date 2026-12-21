@@ -5,7 +5,7 @@ use crate::Capabilities;
 use crate::NewznabSettings;
 use crate::SearchCriteria;
 use crate::SearchKind;
-use crate::search_criteria::MovieSearchCriteria;
+use crate::search_criteria::{MovieSearchCriteria, MusicSearchCriteria};
 
 /// How many pages one paged request may fetch (upstream's `MaxPages`).
 const MAX_PAGES: i32 = 30;
@@ -527,6 +527,99 @@ pub fn movie_search_requests(
                 &format!("&q={}", newznabify_title(&query)),
             ));
         }
+    }
+    chain
+}
+
+/// Lidarr's RSS feed (D177): audio search when the indexer has it, else
+/// plain search, over the music categories.
+#[must_use]
+pub fn music_recent_requests(
+    settings: &NewznabSettings,
+    capabilities: &Capabilities,
+    page_size: i32,
+) -> RequestChain {
+    let generator = Generator {
+        settings,
+        capabilities,
+        page_size,
+    };
+    let mut chain = RequestChain::new();
+    if capabilities.audio_search_parameters.is_some() {
+        chain.add(generator.paged(&settings.categories, "music", ""));
+    } else if capabilities.search_parameters.is_some() {
+        chain.add(generator.paged(&settings.categories, "search", ""));
+    }
+    chain
+}
+
+/// Lidarr's `GetSearchRequests` for an album or an artist: an audio
+/// search by artist (and album, with the year when the two are named
+/// alike) when the indexer takes `q`, `artist` and `album`, then a tier
+/// of plain searches. Lidarr's audio search puts its parameters after an
+/// empty `q=`, kept as it sends them.
+#[must_use]
+pub fn music_search_requests(
+    settings: &NewznabSettings,
+    capabilities: &Capabilities,
+    page_size: i32,
+    criteria: &MusicSearchCriteria,
+) -> RequestChain {
+    let generator = Generator {
+        settings,
+        capabilities,
+        page_size,
+    };
+    let mut chain = RequestChain::new();
+    let categories = &settings.categories;
+    let query = |raw: bool| {
+        let artist = if raw {
+            criteria.artist_query().to_owned()
+        } else {
+            criteria.clean_artist_query()
+        };
+        let album = if raw {
+            criteria.album_query()
+        } else {
+            criteria.clean_album_query()
+        };
+        (artist, album)
+    };
+    let year = criteria.album.as_ref().map_or(0, |album| album.year);
+    if capabilities.supports_audio_search("q")
+        && capabilities.supports_audio_search("artist")
+        && capabilities.supports_audio_search("album")
+    {
+        let (artist, album) = query(capabilities.audio_text_search_engine == "raw");
+        let parameters = match album {
+            Some(album) if artist == album && year > 0 => format!(
+                "&artist={}&album={}&year={year}",
+                newznabify_title(&artist),
+                newznabify_title(&album)
+            ),
+            Some(album) => format!(
+                "&artist={}&album={}",
+                newznabify_title(&artist),
+                newznabify_title(&album)
+            ),
+            None => format!("&artist={}", newznabify_title(&artist)),
+        };
+        chain.add_tier();
+        chain.add(generator.paged(categories, "music", &format!("&q={parameters}")));
+    }
+    if capabilities.supports_search("q") {
+        chain.add_tier();
+        let (artist, album) = query(capabilities.text_search_engine == "raw");
+        let text = match album {
+            Some(album) if artist == album => format!("{artist}+{album}+{year}"),
+            Some(album) => format!("{artist}+{album}"),
+            None => artist,
+        };
+        chain.add(generator.paged(
+            categories,
+            "search",
+            &format!("&q={}", newznabify_title(&text)),
+        ));
     }
     chain
 }

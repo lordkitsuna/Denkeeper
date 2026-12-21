@@ -4538,4 +4538,12 @@ owner's choices:
   or removes that library's copy, as D132 did for two. Lidarr's
   triggers on a music connection's form. Metadata consumers stay the
   shows' and movies' until the music's metadata files (19h).
+- **Music search requests (19g1)**: Lidarr's `NewznabRequestGenerator`
+  for albums and artists: an audio search (`t=music`) when the caps list
+  `q`, `artist` and `album`, then a tier of plain `t=search`; a
+  self-titled album adds the year. Lidarr puts its audio parameters
+  after an empty `q=` (`&q=&artist=...`); kept as sent, since indexers
+  are used to it. Caps read `audio-search`, defaulting to Lidarr's
+  `q,artist,album`. Queries are Lidarr's `GetQueryTitle` ("Various
+  Artists" as `VA`, apostrophes kept), not the shows' clean titles.
 

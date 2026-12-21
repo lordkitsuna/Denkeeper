@@ -20,10 +20,11 @@ pub use newznab_indexer::{Indexer, SearchMemo, page_size};
 pub use newznab_settings::{Flavor, NewznabSettings, SHARED_SETTINGS, movie_language_options};
 pub use release_info::{DownloadProtocol, IndexerFlags, ReleaseInfo};
 pub use request_generator::{
-    PagedRequest, RequestChain, movie_recent_requests, movie_search_requests, recent_requests,
-    search_requests,
+    PagedRequest, RequestChain, movie_recent_requests, movie_search_requests,
+    music_recent_requests, music_search_requests, recent_requests, search_requests,
 };
 pub use rss_parser::parse_feed;
 pub use search_criteria::{
-    MovieSearchCriteria, SearchCriteria, SearchKind, SeriesIds, clean_scene_title,
+    AlbumQuery, MovieSearchCriteria, MusicSearchCriteria, SearchCriteria, SearchKind, SeriesIds,
+    clean_scene_title, music_query_title,
 };

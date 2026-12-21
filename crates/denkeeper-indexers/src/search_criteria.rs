@@ -121,6 +121,102 @@ impl MovieSearchCriteria {
     }
 }
 
+/// A music search (Lidarr's `ArtistSearchCriteria` and
+/// `AlbumSearchCriteria`; D177): the artist's name, and for an album its
+/// title, disambiguation and year.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MusicSearchCriteria {
+    pub artist_name: String,
+    /// `None` for an artist search.
+    pub album: Option<AlbumQuery>,
+}
+
+/// The album an album search asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumQuery {
+    pub title: String,
+    /// Empty when MusicBrainz gave none.
+    pub disambiguation: String,
+    /// 0 when the album has no release date.
+    pub year: i32,
+}
+
+impl MusicSearchCriteria {
+    /// Lidarr's `ArtistQuery`.
+    #[must_use]
+    pub fn artist_query(&self) -> &str {
+        &self.artist_name
+    }
+
+    /// Lidarr's `CleanArtistQuery`.
+    #[must_use]
+    pub fn clean_artist_query(&self) -> String {
+        music_query_title(&self.artist_name)
+    }
+
+    /// Lidarr's `AlbumQuery`: the title, `+` and the disambiguation when
+    /// there is one.
+    #[must_use]
+    pub fn album_query(&self) -> Option<String> {
+        self.album.as_ref().map(|album| {
+            if album.disambiguation.trim().is_empty() {
+                album.title.clone()
+            } else {
+                format!("{}+{}", album.title, album.disambiguation)
+            }
+        })
+    }
+
+    /// Lidarr's `CleanAlbumQuery`.
+    #[must_use]
+    pub fn clean_album_query(&self) -> Option<String> {
+        self.album_query().map(|query| music_query_title(&query))
+    }
+}
+
+/// Lidarr's `SearchCriteriaBase.GetQueryTitle`: "Various Artists" as `VA`,
+/// no leading "the", curly and back quotes as `'`, everything but word
+/// characters and `'` a single `+`, accents removed, `+` and spaces
+/// trimmed; the title itself when nothing is left.
+#[must_use]
+pub fn music_query_title(title: &str) -> String {
+    let title = if title == "Various Artists" {
+        "VA"
+    } else {
+        title
+    };
+    let mut text = title;
+    if text.len() >= 4
+        && text[..3].eq_ignore_ascii_case("the")
+        && text[3..].starts_with(char::is_whitespace)
+    {
+        // `^the\s`: one whitespace character after it.
+        let space = text[3..].chars().next().map_or(1, char::len_utf8);
+        text = &text[3 + space..];
+    }
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let c = if matches!(c, '`' | '\u{b4}' | '\u{2018}' | '\u{2019}') {
+            '\''
+        } else {
+            c
+        };
+        if c.is_alphanumeric() || c == '_' || c == '\'' {
+            out.push(c);
+        } else if !out.ends_with('+') {
+            out.push('+');
+        }
+    }
+    let clean = denkeeper_parser::remove_diacritics(&out)
+        .trim_matches(['+', ' '])
+        .to_owned();
+    if clean.is_empty() {
+        title.to_owned()
+    } else {
+        clean
+    }
+}
+
 fn dedup(titles: impl Iterator<Item = String>) -> Vec<String> {
     let mut unique: Vec<String> = Vec::new();
     for title in titles {

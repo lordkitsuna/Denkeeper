@@ -554,7 +554,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   (search and feed URLs), `src/rss_parser.rs` (feeds), `src/newznab_capabilities.rs`,
   `src/newznab_settings.rs` (fields, validators; Sonarr's and Radarr's,
   the settings linked copies share; D129), `src/newznab_indexer.rs`
-  (fetching, paging, test), `src/search_criteria.rs`; `tests/fixtures/` holds
+  (fetching, paging, test), `src/search_criteria.rs` (Lidarr's
+  `MusicSearchCriteria` too; D177); `tests/fixtures/` holds
   upstream's feed files, `tests/support/` the fake indexer.
 - `crates/denkeeper-db/`: PostgreSQL access.
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations;

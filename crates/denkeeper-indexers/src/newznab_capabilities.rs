@@ -24,6 +24,9 @@ pub struct Capabilities {
     /// search parameters.
     pub supports_aggregate_movie_id_search: bool,
     pub movie_text_search_engine: String,
+    /// Lidarr's: `None` when audio search isn't available.
+    pub audio_search_parameters: Option<Vec<String>>,
+    pub audio_text_search_engine: String,
     pub categories: Vec<Category>,
 }
 
@@ -54,6 +57,8 @@ impl Default for Capabilities {
             ),
             supports_aggregate_movie_id_search: false,
             movie_text_search_engine: "sphinx".to_owned(),
+            audio_search_parameters: Some(["q", "artist", "album"].map(str::to_owned).to_vec()),
+            audio_text_search_engine: "sphinx".to_owned(),
             categories: Vec::new(),
         }
     }
@@ -68,6 +73,12 @@ impl Capabilities {
 
     pub(crate) fn supports_movie_search(&self, parameter: &str) -> bool {
         self.movie_search_parameters
+            .as_ref()
+            .is_some_and(|parameters| parameters.iter().any(|known| known == parameter))
+    }
+
+    pub(crate) fn supports_audio_search(&self, parameter: &str) -> bool {
+        self.audio_search_parameters
             .as_ref()
             .is_some_and(|parameters| parameters.iter().any(|known| known == parameter))
     }
@@ -136,6 +147,20 @@ pub fn parse_capabilities(xml: &str) -> Result<Capabilities, IndexerError> {
                 }
                 if let Some(engine) = search.attribute("searchEngine") {
                     capabilities.movie_text_search_engine = engine.to_owned();
+                }
+            }
+        }
+        // Lidarr's (its aggregate flag only matters to the shows' ids).
+        match child(searching, "audio-search")
+            .filter(|search| search.attribute("available") == Some("yes"))
+        {
+            None => capabilities.audio_search_parameters = None,
+            Some(search) => {
+                if let Some(parameters) = search.attribute("supportedParams") {
+                    capabilities.audio_search_parameters = Some(split(parameters));
+                }
+                if let Some(engine) = search.attribute("searchEngine") {
+                    capabilities.audio_text_search_engine = engine.to_owned();
                 }
             }
         }

@@ -21,12 +21,15 @@ use crate::Category;
 use crate::Flavor;
 use crate::IndexerError;
 use crate::MovieSearchCriteria;
+use crate::MusicSearchCriteria;
 use crate::NewznabSettings;
 use crate::ReleaseInfo;
 use crate::RequestChain;
 use crate::SearchCriteria;
 use crate::movie_recent_requests;
 use crate::movie_search_requests;
+use crate::music_recent_requests;
+use crate::music_search_requests;
 use crate::parse_capabilities;
 use crate::parse_feed;
 use crate::recent_requests;
@@ -216,6 +219,30 @@ impl Indexer {
     ) -> Result<Vec<ReleaseInfo>, IndexerError> {
         let capabilities = self.capabilities().await?;
         let chain = movie_search_requests(
+            &self.settings,
+            &capabilities,
+            page_size(&capabilities),
+            criteria,
+        );
+        self.fetch(&chain, memo).await
+    }
+
+    /// Lidarr's RSS feed over the music categories (D177).
+    pub async fn fetch_recent_music(&self) -> Result<Vec<ReleaseInfo>, IndexerError> {
+        let capabilities = self.capabilities().await?;
+        let chain = music_recent_requests(&self.settings, &capabilities, page_size(&capabilities));
+        self.fetch(&chain, None).await
+    }
+
+    /// Lidarr's album or artist search, answering pages `memo` already
+    /// holds.
+    pub async fn search_music(
+        &self,
+        criteria: &MusicSearchCriteria,
+        memo: Option<&SearchMemo>,
+    ) -> Result<Vec<ReleaseInfo>, IndexerError> {
+        let capabilities = self.capabilities().await?;
+        let chain = music_search_requests(
             &self.settings,
             &capabilities,
             page_size(&capabilities),
