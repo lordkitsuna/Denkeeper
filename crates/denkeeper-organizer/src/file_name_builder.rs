@@ -228,7 +228,7 @@ pub fn requires_absolute_episode_number(config: &NamingConfig) -> bool {
 /// Whether the format pieces' replacement text keeps `{` and `}` doubled
 /// for a second pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Escape {
+pub(crate) enum Escape {
     Yes,
     No,
 }
@@ -543,7 +543,7 @@ fn format_number(value: i32, format: Option<&str>) -> String {
 }
 
 /// `{season:00}` or `{episode}` with its value (`ReplaceNumberToken`).
-fn replace_number_token(token: &str, value: i32) -> String {
+pub(crate) fn replace_number_token(token: &str, value: i32) -> String {
     let inner = token.trim_matches(['{', '}']);
     format_number(value, inner.split_once(':').map(|(_, format)| format))
 }
@@ -764,7 +764,7 @@ fn episode_titles(episodes: &[NamingEpisode]) -> Vec<String> {
 
 /// Upstream's `GetEpisodeTitle`: joined, or shortened with an ellipsis to
 /// fit `max_length` bytes (and the token's own length).
-fn episode_title(
+pub(crate) fn episode_title(
     titles: &[String],
     separator: &str,
     max_length: i64,
@@ -819,7 +819,7 @@ fn replace_tokens(
     })
 }
 
-fn replace_token(
+pub(crate) fn replace_token(
     found: &Captures<'_>,
     tokens: &Tokens<'_>,
     config: &NamingConfig,

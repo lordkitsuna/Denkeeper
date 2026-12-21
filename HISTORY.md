@@ -2710,3 +2710,14 @@ two tagged FLAC files of a download as First's tracks (FLAC, the
 download's release group and scene name), one alone as missing a
 track, a missing file as unreadable, and a file in the library as fine
 alone.
+
+## 2026-12-21: 19h5c, naming
+D177. `denkeeper-organizer`'s `track_file_name_builder.rs` (track file
+names and paths, artist folders, samples, format rules, the audio
+codec and sample rate texts now shared with `/api/v1/trackfile`);
+migration 88 `music_naming_config`; `denkeeper-db`'s `music_naming.rs`;
+`api/music_naming_routes.rs` (`/api/v1/config/naming`, by id, PUT,
+examples). Tests: the builder's samples, tokens, shortening, folders
+and rules; the routes' colon numbers and rules; api_v1's
+`music_naming_is_lidarrs` (defaults, examples saved and asked, a save,
+each rule, a bad colon number).

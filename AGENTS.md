@@ -383,6 +383,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     releases' grabs; D177), `album_routes.rs` (its
     `/api/v1/album`, `/api/v1/track` and `/api/v1/search`; D177),
     `track_file_routes.rs` (its `/api/v1/trackfile`; D177),
+    `music_naming_routes.rs` (its `/api/v1/config/naming`; D177),
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and
     grab; D134, D135), `movie_release_push.rs` (Radarr's push; D137),
     `movie_queue_routes.rs` (Radarr's queue; D138; removal and grabs,
@@ -539,7 +540,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   `src/file_name_sample.rs` and `src/file_name_validation.rs` (samples and
   validation), `src/naming_input.rs` (what names are built from),
   `src/movie_file_name_builder.rs` (Radarr's builder, samples and format
-  rules; D141); `tests/movie_naming.rs` (Radarr's naming fixtures).
+  rules; D141), `src/track_file_name_builder.rs` (Lidarr's track names,
+  artist folders, samples and format rules; D177);
+  `tests/movie_naming.rs` (Radarr's naming fixtures).
 - `crates/denkeeper-importlists/`: import lists (D45):
   `src/implementation.rs` (what `schema` lists), `src/import_list.rs`
   (the list enum: fetch, test, actions), `src/sonarr_list.rs`,
@@ -641,7 +644,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     blocklist), `music_pending.rs` (its pending releases),
     `track_file.rs` (track files and the tracks they hold),
     `music_candidates.rs` (library releases as identification reads
-    them, an album's import facts).
+    them, an album's import facts), `music_naming.rs` (Lidarr's naming
+    settings row).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

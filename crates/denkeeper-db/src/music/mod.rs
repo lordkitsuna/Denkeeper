@@ -10,6 +10,7 @@ mod music_candidates;
 mod music_delay_profile;
 mod music_history;
 mod music_match_data;
+mod music_naming;
 mod music_pending;
 mod music_profile;
 mod music_release_profile;
@@ -50,6 +51,7 @@ pub use music_match_data::{
     AlbumMatchRow, ArtistJudgeRow, MissingAlbum, album_artist, artist_album_matches,
     artist_judge_row, missing_albums, music_artist_identities,
 };
+pub use music_naming::{music_naming_config, save_music_naming_config};
 pub use music_pending::{
     MusicPendingRelease, NewMusicPendingRelease, delete_music_pending_releases, hold_music_release,
     music_pending_of, music_pending_releases,

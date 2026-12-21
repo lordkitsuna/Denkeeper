@@ -4790,4 +4790,17 @@ owner's choices:
   album deleted between identification and the decision is rejected as
   no longer in the library (not upstream's). Lidarr's unchanged-file
   filter belongs to the rescan (19h6).
+- **Naming (19h5c)**: Lidarr's `FileNameBuilder` for tracks in
+  `denkeeper-organizer`'s `track_file_name_builder.rs`, sharing the
+  shows' token replacement, title shortening and number tokens under
+  Lidarr's own title pattern (no comma in a token's format). Its
+  settings are one row (migration 88) with Lidarr's defaults, served at
+  `/api/v1/config/naming` with Lidarr's rules. Lidarr's basic naming
+  fields come only from a season and episode pattern, which track
+  formats lack, so they are false and the separator is left out, as
+  Lidarr's are. Its examples action is untyped in its spec (no body
+  declared) but sends one, as here. The samples' album is released
+  this year, as Lidarr's. Tracks of one file are ordered by medium and
+  position (Lidarr: release and the printed track number). An unknown
+  medium's tokens are empty (Lidarr throws).
 

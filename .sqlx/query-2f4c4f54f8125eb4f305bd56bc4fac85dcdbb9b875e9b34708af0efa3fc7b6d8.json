@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE music_naming_config\n        SET rename_tracks = $1, replace_illegal_characters = $2, colon_replacement_format = $3,\n            standard_track_format = $4, multi_disc_track_format = $5, artist_folder_format = $6\n        WHERE id = 1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bool",
+        "Bool",
+        "Int4",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2f4c4f54f8125eb4f305bd56bc4fac85dcdbb9b875e9b34708af0efa3fc7b6d8"
+}

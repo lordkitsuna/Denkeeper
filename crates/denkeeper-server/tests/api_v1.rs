@@ -70,6 +70,10 @@ const ROUTES: &[(&str, &str)] = &[
     ("delete", "/api/v1/blocklist/bulk"),
     ("get", "/api/v1/track"),
     ("get", "/api/v1/track/{id}"),
+    ("get", "/api/v1/config/naming"),
+    ("get", "/api/v1/config/naming/{id}"),
+    ("put", "/api/v1/config/naming/{id}"),
+    ("get", "/api/v1/config/naming/examples"),
     ("get", "/api/v1/trackfile"),
     ("get", "/api/v1/trackfile/{id}"),
     ("put", "/api/v1/trackfile/{id}"),
@@ -4170,5 +4174,147 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     assert_eq!(
         again.as_deref(),
         Some("Completed search for 0 albums. 0 reports downloaded.")
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_naming_is_lidarrs(pool: PgPool) {
+    use chrono::Datelike;
+    let spec = Spec::load();
+    let app = app(pool);
+    let year = chrono::Local::now().year();
+
+    let config = send(&app, "GET", "/api/v1/config/naming", None).await;
+    spec.check("get", "/api/v1/config/naming", config.status, &config.body);
+    assert_eq!(
+        config.body,
+        json!({"id": 1, "renameTracks": false, "replaceIllegalCharacters": true,
+               "colonReplacementFormat": 4,
+               "standardTrackFormat": "{Album Title} ({Release Year})/{Artist Name} - {Album Title} - {track:00} - {Track Title}",
+               "multiDiscTrackFormat": "{Album Title} ({Release Year})/{Medium Format} {medium:00}/{Artist Name} - {Album Title} - {track:00} - {Track Title}",
+               "artistFolderFormat": "{Artist Name}",
+               "includeArtistName": false, "includeAlbumTitle": false,
+               "includeQuality": false, "replaceSpaces": false})
+    );
+    let by_id = send(&app, "GET", "/api/v1/config/naming/1", None).await;
+    spec.check(
+        "get",
+        "/api/v1/config/naming/{id}",
+        by_id.status,
+        &by_id.body,
+    );
+    assert_eq!(by_id.body, config.body);
+
+    // The saved settings' examples: renaming is off, so the file keeps its
+    // scene name.
+    // Lidarr's spec gives the examples no body (its action returns
+    // `object`); Lidarr sends one.
+    let examples = send(&app, "GET", "/api/v1/config/naming/examples", None).await;
+    assert_eq!(examples.status, StatusCode::OK);
+    assert_eq!(
+        examples.body,
+        json!({"singleTrackExample": "Artist.Name.Album.Name.TrackNum.Track.Title.MP3256",
+               "multiDiscTrackExample": "Artist.Name.Album.Name.TrackNum.Track.Title.MP3256",
+               "artistFolderExample": "The Artist Name"})
+    );
+    let asked = send(
+        &app,
+        "GET",
+        "/api/v1/config/naming/examples?id=1&renameTracks=true&replaceIllegalCharacters=true\
+         &colonReplacementFormat=1\
+         &standardTrackFormat=%7BArtist.CleanName%7D.%7Btrack:00%7D.%7BTrack.Title%7D\
+         &multiDiscTrackFormat=%7BMedium%20Name%7D%2F%7Bmedium%7D-%7Btrack%7D%20%7BTrack%20Title%7D\
+         &artistFolderFormat=%7BArtist%20NameThe%7D",
+        None,
+    )
+    .await;
+    assert_eq!(
+        asked.body,
+        json!({"singleTrackExample": "The.Artist.Name.03.Track.Title.(1)",
+               "multiDiscTrackExample": "First Years/1-3 Track Title (1)",
+               "artistFolderExample": "Artist Name, The"})
+    );
+
+    let mut wanted = config.body.clone();
+    wanted["renameTracks"] = json!(true);
+    wanted["colonReplacementFormat"] = json!(3);
+    wanted["standardTrackFormat"] = json!("{Artist Name} - {track:00} - {Track Title}");
+    let saved = send(&app, "PUT", "/api/v1/config/naming/1", Some(wanted.clone())).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v1/config/naming/{id}",
+        saved.status,
+        &saved.body,
+    );
+    assert_eq!(saved.body, wanted);
+    let again = send(&app, "GET", "/api/v1/config/naming", None).await;
+    assert_eq!(again.body, wanted);
+    let examples = send(&app, "GET", "/api/v1/config/naming/examples", None).await;
+    assert_eq!(
+        examples.body["singleTrackExample"],
+        "The Artist Name - 03 - Track Title (1)"
+    );
+    assert_eq!(
+        examples.body["multiDiscTrackExample"],
+        format!(
+            "The Album Title ({year})/CD 01/The Artist Name - The Album Title - 03 - Track Title (1)"
+        )
+    );
+
+    // Lidarr's rules: each property's chain, every one that fails.
+    let refused = send(
+        &app,
+        "PUT",
+        "/api/v1/config/naming/1",
+        Some(json!({"renameTracks": true, "colonReplacementFormat": 4,
+                    "standardTrackFormat": "{Track Title}",
+                    "multiDiscTrackFormat": "",
+                    "artistFolderFormat": "{Album Title}"})),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let codes: Vec<(&str, &str)> = refused
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| {
+            (
+                failure["propertyName"].as_str().unwrap(),
+                failure["errorMessage"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            (
+                "StandardTrackFormat",
+                "Must contain Track Title and Track numbers OR Original Title"
+            ),
+            (
+                "MultiDiscTrackFormat",
+                "'Multi Disc Track Format' must not be empty."
+            ),
+            (
+                "MultiDiscTrackFormat",
+                "Must contain Track Title and Track numbers OR Original Title"
+            ),
+            ("ArtistFolderFormat", "Must contain Artist name"),
+        ]
+    );
+    let colon = send(
+        &app,
+        "PUT",
+        "/api/v1/config/naming/1",
+        Some(json!({"colonReplacementFormat": 9})),
+    )
+    .await;
+    assert_eq!(colon.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        send(&app, "GET", "/api/v1/config/naming", None).await.body,
+        wanted,
+        "nothing saved"
     );
 }

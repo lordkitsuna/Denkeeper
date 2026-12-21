@@ -14,8 +14,9 @@ use axum::response::{IntoResponse, Response};
 use denkeeper_api::time_span;
 use denkeeper_db::music::{self, TrackFileEdit, TrackFileRow, TrackFileSelection};
 use denkeeper_matching::iso_countries::find_iso_country;
+use denkeeper_organizer::track_file_name_builder::{audio_codec_name, audio_sample_rate};
 use denkeeper_parser::music_quality::MusicQuality;
-use denkeeper_parser::music_quality_parser::{Codec, MusicQualityModel, parse_codec};
+use denkeeper_parser::music_quality_parser::MusicQualityModel;
 use denkeeper_parser::music_title_parser::clean_track_title;
 use denkeeper_profiles::music_profiles::music_default_definitions;
 use serde::Deserialize;
@@ -63,25 +64,6 @@ fn quality_weight(quality: &MusicQualityModel) -> i32 {
     weight + quality.revision.real * 10 + quality.revision.version
 }
 
-/// Lidarr's `MediaInfoFormatter.CodecNames` over `ParseCodec`.
-fn codec_name(format: &str) -> &'static str {
-    match parse_codec(format) {
-        Codec::Mp1 => "MP1",
-        Codec::Mp2 => "MP2",
-        Codec::Aac => "AAC",
-        Codec::Alac => "ALAC",
-        Codec::Ape => "APE",
-        Codec::Flac => "FLAC",
-        Codec::Mp3Cbr | Codec::Mp3Vbr => "MP3",
-        Codec::Ogg => "OGG",
-        Codec::Opus => "OPUS",
-        Codec::Wav => "PCM",
-        Codec::WavPack => "WavPack",
-        Codec::Wma => "WMA",
-        Codec::Unknown => "Unknown",
-    }
-}
-
 /// Lidarr's `MediaInfoResource` of a stored `MediaInfoModel`; `None` when
 /// none was stored.
 fn media_info_resource(media: &Value) -> Option<Value> {
@@ -90,15 +72,15 @@ fn media_info_resource(media: &Value) -> Option<Value> {
     }
     let number = |key: &str| media[key].as_i64().unwrap_or(0);
     let bits = number("audioBits");
-    let rate = format!("{:.1}", number("audioSampleRate") as f64 / 1000.0);
     Some(json!({
         "id": 0,
         "audioChannels": number("audioChannels"),
         "audioBitRate": format!("{} kbps", number("audioBitrate")),
-        "audioCodec": codec_name(media["audioFormat"].as_str().unwrap_or_default()),
+        "audioCodec": audio_codec_name(media["audioFormat"].as_str().unwrap_or_default()),
         "audioBits": if bits == 0 { String::new() } else { format!("{bits}bit") },
-        // .NET's `0.#`.
-        "audioSampleRate": format!("{}kHz", rate.strip_suffix(".0").unwrap_or(&rate)),
+        "audioSampleRate": audio_sample_rate(
+            i32::try_from(number("audioSampleRate")).unwrap_or_default(),
+        ),
     }))
 }
 

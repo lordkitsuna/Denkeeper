@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT rename_tracks, replace_illegal_characters, colon_replacement_format,\n               standard_track_format, multi_disc_track_format, artist_folder_format\n        FROM music_naming_config WHERE id = 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rename_tracks",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "music_naming_config",
+            "name": "rename_tracks"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "replace_illegal_characters",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "music_naming_config",
+            "name": "replace_illegal_characters"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "colon_replacement_format",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_naming_config",
+            "name": "colon_replacement_format"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "standard_track_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_naming_config",
+            "name": "standard_track_format"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "multi_disc_track_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_naming_config",
+            "name": "multi_disc_track_format"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "artist_folder_format",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_naming_config",
+            "name": "artist_folder_format"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7bf2d54cc86f6b28fc302be2ee4017ca840eb43ee15f3d3c7132ef6f52eeb646"
+}
