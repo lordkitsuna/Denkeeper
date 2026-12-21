@@ -2107,3 +2107,12 @@ and the list test read a TMDb list's pages through the TMDB client;
 `ProviderKind::test` gets the `ApiState`. Tests: the plans, validators
 and parsing (unit); a TMDb Company list refused, tested, synced over
 two pages and its movie added; a TMDb Person test failing (api_v3).
+
+## 2026-12-21: 17i5b6a, Radarr's notification messages
+D166. denkeeper-notifications: `NoticeMovie` and the notice's movie
+fields; Radarr's Webhook payloads (`webhook_messages.rs`), Discord
+embeds (`discord_movie_messages.rs`), Telegram titles, lines and links,
+Emby / Jellyfin notifications and library updates by TMDb or IMDb id,
+the lines in `upstream_message.rs`; a movie copy's Webhook test sends
+Radarr's test payload (`Connection::test_movies`). Nothing queues a
+movie notice yet. Tests: each kind's movie messages (unit).

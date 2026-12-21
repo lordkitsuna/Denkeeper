@@ -3960,3 +3960,30 @@ Collections page:
 - A TMDb list's test reads its first page, with Radarr's
   `TestConnection` messages. `ProviderKind::test` now gets the
   `ApiState` for this; the other kinds ignore it.
+
+## D166. Radarr's notification messages (2026-12-21)
+17i5b6a, ported from Radarr's `Notifications` (Webhook, Discord,
+Telegram, MediaBrowser, `NotificationService.GetMessage`,
+`NotificationBase` titles):
+- A notice has a series or a movie (`NoticeMovie`), never both. Each
+  connection kind renders a notice with a movie as Radarr does, whatever
+  library the connection belongs to; health and update notices, which
+  have neither, render as before (Sonarr's Discord icon included).
+- Webhook: Radarr's payloads (`movie`, `remoteMovie`, `movieFile`,
+  `renamedMovieFiles`, `deletedFiles`, `movieFolderSize`, `addMethod`).
+  Images carry TMDB's URL only, as the shows' do. A movie file's
+  `indexerFlags` print as Radarr's `[Flags]` enum (`0` for none); a
+  release's are names. Media info is left out: Denkeeper doesn't read it.
+- Discord: Radarr's embeds and field numbers (grab, import and manual
+  interaction lists), Radarr's icon, `GetTitle` and `GetLinksString`
+  (TMDb, Trakt, IMDb, YouTube, website). Codecs, languages and
+  subtitles stay empty without media info.
+- Telegram: Radarr's titles and `GetMessage` lines, the TMDb, IMDb and
+  Trakt links, no link preview options (Radarr's proxy sends none), and
+  no rename message.
+- Emby / Jellyfin: Radarr's events (notifications on grab, download,
+  movie delete with files, movie file delete; library updates on
+  download, rename and those deletes), the server's movies matched by
+  TMDb or IMDb id, else title.
+- A movie copy's Test: the Webhook posts Radarr's test payload; the
+  other kinds' tests are the same for both libraries.

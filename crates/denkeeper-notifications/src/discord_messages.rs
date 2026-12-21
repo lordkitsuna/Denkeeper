@@ -9,7 +9,7 @@ use crate::events::Event;
 use crate::notice::{Notice, NoticeEpisode, NoticeSeries};
 
 /// Upstream's `DiscordColors`.
-mod colors {
+pub(crate) mod colors {
     pub const DANGER: i64 = 15_749_200;
     pub const SUCCESS: i64 = 2_605_644;
     pub const WARNING: i64 = 16_753_920;
@@ -17,10 +17,11 @@ mod colors {
     pub const UPGRADE: i64 = 4_089_856;
 }
 
-const ICON: &str = "https://raw.githubusercontent.com/Sonarr/Sonarr/develop/Logo/256.png";
+pub(crate) const ICON: &str =
+    "https://raw.githubusercontent.com/Sonarr/Sonarr/develop/Logo/256.png";
 
 /// The selected field numbers of `name` (`grabFields`), in their order.
-fn selected(settings: &Map<String, Value>, name: &str) -> Vec<i64> {
+pub(crate) fn selected(settings: &Map<String, Value>, name: &str) -> Vec<i64> {
     settings
         .get(name)
         .and_then(Value::as_array)
@@ -38,7 +39,7 @@ fn author(settings: &Map<String, Value>, instance_name: &str) -> Value {
 }
 
 /// Upstream's `BytesToString`: `1.5 GB`, `700 MB`, `0 B`.
-fn bytes(count: i64) -> String {
+pub(crate) fn bytes(count: i64) -> String {
     const SUFFIXES: [&str; 7] = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
     if count == 0 {
         return "0 B".to_owned();
@@ -139,7 +140,7 @@ fn overview(episodes: &[NoticeEpisode]) -> String {
     }
 }
 
-fn field(name: &str, value: String, inline: bool) -> Option<Value> {
+pub(crate) fn field(name: &str, value: String, inline: bool) -> Option<Value> {
     (!value.trim().is_empty()).then(|| {
         let mut field = json!({"name": name, "value": value});
         if inline {
@@ -173,6 +174,9 @@ pub(crate) fn message(
     notice: &Notice,
     instance_name: &str,
 ) -> Option<Value> {
+    if let Some(movie) = &notice.movie {
+        return crate::discord_movie_messages::message(settings, notice, movie, instance_name);
+    }
     let embed = match notice.event {
         Event::Grab => grab(settings, notice, instance_name)?,
         Event::Download | Event::Upgrade => import(settings, notice, instance_name)?,

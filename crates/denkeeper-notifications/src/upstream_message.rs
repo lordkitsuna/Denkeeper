@@ -2,10 +2,11 @@
 //! `NotificationService.GetMessage`), for connections that send a title
 //! and a line rather than an embed (Telegram, Emby / Jellyfin; D83).
 // Ported from Sonarr's NotificationService.cs and NotificationBase.cs
-// (Copyright (c) Team Sonarr, GPLv3).
+// (Copyright (c) Team Sonarr, GPLv3), and Radarr's (Copyright (c) Team
+// Radarr, GPLv3) for the movies' lines (D166).
 
 use crate::events::Event;
-use crate::notice::{Notice, NoticeSeries};
+use crate::notice::{Notice, NoticeMovie, NoticeSeries};
 
 /// Upstream's titles (`EPISODE_GRABBED_TITLE` and so on); `None` for
 /// events without one.
@@ -27,6 +28,73 @@ pub fn title(event: Event) -> Option<&'static str> {
         Event::MovieDelete => "Movie Deleted",
         Event::MovieFileDelete | Event::MovieFileDeleteForUpgrade => "Movie File Deleted",
         Event::Rename => return None,
+    })
+}
+
+/// Radarr's titles (`MOVIE_GRABBED_TITLE` and so on) for a movie's
+/// notice; `None` for events without one.
+#[must_use]
+pub fn movie_title(notice: &Notice) -> Option<&'static str> {
+    Some(match notice.event {
+        Event::Grab => "Movie Grabbed",
+        Event::Download | Event::Upgrade if notice.is_upgrade() => "Movie Upgraded",
+        Event::Download | Event::Upgrade => "Movie Downloaded",
+        Event::MovieAdded => "Movie Added",
+        Event::MovieDelete => "Movie Deleted",
+        Event::MovieFileDelete | Event::MovieFileDeleteForUpgrade => "Movie File Deleted",
+        Event::ManualInteractionRequired => "Manual Interaction",
+        _ => return None,
+    })
+}
+
+/// Radarr's `GetMessage`: `Title (Year) [Quality] IMDb link`, ` Proper`
+/// after a revised quality.
+fn movie_quality_message(movie: &NoticeMovie, quality: Option<(&str, i32)>) -> String {
+    let (quality, version) = quality.unwrap_or(("Unknown", 1));
+    let proper = if version > 1 { " Proper" } else { "" };
+    format!(
+        "{} ({}) [{quality}{proper}] https://www.imdb.com/title/{}/",
+        movie.title,
+        movie.year,
+        movie.imdb_id.as_deref().unwrap_or_default()
+    )
+}
+
+/// Radarr's message line for a movie's notice (its `NotificationService`
+/// and, for a movie added, Telegram's own line); `None` for events
+/// without one.
+#[must_use]
+pub fn movie_message(notice: &Notice) -> Option<String> {
+    let movie = notice.movie.as_ref()?;
+    let release_quality = notice
+        .release
+        .as_ref()
+        .map(|release| (release.quality.as_str(), release.quality_version));
+    let file_quality = notice
+        .file
+        .as_ref()
+        .map(|file| (file.quality.as_str(), file.quality_version));
+    Some(match notice.event {
+        Event::Grab | Event::ManualInteractionRequired => {
+            movie_quality_message(movie, release_quality)
+        }
+        Event::Download
+        | Event::Upgrade
+        | Event::MovieFileDelete
+        | Event::MovieFileDeleteForUpgrade => {
+            movie_quality_message(movie, file_quality.or(release_quality))
+        }
+        Event::MovieAdded => format!("{} added to library", movie.title),
+        Event::MovieDelete => format!(
+            "{} - {}",
+            movie.title,
+            if notice.deleted_files {
+                "Movie removed and all files were deleted"
+            } else {
+                "Movie removed, files were not deleted"
+            }
+        ),
+        _ => return None,
     })
 }
 

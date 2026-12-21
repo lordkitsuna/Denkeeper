@@ -1098,7 +1098,11 @@ its own PR, in this order:
     filtered and sorted, the selected ones added or excluded.
   - 17i5b5 (D165): the TMDb lists (Popular, List, Company, Keyword,
     Person) through the server's TMDB client.
-  - 17i5b6 and on: connection events for movies, health, what the two
+  - 17i5b6a (D166): Radarr's messages for a movie's notice: Webhook,
+    Discord, Telegram, Emby / Jellyfin; a movie copy's Webhook test.
+  - 17i5b6b: movie notices queued at their events to the movie
+    connections (tags by movie, health once per linked pair).
+  - 17i5b7 and on: connection events for movies, health, what the two
     APIs share (logs, backups, system), and the movies on the Calendar
     and Wanted pages.
 - 17j: import from Radarr, like the Sonarr import (owner).

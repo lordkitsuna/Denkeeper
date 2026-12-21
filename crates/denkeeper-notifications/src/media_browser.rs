@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::ConnectionError;
 use crate::events::Event;
 use crate::http;
-use crate::notice::{Notice, NoticeSeries};
+use crate::notice::{Notice, NoticeMovie, NoticeSeries};
 use crate::upstream_message;
 
 const APP_NAME: &str = "Denkeeper";
@@ -228,14 +228,30 @@ fn match_quality(item: &Value, series: &NoticeSeries) -> u8 {
     }
 }
 
-/// Upstream's `GetPaths`: the server's paths for the series, by id where
-/// it has one, else by name; none when nothing matches.
-fn matching_paths(items: &Value, series: &NoticeSeries) -> BTreeSet<String> {
+/// Radarr's `GetPaths` match: TMDb or IMDb id, else the title.
+fn movie_match_quality(item: &Value, movie: &NoticeMovie) -> u8 {
+    let ids = &item["ProviderIds"];
+    let id_matches = provider_id(ids, "Tmdb") == Some(i64::from(movie.tmdb_id))
+        || ids["Imdb"]
+            .as_str()
+            .is_some_and(|imdb| movie.imdb_id.as_deref() == Some(imdb));
+    if id_matches {
+        0
+    } else if item["Name"].as_str() == Some(movie.title.as_str()) {
+        1
+    } else {
+        2
+    }
+}
+
+/// Upstream's `GetPaths`: the server's paths for the series or movie, by
+/// id where it has one, else by name; none when nothing matches.
+fn matching_paths(items: &Value, quality: impl Fn(&Value) -> u8) -> BTreeSet<String> {
     let items = items["Items"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let Some(best) = items.iter().map(|item| match_quality(item, series)).min() else {
+    let Some(best) = items.iter().map(&quality).min() else {
         return BTreeSet::new();
     };
     if best == 2 {
@@ -243,7 +259,7 @@ fn matching_paths(items: &Value, series: &NoticeSeries) -> BTreeSet<String> {
     }
     items
         .iter()
-        .filter(|item| match_quality(item, series) == best)
+        .filter(|item| quality(item) == best)
         .filter_map(|item| item["Path"].as_str().map(str::to_owned))
         .collect()
 }
@@ -280,26 +296,40 @@ fn mapped_path(settings: &Map<String, Value>, path: &str) -> String {
     }
 }
 
-/// Upstream's `Update`: tells the server the series' folders changed.
+/// What an update is about: a series (Sonarr's) or a movie (Radarr's).
+#[derive(Clone, Copy)]
+enum Subject<'a> {
+    Series(&'a NoticeSeries),
+    Movie(&'a NoticeMovie),
+}
+
+/// Upstream's `Update`: tells the server the series' or movie's folders
+/// changed.
 async fn update(
     settings: &Map<String, Value>,
-    series: &NoticeSeries,
+    subject: Subject<'_>,
     update_type: &str,
 ) -> Result<(), Failure> {
     let client = http::client()?;
+    let (kind, year, path) = match subject {
+        Subject::Series(series) => ("Series", series.year, &series.path),
+        Subject::Movie(movie) => ("Movie", movie.year, &movie.path),
+    };
     let items = call(request(
         &client,
         reqwest::Method::GET,
         settings,
         &format!(
-            "/Items?recursive=true&includeItemTypes=Series&fields=Path,ProviderIds&years={}",
-            series.year
+            "/Items?recursive=true&includeItemTypes={kind}&fields=Path,ProviderIds&years={year}"
         ),
     ))
     .await?;
     let items: Value = items.json().await.unwrap_or_default();
-    let mut paths = matching_paths(&items, series);
-    paths.insert(mapped_path(settings, &series.path));
+    let mut paths = match subject {
+        Subject::Series(series) => matching_paths(&items, |item| match_quality(item, series)),
+        Subject::Movie(movie) => matching_paths(&items, |item| movie_match_quality(item, movie)),
+    };
+    paths.insert(mapped_path(settings, path));
     for path in paths {
         call(
             request(
@@ -336,6 +366,9 @@ pub(crate) async fn send_notice(
     settings: &Map<String, Value>,
     notice: &Notice,
 ) -> Result<bool, ConnectionError> {
+    if let Some(movie) = &notice.movie {
+        return send_movie_notice(settings, notice, movie).await;
+    }
     let mut sent = false;
     if flag(settings, "notify", false)
         && let (Some(title), Some(message)) = (
@@ -351,7 +384,46 @@ pub(crate) async fn send_notice(
     if flag(settings, "updateLibrary", true)
         && let (Some(update_type), Some(series)) = (update_type(notice.event), &notice.series)
     {
-        update(settings, series, update_type)
+        update(settings, Subject::Series(series), update_type)
+            .await
+            .map_err(|failure| failure.error)?;
+        sent = true;
+    }
+    Ok(sent)
+}
+
+/// Radarr's `MediaBrowser` per event (D166): a branded notification
+/// (Grab, Download, Movie Deleted with its files, Movie File Deleted)
+/// and a library update (Download, Rename, those deletes). An upgrade is
+/// titled as a download, as Radarr's.
+async fn send_movie_notice(
+    settings: &Map<String, Value>,
+    notice: &Notice,
+    movie: &NoticeMovie,
+) -> Result<bool, ConnectionError> {
+    let (title, update_type) = match notice.event {
+        Event::Grab => (Some("Movie Grabbed"), None),
+        Event::Download | Event::Upgrade => (Some("Movie Downloaded"), Some("Created")),
+        Event::Rename => (None, Some("Modified")),
+        Event::MovieDelete if notice.deleted_files => (Some("Movie Deleted"), Some("Deleted")),
+        Event::MovieFileDelete | Event::MovieFileDeleteForUpgrade => {
+            (Some("Movie File Deleted"), Some("Deleted"))
+        }
+        _ => (None, None),
+    };
+    let mut sent = false;
+    if flag(settings, "notify", false)
+        && let (Some(title), Some(message)) = (title, upstream_message::movie_message(notice))
+    {
+        notify(settings, &format!("{APP_NAME} - {title}"), &message)
+            .await
+            .map_err(|failure| failure.error)?;
+        sent = true;
+    }
+    if flag(settings, "updateLibrary", true)
+        && let Some(update_type) = update_type
+    {
+        update(settings, Subject::Movie(movie), update_type)
             .await
             .map_err(|failure| failure.error)?;
         sent = true;
@@ -454,17 +526,39 @@ mod tests {
             {"Name": "Else", "Path": "/none"}
         ]});
         assert_eq!(
-            matching_paths(&items, &series),
+            matching_paths(&items, |item| match_quality(item, &series)),
             BTreeSet::from(["/by-id".to_owned()])
         );
         let by_name =
             json!({"Items": [{"Name": "Show", "Path": "/by-name"}, {"Name": "x", "Path": "/x"}]});
         assert_eq!(
-            matching_paths(&by_name, &series),
+            matching_paths(&by_name, |item| match_quality(item, &series)),
             BTreeSet::from(["/by-name".to_owned()])
         );
         assert!(
-            matching_paths(&json!({"Items": [{"Name": "x", "Path": "/x"}]}), &series).is_empty()
+            matching_paths(&json!({"Items": [{"Name": "x", "Path": "/x"}]}), |item| {
+                match_quality(item, &series)
+            })
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn movies_are_found_by_tmdb_or_imdb_id_before_title() {
+        let movie = NoticeMovie {
+            title: "Possible Heist".to_owned(),
+            tmdb_id: 900_001,
+            imdb_id: Some("tt9100010".to_owned()),
+            ..NoticeMovie::default()
+        };
+        let items = json!({"Items": [
+            {"Name": "Possible Heist", "Path": "/by-name"},
+            {"Name": "Other", "Path": "/by-tmdb", "ProviderIds": {"Tmdb": "900001"}},
+            {"Name": "Else", "Path": "/by-imdb", "ProviderIds": {"Imdb": "tt9100010"}}
+        ]});
+        assert_eq!(
+            matching_paths(&items, |item| movie_match_quality(item, &movie)),
+            BTreeSet::from(["/by-imdb".to_owned(), "/by-tmdb".to_owned()])
         );
     }
 }

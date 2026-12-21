@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::ConnectionError;
 use crate::http;
-use crate::notice::{Notice, NoticeSeries};
+use crate::notice::{Notice, NoticeMovie, NoticeSeries};
 use crate::upstream_message;
 
 /// Upstream's `URL`.
@@ -256,6 +256,9 @@ pub(crate) fn message(
     notice: &Notice,
     instance_name: &str,
 ) -> Option<Value> {
+    if let Some(movie) = &notice.movie {
+        return movie_message(settings, notice, movie, instance_name);
+    }
     // Upstream's Telegram titles Import Complete as a download.
     let title = if notice.event == crate::Event::ImportComplete {
         "Episode Downloaded"
@@ -278,6 +281,65 @@ pub(crate) fn message(
         &message,
         &links,
     ))
+}
+
+/// Radarr's `GetLinks`: TMDb, IMDb and Trakt, as the movie's
+/// `metadataLinks` pick them.
+fn movie_links(movie: &NoticeMovie, selected: &[i64]) -> Vec<Link> {
+    let imdb = movie.imdb_id.as_deref().filter(|id| !id.trim().is_empty());
+    selected
+        .iter()
+        .filter_map(|kind| {
+            let (label, url) = match kind {
+                0 => (movie.tmdb_id > 0).then(|| {
+                    (
+                        "TMDb",
+                        format!("https://www.themoviedb.org/movie/{}", movie.tmdb_id),
+                    )
+                })?,
+                1 => ("IMDb", format!("https://www.imdb.com/title/{}", imdb?)),
+                2 => ("Trakt", format!("https://trakt.tv/movies/{}", imdb?)),
+                _ => return None,
+            };
+            Some(Link {
+                kind: None,
+                label: label.to_owned(),
+                url,
+            })
+        })
+        .collect()
+}
+
+/// Radarr's Telegram (D166): its titles and lines, links but on manual
+/// interaction, and no link preview options (its proxy sends none).
+fn movie_message(
+    settings: &Map<String, Value>,
+    notice: &Notice,
+    movie: &NoticeMovie,
+    instance_name: &str,
+) -> Option<Value> {
+    let title = upstream_message::movie_title(notice)?;
+    let message = upstream_message::movie_message(notice)?;
+    let selected: Vec<i64> = settings
+        .get("metadataLinks")
+        .and_then(Value::as_array)
+        .map(|links| links.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    let links = if notice.event == crate::Event::ManualInteractionRequired {
+        Vec::new()
+    } else {
+        movie_links(movie, &selected)
+    };
+    let mut payload = payload(
+        settings,
+        &full_title(settings, title, instance_name),
+        &message,
+        &links,
+    );
+    if let Some(map) = payload.as_object_mut() {
+        map.remove("link_preview_options");
+    }
+    Some(payload)
 }
 
 /// The test message (upstream's `TelegramProxy.Test`).
@@ -422,6 +484,39 @@ mod tests {
                 "Bad Request: chat not found".to_owned()
             )),
             "ChatId"
+        );
+    }
+
+    #[test]
+    fn movie_messages_are_radarrs() {
+        let mut notice = Notice::new(crate::Event::Download);
+        notice.movie = Some(NoticeMovie {
+            title: "Possible Heist".to_owned(),
+            year: 2021,
+            tmdb_id: 900_001,
+            imdb_id: Some("tt9100010".to_owned()),
+            ..NoticeMovie::default()
+        });
+        notice.file = Some(crate::notice::NoticeFile {
+            quality: "Bluray-1080p".to_owned(),
+            quality_version: 2,
+            ..crate::notice::NoticeFile::default()
+        });
+        let settings =
+            json!({"chatId": "c", "metadataLinks": [0, 2], "includeAppNameInTitle": true})
+                .as_object()
+                .cloned()
+                .unwrap();
+        let payload = message(&settings, &notice, "Denkeeper").unwrap();
+        assert_eq!(
+            payload["text"],
+            "<b>Denkeeper - Movie Downloaded</b>\nPossible Heist (2021) [Bluray-1080p Proper] https://www.imdb.com/title/tt9100010/\n<a href=\"https://www.themoviedb.org/movie/900001\">TMDb</a>\n<a href=\"https://trakt.tv/movies/tt9100010\">Trakt</a>\n"
+        );
+        assert!(payload.get("link_preview_options").is_none());
+        notice.event = crate::Event::Rename;
+        assert!(
+            message(&settings, &notice, "x").is_none(),
+            "Radarr's Telegram has no rename"
         );
     }
 }

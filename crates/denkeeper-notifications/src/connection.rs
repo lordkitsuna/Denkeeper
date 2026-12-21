@@ -112,6 +112,23 @@ impl Connection {
         }
     }
 
+    /// Radarr's `Test()` for a movie copy (D166): the Webhook sends
+    /// Radarr's test payload; the others' test messages are the same.
+    pub async fn test_movies(&self) -> Vec<SettingsFailure> {
+        let Self::Webhook(settings) = self else {
+            return self.test().await;
+        };
+        match webhook::send(settings, &webhook::movie_test_payload("Denkeeper")).await {
+            Ok(()) => Vec::new(),
+            Err(error) => vec![SettingsFailure::new(
+                "Url",
+                format!("Unable to send test message: {error}"),
+                Value::Null,
+                "PredicateValidator",
+            )],
+        }
+    }
+
     /// Tells the service about `notice`. `Ok(false)` when this
     /// implementation has no message for the event (nothing is sent).
     ///

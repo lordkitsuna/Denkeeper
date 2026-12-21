@@ -5,6 +5,7 @@
 mod connection;
 mod discord;
 mod discord_messages;
+mod discord_movie_messages;
 mod events;
 mod http;
 mod implementation;
@@ -21,5 +22,6 @@ pub use events::{Event, Supports};
 pub use implementation::{Implementation, find_implementation, implementations};
 pub use movie_connections::LIBRARY_SETTINGS;
 pub use notice::{
-    Notice, NoticeDownload, NoticeEpisode, NoticeFile, NoticeHealth, NoticeRelease, NoticeSeries,
+    Notice, NoticeDownload, NoticeEpisode, NoticeFile, NoticeHealth, NoticeMovie, NoticeRelease,
+    NoticeSeries,
 };

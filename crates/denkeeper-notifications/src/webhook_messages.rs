@@ -4,12 +4,13 @@
 //! `BuildHealthPayload`, `BuildHealthRestoredPayload`), built from a
 //! [`Notice`]. Property names are camelCase and absent values are left out,
 //! as upstream's serializer writes them; `eventType` keeps upstream's
-//! PascalCase names.
+//! PascalCase names. A notice with a movie gets Radarr's payloads
+//! (`movie_message`; D166).
 
 use serde_json::{Map, Value, json};
 
 use crate::events::Event;
-use crate::notice::{Notice, NoticeEpisode, NoticeFile, NoticeSeries};
+use crate::notice::{Notice, NoticeEpisode, NoticeFile, NoticeMovie, NoticeSeries};
 
 /// Drops `null` members, as upstream's `NullValueHandling.Ignore`.
 fn compact(value: Value) -> Value {
@@ -97,6 +98,175 @@ fn camel_case(name: &str) -> String {
     })
 }
 
+/// Radarr's `WebhookMovie` (`GetMovie`: no `filePath`). Images keep
+/// TMDB's URL only: Denkeeper's own copies aren't served to others.
+fn movie(movie: &NoticeMovie) -> Value {
+    json!({
+        "id": movie.id,
+        "title": movie.title,
+        "year": movie.year,
+        "releaseDate": movie.release_date,
+        "folderPath": movie.path,
+        "tmdbId": movie.tmdb_id,
+        "imdbId": movie.imdb_id,
+        "overview": movie.overview,
+        "genres": movie.genres,
+        "images": movie.images.iter().map(|image| json!({
+            "coverType": image["coverType"],
+            "remoteUrl": image["remoteUrl"],
+        })).collect::<Vec<_>>(),
+        "tags": movie.tags,
+        "originalLanguage": movie.original_language,
+    })
+}
+
+/// Radarr's `WebhookRemoteMovie(Movie)`.
+fn remote_movie(movie: &NoticeMovie) -> Value {
+    json!({
+        "tmdbId": movie.tmdb_id,
+        "imdbId": movie.imdb_id,
+        "title": movie.title,
+        "year": movie.year,
+    })
+}
+
+/// Radarr's `WebhookMovieFile`: its indexer flags as the C# `[Flags]`
+/// enum prints them (`0` for none).
+fn movie_file(file: &NoticeFile) -> Value {
+    json!({
+        "id": file.id,
+        "relativePath": file.relative_path,
+        "path": file.path,
+        "quality": file.quality,
+        "qualityVersion": file.quality_version,
+        "releaseGroup": file.release_group,
+        "sceneName": file.scene_name,
+        "indexerFlags": if file.indexer_flags.is_empty() {
+            "0".to_owned()
+        } else {
+            file.indexer_flags.join(", ")
+        },
+        "size": file.size,
+        "dateAdded": file.date_added,
+        "languages": file.languages,
+        "sourcePath": file.source_path,
+        "recycleBinPath": file.recycle_bin_path,
+    })
+}
+
+/// Radarr's `WebhookGrabbedRelease`: without a grab, the file's flags.
+fn grabbed_release(notice: &Notice, file_flags: &[String]) -> Value {
+    match &notice.release {
+        Some(release) => json!({
+            "releaseTitle": release.title,
+            "indexer": release.indexer,
+            "size": release.size,
+            "indexerFlags": release.indexer_flags,
+        }),
+        None => json!({"size": 0, "indexerFlags": file_flags}),
+    }
+}
+
+/// Radarr's payloads (`WebhookBase` at the Radarr reference; D166).
+fn movie_message(notice: &Notice, found: &NoticeMovie, mut payload: Value) -> Option<Value> {
+    let download = notice.download.clone().unwrap_or_default();
+    let client = |payload: &mut Value| {
+        payload["downloadClient"] = json!(download.client);
+        payload["downloadClientType"] = json!(download.client_type);
+        payload["downloadId"] = json!(download.download_id);
+    };
+    payload["movie"] = movie(found);
+    match notice.event {
+        Event::Grab => {
+            let release = notice.release.clone().unwrap_or_default();
+            payload["eventType"] = json!("Grab");
+            payload["remoteMovie"] = remote_movie(found);
+            payload["release"] = json!({
+                "quality": release.quality,
+                "qualityVersion": release.quality_version,
+                "releaseGroup": release.release_group,
+                "releaseTitle": release.title,
+                "indexer": release.indexer,
+                "size": release.size,
+                "customFormatScore": release.custom_format_score,
+                "customFormats": release.custom_formats,
+                "languages": release.languages,
+                "indexerFlags": release.indexer_flags,
+            });
+            client(&mut payload);
+            payload["customFormatInfo"] =
+                custom_format_info(&release.custom_formats, release.custom_format_score);
+        }
+        Event::Download | Event::Upgrade => {
+            let new_file = notice.file.clone().unwrap_or_default();
+            payload["eventType"] = json!("Download");
+            payload["remoteMovie"] = remote_movie(found);
+            payload["movieFile"] = movie_file(&new_file);
+            payload["release"] = grabbed_release(notice, &new_file.indexer_flags);
+            payload["isUpgrade"] = json!(notice.is_upgrade());
+            client(&mut payload);
+            payload["customFormatInfo"] =
+                custom_format_info(&new_file.custom_formats, new_file.custom_format_score);
+            if notice.is_upgrade() {
+                payload["deletedFiles"] = json!(
+                    notice
+                        .replaced_files
+                        .iter()
+                        .map(movie_file)
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+        Event::MovieAdded => {
+            payload["eventType"] = json!("MovieAdded");
+            payload["addMethod"] = json!(notice.add_method.as_deref().map(camel_case));
+        }
+        Event::MovieFileDelete | Event::MovieFileDeleteForUpgrade => {
+            payload["eventType"] = json!("MovieFileDelete");
+            payload["movieFile"] = movie_file(&notice.file.clone().unwrap_or_default());
+            payload["deleteReason"] = json!(notice.delete_reason.as_deref().map(camel_case));
+        }
+        Event::MovieDelete => {
+            payload["eventType"] = json!("MovieDelete");
+            payload["deletedFiles"] = json!(notice.deleted_files);
+            payload["movieFolderSize"] = json!(notice.movie_folder_size);
+        }
+        Event::Rename => {
+            payload["eventType"] = json!("Rename");
+            payload["renamedMovieFiles"] = json!(
+                notice
+                    .files
+                    .iter()
+                    .map(|renamed| {
+                        let mut value = movie_file(renamed);
+                        value["previousRelativePath"] = json!(renamed.previous_relative_path);
+                        value["previousPath"] = json!(renamed.previous_path);
+                        value
+                    })
+                    .collect::<Vec<_>>()
+            );
+        }
+        Event::ManualInteractionRequired => {
+            let release = notice.release.clone().unwrap_or_default();
+            payload["eventType"] = json!("ManualInteractionRequired");
+            payload["downloadInfo"] = json!({
+                "quality": release.quality,
+                "qualityVersion": release.quality_version,
+                "title": notice.download_title,
+                "size": notice.download_size.unwrap_or(0),
+            });
+            client(&mut payload);
+            payload["downloadStatus"] = json!(notice.download_status);
+            payload["downloadStatusMessages"] = json!(notice.status_messages);
+            payload["customFormatInfo"] =
+                custom_format_info(&release.custom_formats, release.custom_format_score);
+            payload["release"] = grabbed_release(notice, &[]);
+        }
+        _ => return None,
+    }
+    Some(compact(payload))
+}
+
 /// The payload for `notice`, or `None` for an event this port doesn't send
 /// yet.
 pub(crate) fn message(notice: &Notice, instance_name: &str) -> Option<Value> {
@@ -104,6 +274,9 @@ pub(crate) fn message(notice: &Notice, instance_name: &str) -> Option<Value> {
         "instanceName": instance_name,
         "applicationUrl": "",
     });
+    if let Some(found) = &notice.movie {
+        return movie_message(notice, found, payload);
+    }
     let download = notice.download.clone().unwrap_or_default();
     match notice.event {
         Event::Grab => {
@@ -327,6 +500,85 @@ mod tests {
         let payload = message(&notice, "x").unwrap();
         assert_eq!(payload["eventType"], "EpisodeFileDelete");
         assert_eq!(payload["deleteReason"], "missingFromDisk");
+    }
+
+    fn heist() -> NoticeMovie {
+        NoticeMovie {
+            id: 7,
+            title: "Possible Heist".to_owned(),
+            year: 2021,
+            path: "/movies/Possible Heist (2021)".to_owned(),
+            release_date: "2021-06-03".to_owned(),
+            tmdb_id: 900_001,
+            imdb_id: Some("tt9100010".to_owned()),
+            tags: vec!["heist".to_owned()],
+            ..NoticeMovie::default()
+        }
+    }
+
+    #[test]
+    fn movie_payloads_are_radarrs() {
+        let mut grab = Notice::new(Event::Grab);
+        grab.movie = Some(heist());
+        grab.release = Some(NoticeRelease {
+            title: "Possible.Heist.2021.1080p.WEB-DL-GRP".to_owned(),
+            quality: "WEBDL-1080p".to_owned(),
+            quality_version: 1,
+            ..NoticeRelease::default()
+        });
+        let payload = message(&grab, "Denkeeper").unwrap();
+        assert_eq!(payload["eventType"], "Grab");
+        assert_eq!(
+            payload["movie"]["folderPath"],
+            "/movies/Possible Heist (2021)"
+        );
+        assert_eq!(payload["movie"]["releaseDate"], "2021-06-03");
+        assert!(payload["movie"].get("filePath").is_none());
+        assert_eq!(payload["remoteMovie"]["tmdbId"], 900_001);
+        assert_eq!(payload["release"]["indexerFlags"], json!([]));
+        assert!(payload.get("series").is_none());
+
+        let mut import = Notice::new(Event::Download);
+        import.movie = Some(heist());
+        import.file = Some(NoticeFile {
+            id: 3,
+            relative_path: "Possible Heist (2021).mkv".to_owned(),
+            ..NoticeFile::default()
+        });
+        import.replaced_files = vec![NoticeFile {
+            recycle_bin_path: Some("/recycle/old.mkv".to_owned()),
+            ..NoticeFile::default()
+        }];
+        let payload = message(&import, "Denkeeper").unwrap();
+        assert_eq!(payload["eventType"], "Download");
+        assert_eq!(payload["isUpgrade"], true);
+        assert_eq!(payload["movieFile"]["indexerFlags"], "0");
+        assert_eq!(payload["release"], json!({"size": 0, "indexerFlags": []}));
+        assert_eq!(
+            payload["deletedFiles"][0]["recycleBinPath"],
+            "/recycle/old.mkv"
+        );
+
+        let mut added = Notice::new(Event::MovieAdded);
+        added.movie = Some(heist());
+        added.add_method = Some("List".to_owned());
+        let payload = message(&added, "x").unwrap();
+        assert_eq!(payload["eventType"], "MovieAdded");
+        assert_eq!(payload["addMethod"], "list");
+
+        let mut deleted = Notice::new(Event::MovieDelete);
+        deleted.movie = Some(heist());
+        deleted.deleted_files = true;
+        deleted.movie_folder_size = Some(42);
+        let payload = message(&deleted, "x").unwrap();
+        assert_eq!(payload["movieFolderSize"], 42);
+
+        let mut removed = Notice::new(Event::MovieFileDeleteForUpgrade);
+        removed.movie = Some(heist());
+        removed.delete_reason = Some("Upgrade".to_owned());
+        let payload = message(&removed, "x").unwrap();
+        assert_eq!(payload["eventType"], "MovieFileDelete");
+        assert_eq!(payload["deleteReason"], "upgrade");
     }
 
     #[test]

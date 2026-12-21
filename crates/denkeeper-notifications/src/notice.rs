@@ -18,6 +18,17 @@ pub struct Notice {
     pub series: Option<NoticeSeries>,
     #[serde(default)]
     pub episodes: Vec<NoticeEpisode>,
+    /// Radarr's notices: the movie (D166). A notice has a series or a
+    /// movie, never both; health and update notices have neither.
+    #[serde(default)]
+    pub movie: Option<NoticeMovie>,
+    /// Movie added: Radarr's `AddMethod` (`manual`, `list`,
+    /// `collection`).
+    #[serde(default)]
+    pub add_method: Option<String>,
+    /// Movie delete with its files: the movie file's size.
+    #[serde(default)]
+    pub movie_folder_size: Option<i64>,
     /// Grab: the release grabbed. Import: the release it came from, if known.
     #[serde(default)]
     pub release: Option<NoticeRelease>,
@@ -67,6 +78,9 @@ impl Notice {
             occurred_at: Utc::now(),
             series: None,
             episodes: Vec::new(),
+            movie: None,
+            add_method: None,
+            movie_folder_size: None,
             release: None,
             file: None,
             replaced_files: Vec::new(),
@@ -126,6 +140,47 @@ impl NoticeSeries {
     }
 }
 
+/// A movie as Radarr's notifications describe it (`WebhookMovie` and what
+/// Discord and Telegram read; D166).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NoticeMovie {
+    pub id: i32,
+    pub title: String,
+    pub title_slug: String,
+    pub year: i32,
+    /// The movie's folder.
+    pub path: String,
+    /// Radarr's `PhysicalReleaseDate()`, `yyyy-MM-dd`: the physical
+    /// release, else 90 days after the cinema one, else `9999-12-31`.
+    pub release_date: String,
+    pub tmdb_id: i32,
+    pub imdb_id: Option<String>,
+    pub overview: Option<String>,
+    pub genres: Vec<String>,
+    /// TMDB's rating.
+    pub tmdb_rating: Option<f64>,
+    pub youtube_trailer_id: Option<String>,
+    pub website: Option<String>,
+    /// `{coverType, remoteUrl}`, as stored.
+    pub images: Vec<Value>,
+    /// Tag labels.
+    pub tags: Vec<String>,
+    /// `{id, name}` as Radarr's `Language`.
+    pub original_language: Option<Value>,
+}
+
+impl NoticeMovie {
+    /// The remote URL of the first image of `cover_type` (`poster`, `fanart`).
+    #[must_use]
+    pub fn image(&self, cover_type: &str) -> Option<&str> {
+        self.images
+            .iter()
+            .find(|image| image["coverType"].as_str() == Some(cover_type))
+            .and_then(|image| image["remoteUrl"].as_str())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NoticeEpisode {
@@ -157,6 +212,8 @@ pub struct NoticeRelease {
     pub custom_format_score: i32,
     /// `{id, name}` as upstream's `Language`.
     pub languages: Vec<Value>,
+    /// Radarr's indexer flags' names (`G_Freeleech`).
+    pub indexer_flags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -181,6 +238,10 @@ pub struct NoticeFile {
     /// A renamed file's earlier relative path and path (`Rename`).
     pub previous_relative_path: Option<String>,
     pub previous_path: Option<String>,
+    /// A replaced movie file's place in the recycle bin.
+    pub recycle_bin_path: Option<String>,
+    /// A movie file's indexer flags' names (Radarr's).
+    pub indexer_flags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

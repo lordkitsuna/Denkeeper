@@ -474,6 +474,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   D84), `src/webhook.rs` (fields, validators,
   payloads, sending), `src/upstream_message.rs` (upstream's plain titles
   and `GetMessage` lines),
+  `src/discord_movie_messages.rs` (Radarr's embeds; D166),
   `src/connection.rs` (test and send), `src/events.rs` (Sonarr's and
   Radarr's), `src/movie_connections.rs` (Radarr's fields and validators;
   D131), `src/notice.rs`

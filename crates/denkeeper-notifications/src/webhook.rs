@@ -111,6 +111,39 @@ pub(crate) fn test_payload(instance_name: &str) -> Value {
     })
 }
 
+/// Radarr's `BuildTestPayload` (D166), nulls left out.
+pub(crate) fn movie_test_payload(instance_name: &str) -> Value {
+    json!({
+        "movie": {
+            "id": 1,
+            "title": "Test Title",
+            "year": 1970,
+            "releaseDate": "1970-01-01",
+            "folderPath": "C:\\testpath",
+            "tmdbId": 0,
+            "tags": ["test-tag"]
+        },
+        "remoteMovie": {
+            "tmdbId": 1234,
+            "imdbId": "5678",
+            "title": "Test title",
+            "year": 1970
+        },
+        "release": {
+            "quality": "Test Quality",
+            "qualityVersion": 1,
+            "releaseGroup": "Test Group",
+            "releaseTitle": "Test Title",
+            "indexer": "Test Indexer",
+            "size": 9_999_999,
+            "customFormatScore": 0
+        },
+        "eventType": "Test",
+        "instanceName": instance_name,
+        "applicationUrl": ""
+    })
+}
+
 /// Upstream's `WebhookProxy.SendWebhook`: the method, basic auth when a
 /// username or password is set, and the extra headers.
 pub(crate) async fn send(

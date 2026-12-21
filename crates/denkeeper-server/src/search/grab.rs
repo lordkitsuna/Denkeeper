@@ -565,6 +565,7 @@ async fn grab_notice(
                     .collect()
             })
             .unwrap_or_default(),
+        indexer_flags: Vec::new(),
     });
     notice.download = Some(NoticeDownload {
         client: Some(client.definition.name.clone()),
