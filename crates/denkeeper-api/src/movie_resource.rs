@@ -123,6 +123,53 @@ pub struct MovieCollectionResource {
     pub tmdb_id: i32,
 }
 
+/// Radarr's `CollectionResource` (D157): a collection, its settings and
+/// its movies.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionResource {
+    pub id: i32,
+    pub title: String,
+    pub sort_title: String,
+    pub tmdb_id: i32,
+    pub images: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overview: Option<String>,
+    pub monitored: bool,
+    pub root_folder_path: String,
+    pub quality_profile_id: i32,
+    pub search_on_add: bool,
+    pub minimum_availability: String,
+    pub movies: Vec<CollectionMovieResource>,
+    /// Movies neither in the library nor excluded.
+    pub missing_movies: i32,
+    pub tags: Vec<i32>,
+}
+
+/// Radarr's `CollectionMovieResource`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionMovieResource {
+    pub tmdb_id: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imdb_id: Option<String>,
+    pub title: String,
+    pub clean_title: String,
+    pub sort_title: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overview: Option<String>,
+    pub runtime: i32,
+    pub images: Vec<Value>,
+    pub year: i32,
+    pub ratings: Value,
+    pub genres: Vec<String>,
+    /// The movie folder format's name for it.
+    pub folder: String,
+    pub is_existing: bool,
+    pub is_excluded: bool,
+}
+
 /// `MovieStatisticsResource`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

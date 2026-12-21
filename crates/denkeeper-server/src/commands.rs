@@ -19,7 +19,7 @@ use crate::search::{rss_sync, search_commands};
 /// How long finished commands are kept (Sonarr: one day).
 const KEEP_FINISHED: Duration = Duration::from_secs(24 * 60 * 60);
 
-const NO_TMDB_KEY: &str =
+pub(crate) const NO_TMDB_KEY: &str =
     "No TMDB API key configured: set [metadata] tmdb_api_key or DENKEEPER_TMDB_API_KEY";
 
 /// The registry of every command this build can run. `tmdb` is `None` when no
@@ -76,6 +76,16 @@ pub fn registry(
         let pool = movie_pool.clone();
         let tmdb = movie_tmdb.clone();
         async move { refresh_movies(&pool, tmdb.as_deref(), &command).await }
+    });
+    // Radarr's `RefreshCollectionsCommand` (D157).
+    let collections_pool = pool.clone();
+    let collections_tmdb = tmdb.clone();
+    registry.register("RefreshCollections", refresh_flags, move |command| {
+        let pool = collections_pool.clone();
+        let tmdb = collections_tmdb.clone();
+        async move {
+            crate::movie_collections::refresh_collections(&pool, tmdb.as_deref(), &command).await
+        }
     });
     // D35: importing a Sonarr database; the report is the message.
     // Upstream's `ImportListSyncCommand` (D47): every list due, or the
@@ -495,6 +505,12 @@ async fn refresh_movies(
             tracing::warn!(movie_id = id, %error, "movie refresh failed");
             failures.push(format!("movie {id}: {error}"));
         } else if let Ok(Some(movie)) = denkeeper_db::movies::movie(pool, *id).await {
+            // Radarr's `AddMovieCollection` in `RefreshMovieInfo` (D157).
+            if let Err(error) =
+                crate::movie_collections::ensure_movie_collection(pool, tmdb, &movie).await
+            {
+                tracing::warn!(movie_id = id, %error, "movie collection not kept");
+            }
             // Radarr's `MediaCoverService` on `MovieUpdatedEvent` (D147).
             let root = crate::media_cover::movie_root(&crate::media_cover::root_folder());
             let written = crate::media_cover::ensure_covers(tmdb, &root, *id, &movie.images).await;

@@ -1071,9 +1071,16 @@ its own PR, in this order:
   - 17i3 (D155): alternative titles, `/api/v3/config/metadata` (the
     certification country refreshes use) with its setting on Settings >
     Movies.
-  - 17i4 and on: collections, import lists and exclusions, connection
-    events for movies, health, what the two APIs share (logs, backups,
-    system), and the movies on the Calendar and Wanted pages.
+  - 17i4a (D157): collections kept as movies refresh,
+    `RefreshCollections` from TMDB (daily, 15 days per collection),
+    `/api/v3/collection` reads and edits.
+  - 17i4b: monitored collections adding their missing movies (Radarr's
+    `SyncCollectionMovies`, through a shared add path), queued after a
+    monitored collection is kept, and a Collections page.
+  - 17i5 and on: import lists and exclusions (with the collections'
+    `isExcluded`), connection events for movies, health, what the two
+    APIs share (logs, backups, system), and the movies on the Calendar
+    and Wanted pages.
 - 17j: import from Radarr, like the Sonarr import (owner).
 
 ## Step 18: the Sonarr UI's missing tools (D108)

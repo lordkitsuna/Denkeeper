@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO movie_collections\n            (tmdb_id, title, clean_title, sort_title, overview, images, monitored,\n             quality_profile_id, root_folder_path, search_on_add, minimum_availability,\n             last_info_sync)\n        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())\n        ON CONFLICT (tmdb_id) DO NOTHING\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_collections",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Bool",
+        "Int4",
+        "Text",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8c7e77af275b0797c1169b848c77d64b14ad320e4ed7f25ee2bebfb2e4294e7e"
+}

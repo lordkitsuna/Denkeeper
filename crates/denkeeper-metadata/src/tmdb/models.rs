@@ -438,6 +438,23 @@ pub struct MovieSearchResults {
     pub results: Vec<MovieSearchResult>,
 }
 
+/// `/collection/{id}`: a collection and its movies, each as a search
+/// result gives one (D157).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CollectionDetails {
+    pub id: i64,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub overview: Option<String>,
+    #[serde(default)]
+    pub poster_path: Option<String>,
+    #[serde(default)]
+    pub backdrop_path: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub parts: Vec<MovieSearchResult>,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct MovieSearchResult {
     pub id: i64,

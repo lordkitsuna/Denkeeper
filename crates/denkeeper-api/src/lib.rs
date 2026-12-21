@@ -101,9 +101,9 @@ pub use movie_manual_import_resource::{
 pub use movie_queue_resource::MovieQueueResource;
 pub use movie_release_resource::MovieReleaseResource;
 pub use movie_resource::{
-    AddMovieOptions, AlternativeTitleResource, CreditResource, MovieCollectionResource,
-    MovieMetadataConfigResource, MovieRequest, MovieResource, MovieStatisticsResource,
-    parse_minimum_availability,
+    AddMovieOptions, AlternativeTitleResource, CollectionMovieResource, CollectionResource,
+    CreditResource, MovieCollectionResource, MovieMetadataConfigResource, MovieRequest,
+    MovieResource, MovieStatisticsResource, parse_minimum_availability,
 };
 pub use naming_settings_resource::{NamingExampleResource, NamingSettingsResource};
 pub use paging_resource::PagingResource;

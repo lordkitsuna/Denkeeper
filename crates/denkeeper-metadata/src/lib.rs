@@ -2,12 +2,14 @@
 //! TheXEM's scene numbering and movies (docs/DECISIONS.md D13, D14, D77, D99).
 
 mod lookup;
+mod movie_collection;
 mod movie_metadata;
 mod refresh;
 pub mod tmdb;
 pub mod xem;
 
 pub use lookup::{LookupTerm, SeriesCandidate, lookup_series, parse_term, title_slug};
+pub use movie_collection::{collection_info, fetch_collection};
 pub use movie_metadata::{
     DEFAULT_CERTIFICATION_COUNTRY, MovieCandidate, MovieRefreshError, MovieTerm, lookup_movies,
     movie_metadata, movie_title_slug, parse_movie_term, refresh_movie,

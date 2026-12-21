@@ -7,8 +7,8 @@ use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 
 use crate::tmdb::models::{
-    EpisodeGroup, FindResults, MovieDetails, MovieSearchResults, SearchResults, SeasonDetails,
-    TvDetails,
+    CollectionDetails, EpisodeGroup, FindResults, MovieDetails, MovieSearchResults, SearchResults,
+    SeasonDetails, TvDetails,
 };
 
 pub const TMDB_API_BASE: &str = "https://api.themoviedb.org/3";
@@ -203,6 +203,14 @@ impl TmdbClient {
             )],
         )
         .await
+    }
+
+    /// A collection and its movies (D157).
+    pub async fn collection_details(
+        &self,
+        collection_id: i64,
+    ) -> Result<CollectionDetails, TmdbError> {
+        self.get(&format!("/collection/{collection_id}"), &[]).await
     }
 
     /// The first page of movies matching `query`, of `year` when given.

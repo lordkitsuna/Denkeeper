@@ -52,6 +52,10 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v3/movie/editor"),
     ("get", "/api/v3/calendar"),
     ("get", "/api/v3/alttitle"),
+    ("get", "/api/v3/collection"),
+    ("put", "/api/v3/collection"),
+    ("get", "/api/v3/collection/{id}"),
+    ("put", "/api/v3/collection/{id}"),
     ("get", "/api/v3/alttitle/{id}"),
     ("get", "/api/v3/config/metadata"),
     ("get", "/api/v3/config/metadata/{id}"),
@@ -266,6 +270,11 @@ fn app(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
     let mut registry = Registry::new();
     registry.register(
         "RefreshMovie",
+        denkeeper_db::commands::CommandFlags::default(),
+        |_| async { Ok(None) },
+    );
+    registry.register(
+        "RefreshCollections",
         denkeeper_db::commands::CommandFlags::default(),
         |_| async { Ok(None) },
     );
@@ -3015,6 +3024,222 @@ const MOVIE_FEED: &str = r#"<rss version="2.0" xmlns:newznab="http://www.newznab
 <pubDate>Sat, 14 Mar 2026 17:10:42 -0400</pubDate>
 <enclosure url="http://example.invalid/garbage.nzb" length="1000" type="application/x-nzb"/></item>
 </channel></rss>"#;
+
+/// Collections kept as movies refresh, read, edited one at a time and in
+/// bulk, refreshed from TMDB, and removed with TMDB or their last movie
+/// (D157).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_collections_are_kept_refreshed_and_edited(pool: PgPool) {
+    // Movie ids no other test's covers use: the covers folder is shared.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 85000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let collection = json!({
+        "id": 920_001, "name": "Possible Heist Collection", "overview": "Every job.",
+        "poster_path": "/c.jpg",
+        "parts": [
+            {"id": MOVIE, "title": "Possible Heist", "release_date": "2021-03-05"},
+            {"id": 920_010, "title": "Possible Heist 2", "release_date": "2023-06-01",
+             "vote_average": 6.1, "vote_count": 40},
+            {"id": 920_011, "title": "Possible Heist 3", "release_date": ""}
+        ]
+    });
+    tmdb.serve("/collection/920001", collection.clone());
+    let client = tmdb_client(&tmdb);
+    let app = app(pool.clone(), Some(client.clone()));
+    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let refresh_movie = |id: i64| {
+        registry
+            .get("RefreshMovie")
+            .unwrap()
+            .start(command("RefreshMovie", json!({"movieIds": [id]})))
+    };
+    let spec = Spec::load();
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    let tag = send(
+        &app,
+        "POST",
+        "/api/v3/tag",
+        Some(json!({"label": "heists"})),
+    )
+    .await;
+    let tag_id = tag.body["id"].as_i64().unwrap();
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "qualityProfileId": 4, "rootFolderPath": movies_path,
+                    "minimumAvailability": "inCinemas", "tags": [tag_id],
+                    "addOptions": {"monitor": "movieAndCollection", "searchForMovie": true}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = added.body["id"].as_i64().unwrap();
+    assert_eq!(
+        send(&app, "GET", "/api/v3/collection", None).await.body,
+        json!([]),
+        "kept once the movie is refreshed"
+    );
+
+    // The refresh keeps the collection with the movie's settings.
+    refresh_movie(movie_id).await.unwrap();
+    let all = send(&app, "GET", "/api/v3/collection", None).await;
+    assert_eq!(all.status, StatusCode::OK, "{}", all.body);
+    spec.check("get", "/api/v3/collection", all.status, &all.body);
+    let kept = &all.body[0];
+    assert_eq!(kept["tmdbId"], 920_001);
+    assert_eq!(kept["title"], "Possible Heist Collection");
+    assert_eq!(kept["sortTitle"], "possible heist collection");
+    assert_eq!(kept["overview"], "Every job.");
+    assert_eq!(kept["monitored"], true, "movieAndCollection");
+    assert_eq!(kept["searchOnAdd"], true);
+    assert_eq!(kept["qualityProfileId"], 4);
+    assert_eq!(kept["minimumAvailability"], "inCinemas");
+    assert_eq!(kept["rootFolderPath"], movies_path);
+    assert_eq!(kept["tags"], json!([tag_id]));
+    assert_eq!(kept["images"][0]["coverType"], "poster");
+    assert_eq!(kept["missingMovies"], 2);
+    let parts = kept["movies"].as_array().unwrap();
+    assert_eq!(parts.len(), 3);
+    assert_eq!(parts[0]["tmdbId"], MOVIE);
+    assert_eq!(parts[0]["isExisting"], true);
+    assert_eq!(parts[0]["imdbId"], "tt9100010", "the library's");
+    assert_eq!(parts[0]["runtime"], 118);
+    assert_eq!(parts[0]["genres"], json!(["Crime"]));
+    assert_eq!(parts[1]["title"], "Possible Heist 2");
+    assert_eq!(parts[1]["isExisting"], false);
+    assert_eq!(parts[1]["isExcluded"], false);
+    assert_eq!(parts[1]["folder"], "Possible Heist 2 (2023)");
+    assert_eq!(parts[1]["status"], "released");
+    assert_eq!(parts[1]["ratings"]["tmdb"]["votes"], 40);
+    assert_eq!(parts[2]["year"], 0, "undated last");
+    let id = kept["id"].as_i64().unwrap();
+    let by_tmdb = send(&app, "GET", "/api/v3/collection?tmdbId=920001", None).await;
+    assert_eq!(by_tmdb.body, all.body);
+    let unknown = send(&app, "GET", "/api/v3/collection?tmdbId=1", None).await;
+    assert_eq!(unknown.body, json!([]));
+    let one = send(&app, "GET", &format!("/api/v3/collection/{id}"), None).await;
+    spec.check("get", "/api/v3/collection/{id}", one.status, &one.body);
+    assert_eq!(one.body, *kept);
+    let missing = send(&app, "GET", "/api/v3/collection/999999", None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    // One edited: the values given change, the rest stay.
+    let mut edit = kept.clone();
+    edit["monitored"] = json!(false);
+    edit["minimumAvailability"] = json!("announced");
+    edit["tags"] = json!([]);
+    let edited = send(&app, "PUT", &format!("/api/v3/collection/{id}"), Some(edit)).await;
+    assert_eq!(edited.status, StatusCode::ACCEPTED, "{}", edited.body);
+    spec.check(
+        "put",
+        "/api/v3/collection/{id}",
+        edited.status,
+        &edited.body,
+    );
+    assert_eq!(edited.body["monitored"], false);
+    assert_eq!(edited.body["minimumAvailability"], "announced");
+    assert_eq!(edited.body["tags"], json!([]));
+    assert_eq!(edited.body["searchOnAdd"], true);
+    let bad = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/collection/{id}"),
+        Some(json!({"qualityProfileId": 999, "minimumAvailability": "soon"})),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad.body.as_array().unwrap().len(), 2, "{}", bad.body);
+    let gone = send(&app, "PUT", "/api/v3/collection/999999", Some(json!({}))).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+
+    // Several edited: their library movies too, then a refresh queued.
+    let bulk = send(
+        &app,
+        "PUT",
+        "/api/v3/collection",
+        Some(
+            json!({"collectionIds": [id], "monitored": true, "searchOnAdd": false,
+                    "monitorMovies": false, "rootFolderPath": "/elsewhere"}),
+        ),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::OK, "{}", bulk.body);
+    spec.check("put", "/api/v3/collection", bulk.status, &bulk.body);
+    assert_eq!(bulk.body[0]["monitored"], true);
+    assert_eq!(bulk.body[0]["searchOnAdd"], false);
+    assert_eq!(bulk.body[0]["rootFolderPath"], "/elsewhere");
+    assert_eq!(
+        bulk.body[0]["movies"],
+        json!([]),
+        "Radarr's: without movies"
+    );
+    let movie = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
+    assert_eq!(movie.body["monitored"], false);
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM commands WHERE name = 'RefreshCollections'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(queued, 1);
+
+    // RefreshCollections: TMDB's changes replace what was kept.
+    let mut changed = collection.clone();
+    changed["name"] = json!("The Possible Heist Collection");
+    changed["parts"].as_array_mut().unwrap().pop();
+    tmdb.serve("/collection/920001", changed);
+    let refresh_collections = |body: Value| {
+        registry
+            .get("RefreshCollections")
+            .unwrap()
+            .start(command("RefreshCollections", body))
+    };
+    refresh_collections(json!({"collectionIds": [id]}))
+        .await
+        .unwrap();
+    let refreshed = send(&app, "GET", &format!("/api/v3/collection/{id}"), None).await;
+    assert_eq!(refreshed.body["title"], "The Possible Heist Collection");
+    assert_eq!(refreshed.body["sortTitle"], "possible heist collection");
+    assert_eq!(refreshed.body["movies"].as_array().unwrap().len(), 2);
+    assert_eq!(refreshed.body["monitored"], true, "settings stay");
+
+    // A collection TMDB no longer has is removed.
+    tmdb.forget("/collection/920001");
+    refresh_collections(json!({})).await.unwrap();
+    assert_eq!(
+        send(&app, "GET", "/api/v3/collection", None).await.body,
+        json!([])
+    );
+
+    // Kept again by the next refresh, and removed with its last movie.
+    tmdb.serve("/collection/920001", collection);
+    refresh_movie(movie_id).await.unwrap();
+    let again = send(&app, "GET", "/api/v3/collection", None).await;
+    assert_eq!(
+        again.body[0]["monitored"], false,
+        "the add options are spent"
+    );
+    let deleted = send(&app, "DELETE", &format!("/api/v3/movie/{movie_id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
+    assert_eq!(
+        send(&app, "GET", "/api/v3/collection", None).await.body,
+        json!([])
+    );
+}
 
 /// Alternative titles, and the certification country refreshes use
 /// (D155).

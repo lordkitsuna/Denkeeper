@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE movie_collections\n        SET title = $2, clean_title = $3, sort_title = $4, overview = $5, images = $6,\n            last_info_sync = now()\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "70019e74dc6b14a03b84f1220e41201646cf6005c82b0c6e6defa84f3e373860"
+}

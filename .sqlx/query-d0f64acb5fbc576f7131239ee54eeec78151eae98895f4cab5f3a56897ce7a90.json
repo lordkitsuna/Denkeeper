@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM movie_collection_parts WHERE collection_id = $1 AND NOT (tmdb_id = ANY($2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d0f64acb5fbc576f7131239ee54eeec78151eae98895f4cab5f3a56897ce7a90"
+}

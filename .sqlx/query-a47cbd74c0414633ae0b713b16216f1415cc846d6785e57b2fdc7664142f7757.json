@@ -1,0 +1,191 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT c.id, c.tmdb_id, c.title, c.clean_title, c.sort_title, c.overview, c.images,\n               c.monitored, c.quality_profile_id, c.root_folder_path, c.search_on_add,\n               c.minimum_availability, c.added, c.last_info_sync,\n               array(SELECT t.tag_id FROM movie_collection_tags t\n                     WHERE t.collection_id = c.id ORDER BY t.tag_id) AS \"tags!\"\n        FROM movie_collections c\n        WHERE $1::integer[] IS NULL OR c.id = ANY($1)\n        ORDER BY c.sort_title, c.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_collections",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tmdb_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_collections",
+            "name": "tmdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_collections",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "clean_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_collections",
+            "name": "clean_title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "sort_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_collections",
+            "name": "sort_title"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "overview",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_collections",
+            "name": "overview"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "images",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "movie_collections",
+            "name": "images"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "monitored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "movie_collections",
+            "name": "monitored"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "quality_profile_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_collections",
+            "name": "quality_profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "root_folder_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_collections",
+            "name": "root_folder_path"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "search_on_add",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "movie_collections",
+            "name": "search_on_add"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "minimum_availability",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_collections",
+            "name": "minimum_availability"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "added",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_collections",
+            "name": "added"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "last_info_sync",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_collections",
+            "name": "last_info_sync"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "tags!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "a47cbd74c0414633ae0b713b16216f1415cc846d6785e57b2fdc7664142f7757"
+}

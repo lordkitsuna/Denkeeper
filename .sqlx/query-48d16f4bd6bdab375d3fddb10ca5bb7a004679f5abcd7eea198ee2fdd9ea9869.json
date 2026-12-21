@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE movies SET monitored = $2 WHERE collection_tmdb_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "48d16f4bd6bdab375d3fddb10ca5bb7a004679f5abcd7eea198ee2fdd9ea9869"
+}

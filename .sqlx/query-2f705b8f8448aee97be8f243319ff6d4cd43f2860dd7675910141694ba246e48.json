@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE movie_collections\n        SET monitored = $2, search_on_add = $3, quality_profile_id = $4,\n            minimum_availability = $5, root_folder_path = $6\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Bool",
+        "Bool",
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2f705b8f8448aee97be8f243319ff6d4cd43f2860dd7675910141694ba246e48"
+}

@@ -3736,3 +3736,38 @@ Ported from Sonarr's `TaskManager`, `RefreshSeriesService` and
 - Radarr also asks its metadata server which movies changed since the
   last run; TMDB's changes list is not used here, so the rules alone
   decide.
+
+## D157. Movie collections (2026-12-20)
+17i4a, ported from Radarr's `MovieCollection`, `AddMovieCollectionService`,
+`MovieCollectionService`, `RefreshCollectionService` and
+`CollectionController`:
+- Kept in `movie_collections` with tags (`movie_collection_tags`) and
+  TMDB's movies (`movie_collection_parts`). Radarr keeps the movies as
+  metadata rows shared with the library; here a collection keeps its own
+  part rows, and the API fills a library movie's IMDb id, runtime,
+  genres and status from the library (TMDB's collection list carries
+  none of them).
+- A movie refresh keeps the collection the movie belongs to, unless kept
+  already, as Radarr's `RefreshMovieInfo`: the movie's profile, minimum
+  availability, best root folder and tags; monitored when added with
+  `movieAndCollection`, searching on add with `searchForMovie`. Existing
+  libraries get theirs on the next refresh. Radarr stores the collection
+  and then queues `RefreshCollections` to fetch its movies; here one
+  fetch of TMDB's `/collection/{id}` stores both.
+- `RefreshCollections` (daily, as Radarr): the ids given, or each
+  collection a user asks for or last fetched over 15 days ago. One TMDB
+  no longer has is removed. A collection goes, by trigger, when the last
+  library movie in it is deleted (Radarr's `MoviesDeletedEvent`
+  handler).
+- `/api/v3/collection`: the list (`tmdbId` for one), one by id, an edit
+  (202) and the bulk edit (`monitorMovies` sets the library movies'
+  monitoring; `RefreshCollections` queued; the collections come back
+  without their movies, as Radarr's). An edit leaves out fields it
+  doesn't give instead of resetting them, and the profile, tags and
+  minimum availability are checked first, since the schema refers to the
+  profile and tags (Radarr has no validator here).
+- Translations aren't applied to collection movies (Radarr's movie info
+  language isn't kept yet), and nothing is excluded until movie import
+  list exclusions exist (17i5).
+- Monitored collections adding their missing movies is 17i4b.
+

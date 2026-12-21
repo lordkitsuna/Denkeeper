@@ -457,7 +457,7 @@ pub fn movie_title_slug(title: &str, tmdb_id: i32) -> String {
     }
 }
 
-fn search_metadata(result: &MovieSearchResult, now: DateTime<Utc>) -> MovieMetadata {
+pub(crate) fn search_metadata(result: &MovieSearchResult, now: DateTime<Utc>) -> MovieMetadata {
     let title = result
         .title
         .clone()

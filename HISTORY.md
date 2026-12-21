@@ -2006,3 +2006,18 @@ and `RefreshMovie` (daily) are scheduled, and a scheduled refresh of
 everything fetches only what the rules pick, tagging and scanning the
 rest. Tests: the rules; a scheduled refresh skipping a fresh series and
 movie, fetching a stale one, and a user's refresh fetching all.
+
+## 2026-12-20: 17i4a, movie collections
+D157. Migration 71: `movie_collections`, `movie_collection_tags`,
+`movie_collection_parts`, and a trigger removing a collection with its
+last library movie. denkeeper-metadata: TMDB's `/collection/{id}` and
+`collection_info` (Radarr's `MapCollection`). denkeeper-db:
+`movie_collection.rs`. denkeeper-api: `CollectionResource`,
+`CollectionMovieResource`. denkeeper-server: `movie_collections.rs`
+(kept as a movie refreshes; `RefreshCollections`, scheduled daily) and
+`movie_collection_routes.rs` (`/api/v3/collection`, its id route, the
+edit and the bulk edit). Tests: the mapping, the refresh rule, add
+options in any case; an API test keeping a collection with the movie's
+add choices, reading, editing and bulk editing it, refreshing it from
+TMDB, removing it when TMDB drops it and with its last movie.
+

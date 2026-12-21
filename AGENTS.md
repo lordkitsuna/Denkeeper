@@ -119,12 +119,14 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `ImportSonarr`, `CheckHealth`, `ImportListSync`, `MoveSeries`,
     `RenameFiles` and `ManualImport` (both libraries; D151),
     `DownloadedMoviesScan` (D151), `RenameMovie` (D143), `RescanMovie`
-    (D144), `MoveMovie` (D145),
+    (D144), `MoveMovie` (D145), `RefreshCollections` (D157),
     `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
     `ClearLog`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
   - `src/refresh_rules.rs`: which series and movies a scheduled refresh
     fetches (upstream's should-refresh rules; D156).
+  - `src/movie_collections.rs`: collections kept as movies refresh,
+    `RefreshCollections` (D157).
   - `src/series_adding.rs`: adding a series from TMDB details with the
     add choices, shared by `POST /api/v5/series` and the list sync.
   - `src/import_lists/`: the import list sync (D47): `list_fetch.rs`
@@ -313,6 +315,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     D153), `movie_calendar_routes.rs` (Radarr's calendar, its iCal
     feed and Wanted; D154), `movie_title_routes.rs` (Radarr's
     `/api/v3/alttitle` and `/api/v3/config/metadata`; D155),
+    `movie_collection_routes.rs` (Radarr's `/api/v3/collection`; D157),
     `movie_naming_routes.rs` (Radarr's `/api/v3/config/naming`; D141),
     `movie_rename_routes.rs` (Radarr's `/api/v3/rename`; D143),
     `movie_extra_file_routes.rs` (Radarr's `/api/v3/extrafile`; D146),
@@ -359,6 +362,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     transaction (metadata, external ids, episodes, aired + episode-group orderings).
   - `src/movie_metadata.rs`: movies from TMDB (upstream Radarr's
     `MapMovie`), `lookup_movies`, `refresh_movie` (D99).
+  - `src/movie_collection.rs`: collections from TMDB (Radarr's
+    `MapCollection`; D157).
   - `src/xem/`: TheXEM client, `scene_entries` (upstream's mapping and
     extrapolation, pure) and `update_scene_numbering` (the scene ordering,
     run after each refresh; D77).
@@ -488,6 +493,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_blocklist.rs` (D136), `movie_pending.rs` (D137),
     `movie_file.rs` and `movie_naming.rs` (movie files, Radarr's naming
     settings; D141; its metadata settings, D155), `movie_extra_file.rs` (their extras; D146),
+    `movie_collection.rs` (collections, their tags and movies; D157),
     `movie_credit.rs` (cast and crew; D147).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).

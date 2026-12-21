@@ -22,6 +22,7 @@ pub mod logs;
 pub mod media_cover;
 pub mod media_settings;
 pub mod metadata_files;
+pub mod movie_collections;
 pub mod movie_search;
 pub mod naming;
 pub mod naming_inputs;
