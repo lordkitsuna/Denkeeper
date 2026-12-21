@@ -2319,3 +2319,17 @@ music format's deletion resets music profiles' scores when none is
 left. `denkeeper-db`'s `music` module reads them. Tests: the defaults
 (units), db `music_profiles` (the seed equals the Rust defaults).
 
+## 2026-12-21: 19b3a, the MusicBrainz client
+D177. `denkeeper-metadata`'s `musicbrainz` module: `MusicBrainzClient`
+(one request a second shared by every task, the User-Agent naming
+Denkeeper and its repository from Cargo.toml, 503s and network errors
+retried with `Retry-After`), MusicBrainz's JSON. `music_metadata.rs`
+follows Lidarr's `SkyHookProxy` over it: `map_artist`, `map_release`
+(non-audio media and data tracks left out, unknown formats Unknown),
+`map_album` (the release with most tracks monitored), `FilterAlbums`'
+rules, `artist_details` (the artist, its release groups page by page,
+then each wanted group's releases page by page, cut at 500 tracks),
+`search_artists` (`lidarr:`/`mbid:` ids or escaped text). Tests: the
+mapping (units), `tests/musicbrainz.rs` against a fake MusicBrainz
+(paging, the filter, a retried 503, the User-Agent, search).
+

@@ -4289,4 +4289,16 @@ owner's choices:
   name descending in .NET's culture order, so letters before case),
   with Lidarr's Standard and None; names are unique. Editing them comes
   with the API (19b4, 19d1).
+- **Fetching an artist (19b3a)**: Lidarr asks its server for an artist
+  with album summaries, then each album. From MusicBrainz: the artist
+  (aliases, genres, rating, URL links), its release groups by browse
+  (100 a page), the metadata profile's type rules applied, then only
+  the wanted groups' releases by browse with media, recordings, track
+  artists and labels (a page ends at 500 tracks); a group is kept when
+  one of its releases has an allowed status, with all its releases, as
+  Lidarr keeps them. Unwanted albums cost no release requests, so a
+  large discography with a narrow profile stays quick. MusicBrainz
+  has no overview text; artists have none. A release without a status
+  counts as Official, a group without a primary type as Other. The
+  User-Agent is `Denkeeper/<version> ( <Cargo.toml repository> )`.
 

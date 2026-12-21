@@ -404,11 +404,17 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `MapMovie`), `lookup_movies`, `refresh_movie` (D99).
   - `src/movie_collection.rs`: collections from TMDB (Radarr's
     `MapCollection`; D157).
+  - `src/musicbrainz/`: MusicBrainz's web service (D177):
+    `mb_client.rs` (one request a second, the User-Agent, retries),
+    `mb_models.rs` (its JSON); `src/music_metadata.rs`: artists with
+    their wanted albums, releases and tracks, and artist search, as
+    Lidarr's `SkyHookProxy` maps them.
   - `src/xem/`: TheXEM client, `scene_entries` (upstream's mapping and
     extrapolation, pure) and `update_scene_numbering` (the scene ordering,
     run after each refresh; D77).
-  - `tests/support/`: fake TMDB server (also serves as a fake XEM); `tests/refresh.rs`
-    and `tests/movies.rs` (`db-tests`).
+  - `tests/support/`: fake TMDB server (also serves as a fake XEM) and
+    `music_brainz.rs`, a fake MusicBrainz; `tests/refresh.rs` and
+    `tests/movies.rs` (`db-tests`); `tests/musicbrainz.rs`.
 - `crates/denkeeper-parser/`: release and file name parsing, ported from
   upstream (D20). Pure functions, no I/O.
   - `src/upstream_regex.rs`: upstream's .NET patterns on fancy-regex, with

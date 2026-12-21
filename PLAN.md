@@ -1191,13 +1191,14 @@ naming, profiles, lists). Each part is its own commit, in this order:
   - 19b2 (D177): Lidarr's qualities (its own ids), default definitions and
     profiles, and metadata profiles (primary and secondary album types,
     release statuses), which decide the albums an artist gets; seeded.
-  - 19b3: the music tables (artists and their metadata, albums, album
-    releases with media, tracks); a MusicBrainz client in
-    `denkeeper-metadata` (1 request a second, Denkeeper's User-Agent
-    with the project URL, bounded retries; a fake MusicBrainz under
-    `tests/support`); artist lookup and refresh as Lidarr's
-    `SkyHookProxy` maps them (release groups to albums, releases to
-    tracks).
+  - 19b3a (D177): a MusicBrainz client in `denkeeper-metadata` (1
+    request a second, Denkeeper's User-Agent with the project URL,
+    bounded retries; a fake MusicBrainz under `tests/support`); an
+    artist with its wanted albums, releases and tracks, and artist
+    search, as Lidarr's `SkyHookProxy` maps them (release groups to
+    albums, releases to tracks).
+  - 19b3b: the music tables (artists and their metadata, albums, album
+    releases with media, tracks); artist refresh into them and lookup.
   - 19b4: the first `/api/v1` routes: `system/status` (`appName`
     "Lidarr"), `artist` (list, get, lookup, add, edit, delete), `album`
     (list, get, monitor), `search`, `rootfolder`, `tag`,

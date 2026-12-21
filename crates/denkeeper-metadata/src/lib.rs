@@ -1,9 +1,12 @@
 //! Metadata providers for Denkeeper: the TMDB client, the series refresh,
-//! TheXEM's scene numbering and movies (docs/DECISIONS.md D13, D14, D77, D99).
+//! TheXEM's scene numbering, movies and music from MusicBrainz
+//! (docs/DECISIONS.md D13, D14, D77, D99, D177).
 
 mod lookup;
 mod movie_collection;
 mod movie_metadata;
+mod music_metadata;
+pub mod musicbrainz;
 mod refresh;
 pub mod tmdb;
 pub mod xem;
@@ -14,5 +17,10 @@ pub use movie_metadata::{
     DEFAULT_CERTIFICATION_COUNTRY, DiscoverSource, MovieCandidate, MovieRefreshError, MovieTerm,
     discover_movies, lookup_movies, movie_metadata, movie_title_slug, parse_movie_term,
     refresh_movie, sort_title as movie_sort_title,
+};
+pub use music_metadata::{
+    AlbumFilter, ArtistDetails, ArtistTerm, MusicAlbum, MusicArtist, MusicMedium, MusicRelease,
+    MusicTrack, artist_details, map_album, map_artist, map_release, parse_artist_term,
+    partial_date, search_artists,
 };
 pub use refresh::{RefreshError, RefreshReport, metadata_from_details, refresh_series};
