@@ -1120,7 +1120,7 @@ its own PR, in this order:
     (tags, root folders, quality definitions, custom formats, quality
     profiles, delay and release profiles, naming), `--import-radarr`
     and the `ImportRadarr` command.
-  - 17j2: movies (added from TMDB with Radarr's settings) and their
+  - 17j2 (D176): movies (added from TMDB with Radarr's settings) and their
     files, collections' settings, import list exclusions.
   - 17j3: indexers, download clients, connections, import lists,
     metadata consumers, remote path mappings, auto tagging.

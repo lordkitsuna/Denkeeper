@@ -4191,6 +4191,22 @@ by name and missing ones take Radarr's defaults.
   never relaxed the same way.)
 - **A release profile naming an indexer** applies to any until the
   indexers come (17j3), and the log says so.
+- **Movies (17j2)** are added as the API adds them, from TMDB's
+  details, with Radarr's folder (as it is, not built from the naming),
+  monitoring, minimum availability, profile and tags, and their
+  refresh queued (D153); a command-line import leaves it for the next
+  start. No "movie added" notice: the movie was added long ago.
+  Radarr's added dates and its file record (quality, languages, group,
+  edition, flags, date) come too, so Wanted, sorting and upgrades see
+  what Radarr saw before any rescan. Radarr's TMDB id is trusted; when
+  TMDB no longer has it the movie is found again by IMDb id. A movie
+  whose TMDB id or folder is here already is skipped, so a re-run is
+  clean.
+- **Collections** come from TMDB (title, overview, movies, as the
+  refresh keeps them, D157) with Radarr's settings, monitored or not;
+  one already kept takes Radarr's settings. A monitored one then adds
+  its missing movies on its next sync (D158), as in Radarr.
+  Exclusions come by TMDB id.
 - **Steps:** 17j1 the settings; 17j2 movies (added from TMDB with
   Radarr's settings) and their files; 17j3 the providers, lists,
   metadata consumers, path mappings and auto tagging; 17j4 the page.

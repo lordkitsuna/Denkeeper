@@ -5,19 +5,244 @@
 // helper functions.
 #![allow(clippy::unwrap_used)]
 
+#[path = "../../denkeeper-metadata/tests/support/mod.rs"]
+mod support;
+
+use std::time::Duration;
+
+use denkeeper_db::Secret;
 use denkeeper_db::movies;
+use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::radarr_import::radarr_run::run_radarr_import;
 use denkeeper_server::radarr_import::test_fixture::radarr_database;
 use serde_json::json;
 use sqlx::PgPool;
+use support::FakeTmdb;
+
+fn tmdb_client(fake: &FakeTmdb) -> TmdbClient {
+    TmdbClient::with_base_url(
+        Secret::new("test-key".to_owned()),
+        fake.base_url.clone(),
+        Duration::ZERO,
+    )
+    .unwrap()
+    .with_image_base(format!("{}/t/p", fake.base_url))
+}
+
+fn movie_details(tmdb_id: i32, imdb_id: &str, title: &str) -> serde_json::Value {
+    json!({
+        "id": tmdb_id, "imdb_id": imdb_id, "title": title, "original_title": title,
+        "original_language": "en", "release_date": "2021-03-05", "runtime": 118,
+        "belongs_to_collection": {"id": 910_100, "name": "Heist Collection"},
+        "release_dates": {"results": [{"iso_3166_1": "US", "release_dates": [
+            {"type": 3, "release_date": "2021-03-05T00:00:00.000Z", "certification": "PG-13"}
+        ]}]}
+    })
+}
+
+/// Movies come from TMDB with Radarr's settings, dates and files; a
+/// stale TMDB id is found again by IMDb id; the collection is kept with
+/// Radarr's settings; exclusions come; no "movie added" notice is queued.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movies_come_over_with_their_files_collections_and_exclusions(pool: PgPool) {
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = radarr_database(
+        folder.path(),
+        "INSERT INTO MovieMetadata (Id, TmdbId, ImdbId, Images, Title, OriginalLanguage, Status, Runtime, Year, Recommendations)
+         VALUES (2, 910050, 'tt9100500', '[]', 'Probable Heist', 1, 3, 100, 2022, '[]');
+         INSERT INTO Movies (Id, Path, Monitored, QualityProfileId, Added, Tags, MovieFileId, MinimumAvailability, MovieMetadataId)
+         VALUES (2, '/movies/Probable Heist (2022)', 0, 9, NULL, '[]', 0, 1, 2);",
+    ) else {
+        return;
+    };
+    let fake = FakeTmdb::start().await;
+    fake.serve(
+        "/movie/910001",
+        movie_details(910_001, "tt9100010", "Possible Heist"),
+    );
+    fake.serve(
+        "/movie/910002",
+        movie_details(910_002, "tt9100500", "Probable Heist"),
+    );
+    fake.serve(
+        "/find/tt9100500",
+        json!({"movie_results": [{"id": 910_002, "title": "Probable Heist"}]}),
+    );
+    fake.serve(
+        "/collection/910100",
+        json!({"id": 910_100, "name": "Heist Collection", "overview": "Jobs.",
+               "parts": [{"id": 910_001, "title": "Possible Heist", "release_date": "2021-03-05"}]}),
+    );
+    let tmdb = tmdb_client(&fake);
+
+    let without = run_radarr_import(&pool, None, &path, "sqlite3", false)
+        .await
+        .unwrap();
+    for line in [
+        "FAILED 2 movies: adding needs a TMDB key",
+        "FAILED 1 collections: adding needs a TMDB key",
+        "Import list exclusions: 1 added",
+    ] {
+        assert!(without.text().contains(line), "{line}\n{}", without.text());
+    }
+    let report = run_radarr_import(&pool, Some(&tmdb), &path, "sqlite3", false)
+        .await
+        .unwrap();
+    let log = report.log.clone().unwrap();
+    assert_eq!(log.failures, 0, "{}", report.text());
+    for line in [
+        "Collection Heist Collection: added",
+        "Possible Heist (2021): added with its file",
+        "Probable Heist: TMDB no longer has 910050; using 910002, found by its IMDb id",
+        "Probable Heist (2022): its quality profile wasn't imported; using Any",
+        "Probable Heist (2022): added",
+    ] {
+        assert!(
+            log.lines.iter().any(|done| done == line),
+            "{line}
+{log:?}"
+        );
+    }
+
+    let kids = denkeeper_db::library::tags(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|tag| tag.label == "kids")
+        .unwrap()
+        .id;
+    let profiles = movies::movie_quality_profiles(&pool).await.unwrap();
+    let profile_named = |name: &str| profiles.iter().find(|p| p.name == name).unwrap().id;
+    let possible = movies::movie_by_tmdb_id(&pool, 910_001)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            possible.path.as_str(),
+            possible.monitored,
+            possible.minimum_availability.as_str(),
+            possible.quality_profile_id,
+            possible.tags.as_slice(),
+            possible.added.to_rfc3339(),
+        ),
+        (
+            "/movies/Possible Heist (2021)",
+            true,
+            "released",
+            profile_named("HD-1080p"),
+            [kids].as_slice(),
+            "2022-01-02T03:04:05+00:00".to_owned()
+        )
+    );
+    let files = movies::movie_files(&pool, Some(&[possible.id]), None)
+        .await
+        .unwrap();
+    assert_eq!(files.len(), 1);
+    let file = &files[0];
+    assert_eq!(
+        (
+            file.relative_path.as_str(),
+            file.size,
+            file.quality_id,
+            file.release_group.as_deref(),
+            file.edition.as_deref(),
+            file.languages.as_slice(),
+            file.date_added.to_rfc3339()
+        ),
+        (
+            "Possible Heist (2021).mkv",
+            8_589_934_592,
+            7,
+            Some("GRP"),
+            None,
+            [1].as_slice(),
+            "2022-01-03T00:00:00+00:00".to_owned()
+        )
+    );
+    let probable = movies::movie_by_tmdb_id(&pool, 910_002)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (probable.monitored, probable.minimum_availability.as_str()),
+        (false, "announced")
+    );
+    let collections = movies::movie_collections(&pool, None).await.unwrap();
+    assert_eq!(collections.len(), 1);
+    assert_eq!(
+        (
+            collections[0].tmdb_id,
+            collections[0].monitored,
+            collections[0].quality_profile_id,
+            collections[0].root_folder_path.as_str(),
+            collections[0].minimum_availability.as_str(),
+            collections[0].tags.as_slice()
+        ),
+        (
+            910_100,
+            true,
+            profile_named("Remux"),
+            "/movies",
+            "inCinemas",
+            [kids].as_slice()
+        )
+    );
+    let exclusions = movies::movie_exclusions(&pool).await.unwrap();
+    assert_eq!(
+        exclusions
+            .iter()
+            .map(|row| (row.tmdb_id, row.movie_title.as_str(), row.movie_year))
+            .collect::<Vec<_>>(),
+        [(603, "The Matrix", 1999)]
+    );
+    let (refreshes, notices): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM commands WHERE name = 'RefreshMovie'),
+                (SELECT count(*) FROM notification_events)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (refreshes, notices),
+        (2, 0),
+        "each movie's refresh queued, nothing announced"
+    );
+
+    let again = run_radarr_import(&pool, Some(&tmdb), &path, "sqlite3", false)
+        .await
+        .unwrap();
+    let text = again.text();
+    for line in [
+        "Movies: 0 to create, 0 to update, 2 skipped",
+        "  skipped Possible Heist (2021): already in Denkeeper",
+        // Stored under the id TMDB has now; its folder tells.
+        "  skipped Probable Heist (2022): another movie here has its folder",
+        "Collections: 0 to create, 1 to update, 0 skipped",
+        "Collection Heist Collection: Radarr's settings applied",
+        "Import list exclusions: 0 to create, 0 to update, 2 skipped",
+    ] {
+        assert!(
+            text.contains(line),
+            "{line}
+{text}"
+        );
+    }
+    assert_eq!(again.log.as_ref().unwrap().failures, 0, "{text}");
+    assert_eq!(movies::movies(&pool).await.unwrap().len(), 2);
+}
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn radarrs_settings_come_over_and_a_second_run_changes_nothing(pool: PgPool) {
     let folder = tempfile::tempdir().unwrap();
-    let Some(path) = radarr_database(folder.path(), "") else {
+    // Movies and collections come from TMDB: the next test's.
+    let Some(path) = radarr_database(
+        folder.path(),
+        "DELETE FROM Movies; DELETE FROM MovieFiles; DELETE FROM Collections;",
+    ) else {
         return;
     };
-    let dry = run_radarr_import(&pool, &path, "sqlite3", true)
+    let dry = run_radarr_import(&pool, None, &path, "sqlite3", true)
         .await
         .unwrap();
     assert!(dry.log.is_none());
@@ -29,7 +254,7 @@ async fn radarrs_settings_come_over_and_a_second_run_changes_nothing(pool: PgPoo
         "a dry run writes nothing"
     );
 
-    let report = run_radarr_import(&pool, &path, "sqlite3", false)
+    let report = run_radarr_import(&pool, None, &path, "sqlite3", false)
         .await
         .unwrap();
     let log = report.log.clone().unwrap();
@@ -141,7 +366,7 @@ async fn radarrs_settings_come_over_and_a_second_run_changes_nothing(pool: PgPoo
     );
 
     // Again: what's here stays, profiles and formats are replaced again.
-    let again = run_radarr_import(&pool, &path, "sqlite3", false)
+    let again = run_radarr_import(&pool, None, &path, "sqlite3", false)
         .await
         .unwrap();
     assert_eq!(again.log.as_ref().unwrap().failures, 0);

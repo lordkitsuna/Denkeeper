@@ -564,6 +564,19 @@ pub async fn set_movie_last_search_time(
     Ok(())
 }
 
+/// Sets when a movie was added: an import keeps the other library's
+/// date (D176).
+pub async fn set_movie_added(
+    executor: impl sqlx::PgExecutor<'_>,
+    id: i32,
+    added: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!("UPDATE movies SET added = $2 WHERE id = $1", id, added)
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
 /// Clears a movie's add options and returns what they were: `None` when
 /// it had none (Radarr's `RemoveAddOptions` after the post-add actions).
 /// Run in the transaction that queues those actions, so they happen once.

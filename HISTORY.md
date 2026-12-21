@@ -2230,3 +2230,18 @@ Tried on the owner's Radarr: 6 profiles replaced, the root folder, the
 default delay profile and naming; a second run is clean. Tests: unit
 (stored profile items; the plan on the fixture), db `radarr_import`
 (settings applied, a second run, the command).
+
+## 2026-12-21: 17j2, the Radarr import: movies, files, collections
+D176. `radarr_model.rs` reads the movies (with `MovieMetadata`, or the
+`Movies` row's own columns before Radarr's migration 207), their files,
+collections and exclusions; `radarr_plan.rs` plans them (already here
+by TMDB id or folder, twice in Radarr, no TMDB id); new
+`radarr_library.rs` keeps each collection from TMDB with Radarr's
+settings, adds each movie from TMDB with Radarr's folder, monitoring,
+availability, profile and tags (`add_imported_movie`: no "movie added"
+notice), keeps Radarr's added dates (`set_movie_added`,
+`set_movie_file_date_added`) and file record, finds a stale TMDB id
+again by IMDb id, and adds the exclusions. The owner's Radarr plans as
+213 movies, 184 files, 72 collections. Tests: unit (availability
+numbers, the movie plan), db `radarr_import` (movies, files,
+collections, exclusions with the fake TMDB, a second run).

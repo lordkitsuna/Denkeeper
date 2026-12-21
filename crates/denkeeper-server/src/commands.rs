@@ -100,6 +100,7 @@ pub fn registry(
         }
     });
     let rescan_tmdb = tmdb.clone();
+    let radarr_tmdb = tmdb.clone();
     let import_pool = pool.clone();
     registry.register("ImportSonarr", refresh_flags, move |command| {
         let pool = import_pool.clone();
@@ -110,7 +111,8 @@ pub fn registry(
     let radarr_pool = pool.clone();
     registry.register("ImportRadarr", refresh_flags, move |command| {
         let pool = radarr_pool.clone();
-        async move { import_radarr(&pool, &command).await }
+        let tmdb = radarr_tmdb.clone();
+        async move { import_radarr(&pool, tmdb.as_deref(), &command).await }
     });
     // Sonarr's `RefreshMonitoredDownloadsCommand`, and the deprecated
     // `CheckForFinishedDownload` that third-party apps still send.
@@ -439,11 +441,16 @@ async fn import_sonarr(
 }
 
 /// Runs the Radarr import (D176), as [`import_sonarr`]; same arguments.
-async fn import_radarr(pool: &PgPool, command: &Command) -> HandlerResult {
+async fn import_radarr(
+    pool: &PgPool,
+    tmdb: Option<&TmdbClient>,
+    command: &Command,
+) -> HandlerResult {
     let arguments: ImportArguments = serde_json::from_value(command.body.clone())
         .map_err(|error| CommandError::new(format!("ImportRadarr needs a path: {error}")))?;
     let report = crate::radarr_import::radarr_run::run_radarr_import(
         pool,
+        tmdb,
         std::path::Path::new(&arguments.path),
         "sqlite3",
         arguments.dry_run,

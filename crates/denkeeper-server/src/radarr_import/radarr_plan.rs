@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use super::radarr_model::{RadarrData, RadarrReleaseProfile};
+use super::radarr_model::{RadarrData, RadarrMovie, RadarrReleaseProfile};
 use crate::sonarr_import::import_plan::{Action, PlanItem, release_profile_key};
 use crate::sonarr_import::sonarr_model::SonarrDelayProfile;
 
@@ -26,8 +26,22 @@ pub struct RadarrPlan {
     pub release_profiles: Vec<PlanItem>,
     /// Radarr's naming settings replacing the movies' (D141).
     pub naming: Vec<PlanItem>,
+    pub movies: Vec<MoviePlan>,
+    /// Kept as the refresh keeps them, with Radarr's settings (D157).
+    pub collections: Vec<PlanItem>,
+    pub exclusions: Vec<PlanItem>,
     /// Radarr tables not imported (yet), and their row counts.
     pub not_imported: Vec<(String, i64)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoviePlan {
+    pub radarr_id: i32,
+    pub item: PlanItem,
+    pub tmdb_id: i32,
+    /// Whether Radarr has a file for it, added with the movie.
+    pub has_file: bool,
 }
 
 /// A quality definition's title and its minimum, maximum and preferred
@@ -50,6 +64,11 @@ pub struct MovieExisting {
     pub delay_profile_tags: BTreeSet<String>,
     /// Each movie release profile's [`release_profile_key`].
     pub release_profiles: BTreeSet<String>,
+    pub movie_tmdb_ids: BTreeSet<i32>,
+    /// Every movie's folder, cleaned.
+    pub movie_paths: BTreeSet<String>,
+    pub collection_tmdb_ids: BTreeSet<i32>,
+    pub excluded_tmdb_ids: BTreeSet<i32>,
 }
 
 /// The plan for `data` against `existing`.
@@ -167,12 +186,90 @@ pub fn plan_radarr_import(data: &RadarrData, existing: &MovieExisting) -> Radarr
             }),
         });
     }
+    let mut seen = BTreeSet::new();
+    let mut folders = existing.movie_paths.clone();
+    for movie in &data.movies {
+        plan.movies
+            .push(movie_plan(data, existing, &mut seen, &mut folders, movie));
+    }
+    for collection in &data.collections {
+        let name = if collection.title.trim().is_empty() {
+            format!("Collection {}", collection.tmdb_id)
+        } else {
+            collection.title.clone()
+        };
+        plan.collections.push(
+            if existing.collection_tmdb_ids.contains(&collection.tmdb_id) {
+                PlanItem {
+                    name,
+                    action: Action::Update,
+                    note: Some("Radarr's settings".to_owned()),
+                }
+            } else {
+                PlanItem::create(name)
+            },
+        );
+    }
+    let mut excluded = existing.excluded_tmdb_ids.clone();
+    for exclusion in &data.exclusions {
+        let name = match (exclusion.title.trim(), exclusion.year) {
+            ("", _) => format!("TMDB {}", exclusion.tmdb_id),
+            (title, year) if year > 0 => format!("{title} ({year})"),
+            (title, _) => title.to_owned(),
+        };
+        plan.exclusions.push(if exclusion.tmdb_id <= 0 {
+            PlanItem::skip(name, "it has no TMDB id")
+        } else if !excluded.insert(exclusion.tmdb_id) {
+            PlanItem::skip(name, "Denkeeper already excludes it")
+        } else {
+            PlanItem::create(name)
+        });
+    }
     plan.not_imported = data
         .not_imported
         .iter()
         .map(|(table, count)| ((*table).to_owned(), *count))
         .collect();
     plan
+}
+
+/// A movie comes unless Denkeeper has it (by TMDB id) or its folder.
+fn movie_plan(
+    data: &RadarrData,
+    existing: &MovieExisting,
+    seen: &mut BTreeSet<i32>,
+    folders: &mut BTreeSet<String>,
+    movie: &RadarrMovie,
+) -> MoviePlan {
+    let name = match movie.year {
+        Some(year) if !movie.title.ends_with(&format!("({year})")) => {
+            format!("{} ({year})", movie.title)
+        }
+        _ => movie.title.clone(),
+    };
+    let path = crate::disk::clean_path(&movie.path);
+    let item = if movie.tmdb_id <= 0 {
+        PlanItem::skip(&name, "Radarr has no TMDB id for it")
+    } else if existing.movie_tmdb_ids.contains(&movie.tmdb_id) {
+        PlanItem::skip(&name, "already in Denkeeper")
+    } else if !seen.insert(movie.tmdb_id) {
+        PlanItem::skip(&name, "Radarr has it twice")
+    } else if movie.path.trim().is_empty() || !crate::disk::is_valid_path(&path) {
+        PlanItem::skip(&name, "it has no valid folder")
+    } else if !folders.insert(path) {
+        PlanItem::skip(&name, "another movie here has its folder")
+    } else {
+        PlanItem::create(&name)
+    };
+    MoviePlan {
+        radarr_id: movie.id,
+        item,
+        tmdb_id: movie.tmdb_id,
+        has_file: data
+            .movie_files
+            .iter()
+            .any(|file| file.movie_id == movie.id),
+    }
 }
 
 /// Radarr's default updates the movies'; a tagged one is added unless a
@@ -235,7 +332,8 @@ impl RadarrPlan {
         if let Some(version) = self.schema_version {
             lines.push(format!("Radarr database at migration {version}"));
         }
-        let sections: [(&str, &[PlanItem]); 8] = [
+        let movies: Vec<PlanItem> = self.movies.iter().map(|movie| movie.item.clone()).collect();
+        let sections: [(&str, &[PlanItem]); 11] = [
             ("Tags", &self.tags),
             ("Root folders", &self.root_folders),
             ("Quality definitions", &self.quality_definitions),
@@ -244,6 +342,9 @@ impl RadarrPlan {
             ("Delay profiles", &self.delay_profiles),
             ("Release profiles", &self.release_profiles),
             ("Naming settings", &self.naming),
+            ("Movies", &movies),
+            ("Collections", &self.collections),
+            ("Import list exclusions", &self.exclusions),
         ];
         for (title, items) in sections {
             let count = |action| items.iter().filter(|item| item.action == action).count();
@@ -267,6 +368,14 @@ impl RadarrPlan {
                 }
             }
         }
+        let files = self
+            .movies
+            .iter()
+            .filter(|movie| movie.item.action == Action::Create && movie.has_file)
+            .count();
+        lines.push(format!(
+            "Files of those movies: {files}; added with their movies"
+        ));
         for (table, count) in &self.not_imported {
             lines.push(format!("Not imported: {table} ({count})"));
         }
@@ -360,11 +469,19 @@ mod tests {
             "{:?}",
             plan.naming
         );
+        assert_eq!(plan.not_imported, [], "the writer that's off isn't counted");
         assert_eq!(
-            plan.not_imported,
-            [("Movies".to_owned(), 1), ("MovieFiles".to_owned(), 1)],
-            "the writer that's off isn't counted"
+            (
+                plan.movies[0].item.name.as_str(),
+                plan.movies[0].item.action,
+                plan.movies[0].tmdb_id,
+                plan.movies[0].has_file
+            ),
+            ("Possible Heist (2021)", Action::Create, 910_001, true)
         );
+        assert_eq!(actions(&plan.collections), [Action::Create]);
+        assert_eq!(plan.exclusions[0].name, "The Matrix (1999)");
+        assert_eq!(actions(&plan.exclusions), [Action::Create, Action::Skip]);
         let report = plan.report();
         for line in [
             "Radarr database at migration 236",
@@ -372,10 +489,50 @@ mod tests {
             "  skipped Broken: a condition isn't valid",
             "Quality profiles: 1 to create, 1 to update, 0 skipped",
             "  note: StandardMovieFormat: Must contain",
-            "Not imported: Movies (1)",
+            "Movies: 1 to create, 0 to update, 0 skipped",
+            "Files of those movies: 1; added with their movies",
+            "  skipped TMDB 0: it has no TMDB id",
         ] {
             assert!(report.contains(line), "{line}\n{report}");
         }
+    }
+
+    #[tokio::test]
+    async fn movies_here_or_in_a_folder_here_are_left_alone() {
+        let Some(mut data) = fixture().await else {
+            return;
+        };
+        let mut twin = data.movies[0].clone();
+        twin.id = 2;
+        data.movies.push(twin);
+        let mut other = data.movies[0].clone();
+        (other.id, other.tmdb_id) = (3, 910_002);
+        data.movies.push(other);
+        let plan = plan_radarr_import(&data, &MovieExisting::default());
+        let notes: Vec<_> = plan
+            .movies
+            .iter()
+            .map(|movie| (movie.item.action, movie.item.note.as_deref()))
+            .collect();
+        assert_eq!(
+            notes,
+            [
+                (Action::Create, None),
+                (Action::Skip, Some("Radarr has it twice")),
+                (Action::Skip, Some("another movie here has its folder")),
+            ]
+        );
+        let existing = MovieExisting {
+            movie_tmdb_ids: [910_001].into(),
+            collection_tmdb_ids: [910_100].into(),
+            ..MovieExisting::default()
+        };
+        let plan = plan_radarr_import(&data, &existing);
+        assert_eq!(
+            plan.movies[0].item.note.as_deref(),
+            Some("already in Denkeeper")
+        );
+        assert_eq!(plan.collections[0].action, Action::Update);
     }
 
     #[tokio::test]

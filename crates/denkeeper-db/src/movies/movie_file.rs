@@ -188,6 +188,23 @@ pub async fn set_movie_file_path(
     Ok(updated.rows_affected() > 0)
 }
 
+/// Sets when a file was added: an import keeps the other library's date
+/// (D176).
+pub async fn set_movie_file_date_added(
+    executor: impl PgExecutor<'_>,
+    id: i32,
+    date_added: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE movie_files SET date_added = $2 WHERE id = $1",
+        id,
+        date_added
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
 /// Records a file's size as found on disk (Radarr's scan of changed sizes).
 pub async fn set_movie_file_size(
     executor: impl PgExecutor<'_>,

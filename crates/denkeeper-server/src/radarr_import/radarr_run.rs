@@ -11,11 +11,13 @@ use denkeeper_db::library;
 use denkeeper_db::movies::{self, MovieQualityDefinitionInput, MovieQualityProfileInput};
 use denkeeper_db::profiles::{self, SaveFormatError};
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_parser::movie_quality::MovieQuality;
 use denkeeper_profiles::Library;
 use denkeeper_profiles::custom_format::CustomFormat;
 use denkeeper_profiles::movie_profiles::{MovieProfileItem, validate_movie_profile};
 
+use super::radarr_library::apply_movie_library;
 use super::radarr_model::{RadarrData, RadarrQualityProfile, read_radarr};
 use super::radarr_plan::{MovieExisting, RadarrPlan, plan_radarr_import};
 use crate::sonarr_import::apply_settings::ImportLog;
@@ -66,9 +68,11 @@ pub struct RadarrIds {
 }
 
 /// Reads `radarr_db` with `sqlite_command`, plans, and applies the plan
-/// unless `dry_run_only`.
+/// unless `dry_run_only`: the settings, then the library (movies come
+/// from TMDB, so they need `tmdb`).
 pub async fn run_radarr_import(
     pool: &PgPool,
+    tmdb: Option<&TmdbClient>,
     radarr_db: &Path,
     sqlite_command: &str,
     dry_run_only: bool,
@@ -80,7 +84,8 @@ pub async fn run_radarr_import(
         return Ok(RadarrReport { plan, log: None });
     }
     let mut log = ImportLog::default();
-    apply_movie_settings(pool, &data, &plan, &mut log).await?;
+    let ids = apply_movie_settings(pool, &data, &plan, &mut log).await?;
+    apply_movie_library(pool, tmdb, &data, &plan, &ids, &mut log).await?;
     tracing::info!(failures = log.failures, "Radarr import finished");
     Ok(RadarrReport {
         plan,
@@ -139,6 +144,26 @@ pub async fn movie_existing(pool: &PgPool) -> Result<MovieExisting, denkeeper_db
             .map(|profile| {
                 release_profile_key(profile.name.as_deref(), &profile.required, &profile.ignored)
             })
+            .collect(),
+        movie_tmdb_ids: movies::movies(pool)
+            .await?
+            .iter()
+            .map(|movie| movie.tmdb_id)
+            .collect(),
+        movie_paths: library::movie_paths(pool)
+            .await?
+            .iter()
+            .map(|path| crate::disk::clean_path(path))
+            .collect(),
+        collection_tmdb_ids: movies::movie_collections(pool, None)
+            .await?
+            .iter()
+            .map(|collection| collection.tmdb_id)
+            .collect(),
+        excluded_tmdb_ids: movies::movie_exclusions(pool)
+            .await?
+            .iter()
+            .map(|exclusion| exclusion.tmdb_id)
             .collect(),
     })
 }

@@ -4,16 +4,18 @@
 //! (`Datastore/Converters`), with Radarr's quality, language and
 //! availability numbers.
 
+use chrono::{DateTime, Utc};
 use denkeeper_organizer::ColonReplacement;
 use denkeeper_organizer::movie_file_name_builder::MovieNamingConfig;
 use denkeeper_profiles::movie_profiles::MovieProfileItem;
 use serde_json::Value;
 
 use crate::sonarr_import::sonarr_model::{
-    SonarrCustomFormat, SonarrDelayProfile, SonarrQualityDefinition, SonarrTag, flag, float,
-    format_items, ids, int, json, optional_i64, optional_int, rows, specifications, terms, text,
+    SonarrCustomFormat, SonarrDelayProfile, SonarrQualityDefinition, SonarrTag, date_time, flag,
+    float, format_items, ids, int, json, optional_i64, optional_int, rows, specifications, terms,
+    text,
 };
-use crate::sonarr_import::sqlite_reader::{ReadError, SonarrDatabase};
+use crate::sonarr_import::sqlite_reader::{ReadError, Row, SonarrDatabase};
 
 /// Everything the import uses, plus counts of what it doesn't bring over.
 #[derive(Debug, Clone, Default)]
@@ -31,6 +33,10 @@ pub struct RadarrData {
     pub release_profiles: Vec<RadarrReleaseProfile>,
     /// Radarr's naming settings, when it has its row.
     pub naming: Option<MovieNamingConfig>,
+    pub movies: Vec<RadarrMovie>,
+    pub movie_files: Vec<RadarrMovieFile>,
+    pub collections: Vec<RadarrCollection>,
+    pub exclusions: Vec<RadarrExclusion>,
     /// Tables not imported (yet), with their row counts.
     pub not_imported: Vec<(&'static str, i64)>,
 }
@@ -54,6 +60,87 @@ pub struct RadarrQualityProfile {
     pub min_upgrade_format_score: i32,
 }
 
+/// A movie with what Radarr knows of it (`Movies` and its
+/// `MovieMetadata`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RadarrMovie {
+    pub id: i32,
+    pub tmdb_id: i32,
+    pub imdb_id: Option<String>,
+    pub title: String,
+    pub year: Option<i32>,
+    pub path: String,
+    pub monitored: bool,
+    pub quality_profile_id: i32,
+    /// The API's name (`released`).
+    pub minimum_availability: &'static str,
+    pub tags: Vec<i32>,
+    pub added: Option<DateTime<Utc>>,
+}
+
+/// A movie file, with Radarr's quality and language ids.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RadarrMovieFile {
+    pub id: i32,
+    pub movie_id: i32,
+    pub relative_path: Option<String>,
+    /// Bytes.
+    pub size: i64,
+    pub date_added: Option<DateTime<Utc>>,
+    pub scene_name: Option<String>,
+    pub release_group: Option<String>,
+    pub edition: Option<String>,
+    pub original_file_path: Option<String>,
+    pub indexer_flags: i32,
+    pub quality_id: i32,
+    pub revision_version: i32,
+    pub revision_real: i32,
+    pub revision_is_repack: bool,
+    pub languages: Vec<i32>,
+}
+
+/// A collection's settings: what monitoring it adds movies with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RadarrCollection {
+    pub tmdb_id: i32,
+    pub title: String,
+    pub overview: Option<String>,
+    pub monitored: bool,
+    pub quality_profile_id: i32,
+    pub root_folder_path: String,
+    pub minimum_availability: &'static str,
+    pub search_on_add: bool,
+    pub tags: Vec<i32>,
+}
+
+/// An import list exclusion, by TMDB id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RadarrExclusion {
+    pub tmdb_id: i32,
+    pub title: String,
+    pub year: i32,
+}
+
+/// Radarr's `MovieStatusType` as stored (a number, or a name in older
+/// rows) to the API's names Denkeeper stores; `deleted` and unknown
+/// ones become `released`, Radarr's default.
+#[must_use]
+pub fn minimum_availability(value: Option<&Value>) -> &'static str {
+    let names = ["tba", "announced", "inCinemas", "released"];
+    match value {
+        Some(Value::Number(number)) => number
+            .as_i64()
+            .and_then(|number| usize::try_from(number).ok())
+            .and_then(|index| names.get(index).copied())
+            .unwrap_or("released"),
+        Some(Value::String(text)) => names
+            .into_iter()
+            .find(|name| name.eq_ignore_ascii_case(text))
+            .unwrap_or("released"),
+        _ => "released",
+    }
+}
+
 /// Radarr's release profile: one indexer (0 for any), no air date rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RadarrReleaseProfile {
@@ -71,10 +158,6 @@ pub struct RadarrReleaseProfile {
 /// do nothing (metadata writers that are off, collections nobody
 /// monitors) aren't counted.
 const NOT_IMPORTED: &[(&str, &str)] = &[
-    ("Movies", "true"),
-    ("MovieFiles", "true"),
-    ("Collections", "\"Monitored\" = 1"),
-    ("ImportExclusions", "true"),
     ("Indexers", "true"),
     ("DownloadClients", "true"),
     ("Notifications", "true"),
@@ -273,6 +356,75 @@ pub async fn read_radarr(database: &SonarrDatabase) -> Result<RadarrData, ReadEr
             movie_folder_format: format("MovieFolderFormat", &defaults.movie_folder_format),
         }
     });
+    data.movies = read_movies(database).await?;
+    for row in rows(
+        database,
+        "MovieFiles",
+        &[
+            "Id",
+            "MovieId",
+            "Quality",
+            "Size",
+            "DateAdded",
+            "SceneName",
+            "ReleaseGroup",
+            "RelativePath",
+            "Edition",
+            "Languages",
+            "IndexerFlags",
+            "OriginalFilePath",
+        ],
+    )
+    .await?
+    {
+        data.movie_files.push(movie_file(&row));
+    }
+    for row in rows(
+        database,
+        "Collections",
+        &[
+            "Id",
+            "TmdbId",
+            "Title",
+            "Overview",
+            "Monitored",
+            "QualityProfileId",
+            "RootFolderPath",
+            "MinimumAvailability",
+            "SearchOnAdd",
+            "Tags",
+        ],
+    )
+    .await?
+    {
+        let Some(tmdb_id) = optional_int(&row, "TmdbId").filter(|id| *id > 0) else {
+            continue;
+        };
+        data.collections.push(RadarrCollection {
+            tmdb_id,
+            title: text(&row, "Title").unwrap_or_default(),
+            overview: text(&row, "Overview").filter(|text| !text.is_empty()),
+            monitored: flag(&row, "Monitored"),
+            quality_profile_id: int(&row, "QualityProfileId"),
+            root_folder_path: text(&row, "RootFolderPath").unwrap_or_default(),
+            minimum_availability: minimum_availability(row.get("MinimumAvailability")),
+            search_on_add: flag(&row, "SearchOnAdd"),
+            tags: ids(&json(&row, "Tags")),
+        });
+    }
+    for row in rows(
+        database,
+        "ImportExclusions",
+        &["Id", "TmdbId", "MovieTitle", "MovieYear"],
+    )
+    .await?
+    {
+        data.exclusions.push(RadarrExclusion {
+            tmdb_id: int(&row, "TmdbId"),
+            title: text(&row, "MovieTitle").unwrap_or_default(),
+            year: int(&row, "MovieYear"),
+        });
+    }
     for (table, counts) in NOT_IMPORTED {
         if database.columns(table).await?.is_empty() {
             continue;
@@ -291,6 +443,99 @@ pub async fn read_radarr(database: &SonarrDatabase) -> Result<RadarrData, ReadEr
         }
     }
     Ok(data)
+}
+
+/// The movies with their metadata: `MovieMetadata` since Radarr's
+/// migration 207, the `Movies` row's own columns before.
+async fn read_movies(database: &SonarrDatabase) -> Result<Vec<RadarrMovie>, ReadError> {
+    let movie_columns = database.columns("Movies").await?;
+    if movie_columns.is_empty() {
+        return Ok(Vec::new());
+    }
+    let own = [
+        "Id",
+        "Path",
+        "Monitored",
+        "QualityProfileId",
+        "MinimumAvailability",
+        "Tags",
+        "Added",
+    ];
+    let meta = ["TmdbId", "ImdbId", "Title", "Year"];
+    let has_metadata = movie_columns
+        .iter()
+        .any(|column| column == "MovieMetadataId")
+        && !database.columns("MovieMetadata").await?.is_empty();
+    let found = if has_metadata {
+        let select: Vec<String> = own
+            .iter()
+            .filter(|name| movie_columns.iter().any(|column| column == *name))
+            .map(|name| format!("m.\"{name}\""))
+            .chain(meta.iter().map(|name| format!("mm.\"{name}\"")))
+            .collect();
+        database
+            .query(&format!(
+                "SELECT {} FROM \"Movies\" m LEFT JOIN \"MovieMetadata\" mm \
+                 ON mm.\"Id\" = m.\"MovieMetadataId\" ORDER BY m.\"Id\"",
+                select.join(", ")
+            ))
+            .await?
+    } else {
+        let wanted: Vec<&str> = own.iter().chain(meta.iter()).copied().collect();
+        rows(database, "Movies", &wanted).await?
+    };
+    Ok(found
+        .iter()
+        .map(|row| RadarrMovie {
+            id: int(row, "Id"),
+            tmdb_id: int(row, "TmdbId"),
+            imdb_id: text(row, "ImdbId").filter(|id| !id.is_empty()),
+            title: text(row, "Title").unwrap_or_default(),
+            year: optional_int(row, "Year").filter(|year| *year > 0),
+            path: text(row, "Path").unwrap_or_default(),
+            monitored: flag(row, "Monitored"),
+            quality_profile_id: int(row, "QualityProfileId"),
+            minimum_availability: minimum_availability(row.get("MinimumAvailability")),
+            tags: ids(&json(row, "Tags")),
+            added: text(row, "Added").and_then(|date| date_time(&date)),
+        })
+        .collect())
+}
+
+fn movie_file(row: &Row) -> RadarrMovieFile {
+    let quality = json(row, "Quality");
+    let quality_id = quality
+        .get("quality")
+        .and_then(|value| value.as_i64().or_else(|| value.get("id")?.as_i64()))
+        .and_then(|id| i32::try_from(id).ok())
+        .unwrap_or(0);
+    let revision = quality.get("revision");
+    let revision_int = |name: &str, absent: i32| {
+        revision
+            .and_then(|revision| revision.get(name)?.as_i64())
+            .and_then(|value| i32::try_from(value).ok())
+            .unwrap_or(absent)
+    };
+    let present = |column: &str| text(row, column).filter(|value| !value.trim().is_empty());
+    RadarrMovieFile {
+        id: int(row, "Id"),
+        movie_id: int(row, "MovieId"),
+        relative_path: present("RelativePath"),
+        size: optional_i64(row, "Size").unwrap_or(0),
+        date_added: text(row, "DateAdded").and_then(|date| date_time(&date)),
+        scene_name: present("SceneName"),
+        release_group: present("ReleaseGroup"),
+        edition: present("Edition"),
+        original_file_path: present("OriginalFilePath"),
+        indexer_flags: int(row, "IndexerFlags"),
+        quality_id,
+        revision_version: revision_int("version", 1),
+        revision_real: revision_int("real", 0),
+        revision_is_repack: revision
+            .and_then(|revision| revision.get("isRepack")?.as_bool())
+            .unwrap_or(false),
+        languages: ids(&json(row, "Languages")),
+    }
 }
 
 /// Radarr's stored `Items` (`QualityIntConverter`: a quality is its id;
@@ -336,6 +581,18 @@ fn profile_item(stored: &Value) -> Result<MovieProfileItem, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn availability_reads_radarrs_numbers_and_names() {
+        let read = |value: Value| minimum_availability(Some(&value));
+        assert_eq!(
+            [json!(0), json!(1), json!(2), json!(3)].map(read),
+            ["tba", "announced", "inCinemas", "released"]
+        );
+        assert_eq!(read(json!(-1)), "released", "deleted");
+        assert_eq!(read(json!("InCinemas")), "inCinemas");
+        assert_eq!(minimum_availability(None), "released");
+    }
 
     #[test]
     fn radarrs_stored_profile_items_are_read() {

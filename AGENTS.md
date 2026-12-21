@@ -134,8 +134,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     matching, adds, the clean library; D161), run by `ImportListSync`
     beside the shows' (`import_lists/list_sync.rs`).
   - `src/movie_adding.rs`: adding a movie from TMDB with the add
-    choices, shared by `POST /api/v3/movie` and the collection sync
-    (D158).
+    choices, shared by `POST /api/v3/movie`, the collection sync
+    (D158) and the Radarr import (without a notice; D176).
   - `src/series_adding.rs`: adding a series from TMDB details with the
     add choices, shared by `POST /api/v5/series` and the list sync.
   - `src/import_lists/`: the import list sync (D47): `list_fetch.rs`
@@ -287,6 +287,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `radarr_model.rs` (Radarr's tables typed), `radarr_plan.rs` (the
     plan and its report), `radarr_run.rs` (a whole import:
     `--import-radarr`, `ImportRadarr`; the settings applied),
+    `radarr_library.rs` (movies from TMDB with their files and dates,
+    collections, exclusions),
     `test_fixture.rs` (Radarr's schema at migration 236,
     `tests/fixtures/radarr-schema.sql`, with made-up rows).
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).

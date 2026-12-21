@@ -33,9 +33,9 @@ Options:
                        from a Sonarr database (read only), print what happened
                        and exit; needs the sqlite3 program and a TMDB key
       --import-radarr <radarr.db>
-                       Import movie settings from a Radarr database (read
-                       only), print what happened and exit; needs the
-                       sqlite3 program
+                       Import movies and settings from a Radarr database
+                       (read only), print what happened and exit; needs
+                       the sqlite3 program and a TMDB key
       --dry-run        With --import-sonarr or --import-radarr: only print
                        what would happen
       --sqlite <program>
@@ -348,6 +348,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
         {
             let report = denkeeper_server::radarr_import::radarr_run::run_radarr_import(
                 database.pool(),
+                tmdb.as_deref(),
                 radarr_db,
                 sqlite,
                 *dry_run,
