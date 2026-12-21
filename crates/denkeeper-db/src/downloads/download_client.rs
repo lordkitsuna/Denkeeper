@@ -76,10 +76,10 @@ impl From<Row> for DownloadClientRow {
         };
         Self {
             id: row.id,
-            library: if row.library == "movies" {
-                Library::Movies
-            } else {
-                Library::Series
+            library: match row.library.as_str() {
+                "movies" => Library::Movies,
+                "music" => Library::Music,
+                _ => Library::Series,
             },
             link_id: row.link_id,
             definition: DownloadClientDefinition {

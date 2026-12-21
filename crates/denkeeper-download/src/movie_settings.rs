@@ -7,6 +7,8 @@
 use denkeeper_provider::{FieldDefinition, SettingsFailure};
 use serde_json::{Map, Value, json};
 
+use crate::music_settings::MUSIC_SETTINGS;
+
 /// Sonarr's setting and Radarr's for the same thing; each copy has its own
 /// (a library setting, never shared between linked copies).
 pub const LIBRARY_SETTINGS: &[(&str, &str)] = &[
@@ -29,13 +31,14 @@ const PROPERTIES: &[(&str, &str)] = &[
 /// Sonarr's settings Radarr's clients don't have.
 pub const SERIES_ONLY_SETTINGS: &[&str] = &["addSeriesTags", "seedTimeType"];
 
-/// Whether `name` is one library's own setting (either app's name).
+/// Whether `name` is one library's own setting (any app's name).
 #[must_use]
 pub fn is_library_setting(name: &str) -> bool {
     SERIES_ONLY_SETTINGS.contains(&name)
         || LIBRARY_SETTINGS
             .iter()
-            .any(|(series, movies)| *series == name || *movies == name)
+            .chain(MUSIC_SETTINGS)
+            .any(|(series, other)| *series == name || *other == name)
 }
 
 /// Radarr's default category per client.
@@ -81,8 +84,8 @@ pub fn movie_fields(implementation: &str, fields: Vec<FieldDefinition>) -> Vec<F
         .collect()
 }
 
-/// A movie copy's settings under Sonarr's names, for the clients and
-/// validators.
+/// A movie or music copy's settings under Sonarr's names, for the
+/// clients and validators.
 #[must_use]
 pub fn series_settings(settings: &Map<String, Value>) -> Map<String, Value> {
     settings
@@ -90,7 +93,8 @@ pub fn series_settings(settings: &Map<String, Value>) -> Map<String, Value> {
         .map(|(name, value)| {
             let name = LIBRARY_SETTINGS
                 .iter()
-                .find(|(_, movies)| movies == name)
+                .chain(MUSIC_SETTINGS)
+                .find(|(_, other)| other == name)
                 .map_or(name.as_str(), |(series, _)| series);
             (name.to_owned(), value.clone())
         })

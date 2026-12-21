@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::blackhole;
 use crate::deluge;
 use crate::movie_settings;
+use crate::music_settings;
 use crate::nzbget;
 use crate::qbittorrent;
 use crate::rtorrent;
@@ -46,19 +47,20 @@ pub struct Implementation {
 }
 
 impl Implementation {
-    /// The library's fields: Sonarr's, or Radarr's for the movies (D130).
-    /// Music's are Sonarr's until Lidarr's names come (19f; D177).
+    /// The library's fields: Sonarr's, Radarr's for the movies (D130) or
+    /// Lidarr's for the music (D177).
     #[must_use]
     pub fn fields(&self, library: Library) -> Vec<FieldDefinition> {
         match library {
-            Library::Series | Library::Music => (self.fields)(),
+            Library::Series => (self.fields)(),
             Library::Movies => movie_settings::movie_fields(self.implementation, (self.fields)()),
+            Library::Music => music_settings::music_fields(self.implementation, (self.fields)()),
         }
     }
 
-    /// The settings validator's failures; empty when valid. A movie
-    /// copy's settings are checked under Sonarr's names and the failures
-    /// named back.
+    /// The settings validator's failures; empty when valid. A movie or
+    /// music copy's settings are checked under Sonarr's names and the
+    /// failures named back.
     #[must_use]
     pub fn validate(
         &self,
@@ -66,8 +68,11 @@ impl Implementation {
         settings: &Map<String, Value>,
     ) -> Vec<SettingsFailure> {
         match library {
-            Library::Series | Library::Music => (self.validate)(settings),
+            Library::Series => (self.validate)(settings),
             Library::Movies => movie_settings::movie_failures((self.validate)(
+                &movie_settings::series_settings(settings),
+            )),
+            Library::Music => music_settings::music_failures((self.validate)(
                 &movie_settings::series_settings(settings),
             )),
         }

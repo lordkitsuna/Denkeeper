@@ -123,8 +123,8 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
     Ok(download_id)
 }
 
-/// A client row's connection; a movie copy's settings are read under
-/// Sonarr's names (D130).
+/// A client row's connection; a movie or music copy's settings are read
+/// under Sonarr's names (D130, D177).
 pub(crate) fn connect(
     client: &DownloadClientRow,
     library: Library,
@@ -132,9 +132,9 @@ pub(crate) fn connect(
     let definition = &client.definition;
     let settings = match library {
         Library::Series => definition.settings.clone(),
-        Library::Movies => denkeeper_download::series_settings(&definition.settings),
-        // Sonarr's names until Lidarr's come (19f; D177).
-        Library::Music => definition.settings.clone(),
+        Library::Movies | Library::Music => {
+            denkeeper_download::series_settings(&definition.settings)
+        }
     };
     client_cache::download_client(
         client.id,

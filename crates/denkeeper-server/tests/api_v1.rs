@@ -120,6 +120,25 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/config/indexer"),
     ("get", "/api/v1/config/indexer/{id}"),
     ("put", "/api/v1/config/indexer/{id}"),
+    ("get", "/api/v1/downloadclient"),
+    ("post", "/api/v1/downloadclient"),
+    ("get", "/api/v1/downloadclient/{id}"),
+    ("put", "/api/v1/downloadclient/{id}"),
+    ("delete", "/api/v1/downloadclient/{id}"),
+    ("put", "/api/v1/downloadclient/bulk"),
+    ("delete", "/api/v1/downloadclient/bulk"),
+    ("get", "/api/v1/downloadclient/schema"),
+    ("post", "/api/v1/downloadclient/test"),
+    ("post", "/api/v1/downloadclient/testall"),
+    ("post", "/api/v1/downloadclient/action/{name}"),
+    ("get", "/api/v1/config/downloadclient"),
+    ("get", "/api/v1/config/downloadclient/{id}"),
+    ("put", "/api/v1/config/downloadclient/{id}"),
+    ("get", "/api/v1/remotepathmapping"),
+    ("post", "/api/v1/remotepathmapping"),
+    ("get", "/api/v1/remotepathmapping/{id}"),
+    ("put", "/api/v1/remotepathmapping/{id}"),
+    ("delete", "/api/v1/remotepathmapping/{id}"),
 ];
 
 struct Spec {
@@ -2082,4 +2101,254 @@ async fn music_indexers_are_lidarrs_and_linked_to_the_other_copies(pool: PgPool)
             .len(),
         1
     );
+}
+
+/// A disabled Transmission (so saving doesn't test it) on a closed port.
+fn transmission(name: &str, category: (&str, &str)) -> Value {
+    json!({
+        "name": name, "implementation": "Transmission", "configContract": "TransmissionSettings",
+        "enable": false, "priority": 1, "removeCompletedDownloads": true,
+        "removeFailedDownloads": true, "tags": [],
+        "fields": [
+            {"name": "host", "value": "127.0.0.1"},
+            {"name": "port", "value": 1},
+            {"name": category.0, "value": category.1},
+        ]
+    })
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_download_clients_are_lidarrs_and_linked_to_the_other_copies(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool);
+
+    // Lidarr's names, defaults and help texts.
+    let schema = send(&app, "GET", "/api/v1/downloadclient/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v1/downloadclient/schema",
+        schema.status,
+        &schema.body,
+    );
+    let template = |name: &str| {
+        schema
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|template| template["implementation"] == name)
+            .unwrap()
+            .clone()
+    };
+    let qbittorrent = template("QBittorrent");
+    assert_eq!(
+        qbittorrent["infoLink"],
+        "https://wiki.servarr.com/lidarr/supported#qbittorrent"
+    );
+    assert_eq!(field(&qbittorrent, "musicCategory"), "lidarr");
+    assert_eq!(field(&template("Sabnzbd"), "musicCategory"), "music");
+    assert_eq!(field(&template("Nzbget"), "musicCategory"), "Music");
+    let names: Vec<&str> = qbittorrent["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| field["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"recentMusicPriority"));
+    assert!(
+        !names
+            .iter()
+            .any(|name| name.starts_with("tv") || *name == "addSeriesTags")
+    );
+
+    // A music client, linked to the shows' and the movies' copies; each
+    // keeps its own category.
+    let music = send(
+        &app,
+        "POST",
+        "/api/v1/downloadclient",
+        Some(transmission("Box", ("musicCategory", "lidarr"))),
+    )
+    .await;
+    assert_eq!(music.status, StatusCode::CREATED, "{}", music.body);
+    spec.check("post", "/api/v1/downloadclient", music.status, &music.body);
+    let music_id = music.body["id"].as_i64().unwrap();
+    assert_eq!(
+        music.location.as_deref(),
+        Some(format!("/api/v1/downloadclient/{music_id}").as_str())
+    );
+    let show = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient",
+        Some(transmission("Box", ("tvCategory", "sonarr"))),
+    )
+    .await;
+    assert_eq!(show.status, StatusCode::CREATED, "{}", show.body);
+    let show_id = show.body["id"].as_i64().unwrap();
+    let movie = send(
+        &app,
+        "POST",
+        "/api/v3/downloadclient",
+        Some(transmission("Box", ("movieCategory", "radarr"))),
+    )
+    .await;
+    assert_eq!(movie.status, StatusCode::CREATED, "{}", movie.body);
+    let movie_id = movie.body["id"].as_i64().unwrap();
+    let mut edited = music.body.clone();
+    edited["priority"] = json!(5);
+    for field in edited["fields"].as_array_mut().unwrap() {
+        match field["name"].as_str().unwrap() {
+            "port" => field["value"] = json!(2),
+            "musicCategory" => field["value"] = json!("tunes"),
+            _ => {}
+        }
+    }
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/downloadclient/{music_id}"),
+        Some(edited),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v1/downloadclient/{id}",
+        saved.status,
+        &saved.body,
+    );
+    for (path, category, value) in [
+        (
+            format!("/api/v5/downloadclient/{show_id}"),
+            "tvCategory",
+            "sonarr",
+        ),
+        (
+            format!("/api/v3/downloadclient/{movie_id}"),
+            "movieCategory",
+            "radarr",
+        ),
+    ] {
+        let other = send(&app, "GET", &path, None).await;
+        assert_eq!(other.body["priority"], 5, "{path}");
+        assert_eq!(field(&other.body, "port"), 2, "{path}");
+        assert_eq!(field(&other.body, category), value, "{path}");
+    }
+    let music = send(
+        &app,
+        "GET",
+        &format!("/api/v1/downloadclient/{music_id}"),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v1/downloadclient/{id}",
+        music.status,
+        &music.body,
+    );
+    assert_eq!(field(&music.body, "musicCategory"), "tunes");
+
+    // Lidarr's validator under its names.
+    let mut bad = transmission("Other", ("musicCategory", "no spaces"));
+    bad["enable"] = json!(true);
+    let refused = send(&app, "POST", "/api/v1/downloadclient", Some(bad)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused.body[0]["propertyName"], "MusicCategory");
+
+    // Bulk edits answer 202.
+    let bulk = send(
+        &app,
+        "PUT",
+        "/api/v1/downloadclient/bulk",
+        Some(json!({"ids": [music_id], "priority": 7})),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::ACCEPTED, "{}", bulk.body);
+    assert_eq!(bulk.body[0]["priority"], 7);
+
+    // The client settings and remote path mappings are the shared ones.
+    let config = send(&app, "GET", "/api/v1/config/downloadclient", None).await;
+    spec.check(
+        "get",
+        "/api/v1/config/downloadclient",
+        config.status,
+        &config.body,
+    );
+    let mut changed = config.body.clone();
+    changed["autoRedownloadFailed"] = json!(false);
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v1/config/downloadclient/1",
+        Some(changed),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v1/config/downloadclient/{id}",
+        saved.status,
+        &saved.body,
+    );
+    let shows = send(&app, "GET", "/api/v5/settings/downloadclient", None).await;
+    assert_eq!(shows.body["autoRedownloadFailed"], false);
+    let folder = tempfile::tempdir().unwrap();
+    let path = format!("{}/", folder.path().display());
+    let created = send(
+        &app,
+        "POST",
+        "/api/v1/remotepathmapping",
+        Some(json!({"host": "seedbox", "remotePath": "/downloads", "localPath": path})),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v1/remotepathmapping",
+        created.status,
+        &created.body,
+    );
+    let id = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        created.location.as_deref(),
+        Some(format!("/api/v1/remotepathmapping/{id}").as_str())
+    );
+    let mut moved = created.body.clone();
+    moved["remotePath"] = json!("/data");
+    let updated = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/remotepathmapping/{id}"),
+        Some(moved),
+    )
+    .await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED, "{}", updated.body);
+    let shows = send(&app, "GET", "/api/v5/remotepathmapping", None).await;
+    assert_eq!(shows.body[0]["remotePath"], "/data/");
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/remotepathmapping/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK);
+
+    // Deleting the music's copy leaves the others.
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/downloadclient/{music_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert_eq!(deleted.body, json!({}));
+    let none = send(&app, "GET", "/api/v1/downloadclient", None).await;
+    spec.check("get", "/api/v1/downloadclient", none.status, &none.body);
+    assert_eq!(none.body, json!([]));
+    let shows = send(&app, "GET", "/api/v5/downloadclient", None).await;
+    assert_eq!(shows.body.as_array().unwrap().len(), 1);
 }

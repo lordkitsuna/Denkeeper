@@ -6,7 +6,9 @@ use axum::routing;
 
 use crate::api::api_state::ApiState;
 use crate::api::connection_provider::{Connections, MovieConnections};
-use crate::api::download_client_provider::{DownloadClients, MovieDownloadClients};
+use crate::api::download_client_provider::{
+    DownloadClients, MovieDownloadClients, MusicDownloadClients,
+};
 use crate::api::import_list_provider::ImportLists;
 use crate::api::indexer_provider::{Indexers, MovieIndexers, MusicIndexers};
 use crate::api::metadata_provider::{MetadataConsumers, MovieMetadataConsumers};
@@ -75,6 +77,30 @@ fn lidarr_router() -> Router<ApiState> {
     Router::new()
         .route("/api/v1/system/status", routing::get(lidarr_routes::status))
         .merge(provider_router::<MusicIndexers>("/api/v1/indexer"))
+        .merge(provider_router::<MusicDownloadClients>(
+            "/api/v1/downloadclient",
+        ))
+        // Lidarr's resource is the shows' v5 one (D177).
+        .route(
+            "/api/v1/config/downloadclient",
+            routing::get(client_settings_routes::get_download_client),
+        )
+        .route(
+            "/api/v1/config/downloadclient/{id}",
+            routing::get(client_settings_routes::get_download_client_by_id)
+                .put(client_settings_routes::update_download_client),
+        )
+        .route(
+            "/api/v1/remotepathmapping",
+            routing::get(remote_path_mapping_routes::list)
+                .post(remote_path_mapping_routes::create_v1),
+        )
+        .route(
+            "/api/v1/remotepathmapping/{id}",
+            routing::get(remote_path_mapping_routes::get)
+                .put(remote_path_mapping_routes::update_v1)
+                .delete(remote_path_mapping_routes::delete_v3),
+        )
         .route(
             "/api/v1/indexerflag",
             routing::get(language_routes::music_indexer_flags),

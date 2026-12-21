@@ -167,6 +167,15 @@ pub async fn create_v3(
     create_at(&api, &headers, &body, "v3").await
 }
 
+/// Lidarr's `POST /api/v1/remotepathmapping` (D177).
+pub async fn create_v1(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    create_at(&api, &headers, &body, "v1").await
+}
+
 async fn create_at(
     api: &ApiState,
     headers: &HeaderMap,
@@ -219,7 +228,18 @@ pub async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Radarr's delete answers 200.
+/// Lidarr's update answers 202.
+pub async fn update_v1(
+    state: State<ApiState>,
+    id: Path<i32>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let saved = update(state, id, headers, body).await?;
+    Ok((StatusCode::ACCEPTED, saved).into_response())
+}
+
+/// Radarr's and Lidarr's deletes answer 200.
 pub async fn delete_v3(state: State<ApiState>, id: Path<i32>) -> Result<StatusCode, ApiError> {
     delete(state, id).await.map(|_| StatusCode::OK)
 }

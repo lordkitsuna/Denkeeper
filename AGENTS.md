@@ -317,8 +317,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `connection_provider.rs` (D37), `metadata_provider.rs` (D70; Radarr's `/api/v3/metadata`, D148); the
     indexers, download clients and connections also as Radarr's
     `/api/v3/indexer`, `/api/v3/downloadclient` and `/api/v3/notification`
-    (D129, D130, D131); the indexers also as Lidarr's `/api/v1/indexer`
-    (D177), `queue_routes.rs`,
+    (D129, D130, D131); the indexers and download clients also as
+    Lidarr's `/api/v1/indexer` and `/api/v1/downloadclient` (D177),
+    `queue_routes.rs`,
     `release_routes.rs` (search and grab), `release_push.rs` (D76), `history_routes.rs`,
     `quality_routes.rs` (quality definitions and profiles),
     `delay_profile_routes.rs` (D38), `calendar_feed.rs` with `ical.rs`
@@ -524,7 +525,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   D39), `src/sabnzbd/` (JSON API, settings and validator, item mapping;
   D39), `src/nzbget/` (JSON-RPC, settings and validator, item mapping;
   D39), `src/movie_settings.rs` (Radarr's names for the clients'
-  settings; D130), `src/deluge/` (web JSON RPC, settings and validator, item
+  settings; D130), `src/music_settings.rs` (Lidarr's; D177),
+  `src/deluge/` (web JSON RPC, settings and validator, item
   mapping; D80), `src/rtorrent/` (XML-RPC, settings and validator, item
   mapping; D81), `src/blackhole/` (torrent and usenet blackholes, the
   watch folder scan; D82), `src/nzb_fetch.rs` (fetching and checking NZBs),

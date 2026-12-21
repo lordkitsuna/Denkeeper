@@ -1,13 +1,16 @@
 //! [`DownloadClients`]: `/api/v5/downloadclient` as a provider kind
 //! (upstream's `DownloadClientController` and `DownloadClientResource`),
-//! and [`MovieDownloadClients`]: Radarr's `/api/v3/downloadclient` (D130).
-//! Each library has its own copy of a client; a copy saved through either
-//! API brings its linked copy's shared fields along.
+//! [`MovieDownloadClients`]: Radarr's `/api/v3/downloadclient` (D130),
+//! and [`MusicDownloadClients`]: Lidarr's `/api/v1/downloadclient`
+//! (D177). Each library has its own copy of a client; a copy saved
+//! through any API brings its linked copies' shared fields along.
 
 use denkeeper_db::SaveProviderError;
 use denkeeper_db::downloads::{self, DownloadClientDefinition};
 use denkeeper_db::sqlx::PgPool;
-use denkeeper_download::{DownloadClient, implementations, movie_failures, series_settings};
+use denkeeper_download::{
+    DownloadClient, implementations, movie_failures, music_failures, series_settings,
+};
 use denkeeper_profiles::Library;
 use denkeeper_provider::SettingsFailure;
 use serde::Deserialize;
@@ -15,16 +18,21 @@ use serde_json::{Map, Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::provider_routes::{Definition, ProviderApi, ProviderImplementation, ProviderKind};
+use crate::api::provider_routes::{
+    Definition, LIB_MOVIES, LIB_MUSIC, LIB_SHOWS, ProviderApi, ProviderImplementation,
+    ProviderKind, api_of, library_of,
+};
 use crate::api::series_add::Failures;
 
-/// The download clients of one library: the movies' when `MOVIES`.
-pub(crate) struct ClientKind<const MOVIES: bool>;
+/// The download clients of one library (a `LIB_*` value).
+pub(crate) struct ClientKind<const KIND: u8>;
 
 /// The shows' clients, `/api/v5/downloadclient`.
-pub(crate) type DownloadClients = ClientKind<false>;
+pub(crate) type DownloadClients = ClientKind<LIB_SHOWS>;
 /// The movies' clients, Radarr's `/api/v3/downloadclient`.
-pub(crate) type MovieDownloadClients = ClientKind<true>;
+pub(crate) type MovieDownloadClients = ClientKind<LIB_MOVIES>;
+/// The music's clients, Lidarr's `/api/v1/downloadclient`.
+pub(crate) type MusicDownloadClients = ClientKind<LIB_MUSIC>;
 
 /// The settings that say which client a definition talks to: a copy in
 /// the other library with the same ones (and implementation and name) is
@@ -38,25 +46,17 @@ const SAME_CLIENT: &[&str] = &[
     "watchFolder",
 ];
 
-impl<const MOVIES: bool> ClientKind<MOVIES> {
-    const LIBRARY: Library = if MOVIES {
-        Library::Movies
-    } else {
-        Library::Series
-    };
+impl<const KIND: u8> ClientKind<KIND> {
+    const LIBRARY: Library = library_of(KIND);
 
-    /// The other library's copy to link a new one to, if one has the same
+    /// Another library's copy to link a new one to, if one has the same
     /// implementation, name (ignoring case) and [`SAME_CLIENT`] settings and
-    /// no copy here yet.
+    /// no copy here yet; the shows' first, then the movies', then the
+    /// music's.
     pub(crate) async fn link_for(
         pool: &PgPool,
         definition: &DownloadClientDefinition,
     ) -> Result<Option<i32>, denkeeper_db::sqlx::Error> {
-        let other = if MOVIES {
-            Library::Series
-        } else {
-            Library::Movies
-        };
         let here: Vec<i32> = downloads::download_clients(pool, Self::LIBRARY)
             .await?
             .iter()
@@ -66,18 +66,26 @@ impl<const MOVIES: bool> ClientKind<MOVIES> {
             row.settings.get(key).unwrap_or(&Value::Null)
                 == definition.settings.get(key).unwrap_or(&Value::Null)
         };
-        Ok(downloads::download_clients(pool, other)
-            .await?
-            .into_iter()
-            .find(|row| {
-                row.definition
-                    .implementation
-                    .eq_ignore_ascii_case(&definition.implementation)
-                    && row.definition.name.to_lowercase() == definition.name.to_lowercase()
-                    && SAME_CLIENT.iter().all(|key| same(&row.definition, key))
-                    && !here.contains(&row.link_id)
-            })
-            .map(|row| row.link_id))
+        for other in [Library::Series, Library::Movies, Library::Music] {
+            if other == Self::LIBRARY {
+                continue;
+            }
+            let found = downloads::download_clients(pool, other)
+                .await?
+                .into_iter()
+                .find(|row| {
+                    row.definition
+                        .implementation
+                        .eq_ignore_ascii_case(&definition.implementation)
+                        && row.definition.name.to_lowercase() == definition.name.to_lowercase()
+                        && SAME_CLIENT.iter().all(|key| same(&row.definition, key))
+                        && !here.contains(&row.link_id)
+                });
+            if let Some(row) = found {
+                return Ok(Some(row.link_id));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -146,16 +154,12 @@ fn to_row(definition: &Definition<ClientOptions>) -> DownloadClientDefinition {
     }
 }
 
-impl<const MOVIES: bool> ProviderKind for ClientKind<MOVIES> {
+impl<const KIND: u8> ProviderKind for ClientKind<KIND> {
     type Options = ClientOptions;
 
     const PATH: &'static str = "downloadclient";
     const NOUN: &'static str = "download client";
-    const API: ProviderApi = if MOVIES {
-        ProviderApi::V3
-    } else {
-        ProviderApi::V5
-    };
+    const API: ProviderApi = api_of(KIND);
 
     fn implementations() -> Vec<ProviderImplementation> {
         implementations()
@@ -296,20 +300,21 @@ impl<const MOVIES: bool> ProviderKind for ClientKind<MOVIES> {
         Ok(())
     }
 
-    /// A movie copy is tested under Sonarr's setting names (D130), its
+    /// A movie or music copy is tested under Sonarr's setting names (D130), its
     /// failures named back.
     async fn test(_api: &ApiState, definition: &Definition<ClientOptions>) -> Vec<SettingsFailure> {
-        let settings = if MOVIES {
-            series_settings(&definition.settings)
-        } else {
+        let settings = if KIND == LIB_SHOWS {
             definition.settings.clone()
+        } else {
+            series_settings(&definition.settings)
         };
         match DownloadClient::new(
             &definition.implementation,
             &settings,
             definition.options.remove_completed_downloads,
         ) {
-            Ok(client) if MOVIES => movie_failures(client.test().await),
+            Ok(client) if KIND == LIB_MOVIES => movie_failures(client.test().await),
+            Ok(client) if KIND == LIB_MUSIC => music_failures(client.test().await),
             Ok(client) => client.test().await,
             Err(error) => vec![SettingsFailure::new(
                 "",

@@ -8,6 +8,7 @@ mod download_client_error;
 mod download_client_item;
 mod implementation;
 mod movie_settings;
+mod music_settings;
 mod nzb_fetch;
 mod nzbget;
 mod os_path;
@@ -35,6 +36,7 @@ pub use implementation::{DownloadProtocol, Implementation, find_implementation, 
 pub use movie_settings::{
     LIBRARY_SETTINGS, SERIES_ONLY_SETTINGS, is_library_setting, movie_failures, series_settings,
 };
+pub use music_settings::{MUSIC_SETTINGS, music_failures};
 pub use remote_path::{RemotePathMapping, as_directory, remap_remote_to_local};
 pub use torrent_fetch::fetch_torrent;
 pub use torrent_info::{

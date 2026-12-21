@@ -4509,4 +4509,15 @@ owner's choices:
   bulk `PUT`'s 202 (`ProviderApi::V1`). `/api/v1/config/indexer` is the
   shows' shared row, as Lidarr's resource has the same four settings;
   `/api/v1/indexerflag` lists Lidarr's seven flags.
+- **Music download clients (19f2)**: a music copy of a client, linked
+  as D130's, its settings under Lidarr's names (`musicCategory`,
+  `musicImportedCategory`, `musicDirectory`, `recentMusicPriority`,
+  `olderMusicPriority`; Radarr's shape otherwise) and read by the
+  clients under Sonarr's, as the movies' are. Lidarr's categories
+  (`lidarr`, SABnzbd `music`, NZBGet `Music`) and its 14 days for a
+  recent album. `/api/v1/config/downloadclient` is the shows' shared
+  row (Lidarr's resource has no poll interval), and
+  `/api/v1/remotepathmapping` the shared mappings, its `PUT` answering
+  202 as Lidarr's. Found then: a stored music client was read back as
+  the shows'; fixed.
 

@@ -2491,3 +2491,13 @@ D177. Newznab and Torznab for the music library: Lidarr's
 `/api/v1/indexerflag` and `/api/v1/config/indexer`. Linked saves push
 only the shared settings the saved copy has. Tests: `api_v1`'s
 `music_indexers_are_lidarrs_and_linked_to_the_other_copies`.
+
+## 2026-12-21: 19f2, music download clients
+D177. `denkeeper-download::music_settings`: Lidarr's names, categories
+and priority help for every client; `MusicDownloadClients` serves
+`/api/v1/downloadclient`, linked to the shows' and movies' copies;
+`/api/v1/config/downloadclient` and `/api/v1/remotepathmapping` over
+the shared rows; grabs read a music client's settings under Sonarr's
+names. A music client row was read back with the shows' library;
+fixed. Tests: `music_settings`' unit tests, `api_v1`'s
+`music_download_clients_are_lidarrs_and_linked_to_the_other_copies`.
