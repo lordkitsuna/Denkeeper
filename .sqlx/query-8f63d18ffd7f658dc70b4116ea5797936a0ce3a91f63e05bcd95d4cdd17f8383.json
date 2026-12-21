@@ -1,0 +1,141 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT p.id, p.enable_usenet, p.enable_torrent, p.preferred_protocol, p.usenet_delay,\n               p.torrent_delay, p.sort_order AS \"order\", p.bypass_if_highest_quality,\n               p.bypass_if_above_custom_format_score, p.minimum_custom_format_score,\n               array(SELECT t.tag_id FROM music_delay_profile_tags t\n                     WHERE t.delay_profile_id = p.id ORDER BY t.tag_id) AS \"tags!\"\n        FROM music_delay_profiles p ORDER BY p.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_delay_profiles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "enable_usenet",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "music_delay_profiles",
+            "name": "enable_usenet"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "enable_torrent",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "music_delay_profiles",
+            "name": "enable_torrent"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "preferred_protocol",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_delay_profiles",
+            "name": "preferred_protocol"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "usenet_delay",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_delay_profiles",
+            "name": "usenet_delay"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "torrent_delay",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_delay_profiles",
+            "name": "torrent_delay"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "order",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_delay_profiles",
+            "name": "sort_order"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "bypass_if_highest_quality",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "music_delay_profiles",
+            "name": "bypass_if_highest_quality"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "bypass_if_above_custom_format_score",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "music_delay_profiles",
+            "name": "bypass_if_above_custom_format_score"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "minimum_custom_format_score",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_delay_profiles",
+            "name": "minimum_custom_format_score"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "tags!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "8f63d18ffd7f658dc70b4116ea5797936a0ce3a91f63e05bcd95d4cdd17f8383"
+}

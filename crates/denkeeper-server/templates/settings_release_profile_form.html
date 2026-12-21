@@ -8,10 +8,10 @@
     {% endif %}
     <input type="hidden" name="id" value="{{ id }}">
     <div class="form-page">
-      <div class="field">
+      {% if named %}<div class="field">
         <label for="name">Name</label>
         <input id="name" type="text" name="name" value="{{ name }}">
-      </div>
+      </div>{% endif %}
       <label class="checkbox"><input type="checkbox" name="enabled" value="on"{% if enabled %} checked{% endif %}> Enable Profile</label>
       <div class="field">
         <label for="required">Must Contain</label>
@@ -50,7 +50,7 @@
       <div class="field">
         <label for="tags">Tags</label>
         <input id="tags" type="text" name="tags" value="{{ tags }}" placeholder="anime, kids">
-        <span class="help">Comma separated; applies to {% if shows %}series{% else %}movies{% endif %} with any of these tags, or every {% if shows %}series{% else %}movie{% endif %} if blank. New labels become tags.</span>
+        <span class="help">Comma separated; applies to {% if shows %}series{% else if named %}movies{% else %}artists{% endif %} with any of these tags, or every {% if shows %}series{% else if named %}movie{% else %}artist{% endif %} if blank. New labels become tags.</span>
       </div>
       {% if shows %}
       <div class="field">

@@ -2435,3 +2435,14 @@ pages; music profiles score the music formats. Tests: Lidarr's flags;
 `api_v1` adds, edits, scores and deletes music formats, apart from the
 shows'; `ui` adds and deletes one through the pages.
 
+## 2026-12-21: 19d3, music delay and release profiles
+D177. Migration 82: `music_delay_profiles` (default id 1) and
+`music_release_profiles` with their tags. `/api/v1/delayprofile` (the
+shared delay routes with the music library's tables; reorder by
+`afterId`) and `/api/v1/releaseprofile` (Lidarr's: no name, its two
+checks). Tags count them in usage and Lidarr's tag details. Settings >
+Music > Profiles lists delay and release profiles; the release form has
+no name for music. Tests: `api_v1` adds, edits, reorders and deletes
+both kinds with the refusals and tag usage; `ui` saves a delay and a
+release profile through the music pages.
+

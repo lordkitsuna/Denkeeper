@@ -349,7 +349,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     status, root folders, tags, qualities; D101),
     `lidarr_routes.rs` (Lidarr's `/api/v1`: status, commands, tags, music
     root folders, qualities, metadata profiles; D177),
-    `music_profile_routes.rs` (editing them; D177), `artist_routes.rs`
+    `music_profile_routes.rs` (editing them; D177),
+    `music_release_profile_routes.rs` (Lidarr's `/api/v1/releaseprofile`;
+    D177; its delay profiles are `delay_profile_routes.rs`'), `artist_routes.rs`
     (Lidarr's `/api/v1/artist`; D177), `album_routes.rs` (its
     `/api/v1/album`, `/api/v1/track` and `/api/v1/search`; D177),
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and
@@ -582,7 +584,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_artist.rs` (artists, their metadata, albums, releases and
     tracks; what a refresh writes), `music_album.rs` (albums as the
     API shows and edits them), `music_root_folder.rs` (music root
-    folders with Lidarr's settings).
+    folders with Lidarr's settings), `music_delay_profile.rs` and
+    `music_release_profile.rs` (Lidarr's delay and release profiles).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

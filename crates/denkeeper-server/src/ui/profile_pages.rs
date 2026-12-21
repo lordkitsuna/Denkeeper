@@ -35,9 +35,14 @@ pub struct Library {
 }
 
 impl Library {
-    /// The movies' library (Radarr's API and wording).
-    pub(crate) fn movies(self) -> bool {
-        self.kind == Kind::Movies
+    /// The shows' library (Sonarr's API and wording).
+    pub(crate) fn shows(self) -> bool {
+        self.kind == Kind::Series
+    }
+
+    /// The music library (Lidarr's API and wording).
+    pub(crate) fn music(self) -> bool {
+        self.kind == Kind::Music
     }
 
     /// Radarr and Lidarr keep sizes on the quality definitions; Sonarr
@@ -122,10 +127,9 @@ fn integer(text: Option<&str>, default: i64) -> i64 {
 struct ProfilesPage {
     frame: PageFrame,
     here: String,
-    /// The shows' page names series in its help, the movies' movies.
+    /// The shows' page names series in its help, the movies' movies and
+    /// the music's artists.
     shows: bool,
-    /// Delay and release profiles are listed too (not yet for music).
-    delays: bool,
     /// Lidarr's page links its metadata profiles.
     music: bool,
     notice: Option<&'static str>,
@@ -202,18 +206,13 @@ async fn profiles_page(
     } else {
         StatusCode::OK
     };
-    let music = library.kind == Kind::Music;
-    let (delay_rows, release_rows) = if music {
-        (Vec::new(), Vec::new())
-    } else {
-        let delay_rows = match crate::ui::delay_profile_pages::delay_rows(ui, &library).await {
-            Ok(rows) => rows,
-            Err(error) => return page_frame::server_error(&error),
-        };
-        match crate::ui::release_profile_pages::release_rows(ui, &library).await {
-            Ok(rows) => (delay_rows, rows),
-            Err(error) => return page_frame::server_error(&error),
-        }
+    let delay_rows = match crate::ui::delay_profile_pages::delay_rows(ui, &library).await {
+        Ok(rows) => rows,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let release_rows = match crate::ui::release_profile_pages::release_rows(ui, &library).await {
+        Ok(rows) => rows,
+        Err(error) => return page_frame::server_error(&error),
     };
     let title = match library.kind {
         Kind::Series => "Profiles",
@@ -225,9 +224,8 @@ async fn profiles_page(
         release_rows,
         frame: PageFrame::new(ui, viewer, title, library.profiles),
         here: format!("{}{}", ui.url_base, library.profiles),
-        shows: library.kind == Kind::Series,
-        delays: !music,
-        music,
+        shows: library.shows(),
+        music: library.music(),
         notice,
         error,
         rows,

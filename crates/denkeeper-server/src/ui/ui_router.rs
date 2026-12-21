@@ -823,6 +823,42 @@ pub fn router(ui: UiState) -> Router {
             "/settings/music/customformats/{id}/delete",
             routing::post(custom_format_pages::delete_music),
         )
+        .route(
+            "/settings/music/profiles/delay/new",
+            routing::get(delay_profile_pages::new_music_delay_profile),
+        )
+        .route(
+            "/settings/music/profiles/delay/save",
+            routing::post(delay_profile_pages::save_music_delay_profile),
+        )
+        .route(
+            "/settings/music/profiles/delay/{id}",
+            routing::get(delay_profile_pages::edit_music_delay_profile),
+        )
+        .route(
+            "/settings/music/profiles/delay/{id}/delete",
+            routing::post(delay_profile_pages::delete_music_delay_profile),
+        )
+        .route(
+            "/settings/music/profiles/delay/{id}/{direction}",
+            routing::post(delay_profile_pages::move_music_delay_profile),
+        )
+        .route(
+            "/settings/music/profiles/release/new",
+            routing::get(release_profile_pages::new_music_release_profile),
+        )
+        .route(
+            "/settings/music/profiles/release/save",
+            routing::post(release_profile_pages::save_music_release_profile),
+        )
+        .route(
+            "/settings/music/profiles/release/{id}",
+            routing::get(release_profile_pages::edit_music_release_profile),
+        )
+        .route(
+            "/settings/music/profiles/release/{id}/delete",
+            routing::post(release_profile_pages::delete_music_release_profile),
+        )
         .route("/system/status", routing::get(system_pages::status))
         .route("/system/tasks", routing::get(system_pages::tasks))
         .route("/system/tasks/run", routing::post(system_pages::run))

@@ -96,6 +96,9 @@ pub struct TagUsage {
     pub auto_tag_ids: Vec<i32>,
     /// Artists with the tag (D177).
     pub artist_ids: Vec<i32>,
+    /// Lidarr's delay and release profiles with the tag (D177).
+    pub music_delay_profile_ids: Vec<i32>,
+    pub music_release_profile_ids: Vec<i32>,
 }
 
 impl TagUsage {
@@ -114,7 +117,9 @@ impl TagUsage {
             && self.movie_release_profile_ids.is_empty()
             && self.movie_import_list_ids.is_empty()
             && self.auto_tag_ids.is_empty()
-            && self.artist_ids.is_empty())
+            && self.artist_ids.is_empty()
+            && self.music_delay_profile_ids.is_empty()
+            && self.music_release_profile_ids.is_empty())
     }
 }
 
@@ -153,7 +158,11 @@ pub async fn tag_usage(pool: &PgPool) -> Result<Vec<TagUsage>, sqlx::Error> {
                array(SELECT auto_tag_id FROM auto_tag_tags x WHERE x.tag_id = t.id
                      ORDER BY 1) AS "auto_tag_ids!",
                array(SELECT artist_id FROM artist_tags x WHERE x.tag_id = t.id
-                     ORDER BY 1) AS "artist_ids!"
+                     ORDER BY 1) AS "artist_ids!",
+               array(SELECT delay_profile_id FROM music_delay_profile_tags x
+                     WHERE x.tag_id = t.id ORDER BY 1) AS "music_delay_profile_ids!",
+               array(SELECT release_profile_id FROM music_release_profile_tags x
+                     WHERE x.tag_id = t.id ORDER BY 1) AS "music_release_profile_ids!"
         FROM tags t ORDER BY t.id
         "#
     )

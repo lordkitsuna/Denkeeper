@@ -25,10 +25,9 @@
   </table>
   </div>
 
-  {% if delays %}
   <section class="settings-section">
     <div class="toolbar"><h2>Delay Profiles</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/delay/new">Add Delay Profile</a></div>
-    <p class="help">The first profile whose tags a {% if shows %}series{% else %}movie{% endif %} has applies; the default applies to the rest.</p>
+    <p class="help">The first profile whose tags a {% if shows %}series{% else if music %}artist{% else %}movie{% endif %} has applies; the default applies to the rest.</p>
     <div class="table-scroll">
     <table class="list">
       <thead><tr><th>Protocol</th><th>Usenet Delay</th><th>Torrent Delay</th><th>Bypass</th><th>Tags</th><th></th></tr></thead>
@@ -54,7 +53,7 @@
 
   <section class="settings-section">
     <div class="toolbar"><h2>Release Profiles</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/release/new">Add Release Profile</a></div>
-    <p class="help">Terms a release must or must not contain, for the {% if shows %}series{% else %}movies{% endif %} with their tags.</p>
+    <p class="help">Terms a release must or must not contain, for the {% if shows %}series{% else if music %}artists{% else %}movies{% endif %} with their tags.</p>
     <div class="table-scroll">
     <table class="list">
       <thead><tr><th>Name</th><th>Must Contain</th><th>Must Not Contain</th><th>Indexers</th><th>Tags</th><th></th></tr></thead>
@@ -75,6 +74,5 @@
     </table>
     </div>
   </section>
-  {% endif %}
 </div>
 {% endblock %}

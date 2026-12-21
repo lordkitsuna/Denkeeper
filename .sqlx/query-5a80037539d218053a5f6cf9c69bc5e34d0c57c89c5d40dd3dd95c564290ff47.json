@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE music_release_profiles\n        SET enabled = $2, required = $3, ignored = $4, indexer_id = $5\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Bool",
+        "TextArray",
+        "TextArray",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5a80037539d218053a5f6cf9c69bc5e34d0c57c89c5d40dd3dd95c564290ff47"
+}

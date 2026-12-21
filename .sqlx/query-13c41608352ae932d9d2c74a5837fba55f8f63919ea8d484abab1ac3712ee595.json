@@ -1,0 +1,81 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT p.id, p.enabled, p.required, p.ignored, p.indexer_id,\n               array(SELECT t.tag_id FROM music_release_profile_tags t\n                     WHERE t.release_profile_id = p.id ORDER BY t.tag_id) AS \"tags!\"\n        FROM music_release_profiles p ORDER BY p.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_release_profiles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "music_release_profiles",
+            "name": "enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "required",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "music_release_profiles",
+            "name": "required"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "ignored",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "music_release_profiles",
+            "name": "ignored"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "indexer_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_release_profiles",
+            "name": "indexer_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "tags!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "13c41608352ae932d9d2c74a5837fba55f8f63919ea8d484abab1ac3712ee595"
+}

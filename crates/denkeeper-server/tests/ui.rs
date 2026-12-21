@@ -6399,7 +6399,10 @@ async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool)
     assert_eq!(list.status, StatusCode::OK, "{}", list.body);
     assert!(list.body.contains("<h1>Music Profiles</h1>"));
     assert!(list.body.contains("Lossless"));
-    assert!(!list.body.contains("Delay Profiles"));
+    assert!(
+        list.body
+            .contains(r#"href="/settings/music/profiles/delay/1""#)
+    );
     let form = signed_in(&app, "GET", "/settings/music/profiles/1", &cookie, None).await;
     assert_eq!(form.status, StatusCode::OK);
     assert!(form.body.contains("FLAC"));
@@ -6460,6 +6463,71 @@ async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool)
         removed.location.as_deref(),
         Some("/settings/music/profiles?notice=deleted")
     );
+
+    // Delay and release profiles: the music library's own.
+    let saved = signed_in(&app, "POST", "/settings/music/profiles/delay/save", &cookie,
+        Some("id=0&enableTorrent=on&preferredProtocol=torrent&usenetDelay=0&torrentDelay=45&minimumCustomFormatScore=0&tags=vinyl")).await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/music/profiles?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let delays = api_json(&app, "/api/v1/delayprofile").await;
+    assert_eq!(delays[1]["torrentDelay"], 45);
+    assert_eq!(
+        api_json(&app, "/api/v3/delayprofile")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let form = signed_in(
+        &app,
+        "GET",
+        "/settings/music/profiles/release/new",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(form.status, StatusCode::OK, "{}", form.body);
+    assert!(
+        !form.body.contains(r#"name="name""#),
+        "Lidarr's have no name"
+    );
+    assert!(form.body.contains("artists with any of these tags"));
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/music/profiles/release/save",
+        &cookie,
+        Some("id=0&enabled=on&required=flac&ignored=mp3&indexerId=0&tags=vinyl"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/music/profiles?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let releases = api_json(&app, "/api/v1/releaseprofile").await;
+    assert_eq!(releases[0]["required"], json!(["flac"]));
+    assert_eq!(releases[0]["tags"], delays[1]["tags"]);
+    let release = releases[0]["id"].as_i64().unwrap();
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/music/profiles/release/{release}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/settings/music/profiles?notice=deleted")
+    );
+    assert_eq!(api_json(&app, "/api/v1/releaseprofile").await, json!([]));
 
     // Quality titles and sizes, in kilobits a second.
     let quality = signed_in(&app, "GET", "/settings/music/quality", &cookie, None).await;

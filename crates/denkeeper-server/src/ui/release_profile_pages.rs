@@ -4,7 +4,9 @@
 //! line; tags are typed as labels, as on the delay profile form. The
 //! movies' (D105) are Radarr's on `/settings/movies/profiles` through
 //! `/api/v3/releaseprofile`: one indexer, no air date rules, no excluded
-//! tags. Both pick from the one indexer list until 17f.
+//! tags. Both pick from the one indexer list until 17f. The music's (D177)
+//! are Lidarr's on `/settings/music/profiles` through `/api/v1`: the
+//! movies' form without a name, any indexer until music has its own.
 
 use std::collections::HashMap;
 
@@ -21,7 +23,7 @@ use crate::ui::api_client::ApiCallError;
 use crate::ui::delay_profile_pages::{field, number, posted, tag_ids_for, tag_labels};
 use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};
-use crate::ui::profile_pages::{Library, MOVIES, SHOWS};
+use crate::ui::profile_pages::{Library, MOVIES, MUSIC, SHOWS};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
@@ -63,7 +65,15 @@ fn labels_of(value: &Value, labels: &HashMap<i64, String>) -> Vec<String> {
         .collect()
 }
 
-async fn indexer_names(ui: &UiState) -> Result<Vec<(i64, String)>, ApiCallError> {
+/// The indexers a profile may name; none for music until its indexers
+/// (19f), so a music profile takes any.
+async fn indexer_names(
+    ui: &UiState,
+    library: &Library,
+) -> Result<Vec<(i64, String)>, ApiCallError> {
+    if library.music() {
+        return Ok(Vec::new());
+    }
     let indexers: Vec<Value> = ui.api().get("/api/v5/indexer").await?;
     Ok(indexers
         .iter()
@@ -99,7 +109,7 @@ pub async fn release_rows(
         .get(&format!("{}/releaseprofile", library.api))
         .await?;
     let labels = tag_labels(ui).await?;
-    let indexers = indexer_names(ui).await?;
+    let indexers = indexer_names(ui, library).await?;
     Ok(profiles
         .iter()
         .map(|profile| {
@@ -146,6 +156,8 @@ struct ReleaseFormPage {
     /// The shows' form; the movies' has one indexer and no air date or
     /// season pack rules or excluded tags.
     shows: bool,
+    /// Lidarr's profiles have no name.
+    named: bool,
     back: String,
     action: String,
     id: i64,
@@ -199,7 +211,7 @@ async fn form(
         format!("{}/release/new", library.profiles)
     };
     let chosen = chosen_indexers(profile);
-    let indexers = match indexer_names(ui).await {
+    let indexers = match indexer_names(ui, library).await {
         Ok(indexers) => indexers,
         Err(error) => return page_frame::server_error(&error),
     };
@@ -214,7 +226,8 @@ async fn form(
             },
             &path,
         ),
-        shows: !library.movies(),
+        shows: library.shows(),
+        named: !library.music(),
         back: format!("{}{}", ui.url_base, library.profiles),
         action: format!("{}{}/release/save", ui.url_base, library.profiles),
         id,
@@ -251,7 +264,7 @@ async fn new_in(ui: &UiState, viewer: &Viewer, library: &Library) -> Response {
         excluded: String::new(),
     };
     let mut blank = blank_profile();
-    if library.movies() {
+    if !library.shows() {
         blank = json!({"id": 0, "name": null, "enabled": true, "required": [], "ignored": [],
             "indexerId": 0, "tags": []});
     }
@@ -272,6 +285,14 @@ pub async fn new_movie_release_profile(
     new_in(&ui, &viewer, &MOVIES).await
 }
 
+/// `GET /settings/music/profiles/release/new`.
+pub async fn new_music_release_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+) -> Response {
+    new_in(&ui, &viewer, &MUSIC).await
+}
+
 pub async fn edit_release_profile(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
@@ -286,6 +307,15 @@ pub async fn edit_movie_release_profile(
     Path(id): Path<i32>,
 ) -> Response {
     edit_in(&ui, &viewer, &MOVIES, id).await
+}
+
+/// `GET /settings/music/profiles/release/{id}`.
+pub async fn edit_music_release_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<i32>,
+) -> Response {
+    edit_in(&ui, &viewer, &MUSIC, id).await
 }
 
 async fn edit_in(ui: &UiState, viewer: &Viewer, library: &Library, id: i32) -> Response {
@@ -342,6 +372,16 @@ pub async fn save_movie_release_profile(
     save_in(&ui, &viewer, &client, &MOVIES, &body).await
 }
 
+/// `POST /settings/music/profiles/release/save`.
+pub async fn save_music_release_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    save_in(&ui, &viewer, &client, &MUSIC, &body).await
+}
+
 async fn save_in(
     ui: &UiState,
     viewer: &Viewer,
@@ -370,7 +410,7 @@ async fn save_in(
         "tags": [],
         "excludedTags": []
     });
-    if library.movies() {
+    if !library.shows() {
         profile = json!({
             "id": id,
             "name": profile["name"],
@@ -392,7 +432,7 @@ async fn save_in(
         Err(messages) => return form(ui, viewer, library, &profile, typed, messages).await,
     };
     profile["tags"] = Value::Array(tag_ids);
-    if !library.movies() {
+    if library.shows() {
         let excluded_ids = match tag_ids_for(ui, client, &typed.excluded).await {
             Ok(ids) => ids,
             Err(messages) => return form(ui, viewer, library, &profile, typed, messages).await,
@@ -452,4 +492,13 @@ pub async fn delete_movie_release_profile(
     Path(id): Path<i32>,
 ) -> Response {
     delete_in(&ui, &client, &MOVIES, id).await
+}
+
+/// `POST /settings/music/profiles/release/{id}/delete`.
+pub async fn delete_music_release_profile(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i32>,
+) -> Response {
+    delete_in(&ui, &client, &MUSIC, id).await
 }

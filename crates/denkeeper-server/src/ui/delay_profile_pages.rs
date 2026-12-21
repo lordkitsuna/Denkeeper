@@ -1,6 +1,7 @@
 //! Delay profiles on `/settings/profiles` (D38), through
 //! `/api/v5/delayprofile` and `/api/v5/tag`, and the movies' on
-//! `/settings/movies/profiles` through `/api/v3/delayprofile` (D105). Upstream:
+//! `/settings/movies/profiles` through `/api/v3/delayprofile` (D105), and
+//! the music's on `/settings/music/profiles` through Lidarr's (D177). Upstream:
 //! `frontend/src/Settings/Profiles/Delay`. Tags are typed as labels; a
 //! new label becomes a tag when the profile is saved.
 
@@ -18,7 +19,7 @@ use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};
-use crate::ui::profile_pages::{Library, MOVIES, SHOWS};
+use crate::ui::profile_pages::{Library, MOVIES, MUSIC, SHOWS};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
@@ -256,6 +257,22 @@ pub async fn new_movie_delay_profile(
     .await
 }
 
+/// `GET /settings/music/profiles/delay/new`.
+pub async fn new_music_delay_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+) -> Response {
+    form(
+        &ui,
+        &viewer,
+        &MUSIC,
+        &blank_profile(),
+        String::new(),
+        Vec::new(),
+    )
+    .await
+}
+
 pub async fn edit_delay_profile(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
@@ -270,6 +287,15 @@ pub async fn edit_movie_delay_profile(
     Path(id): Path<i32>,
 ) -> Response {
     edit_in(&ui, &viewer, &MOVIES, id).await
+}
+
+/// `GET /settings/music/profiles/delay/{id}`.
+pub async fn edit_music_delay_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<i32>,
+) -> Response {
+    edit_in(&ui, &viewer, &MUSIC, id).await
 }
 
 async fn edit_in(ui: &UiState, viewer: &Viewer, library: &Library, id: i32) -> Response {
@@ -372,6 +398,16 @@ pub async fn save_movie_delay_profile(
     save_in(&ui, &viewer, &client, &MOVIES, &body).await
 }
 
+/// `POST /settings/music/profiles/delay/save`.
+pub async fn save_music_delay_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    save_in(&ui, &viewer, &client, &MUSIC, &body).await
+}
+
 async fn save_in(
     ui: &UiState,
     viewer: &Viewer,
@@ -464,6 +500,15 @@ pub async fn delete_movie_delay_profile(
     delete_in(&ui, &client, &MOVIES, id).await
 }
 
+/// `POST /settings/music/profiles/delay/{id}/delete`.
+pub async fn delete_music_delay_profile(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i32>,
+) -> Response {
+    delete_in(&ui, &client, &MUSIC, id).await
+}
+
 /// `POST /settings/profiles/delay/{id}/up` and `/down`: upstream's reorder,
 /// one place at a time.
 pub async fn move_delay_profile(
@@ -481,6 +526,15 @@ pub async fn move_movie_delay_profile(
     Path((id, direction)): Path<(i64, String)>,
 ) -> Response {
     move_in(&ui, &client, &MOVIES, id, &direction).await
+}
+
+/// `POST /settings/music/profiles/delay/{id}/up` and `/down`.
+pub async fn move_music_delay_profile(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path((id, direction)): Path<(i64, String)>,
+) -> Response {
+    move_in(&ui, &client, &MUSIC, id, &direction).await
 }
 
 async fn move_in(

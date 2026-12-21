@@ -1,5 +1,6 @@
 //! `/api/v5/delayprofile` (upstream's v5 `DelayProfileController`; D38),
-//! and Radarr's `/api/v3/delayprofile` on the movies' own (D105).
+//! Radarr's `/api/v3/delayprofile` on the movies' own (D105), and Lidarr's
+//! `/api/v1/delayprofile` on the music library's (D177).
 
 use axum::Json;
 use axum::body::Bytes;
@@ -7,8 +8,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use denkeeper_api::{DelayProfileRequest, DelayProfileResource, ValidationFailure};
-use denkeeper_db::movies;
 use denkeeper_db::profiles::{self, DEFAULT_DELAY_PROFILE, DelayProfile, SaveDelayProfileError};
+use denkeeper_db::{movies, music};
 use denkeeper_profiles::Library::{self, Movies, Music, Series};
 use serde::Deserialize;
 use serde_json::json;
@@ -21,8 +22,7 @@ async fn all(api: &ApiState, library: Library) -> Result<Vec<DelayProfile>, ApiE
     Ok(match library {
         Series => profiles::delay_profiles(&api.pool).await?,
         Movies => movies::movie_delay_profiles(&api.pool).await?,
-        // Music's delay profiles come with 19d3 (D177).
-        Music => Vec::new(),
+        Music => music::music_delay_profiles(&api.pool).await?,
     })
 }
 
@@ -30,7 +30,7 @@ async fn one(api: &ApiState, library: Library, id: i32) -> Result<Option<DelayPr
     Ok(match library {
         Series => profiles::delay_profile(&api.pool, id).await?,
         Movies => movies::movie_delay_profile(&api.pool, id).await?,
-        Music => None,
+        Music => music::music_delay_profile(&api.pool, id).await?,
     })
 }
 
@@ -207,7 +207,7 @@ async fn create_in(
     let id = match library {
         Series => profiles::insert_delay_profile(&api.pool, &profile).await,
         Movies => movies::insert_movie_delay_profile(&api.pool, &profile).await,
-        Music => return Err(ApiError::NotFound),
+        Music => music::insert_music_delay_profile(&api.pool, &profile).await,
     }
     .map_err(save_error)?;
     let location = format!("{}{}/delayprofile/{id}", api.url_base, api_path(library));
@@ -248,7 +248,7 @@ async fn update_in(
     let updated = match library {
         Series => profiles::update_delay_profile(&api.pool, &profile).await,
         Movies => movies::update_movie_delay_profile(&api.pool, &profile).await,
-        Music => return Err(ApiError::NotFound),
+        Music => music::update_music_delay_profile(&api.pool, &profile).await,
     }
     .map_err(save_error)?;
     if !updated {
@@ -322,7 +322,7 @@ async fn reorder_in(
     let all = match library {
         Series => profiles::reorder_delay_profiles(&api.pool, id, after).await?,
         Movies => movies::reorder_movie_delay_profiles(&api.pool, id, after).await?,
-        Music => return Err(ApiError::NotFound),
+        Music => music::reorder_music_delay_profiles(&api.pool, id, after).await?,
     };
     Ok(Json(all.iter().map(resource).collect()))
 }
@@ -343,4 +343,62 @@ pub async fn reorder_movie(
     Query(query): Query<ReorderQuery>,
 ) -> Result<Json<Vec<DelayProfileResource>>, ApiError> {
     reorder_in(&api, Movies, id, query.after).await
+}
+
+// ---- Lidarr's `/api/v1/delayprofile` (D177) ----
+
+pub async fn list_music(
+    State(api): State<ApiState>,
+) -> Result<Json<Vec<DelayProfileResource>>, ApiError> {
+    list_in(&api, Music).await
+}
+
+pub async fn get_music(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<DelayProfileResource>, ApiError> {
+    Ok(Json(stored(&api, Music, id).await?))
+}
+
+pub async fn create_music(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    create_in(&api, Music, &headers, &body).await
+}
+
+pub async fn update_music(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    update_in(&api, Music, id, &headers, &body).await
+}
+
+/// 200, as Lidarr; the default profile can't go (405).
+pub async fn delete_music(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<StatusCode, ApiError> {
+    refuse_default(id)?;
+    music::delete_music_delay_profile(&api.pool, id).await?;
+    Ok(StatusCode::OK)
+}
+
+/// Lidarr names the query `afterId`; `after`, as the others, is taken
+/// too (the shared pages send it).
+#[derive(Debug, Deserialize)]
+pub struct MusicReorderQuery {
+    #[serde(rename = "afterId", alias = "after")]
+    after: Option<i32>,
+}
+
+pub async fn reorder_music(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    Query(query): Query<MusicReorderQuery>,
+) -> Result<Json<Vec<DelayProfileResource>>, ApiError> {
+    reorder_in(&api, Music, id, query.after).await
 }

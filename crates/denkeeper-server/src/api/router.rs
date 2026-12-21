@@ -24,11 +24,12 @@ use crate::api::{
     movie_file_routes, movie_history_routes, movie_list_config_routes, movie_manual_import_routes,
     movie_naming_routes, movie_parse_routes, movie_queue_routes, movie_release_profile_routes,
     movie_release_push, movie_release_routes, movie_rename_routes, movie_routes,
-    movie_settings_routes, movie_title_routes, music_profile_routes, naming_routes, parse_routes,
-    provider_routes, quality_routes, queue_routes, radarr_routes, release_profile_routes,
-    release_push, release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
-    season_pass_routes, series_add, series_edit, series_editor_routes, series_routes,
-    system_routes, tag_routes, ui_settings_routes, wanted_routes,
+    movie_settings_routes, movie_title_routes, music_profile_routes, music_release_profile_routes,
+    naming_routes, parse_routes, provider_routes, quality_routes, queue_routes, radarr_routes,
+    release_profile_routes, release_push, release_routes, remote_path_mapping_routes,
+    rename_routes, root_folder_routes, season_pass_routes, series_add, series_edit,
+    series_editor_routes, series_routes, system_routes, tag_routes, ui_settings_routes,
+    wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -496,6 +497,31 @@ fn radarr_router() -> Router<ApiState> {
             routing::get(movie_release_profile_routes::get)
                 .put(movie_release_profile_routes::update)
                 .delete(movie_release_profile_routes::delete),
+        )
+        .route(
+            "/api/v1/delayprofile",
+            routing::get(delay_profile_routes::list_music).post(delay_profile_routes::create_music),
+        )
+        .route(
+            "/api/v1/delayprofile/reorder/{id}",
+            routing::put(delay_profile_routes::reorder_music),
+        )
+        .route(
+            "/api/v1/delayprofile/{id}",
+            routing::get(delay_profile_routes::get_music)
+                .put(delay_profile_routes::update_music)
+                .delete(delay_profile_routes::delete_music),
+        )
+        .route(
+            "/api/v1/releaseprofile",
+            routing::get(music_release_profile_routes::list)
+                .post(music_release_profile_routes::create),
+        )
+        .route(
+            "/api/v1/releaseprofile/{id}",
+            routing::get(music_release_profile_routes::get)
+                .put(music_release_profile_routes::update)
+                .delete(music_release_profile_routes::delete),
         )
         .route(
             "/api/v1/customformat",

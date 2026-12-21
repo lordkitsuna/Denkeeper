@@ -4444,4 +4444,21 @@ owner's choices:
   Music profiles score every music format (scores live in
   `music_quality_profile_format_items`, deleted with the format).
   Matching music releases against them comes with the music search.
+- **Music delay and release profiles (19d3)**: own tables (migration
+  82), as the movies' (D105): the music library's default delay profile
+  is id 1, and a tag picks one delay profile in each library.
+  `/api/v1/delayprofile` is the shared delay code, answering `DELETE`
+  with 200; Lidarr's reorder query is `afterId` (`after`, as the others,
+  is taken too). Lidarr's develop code at the reference commit has moved
+  delay profiles to a `name` and a list of protocol `items`, but its
+  `openapi.json` (vendored) still documents the flat shape the shows'
+  and movies' use; Denkeeper follows the spec. `/api/v1/releaseprofile`
+  is Lidarr's: no name, terms as lists (a comma-separated string is
+  taken too), one indexer (0 for any, checked against the music
+  library's when enabled), and only Lidarr's two checks ("Either 'Must
+  contain' or 'Must not contain' is required", "Indexer does not
+  exist"). Tags count both (`delayProfileIds`, `restrictionIds` in
+  Lidarr's tag details) and stay while used. Settings > Music > Profiles
+  lists them through the shared pages; the release form has no name
+  and offers any indexer until music has its own (19f).
 

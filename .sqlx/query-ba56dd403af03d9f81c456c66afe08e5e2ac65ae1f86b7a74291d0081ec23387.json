@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE music_delay_profiles\n        SET enable_usenet = $2, enable_torrent = $3, preferred_protocol = $4, usenet_delay = $5,\n            torrent_delay = $6, bypass_if_highest_quality = $7,\n            bypass_if_above_custom_format_score = $8, minimum_custom_format_score = $9\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Bool",
+        "Bool",
+        "Text",
+        "Int4",
+        "Int4",
+        "Bool",
+        "Bool",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ba56dd403af03d9f81c456c66afe08e5e2ac65ae1f86b7a74291d0081ec23387"
+}

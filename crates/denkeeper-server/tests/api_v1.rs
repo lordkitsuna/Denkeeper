@@ -94,6 +94,17 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/customformat/schema"),
     ("put", "/api/v1/customformat/bulk"),
     ("delete", "/api/v1/customformat/bulk"),
+    ("get", "/api/v1/delayprofile"),
+    ("post", "/api/v1/delayprofile"),
+    ("get", "/api/v1/delayprofile/{id}"),
+    ("put", "/api/v1/delayprofile/{id}"),
+    ("delete", "/api/v1/delayprofile/{id}"),
+    ("put", "/api/v1/delayprofile/reorder/{id}"),
+    ("get", "/api/v1/releaseprofile"),
+    ("post", "/api/v1/releaseprofile"),
+    ("get", "/api/v1/releaseprofile/{id}"),
+    ("put", "/api/v1/releaseprofile/{id}"),
+    ("delete", "/api/v1/releaseprofile/{id}"),
 ];
 
 struct Spec {
@@ -842,6 +853,226 @@ async fn music_custom_formats_are_lidarrs_and_scored_by_music_profiles(pool: PgP
     assert_eq!(gone.body, json!({}));
     let list = send(&app, "GET", "/api/v1/customformat", None).await;
     assert_eq!(list.body, json!([]));
+}
+
+fn delay(tags: Value, usenet_delay: i64) -> Value {
+    json!({
+        "enableUsenet": true, "enableTorrent": true, "preferredProtocol": "torrent",
+        "usenetDelay": usenet_delay, "torrentDelay": 0, "bypassIfHighestQuality": false,
+        "bypassIfAboveCustomFormatScore": false, "minimumCustomFormatScore": 0, "tags": tags,
+    })
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_delay_and_release_profiles_are_the_music_librarys(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool);
+    let tag = |label: &'static str| {
+        let app = app.clone();
+        async move {
+            send(&app, "POST", "/api/v1/tag", Some(json!({"label": label})))
+                .await
+                .body["id"]
+                .clone()
+        }
+    };
+    let (lossless, vinyl) = (tag("lossless").await, tag("vinyl").await);
+
+    // Delay profiles: the music library's own default, then one per tag.
+    let list = send(&app, "GET", "/api/v1/delayprofile", None).await;
+    spec.check("get", "/api/v1/delayprofile", list.status, &list.body);
+    assert_eq!(list.body.as_array().unwrap().len(), 1);
+    let untagged = send(
+        &app,
+        "POST",
+        "/api/v1/delayprofile",
+        Some(delay(json!([]), 60)),
+    )
+    .await;
+    assert_eq!(untagged.status, StatusCode::BAD_REQUEST);
+    let created = send(
+        &app,
+        "POST",
+        "/api/v1/delayprofile",
+        Some(delay(json!([lossless]), 60)),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v1/delayprofile",
+        created.status,
+        &created.body,
+    );
+    let first = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        created.location.as_deref(),
+        Some(format!("/api/v1/delayprofile/{first}").as_str())
+    );
+    let taken = send(
+        &app,
+        "POST",
+        "/api/v1/delayprofile",
+        Some(delay(json!([lossless]), 30)),
+    )
+    .await;
+    assert_eq!(taken.status, StatusCode::BAD_REQUEST, "one profile a tag");
+    let movies = send(
+        &app,
+        "POST",
+        "/api/v3/delayprofile",
+        Some(delay(json!([lossless]), 30)),
+    )
+    .await;
+    assert_eq!(movies.status, StatusCode::CREATED, "the movies' are apart");
+    let second = send(
+        &app,
+        "POST",
+        "/api/v1/delayprofile",
+        Some(delay(json!([vinyl]), 120)),
+    )
+    .await
+    .body["id"]
+        .as_i64()
+        .unwrap();
+    let edited = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/delayprofile/{first}"),
+        Some(delay(json!([lossless]), 90)),
+    )
+    .await;
+    assert_eq!(edited.status, StatusCode::ACCEPTED, "{}", edited.body);
+    spec.check(
+        "put",
+        "/api/v1/delayprofile/{id}",
+        edited.status,
+        &edited.body,
+    );
+    assert_eq!(edited.body["usenetDelay"], 90);
+    let got = send(&app, "GET", &format!("/api/v1/delayprofile/{first}"), None).await;
+    spec.check("get", "/api/v1/delayprofile/{id}", got.status, &got.body);
+    // Lidarr's query is `afterId`; none moves to the top.
+    let moved = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/delayprofile/reorder/{second}"),
+        None,
+    )
+    .await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
+    let order = |body: &Value, id: i64| {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .find(|profile| profile["id"] == id)
+            .unwrap()["order"]
+            .as_i64()
+            .unwrap()
+    };
+    assert!(order(&moved.body, second) < order(&moved.body, first));
+    let moved = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/delayprofile/reorder/{second}?afterId={first}"),
+        None,
+    )
+    .await;
+    assert!(order(&moved.body, second) > order(&moved.body, first));
+    let default = send(&app, "DELETE", "/api/v1/delayprofile/1", None).await;
+    assert_eq!(default.status, StatusCode::METHOD_NOT_ALLOWED);
+
+    // Release profiles: Lidarr's, without a name.
+    let empty = send(
+        &app,
+        "POST",
+        "/api/v1/releaseprofile",
+        Some(json!({"enabled": true, "required": [], "ignored": [], "indexerId": 0, "tags": []})),
+    )
+    .await;
+    assert_eq!(
+        messages(&empty.body),
+        ["Either 'Must contain' or 'Must not contain' is required"]
+    );
+    let unknown = send(
+        &app,
+        "POST",
+        "/api/v1/releaseprofile",
+        Some(
+            json!({"enabled": true, "required": ["flac"], "ignored": [], "indexerId": 99,
+                    "tags": []}),
+        ),
+    )
+    .await;
+    assert_eq!(messages(&unknown.body), ["Indexer does not exist"]);
+    let release = send(
+        &app,
+        "POST",
+        "/api/v1/releaseprofile",
+        Some(
+            json!({"enabled": true, "required": ["flac"], "ignored": ["mp3"], "indexerId": 0,
+                    "tags": [vinyl]}),
+        ),
+    )
+    .await;
+    assert_eq!(release.status, StatusCode::CREATED, "{}", release.body);
+    spec.check(
+        "post",
+        "/api/v1/releaseprofile",
+        release.status,
+        &release.body,
+    );
+    let release_id = release.body["id"].as_i64().unwrap();
+    let edited = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/releaseprofile/{release_id}"),
+        Some(
+            json!({"id": release_id, "enabled": false, "required": ["flac", "24bit"],
+                    "ignored": [], "indexerId": 0, "tags": [vinyl]}),
+        ),
+    )
+    .await;
+    assert_eq!(edited.status, StatusCode::ACCEPTED, "{}", edited.body);
+    spec.check(
+        "put",
+        "/api/v1/releaseprofile/{id}",
+        edited.status,
+        &edited.body,
+    );
+    let list = send(&app, "GET", "/api/v1/releaseprofile", None).await;
+    spec.check("get", "/api/v1/releaseprofile", list.status, &list.body);
+    assert_eq!(list.body[0]["required"], json!(["flac", "24bit"]));
+    let one = send(
+        &app,
+        "GET",
+        &format!("/api/v1/releaseprofile/{release_id}"),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v1/releaseprofile/{id}", one.status, &one.body);
+    assert_eq!(
+        send(&app, "GET", "/api/v3/releaseprofile", None).await.body,
+        json!([])
+    );
+
+    // Tags count them, and stay while they're used.
+    let details = send(&app, "GET", &format!("/api/v1/tag/detail/{vinyl}"), None).await;
+    assert_eq!(details.body["delayProfileIds"], json!([second]));
+    assert_eq!(details.body["restrictionIds"], json!([release_id]));
+    let kept = send(&app, "DELETE", &format!("/api/v1/tag/{vinyl}"), None).await;
+    assert_eq!(kept.status, StatusCode::CONFLICT);
+    for path in [
+        format!("/api/v1/releaseprofile/{release_id}"),
+        format!("/api/v1/delayprofile/{second}"),
+    ] {
+        assert_eq!(
+            send(&app, "DELETE", &path, None).await.status,
+            StatusCode::OK
+        );
+    }
+    let gone = send(&app, "DELETE", &format!("/api/v1/tag/{vinyl}"), None).await;
+    assert_eq!(gone.status, StatusCode::OK);
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

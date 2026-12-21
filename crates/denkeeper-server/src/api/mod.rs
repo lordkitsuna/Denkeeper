@@ -63,6 +63,7 @@ pub(crate) mod movie_routes;
 mod movie_settings_routes;
 mod movie_title_routes;
 mod music_profile_routes;
+mod music_release_profile_routes;
 mod naming_routes;
 mod parse_routes;
 mod provider_routes;

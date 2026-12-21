@@ -123,13 +123,15 @@ pub async fn delete_tag(state: State<ApiState>, id: Path<i32>) -> Result<StatusC
     Ok(StatusCode::OK)
 }
 
-/// Lidarr's `TagDetailsResource`; the music library's other kinds come
-/// with it (19g, 19i).
+/// Lidarr's `TagDetailsResource` (its release profiles are
+/// `restrictionIds`); the music library's other kinds come with it (19g,
+/// 19i).
 fn tag_details(usage: &library::TagUsage) -> Value {
     json!({
         "id": usage.id, "label": usage.label,
-        "delayProfileIds": [], "importListIds": [], "notificationIds": [],
-        "restrictionIds": [], "indexerIds": [], "downloadClientIds": [],
+        "delayProfileIds": usage.music_delay_profile_ids, "importListIds": [],
+        "notificationIds": [], "restrictionIds": usage.music_release_profile_ids,
+        "indexerIds": [], "downloadClientIds": [],
         "autoTagIds": [], "artistIds": usage.artist_ids,
     })
 }

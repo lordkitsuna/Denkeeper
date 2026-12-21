@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM music_release_profile_tags WHERE release_profile_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "932a39208216aa8b34a94ee1b19a16085af50bdf2a4bec9007697ba8ae73be81"
+}

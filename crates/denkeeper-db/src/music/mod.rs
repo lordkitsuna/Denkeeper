@@ -1,9 +1,12 @@
 //! The music library (D177): Lidarr's quality definitions, quality
-//! profiles and metadata profiles; artists, albums, releases and tracks.
+//! profiles, metadata profiles, delay and release profiles; artists,
+//! albums, releases and tracks.
 
 mod music_album;
 mod music_artist;
+mod music_delay_profile;
 mod music_profile;
+mod music_release_profile;
 mod music_root_folder;
 
 pub use music_album::{
@@ -19,7 +22,10 @@ pub use music_artist::{
     set_albums_monitored, set_artist_images, stored_albums, update_artist, update_artist_metadata,
     upsert_artist_metadata, write_album,
 };
-
+pub use music_delay_profile::{
+    delete_music_delay_profile, insert_music_delay_profile, music_delay_profile,
+    music_delay_profiles, reorder_music_delay_profiles, update_music_delay_profile,
+};
 pub use music_profile::{
     DeleteMusicProfileError, MusicMetadataProfileInput, MusicMetadataProfileRow,
     MusicQualityDefinitionInput, MusicQualityDefinitionRow, MusicQualityProfileInput,
@@ -27,6 +33,10 @@ pub use music_profile::{
     insert_music_metadata_profile, insert_music_quality_profile, music_metadata_profiles,
     music_quality_definitions, music_quality_profiles, update_music_metadata_profile,
     update_music_quality_definitions, update_music_quality_profile,
+};
+pub use music_release_profile::{
+    MusicReleaseProfile, delete_music_release_profile, insert_music_release_profile,
+    music_release_profile, music_release_profiles, update_music_release_profile,
 };
 pub use music_root_folder::{
     MusicRootFolder, MusicRootFolderSettings, artist_paths, delete_music_root_folder,
