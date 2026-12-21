@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 use denkeeper_db::client_settings::{self, IndexerSettings};
+use denkeeper_db::downloads::{self, TrackedDownload};
 use denkeeper_db::indexers::{self, IndexerRow};
 use denkeeper_db::music::{
     self, AlbumMatchRow, ArtistJudgeRow, MusicHistoryRow, MusicQualityDefinitionRow,
@@ -35,12 +36,12 @@ use tokio::task::JoinSet;
 use crate::client_cache;
 use crate::music_search::music_decision::{
     BlockedRelease, MusicContext, MusicDecision, MusicJudge, MusicMatch, MusicSource, decide_music,
-    prioritize_music, unexpected,
+    prioritize_music, recorded_formats, unexpected,
 };
 use crate::music_search::music_grab::music_flag_bits;
 use crate::music_search::music_specs::{
     ImportedAlbumGrab, LastAlbumEvent, MusicAlbumFacts, MusicArtistFacts, MusicDecisionSettings,
-    SearchedMusic,
+    QueuedAlbums, SearchedMusic,
 };
 use crate::search::release_search::{SearchMemos, memos_for};
 use crate::search::release_specs::{FreeSpace, Mode};
@@ -103,9 +104,10 @@ pub fn music_profile(
     )
 }
 
-/// Loads `artist_id`'s judge; `None` when there is no such artist. Track
-/// files, pending and queued releases come with the steps that keep them
-/// (19g3 on, 19h); until then the judge has none.
+/// Loads `artist_id`'s judge; `None` when there is no such artist. Its
+/// queue is the music clients' downloads of the artist (19g4c); track
+/// files and pending releases come with the steps that keep them (19h,
+/// 19g5); until then the judge has none.
 ///
 /// # Errors
 /// The database's; an artist whose profile is gone is `RowNotFound`.
@@ -180,6 +182,27 @@ pub async fn load_artist(
         })
         .collect();
     let history = music::music_history_of(pool, artist_id, None).await?;
+    let mut queued = Vec::new();
+    for download in downloads::music_queue_downloads(pool)
+        .await?
+        .into_iter()
+        .filter(|download| download.artist_id == Some(artist_id))
+    {
+        let release = queued_release(pool, &download).await?;
+        let (_, format_score) = recorded_formats(
+            &profile,
+            &formats,
+            &download.view.title,
+            download.view.total_size,
+            release.indexer_flags,
+        );
+        queued.push(QueuedAlbums {
+            album_ids: download.album_ids.clone(),
+            quality: music_quality_model(&release.quality),
+            format_score,
+            failed_pending: download.state == "failedPending",
+        });
+    }
     let mut judge = MusicJudge {
         artist: MusicArtistFacts {
             id: row.id,
@@ -206,7 +229,7 @@ pub async fn load_artist(
         blocklist,
         delay,
         pending: Vec::new(),
-        queued: Vec::new(),
+        queued,
     };
     let events: Vec<(usize, Option<LastAlbumEvent>, Option<ImportedAlbumGrab>)> = judge
         .albums
@@ -404,6 +427,14 @@ pub async fn search_music(
     tracing::info!(artist = %artist.row.name, indexers = indexers.len(), "searching indexers");
     let memos = memos_for(&indexers);
     let releases = dispatch(pool, &indexers, &criteria, &memos).await;
+    // Lidarr's `UpdateLastSearchTime`, once an indexer was asked.
+    if !indexers.is_empty() {
+        let album_ids: Vec<i32> = searched_albums
+            .iter()
+            .map(|album| album.identity.id)
+            .collect();
+        music::set_album_last_search(pool, &album_ids, Utc::now()).await?;
+    }
     let searched = SearchedMusic {
         artist_id: artist.row.id,
         album_ids: searched_albums
@@ -780,4 +811,40 @@ async fn dispatch(
         }
     }
     releases
+}
+
+/// What a queued music download reads besides the client's view.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct QueuedRelease {
+    /// The title's quality, else the grab's title's (Lidarr's history
+    /// fallback), else Unknown.
+    pub quality: MusicQualityModel,
+    /// The grab's indexer flags, as Lidarr's bits.
+    pub indexer_flags: i32,
+    /// The grab was forced (Lidarr's `downloadForced`).
+    pub forced: bool,
+}
+
+/// The newest grab of `download` and what the queue reads from it.
+///
+/// # Errors
+/// The database's.
+pub(crate) async fn queued_release(
+    pool: &PgPool,
+    download: &TrackedDownload,
+) -> Result<QueuedRelease, sqlx::Error> {
+    let grabs = music::music_grabs_of_download(pool, &download.view.download_id).await?;
+    let grab = grabs.first();
+    let quality = parse_album_title(&download.view.title)
+        .or_else(|| grab.and_then(|grab| parse_album_title(&grab.source_title)))
+        .map_or_else(MusicQualityModel::default, |parsed| parsed.quality);
+    Ok(QueuedRelease {
+        quality,
+        indexer_flags: grab
+            .and_then(|grab| grab.data["indexerFlags"].as_str())
+            .map_or(0, music_flag_bits),
+        forced: grab
+            .and_then(|grab| grab.data["downloadForced"].as_str())
+            .is_some_and(|forced| forced.trim().eq_ignore_ascii_case("true")),
+    })
 }

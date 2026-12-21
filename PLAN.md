@@ -1244,7 +1244,8 @@ naming, profiles, lists). Each part is its own commit, in this order:
   19g2b its decision and ordering (D177), 19g2c the judge loaded and
   interactive search (D177), 19g3a grabbing a release (D177), 19g3b
   history and blocklist routes (D177), 19g4a polling music clients
-  (D177), 19g4b Lidarr's queue reads (D177).
+  (D177), 19g4b Lidarr's queue reads (D177), 19g4c the album and
+  artist search commands (D177).
 - 19h: importing tracks: reading audio tags (`lofty`, pure Rust);
   Lidarr's identification (candidate releases, `DistanceCalculator`,
   the Munkres track mapping, its `IdentificationService` test cases)

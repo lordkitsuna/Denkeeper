@@ -2,7 +2,7 @@
 //! artist with its releases and Lidarr's album statistics, and the
 //! album edits `/api/v1/album` makes.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::PgPool;
 
 /// A release of an album.
@@ -314,4 +314,21 @@ pub async fn track_views(
     )
     .fetch_all(pool)
     .await
+}
+
+/// Lidarr's `UpdateLastSearchTime`: the albums were searched for at
+/// `searched` (at least one indexer was asked).
+pub async fn set_album_last_search(
+    pool: &PgPool,
+    album_ids: &[i32],
+    searched: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE albums SET last_search_time = $2 WHERE id = ANY($1)",
+        album_ids,
+        searched,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
 }

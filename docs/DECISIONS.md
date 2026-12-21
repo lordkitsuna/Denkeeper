@@ -4634,4 +4634,18 @@ owner's choices:
   (`downloadFailedPending`, `downloadFailed`). The quality is the
   title's, else the grab's; `trackHasFileCount` is 0 until tracks are
   imported (19h).
+- **Album and artist searches (19g4c)**: `AlbumSearch` (`albumIds`, each
+  in turn; a missing album fails the command, as Lidarr's `GetAlbum`)
+  and `ArtistSearch` (`artistId`, the monitored albums at once) search,
+  decide and grab as Lidarr's `AlbumSearchService` and
+  `ArtistSearchService`, with its messages. Their criteria never ask for
+  monitored albums only (Lidarr never sets `MonitoredEpisodesOnly`).
+  Lidarr's `ProcessDecisions` grabs best first and skips a release whose
+  albums were grabbed in the run. The music has no pending releases yet
+  (19g5): what a delay holds back, or no client took, is counted and
+  logged, not kept. A search that reached an indexer sets its albums'
+  `last_search_time` (migration 85), as Lidarr's
+  `UpdateLastSearchTime`. The judge's queue is now the music clients'
+  downloads of the artist (Lidarr's `QueueSpecification`), their quality
+  the title's, else the grab's.
 

@@ -271,6 +271,17 @@ pub fn registry(
             }
         },
     );
+    // Lidarr's `AlbumSearchCommand` and `ArtistSearchCommand` (D177).
+    let album_pool = pool.clone();
+    registry.register("AlbumSearch", CommandFlags::default(), move |command| {
+        let pool = album_pool.clone();
+        async move { crate::music_search::music_search_commands::album_search(&pool, &command).await }
+    });
+    let artist_pool = pool.clone();
+    registry.register("ArtistSearch", CommandFlags::default(), move |command| {
+        let pool = artist_pool.clone();
+        async move { crate::music_search::music_search_commands::artist_search(&pool, &command).await }
+    });
     // Upstream's `ClearBlocklistCommand` (D26).
     let clear_pool = pool.clone();
     registry.register("ClearBlocklist", CommandFlags::default(), move |_| {

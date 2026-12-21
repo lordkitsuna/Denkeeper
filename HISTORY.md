@@ -2595,3 +2595,13 @@ filters and sort keys), `/api/v1/queue/status`, `/api/v1/queue/details`;
 `RecordedArtists` shared from the history routes. Tests: the api_v1
 release test reads the polled downloads through all three, checked
 against Lidarr's spec.
+
+## 2026-12-21: 19g4c, the album and artist search commands
+D177. Migration 85 (`albums.last_search_time`), `set_album_last_search`.
+`music_search/music_process.rs` (Lidarr's `ProcessDecisions` without
+pending releases), `music_search/music_search_commands.rs`
+(`AlbumSearch`, `ArtistSearch`, registered in `commands.rs`),
+`queued_release` shared by the judge's queue and the queue routes.
+Tests: the api_v1 release test now sees Second rejected for the queue,
+runs both commands (a grab of First, a missing album's failure) and
+checks the last search time.

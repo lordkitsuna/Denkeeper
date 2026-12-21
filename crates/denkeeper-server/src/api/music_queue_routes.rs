@@ -16,7 +16,7 @@ use denkeeper_api::PagingResource;
 use denkeeper_db::downloads::{self, StatusMessage};
 use denkeeper_db::music::{self, AlbumSelection, AlbumView};
 use denkeeper_parser::music_quality_parser::MusicQualityModel;
-use denkeeper_parser::music_title_parser::{parse_album_title, remove_file_extension};
+use denkeeper_parser::music_title_parser::remove_file_extension;
 use serde_json::{Value, json};
 
 use crate::api::album_routes::{album_resource, without_nulls};
@@ -26,7 +26,7 @@ use crate::api::artist_routes::Covers;
 use crate::api::music_history_routes::RecordedArtists;
 use crate::api::music_release_routes::{quality_json, quality_weight};
 use crate::api::query::Query;
-use crate::music_search::music_grab::music_flag_bits;
+use crate::music_search::music_release_search::{QueuedRelease, queued_release};
 use crate::upstream_hash::hash_int31;
 
 /// One queue item (Lidarr's `Queue`): a download, or one of its albums.
@@ -107,19 +107,11 @@ async fn music_queue(api: &ApiState) -> Result<MusicQueue, ApiError> {
     let mut entries = Vec::with_capacity(downloads.len());
     for row in downloads {
         let artist_id = row.artist_id.filter(|id| artists.knows(*id));
-        let grabs = music::music_grabs_of_download(&api.pool, &row.view.download_id).await?;
-        let grab = grabs.first();
-        // The title's quality, else the grab's (Lidarr's history
-        // fallback), else Unknown.
-        let quality = parse_album_title(&row.view.title)
-            .or_else(|| grab.and_then(|grab| parse_album_title(&grab.source_title)))
-            .map_or_else(MusicQualityModel::default, |parsed| parsed.quality);
-        let indexer_flags = grab
-            .and_then(|grab| grab.data["indexerFlags"].as_str())
-            .map_or(0, music_flag_bits);
-        let download_forced = grab
-            .and_then(|grab| grab.data["downloadForced"].as_str())
-            .is_some_and(|forced| forced.trim().eq_ignore_ascii_case("true"));
+        let QueuedRelease {
+            quality,
+            indexer_flags,
+            forced: download_forced,
+        } = queued_release(&api.pool, &row).await?;
         let mut album_ids: Vec<Option<i32>> = match artist_id {
             Some(artist_id) => row
                 .album_ids

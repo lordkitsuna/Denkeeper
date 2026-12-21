@@ -2631,11 +2631,13 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     indexer.with(|state| {
         state.caps = MUSIC_CAPS.to_owned();
         state.feed = MUSIC_FEED.replace("http://example.invalid", &downloads);
-        state.files.push((
-            "second.nzb".to_owned(),
-            br#"<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file subject="a"/></nzb>"#
-                .to_vec(),
-        ));
+        for name in ["first.nzb", "second.nzb"] {
+            state.files.push((
+                name.to_owned(),
+                br#"<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file subject="a"/></nzb>"#
+                    .to_vec(),
+            ));
+        }
     });
     let settings = json!({"baseUrl": indexer.base_url(), "apiPath": "/api", "apiKey": "music-key",
                           "categories": [3000]});
@@ -3138,7 +3140,8 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     let by_album = send(&app, "GET", "/api/v1/queue/details?albumIds=999", None).await;
     assert_eq!(by_album.body, json!([]));
 
-    // The artist's search: by name alone, both monitored albums wanted.
+    // The artist's search: by name alone, both monitored albums wanted;
+    // Second's FLAC is already in the queue (Lidarr's QueueSpecification).
     let by_artist = send(
         &app,
         "GET",
@@ -3161,13 +3164,64 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         .filter(|r| r["approved"] == true)
         .map(|r| r["title"].as_str().unwrap())
         .collect();
+    assert_eq!(approved, ["Made Up Band - First (2001) [MP3 320]"]);
+    let queued = by_artist
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["title"] == "Made Up Band - Second (2005) [FLAC]")
+        .unwrap();
     assert_eq!(
-        approved,
-        [
-            "Made Up Band - Second (2005) [FLAC]",
-            "Made Up Band - First (2001) [MP3 320]"
-        ]
+        queued["rejections"],
+        json!(["Release in queue already meets cutoff: FLAC v1"]),
+        "{queued}"
     );
+
+    // Lidarr's AlbumSearch and ArtistSearch commands: Second's search
+    // grabs nothing (queued), the artist's grabs First.
+    let searched = denkeeper_server::music_search::music_search_commands::album_search(
+        &pool,
+        &command("AlbumSearch", json!({"albumIds": [second]})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        searched.as_deref(),
+        Some("Album search completed. 0 reports downloaded.")
+    );
+    let last_search: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT last_search_time FROM albums WHERE id = $1")
+            .bind(i32::try_from(second).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(last_search.is_some());
+    let searched = denkeeper_server::music_search::music_search_commands::artist_search(
+        &pool,
+        &command("ArtistSearch", json!({"artistId": artist})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        searched.as_deref(),
+        Some("Artist search completed. 1 reports downloaded.")
+    );
+    let grabbed: Vec<String> = sqlx::query_scalar(
+        "SELECT data->>'releaseSource' FROM music_history
+         WHERE source_title LIKE 'Made Up Band - First%' AND event_type = 'grabbed'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(grabbed, ["UserInvokedSearch"]);
+    let missing = denkeeper_server::music_search::music_search_commands::album_search(
+        &pool,
+        &command("AlbumSearch", json!({"albumIds": [999]})),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(missing.message, "Album with ID 999 does not exist");
 
     // Without a search: the RSS feed's decisions, unparsable ones left out.
     let rss = send(&app, "GET", "/api/v1/release", None).await;
