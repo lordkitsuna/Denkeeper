@@ -1,0 +1,316 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT tmdb_id, imdb_id, title, original_title, sort_title, status, overview, year,\n               secondary_year, in_cinemas, physical_release, digital_release, runtime,\n               certification, studio, website, youtube_trailer_id, genres, original_language,\n               images, ratings, popularity, collection_tmdb_id, collection_title, fetched_at\n        FROM movie_list_metadata WHERE tmdb_id = ANY($1)\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tmdb_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "tmdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "imdb_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "imdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "original_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "original_title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "sort_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "sort_title"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "overview",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "overview"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "year",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "year"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "secondary_year",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "secondary_year"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "in_cinemas",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "in_cinemas"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "physical_release",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "physical_release"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "digital_release",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "digital_release"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "runtime",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "runtime"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "certification",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "certification"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "studio",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "studio"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "website",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "website"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "youtube_trailer_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "youtube_trailer_id"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "genres",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "genres"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "original_language",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "original_language"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "images",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "images"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "ratings",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "ratings"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "popularity",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "popularity"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
+        "name": "collection_tmdb_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "collection_tmdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "collection_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "collection_title"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
+        "name": "fetched_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_list_metadata",
+            "name": "fetched_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "e8c5d3b53a0339f8dab3020a7b0b439f849fd465447f2792aa70513156482474"
+}

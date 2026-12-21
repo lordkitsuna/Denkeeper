@@ -149,7 +149,7 @@ fn resource(
 
 /// A lookup result not in the library: no id or path, its folder name as
 /// the default folder format builds it.
-fn candidate_resource(
+pub(crate) fn candidate_resource(
     candidate: &MovieCandidate,
     naming: &MovieNamingConfig,
     now: DateTime<Utc>,
@@ -379,7 +379,7 @@ pub async fn get(
     Ok(Json(movie_resource(&api, id).await?))
 }
 
-fn tmdb(api: &ApiState) -> Result<&denkeeper_metadata::tmdb::TmdbClient, ApiError> {
+pub(crate) fn tmdb(api: &ApiState) -> Result<&denkeeper_metadata::tmdb::TmdbClient, ApiError> {
     api.tmdb.as_deref().ok_or_else(|| {
         ApiError::Unavailable(
             "Movie lookup needs TMDB: set [metadata] tmdb_api_key or DENKEEPER_TMDB_API_KEY"

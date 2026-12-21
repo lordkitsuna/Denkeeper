@@ -5,7 +5,7 @@
 //! files and Radarr's naming settings (D141), their extra files (D146),
 //! cast and crew (D147), Radarr's metadata settings (D155), collections
 //! (D157), import list exclusions (D159), import lists (D160) and
-//! what their sync keeps (D161).
+//! what their sync keeps (D161, D162).
 
 mod movie;
 mod movie_blocklist;
@@ -72,8 +72,9 @@ pub use movie_import_list::{
     save_movie_list_sync_level, update_movie_import_list,
 };
 pub use movie_list_sync::{
-    MovieListItemRow, movie_list_items, movie_list_statuses, record_movie_list_failure,
-    record_movie_list_synced, replace_movie_list_items,
+    ListedMovieMetadata, MovieListItemRow, movie_list_items, movie_list_metadata,
+    movie_list_statuses, record_movie_list_failure, record_movie_list_synced,
+    replace_movie_list_items, save_movie_list_metadata, trim_movie_list_metadata,
 };
 pub use movie_match_data::movie_identities;
 pub use movie_naming::{

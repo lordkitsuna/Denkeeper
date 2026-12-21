@@ -181,3 +181,168 @@ pub async fn record_movie_list_synced(pool: &PgPool, list_id: i32) -> Result<(),
     })
     .await
 }
+
+/// TMDB's details for a listed movie, as the sync fetched them (D162).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListedMovieMetadata {
+    pub metadata: crate::movies::MovieMetadata,
+    pub fetched_at: DateTime<Utc>,
+}
+
+struct MetadataRow {
+    tmdb_id: i32,
+    imdb_id: Option<String>,
+    title: String,
+    original_title: Option<String>,
+    sort_title: String,
+    status: String,
+    overview: Option<String>,
+    year: i32,
+    secondary_year: Option<i32>,
+    in_cinemas: Option<DateTime<Utc>>,
+    physical_release: Option<DateTime<Utc>>,
+    digital_release: Option<DateTime<Utc>>,
+    runtime: i32,
+    certification: Option<String>,
+    studio: Option<String>,
+    website: Option<String>,
+    youtube_trailer_id: Option<String>,
+    genres: Vec<String>,
+    original_language: Option<String>,
+    images: serde_json::Value,
+    ratings: serde_json::Value,
+    popularity: f32,
+    collection_tmdb_id: Option<i32>,
+    collection_title: Option<String>,
+    fetched_at: DateTime<Utc>,
+}
+
+impl From<MetadataRow> for ListedMovieMetadata {
+    fn from(row: MetadataRow) -> Self {
+        Self {
+            metadata: crate::movies::MovieMetadata {
+                tmdb_id: row.tmdb_id,
+                imdb_id: row.imdb_id,
+                title: row.title,
+                original_title: row.original_title,
+                sort_title: row.sort_title,
+                status: row.status,
+                overview: row.overview,
+                year: row.year,
+                secondary_year: row.secondary_year,
+                in_cinemas: row.in_cinemas,
+                physical_release: row.physical_release,
+                digital_release: row.digital_release,
+                runtime: row.runtime,
+                certification: row.certification,
+                studio: row.studio,
+                website: row.website,
+                youtube_trailer_id: row.youtube_trailer_id,
+                genres: row.genres,
+                original_language: row.original_language,
+                images: row.images,
+                ratings: row.ratings,
+                popularity: row.popularity,
+                collection_tmdb_id: row.collection_tmdb_id,
+                collection_title: row.collection_title,
+                ..crate::movies::MovieMetadata::default()
+            },
+            fetched_at: row.fetched_at,
+        }
+    }
+}
+
+/// The stored details of `tmdb_ids`, in no order.
+pub async fn movie_list_metadata(
+    pool: &PgPool,
+    tmdb_ids: &[i32],
+) -> Result<Vec<ListedMovieMetadata>, sqlx::Error> {
+    let rows = sqlx::query_as!(
+        MetadataRow,
+        r#"
+        SELECT tmdb_id, imdb_id, title, original_title, sort_title, status, overview, year,
+               secondary_year, in_cinemas, physical_release, digital_release, runtime,
+               certification, studio, website, youtube_trailer_id, genres, original_language,
+               images, ratings, popularity, collection_tmdb_id, collection_title, fetched_at
+        FROM movie_list_metadata WHERE tmdb_id = ANY($1)
+        "#,
+        tmdb_ids,
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(ListedMovieMetadata::from).collect())
+}
+
+/// Stores TMDB's details for a listed movie, replacing older ones.
+pub async fn save_movie_list_metadata(
+    pool: &PgPool,
+    metadata: &crate::movies::MovieMetadata,
+    fetched_at: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"
+        INSERT INTO movie_list_metadata (tmdb_id, imdb_id, title, original_title, sort_title,
+                                         status, overview, year, secondary_year, in_cinemas,
+                                         physical_release, digital_release, runtime,
+                                         certification, studio, website, youtube_trailer_id,
+                                         genres, original_language, images, ratings, popularity,
+                                         collection_tmdb_id, collection_title, fetched_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+                $18, $19, $20, $21, $22, $23, $24, $25)
+        ON CONFLICT (tmdb_id) DO UPDATE
+        SET imdb_id = EXCLUDED.imdb_id, title = EXCLUDED.title,
+            original_title = EXCLUDED.original_title, sort_title = EXCLUDED.sort_title,
+            status = EXCLUDED.status, overview = EXCLUDED.overview, year = EXCLUDED.year,
+            secondary_year = EXCLUDED.secondary_year, in_cinemas = EXCLUDED.in_cinemas,
+            physical_release = EXCLUDED.physical_release,
+            digital_release = EXCLUDED.digital_release, runtime = EXCLUDED.runtime,
+            certification = EXCLUDED.certification, studio = EXCLUDED.studio,
+            website = EXCLUDED.website, youtube_trailer_id = EXCLUDED.youtube_trailer_id,
+            genres = EXCLUDED.genres, original_language = EXCLUDED.original_language,
+            images = EXCLUDED.images, ratings = EXCLUDED.ratings,
+            popularity = EXCLUDED.popularity, collection_tmdb_id = EXCLUDED.collection_tmdb_id,
+            collection_title = EXCLUDED.collection_title, fetched_at = EXCLUDED.fetched_at
+        "#,
+        metadata.tmdb_id,
+        metadata.imdb_id,
+        metadata.title,
+        metadata.original_title,
+        metadata.sort_title,
+        metadata.status,
+        metadata.overview,
+        metadata.year,
+        metadata.secondary_year,
+        metadata.in_cinemas,
+        metadata.physical_release,
+        metadata.digital_release,
+        metadata.runtime,
+        metadata.certification,
+        metadata.studio,
+        metadata.website,
+        metadata.youtube_trailer_id,
+        &metadata.genres,
+        metadata.original_language,
+        metadata.images,
+        metadata.ratings,
+        metadata.popularity,
+        metadata.collection_tmdb_id,
+        metadata.collection_title,
+        fetched_at,
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Drops the details of movies no list names any more.
+pub async fn trim_movie_list_metadata(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"
+        DELETE FROM movie_list_metadata m
+        WHERE NOT EXISTS (SELECT 1 FROM movie_import_list_items i WHERE i.tmdb_id = m.tmdb_id)
+        "#
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}

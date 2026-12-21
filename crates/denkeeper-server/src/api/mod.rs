@@ -39,6 +39,7 @@ mod movie_blocklist_routes;
 mod movie_calendar_routes;
 mod movie_collection_routes;
 mod movie_credit_routes;
+mod movie_discover_routes;
 mod movie_editor_routes;
 mod movie_exclusion_routes;
 mod movie_extra_file_routes;

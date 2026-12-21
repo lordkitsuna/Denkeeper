@@ -206,6 +206,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("post", "/api/v3/importlist/test"),
     ("post", "/api/v3/importlist/testall"),
     ("post", "/api/v3/importlist/action/{name}"),
+    ("get", "/api/v3/importlist/movie"),
+    ("post", "/api/v3/importlist/movie"),
     ("get", "/api/v3/config/importlist"),
     ("get", "/api/v3/config/importlist/{id}"),
     ("put", "/api/v3/config/importlist/{id}"),
@@ -2274,6 +2276,92 @@ async fn movie_lists_sync_add_and_clean(pool: PgPool) {
         Some("Import List Sync Completed. Items found: 1, Movies added: 0")
     );
     assert_eq!(finds(), before, "matches and misses are kept");
+
+    // Discover: TMDB's trending first, then the lists' movies, once each
+    // (D162).
+    tmdb.serve(
+        "/trending/movie/week",
+        json!({"results": [
+            {"id": 920_030, "title": "Trendy Heist", "release_date": "2024-01-01"},
+            {"id": 920_020, "title": "Second Heist", "release_date": "2022-07-01"}
+        ]}),
+    );
+    let spec = Spec::load();
+    let discover = send(
+        &app,
+        "GET",
+        "/api/v3/importlist/movie?includeTrending=true&includeRecommendations=true",
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v3/importlist/movie",
+        discover.status,
+        &discover.body,
+    );
+    let shown: Vec<(i64, bool, bool, bool, Value)> = discover
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|movie| {
+            (
+                movie["tmdbId"].as_i64().unwrap(),
+                movie["isTrending"].as_bool().unwrap(),
+                movie["isExisting"].as_bool().unwrap(),
+                movie["isExcluded"].as_bool().unwrap(),
+                movie["lists"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (920_030, true, false, false, json!([])),
+            (920_020, true, true, false, json!([ids[1]])),
+            (920_021, false, false, true, json!([ids[0]])),
+            (MOVIE, false, true, false, json!([ids[0]])),
+        ]
+    );
+    let excluded = &discover.body[2];
+    assert_eq!(excluded["title"], "Excluded Heist", "TMDB's details kept");
+    assert_eq!(excluded["folder"], "Excluded Heist (2022)");
+    let plain = send(&app, "GET", "/api/v3/importlist/movie", None).await;
+    assert_eq!(plain.body.as_array().unwrap().len(), 3, "the lists' only");
+
+    tmdb.serve("/movie/920030", other(920_030, "tt9200030", "Trendy Heist"));
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/importlist/movie",
+        Some(json!([
+            {"tmdbId": 920_030, "qualityProfileId": profile, "rootFolderPath": movies_path,
+             "monitored": true, "minimumAvailability": "released",
+             "addOptions": {"searchForMovie": false}},
+            {"tmdbId": MOVIE, "qualityProfileId": profile, "rootFolderPath": movies_path}
+        ])),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::OK, "{}", added.body);
+    spec.check(
+        "post",
+        "/api/v3/importlist/movie",
+        added.status,
+        &added.body,
+    );
+    let titles: Vec<&str> = added
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|movie| movie["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        ["Trendy Heist"],
+        "the one in the library is skipped"
+    );
 }
 
 /// Radarr's metadata consumers are the movies' own (D148).

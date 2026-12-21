@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        DELETE FROM movie_list_metadata m\n        WHERE NOT EXISTS (SELECT 1 FROM movie_import_list_items i WHERE i.tmdb_id = m.tmdb_id)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "ff41d3f6cf879c757db61060a1770a93e15a38f2355c748d56f78353e5d17f91"
+}

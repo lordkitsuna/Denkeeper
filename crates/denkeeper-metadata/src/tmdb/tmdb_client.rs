@@ -213,6 +213,16 @@ impl TmdbClient {
         self.get(&format!("/collection/{collection_id}"), &[]).await
     }
 
+    /// The first page of TMDB's movies trending this week (D162).
+    pub async fn trending_movies(&self) -> Result<MovieSearchResults, TmdbError> {
+        self.get("/trending/movie/week", &[]).await
+    }
+
+    /// The first page of TMDB's popular movies (D162).
+    pub async fn popular_movies(&self) -> Result<MovieSearchResults, TmdbError> {
+        self.get("/movie/popular", &[]).await
+    }
+
     /// The first page of movies matching `query`, of `year` when given.
     pub async fn search_movie(
         &self,

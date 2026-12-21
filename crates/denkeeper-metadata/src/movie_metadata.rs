@@ -457,6 +457,34 @@ pub fn movie_title_slug(title: &str, tmdb_id: i32) -> String {
     }
 }
 
+/// What Radarr's discover adds beside the lists' movies (D162): TMDB's
+/// trending or popular movies, mapped as search results are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscoverSource {
+    Trending,
+    Popular,
+}
+
+/// TMDB's first page of `source`'s movies.
+///
+/// # Errors
+/// TMDB's.
+pub async fn discover_movies(
+    tmdb: &TmdbClient,
+    source: DiscoverSource,
+) -> Result<Vec<MovieCandidate>, TmdbError> {
+    let results = match source {
+        DiscoverSource::Trending => tmdb.trending_movies().await?,
+        DiscoverSource::Popular => tmdb.popular_movies().await?,
+    };
+    let now = Utc::now();
+    Ok(results
+        .results
+        .iter()
+        .map(|result| candidate(search_metadata(result, now)))
+        .collect())
+}
+
 pub(crate) fn search_metadata(result: &MovieSearchResult, now: DateTime<Utc>) -> MovieMetadata {
     let title = result
         .title

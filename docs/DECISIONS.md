@@ -3884,3 +3884,24 @@ Collections page:
   `removeAndKeep` removes it, `removeAndDelete` removes it with its
   folder, as Radarr does (an empty list removes every movie; that is the
   level's meaning).
+
+## D162. Discover (2026-12-21)
+17i5b3a, ported from Radarr's `ImportListMoviesController` and
+`ImportListMoviesResource`:
+- The sync keeps TMDB's details for each listed movie
+  (`movie_list_metadata`), as Radarr's `MapMovieReports` keeps
+  `MovieMetadata` rows: fetched when missing or 30 days old, dropped when
+  no list names the movie. A TMDB failure leaves the movie out of
+  discover until a later sync fetches it.
+- `GET /api/v3/importlist/movie`: TMDB's trending (`includeTrending`)
+  and popular (`includePopular`) movies, straight from TMDB's
+  `/trending/movie/week` and `/movie/popular` (Radarr asks its own
+  metadata server, which mirrors them), then the enabled lists' movies;
+  grouped by TMDB id as Radarr's, with every list naming the movie and
+  `isExisting` and `isExcluded`. `includeRecommendations` adds nothing:
+  Radarr's recommendations come from its metadata server. Titles and
+  overviews are TMDB's English ones: Denkeeper has no movie info
+  language setting.
+- `POST /api/v3/importlist/movie`: Radarr's `AddMovies` ignoring errors:
+  each movie added as `POST /api/v3/movie` adds it, one that can't be
+  skipped and logged; 200 with the movies added.

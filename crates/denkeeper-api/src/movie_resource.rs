@@ -91,6 +91,89 @@ pub struct MovieMetadataConfigResource {
     pub certification_country: Value,
 }
 
+/// Radarr's `ImportListMoviesResource` (D162): a movie the lists, or
+/// TMDB's trending or popular movies, name, for discover.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportListMoviesResource {
+    pub id: i32,
+    pub title: String,
+    pub sort_title: String,
+    pub original_language: Value,
+    pub status: String,
+    pub overview: Option<String>,
+    pub in_cinemas: Option<DateTime<Utc>>,
+    pub physical_release: Option<DateTime<Utc>>,
+    pub digital_release: Option<DateTime<Utc>>,
+    pub images: Value,
+    pub website: Option<String>,
+    pub remote_poster: Option<String>,
+    pub year: i32,
+    pub you_tube_trailer_id: Option<String>,
+    pub studio: Option<String>,
+    pub runtime: i32,
+    pub imdb_id: Option<String>,
+    pub tmdb_id: i32,
+    pub folder: Option<String>,
+    pub certification: Option<String>,
+    pub popularity: f32,
+    pub genres: Vec<String>,
+    pub ratings: Value,
+    /// Radarr always gives one, its title and id null without a
+    /// collection.
+    pub collection: Value,
+    pub is_excluded: bool,
+    pub is_existing: bool,
+    pub is_trending: bool,
+    pub is_popular: bool,
+    pub is_recommendation: bool,
+    /// The ids of the lists naming the movie.
+    pub lists: Vec<i32>,
+}
+
+impl ImportListMoviesResource {
+    /// Radarr's `DiscoverMoviesResourceMapper.ToResource` over a movie
+    /// resource; the flags and lists are the caller's.
+    #[must_use]
+    pub fn from_movie(movie: MovieResource) -> Self {
+        Self {
+            id: 0,
+            title: movie.title,
+            sort_title: movie.sort_title,
+            original_language: movie.original_language,
+            status: movie.status,
+            overview: movie.overview,
+            in_cinemas: movie.in_cinemas,
+            physical_release: movie.physical_release,
+            digital_release: movie.digital_release,
+            images: movie.images,
+            website: movie.website,
+            remote_poster: movie.remote_poster,
+            year: movie.year,
+            you_tube_trailer_id: movie.you_tube_trailer_id,
+            studio: movie.studio,
+            runtime: movie.runtime,
+            imdb_id: movie.imdb_id,
+            tmdb_id: movie.tmdb_id,
+            folder: movie.folder,
+            certification: movie.certification,
+            popularity: movie.popularity,
+            genres: movie.genres,
+            ratings: movie.ratings,
+            collection: movie.collection.map_or_else(
+                || serde_json::json!({"title": null, "tmdbId": 0}),
+                |collection| serde_json::json!(collection),
+            ),
+            is_excluded: false,
+            is_existing: false,
+            is_trending: false,
+            is_popular: false,
+            is_recommendation: false,
+            lists: Vec::new(),
+        }
+    }
+}
+
 /// Radarr's `ImportListConfigResource` (D160): `listSyncLevel` is one of
 /// `disabled`, `logOnly`, `keepAndUnmonitor`, `removeAndKeep` and
 /// `removeAndDelete`.

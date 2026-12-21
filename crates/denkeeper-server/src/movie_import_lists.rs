@@ -19,6 +19,10 @@ use crate::import_lists::list_fetch;
 use crate::movie_adding::{self, MovieAddChoices, MovieAddError, MovieFolder};
 use crate::movie_collections::queued;
 
+/// How long a listed movie's details stand before the sync fetches them
+/// again (D162).
+const METADATA_AGE: Duration = Duration::days(30);
+
 /// How long TMDB's "no movie" for an item stands before it is asked again
 /// (the sync runs every 5 minutes, as the shows' lists; D47).
 const LOOKUP_RETRY: Duration = Duration::days(1);
@@ -203,6 +207,33 @@ enum Due {
     Yes,
     NotYet,
     BackingOff,
+}
+
+/// Radarr's `MapMovieReports` keeping each listed movie's details for
+/// discover (D162): fetched for the movies without them, or with old
+/// ones; then the details of movies no list names are dropped. A TMDB
+/// failure leaves a movie without new details.
+async fn keep_metadata(pool: &PgPool, tmdb: &TmdbClient, ids: &[i32]) -> Result<(), sqlx::Error> {
+    let now = Utc::now();
+    let fresh: HashSet<i32> = movies::movie_list_metadata(pool, ids)
+        .await?
+        .iter()
+        .filter(|stored| stored.fetched_at + METADATA_AGE > now)
+        .map(|stored| stored.metadata.tmdb_id)
+        .collect();
+    let country = movies::movie_certification_country(pool).await?;
+    for &id in ids.iter().filter(|id| !fresh.contains(id)) {
+        match tmdb.movie_details(i64::from(id)).await {
+            Ok(details) => {
+                let metadata = denkeeper_metadata::movie_metadata(&details, &country, now);
+                movies::save_movie_list_metadata(pool, &metadata, now).await?;
+            }
+            Err(error) => {
+                tracing::warn!(tmdb_id = id, %error, "listed movie's details not fetched")
+            }
+        }
+    }
+    movies::trim_movie_list_metadata(pool).await
 }
 
 /// Radarr's `ProcessMovieReport` for each movie: a list with automatic
@@ -396,6 +427,8 @@ pub async fn sync_movie_lists(
     if definition_id.is_none() && synced == 0 {
         return Ok(Some(MovieSyncOutcome::default()));
     }
+    let ids: Vec<i32> = found.iter().map(|movie| movie.tmdb_id).collect();
+    keep_metadata(pool, tmdb, &ids).await.map_err(database)?;
     if definition_id.is_none() && !any_failure {
         clean_library(pool).await?;
     }

@@ -2068,3 +2068,14 @@ movie list); a saved movie list queues its sync; `remove_movie` takes a
 pool. Tests: an API test syncing two lists against a fake list server
 and the fake TMDB (the add, the library and exclusion skips, the
 unmonitor level, intervals, one list named, kept matches).
+
+## 2026-12-21: 17i5b3a, discover's API
+D162. Migration 75: `movie_list_metadata`. denkeeper-db: the listed
+movies' details in `movies/movie_list_sync.rs`. denkeeper-metadata:
+TMDB's trending and popular movies (`discover_movies`). denkeeper-api:
+`ImportListMoviesResource`. denkeeper-server: the sync keeps each listed
+movie's TMDB details (fetched when missing or 30 days old, dropped when
+no list names the movie); `movie_discover_routes.rs`
+(`GET`/`POST /api/v3/importlist/movie`). Tests: discover with trending,
+the lists' movies grouped with their lists, existing and excluded flags,
+and adding from it, against the spec.

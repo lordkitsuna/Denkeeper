@@ -1088,8 +1088,11 @@ its own PR, in this order:
   - 17i5b2 (D161): the movie list sync: fetch, TMDB matching, adds
     with each list's options, exclusions, Radarr's clean library levels;
     one `ImportListSync` for both libraries.
-  - 17i5b3 and on: `/api/v3/importlist/movie` (discover), TMDb lists,
-    the pages (lists, an exclusions page), connection events for movies, health, what the two
+  - 17i5b3a (D162): `/api/v3/importlist/movie` (discover): the lists'
+    movies with TMDB's details kept by the sync, TMDB's trending and
+    popular movies, adding from it.
+  - 17i5b3b and on: the pages (movie lists, an exclusions page,
+    discover), TMDb lists, connection events for movies, health, what the two
     APIs share (logs, backups, system), and the movies on the Calendar
     and Wanted pages.
 - 17j: import from Radarr, like the Sonarr import (owner).
