@@ -465,12 +465,14 @@ pub async fn search_music(
     Ok(dedupe(decisions))
 }
 
-/// The RSS feeds of the music indexers with RSS on, decided as Lidarr's
-/// `GetRss` does for `/api/v1/release`, best first.
+/// Lidarr's `FetchAndParseRssService.Fetch`: every RSS-enabled music
+/// indexer not backing off, at once; one failing is logged and skipped.
 ///
 /// # Errors
 /// The database's.
-pub async fn music_rss_decisions(pool: &PgPool) -> Result<Vec<MusicDecision>, sqlx::Error> {
+pub async fn fetch_music_feeds(
+    pool: &PgPool,
+) -> Result<Vec<(MusicSource, ReleaseInfo)>, sqlx::Error> {
     let rows: Vec<IndexerRow> = indexers::indexers(pool, Library::Music)
         .await?
         .into_iter()
@@ -515,6 +517,16 @@ pub async fn music_rss_decisions(pool: &PgPool) -> Result<Vec<MusicDecision>, sq
             Err(error) => tracing::error!(%error, "indexer feed task failed"),
         }
     }
+    Ok(releases)
+}
+
+/// The RSS feeds of the music indexers with RSS on, decided as Lidarr's
+/// `GetRss` does for `/api/v1/release`, best first.
+///
+/// # Errors
+/// The database's.
+pub async fn music_rss_decisions(pool: &PgPool) -> Result<Vec<MusicDecision>, sqlx::Error> {
+    let releases = fetch_music_feeds(pool).await?;
     let context = MusicContext {
         mode: Mode::Rss,
         searched: None,

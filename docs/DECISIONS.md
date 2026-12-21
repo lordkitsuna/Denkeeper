@@ -4685,4 +4685,12 @@ owner's choices:
   release manually blocklisted") and drops the artist's held releases
   of the same album title; `POST /api/v1/queue/grab/{id}` and `/bulk`
   send one now with its stored release source.
+- **RSS sync for music (19g5b)**: `RssSync` syncs the shows', the
+  movies', then the music's, one message counting all three. The
+  music's is Lidarr's `RssSyncService.Sync`: every RSS-enabled music
+  indexer not backing off and the held releases (those of indexers gone
+  or backing off left out, as `FilterBlockedIndexers`), judged as RSS
+  and processed; held releases now rejected for good, or no longer
+  available from their indexer, go (`RemoveRejected`, matching title,
+  publish date and indexer).
 

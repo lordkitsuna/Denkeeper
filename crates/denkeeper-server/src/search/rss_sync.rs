@@ -1,6 +1,7 @@
 //! `RssSync` (upstream's `RssSyncService` and `FetchAndParseRssService`):
 //! every RSS-enabled indexer's feed and the pending releases, judged and
-//! grabbed or held (D25, D38); the shows' then the movies' (D140).
+//! grabbed or held (D25, D38); the shows', the movies' (D140), then the
+//! music's (D177).
 
 use std::collections::{HashMap, HashSet};
 
@@ -87,13 +88,16 @@ pub async fn rss_sync(pool: &PgPool) -> HandlerResult {
         pending = processed.pending,
         "RSS sync finished"
     );
-    // One task syncs both libraries; the message counts them together.
+    // One task syncs every library; the message counts them together.
     let movies = crate::movie_search::movie_rss_sync::movie_rss_sync(pool)
         .await
         .map_err(database)?;
-    found += movies.found;
-    let grabbed = processed.grabbed + movies.processed.grabbed;
-    let pending = processed.pending + movies.processed.pending;
+    let music = crate::music_search::music_rss_sync::music_rss_sync(pool)
+        .await
+        .map_err(database)?;
+    found += movies.found + music.found;
+    let grabbed = processed.grabbed + movies.processed.grabbed + music.processed.grabbed;
+    let pending = processed.pending + movies.processed.pending + music.processed.pending;
     Ok(Some(if pending > 0 {
         format!(
             "RSS Sync Completed. Reports found: {found}, Reports grabbed: {grabbed}, Reports pending: {pending}"

@@ -3486,6 +3486,70 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         .await
         .unwrap();
 
+    // RSS sync (Lidarr's RssSyncService): with the blocklist cleared and a
+    // long delay, the feed's First is held (Second's recent grab meets the
+    // cutoff: Lidarr's HistorySpecification); once First's album is
+    // unmonitored, the next sync drops it (RemoveRejected).
+    sqlx::query("DELETE FROM music_blocklist")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE music_delay_profiles SET usenet_delay = 1000000")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let synced = denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert!(
+        synced
+            .as_deref()
+            .unwrap()
+            .ends_with("Reports grabbed: 0, Reports pending: 1"),
+        "{synced:?}"
+    );
+    let held: Vec<(Vec<i32>, String, String)> = sqlx::query_as(
+        "SELECT album_ids, reason, release_source FROM music_pending_releases ORDER BY title",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        held,
+        [(
+            vec![i32::try_from(first).unwrap()],
+            "delay".to_owned(),
+            "Rss".to_owned()
+        )]
+    );
+    sqlx::query("UPDATE albums SET monitored = false WHERE id = $1")
+        .bind(i32::try_from(first).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    let held: Vec<Vec<i32>> =
+        sqlx::query_scalar("SELECT album_ids FROM music_pending_releases ORDER BY title")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert!(held.is_empty(), "{held:?}");
+    sqlx::query("UPDATE albums SET monitored = true WHERE id = $1")
+        .bind(i32::try_from(first).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE music_delay_profiles SET usenet_delay = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM music_pending_releases")
+        .execute(&pool)
+        .await
+        .unwrap();
+
     // Without a search: the RSS feed's decisions, unparsable ones left out.
     let rss = send(&app, "GET", "/api/v1/release", None).await;
     assert_eq!(rss.status, StatusCode::OK, "{}", rss.body);

@@ -2625,3 +2625,11 @@ queue lists them, removes them (with a blocklist) and grabs them.
 Tests: the api_v1 release test holds Second behind a delay in an
 automatic search, sees it in the queue and its status, holds it once
 only, grabs it from the queue, holds it again and blocklists it.
+
+## 2026-12-21: 19g5b, RSS sync for music
+D177. `music_search/music_rss_sync.rs` (`music_rss_sync`: feeds and held
+releases), `fetch_music_feeds` shared with `GET /api/v1/release`'s RSS
+read, `RemoveRejected` in `process_music_decisions` after RSS; `RssSync`
+runs it after the movies'. Tests: the api_v1 release test syncs with a
+long delay (First held, Second's recent grab rejected by the history),
+then unmonitors First's album and sees the held release dropped.

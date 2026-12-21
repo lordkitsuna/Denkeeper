@@ -64,14 +64,15 @@ pub async fn process_music_decisions(
     download_client_id: Option<i32>,
 ) -> Result<MusicProcessed, sqlx::Error> {
     let today = Utc::now();
-    let mut qualified: Vec<MusicDecision> = decisions
-        .into_iter()
-        .filter(|decision| {
-            (decision.approved() || decision.temporarily_rejected())
-                && decision.artist_id.is_some()
-                && !decision.album_ids.is_empty()
-        })
-        .collect();
+    let mut rejected: Vec<MusicDecision> = Vec::new();
+    let mut qualified: Vec<MusicDecision> = Vec::new();
+    for decision in decisions {
+        if !decision.approved() && !decision.temporarily_rejected() {
+            rejected.push(decision);
+        } else if decision.artist_id.is_some() && !decision.album_ids.is_empty() {
+            qualified.push(decision);
+        }
+    }
     prioritize_music(&mut qualified, today);
     let mut processed = MusicProcessed::default();
     let mut held: Vec<(MusicDecision, &'static str)> = Vec::new();
@@ -132,6 +133,7 @@ pub async fn process_music_decisions(
             Err(GrabError::Release(message)) => {
                 tracing::warn!(%title, %message, "failed to download release from indexer, no longer available");
                 processed.failed += 1;
+                rejected.push(decision);
             }
             Err(GrabError::Client(message)) => {
                 tracing::debug!(%title, %message, "no download client took the release");
@@ -147,7 +149,40 @@ pub async fn process_music_decisions(
         hold(pool, decision, reason, source).await?;
     }
     processed.pending = held.len();
+    if source == ReleaseSource::Rss {
+        drop_rejected(pool, &rejected).await?;
+    }
     Ok(processed)
+}
+
+/// Lidarr's `MatchingReleasePredicate`: title, publish date and indexer.
+fn same_release(pending: &MusicPendingRelease, decision: &MusicDecision) -> bool {
+    pending.title == decision.release.title
+        && pending.publish_date == decision.release.publish_date
+        && pending.indexer_id.unwrap_or(0) == decision.source.id
+}
+
+/// Lidarr's `RemoveRejected` (after an RSS sync): held releases now
+/// rejected for good go.
+async fn drop_rejected(pool: &PgPool, rejected: &[MusicDecision]) -> Result<(), sqlx::Error> {
+    if rejected.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<i32> = music::music_pending_releases(pool)
+        .await?
+        .iter()
+        .filter(|pending| {
+            rejected
+                .iter()
+                .any(|decision| same_release(pending, decision))
+        })
+        .map(|pending| pending.id)
+        .collect();
+    if !ids.is_empty() {
+        tracing::debug!(count = ids.len(), "pending releases now rejected; removed");
+        music::delete_music_pending_releases(pool, &ids).await?;
+    }
+    Ok(())
 }
 
 /// Lidarr's `PreparePending`: a release whose albums were grabbed or held

@@ -118,7 +118,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     series, episodes and quality titles as `denkeeper-organizer` inputs, and
     the series folder by the settings (D43).
   - `src/commands.rs`: built-in command registry (`MessagingCleanup`, `RefreshSeries`,
-    `RefreshMonitoredDownloads`, `RssSync` (both libraries, D140), the
+    `RefreshMonitoredDownloads`, `RssSync` (every library, D140, D177), the
     search commands (the movies' too),
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
     `ImportSonarr`, `ImportRadarr` (D176), `RefreshArtist` (D177,
@@ -170,7 +170,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     album and artist searches, the RSS feed's decisions),
     `music_grab.rs` (grabbing a music release, its history rows),
     `music_process.rs` (Lidarr's `ProcessDecisions`, pending releases),
-    `music_search_commands.rs` (`AlbumSearch`, `ArtistSearch`).
+    `music_search_commands.rs` (`AlbumSearch`, `ArtistSearch`),
+    `music_rss_sync.rs` (RSS sync for music).
   - `src/movie_search/`: Radarr's release decisions (D133):
     `movie_languages.rs` (`AggregateLanguages`), `movie_specs.rs` (the
     specifications without download state), `movie_decision.rs` (a
