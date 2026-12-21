@@ -1122,8 +1122,9 @@ its own PR, in this order:
     and the `ImportRadarr` command.
   - 17j2 (D176): movies (added from TMDB with Radarr's settings) and their
     files, collections' settings, import list exclusions.
-  - 17j3: indexers, download clients, connections, import lists,
-    metadata consumers, remote path mappings, auto tagging.
+  - 17j3a (D176): indexers, download clients, connections, remote path
+    mappings; release profiles get their indexer.
+  - 17j3b: import lists, metadata consumers, auto tagging.
   - 17j4: Settings > Import from Radarr.
 
 ## Step 18: the Sonarr UI's missing tools (D108)

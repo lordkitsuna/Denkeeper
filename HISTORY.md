@@ -2245,3 +2245,18 @@ again by IMDb id, and adds the exclusions. The owner's Radarr plans as
 213 movies, 184 files, 72 collections. Tests: unit (availability
 numbers, the movie plan), db `radarr_import` (movies, files,
 collections, exclusions with the fake TMDB, a second run).
+
+## 2026-12-21: 17j3a, the Radarr import: indexers, clients, connections
+D176. `radarr_model.rs` reads Radarr's indexers, download clients,
+connections (with its `On…` event columns) and remote path mappings;
+`radarr_plan.rs` plans them as the Sonarr import does (supported
+implementations, names here, the mapping's local folder);
+`radarr_providers.rs` reads their settings with the movies' fields and
+validators, adds the movies' copies, each joining the shows' copy of
+the same provider as Radarr's API does (`link_for`, now `pub(crate)`),
+and the mappings. Release profiles now come after the indexers and get
+theirs; one whose indexer didn't come is added disabled. The owner's
+Radarr: Transmission and its 2 Torznab indexers come, PassThePopcorn
+and the torrent RSS indexer are skipped. Tests: the plan (providers),
+db `radarr_import` (the movies' copies, events, the client's indexer,
+linking with the shows' copy).

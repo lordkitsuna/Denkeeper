@@ -5,15 +5,16 @@
 //! availability numbers.
 
 use chrono::{DateTime, Utc};
+use denkeeper_notifications::Event;
 use denkeeper_organizer::ColonReplacement;
 use denkeeper_organizer::movie_file_name_builder::MovieNamingConfig;
 use denkeeper_profiles::movie_profiles::MovieProfileItem;
 use serde_json::Value;
 
 use crate::sonarr_import::sonarr_model::{
-    SonarrCustomFormat, SonarrDelayProfile, SonarrQualityDefinition, SonarrTag, date_time, flag,
-    float, format_items, ids, int, json, optional_i64, optional_int, rows, specifications, terms,
-    text,
+    SonarrCustomFormat, SonarrDelayProfile, SonarrProvider, SonarrQualityDefinition,
+    SonarrRemotePathMapping, SonarrTag, date_time, flag, float, format_items, ids, int, json,
+    optional_i64, optional_int, provider, rows, specifications, terms, text,
 };
 use crate::sonarr_import::sqlite_reader::{ReadError, Row, SonarrDatabase};
 
@@ -37,6 +38,11 @@ pub struct RadarrData {
     pub movie_files: Vec<RadarrMovieFile>,
     pub collections: Vec<RadarrCollection>,
     pub exclusions: Vec<RadarrExclusion>,
+    pub indexers: Vec<SonarrProvider>,
+    pub download_clients: Vec<SonarrProvider>,
+    /// Connections (Radarr's `Notifications`), with Radarr's events.
+    pub connections: Vec<SonarrProvider>,
+    pub remote_path_mappings: Vec<SonarrRemotePathMapping>,
     /// Tables not imported (yet), with their row counts.
     pub not_imported: Vec<(&'static str, i64)>,
 }
@@ -158,15 +164,29 @@ pub struct RadarrReleaseProfile {
 /// do nothing (metadata writers that are off, collections nobody
 /// monitors) aren't counted.
 const NOT_IMPORTED: &[(&str, &str)] = &[
-    ("Indexers", "true"),
-    ("DownloadClients", "true"),
-    ("Notifications", "true"),
     ("ImportLists", "true"),
     ("Metadata", "\"Enable\" = 1"),
-    ("RemotePathMappings", "true"),
     ("AutoTagging", "true"),
     ("History", "true"),
     ("Blocklist", "true"),
+];
+
+/// Radarr's provider columns: indexers have no season search age.
+const PROVIDER_COLUMNS: [&str; 14] = [
+    "Id",
+    "Name",
+    "Implementation",
+    "ConfigContract",
+    "Settings",
+    "Tags",
+    "Priority",
+    "Enable",
+    "RemoveCompletedDownloads",
+    "RemoveFailedDownloads",
+    "EnableRss",
+    "EnableAutomaticSearch",
+    "EnableInteractiveSearch",
+    "DownloadClientId",
 ];
 
 /// Reads everything the import uses.
@@ -423,6 +443,46 @@ pub async fn read_radarr(database: &SonarrDatabase) -> Result<RadarrData, ReadEr
             tmdb_id: int(&row, "TmdbId"),
             title: text(&row, "MovieTitle").unwrap_or_default(),
             year: int(&row, "MovieYear"),
+        });
+    }
+    for row in rows(database, "Indexers", &PROVIDER_COLUMNS).await? {
+        data.indexers.push(provider(&row));
+    }
+    for row in rows(database, "DownloadClients", &PROVIDER_COLUMNS).await? {
+        data.download_clients.push(provider(&row));
+    }
+    let event_columns: Vec<String> = Event::MOVIES
+        .iter()
+        .map(|event| format!("On{}", event.name()))
+        .collect();
+    let connection_columns: Vec<&str> = PROVIDER_COLUMNS
+        .iter()
+        .copied()
+        .chain(["IncludeHealthWarnings"])
+        .chain(event_columns.iter().map(String::as_str))
+        .collect();
+    for row in rows(database, "Notifications", &connection_columns).await? {
+        let mut connection = provider(&row);
+        connection.events = Event::MOVIES
+            .iter()
+            .map(|event| event.name())
+            .filter(|name| flag(&row, &format!("On{name}")))
+            .map(str::to_owned)
+            .collect();
+        connection.include_health_warnings = flag(&row, "IncludeHealthWarnings");
+        data.connections.push(connection);
+    }
+    for row in rows(
+        database,
+        "RemotePathMappings",
+        &["Id", "Host", "RemotePath", "LocalPath"],
+    )
+    .await?
+    {
+        data.remote_path_mappings.push(SonarrRemotePathMapping {
+            host: text(&row, "Host").unwrap_or_default(),
+            remote_path: text(&row, "RemotePath").unwrap_or_default(),
+            local_path: text(&row, "LocalPath").unwrap_or_default(),
         });
     }
     for (table, counts) in NOT_IMPORTED {

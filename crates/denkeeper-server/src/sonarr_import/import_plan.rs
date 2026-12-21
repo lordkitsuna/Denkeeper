@@ -468,7 +468,7 @@ fn release_profile_plan(existing: &Existing, profile: &SonarrReleaseProfile) -> 
     PlanItem::create(name)
 }
 
-fn provider_plan(
+pub(crate) fn provider_plan(
     provider: &SonarrProvider,
     supported: &[&str],
     existing: &BTreeSet<String>,

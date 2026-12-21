@@ -44,7 +44,7 @@ impl<const MOVIES: bool> ConnectionKind<MOVIES> {
     /// The other library's copy to link a new one to: same implementation,
     /// name (ignoring case) and shared settings, not yet linked to a copy
     /// here.
-    async fn link_for(
+    pub(crate) async fn link_for(
         pool: &PgPool,
         definition: &ConnectionDefinition,
     ) -> Result<Option<i32>, denkeeper_db::sqlx::Error> {

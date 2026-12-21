@@ -37,7 +37,7 @@ impl<const MOVIES: bool> IndexerKind<MOVIES> {
     /// The other library's copy to link a new one to: same implementation,
     /// name (ignoring case), URL, API path and key, not yet linked to a copy
     /// here. Prowlarr adds an indexer to each app this way.
-    async fn link_for(
+    pub(crate) async fn link_for(
         pool: &PgPool,
         definition: &IndexerDefinition,
     ) -> Result<Option<i32>, denkeeper_db::sqlx::Error> {

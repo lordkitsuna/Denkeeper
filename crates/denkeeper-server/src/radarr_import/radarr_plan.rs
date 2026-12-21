@@ -10,8 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use super::radarr_model::{RadarrData, RadarrMovie, RadarrReleaseProfile};
-use crate::sonarr_import::import_plan::{Action, PlanItem, release_profile_key};
-use crate::sonarr_import::sonarr_model::SonarrDelayProfile;
+use crate::sonarr_import::import_plan::{
+    Action, CONNECTIONS, DOWNLOAD_CLIENTS, INDEXERS, PlanItem, provider_plan, release_profile_key,
+    remote_path_key,
+};
+use crate::sonarr_import::sonarr_model::{SonarrDelayProfile, SonarrRemotePathMapping};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +33,10 @@ pub struct RadarrPlan {
     /// Kept as the refresh keeps them, with Radarr's settings (D157).
     pub collections: Vec<PlanItem>,
     pub exclusions: Vec<PlanItem>,
+    pub indexers: Vec<PlanItem>,
+    pub download_clients: Vec<PlanItem>,
+    pub connections: Vec<PlanItem>,
+    pub remote_path_mappings: Vec<PlanItem>,
     /// Radarr tables not imported (yet), and their row counts.
     pub not_imported: Vec<(String, i64)>,
 }
@@ -69,6 +76,15 @@ pub struct MovieExisting {
     pub movie_paths: BTreeSet<String>,
     pub collection_tmdb_ids: BTreeSet<i32>,
     pub excluded_tmdb_ids: BTreeSet<i32>,
+    /// The movies' providers' names.
+    pub indexers: BTreeSet<String>,
+    pub download_clients: BTreeSet<String>,
+    pub connections: BTreeSet<String>,
+    /// Each remote path mapping's [`remote_path_key`] (shared by both
+    /// libraries).
+    pub remote_path_mappings: BTreeSet<(String, String)>,
+    /// The Radarr mappings' local paths that exist here.
+    pub mapped_local_folders: BTreeSet<String>,
 }
 
 /// The plan for `data` against `existing`.
@@ -225,6 +241,34 @@ pub fn plan_radarr_import(data: &RadarrData, existing: &MovieExisting) -> Radarr
             PlanItem::create(name)
         });
     }
+    for indexer in &data.indexers {
+        plan.indexers.push(provider_plan(
+            indexer,
+            INDEXERS,
+            &existing.indexers,
+            "indexer",
+        ));
+    }
+    for client in &data.download_clients {
+        plan.download_clients.push(provider_plan(
+            client,
+            DOWNLOAD_CLIENTS,
+            &existing.download_clients,
+            "download client",
+        ));
+    }
+    for connection in &data.connections {
+        plan.connections.push(provider_plan(
+            connection,
+            CONNECTIONS,
+            &existing.connections,
+            "connection",
+        ));
+    }
+    for mapping in &data.remote_path_mappings {
+        plan.remote_path_mappings
+            .push(remote_path_plan(existing, mapping));
+    }
     plan.not_imported = data
         .not_imported
         .iter()
@@ -270,6 +314,28 @@ fn movie_plan(
             .iter()
             .any(|file| file.movie_id == movie.id),
     }
+}
+
+/// The local folder must exist here, as the API requires; a mapping
+/// the shows' import brought is there already.
+fn remote_path_plan(existing: &MovieExisting, mapping: &SonarrRemotePathMapping) -> PlanItem {
+    let name = format!("{} {}", mapping.host, mapping.remote_path);
+    if mapping.host.trim().is_empty() || mapping.remote_path.trim().is_empty() {
+        return PlanItem::skip(name, "it has no host or remote path");
+    }
+    if existing
+        .remote_path_mappings
+        .contains(&remote_path_key(&mapping.host, &mapping.remote_path))
+    {
+        return PlanItem::skip(name, "Denkeeper already maps it");
+    }
+    if !existing.mapped_local_folders.contains(&mapping.local_path) {
+        return PlanItem::skip(
+            name,
+            format!("its local path {} doesn't exist here", mapping.local_path),
+        );
+    }
+    PlanItem::create(name)
 }
 
 /// Radarr's default updates the movies'; a tagged one is added unless a
@@ -333,7 +399,7 @@ impl RadarrPlan {
             lines.push(format!("Radarr database at migration {version}"));
         }
         let movies: Vec<PlanItem> = self.movies.iter().map(|movie| movie.item.clone()).collect();
-        let sections: [(&str, &[PlanItem]); 11] = [
+        let sections: [(&str, &[PlanItem]); 15] = [
             ("Tags", &self.tags),
             ("Root folders", &self.root_folders),
             ("Quality definitions", &self.quality_definitions),
@@ -345,6 +411,10 @@ impl RadarrPlan {
             ("Movies", &movies),
             ("Collections", &self.collections),
             ("Import list exclusions", &self.exclusions),
+            ("Indexers", &self.indexers),
+            ("Download clients", &self.download_clients),
+            ("Connections", &self.connections),
+            ("Remote path mappings", &self.remote_path_mappings),
         ];
         for (title, items) in sections {
             let count = |action| items.iter().filter(|item| item.action == action).count();
@@ -482,6 +552,17 @@ mod tests {
         assert_eq!(actions(&plan.collections), [Action::Create]);
         assert_eq!(plan.exclusions[0].name, "The Matrix (1999)");
         assert_eq!(actions(&plan.exclusions), [Action::Create, Action::Skip]);
+        assert_eq!(actions(&plan.indexers), [Action::Skip, Action::Create]);
+        assert_eq!(
+            plan.indexers[0].note.as_deref(),
+            Some("Denkeeper has no PassThePopcorn indexer yet")
+        );
+        assert_eq!(actions(&plan.download_clients), [Action::Create]);
+        assert_eq!(actions(&plan.connections), [Action::Create]);
+        assert_eq!(
+            plan.remote_path_mappings[0].note.as_deref(),
+            Some("its local path /nowhere-here/downloads/ doesn't exist here")
+        );
         let report = plan.report();
         for line in [
             "Radarr database at migration 236",

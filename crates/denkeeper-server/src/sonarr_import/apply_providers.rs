@@ -400,7 +400,7 @@ fn tags(provider: &SonarrProvider, ids: &IdMap) -> Vec<i32> {
 }
 
 /// Sonarr's settings as the API would store them, or the first problem.
-fn settings(
+pub(crate) fn settings(
     provider: &SonarrProvider,
     fields: &[FieldDefinition],
     validate: impl Fn(&Map<String, Value>) -> Vec<SettingsFailure>,

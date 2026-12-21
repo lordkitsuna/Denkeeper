@@ -20,9 +20,10 @@ use denkeeper_profiles::movie_profiles::{MovieProfileItem, validate_movie_profil
 use super::radarr_library::apply_movie_library;
 use super::radarr_model::{RadarrData, RadarrQualityProfile, read_radarr};
 use super::radarr_plan::{MovieExisting, RadarrPlan, plan_radarr_import};
+use super::radarr_providers::apply_movie_providers;
 use crate::sonarr_import::apply_settings::ImportLog;
 use crate::sonarr_import::dry_run::ImportError;
-use crate::sonarr_import::import_plan::{Action, release_profile_key};
+use crate::sonarr_import::import_plan::{Action, release_profile_key, remote_path_key};
 use crate::sonarr_import::sonarr_model::SonarrCustomFormat;
 use crate::sonarr_import::sqlite_reader::SonarrDatabase;
 
@@ -79,12 +80,31 @@ pub async fn run_radarr_import(
 ) -> Result<RadarrReport, ImportError> {
     let database = SonarrDatabase::open(radarr_db, sqlite_command).await?;
     let data = read_radarr(&database).await?;
-    let plan = plan_radarr_import(&data, &movie_existing(pool).await?);
+    let mut existing = movie_existing(pool).await?;
+    let local_paths: Vec<String> = data
+        .remote_path_mappings
+        .iter()
+        .map(|mapping| mapping.local_path.clone())
+        .collect();
+    existing.mapped_local_folders = tokio::task::spawn_blocking(move || {
+        local_paths
+            .into_iter()
+            .filter(|path| {
+                crate::disk::is_valid_path(path)
+                    && crate::disk::folder_exists(&crate::disk::clean_path(path))
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
+    let plan = plan_radarr_import(&data, &existing);
     if dry_run_only {
         return Ok(RadarrReport { plan, log: None });
     }
     let mut log = ImportLog::default();
     let ids = apply_movie_settings(pool, &data, &plan, &mut log).await?;
+    let indexer_ids = apply_movie_providers(pool, &data, &plan, &ids, &mut log).await?;
+    apply_release_profiles(pool, &data, &plan, &ids, &indexer_ids, &mut log).await;
     apply_movie_library(pool, tmdb, &data, &plan, &ids, &mut log).await?;
     tracing::info!(failures = log.failures, "Radarr import finished");
     Ok(RadarrReport {
@@ -165,12 +185,33 @@ pub async fn movie_existing(pool: &PgPool) -> Result<MovieExisting, denkeeper_db
             .iter()
             .map(|exclusion| exclusion.tmdb_id)
             .collect(),
+        indexers: denkeeper_db::indexers::indexers(pool, Library::Movies)
+            .await?
+            .into_iter()
+            .map(|row| row.definition.name)
+            .collect(),
+        download_clients: denkeeper_db::downloads::download_clients(pool, Library::Movies)
+            .await?
+            .into_iter()
+            .map(|row| row.definition.name)
+            .collect(),
+        connections: denkeeper_db::connections::connections(pool, Library::Movies)
+            .await?
+            .into_iter()
+            .map(|row| row.definition.name)
+            .collect(),
+        remote_path_mappings: denkeeper_db::downloads::remote_path_mappings(pool)
+            .await?
+            .iter()
+            .map(|row| remote_path_key(&row.host, &row.remote_path))
+            .collect(),
+        mapped_local_folders: std::collections::BTreeSet::new(),
     })
 }
 
 /// Writes the settings the plan creates or updates: tags, root folders,
-/// quality definitions, custom formats, quality profiles, naming, delay
-/// and release profiles.
+/// quality definitions, custom formats, quality profiles, naming and
+/// delay profiles.
 pub async fn apply_movie_settings(
     pool: &PgPool,
     data: &RadarrData,
@@ -317,7 +358,6 @@ pub async fn apply_movie_settings(
     }
 
     apply_delay_profiles(pool, data, plan, &ids, log).await;
-    apply_release_profiles(pool, data, plan, &ids, log).await;
     Ok(ids)
 }
 
@@ -379,11 +419,15 @@ async fn apply_delay_profiles(
     }
 }
 
+/// After the indexers: one limited to an indexer that didn't come is
+/// added disabled, rather than applying to every indexer (as the Sonarr
+/// import does).
 async fn apply_release_profiles(
     pool: &PgPool,
     data: &RadarrData,
     plan: &RadarrPlan,
     ids: &RadarrIds,
+    indexer_ids: &HashMap<i32, i32>,
     log: &mut ImportLog,
 ) {
     for (profile, item) in data.release_profiles.iter().zip(&plan.release_profiles) {
@@ -397,20 +441,28 @@ async fn apply_release_profiles(
             .collect();
         tags.sort_unstable();
         tags.dedup();
+        // `Some(0)` is any indexer; `None` one that didn't come.
+        let indexer = if profile.indexer_id > 0 {
+            indexer_ids.get(&profile.indexer_id).copied()
+        } else {
+            Some(0)
+        };
         let ours = movies::MovieReleaseProfile {
             id: 0,
             name: profile.name.clone(),
-            enabled: profile.enabled,
+            enabled: profile.enabled && indexer.is_some(),
             required: profile.required.clone(),
             ignored: profile.ignored.clone(),
-            indexer_id: 0,
+            indexer_id: indexer.unwrap_or(0),
             tags,
         };
-        match movies::insert_movie_release_profile(pool, &ours).await {
-            Ok(_) if profile.indexer_id > 0 => log.done(format!(
-                "Movie release profile {} created; it applies to any indexer, not only the one Radarr named",
+        if profile.enabled && indexer.is_none() {
+            log.done(format!(
+                "Movie release profile {}: its indexer didn't come; added disabled",
                 item.name
-            )),
+            ));
+        }
+        match movies::insert_movie_release_profile(pool, &ours).await {
             Ok(_) => log.done(format!("Movie release profile {} created", item.name)),
             Err(error) => log.failed(format!("movie release profile {}: {error}", item.name)),
         }

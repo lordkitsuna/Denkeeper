@@ -48,7 +48,7 @@ impl<const MOVIES: bool> ClientKind<MOVIES> {
     /// The other library's copy to link a new one to, if one has the same
     /// implementation, name (ignoring case) and [`SAME_CLIENT`] settings and
     /// no copy here yet.
-    async fn link_for(
+    pub(crate) async fn link_for(
         pool: &PgPool,
         definition: &DownloadClientDefinition,
     ) -> Result<Option<i32>, denkeeper_db::sqlx::Error> {

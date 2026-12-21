@@ -4,6 +4,7 @@
 pub mod radarr_library;
 pub mod radarr_model;
 pub mod radarr_plan;
+pub mod radarr_providers;
 pub mod radarr_run;
 #[cfg(any(test, feature = "db-tests"))]
 #[doc(hidden)]

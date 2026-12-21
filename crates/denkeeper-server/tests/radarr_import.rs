@@ -271,7 +271,8 @@ async fn radarrs_settings_come_over_and_a_second_run_changes_nothing(pool: PgPoo
         "Movie naming settings updated",
         "Movie delay profile Tags: kids created",
         "Movie delay profile Default updated",
-        "Movie release profile Proper only created; it applies to any indexer, not only the one Radarr named",
+        "Indexer Jackett added",
+        "Movie release profile Proper only created",
     ] {
         assert!(log.lines.iter().any(|done| done == line), "{line}\n{log:?}");
     }
@@ -354,6 +355,13 @@ async fn radarrs_settings_come_over_and_a_second_run_changes_nothing(pool: PgPoo
         ),
         (30, "torrent", [kids].as_slice())
     );
+    let jackett = denkeeper_db::indexers::indexers(&pool, denkeeper_profiles::Library::Movies)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.definition.name == "Jackett")
+        .unwrap()
+        .id;
     let releases = movies::movie_release_profiles(&pool).await.unwrap();
     assert_eq!(releases.len(), 1);
     assert_eq!(
@@ -362,7 +370,7 @@ async fn radarrs_settings_come_over_and_a_second_run_changes_nothing(pool: PgPoo
             releases[0].indexer_id,
             releases[0].tags.as_slice()
         ),
-        (["proper".to_owned()].as_slice(), 0, [kids].as_slice())
+        (["proper".to_owned()].as_slice(), jackett, [kids].as_slice())
     );
 
     // Again: what's here stays, profiles and formats are replaced again.
@@ -443,4 +451,118 @@ async fn the_radarr_import_command_reports_as_its_message(pool: PgPool) {
         .await
         .unwrap_err();
     assert!(error.message.contains("doesn't exist"), "{}", error.message);
+}
+
+/// The movies' copies of Radarr's indexers, client and connection, read
+/// with the movies' fields; a copy joins the shows' copy of the same
+/// client, as one added through Radarr's API does.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn providers_come_into_the_movies_library_linked_with_the_shows(pool: PgPool) {
+    use denkeeper_db::{connections, downloads, indexers};
+    use denkeeper_profiles::Library;
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = radarr_database(
+        folder.path(),
+        "DELETE FROM Movies; DELETE FROM MovieFiles; DELETE FROM Collections;",
+    ) else {
+        return;
+    };
+    let report = run_radarr_import(&pool, None, &path, "sqlite3", false)
+        .await
+        .unwrap();
+    let log = report.log.clone().unwrap();
+    assert_eq!(log.failures, 0, "{}", report.text());
+    for line in [
+        "Download client Transmission added",
+        "Indexer Jackett added",
+        "Connection Discord added",
+    ] {
+        assert!(log.lines.iter().any(|done| done == line), "{line}\n{log:?}");
+    }
+    let text = report.text();
+    for line in [
+        "  skipped PassThePopcorn: Denkeeper has no PassThePopcorn indexer yet",
+        "  skipped seedbox /downloads/: its local path /nowhere-here/downloads/ doesn't exist here",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    let clients = downloads::download_clients(&pool, Library::Movies)
+        .await
+        .unwrap();
+    assert_eq!(clients.len(), 1);
+    let client = &clients[0];
+    assert_eq!(
+        (
+            client.definition.settings["movieCategory"].as_str(),
+            client.definition.settings["recentMoviePriority"].as_i64(),
+            client.definition.remove_failed_downloads,
+        ),
+        (Some("radarr"), Some(0), false),
+        "{:?}",
+        client.definition.settings
+    );
+    let indexer = &indexers::indexers(&pool, Library::Movies).await.unwrap()[0];
+    assert_eq!(
+        (
+            indexer.definition.priority,
+            indexer.definition.download_client_id,
+            indexer.definition.enable_rss
+        ),
+        (20, Some(client.id), true)
+    );
+    let connection = &connections::connections(&pool, Library::Movies)
+        .await
+        .unwrap()[0];
+    let mut events = connection.definition.events.clone();
+    events.sort();
+    assert_eq!(
+        events,
+        ["Download", "Grab", "HealthIssue", "MovieAdded", "Upgrade"]
+    );
+    let shows: (i64,) =
+        sqlx::query_as("SELECT count(*) FROM download_clients WHERE library = 'series'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(shows.0, 0, "the shows' library is untouched");
+
+    // The shows have the same client: the movies' copy joins it.
+    let mut series_copy = client.definition.clone();
+    series_copy.settings.remove("movieCategory");
+    let series_id = downloads::insert_download_client(&pool, Library::Series, &series_copy, None)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM indexers WHERE library = 'movies'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM download_clients WHERE library = 'movies'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let again = run_radarr_import(&pool, None, &path, "sqlite3", false)
+        .await
+        .unwrap();
+    assert!(
+        again
+            .log
+            .unwrap()
+            .lines
+            .iter()
+            .any(|line| line == "Download client Transmission added, linked with the shows' copy"),
+        "{}",
+        again.plan.report()
+    );
+    let link_of = |library: Library| {
+        let pool = pool.clone();
+        async move { downloads::download_clients(&pool, library).await.unwrap()[0].link_id }
+    };
+    let series_link = downloads::download_clients(&pool, Library::Series)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == series_id)
+        .unwrap()
+        .link_id;
+    assert_eq!(link_of(Library::Movies).await, series_link);
 }

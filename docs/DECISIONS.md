@@ -4189,8 +4189,19 @@ by name and missing ones take Radarr's defaults.
   the rule; saving the settings here asks for a fix, as in Radarr.
   (The Sonarr import skips an invalid naming row; Sonarr's rules were
   never relaxed the same way.)
-- **A release profile naming an indexer** applies to any until the
-  indexers come (17j3), and the log says so.
+- **Providers (17j3a)**: indexers, download clients and connections
+  become the movies' copies, their settings read with the movies'
+  field lists and validators (Radarr's names, D130), connections
+  without a test message and with Radarr's events. A copy joins the
+  shows' copy of the same provider by the rules an add through Radarr's
+  API follows (D129–D131), so importing Sonarr and Radarr gives one
+  linked entry per shared client or indexer. Implementations
+  Denkeeper lacks (PassThePopcorn, torrent RSS) are skipped and named.
+  Remote path mappings are shared by both libraries; one here already
+  is left alone.
+- **A release profile naming an indexer** gets the movies' copy of it;
+  when that indexer didn't come it is added disabled, as the Sonarr
+  import does, rather than applying to every indexer.
 - **Movies (17j2)** are added as the API adds them, from TMDB's
   details, with Radarr's folder (as it is, not built from the naming),
   monitoring, minimum availability, profile and tags, and their

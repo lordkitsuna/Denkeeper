@@ -14,7 +14,11 @@ const SCHEMA: &str = include_str!("../../tests/fixtures/radarr-schema.sql");
 /// default delay profile with a torrent delay and a tagged one; a release
 /// profile naming an indexer; a naming row Radarr's rules refuse; one
 /// movie with its file; a monitored collection; an exclusion and one
-/// without a TMDB id; and a metadata writer that's off (not counted).
+/// without a TMDB id; a Torznab indexer (the one the release profile
+/// names, using the client) and a PassThePopcorn one; Transmission with
+/// Radarr's setting names; Discord with Radarr's events; a path mapping
+/// whose local folder isn't here; and a metadata writer that's off (not
+/// counted).
 pub const ROWS: &str = r#"
 INSERT INTO VersionInfo (Version, AppliedOn, Description) VALUES (236, '2025-05-01 00:00:00', 'x');
 INSERT INTO Tags (Id, Label) VALUES (1, 'kids');
@@ -46,6 +50,20 @@ VALUES (1, 1, '{"quality":7,"revision":{"version":1,"real":0,"isRepack":false}}'
 INSERT INTO Collections (Id, TmdbId, QualityProfileId, RootFolderPath, MinimumAvailability, SearchOnAdd, Title, CleanTitle, Images, Monitored, Tags)
 VALUES (1, 910100, 2, '/movies/', 2, 0, 'Heist Collection', 'heistcollection', '[]', 1, '[1]');
 INSERT INTO ImportExclusions (Id, TmdbId, MovieTitle, MovieYear) VALUES (1, 603, 'The Matrix', 1999), (2, 0, '', 0);
+INSERT INTO DownloadClients (Id, Enable, Name, Implementation, Settings, ConfigContract, Priority, RemoveCompletedDownloads, RemoveFailedDownloads, Tags)
+VALUES (1, 1, 'Transmission', 'Transmission',
+  '{"host":"localhost","port":9091,"useSsl":false,"urlBase":"/transmission/","username":"user","password":"not-a-real-password","movieCategory":"radarr","recentMoviePriority":"last","olderMoviePriority":"first","addPaused":false}',
+  'TransmissionSettings', 1, 1, 0, '[]');
+INSERT INTO Indexers (Id, Name, Implementation, Settings, ConfigContract, EnableRss, EnableAutomaticSearch, EnableInteractiveSearch, Priority, Tags, DownloadClientId)
+VALUES (1, 'PassThePopcorn', 'PassThePopcorn', '{}', 'PassThePopcornSettings', 0, 1, 1, 25, '[]', 0),
+ (2, 'Jackett', 'Torznab',
+  '{"minimumSeeders":1,"seedCriteria":{"seedRatio":1.5},"baseUrl":"http://jackett:9117/api/v2.0/indexers/all/results/torznab/","apiPath":"/api","apiKey":"not-a-real-key","categories":[2000,2040]}',
+  'TorznabSettings', 1, 1, 1, 20, '[1]', 1);
+INSERT INTO Notifications (Id, Name, OnGrab, OnDownload, Settings, Implementation, ConfigContract, OnUpgrade, Tags, OnRename, OnHealthIssue, IncludeHealthWarnings, OnMovieDelete, OnMovieFileDelete, OnMovieFileDeleteForUpgrade, OnApplicationUpdate, OnMovieAdded, OnHealthRestored, OnManualInteractionRequired)
+VALUES (1, 'Discord', 1, 1,
+  '{"webHookUrl":"https://discord.invalid/api/webhooks/1/not-a-real-token","username":"Radarr"}',
+  'Discord', 'DiscordSettings', 1, '[]', 0, 1, 0, 0, 0, 0, 0, 1, 0, 0);
+INSERT INTO RemotePathMappings (Id, Host, RemotePath, LocalPath) VALUES (1, 'seedbox', '/downloads/', '/nowhere-here/downloads/');
 INSERT INTO Metadata (Id, Enable, Name, Implementation, Settings, ConfigContract)
 VALUES (1, 0, 'Kodi (XBMC) / Emby', 'XbmcMetadata', '{}', 'XbmcMetadataSettings');
 "#;
