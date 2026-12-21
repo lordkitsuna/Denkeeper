@@ -5149,6 +5149,154 @@ fn movie_command(name: &str, body: Value) -> denkeeper_db::commands::Command {
     }
 }
 
+/// Settings > Movies > Import Lists: Radarr's lists, their options and
+/// the movie exclusions (D163).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_import_lists_are_managed_through_the_pages(pool: PgPool) {
+    setup(&pool).await;
+    let app = app_with_tmdb(&pool, "", None);
+    let cookie = sign_in(&app, false).await;
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().display().to_string();
+    let (status, _) = api_post(&app, "/api/v3/rootfolder", &json!({"path": root})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let here = "/settings/movies/importlists";
+    let page = signed_in(&app, "GET", here, &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    for text in [
+        "Movie Import Lists",
+        "StevenLu Custom",
+        "Remove and Delete",
+        "No exclusions.",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+    let settings = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
+    assert!(
+        settings
+            .body
+            .contains(r#"href="/settings/movies/importlists""#)
+    );
+
+    let new = signed_in(
+        &app,
+        "GET",
+        &format!("{here}/new?implementation=RSSImport"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(new.status, StatusCode::OK);
+    assert!(
+        new.body.contains(r#"<option value="movieOnly" selected>"#),
+        "{}",
+        new.body
+    );
+    assert!(new.body.contains(r#"<option value="released" selected>"#));
+    let saved = signed_in(
+        &app,
+        "POST",
+        &format!("{here}/save"),
+        &cookie,
+        Some(&format!(
+            "implementation=RSSImport&name=Heist+Feed&enableAuto=on&monitor=movieAndCollection\
+             &minimumAvailability=inCinemas&qualityProfileId=4&rootFolderPath={}\
+             &field.link=https%3A%2F%2Frss.example%2Flist",
+            root.replace('/', "%2F")
+        )),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/movies/importlists?notice=saved")
+    );
+    let lists = api_json(&app, "/api/v3/importlist").await;
+    let list = &lists[0];
+    assert_eq!(
+        (
+            &list["enabled"],
+            &list["enableAuto"],
+            &list["monitor"],
+            &list["minimumAvailability"]
+        ),
+        (
+            &json!(false),
+            &json!(true),
+            &json!("movieAndCollection"),
+            &json!("inCinemas")
+        )
+    );
+    assert_eq!(list["fields"][0]["value"], "https://rss.example/list");
+    let id = list["id"].as_i64().unwrap();
+    let edit = signed_in(&app, "GET", &format!("{here}/{id}"), &cookie, None).await;
+    assert_eq!(edit.status, StatusCode::OK);
+    assert!(edit.body.contains("Heist Feed"));
+    let shows = signed_in(&app, "GET", "/settings/importlists", &cookie, None).await;
+    assert!(
+        !shows.body.contains("Heist Feed"),
+        "the shows' lists are apart"
+    );
+
+    let level = signed_in(
+        &app,
+        "POST",
+        &format!("{here}/sync/save"),
+        &cookie,
+        Some("listSyncLevel=keepAndUnmonitor"),
+    )
+    .await;
+    assert_eq!(level.status, StatusCode::SEE_OTHER);
+    let config = api_json(&app, "/api/v3/config/importlist").await;
+    assert_eq!(config["listSyncLevel"], "keepAndUnmonitor");
+
+    let exclude = |form: &'static str| {
+        signed_in(
+            &app,
+            "POST",
+            "/settings/movies/importlists/exclusion/save",
+            &cookie,
+            Some(form),
+        )
+    };
+    let added = exclude("tmdbId=603&movieTitle=The+Matrix&movieYear=1999").await;
+    assert_eq!(
+        added.location.as_deref(),
+        Some("/settings/movies/importlists?notice=excluded")
+    );
+    let again = exclude("tmdbId=603&movieTitle=The+Matrix").await;
+    assert_eq!(
+        again.location.as_deref(),
+        Some("/settings/movies/importlists?notice=notexcluded")
+    );
+    let page = signed_in(&app, "GET", here, &cookie, None).await;
+    assert!(page.body.contains("The Matrix"));
+    assert!(page.body.contains("1999"));
+    let exclusions = api_json(&app, "/api/v3/exclusions").await;
+    let exclusion = exclusions[0]["id"].as_i64().unwrap();
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("{here}/exclusion/{exclusion}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::SEE_OTHER);
+    assert_eq!(api_json(&app, "/api/v3/exclusions").await, json!([]));
+
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("{here}/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::SEE_OTHER);
+    assert_eq!(api_json(&app, "/api/v3/importlist").await, json!([]));
+}
+
 /// Movies > Collections: the collections with their movies, one edited,
 /// and a refresh queued (D158).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

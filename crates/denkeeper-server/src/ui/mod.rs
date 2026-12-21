@@ -25,6 +25,7 @@ pub mod login_lockout;
 pub mod manual_import_page;
 pub mod movie_collection_page;
 pub mod movie_import_page;
+pub mod movie_list_pages;
 pub mod movie_naming_page;
 pub mod movie_pages;
 pub mod naming_form;

@@ -26,6 +26,7 @@ use crate::ui::live_events;
 use crate::ui::manual_import_page;
 use crate::ui::movie_collection_page;
 use crate::ui::movie_import_page;
+use crate::ui::movie_list_pages;
 use crate::ui::movie_naming_page;
 use crate::ui::movie_pages;
 use crate::ui::naming_form;
@@ -490,6 +491,42 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/importlists",
             routing::get(provider_pages::import_lists),
+        )
+        .route(
+            "/settings/movies/importlists",
+            routing::get(provider_pages::movie_import_lists),
+        )
+        .route(
+            "/settings/movies/importlists/new",
+            routing::get(provider_pages::new_movie_import_list),
+        )
+        .route(
+            "/settings/movies/importlists/save",
+            routing::post(provider_pages::save_movie_import_list),
+        )
+        .route(
+            "/settings/movies/importlists/{id}",
+            routing::get(provider_pages::edit_movie_import_list),
+        )
+        .route(
+            "/settings/movies/importlists/{id}/delete",
+            routing::post(provider_pages::delete_movie_import_list),
+        )
+        .route(
+            "/settings/movies/importlists/sync/save",
+            routing::post(movie_list_pages::save_sync),
+        )
+        .route(
+            "/settings/movies/importlists/sync/run",
+            routing::post(movie_list_pages::run_sync),
+        )
+        .route(
+            "/settings/movies/importlists/exclusion/save",
+            routing::post(movie_list_pages::add_exclusion),
+        )
+        .route(
+            "/settings/movies/importlists/exclusion/{id}/delete",
+            routing::post(movie_list_pages::delete_exclusion),
         )
         .route(
             "/settings/importlists/new",

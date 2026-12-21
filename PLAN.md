@@ -1091,8 +1091,10 @@ its own PR, in this order:
   - 17i5b3a (D162): `/api/v3/importlist/movie` (discover): the lists'
     movies with TMDB's details kept by the sync, TMDB's trending and
     popular movies, adding from it.
-  - 17i5b3b and on: the pages (movie lists, an exclusions page,
-    discover), TMDb lists, connection events for movies, health, what the two
+  - 17i5b3b (D163): Settings > Movies > Import Lists: the movie lists
+    through the provider pages, the clean library level, Sync Lists and
+    the movie exclusions.
+  - 17i5b4 and on: a discover page, TMDb lists, connection events for movies, health, what the two
     APIs share (logs, backups, system), and the movies on the Calendar
     and Wanted pages.
 - 17j: import from Radarr, like the Sonarr import (owner).

@@ -3905,3 +3905,18 @@ Collections page:
 - `POST /api/v3/importlist/movie`: Radarr's `AddMovies` ignoring errors:
   each movie added as `POST /api/v3/movie` adds it, one that can't be
   skipped and logged; 200 with the movies added.
+
+## D163. The movie list pages (2026-12-21)
+17i5b3b, after Radarr's `frontend/src/Settings/ImportLists`:
+- Settings > Movies > Import Lists is its own page, not a second
+  library on Settings > Import Lists: the movie lists are not linked
+  copies of the shows' (D160), and their options differ. It reuses the
+  provider pages as `ProviderKind::MovieImportLists`, with Radarr's add
+  form's switches (Enable, Enable Automatic Add, Search on Add), selects
+  (Monitor, Minimum Availability, Quality Profile, Root Folder) and
+  starting values (enabled, automatic add, Movie Only, Released).
+- Its Options: Radarr's five clean library levels and Sync Lists, which
+  queues the shared `ImportListSync` (both libraries' lists, D161).
+- The movie exclusions are listed there with a small add form (TMDB id,
+  title, year); an exclusion that exists already is refused with a
+  notice, as the API refuses it (D159).

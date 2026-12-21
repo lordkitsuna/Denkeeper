@@ -2079,3 +2079,12 @@ no list names the movie); `movie_discover_routes.rs`
 (`GET`/`POST /api/v3/importlist/movie`). Tests: discover with trending,
 the lists' movies grouped with their lists, existing and excluded flags,
 and adding from it, against the spec.
+
+## 2026-12-21: 17i5b3b, the movie list pages
+D163. denkeeper-server: `ProviderKind::MovieImportLists` in
+`ui/provider_pages.rs` (Settings > Movies > Import Lists: list, add,
+edit, test, remove through `/api/v3/importlist`, Radarr's switches and
+selects); `ui/movie_list_pages.rs` (the clean library level, Sync
+Lists, the movie exclusions added and removed); a link from Settings >
+Movies. Test: a list added, edited and removed, the level saved, an
+exclusion added, refused twice and removed, through the pages.

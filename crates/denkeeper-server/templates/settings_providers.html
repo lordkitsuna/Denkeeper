@@ -114,5 +114,53 @@
     </div>
   </section>
   {% endif %}
+  {% if let Some(movie_lists) = movie_lists %}
+  <section class="settings-section">
+    <div class="toolbar"><h2>Options</h2><span class="toolbar-gap"></span>
+      <form class="inline" action="{{ here }}/sync/run" method="post"><button class="tool-button" type="submit">Sync Lists</button></form>
+    </div>
+    <form action="{{ here }}/sync/save" method="post">
+      <div class="form-page">
+        <div class="field">
+          <label for="listSyncLevel">Clean Library Level</label>
+          <select id="listSyncLevel" name="listSyncLevel">
+            {% for (value, label, chosen) in movie_lists.levels %}<option value="{{ value }}"{% if chosen %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+          <span class="help">Movies in the library on no list are logged, unmonitored or removed, once every list has synced. Remove and Delete deletes their files: an empty list removes every movie.</span>
+        </div>
+      </div>
+      <div class="form-actions form-page"><button class="button primary" type="submit">Save Options</button></div>
+    </form>
+  </section>
+  <section class="settings-section">
+    <div class="toolbar"><h2>Import List Exclusions</h2></div>
+    <p class="help">Movies the lists and collections never add. Deleting a movie can add it here.</p>
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>Title</th><th>Year</th><th>TMDB ID</th><th></th></tr></thead>
+      <tbody>
+        {% for exclusion in movie_lists.exclusions %}
+        <tr>
+          <td class="title">{{ exclusion.title }}</td>
+          <td>{% if exclusion.year > 0 %}{{ exclusion.year }}{% endif %}</td>
+          <td>{{ exclusion.tmdb_id }}</td>
+          <td class="narrow"><form class="inline" action="{{ here }}/exclusion/{{ exclusion.id }}/delete" method="post"><button class="icon-button" type="submit" title="Remove" aria-label="Remove exclusion of {{ exclusion.title }}">&#10005;</button></form></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="muted">No exclusions.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <form action="{{ here }}/exclusion/save" method="post">
+      <div class="form-page">
+        <div class="field"><label for="exclusionTmdbId">TMDB ID</label><input id="exclusionTmdbId" name="tmdbId" type="number" min="1" required></div>
+        <div class="field"><label for="exclusionTitle">Title</label><input id="exclusionTitle" name="movieTitle" type="text" required></div>
+        <div class="field"><label for="exclusionYear">Year</label><input id="exclusionYear" name="movieYear" type="number" min="0"></div>
+      </div>
+      <div class="form-actions form-page"><button class="button" type="submit">Add Exclusion</button></div>
+    </form>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}

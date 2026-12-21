@@ -33,6 +33,8 @@ pub enum ProviderKind {
     ImportLists,
     /// Metadata consumers (D72): one per implementation, edited only.
     Metadata,
+    /// Radarr's import lists (D163), the movies' own.
+    MovieImportLists,
 }
 
 impl ProviderKind {
@@ -49,6 +51,7 @@ impl ProviderKind {
             (Self::Connections, _) => "/api/v5/connection",
             (Self::ImportLists, _) => "/api/v5/importlist",
             (Self::Metadata, _) => "/api/v5/metadata",
+            (Self::MovieImportLists, _) => "/api/v3/importlist",
         }
     }
 
@@ -65,6 +68,8 @@ impl ProviderKind {
     fn libraries(self) -> &'static [Library] {
         if self.linked() || self == Self::Metadata {
             &[Library::Series, Library::Movies]
+        } else if self == Self::MovieImportLists {
+            &[Library::Movies]
         } else {
             &[Library::Series]
         }
@@ -77,6 +82,7 @@ impl ProviderKind {
             Self::Connections => "/settings/connect",
             Self::ImportLists => "/settings/importlists",
             Self::Metadata => "/settings/metadata",
+            Self::MovieImportLists => "/settings/movies/importlists",
         }
     }
 
@@ -87,6 +93,7 @@ impl ProviderKind {
             Self::Connections => "Connect",
             Self::ImportLists => "Import Lists",
             Self::Metadata => "Metadata",
+            Self::MovieImportLists => "Movie Import Lists",
         }
     }
 
@@ -95,7 +102,7 @@ impl ProviderKind {
             Self::Indexers => "Indexer",
             Self::DownloadClients => "Download Client",
             Self::Connections => "Connection",
-            Self::ImportLists => "Import List",
+            Self::ImportLists | Self::MovieImportLists => "Import List",
             Self::Metadata => "Metadata",
         }
     }
@@ -117,6 +124,12 @@ impl ProviderKind {
                 ("removeFailedDownloads", "Remove Failed"),
             ],
             Self::Metadata => &[("enable", "Enable")],
+            // Radarr's add list form, in its order and words.
+            Self::MovieImportLists => &[
+                ("enabled", "Enable"),
+                ("enableAuto", "Enable Automatic Add"),
+                ("searchOnAdd", "Search on Add"),
+            ],
             Self::ImportLists => &[
                 ("enableAutomaticAdd", "Enable Automatic Add"),
                 ("searchForMissingEpisodes", "Search for Missing Episodes"),
@@ -232,7 +245,9 @@ async fn copies(
                 .into_iter()
                 .map(|row| (row.id, row.link_id))
                 .collect(),
-            ProviderKind::ImportLists | ProviderKind::Metadata => Vec::new(),
+            ProviderKind::ImportLists | ProviderKind::Metadata | ProviderKind::MovieImportLists => {
+                Vec::new()
+            }
         };
         copies.extend(rows.into_iter().map(|(id, link_id)| LibraryCopy {
             id,
@@ -259,6 +274,9 @@ async fn library_of(
             Library::Series
         }));
     }
+    if kind == ProviderKind::MovieImportLists {
+        return Ok(Some(Library::Movies));
+    }
     if !kind.linked() {
         return Ok(Some(Library::Series));
     }
@@ -284,6 +302,8 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
         "saved" => "Saved.",
         "deleted" => "Removed.",
         "synctag" => "Not saved: Keep and Tag needs a tag.",
+        "excluded" => "Exclusion added.",
+        "notexcluded" => "Not added: give a TMDB id and a title not excluded yet.",
         "syncing" => {
             "Import list sync queued. Lists synced within their minimum refresh interval wait for it."
         }
@@ -319,6 +339,8 @@ struct ProvidersPage {
     exclusions: Option<Vec<crate::ui::exclusion_pages::ExclusionRow>>,
     /// Import lists only (D47).
     list_sync: Option<crate::ui::list_sync_pages::ListSyncSection>,
+    /// Movie import lists only (D163): the sync level and exclusions.
+    movie_lists: Option<crate::ui::movie_list_pages::MovieListSection>,
     /// Indexers and download clients: their options page (D92).
     options: Option<String>,
 }
@@ -420,10 +442,19 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
     } else {
         None
     };
+    let movie_lists = if matches!(kind, ProviderKind::MovieImportLists) {
+        match crate::ui::movie_list_pages::movie_list_section(ui).await {
+            Ok(section) => Some(section),
+            Err(error) => return page_frame::server_error(&error),
+        }
+    } else {
+        None
+    };
     let options = matches!(kind, ProviderKind::Indexers | ProviderKind::DownloadClients)
         .then(|| format!("{}{}/options", ui.url_base, kind.page()));
     let page = ProvidersPage {
         options,
+        movie_lists,
         list_sync,
         mappings,
         exclusions,
@@ -536,6 +567,48 @@ pub async fn delete_import_list(
     delete(&ui, &client, ProviderKind::ImportLists, id).await
 }
 
+pub async fn movie_import_lists(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<ListQuery>,
+) -> Response {
+    list(&ui, &viewer, ProviderKind::MovieImportLists, query).await
+}
+
+pub async fn new_movie_import_list(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<NewQuery>,
+) -> Response {
+    new(&ui, &viewer, ProviderKind::MovieImportLists, &query).await
+}
+
+pub async fn edit_movie_import_list(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<i32>,
+) -> Response {
+    edit(&ui, &viewer, ProviderKind::MovieImportLists, id).await
+}
+
+/// `POST /settings/movies/importlists/save`.
+pub async fn save_movie_import_list(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    save(&ui, &viewer, &client, ProviderKind::MovieImportLists, &body).await
+}
+
+pub async fn delete_movie_import_list(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i32>,
+) -> Response {
+    delete(&ui, &client, ProviderKind::MovieImportLists, id).await
+}
+
 pub async fn new_connection(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
@@ -640,6 +713,17 @@ const SERIES_TYPE_CHOICES: &[(&str, &str)] = &[
     ("daily", "Daily"),
     ("anime", "Anime"),
 ];
+/// Radarr's choices for a movie list's options (D163).
+const MOVIE_MONITOR_CHOICES: &[(&str, &str)] = &[
+    ("movieOnly", "Movie Only"),
+    ("movieAndCollection", "Movie and Collection"),
+    ("none", "None"),
+];
+const AVAILABILITY_CHOICES: &[(&str, &str)] = &[
+    ("announced", "Announced"),
+    ("inCinemas", "In Cinemas"),
+    ("released", "Released"),
+];
 const TAG_EXISTING_CHOICES: &[(&str, &str)] = &[
     ("none", "Don't tag existing series"),
     ("add", "Add the list's tags"),
@@ -714,6 +798,50 @@ async fn import_list_selects(
     ])
 }
 
+/// A movie list's selects (D163): Radarr's form's monitor and minimum
+/// availability, then the movie root folders and profiles.
+async fn movie_import_list_selects(
+    ui: &UiState,
+    resource: &Value,
+) -> Result<Vec<SelectField>, ApiCallError> {
+    let folders: Vec<Value> = ui.api().get("/api/v3/rootfolder").await?;
+    let profiles: Vec<Value> = ui.api().get("/api/v3/qualityprofile").await?;
+    let root = resource["rootFolderPath"].as_str().unwrap_or_default();
+    let profile = resource["qualityProfileId"].as_i64().unwrap_or_default();
+    Ok(vec![
+        fixed_select("monitor", "Monitor", MOVIE_MONITOR_CHOICES, resource),
+        fixed_select(
+            "minimumAvailability",
+            "Minimum Availability",
+            AVAILABILITY_CHOICES,
+            resource,
+        ),
+        SelectField {
+            name: "qualityProfileId",
+            label: "Quality Profile",
+            options: profiles
+                .iter()
+                .map(|found| {
+                    let id = found["id"].as_i64().unwrap_or_default();
+                    (id.to_string(), text(&found["name"]), id == profile)
+                })
+                .collect(),
+        },
+        SelectField {
+            name: "rootFolderPath",
+            label: "Root Folder",
+            options: folders
+                .iter()
+                .map(|folder| {
+                    let path = text(&folder["path"]);
+                    let selected = path == root;
+                    (path.clone(), path, selected)
+                })
+                .collect(),
+        },
+    ])
+}
+
 /// What a form shows besides the resource: its library, whether the other
 /// library's box is ticked (`None`: as stored), its errors and whether a
 /// test passed.
@@ -784,13 +912,14 @@ async fn form_page(
     } else {
         None
     };
-    let selects = if kind == ProviderKind::ImportLists {
-        match import_list_selects(ui, resource).await {
-            Ok(selects) => selects,
-            Err(error) => return page_frame::server_error(&error),
-        }
-    } else {
-        Vec::new()
+    let selects = match kind {
+        ProviderKind::ImportLists => import_list_selects(ui, resource).await,
+        ProviderKind::MovieImportLists => movie_import_list_selects(ui, resource).await,
+        _ => Ok(Vec::new()),
+    };
+    let selects = match selects {
+        Ok(selects) => selects,
+        Err(error) => return page_frame::server_error(&error),
     };
     let fields: Vec<Value> = resource["fields"].as_array().cloned().unwrap_or_default();
     let path = format!(
@@ -873,7 +1002,9 @@ pub struct NewQuery {
 
 /// The library a form posts or a query names: `movies`, or the shows'.
 fn posted_library(kind: ProviderKind, value: Option<&str>) -> Library {
-    if kind.libraries().contains(&Library::Movies) && value == Some("movies") {
+    if kind.libraries() == [Library::Movies]
+        || (kind.libraries().contains(&Library::Movies) && value == Some("movies"))
+    {
         Library::Movies
     } else {
         Library::Series
@@ -893,6 +1024,8 @@ async fn new(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: &NewQuery
                         | "enableAutomaticSearch"
                         | "enableInteractiveSearch"
                         | "enableAutomaticAdd"
+                        | "enabled"
+                        | "enableAuto"
                 ) {
                     resource[*key] = Value::Bool(true);
                 }
@@ -902,6 +1035,11 @@ async fn new(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: &NewQuery
                 resource["shouldMonitor"] = Value::String("all".to_owned());
                 resource["searchForMissingEpisodes"] = Value::Bool(true);
                 resource["seasonFolder"] = Value::Bool(true);
+            }
+            if kind == ProviderKind::MovieImportLists {
+                // Radarr's add form's starting values.
+                resource["monitor"] = Value::String("movieOnly".to_owned());
+                resource["minimumAvailability"] = Value::String("released".to_owned());
             }
             form_page(ui, viewer, kind, &resource, FormState::new(library)).await
         }
@@ -984,6 +1122,16 @@ fn apply_form(resource: &mut Value, kind: ProviderKind, library: Library, posted
             "seriesType",
             "tagExisting",
         ] {
+            if let Some(value) = posted.first(key) {
+                resource[key] = Value::String(value.to_owned());
+            }
+        }
+        if let Some(profile) = posted.first("qualityProfileId") {
+            resource["qualityProfileId"] = number(profile, false);
+        }
+    }
+    if kind == ProviderKind::MovieImportLists {
+        for key in ["rootFolderPath", "monitor", "minimumAvailability"] {
             if let Some(value) = posted.first(key) {
                 resource[key] = Value::String(value.to_owned());
             }
@@ -1238,7 +1386,9 @@ async fn stored_settings(
                 .map(|implementation| implementation.shared_settings())
                 .unwrap_or_default(),
         ),
-        ProviderKind::ImportLists | ProviderKind::Metadata => (Default::default(), Vec::new()),
+        ProviderKind::ImportLists | ProviderKind::Metadata | ProviderKind::MovieImportLists => {
+            (Default::default(), Vec::new())
+        }
     })
 }
 
