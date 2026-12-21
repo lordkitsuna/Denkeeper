@@ -30,6 +30,7 @@ use crate::ui::movie_import_page;
 use crate::ui::movie_list_pages;
 use crate::ui::movie_naming_page;
 use crate::ui::movie_pages;
+use crate::ui::movie_wanted_pages;
 use crate::ui::naming_form;
 use crate::ui::options_pages;
 use crate::ui::other_pages;
@@ -326,6 +327,22 @@ pub fn router(ui: UiState) -> Router {
         )
         .route("/wanted/search", routing::post(wanted_pages::search))
         .route("/wanted/selected", routing::post(wanted_pages::selected))
+        .route(
+            "/wanted/movies/missing",
+            routing::get(movie_wanted_pages::missing),
+        )
+        .route(
+            "/wanted/movies/cutoffunmet",
+            routing::get(movie_wanted_pages::cutoff_unmet),
+        )
+        .route(
+            "/wanted/movies/search",
+            routing::post(movie_wanted_pages::search),
+        )
+        .route(
+            "/wanted/movies/selected",
+            routing::post(movie_wanted_pages::selected),
+        )
         .route(
             "/wanted/import",
             routing::get(manual_import_page::page).post(manual_import_page::submit),

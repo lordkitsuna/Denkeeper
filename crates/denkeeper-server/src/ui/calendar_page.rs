@@ -2,7 +2,9 @@
 //! and Agenda views of `GET /api/v5/calendar`, with upstream's statuses
 //! (`getStatusStyle`), premiere, finale and special marks, the legend, the
 //! monitored filter and Search for Missing. The view and filter are kept
-//! in a cookie, as upstream keeps its calendar options.
+//! in a cookie, as upstream keeps its calendar options. Movies show beside
+//! the episodes on their release days (Radarr's calendar over
+//! `GET /api/v3/calendar`; D175).
 
 use std::collections::HashSet;
 
@@ -189,6 +191,8 @@ struct CalendarPage {
     notice: Option<&'static str>,
     /// The iCalendar feed with the API key, for calendar apps (D75).
     feed: String,
+    /// The movies' feed (D154).
+    movie_feed: String,
 }
 
 struct ViewLink {
@@ -205,6 +209,16 @@ struct CalendarDay {
     /// Outside the month a Month view shows.
     outside: bool,
     episodes: Vec<CalendarEpisode>,
+    movies: Vec<CalendarMovie>,
+}
+
+/// A movie on a day one of its releases falls (Radarr's `CalendarEvent`).
+struct CalendarMovie {
+    title: String,
+    href: String,
+    /// Which releases fall that day: "Cinemas", "Digital", "Physical".
+    types: String,
+    state: &'static str,
 }
 
 struct CalendarEpisode {
@@ -238,6 +252,27 @@ struct Loaded {
     /// Episodes in range with no file, aired, not downloading: upstream's
     /// Search for Missing.
     missing: Vec<i64>,
+    /// Movies in range Radarr's search would want: monitored, available,
+    /// no file, not downloading.
+    missing_movies: Vec<i64>,
+}
+
+/// Radarr's `getStatusStyle` in the page's classes: queue is downloading,
+/// an available monitored movie without a file is missing, a monitored
+/// one not yet available is unaired.
+fn movie_status(movie: &Value, downloading: bool) -> &'static str {
+    let monitored = movie["monitored"] == true;
+    if downloading {
+        "downloading"
+    } else if movie["hasFile"] == true && monitored {
+        "downloaded"
+    } else if !monitored {
+        "unmonitored"
+    } else if movie["isAvailable"] == true {
+        "missing"
+    } else {
+        "unaired"
+    }
 }
 
 fn parse_day(text: Option<&str>) -> Option<NaiveDate> {
@@ -316,6 +351,7 @@ async fn load(
                 today: day == today,
                 outside: month.is_some_and(|month| day.month() != month),
                 episodes: Vec::new(),
+                movies: Vec::new(),
             }
         })
         .collect();
@@ -398,7 +434,87 @@ async fn load(
             special: season == 0 || number == 0,
         });
     }
-    Ok(Loaded { days, missing })
+    let missing_movies = place_movies(ui, &mut days, start, end, unmonitored).await?;
+    Ok(Loaded {
+        days,
+        missing,
+        missing_movies,
+    })
+}
+
+/// Radarr's calendar: each movie on every shown day one of its releases
+/// falls (by the release's date, as TMDB gives it), once a day with the
+/// releases that fall then, sorted by cinema date. The missing ones.
+async fn place_movies(
+    ui: &UiState,
+    days: &mut [CalendarDay],
+    start: NaiveDate,
+    end: NaiveDate,
+    unmonitored: bool,
+) -> Result<Vec<i64>, String> {
+    let path = format!(
+        "/api/v3/calendar?start={}&end={}&unmonitored={unmonitored}",
+        start.format("%Y-%m-%d"),
+        (end + TimeDelta::days(1)).format("%Y-%m-%d"),
+    );
+    let movies: Vec<Value> = ui.api().get(&path).await.map_err(|e| e.summary())?;
+    if movies.is_empty() {
+        return Ok(Vec::new());
+    }
+    let queue: Vec<Value> = ui
+        .api()
+        .get("/api/v3/queue/details")
+        .await
+        .map_err(|e| e.summary())?;
+    let downloading: HashSet<i64> = queue
+        .iter()
+        .filter_map(|item| item["movieId"].as_i64())
+        .collect();
+    let mut missing = Vec::new();
+    for movie in &movies {
+        let id = movie["id"].as_i64().unwrap_or_default();
+        let has_file = movie["hasFile"] == true;
+        let monitored = movie["monitored"] == true;
+        let available = movie["isAvailable"] == true;
+        let is_downloading = downloading.contains(&id);
+        if monitored && available && !has_file && !is_downloading {
+            missing.push(id);
+        }
+        let state = movie_status(movie, is_downloading);
+        let mut by_day: Vec<(NaiveDate, Vec<&str>)> = Vec::new();
+        for (key, label) in [
+            ("inCinemas", "Cinemas"),
+            ("digitalRelease", "Digital"),
+            ("physicalRelease", "Physical"),
+        ] {
+            let Some(day) = movie[key]
+                .as_str()
+                .and_then(|text| text.get(..10))
+                .and_then(|text| parse_day(Some(text)))
+            else {
+                continue;
+            };
+            match by_day.iter_mut().find(|(known, _)| *known == day) {
+                Some((_, labels)) => labels.push(label),
+                None => by_day.push((day, vec![label])),
+            }
+        }
+        for (day, labels) in by_day {
+            let Ok(offset) = usize::try_from((day - start).num_days()) else {
+                continue;
+            };
+            let Some(shown) = days.get_mut(offset) else {
+                continue;
+            };
+            shown.movies.push(CalendarMovie {
+                title: text(&movie["title"]),
+                href: format!("{}/movies/{}", ui.url_base, text(&movie["titleSlug"])),
+                types: labels.join(", "),
+                state,
+            });
+        }
+    }
+    Ok(missing)
 }
 
 /// `GET /calendar`.
@@ -423,7 +539,7 @@ pub async fn calendar(
     };
     let mut days = loaded.days;
     if view == CalendarView::Agenda {
-        days.retain(|day| !day.episodes.is_empty());
+        days.retain(|day| !day.episodes.is_empty() || !day.movies.is_empty());
     }
     let here = format!("{}/calendar", ui.url_base);
     let link = |view: CalendarView, day: NaiveDate, unmonitored: bool| {
@@ -441,6 +557,11 @@ pub async fn calendar(
     let page = CalendarPage {
         feed: format!(
             "{}/feed/v5/calendar/Sonarr.ics?apikey={}",
+            ui.url_base,
+            ui.api().api_key().expose()
+        ),
+        movie_feed: format!(
+            "{}/feed/v3/calendar/radarr.ics?apikey={}",
             ui.url_base,
             ui.api().api_key().expose()
         ),
@@ -470,9 +591,9 @@ pub async fn calendar(
         days,
         view: view.key(),
         date: date.format("%Y-%m-%d").to_string(),
-        missing: loaded.missing.len(),
+        missing: loaded.missing.len() + loaded.missing_movies.len(),
         notice: match query.notice.as_deref() {
-            Some("searching") => Some("Search for missing episodes queued."),
+            Some("searching") => Some("Search for missing episodes and movies queued."),
             Some("nothingMissing") => Some("Nothing missing in this range."),
             _ => None,
         },
@@ -506,7 +627,7 @@ fn options_cookie(ui: &UiState, client: &ClientInfo, options: &str) -> String {
 
 /// `POST /calendar/search`: upstream's Search for Missing over the page's
 /// range: an `EpisodeSearch` for episodes aired without a file and not
-/// downloading.
+/// downloading, and Radarr's `MoviesSearch` for the missing movies.
 pub async fn search_missing(
     State(ui): State<UiState>,
     Extension(client): Extension<ClientInfo>,
@@ -532,23 +653,32 @@ pub async fn search_missing(
         ))
         .into_response()
     };
-    if loaded.missing.is_empty() {
+    if loaded.missing.is_empty() && loaded.missing_movies.is_empty() {
         return back("nothingMissing");
     }
-    let command = json!({"name": "EpisodeSearch", "episodeIds": loaded.missing});
-    match ui
-        .api()
-        .send(
-            Method::POST,
+    let mut commands = Vec::new();
+    if !loaded.missing.is_empty() {
+        commands.push((
             "/api/v5/command",
-            Some(&command),
-            Some(&client),
-        )
-        .await
-    {
-        Ok(_) => back("searching"),
-        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
+            json!({"name": "EpisodeSearch", "episodeIds": loaded.missing}),
+        ));
     }
+    if !loaded.missing_movies.is_empty() {
+        commands.push((
+            "/api/v3/command",
+            json!({"name": "MoviesSearch", "movieIds": loaded.missing_movies}),
+        ));
+    }
+    for (path, command) in commands {
+        if let Err(error) = ui
+            .api()
+            .send(Method::POST, path, Some(&command), Some(&client))
+            .await
+        {
+            return (StatusCode::BAD_REQUEST, error.summary()).into_response();
+        }
+    }
+    back("searching")
 }
 
 #[cfg(test)]

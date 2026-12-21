@@ -4138,3 +4138,22 @@ each with its own forms (`/settings/tags/autotagging`,
 only its library's conditions, quality profiles and root folders. A
 tag's card lists the rules of both libraries using it, each linked to
 its own form.
+
+## D175. Movies on the Calendar and Wanted pages (2026-12-21)
+17i5b9, after Radarr's `frontend/src/Calendar` and `frontend/src/Wanted`:
+- One calendar for both libraries: a movie shows on each day one of
+  its releases falls (in cinemas, digital, physical; Radarr shows all
+  three by default), once a day with the releases of that day. The day
+  is the release's date as TMDB gives it, not shifted to local time:
+  the dates are days, stored at midnight UTC.
+- Radarr's `getStatusStyle` in the calendar's classes and legend:
+  queued is downloading, a monitored movie with a file downloaded, an
+  unmonitored one unmonitored, a monitored available one missing, the
+  rest unaired.
+- Search for Missing counts and searches both: an `EpisodeSearch` for
+  the episodes, a `MoviesSearch` for monitored, available movies
+  without a file that aren't downloading.
+- Wanted keeps the episodes' lists where they were; the movies' are
+  their own pages (`/wanted/movies/...`) with Radarr's columns and
+  searches, reached from Episodes / Movies buttons on each list. The
+  sidebar is unchanged.

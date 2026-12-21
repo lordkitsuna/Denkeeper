@@ -2201,3 +2201,14 @@ Radarr's conditions and `movieTag` fields as selects. The Tags page
 lists them in a Movie Auto Tagging section; a tag's card links each rule
 to its library's form. Test: ui `auto_tags_are_built_and_listed_on_the_tags_page`
 extended.
+
+## 2026-12-21: 17i5b9, movies on the Calendar and Wanted pages
+D175. `calendar_page.rs` reads `/api/v3/calendar` beside the episodes:
+each movie on the days its cinema, digital and physical releases fall,
+Radarr's statuses in the page's classes, the movies' queue; Search for
+Missing also queues `MoviesSearch` for the range's missing movies; a
+Movies iCal feed link. `movie_wanted_pages.rs`: `/wanted/movies/missing`
+and `/wanted/movies/cutoffunmet` over `/api/v3/wanted/*` (sorting,
+paging, unmonitored filter, row search, Search All, Search and
+(Un)monitor Selected), linked from the episodes' lists by Episodes /
+Movies buttons. Test: ui `movies_show_on_the_calendar_and_wanted_pages`.

@@ -234,7 +234,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (queue with sorting and bulk actions, D118; history with filters,
     details and Mark as Failed, blocklist with bulk removal, D119), `live_events.rs` (`sonarr_ui`
     notifications to `GET /events`), `wanted_pages.rs` (missing, cutoff
-    unmet; sorting and selected episodes, D120), `manual_import_page.rs` (Wanted > Manual Import; D64), `settings_pages.rs` (settings index, media management root
+    unmet; sorting and selected episodes, D120), `movie_wanted_pages.rs`
+    (the movies' Wanted lists; D175), `manual_import_page.rs` (Wanted > Manual Import; D64), `settings_pages.rs` (settings index, media management root
     folders, general: sign-in, account, API key), `provider_pages.rs`
     (indexers, download clients, connections, import lists and metadata (D72), forms from field lists;
     one entry per linked copy pair, a checkbox per library, D132),
@@ -255,7 +256,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
     `field_form.rs` (controls from API field lists and reading them back,
     shared by provider and condition forms), `system_pages.rs` (status,
-    tasks, log files), `calendar_page.rs` (the calendar's views; D117), `events_page.rs` (System > Events; D124),
+    tasks, log files), `calendar_page.rs` (the calendar's views; D117; movies, D175), `events_page.rs` (System > Events; D124),
     `tag_settings_page.rs` (Settings > Tags; D121), `auto_tag_pages.rs`
     (its Auto Tagging rules and their form; D123; the movies', D174), `backup_page.rs` (System > Backup; D60),
     `appearance.rs` (the UI settings' theme, header colour and

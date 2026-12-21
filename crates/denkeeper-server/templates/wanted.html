@@ -2,6 +2,8 @@
 {% block content %}
 <div class="toolbar">
   <h1>{{ frame.title }}</h1><span class="count">{{ pager.total }}</span>
+  <a class="tool-button filtered" aria-current="page" href="{{ frame.base }}{% if cutoff %}/wanted/cutoffunmet{% else %}/wanted/missing{% endif %}">Episodes</a>
+  <a class="tool-button" href="{{ frame.base }}{% if cutoff %}/wanted/movies/cutoffunmet{% else %}/wanted/movies/missing{% endif %}">Movies</a>
   {% if !rows.is_empty() %}
   <details class="row-menu">
     <summary class="tool-button">Search All</summary>

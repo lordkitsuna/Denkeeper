@@ -20,6 +20,7 @@
   </details>
   <a class="tool-button{% if unmonitored %} filtered{% endif %}" href="{{ unmonitored_href }}">{% if unmonitored %}Hide Unmonitored{% else %}Show Unmonitored{% endif %}</a>
   <a class="tool-button" href="{{ feed }}" title="Copy this link into a calendar app">iCal feed</a>
+  <a class="tool-button" href="{{ movie_feed }}" title="Copy this link into a calendar app">Movies iCal feed</a>
 </div>
 <div class="content">
   {% if let Some(notice) = notice %}
@@ -38,6 +39,12 @@
         {% if view == "week" && !episode.time.is_empty() %}<span class="agenda-time">{{ episode.time }}</span>{% endif %}
       </a>
       {% endfor %}
+      {% for movie in day.movies %}
+      <a class="calendar-event movie {{ movie.state }}" href="{{ movie.href }}" title="{{ movie.title }} ({{ movie.types }})">
+        <span class="event-series">{{ movie.title }}</span>
+        <span class="event-line"><span class="muted">{{ movie.types }}</span></span>
+      </a>
+      {% endfor %}
     </section>
     {% endfor %}
   </div>
@@ -46,7 +53,7 @@
     {% for day in days %}
     <section class="agenda-day{% if day.today %} today{% endif %}">
       <h2>{{ day.label }}</h2>
-      {% if day.episodes.is_empty() %}
+      {% if day.episodes.is_empty() && day.movies.is_empty() %}
       <p class="muted">Nothing airs.</p>
       {% else %}
       <ul>
@@ -57,6 +64,13 @@
           <span class="muted">{{ episode.number }}</span>
           <span>{{ episode.title }}</span>
           {% include "calendar_marks.html" %}
+        </li>
+        {% endfor %}
+        {% for movie in day.movies %}
+        <li class="agenda-episode movie {{ movie.state }}">
+          <span class="agenda-time"></span>
+          <a href="{{ movie.href }}">{{ movie.title }}</a>
+          <span class="muted">{{ movie.types }}</span>
         </li>
         {% endfor %}
       </ul>

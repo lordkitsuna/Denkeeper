@@ -96,6 +96,8 @@ fn app_with_ui(
         "RefreshMovie",
         "RescanMovie",
         "MoviesSearch",
+        "MissingMoviesSearch",
+        "CutoffUnmetMoviesSearch",
         "RenameMovie",
         "RefreshCollections",
     ] {
@@ -5523,6 +5525,157 @@ async fn movie_import_lists_are_managed_through_the_pages(pool: PgPool) {
 
 /// Movies > Collections: the collections with their movies, one edited,
 /// and a refresh queued (D158).
+/// Movies on the calendar by their release days and in the movies'
+/// Wanted lists, with Radarr's searches (D175).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movies_show_on_the_calendar_and_wanted_pages(pool: PgPool) {
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    fake.serve(
+        &format!("/movie/{MOVIE}"),
+        json!({"id": MOVIE, "imdb_id": "tt9100010", "title": "Possible Heist",
+               "release_date": "2021-03-05", "runtime": 118,
+               "release_dates": {"results": [{"iso_3166_1": "US", "release_dates": [
+                   {"type": 3, "release_date": "2021-03-05T00:00:00.000Z", "certification": "PG-13"},
+                   {"type": 4, "release_date": "2021-04-20T00:00:00.000Z", "certification": ""}]}]}}),
+    );
+    let app = app_with_tmdb(&pool, "", Some(tmdb_client(&fake)));
+    let cookie = sign_in(&app, false).await;
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().display().to_string();
+    let (status, _) = api_post(&app, "/api/v3/rootfolder", &json!({"path": root})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, added) = api_post(
+        &app,
+        "/api/v3/movie",
+        &json!({"tmdbId": MOVIE, "qualityProfileId": 4, "rootFolderPath": root}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{added}");
+    let movie_id = added["id"].as_i64().unwrap();
+
+    // The calendar: on its cinema day, missing (available, no file).
+    let page = signed_in(
+        &app,
+        "GET",
+        "/calendar?view=month&date=2021-03-10&unmonitored=false",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains(&format!(
+            r#"<a class="calendar-event movie missing" href="/movies/possible-heist-{MOVIE}" title="Possible Heist (Cinemas)">"#
+        )) && page.body.contains("Search for Missing (1)")
+            && page.body.contains("/feed/v3/calendar/radarr.ics?apikey="),
+        "{}",
+        page.body
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/calendar?view=agenda&date=2021-04-20",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body
+            .contains(r#"<li class="agenda-episode movie missing">"#)
+            && page.body.contains(r#"<span class="muted">Digital</span>"#),
+        "{}",
+        page.body
+    );
+    let searched = signed_in(
+        &app,
+        "POST",
+        "/calendar/search",
+        &cookie,
+        Some("view=month&date=2021-03-10&unmonitored=false"),
+    )
+    .await;
+    assert_eq!(
+        searched.location.as_deref(),
+        Some("/calendar?view=month&date=2021-03-10&unmonitored=false&notice=searching")
+    );
+    let queued: (String, Value) = sqlx::query_as(
+        "SELECT name, body FROM commands WHERE name = 'MoviesSearch' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(queued.1["movieIds"], json!([movie_id]));
+
+    // Wanted: the episodes' list links the movies'.
+    let page = signed_in(&app, "GET", "/wanted/missing", &cookie, None).await;
+    assert!(
+        page.body
+            .contains(r#"href="/wanted/movies/missing">Movies</a>"#)
+    );
+    let page = signed_in(&app, "GET", "/wanted/movies/missing", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains(&format!(
+            r#"<a href="/movies/possible-heist-{MOVIE}">Possible Heist</a>"#
+        )) && page.body.contains("Mar 5 2021")
+            && page.body.contains("Apr 20 2021"),
+        "{}",
+        page.body
+    );
+    let page = signed_in(&app, "GET", "/wanted/movies/cutoffunmet", &cookie, None).await;
+    assert!(
+        page.body.contains("No movies below their cutoff"),
+        "{}",
+        page.body
+    );
+    let searched = signed_in(
+        &app,
+        "POST",
+        "/wanted/movies/search",
+        &cookie,
+        Some(&format!(
+            "movieId={movie_id}&from=%2Fwanted%2Fmovies%2Fmissing&monitored=true"
+        )),
+    )
+    .await;
+    assert_eq!(
+        searched.location.as_deref(),
+        Some("/wanted/movies/missing?monitored=true&notice=MoviesSearch")
+    );
+    let all = signed_in(
+        &app,
+        "POST",
+        "/wanted/movies/search",
+        &cookie,
+        Some("from=%2Fwanted%2Fmovies%2Fmissing&monitored=true"),
+    )
+    .await;
+    assert_eq!(
+        all.location.as_deref(),
+        Some("/wanted/movies/missing?monitored=true&notice=MissingMoviesSearch"),
+        "{}",
+        all.body
+    );
+    let unmonitored = signed_in(
+        &app,
+        "POST",
+        "/wanted/movies/selected",
+        &cookie,
+        Some(&format!(
+            "back=%2Fwanted%2Fmovies%2Fmissing&action=unmonitor&ids={movie_id}"
+        )),
+    )
+    .await;
+    assert_eq!(
+        unmonitored.location.as_deref(),
+        Some("/wanted/movies/missing?notice=unmonitored")
+    );
+    assert_eq!(api_json(&app, "/api/v3/movie").await[0]["monitored"], false);
+    let page = signed_in(&app, "GET", "/wanted/movies/missing", &cookie, None).await;
+    assert!(page.body.contains("No missing movies"), "{}", page.body);
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_collections_are_shown_and_edited_through_the_pages(pool: PgPool) {
     setup(&pool).await;
