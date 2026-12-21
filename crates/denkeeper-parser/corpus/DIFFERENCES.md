@@ -17,7 +17,12 @@ Every converted case runs in `tests/` unless it is listed below with the
 reason. Cases upstream marks `Ignore` are skipped as upstream skips them;
 a method marked `Ignore` as a whole is passed to `run` as skipped (so
 far Lidarr's `QualityParserFixture.should_parse_mp3_vbr_v2_quality`,
-waiting upstream for VBR levels by bitrate range). Tests upstream writes without cases (`[Test]` methods) are
+waiting upstream for VBR levels by bitrate range, and its
+`ParserFixture.should_parse_quality_from_extension`, waiting for a track
+parsing rework). Lidarr's `HashedReleaseFixture` and
+`ArtistTitleInfoFixture` are ignored upstream as a whole and its
+`MusicParserFixture` has only commented-out cases, so none of the three
+is converted. Tests upstream writes without cases (`[Test]` methods) are
 ported by hand in the matching file under `tests/`.
 
 ## Ported elsewhere
@@ -35,7 +40,7 @@ ported by hand in the matching file under `tests/`.
 
 Upstream tests ported in spirit rather than literally:
 
-- `CrapParserFixture.should_not_parse_random` (Sonarr's and Radarr's) draws its random strings with
+- `CrapParserFixture.should_not_parse_random` (Sonarr's, Radarr's and Lidarr's) draws its random strings with
   .NET's `System.Random`; the port uses a fixed-seed xorshift generator, so a
   failure is repeatable. The property tested is the same.
 - `ParsedEpisodeInfoFixture` and `IsPossibleSpecialEpisodeFixture` build

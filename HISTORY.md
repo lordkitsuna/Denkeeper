@@ -2454,3 +2454,15 @@ Tests: Lidarr's `QualityParserFixture` from `corpus/lidarr/` (120 cases;
 the ignored VBR-V2 method skipped), its own-name and null-description
 cases by hand, and unit tests for the extensions and Opus bitrate ranges.
 
+## 2026-12-21: 19e2, the music title parser
+D177. `denkeeper-parser::music_title_parser`: Lidarr's `ParseAlbumTitle`,
+`ParseAlbumTitleWithSearchCriteria`, `ParseArtistName`,
+`ParseMusicTitle`, `ParseMusicPath`, `ParseReleaseGroup`,
+`RemoveFileExtension` and the album and track title cleaning. Tests:
+Lidarr's `ParserFixture`, `YearParsingFixture`,
+`ReleaseGroupParserFixture`, `NormalizeTitleFixture` (over the existing
+`clean_artist_name`), `CrapParserFixture`, `PathParserFixture` and
+`ExtendedQualityParserRegex` from `corpus/lidarr/`, their `[Test]`
+methods by hand; unit tests for the year confidence, acronyms and the
+escaping.
+

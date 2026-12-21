@@ -4469,4 +4469,16 @@ owner's choices:
   extension. Lidarr's detection source has no unknown, so a model starts
   at `Name`, as upstream's. Its fixture runs from `corpus/lidarr/`;
   the one method upstream ignores is skipped by name.
+- **Music title parser (19e2)**: `music_title_parser` is Lidarr's
+  `Parser`: `ParseAlbumTitle` (its album patterns in order, discography
+  years, the year's confidence against the current UTC year),
+  `ParseAlbumTitleWithSearchCriteria` (a pattern built from the searched
+  artist and albums with .NET's `Regex.Escape`, which leaves `]` and `}`;
+  the port escapes them too, the same literals), `ParseMusicTitle` and
+  `ParseMusicPath` (a track file's artist, with upstream's acronym loop
+  and its reused counter kept), `ParseReleaseGroup` and the title
+  cleaning matching uses. No album pattern has a `subgroup` or `hash`
+  group, so upstream's sub group and release hash steps never fire and
+  are left out. `ParsedTrackInfo` holds only what the name parser
+  fills; the tag fields come with the import.
 

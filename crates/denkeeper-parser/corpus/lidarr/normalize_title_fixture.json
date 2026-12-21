@@ -1,0 +1,279 @@
+{
+ "source": "NzbDrone.Core.Test/ParserTests/NormalizeTitleFixture.cs",
+ "methods": {
+  "should_normalize_artist_title": [
+   {
+    "args": [
+     "Conan",
+     "conan"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Castle (2009)",
+     "castle2009"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Parenthood.2010",
+     "parenthood2010"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Law_and_Order_SVU",
+     "lawordersvu"
+    ],
+    "named": {}
+   }
+  ],
+  "should_remove_special_characters_and_casing": [
+   {
+    "args": [
+     "CaPitAl",
+     "capital"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "peri.od",
+     "period"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "this.^&%^**$%@#$!That",
+     "thisthat"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "test/test",
+     "testtest"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "90210",
+     "90210"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "24",
+     "24"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Test: Something à Deux",
+     "testsomethingdeux"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Parler à",
+     "parlera"
+    ],
+    "named": {}
+   }
+  ],
+  "should_remove_common_words_from_middle_of_title": [
+   {
+    "args": [
+     "the"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "and"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "or"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "an"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "of"
+    ],
+    "named": {}
+   }
+  ],
+  "should_not_remove_common_words_from_end_of_title": [
+   {
+    "args": [
+     "the"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "and"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "or"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "an"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "of"
+    ],
+    "named": {}
+   }
+  ],
+  "should_not_remove_common_words_in_the_middle_of_word": [
+   {
+    "args": [
+     "the"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "and"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "or"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "a"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "an"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "of"
+    ],
+    "named": {}
+   }
+  ],
+  "should_not_remove_from_the_beginning_of_the_title": [
+   {
+    "args": [
+     "The Office",
+     "theoffice"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "The Tonight Show With Jay Leno",
+     "thetonightshowwithjayleno"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "The.Daily.Show",
+     "thedailyshow"
+    ],
+    "named": {}
+   }
+  ],
+  "should_not_clean_word_from_beginning_of_string": [
+   {
+    "args": [
+     "the"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "and"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "or"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "a"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "an"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "of"
+    ],
+    "named": {}
+   }
+  ],
+  "should_replace_percent_sign_with_percent_following_numbers": [
+   {
+    "args": [
+     "3%",
+     "3percent"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Teen Top & 100% Outing Brothers",
+     "teentop100percentoutingbrothers"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Big Jay Oakerson's What's Your F@%king Deal?!",
+     "bigjayoakersonswhatsyourfkingdeal"
+    ],
+    "named": {}
+   }
+  ]
+ }
+}

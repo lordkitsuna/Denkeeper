@@ -450,7 +450,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `src/movie_language_parser.rs`: Radarr's language parser (D126);
     `src/music_quality.rs`: Lidarr's qualities (D177);
     `src/music_quality_parser.rs`: Lidarr's quality parser and audio
-    extensions;
+    extensions; `src/music_title_parser.rs`: Lidarr's album, track and
+    release group parser;
     `src/music_title.rs`: Lidarr's `CleanArtistName` and `NormalizeTitle`;
     `src/movie_quality_parser.rs`: Radarr's quality parser (D106);
     `src/movie_title_parser.rs`: Radarr's title parser, clean titles,
