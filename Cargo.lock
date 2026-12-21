@@ -569,6 +569,7 @@ dependencies = [
  "chrono",
  "denkeeper-parser",
  "tracing",
+ "unicode-general-category",
 ]
 
 [[package]]

@@ -4705,4 +4705,17 @@ owner's choices:
   artist after its first refresh (`ArtistScannedHandler`).
   `CutoffUnmetAlbumSearch` waits for 19h: it reads the track files'
   qualities, and with none it would never search anything.
+- **Identification distances (19h1)**: `denkeeper-matching` has
+  Lidarr's `Munkres` (Robert A. Pilgrim's, MIT, the notice kept),
+  `Distance` with beets' weights, `DistanceCalculator` and
+  `MapReleaseTracks`, pure over what the tags read and a candidate
+  release. Penalty names are an enum rather than strings; `Reasons`
+  keeps upstream's order (first added). `Clean` keeps what .NET's
+  `char.IsLetterOrDigit` keeps (BMP letters and decimal digits, by
+  general category through `unicode-general-category`, already in the
+  lock through a dependency) after the parser's `remove_accent`. The
+  year penalty takes the current year as an argument instead of reading
+  the clock. Lidarr's `IdentificationServiceFixture` cases read releases
+  from its metadata server and are not ported; the five pure fixtures
+  are, with NBuilder's generated values written out.
 

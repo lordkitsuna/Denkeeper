@@ -134,7 +134,7 @@ pub fn remove_diacritics(text: &str) -> String {
 /// Upstream drops non-spacing marks only; the spacing and enclosing ones
 /// this also drops are gone either way in the movie parser's uses (.NET's
 /// `\W` removes them from clean titles, slugs keep only `a-z0-9`).
-pub(crate) fn remove_accent(text: &str) -> String {
+pub fn remove_accent(text: &str) -> String {
     text.nfd().filter(|c| !is_combining_mark(*c)).collect()
 }
 

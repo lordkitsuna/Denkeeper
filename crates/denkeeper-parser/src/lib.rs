@@ -24,4 +24,4 @@ mod text;
 pub mod title_parser;
 pub mod upstream_regex;
 
-pub use text::remove_diacritics;
+pub use text::{remove_accent, remove_diacritics};

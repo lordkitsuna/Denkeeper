@@ -2642,3 +2642,11 @@ it after the first refresh. Tests: the api_v1 add test sees no search
 pushed when not asked; the release test sees one pushed when asked,
 then searches both missing albums (each searched again, each grabbed),
 polls the grabs into the queue and searches none the second time.
+
+## 2026-12-21: 19h1, identification distances
+D177. `denkeeper-matching`: `munkres.rs` (Lidarr's `Munkres`),
+`music_distance.rs` (`Distance`, `TrackDistance`,
+`AlbumReleaseDistance`, `MapReleaseTracks` and their inputs); the
+parser exports `remove_accent`. Tests: `tests/music_identification.rs`
+ports `MunkresFixture`, `DistanceFixture`, `TrackDistanceFixture`,
+`AlbumDistanceFixture` and `TrackMappingFixture`.
