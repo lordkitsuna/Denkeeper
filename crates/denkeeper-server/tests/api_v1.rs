@@ -1306,7 +1306,7 @@ fn serve_artist(fake: &FakeMusicBrainz) {
         fake.serve(
             &format!("/release?inc=media+recordings+artist-credits+labels&limit=100&offset=0&release-group={group}"),
             json!({"release-count": 1, "releases": [{"id": release, "title": "Release",
-                   "status": "Official", "cover-art-archive": {"front": release == "b3"},
+                   "status": "Official", "country": "GB", "cover-art-archive": {"front": release == "b3"},
                    "media": [{"position": 1, "format": "CD", "tracks": [
                        {"id": format!("{release}-t1"), "number": "1", "title": "One", "position": 1,
                         "length": 1000, "recording": {"id": format!("{release}-r1")}},
@@ -1688,6 +1688,8 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     let first = &albums.body[0];
     assert_eq!(first["releaseDate"], "2001-01-01T00:00:00Z");
     assert_eq!(first["releases"][0]["format"], "CD");
+    // MusicBrainz's code, shown by name as Lidarr's.
+    assert_eq!(first["releases"][0]["country"], json!(["United Kingdom"]));
     assert_eq!(first["mediumCount"], 1);
     assert_eq!(first["duration"], 2000);
     assert_eq!(first["statistics"]["totalTrackCount"], 2);

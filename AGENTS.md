@@ -163,6 +163,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     D27), `pending.rs` (the delay and pending releases; D38),
     `release_comparer.rs` (upstream's `ReleaseComparer` and
     `Blocklisted`, both libraries; D136).
+  - `src/music_import/`: importing tracks (D177): `audio_tag.rs`
+    (Lidarr's `AudioTag` read with `lofty`, TagLib's codec
+    descriptions, the identification's track info).
   - `src/music_search/`: Lidarr's release decisions (D177):
     `music_specs.rs` (its specifications over an artist and albums),
     `music_decision.rs` (a release's decision, `DownloadDecisionComparer`),
@@ -502,6 +505,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `GetAlbums`), its artist and album finders and `AlbumYearMatcher`
     (D177); `src/fuzzy.rs`: Levenshtein, `FuzzyMatch` and Bitap's
     `FuzzyContains`; `tests/music_matching.rs`: their fixtures.
+  - `src/iso_countries.rs`: Lidarr's `IsoCountries` and `Find`.
   - `src/munkres.rs`: the Munkres assignment (Lidarr's, MIT notice
     kept); `src/music_distance.rs`: Lidarr's identification distances
     and `MapReleaseTracks` (D177); `tests/music_identification.rs`:

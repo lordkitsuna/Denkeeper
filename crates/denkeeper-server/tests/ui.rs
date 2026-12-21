@@ -7241,7 +7241,11 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     assert!(page.body.contains("Disc 1 (CD)"), "{}", page.body);
     assert!(page.body.contains("Song 2"), "{}", page.body);
     assert!(page.body.contains("2:02"), "{}", page.body);
-    assert!(page.body.contains("(CD, 2 tracks, GB)"), "{}", page.body);
+    assert!(
+        page.body.contains("(CD, 2 tracks, United Kingdom)"),
+        "{}",
+        page.body
+    );
     assert!(page.body.contains(&format!(r#"href="/music/{ARTIST}""#)));
     let other_release: i64 = denkeeper_db::sqlx::query_scalar(
         "SELECT id::int8 FROM album_releases WHERE foreign_release_id = 'b2'",

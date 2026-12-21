@@ -2650,3 +2650,13 @@ D177. `denkeeper-matching`: `munkres.rs` (Lidarr's `Munkres`),
 parser exports `remove_accent`. Tests: `tests/music_identification.rs`
 ports `MunkresFixture`, `DistanceFixture`, `TrackDistanceFixture`,
 `AlbumDistanceFixture` and `TrackMappingFixture`.
+
+## 2026-12-21: 19h2, reading audio tags
+D177. `lofty` 0.26 added (with `lofty_attr`, `ogg_pager`, `paste`).
+`music_import/audio_tag.rs` (`read_audio_tag`, `file_track_info`),
+`denkeeper-matching`'s `iso_countries.rs`; `/api/v1/album`'s release
+countries by name. Tests: FLAC and MP3 files built in the test (CBR and
+VBR told apart, tags, quality, duration), the album comment and status
+from Vorbis comments and ID3v2 user text, unreadable files, dates;
+`IsoCountries.Find`; the api_v1 album and the UI's album page show
+"United Kingdom" for `GB`.

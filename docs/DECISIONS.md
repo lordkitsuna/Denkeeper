@@ -4718,4 +4718,21 @@ owner's choices:
   the clock. Lidarr's `IdentificationServiceFixture` cases read releases
   from its metadata server and are not ported; the five pure fixtures
   are, with NBuilder's generated values written out.
+- **Reading audio tags (19h2)**: `lofty` 0.26 (MIT or Apache-2.0, pure
+  Rust, default features off: no compressed ID3v2 frames) reads what
+  Lidarr's `AudioTag.Read` reads with TagLib. Each field comes from the
+  first of the file's tags that has it (TagLib's combined tag), the
+  primary one first. `lofty`'s common tag drops frames it doesn't map,
+  so the MusicBrainz album comment and release status are read from the
+  ID3v2 user text frames and Vorbis comments, as upstream does. Lidarr's
+  quality parser reads TagLib's codec descriptions; they are rebuilt
+  per file kind (`MPEG Version 1 Audio, Layer 3`, `Flac Audio`,
+  `MPEG-4 Audio (alac)`), with " VBR" when the first MPEG frame has a
+  Xing or VBRI header, as TagLib (a LAME `Info` header is CBR). `lofty`
+  reads ID3v2.3 dates correctly, so upstream's `yyyy-dd-MM` workaround
+  for TagLib isn't needed. WMA (ASF) isn't read: such a file's quality
+  comes from its name, as for any file upstream can't read.
+  `IsoCountries` is ported; release countries stay stored as
+  MusicBrainz's codes, and `/api/v1/album` shows them by name, as
+  Lidarr's metadata does.
 

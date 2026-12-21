@@ -13,6 +13,7 @@ use axum::response::{IntoResponse, Response};
 use denkeeper_db::music::{
     self, AlbumEdit, AlbumSelection, AlbumView, ArtistView, ReleaseView, TrackSelection, TrackView,
 };
+use denkeeper_matching::iso_countries::find_iso_country;
 use denkeeper_metadata::{AlbumHit, MusicAlbum, SearchHit, search_albums, search_all};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -102,7 +103,12 @@ fn release_resource(release: &ReleaseView) -> Value {
         "media": release.media,
         "mediumCount": medium_count(&release.media),
         "disambiguation": release.disambiguation,
-        "country": release.countries,
+        // Stored as MusicBrainz's codes; Lidarr shows the names.
+        "country": release
+            .countries
+            .iter()
+            .map(|code| find_iso_country(code).map_or(code.as_str(), |country| country.name))
+            .collect::<Vec<_>>(),
         "label": release.labels,
         "format": release_format(&release.media),
         "monitored": release.monitored,

@@ -10,6 +10,7 @@ pub mod find_movie;
 pub mod find_music;
 pub mod find_series;
 pub mod fuzzy;
+pub mod iso_countries;
 pub mod library;
 pub mod munkres;
 pub mod music_distance;
