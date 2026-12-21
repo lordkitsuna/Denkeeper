@@ -4,7 +4,8 @@
 //! history and blocklist (D135, D136), pending releases (D137), movie
 //! files and Radarr's naming settings (D141), their extra files (D146),
 //! cast and crew (D147), Radarr's metadata settings (D155), collections
-//! (D157), import list exclusions (D159), import lists (D160).
+//! (D157), import list exclusions (D159), import lists (D160) and
+//! what their sync keeps (D161).
 
 mod movie;
 mod movie_blocklist;
@@ -16,6 +17,7 @@ mod movie_extra_file;
 mod movie_file;
 mod movie_history;
 mod movie_import_list;
+mod movie_list_sync;
 mod movie_match_data;
 mod movie_naming;
 mod movie_pending;
@@ -68,6 +70,10 @@ pub use movie_import_list::{
     MovieImportListDefinition, MovieImportListRow, delete_movie_import_lists,
     insert_movie_import_list, movie_import_list, movie_import_lists, movie_list_sync_level,
     save_movie_list_sync_level, update_movie_import_list,
+};
+pub use movie_list_sync::{
+    MovieListItemRow, movie_list_items, movie_list_statuses, record_movie_list_failure,
+    record_movie_list_synced, replace_movie_list_items,
 };
 pub use movie_match_data::movie_identities;
 pub use movie_naming::{

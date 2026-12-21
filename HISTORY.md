@@ -2055,3 +2055,16 @@ kind), `movie_list_config_routes.rs` (`/api/v3/config/importlist`).
 Tests: the lists against fake servers (filters, test answers, actions,
 parsers); an API test of the schema, saving with Radarr's validators,
 test, test all, bulk edit, tag details, the sync level and delete.
+
+## 2026-12-21: 17i5b2, the movie list sync
+D161. Migration 74: `movie_import_list_items`, `movie_import_list_status`.
+denkeeper-db: `movies/movie_list_sync.rs`. denkeeper-server:
+`movie_import_lists.rs` (Radarr's `SyncAll` and `SyncList`: lists due,
+TMDB matching by TMDB id, IMDb id or title and year with matches and
+misses kept, adds through `movie_adding` with the list's options,
+exclusions, the clean library levels); `ImportListSync` runs both
+libraries' lists (`definitionId` a show list, `movieDefinitionId` a
+movie list); a saved movie list queues its sync; `remove_movie` takes a
+pool. Tests: an API test syncing two lists against a fake list server
+and the fake TMDB (the add, the library and exclusion skips, the
+unmonitor level, intervals, one list named, kept matches).

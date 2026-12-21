@@ -190,7 +190,7 @@ pub struct ListStatus {
 
 impl ListStatus {
     /// The back-off part, as indexers keep it (the arithmetic is shared).
-    fn back_off(&self) -> IndexerStatus {
+    pub(crate) fn back_off(&self) -> IndexerStatus {
         IndexerStatus {
             indexer_id: self.import_list_id,
             initial_failure: self.initial_failure,
@@ -200,7 +200,7 @@ impl ListStatus {
         }
     }
 
-    fn with_back_off(&self, back_off: &IndexerStatus) -> Self {
+    pub(crate) fn with_back_off(&self, back_off: &IndexerStatus) -> Self {
         Self {
             initial_failure: back_off.initial_failure,
             most_recent_failure: back_off.most_recent_failure,

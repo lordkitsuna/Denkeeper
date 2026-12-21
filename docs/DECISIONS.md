@@ -3852,3 +3852,35 @@ Collections page:
 - Saving a list doesn't queue a sync yet: the movie list sync comes in
   17i5b2, which decides how Radarr's `ImportListSync` command shares its
   name with Sonarr's.
+
+## D161. The movie list sync (2026-12-21)
+17i5b2, ported from Radarr's `ImportListSyncService`,
+`FetchAndParseImportListService`, `ImportListMovieService`,
+`ImportListUpdatedHandler` and SkyHook's `MapMovieToTmdbMovie`:
+- One `ImportListSync` command and scheduled task (every 5 minutes, as
+  D47) serve both libraries, as `RssSync` (D140): Sonarr and Radarr give
+  the command the same name. With no list named it syncs the shows'
+  lists, then the movies'. A body's `definitionId` names a show list,
+  `movieDefinitionId` a movie list: Radarr's UI never names a list, and
+  a saved movie list queues its sync with `movieDefinitionId`. The
+  message adds `Movies added` when movie lists synced.
+- Radarr's `SyncAll`: enabled lists whose minimum refresh interval has
+  passed and that aren't backing off (a list failing backs off as the
+  shows' lists, D47); the library is cleaned only when a list synced and
+  none failed or was backing off. `SyncList` (a list named): now, if it
+  is enabled with valid settings, never cleaning.
+- Matching: a list's TMDB id; else its IMDb id through TMDB's find; else
+  its title and year through TMDB's search, first result. Matches and
+  misses are stored with the list's movies (`movie_import_list_items`)
+  and reused, a miss for a day, as the shows' lists do; Radarr asks
+  again each sync, from its own metadata table.
+- A movie on several lists takes the first list's options. Lists with
+  automatic add add the movies not in the library and not excluded:
+  the list's root folder, profile, minimum availability and tags,
+  monitored unless `none`, searched when `searchOnAdd` and monitored,
+  `addMethod: list`.
+- Clean library by `listSyncLevel`, a library movie on no stored list
+  (TMDB or IMDb id): `logOnly` logs, `keepAndUnmonitor` unmonitors,
+  `removeAndKeep` removes it, `removeAndDelete` removes it with its
+  folder, as Radarr does (an empty list removes every movie; that is the
+  level's meaning).

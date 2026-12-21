@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO movie_import_list_status (import_list_id, initial_failure,\n                                              most_recent_failure, escalation_level,\n                                              disabled_till, last_info_sync)\n        VALUES ($1, $2, $3, $4, $5, $6)\n        ON CONFLICT (import_list_id) DO UPDATE\n        SET initial_failure = EXCLUDED.initial_failure,\n            most_recent_failure = EXCLUDED.most_recent_failure,\n            escalation_level = EXCLUDED.escalation_level,\n            disabled_till = EXCLUDED.disabled_till,\n            last_info_sync = EXCLUDED.last_info_sync\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Timestamptz",
+        "Timestamptz",
+        "Int4",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c2e202a42d513d4137cc7f1bcfd6bdc24d411c52594432cfd8504d9225c07618"
+}

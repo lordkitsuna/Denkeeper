@@ -1085,8 +1085,11 @@ its own PR, in this order:
     (`/api/v3/importlist`, `/api/v3/config/importlist`) with the lists
     that need neither OAuth nor Radarr's metadata server: Radarr, Custom
     Lists, RSS List, StevenLu Custom, Plex Watchlist RSS.
-  - 17i5b2 and on: the movie list sync (`/api/v3/importlist/movie`),
-    TMDb lists, the pages (lists, an exclusions page), connection events for movies, health, what the two
+  - 17i5b2 (D161): the movie list sync: fetch, TMDB matching, adds
+    with each list's options, exclusions, Radarr's clean library levels;
+    one `ImportListSync` for both libraries.
+  - 17i5b3 and on: `/api/v3/importlist/movie` (discover), TMDb lists,
+    the pages (lists, an exclusions page), connection events for movies, health, what the two
     APIs share (logs, backups, system), and the movies on the Calendar
     and Wanted pages.
 - 17j: import from Radarr, like the Sonarr import (owner).

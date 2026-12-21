@@ -305,6 +305,11 @@ fn app(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
         denkeeper_db::commands::CommandFlags::default(),
         |_| async { Ok(None) },
     );
+    registry.register(
+        "ImportListSync",
+        denkeeper_db::commands::CommandFlags::default(),
+        |_| async { Ok(None) },
+    );
     let config = Config::from_sources(None, |_| None).unwrap();
     denkeeper_server::app::router(
         &config.server,
@@ -2066,6 +2071,209 @@ async fn movie_import_lists_are_radarrs(pool: PgPool) {
     let listed = send(&app, "GET", "/api/v3/importlist", None).await;
     spec.check("get", "/api/v3/importlist", listed.status, &listed.body);
     assert_eq!(listed.body, json!([]));
+}
+
+/// The movie lists' sync: matched by TMDB, IMDb id, added with the
+/// list's options unless in the library or excluded, and the library
+/// cleaned by the sync level (D161).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_lists_sync_add_and_clean(pool: PgPool) {
+    // Movie ids no other test's covers use: the covers folder is shared.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 87000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let other = |id: i64, imdb: &str, title: &str| {
+        let mut details = movie_details();
+        details["id"] = json!(id);
+        details["imdb_id"] = json!(imdb);
+        details["title"] = json!(title);
+        details["original_title"] = json!(title);
+        details["release_date"] = json!("2022-07-01");
+        details["belongs_to_collection"] = Value::Null;
+        details["release_dates"] = json!({"results": []});
+        details
+    };
+    tmdb.serve(
+        &format!("/movie/{}", MOVIE + 1),
+        other(MOVIE + 1, "tt9100011", "Probable Heist"),
+    );
+    tmdb.serve("/movie/920020", other(920_020, "tt9200020", "Second Heist"));
+    tmdb.serve(
+        "/movie/920021",
+        other(920_021, "tt9200021", "Excluded Heist"),
+    );
+    tmdb.serve(
+        "/find/tt9200020",
+        json!({"movie_results": [{"id": 920_020, "title": "Second Heist"}]}),
+    );
+    let client = tmdb_client(&tmdb);
+    let app = app(pool.clone(), Some(client.clone()));
+    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let router = Router::new()
+            .route(
+                "/custom",
+                axum::routing::get(|| async {
+                    axum::Json(json!([{"id": 920_021}, {"id": MOVIE}]))
+                }),
+            )
+            .route(
+                "/stevenlu",
+                axum::routing::get(|| async {
+                    axum::Json(json!([
+                        {"title": "Second Heist", "imdb_id": "tt9200020"},
+                        {"title": "Nobody Knows", "imdb_id": "tt0000001"}
+                    ]))
+                }),
+            );
+        axum::serve(listener, router).await.unwrap();
+    });
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    let profiles = send(&app, "GET", "/api/v3/qualityprofile", None).await;
+    let profile = profiles.body[0]["id"].as_i64().unwrap();
+    for tmdb_id in [MOVIE, MOVIE + 1] {
+        let added = send(
+            &app,
+            "POST",
+            "/api/v3/movie",
+            Some(json!({"tmdbId": tmdb_id, "qualityProfileId": profile,
+                        "rootFolderPath": movies_path, "monitored": true})),
+        )
+        .await;
+        assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    }
+    send(
+        &app,
+        "POST",
+        "/api/v3/exclusions",
+        Some(json!({"tmdbId": 920_021, "movieTitle": "Excluded Heist"})),
+    )
+    .await;
+    let list = |name: &str, implementation: &str, contract: &str, key: &str, path: &str| {
+        json!({
+            "name": name, "implementation": implementation, "configContract": contract,
+            "enabled": true, "enableAuto": true, "monitor": "none",
+            "rootFolderPath": movies_path, "qualityProfileId": profile,
+            "searchOnAdd": true, "minimumAvailability": "released",
+            "fields": [{"name": key, "value": format!("http://127.0.0.1:{port}{path}")}]
+        })
+    };
+    let mut ids = Vec::new();
+    for body in [
+        list(
+            "Custom",
+            "RadarrListImport",
+            "RadarrListSettings",
+            "url",
+            "/custom",
+        ),
+        list(
+            "Popular",
+            "StevenLuImport",
+            "StevenLuSettings",
+            "link",
+            "/stevenlu",
+        ),
+    ] {
+        let created = send(&app, "POST", "/api/v3/importlist", Some(body)).await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+        ids.push(created.body["id"].as_i64().unwrap());
+    }
+    let queued: Vec<Value> =
+        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'ImportListSync' ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        queued,
+        ids.iter()
+            .map(|id| json!({"movieDefinitionId": id}))
+            .collect::<Vec<_>>(),
+        "a saved list syncs"
+    );
+    send(
+        &app,
+        "PUT",
+        "/api/v3/config/importlist/1",
+        Some(json!({"listSyncLevel": "keepAndUnmonitor"})),
+    )
+    .await;
+
+    let sync = |body: Value| {
+        registry
+            .get("ImportListSync")
+            .unwrap()
+            .start(command("ImportListSync", body))
+    };
+    assert_eq!(
+        sync(json!({})).await.unwrap().as_deref(),
+        Some("Import List Sync Completed. Items found: 3, Movies added: 1")
+    );
+    let library = send(&app, "GET", "/api/v3/movie", None).await;
+    let shown: Vec<(i64, bool)> = library
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|movie| {
+            (
+                movie["tmdbId"].as_i64().unwrap(),
+                movie["monitored"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [(MOVIE, true), (MOVIE + 1, false), (920_020, false)],
+        "the list's movie kept, the other unmonitored, the new one unmonitored by `none`"
+    );
+    let new = library
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|movie| movie["tmdbId"] == 920_020)
+        .unwrap();
+    assert_eq!(new["minimumAvailability"], "released");
+    assert_eq!(new["path"], format!("{movies_path}/Second Heist (2022)"));
+    assert_eq!(new["addOptions"]["addMethod"], "list");
+    assert_eq!(new["addOptions"]["searchForMovie"], false);
+
+    // Not due again for hours; one list named syncs now, without a clean.
+    assert_eq!(
+        sync(json!({})).await.unwrap().as_deref(),
+        Some("Import List Sync Completed. Items found: 0, Movies added: 0")
+    );
+    let finds = || {
+        tmdb.seen()
+            .iter()
+            .filter(|seen| seen.path.starts_with("/find/"))
+            .count()
+    };
+    let before = finds();
+    assert_eq!(
+        sync(json!({"movieDefinitionId": ids[1]}))
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("Import List Sync Completed. Items found: 1, Movies added: 0")
+    );
+    assert_eq!(finds(), before, "matches and misses are kept");
 }
 
 /// Radarr's metadata consumers are the movies' own (D148).

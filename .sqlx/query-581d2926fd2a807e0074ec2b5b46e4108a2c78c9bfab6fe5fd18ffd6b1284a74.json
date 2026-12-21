@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT import_list_id, title, year, imdb_id, tmdb_id, tmdb_lookup_failed_at\n        FROM movie_import_list_items\n        WHERE $1::int4[] IS NULL OR import_list_id = ANY($1)\n        ORDER BY id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "import_list_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_items",
+            "name": "import_list_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_items",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "year",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_items",
+            "name": "year"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "imdb_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_items",
+            "name": "imdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "tmdb_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_items",
+            "name": "tmdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "tmdb_lookup_failed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_items",
+            "name": "tmdb_lookup_failed_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "581d2926fd2a807e0074ec2b5b46e4108a2c78c9bfab6fe5fd18ffd6b1284a74"
+}

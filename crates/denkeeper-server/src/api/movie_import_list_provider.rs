@@ -4,6 +4,7 @@
 
 use denkeeper_api::parse_minimum_availability;
 use denkeeper_db::SaveProviderError;
+use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::library;
 use denkeeper_db::movies::{self, MovieImportListDefinition};
 use denkeeper_db::sqlx::PgPool;
@@ -328,6 +329,25 @@ impl ProviderKind for MovieImportLists {
 
     async fn delete(pool: &PgPool, ids: &[i32]) -> Result<(), ApiError> {
         movies::delete_movie_import_lists(pool, ids).await?;
+        Ok(())
+    }
+
+    /// Radarr's `ImportListUpdatedHandler`: a list added or changed syncs
+    /// now, named by `movieDefinitionId` since the command's name is
+    /// shared with the shows' (D161).
+    async fn saved(api: &ApiState, id: i32) -> Result<(), ApiError> {
+        let mut command = api
+            .registry
+            .new_command(
+                "ImportListSync",
+                json!({"movieDefinitionId": id}),
+                Priority::Normal,
+                Trigger::Unspecified,
+            )
+            .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
+        command.send_updates_to_client = true;
+        command.update_scheduled_task = false;
+        commands::push(&api.pool, &command).await?;
         Ok(())
     }
 

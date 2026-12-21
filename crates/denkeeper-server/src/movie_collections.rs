@@ -91,7 +91,7 @@ pub async fn ensure_movie_collection(
 
 /// A command queued after a handler's own work, as upstream's event
 /// handlers push one.
-fn queued(name: &str, body: Value) -> NewCommand {
+pub(crate) fn queued(name: &str, body: Value) -> NewCommand {
     NewCommand {
         name: name.to_owned(),
         body,

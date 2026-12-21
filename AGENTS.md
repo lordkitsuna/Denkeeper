@@ -128,6 +128,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/movie_collections.rs`: collections kept as movies refresh,
     `RefreshCollections` (D157), monitored ones adding their movies
     (D158).
+  - `src/movie_import_lists.rs`: the movie list sync (fetch, TMDB
+    matching, adds, the clean library; D161), run by `ImportListSync`
+    beside the shows' (`import_lists/list_sync.rs`).
   - `src/movie_adding.rs`: adding a movie from TMDB with the add
     choices, shared by `POST /api/v3/movie` and the collection sync
     (D158).
@@ -508,6 +511,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_collection.rs` (collections, their tags and movies; D157),
     `movie_exclusion.rs` (import list exclusions; D159),
     `movie_import_list.rs` (import lists, the sync level; D160),
+    `movie_list_sync.rs` (their items and statuses; D161),
     `movie_credit.rs` (cast and crew; D147).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).

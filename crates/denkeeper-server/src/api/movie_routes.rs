@@ -14,6 +14,7 @@ use denkeeper_api::{
 use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::library;
 use denkeeper_db::movies::{self, MovieFileRow, MovieRow};
+use denkeeper_db::sqlx::PgPool;
 use denkeeper_metadata::MovieCandidate;
 use denkeeper_organizer::movie_file_name_builder::MovieNamingConfig;
 use denkeeper_parser::language::{IsoLanguage, Language};
@@ -728,7 +729,7 @@ pub async fn delete(
     let query = Query::parse(raw.as_deref())?;
     let delete_files = query.bool("deleteFiles", false)?;
     let exclude = query.bool("addImportExclusion", false)?;
-    if remove_movie(&api, id, delete_files, exclude).await? {
+    if remove_movie(&api.pool, id, delete_files, exclude).await? {
         Ok(StatusCode::OK)
     } else {
         Err(ApiError::NotFound)
@@ -740,15 +741,15 @@ pub async fn delete(
 /// handler excludes it, in the same transaction (D159). `false` when
 /// there is no such movie.
 pub(crate) async fn remove_movie(
-    api: &ApiState,
+    pool: &PgPool,
     id: i32,
     delete_files: bool,
     exclude: bool,
 ) -> Result<bool, ApiError> {
-    let Some(row) = movies::movie(&api.pool, id).await? else {
+    let Some(row) = movies::movie(pool, id).await? else {
         return Ok(false);
     };
-    let mut transaction = api.pool.begin().await?;
+    let mut transaction = pool.begin().await?;
     if exclude {
         movies::add_movie_exclusions(
             &mut transaction,
@@ -768,7 +769,7 @@ pub(crate) async fn remove_movie(
     })
     .await;
     if delete_files {
-        let pool = api.pool.clone();
+        let pool = pool.clone();
         tokio::spawn(async move {
             crate::import::series_folder::delete_series_folder(&pool, row.path).await;
         });

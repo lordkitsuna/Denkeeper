@@ -1,0 +1,93 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT import_list_id, initial_failure, most_recent_failure, escalation_level,\n               disabled_till, last_info_sync, false AS \"has_removed_item_since_last_clean!\"\n        FROM movie_import_list_status ORDER BY import_list_id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "import_list_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_status",
+            "name": "import_list_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "initial_failure",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_status",
+            "name": "initial_failure"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "most_recent_failure",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_status",
+            "name": "most_recent_failure"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "escalation_level",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_status",
+            "name": "escalation_level"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "disabled_till",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_status",
+            "name": "disabled_till"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "last_info_sync",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_status",
+            "name": "last_info_sync"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "has_removed_item_since_last_clean!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "75f00890e49693ef66515d6652dbcbd6e8b7c9769b2c04149b6a25905b8c4810"
+}

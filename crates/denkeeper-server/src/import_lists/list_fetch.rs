@@ -41,7 +41,7 @@ fn stored(list_id: i32, item: &ImportListItem) -> StoredItem {
 
 /// How a failed fetch counts: a request limit rests an hour at least, as
 /// for indexers.
-fn failure(error: &ImportListError) -> Failure {
+pub(crate) fn failure(error: &ImportListError) -> Failure {
     let limited = matches!(error, ImportListError::Status { status: 429, .. });
     Failure {
         minimum_back_off: if limited {

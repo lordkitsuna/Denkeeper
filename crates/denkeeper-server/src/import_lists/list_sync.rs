@@ -23,17 +23,21 @@ fn database(error: denkeeper_db::sqlx::Error) -> CommandError {
     CommandError::new(format!("Database error: {error}"))
 }
 
-/// The command's `definitionId`: one list, synced now.
-fn definition_id(body: &Value) -> Option<i32> {
+/// The command's `name` argument in any letter case: `definitionId`
+/// names a show list, `movieDefinitionId` a movie list (D161); either is
+/// synced now, alone.
+fn argument_id(body: &Value, name: &str) -> Option<i32> {
     body.as_object()?
         .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("definitionId"))
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
         .and_then(|(_, value)| value.as_i64())
         .and_then(|id| i32::try_from(id).ok())
         .filter(|id| *id > 0)
 }
 
-/// Runs `ImportListSync`.
+/// Runs `ImportListSync`: Sonarr's and Radarr's command share the name,
+/// so one run syncs both libraries' lists unless the body names one list
+/// (D161).
 ///
 /// # Errors
 /// Without TMDB, or on a database error.
@@ -43,11 +47,48 @@ pub async fn import_list_sync(
     command: &Command,
 ) -> HandlerResult {
     let tmdb = tmdb.ok_or_else(|| CommandError::new(NO_TMDB_KEY.to_owned()))?;
+    let show_id = argument_id(&command.body, "definitionId");
+    let movie_id = argument_id(&command.body, "movieDefinitionId");
+    let shows = if movie_id.is_some() {
+        None
+    } else {
+        sync_shows(pool, tmdb, show_id).await?
+    };
+    let movies = if show_id.is_some() {
+        None
+    } else {
+        crate::movie_import_lists::sync_movie_lists(pool, tmdb, movie_id).await?
+    };
+    Ok(Some(match (shows, movies) {
+        (None, None) => "No import lists with automatic add enabled".to_owned(),
+        (Some((found, added)), None) => {
+            format!("Import List Sync Completed. Items found: {found}, Series added: {added}")
+        }
+        (None, Some(movies)) => format!(
+            "Import List Sync Completed. Items found: {}, Movies added: {}",
+            movies.found, movies.added
+        ),
+        (Some((found, added)), Some(movies)) => format!(
+            "Import List Sync Completed. Items found: {}, Series added: {added}, Movies added: {}",
+            found + movies.found,
+            movies.added
+        ),
+    }))
+}
+
+/// The shows' lists: the one `definition_id` names, or every list with
+/// automatic add. `None` when there is none; else the items found and the
+/// series added.
+async fn sync_shows(
+    pool: &PgPool,
+    tmdb: &TmdbClient,
+    definition_id: Option<i32>,
+) -> Result<Option<(usize, usize)>, CommandError> {
     let lists = import_lists::import_lists(pool).await.map_err(database)?;
     // Upstream's `SyncList` fetches the one list whatever its automatic
     // add; `SyncAll` only lists with it on (`ProcessListItems` skips the
     // other items either way).
-    let (chosen, due): (Vec<ImportListRow>, Due) = match definition_id(&command.body) {
+    let (chosen, due): (Vec<ImportListRow>, Due) = match definition_id {
         Some(id) => (
             lists.iter().filter(|row| row.id == id).cloned().collect(),
             Due::Now,
@@ -62,9 +103,7 @@ pub async fn import_list_sync(
         ),
     };
     if chosen.is_empty() {
-        return Ok(Some(
-            "No import lists with automatic add enabled".to_owned(),
-        ));
+        return Ok(None);
     }
     let items = list_fetch::fetch(pool, &chosen, due)
         .await
@@ -76,10 +115,7 @@ pub async fn import_list_sync(
     library_clean::try_clean_library(pool, &lists)
         .await
         .map_err(database)?;
-    Ok(Some(format!(
-        "Import List Sync Completed. Items found: {}, Series added: {added}",
-        items.len()
-    )))
+    Ok(Some((items.len(), added)))
 }
 
 /// A series to add, from the first list that has it.

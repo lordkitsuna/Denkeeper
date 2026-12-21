@@ -273,7 +273,7 @@ pub async fn delete(
     let request: MovieEditorRequest = read_body(&headers, &body, "movie editor")?;
     for id in &request.movie_ids {
         remove_movie(
-            &api,
+            &api.pool,
             *id,
             request.delete_files,
             request.add_import_exclusion,
