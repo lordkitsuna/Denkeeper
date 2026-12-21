@@ -1,7 +1,7 @@
 //! Library releases as identification reads them (Lidarr's
 //! `CandidateService` over the database; D177): a release by its
 //! MusicBrainz id, an album's releases, and releases with their album,
-//! artist and tracks.
+//! artist and tracks; what import decisions read of an album.
 
 use denkeeper_matching::iso_countries::find_iso_country;
 use denkeeper_matching::music_distance::{CandidateRelease, CandidateTrack};
@@ -188,4 +188,75 @@ fn media_formats(media: &Value) -> Vec<String> {
         .unwrap_or_default();
     media.sort_by_key(|(number, _)| *number);
     media.into_iter().map(|(_, format)| format).collect()
+}
+
+/// What Lidarr's import specifications read of an album: its artist,
+/// its releases and their tracks with the files holding them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumImportFacts {
+    pub album_id: i32,
+    pub artist_id: i32,
+    pub artist_path: String,
+    pub quality_profile_id: i32,
+    pub any_release_ok: bool,
+    /// `(release id, monitored)`, by id.
+    pub releases: Vec<(i32, bool)>,
+    /// `(track id, release id, track file id)`, by id.
+    pub tracks: Vec<(i32, i32, Option<i32>)>,
+}
+
+/// `album_id`'s facts; `None` when there is no such album or its artist
+/// isn't in the library.
+///
+/// # Errors
+/// The database's.
+pub async fn album_import_facts(
+    pool: &PgPool,
+    album_id: i32,
+) -> Result<Option<AlbumImportFacts>, sqlx::Error> {
+    let Some(album) = sqlx::query!(
+        r#"
+        SELECT al.id, ar.id AS artist_id, ar.path, ar.quality_profile_id, al.any_release_ok
+        FROM albums al JOIN artists ar ON ar.artist_metadata_id = al.artist_metadata_id
+        WHERE al.id = $1
+        "#,
+        album_id
+    )
+    .fetch_optional(pool)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let releases = sqlx::query!(
+        "SELECT id, monitored FROM album_releases WHERE album_id = $1 ORDER BY id",
+        album_id
+    )
+    .fetch_all(pool)
+    .await?;
+    let tracks = sqlx::query!(
+        r#"
+        SELECT t.id, t.album_release_id, t.track_file_id
+        FROM tracks t JOIN album_releases r ON r.id = t.album_release_id
+        WHERE r.album_id = $1
+        ORDER BY t.id
+        "#,
+        album_id
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(Some(AlbumImportFacts {
+        album_id: album.id,
+        artist_id: album.artist_id,
+        artist_path: album.path,
+        quality_profile_id: album.quality_profile_id,
+        any_release_ok: album.any_release_ok,
+        releases: releases
+            .into_iter()
+            .map(|row| (row.id, row.monitored))
+            .collect(),
+        tracks: tracks
+            .into_iter()
+            .map(|row| (row.id, row.album_release_id, row.track_file_id))
+            .collect(),
+    }))
 }

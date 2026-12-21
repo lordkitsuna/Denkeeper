@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT al.id, ar.id AS artist_id, ar.path, ar.quality_profile_id, al.any_release_ok\n        FROM albums al JOIN artists ar ON ar.artist_metadata_id = al.artist_metadata_id\n        WHERE al.id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "artist_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "quality_profile_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "quality_profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "any_release_ok",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "any_release_ok"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1cc34cf8934f274cf79a06b8a0aed69bdeca1c38ab4a3d1fda87e27b91304993"
+}

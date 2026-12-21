@@ -79,7 +79,7 @@ pub struct ImportContext<'a> {
 
 /// Upstream's `NotUnpackingSpecification`: a folder holding the file
 /// starts with a working folder's name.
-fn unpacking(path: &std::path::Path, working_folders: &[String]) -> bool {
+pub(crate) fn unpacking(path: &std::path::Path, working_folders: &[String]) -> bool {
     path.ancestors().skip(1).any(|folder| {
         folder.file_name().is_some_and(|name| {
             let name = name.to_string_lossy();

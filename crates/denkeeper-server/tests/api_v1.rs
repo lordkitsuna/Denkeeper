@@ -1582,6 +1582,32 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
     assert_eq!(albums, 0, "its albums go with it");
 }
 
+/// A FLAC file of one second (44.1 kHz, 16 bits, stereo: the marker and
+/// a STREAMINFO block, no frames) with Vorbis comments.
+fn tagged_flac(path: &std::path::Path, artist: &str, album: &str, title: &str, track: u32) {
+    use lofty::config::WriteOptions;
+    use lofty::prelude::{Accessor, ItemKey, TagExt};
+    use lofty::tag::{Tag, TagType};
+    let mut bytes = b"fLaC".to_vec();
+    bytes.extend([0x80, 0, 0, 34]);
+    bytes.extend(4096u16.to_be_bytes());
+    bytes.extend(4096u16.to_be_bytes());
+    bytes.extend([0; 6]);
+    let packed: u64 = (44_100 << 44) | (1 << 41) | (15 << 36) | 44_100;
+    bytes.extend(packed.to_be_bytes());
+    bytes.extend([0; 16]);
+    std::fs::write(path, bytes).unwrap();
+    let mut tag = Tag::new(TagType::VorbisComments);
+    tag.set_title(title.to_owned());
+    tag.set_artist(artist.to_owned());
+    tag.insert_text(ItemKey::AlbumArtist, artist.to_owned());
+    tag.set_album(album.to_owned());
+    tag.set_track(track);
+    tag.set_disk(1);
+    tag.insert_text(ItemKey::RecordingDate, "2001".to_owned());
+    tag.save_to_path(path, WriteOptions::default()).unwrap();
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     let spec = Spec::load();
@@ -1986,6 +2012,101 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     assert_eq!(
         unknown_album[0].overrides, artist_only,
         "the overrides as given"
+    );
+
+    // Import decisions (19h5b): a download of First's two tracks is
+    // approved, one track alone misses the other, a file that is gone
+    // can't be read, and files in the library may miss tracks.
+    use denkeeper_profiles::upgradable::ProperDownloadTypes;
+    use denkeeper_server::music_import::music_import_decision::{
+        DownloadSource, MusicImportRequest, MusicImportSettings, music_import_decisions,
+    };
+    let download = tempfile::tempdir().unwrap();
+    let paths: Vec<std::path::PathBuf> = ["One", "Two"]
+        .iter()
+        .zip(1..)
+        .map(|(title, number)| {
+            let path = download.path().join(format!("0{number} - {title}.flac"));
+            tagged_flac(&path, "Made Up Band", "First", title, number);
+            path
+        })
+        .collect();
+    let request = MusicImportRequest {
+        download: Some(DownloadSource {
+            title: "Made Up Band - First (2001) [FLAC]-GRP".to_owned(),
+            download_id: "hash".to_owned(),
+        }),
+        new_download: true,
+        scene_source: true,
+        ..MusicImportRequest::default()
+    };
+    let settings = MusicImportSettings {
+        propers: ProperDownloadTypes::PreferAndUpgrade,
+        minimum_free_space: None,
+        working_folders: Vec::new(),
+    };
+    let decisions = music_import_decisions(&pool, paths.clone(), &request, &settings, 2026)
+        .await
+        .unwrap();
+    let first_tracks = release.track_ids.clone();
+    type Summary<'a> = (Option<i64>, Vec<i32>, Vec<String>, &'a str);
+    let summary: Vec<Summary<'_>> = decisions
+        .iter()
+        .map(|decision| {
+            (
+                decision.album_id.map(i64::from),
+                decision.track_ids.clone(),
+                decision.rejections.clone(),
+                decision.file.quality.quality.name,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (Some(first_id), vec![first_tracks[0]], Vec::new(), "FLAC"),
+            (Some(first_id), vec![first_tracks[1]], Vec::new(), "FLAC"),
+        ]
+    );
+    assert_eq!(decisions[0].file.release_group.as_deref(), Some("GRP"));
+    assert_eq!(
+        decisions[0].file.scene_name.as_deref(),
+        Some("Made Up Band - First (2001) [FLAC]-GRP")
+    );
+    let gone = download.path().join("03 - Gone.flac");
+    let alone = music_import_decisions(
+        &pool,
+        vec![paths[0].clone(), gone],
+        &MusicImportRequest {
+            new_download: true,
+            ..MusicImportRequest::default()
+        },
+        &settings,
+        2026,
+    )
+    .await
+    .unwrap();
+    assert_eq!(alone[0].rejections, ["Unexpected error processing file"]);
+    assert!(
+        alone[1]
+            .rejections
+            .contains(&"Has missing tracks".to_owned()),
+        "{:?}",
+        alone[1].rejections
+    );
+    let rescan = music_import_decisions(
+        &pool,
+        vec![paths[0].clone()],
+        &MusicImportRequest::default(),
+        &settings,
+        2026,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        rescan[0].rejections,
+        Vec::<String>::new(),
+        "files in the library may miss tracks"
     );
 
     // Track files (19h3): First's two tracks, each in a file under the

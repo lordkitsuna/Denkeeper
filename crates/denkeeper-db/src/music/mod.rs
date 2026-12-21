@@ -34,7 +34,8 @@ pub use music_blocklist::{
     music_blocklist_count, music_blocklist_of, music_blocklist_page,
 };
 pub use music_candidates::{
-    LibraryRelease, ReleaseIds, album_release_counts, library_releases, release_by_foreign_id,
+    AlbumImportFacts, LibraryRelease, ReleaseIds, album_import_facts, album_release_counts,
+    library_releases, release_by_foreign_id,
 };
 pub use music_delay_profile::{
     delete_music_delay_profile, insert_music_delay_profile, music_delay_profile,

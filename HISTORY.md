@@ -2699,3 +2699,14 @@ D177. `denkeeper-matching`'s `music_filename.rs`
 `FileTrackInfo.title`; identification runs it on each group. Tests:
 Lidarr's `AggregateFilenameInfoFixture` (the Adele example and its 56
 generated cases).
+
+## 2026-12-21: 19h5b, import decisions
+D177. `music_import/music_import_decision.rs` (`music_import_decisions`:
+files read, identified, judged; the release and track specifications
+pure, with an `AlbumJudge` loaded per album); `denkeeper-db`'s
+`album_import_facts`; Sonarr's `unpacking` shared. Tests: unit tests
+for each specification and Lidarr's texts; api_v1's album test decides
+two tagged FLAC files of a download as First's tracks (FLAC, the
+download's release group and scene name), one alone as missing a
+track, a missing file as unreadable, and a file in the library as fine
+alone.

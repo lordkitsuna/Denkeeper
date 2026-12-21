@@ -4778,4 +4778,16 @@ owner's choices:
   release augmenters do. Like upstream it fills the title, not the clean
   title the track distance reads, so a title from a name doesn't count
   in the distance.
+- **Import decisions (19h5b)**: Lidarr's `ImportDecisionMaker` with its
+  seven release and five track specifications, run in its (alphabetical)
+  order with every rejection kept. A file's quality is always its own
+  (Lidarr's tags always give one, `Unknown` at worst); its release group
+  is the download's, else its folder's. Percentages are written as .NET's
+  invariant culture writes `P1` and `P0` ("85.3 %", "80 %"), and the
+  "already imported" date as the movies' is (UTC). Lidarr's `Single` over
+  an album's monitored release throws when there is none, which it
+  catches as the specification's rejection; the same text is kept. An
+  album deleted between identification and the decision is rejected as
+  no longer in the library (not upstream's). Lidarr's unchanged-file
+  filter belongs to the rescan (19h6).
 
