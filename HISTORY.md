@@ -2159,3 +2159,15 @@ across restarts by `register_scheduled_task`), `/api/v3/remotepathmapping`
 delete answers 200 too (D169 had v5's 204). Tests: api_v3
 `radarrs_shared_settings_routes`, the system routes test deletes a
 backup.
+
+## 2026-12-21: 17i5b8b2, Radarr's host, UI and media management settings
+D171. `movie_settings_routes.rs`: `/api/v3/config/host`, `/config/ui`
+and `/config/mediamanagement` show the shared settings without
+Sonarr's own fields and with Radarr's (stored in the same JSON); saving
+goes through the shows' routes, then stores Radarr's fields. The
+settings saves merge (`settings || $1`). Radarr's fields in use:
+`autoUnmonitorPreviouslyDownloadedMovies` (any movie file delete but an
+upgrade, in `deleted_history`), `createEmptyMovieFolders` (the movie
+disk scan), `trustCgnatIpAddresses` (the UI's local sign-in rule).
+Tests: api_v3 `radarrs_settings_keep_their_own_fields`, the movie file
+delete unmonitors; unit tests for the split and CGNAT addresses.

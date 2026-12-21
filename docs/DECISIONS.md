@@ -4066,3 +4066,27 @@ serve the same state as Sonarr's, through the same handlers:
   them, D41); created ones are located under v3.
 - Radarr's deletes answer 200 where Sonarr's v5 answers 204: the
   mappings' and, correcting D169, the backups'.
+
+## D171. Radarr's host, UI and media management settings (2026-12-21)
+17i5b8b2, after Radarr's `Radarr.Api.V3/Config` resources and
+`ConfigService`:
+- One set of settings for both libraries, as v5 shows it; Radarr's
+  resources leave out Sonarr's own fields (episode titles, season
+  packs, header colour, time zone, ...) and add Radarr's, stored as
+  extra keys of the same JSON rows. The saves merge (`settings || $1`)
+  so neither API's save drops the other's keys.
+- A v3 save lays the shared fields sent over the current ones and goes
+  through the v5 route (its rules and side effects), then stores
+  Radarr's own fields, checked by type and name.
+- `fileDate` is Radarr's own (`none`, `cinemas`, `release`, stored as
+  `movieFileDate`); the shows' `fileDate` keeps Sonarr's values. Movie
+  file dates aren't set yet (D142), so it's stored only.
+- In use: `autoUnmonitorPreviouslyDownloadedMovies` (Radarr's
+  `MovieService` on `MovieFileDeletedEvent`: any delete but an upgrade
+  unmonitors the movie; the movies no longer read the shows' option),
+  `createEmptyMovieFolders` (the movie disk scan; was the shows'
+  option), `trustCgnatIpAddresses` (100.64.0.0/10 counts as local for
+  "disabled for local addresses"). Stored only: `autoRenameFolders`,
+  `pathsDefaultStatic`, `movieInfoLanguage`, `movieRuntimeFormat`
+  (Radarr's UI reads them). Radarr's RSS `DeletedMovieFileSpecification`
+  waits.

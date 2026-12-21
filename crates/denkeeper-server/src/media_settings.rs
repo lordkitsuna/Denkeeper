@@ -23,6 +23,36 @@ pub async fn media_management(
     )
 }
 
+/// Radarr's own media management options (D171), stored beside the
+/// shared ones; Radarr's defaults where unset.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MovieMediaSettings {
+    pub auto_unmonitor_previously_downloaded_movies: bool,
+    pub create_empty_movie_folders: bool,
+}
+
+/// The movies' own options.
+///
+/// # Errors
+/// The database's.
+pub async fn movie_media_management(
+    executor: impl sqlx::PgExecutor<'_>,
+) -> Result<MovieMediaSettings, sqlx::Error> {
+    let stored = client_settings::media_management_settings(executor).await?;
+    let flag = |key: &str| {
+        stored
+            .get(key)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
+    Ok(MovieMediaSettings {
+        auto_unmonitor_previously_downloaded_movies: flag(
+            "autoUnmonitorPreviouslyDownloadedMovies",
+        ),
+        create_empty_movie_folders: flag("createEmptyMovieFolders"),
+    })
+}
+
 /// `downloadPropersAndRepacks` as the decisions read it.
 #[must_use]
 pub fn propers(settings: &MediaManagementSettingsResource) -> ProperDownloadTypes {

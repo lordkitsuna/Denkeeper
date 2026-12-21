@@ -412,7 +412,8 @@ pub(crate) async fn forget(
 
 /// Radarr's `movieFileDeleted` history row for a file whose record is
 /// gone, with Radarr's `DeleteMediaFileReason` (`Manual`, `Upgrade`, ...),
-/// and its `MovieFileDeletedEvent` notice (D166).
+/// its `MovieFileDeletedEvent` notice (D166), and but for an upgrade,
+/// Radarr's `AutoUnmonitorPreviouslyDownloadedMovies` (D171).
 pub(crate) async fn deleted_history(
     connection: &mut PgConnection,
     movie_path: &str,
@@ -457,5 +458,12 @@ pub(crate) async fn deleted_history(
     ));
     notice.delete_reason = Some(reason.to_owned());
     crate::notifications::notice_builder::queue(connection, &notice).await?;
+    if reason != "Upgrade"
+        && crate::media_settings::movie_media_management(&mut *connection)
+            .await?
+            .auto_unmonitor_previously_downloaded_movies
+    {
+        movies::set_movie_monitored(&mut *connection, file.movie_id, false).await?;
+    }
     Ok(())
 }

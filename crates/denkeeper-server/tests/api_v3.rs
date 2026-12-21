@@ -59,6 +59,15 @@ const ROUTES: &[(&str, &str)] = &[
     ("post", "/api/v3/system/shutdown"),
     ("get", "/api/v3/system/task"),
     ("get", "/api/v3/system/task/{id}"),
+    ("get", "/api/v3/config/mediamanagement"),
+    ("get", "/api/v3/config/mediamanagement/{id}"),
+    ("put", "/api/v3/config/mediamanagement/{id}"),
+    ("get", "/api/v3/config/ui"),
+    ("get", "/api/v3/config/ui/{id}"),
+    ("put", "/api/v3/config/ui/{id}"),
+    ("get", "/api/v3/config/host"),
+    ("get", "/api/v3/config/host/{id}"),
+    ("put", "/api/v3/config/host/{id}"),
     ("get", "/api/v3/language"),
     ("get", "/api/v3/language/{id}"),
     ("get", "/api/v3/indexerflag"),
@@ -3113,6 +3122,15 @@ async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
     )
     .await;
     assert_eq!(empty.status, StatusCode::BAD_REQUEST);
+    // Radarr's own "unmonitor deleted movies" (D171), not the shows'.
+    let before = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
+    assert_eq!(before.body["monitored"], true);
+    denkeeper_db::client_settings::save_media_management_settings(
+        &pool,
+        &json!({"autoUnmonitorPreviouslyDownloadedMovies": true}),
+    )
+    .await
+    .unwrap();
     let deleted = send(
         &app,
         "DELETE",
@@ -3124,6 +3142,7 @@ async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
     assert!(!std::path::Path::new(&format!("{movie_path}/{name}")).exists());
     let movie = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
     assert_eq!(movie.body["hasFile"], false);
+    assert_eq!(movie.body["monitored"], false, "unmonitored on delete");
     assert!(movie.body.get("movieFile").is_none());
     let history = send(
         &app,
@@ -6695,6 +6714,114 @@ async fn radarrs_shared_settings_routes(pool: PgPool) {
     )
     .await;
     assert_eq!(deleted.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn radarrs_settings_keep_their_own_fields(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone(), None);
+
+    // Media management: the shared fields, Radarr's own beside them.
+    let media = send(&app, "GET", "/api/v3/config/mediamanagement", None).await;
+    spec.check(
+        "get",
+        "/api/v3/config/mediamanagement",
+        media.status,
+        &media.body,
+    );
+    assert_eq!(media.body["fileDate"], "none");
+    assert_eq!(media.body["autoUnmonitorPreviouslyDownloadedMovies"], false);
+    assert!(media.body.get("episodeTitleRequired").is_none());
+    let mut changed = media.body.clone();
+    changed["fileDate"] = json!("cinemas");
+    changed["createEmptyMovieFolders"] = json!(true);
+    changed["autoUnmonitorPreviouslyDownloadedMovies"] = json!(true);
+    changed["minimumFreeSpaceWhenImporting"] = json!(250);
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v3/config/mediamanagement/1",
+        Some(changed.clone()),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v3/config/mediamanagement/{id}",
+        saved.status,
+        &saved.body,
+    );
+    assert_eq!(saved.body["fileDate"], "cinemas");
+    assert_eq!(saved.body["createEmptyMovieFolders"], true);
+    let shows = send(&app, "GET", "/api/v5/settings/mediamanagement", None).await;
+    assert_eq!(shows.body["minimumFreeSpaceWhenImporting"], 250, "shared");
+    assert_eq!(shows.body["fileDate"], "none", "the shows' own");
+    // The shows' save keeps Radarr's fields.
+    let mut shows_changed = shows.body.clone();
+    shows_changed["recycleBinCleanupDays"] = json!(3);
+    let resaved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(shows_changed),
+    )
+    .await;
+    assert_eq!(resaved.status, StatusCode::ACCEPTED, "{}", resaved.body);
+    let again = send(&app, "GET", "/api/v3/config/mediamanagement", None).await;
+    assert_eq!(again.body["fileDate"], "cinemas");
+    assert_eq!(again.body["recycleBinCleanupDays"], 3);
+    // The shows' rules apply to the shared fields.
+    changed["minimumFreeSpaceWhenImporting"] = json!(5);
+    let refused = send(
+        &app,
+        "PUT",
+        "/api/v3/config/mediamanagement/1",
+        Some(changed.clone()),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    changed["minimumFreeSpaceWhenImporting"] = json!(250);
+    changed["fileDate"] = json!("localAirDate");
+    let wrong = send(
+        &app,
+        "PUT",
+        "/api/v3/config/mediamanagement/1",
+        Some(changed),
+    )
+    .await;
+    assert_eq!(
+        wrong.status,
+        StatusCode::BAD_REQUEST,
+        "Sonarr's file dates aren't Radarr's"
+    );
+
+    // UI: Radarr's movie fields.
+    let ui = send(&app, "GET", "/api/v3/config/ui", None).await;
+    spec.check("get", "/api/v3/config/ui", ui.status, &ui.body);
+    assert_eq!(ui.body["movieRuntimeFormat"], "hoursMinutes");
+    assert_eq!(ui.body["movieInfoLanguage"], 1);
+    assert!(ui.body.get("headerColor").is_none());
+    let mut changed = ui.body.clone();
+    changed["movieRuntimeFormat"] = json!("minutes");
+    let saved = send(&app, "PUT", "/api/v3/config/ui/1", Some(changed)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check("put", "/api/v3/config/ui/{id}", saved.status, &saved.body);
+    assert_eq!(saved.body["movieRuntimeFormat"], "minutes");
+
+    // Host: Radarr's CGNAT trust.
+    let host = send(&app, "GET", "/api/v3/config/host", None).await;
+    spec.check("get", "/api/v3/config/host", host.status, &host.body);
+    assert_eq!(host.body["trustCgnatIpAddresses"], false);
+    let mut changed = host.body.clone();
+    changed["trustCgnatIpAddresses"] = json!(true);
+    let saved = send(&app, "PUT", "/api/v3/config/host/1", Some(changed)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check("put", "/api/v3/config/host/{id}", saved.status, &saved.body);
+    assert_eq!(saved.body["trustCgnatIpAddresses"], true);
+    let stored = denkeeper_db::client_settings::general_settings(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored["trustCgnatIpAddresses"], true);
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

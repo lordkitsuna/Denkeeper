@@ -23,12 +23,12 @@ use crate::api::{
     movie_editor_routes, movie_exclusion_routes, movie_extra_file_routes, movie_file_routes,
     movie_history_routes, movie_list_config_routes, movie_manual_import_routes,
     movie_naming_routes, movie_queue_routes, movie_release_profile_routes, movie_release_push,
-    movie_release_routes, movie_rename_routes, movie_routes, movie_title_routes, naming_routes,
-    parse_routes, provider_routes, quality_routes, queue_routes, radarr_routes,
-    release_profile_routes, release_push, release_routes, remote_path_mapping_routes,
-    rename_routes, root_folder_routes, season_pass_routes, series_add, series_edit,
-    series_editor_routes, series_routes, system_routes, tag_routes, ui_settings_routes,
-    wanted_routes,
+    movie_release_routes, movie_rename_routes, movie_routes, movie_settings_routes,
+    movie_title_routes, naming_routes, parse_routes, provider_routes, quality_routes, queue_routes,
+    radarr_routes, release_profile_routes, release_push, release_routes,
+    remote_path_mapping_routes, rename_routes, root_folder_routes, season_pass_routes, series_add,
+    series_edit, series_editor_routes, series_routes, system_routes, tag_routes,
+    ui_settings_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -112,6 +112,32 @@ fn radarr_router() -> Router<ApiState> {
         .route(
             "/api/v3/system/shutdown",
             routing::post(system_routes::shutdown),
+        )
+        .route(
+            "/api/v3/config/mediamanagement",
+            routing::get(movie_settings_routes::get_media),
+        )
+        .route(
+            "/api/v3/config/mediamanagement/{id}",
+            routing::get(movie_settings_routes::get_media_by_id)
+                .put(movie_settings_routes::update_media),
+        )
+        .route(
+            "/api/v3/config/ui",
+            routing::get(movie_settings_routes::get_ui),
+        )
+        .route(
+            "/api/v3/config/ui/{id}",
+            routing::get(movie_settings_routes::get_ui_by_id).put(movie_settings_routes::update_ui),
+        )
+        .route(
+            "/api/v3/config/host",
+            routing::get(movie_settings_routes::get_host),
+        )
+        .route(
+            "/api/v3/config/host/{id}",
+            routing::get(movie_settings_routes::get_host_by_id)
+                .put(movie_settings_routes::update_host),
         )
         .route(
             "/api/v3/language",

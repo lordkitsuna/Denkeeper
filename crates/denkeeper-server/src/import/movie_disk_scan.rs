@@ -56,6 +56,9 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
     }
     let folder = PathBuf::from(&loaded.row.path);
     let media = crate::media_settings::media_management(pool).await?;
+    let create_empty = crate::media_settings::movie_media_management(pool)
+        .await?
+        .create_empty_movie_folders;
     let listed = {
         let folder = folder.clone();
         let settings = media.clone();
@@ -68,7 +71,7 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
             }
             // Radarr's "Create empty movie folders", unless empty folders
             // are being deleted (D93).
-            if settings.create_empty_series_folders && !settings.delete_empty_folders {
+            if create_empty && !settings.delete_empty_folders {
                 match std::fs::create_dir(&folder) {
                     Ok(()) => {
                         if let Some(permissions) =
@@ -119,10 +122,6 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
                         "MissingFromDisk",
                     )
                     .await?;
-                    // Radarr's `AutoUnmonitorPreviouslyDownloadedMovies`.
-                    if media.auto_unmonitor_previously_downloaded_episodes {
-                        movies::set_movie_monitored(&mut *transaction, movie_id, false).await?;
-                    }
                     result.removed += 1;
                 }
                 transaction.commit().await?;

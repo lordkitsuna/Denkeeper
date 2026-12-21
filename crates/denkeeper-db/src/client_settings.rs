@@ -159,18 +159,22 @@ pub async fn save_download_client_settings(
 
 /// The stored media management options (camelCase JSON; missing keys are
 /// upstream's defaults, filled by the caller).
-pub async fn media_management_settings(pool: &PgPool) -> Result<serde_json::Value, sqlx::Error> {
+pub async fn media_management_settings(
+    executor: impl sqlx::PgExecutor<'_>,
+) -> Result<serde_json::Value, sqlx::Error> {
     sqlx::query_scalar!("SELECT settings FROM media_management_config WHERE id = 1")
-        .fetch_one(pool)
+        .fetch_one(executor)
         .await
 }
 
+/// Saves the keys `settings` names; others stored (the movies' own,
+/// D171) are kept.
 pub async fn save_media_management_settings(
     pool: &PgPool,
     settings: &serde_json::Value,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "UPDATE media_management_config SET settings = $1 WHERE id = 1",
+        "UPDATE media_management_config SET settings = settings || $1 WHERE id = 1",
         settings
     )
     .execute(pool)
@@ -185,13 +189,17 @@ pub async fn ui_settings(pool: &PgPool) -> Result<serde_json::Value, sqlx::Error
         .await
 }
 
+/// Saves the keys `settings` names; others stored are kept (D171).
 pub async fn save_ui_settings(
     pool: &PgPool,
     settings: &serde_json::Value,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query!("UPDATE ui_config SET settings = $1 WHERE id = 1", settings)
-        .execute(pool)
-        .await?;
+    sqlx::query!(
+        "UPDATE ui_config SET settings = settings || $1 WHERE id = 1",
+        settings
+    )
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -203,12 +211,13 @@ pub async fn general_settings(pool: &PgPool) -> Result<serde_json::Value, sqlx::
         .await
 }
 
+/// Saves the keys `settings` names; others stored are kept (D171).
 pub async fn save_general_settings(
     pool: &PgPool,
     settings: &serde_json::Value,
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
-        "UPDATE general_config SET settings = $1 WHERE id = 1",
+        "UPDATE general_config SET settings = settings || $1 WHERE id = 1",
         settings
     )
     .execute(pool)

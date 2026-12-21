@@ -95,13 +95,38 @@ async fn viewer(
             )));
         }
     }
-    let local = client
-        .and_then(|client| client.ip)
-        .is_some_and(is_local_address);
-    if settings.required == "disabledForLocalAddresses" && local {
+    if settings.required != "disabledForLocalAddresses" {
+        return Ok(None);
+    }
+    let Some(ip) = client.and_then(|client| client.ip) else {
+        return Ok(None);
+    };
+    // Radarr's `TrustCgnatIpAddresses` (D171): carrier-grade NAT
+    // addresses count as local when the host settings say so.
+    let local = is_local_address(ip)
+        || (is_cgnat_address(ip)
+            && denkeeper_db::client_settings::general_settings(&ui.pool)
+                .await?
+                .get("trustCgnatIpAddresses")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false));
+    if local {
         return Ok(Some((anonymous(), None)));
     }
     Ok(None)
+}
+
+/// Radarr's `IsCgnatIpAddress`: 100.64.0.0/10 (an IPv4-mapped IPv6
+/// address read as its IPv4 one, as [`is_local_address`] does).
+pub fn is_cgnat_address(address: IpAddr) -> bool {
+    let v4 = match address {
+        IpAddr::V4(v4) => Some(v4),
+        IpAddr::V6(v6) => v6.to_ipv4_mapped(),
+    };
+    v4.is_some_and(|v4| {
+        let [a, b, ..] = v4.octets();
+        a == 100 && (64..=127).contains(&b)
+    })
 }
 
 fn anonymous() -> Viewer {
@@ -272,6 +297,16 @@ pub fn safe_return_path(return_url: Option<&str>) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cgnat_addresses_are_radarrs() {
+        for address in ["100.64.0.1", "100.127.255.254", "::ffff:100.100.1.1"] {
+            assert!(is_cgnat_address(address.parse().unwrap()), "{address}");
+        }
+        for address in ["100.63.255.255", "100.128.0.0", "10.0.0.1", "fd00::1"] {
+            assert!(!is_cgnat_address(address.parse().unwrap()), "{address}");
+        }
+    }
 
     #[test]
     fn local_addresses_are_upstreams() {
