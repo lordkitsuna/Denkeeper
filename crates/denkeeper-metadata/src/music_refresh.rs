@@ -201,6 +201,12 @@ fn album_input(album: &MusicAlbum, metadata_ids: &[(String, i32)], artist: i32) 
         release_date: album.release_date,
         album_type: album.album_type.clone(),
         secondary_types: album.secondary_types.clone(),
+        images: if album.has_cover {
+            json!([{"coverType": "cover",
+                    "remoteUrl": crate::cover_art::album_cover_url(&album.foreign_album_id)}])
+        } else {
+            json!([])
+        },
         releases: album
             .releases
             .iter()

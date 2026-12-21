@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::artist_routes::{
-    ArtistContext, lookup_resource, musicbrainz, resource as artist_json,
+    ArtistContext, Covers, lookup_resource, musicbrainz, resource as artist_json,
 };
 use crate::api::query::Query;
 use crate::api::series_edit::read_body;
@@ -109,7 +109,7 @@ fn release_resource(release: &ReleaseView) -> Value {
 
 /// A library album as Lidarr's `AlbumResource`, with its statistics
 /// when the list or item reads them; the artist is the caller's.
-pub(crate) fn album_resource(album: &AlbumView, statistics: bool) -> Value {
+pub(crate) fn album_resource(album: &AlbumView, statistics: bool, covers: &Covers) -> Value {
     let selected = album.releases.iter().find(|release| release.monitored);
     let media = selected.map_or_else(|| json!([]), |release| release.media.clone());
     let mut resource = without_nulls(json!({
@@ -130,7 +130,7 @@ pub(crate) fn album_resource(album: &AlbumView, statistics: bool) -> Value {
         "releases": album.releases.iter().map(release_resource).collect::<Vec<_>>(),
         "genres": [],
         "media": media,
-        "images": [],
+        "images": covers.album_images(&album.images, album.id),
         "links": [],
     }));
     if statistics {
@@ -211,7 +211,7 @@ impl Library {
             .iter()
             .find(|album| album.foreign_album_id == hit.album.foreign_album_id)
         {
-            let mut resource = album_resource(album, true);
+            let mut resource = album_resource(album, true, &self.context.covers);
             if let Some(artist) = self.artist_by_id(album.artist_id) {
                 resource["artist"] = artist;
             }
@@ -239,6 +239,7 @@ pub async fn list(
     RawQuery(raw): RawQuery,
 ) -> Result<Json<Vec<Value>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
+    let covers = Covers::of(&api);
     let artist_id = query.int("artistId")?;
     let album_ids = query.ints("albumIds")?;
     let foreign = query
@@ -264,7 +265,7 @@ pub async fn list(
             return Ok(Json(Vec::new()));
         };
         if !query.bool("includeAllArtistAlbums", false)? {
-            return Ok(Json(vec![album_resource(album, true)]));
+            return Ok(Json(vec![album_resource(album, true, &covers)]));
         }
         AlbumSelection {
             artist_id: Some(album.artist_id),
@@ -282,7 +283,7 @@ pub async fn list(
         music::album_views(&api.pool, &selection)
             .await?
             .iter()
-            .map(|album| album_resource(album, true))
+            .map(|album| album_resource(album, true, &covers))
             .collect(),
     ))
 }
@@ -298,7 +299,7 @@ async fn album_with_artist(api: &ApiState, id: i32) -> Result<Value, ApiError> {
     .await?
     .pop()
     .ok_or(ApiError::NotFound)?;
-    let mut resource = album_resource(&album, true);
+    let mut resource = album_resource(&album, true, &Covers::of(api));
     let context = ArtistContext::load(api).await?;
     if let Some(artist) = music::artist_views(&api.pool, Some(album.artist_id))
         .await?
@@ -385,6 +386,7 @@ pub async fn monitor(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let request: MonitorRequest = read_body(&headers, &body, "albums")?;
+    let covers = Covers::of(&api);
     let ids = music::set_album_monitoring(&api.pool, &request.album_ids, request.monitored).await?;
     let albums = if ids.is_empty() {
         Vec::new()
@@ -400,7 +402,7 @@ pub async fn monitor(
     };
     let resources: Vec<Value> = albums
         .iter()
-        .map(|album| album_resource(album, true))
+        .map(|album| album_resource(album, true, &covers))
         .collect();
     Ok((StatusCode::ACCEPTED, Json(resources)).into_response())
 }

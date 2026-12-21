@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT a.id, a.artist_metadata_id, m.foreign_artist_id, m.name, m.disambiguation,\n               m.artist_type, m.status, m.genres, m.links, m.rating, m.rating_votes,\n               a.clean_name, a.sort_name, a.path, a.monitored, a.monitor_new_items,\n               a.quality_profile_id, a.metadata_profile_id, a.added, a.last_info_sync,\n               a.add_options,\n               array(SELECT tag_id FROM artist_tags t WHERE t.artist_id = a.id ORDER BY 1)\n                 AS \"tags!\",\n               COALESCE(s.album_count, 0) AS \"album_count!\",\n               COALESCE(s.track_count, 0) AS \"track_count!\",\n               COALESCE(s.total_track_count, 0) AS \"total_track_count!\",\n               (SELECT max(al.release_date) FROM albums al\n                WHERE al.artist_metadata_id = a.artist_metadata_id) AS newest_album\n        FROM artists a\n        JOIN artist_metadata m ON m.id = a.artist_metadata_id\n        LEFT JOIN LATERAL (\n            SELECT count(DISTINCT al.id) AS album_count,\n                   count(*) FILTER (WHERE al.monitored AND al.release_date <= current_date)\n                     AS track_count,\n                   count(*) AS total_track_count\n            FROM albums al\n            JOIN album_releases r ON r.album_id = al.id AND r.monitored\n            JOIN tracks t ON t.album_release_id = r.id\n            WHERE al.artist_metadata_id = a.artist_metadata_id\n        ) s ON true\n        WHERE $1::int4 IS NULL OR a.id = $1\n        ORDER BY a.sort_name, a.id\n        ",
+  "query": "\n        SELECT a.id, a.artist_metadata_id, m.foreign_artist_id, m.name, m.disambiguation,\n               m.artist_type, m.status, m.genres, m.links, m.images, m.rating, m.rating_votes,\n               a.clean_name, a.sort_name, a.path, a.monitored, a.monitor_new_items,\n               a.quality_profile_id, a.metadata_profile_id, a.added, a.last_info_sync,\n               a.add_options,\n               array(SELECT tag_id FROM artist_tags t WHERE t.artist_id = a.id ORDER BY 1)\n                 AS \"tags!\",\n               COALESCE(s.album_count, 0) AS \"album_count!\",\n               COALESCE(s.track_count, 0) AS \"track_count!\",\n               COALESCE(s.total_track_count, 0) AS \"total_track_count!\",\n               (SELECT max(al.release_date) FROM albums al\n                WHERE al.artist_metadata_id = a.artist_metadata_id) AS newest_album\n        FROM artists a\n        JOIN artist_metadata m ON m.id = a.artist_metadata_id\n        LEFT JOIN LATERAL (\n            SELECT count(DISTINCT al.id) AS album_count,\n                   count(*) FILTER (WHERE al.monitored AND al.release_date <= current_date)\n                     AS track_count,\n                   count(*) AS total_track_count\n            FROM albums al\n            JOIN album_releases r ON r.album_id = al.id AND r.monitored\n            JOIN tracks t ON t.album_release_id = r.id\n            WHERE al.artist_metadata_id = a.artist_metadata_id\n        ) s ON true\n        WHERE $1::int4 IS NULL OR a.id = $1\n        ORDER BY a.sort_name, a.id\n        ",
   "describe": {
     "columns": [
       {
@@ -104,6 +104,17 @@
       },
       {
         "ordinal": 9,
+        "name": "images",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "images"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
         "name": "rating",
         "type_info": "Float4",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "rating_votes",
         "type_info": "Int4",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "clean_name",
         "type_info": "Text",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "sort_name",
         "type_info": "Text",
         "origin": {
@@ -147,7 +158,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "path",
         "type_info": "Text",
         "origin": {
@@ -158,7 +169,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "monitored",
         "type_info": "Bool",
         "origin": {
@@ -169,7 +180,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "monitor_new_items",
         "type_info": "Text",
         "origin": {
@@ -180,7 +191,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "quality_profile_id",
         "type_info": "Int4",
         "origin": {
@@ -191,7 +202,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "metadata_profile_id",
         "type_info": "Int4",
         "origin": {
@@ -202,7 +213,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "added",
         "type_info": "Timestamptz",
         "origin": {
@@ -213,7 +224,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "last_info_sync",
         "type_info": "Timestamptz",
         "origin": {
@@ -224,7 +235,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "add_options",
         "type_info": "Jsonb",
         "origin": {
@@ -235,31 +246,31 @@
         }
       },
       {
-        "ordinal": 21,
+        "ordinal": 22,
         "name": "tags!",
         "type_info": "Int4Array",
         "origin": "Expression"
       },
       {
-        "ordinal": 22,
+        "ordinal": 23,
         "name": "album_count!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 23,
+        "ordinal": 24,
         "name": "track_count!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 24,
+        "ordinal": 25,
         "name": "total_track_count!",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
-        "ordinal": 25,
+        "ordinal": 26,
         "name": "newest_album",
         "type_info": "Date",
         "origin": "Expression"
@@ -277,6 +288,7 @@
       false,
       false,
       true,
+      false,
       false,
       false,
       false,
@@ -299,5 +311,5 @@
       null
     ]
   },
-  "hash": "ff0ccdfdd2d6bfa7ccb911242b0c5108809b91fd154c72c9dad249a91c8be755"
+  "hash": "fccba014e22571b64647e09eae0604f25ddf83319c0d14feac0e6042c12ff8ba"
 }

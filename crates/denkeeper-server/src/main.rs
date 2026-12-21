@@ -399,10 +399,20 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
                 None
             }
         };
+        let covers = match denkeeper_metadata::cover_art::CoverArtClient::new(
+            config.metadata.fanart_api_key.clone(),
+        ) {
+            Ok(client) => Some(Arc::new(client)),
+            Err(error) => {
+                tracing::warn!(%error, "music images: client not set up; none kept");
+                None
+            }
+        };
         denkeeper_server::music_artists::register(
             &mut registry,
             database.pool().clone(),
             musicbrainz.clone(),
+            covers,
         );
         let registry = Arc::new(registry);
         let lifecycle = Lifecycle::new(stop_tx.clone());

@@ -7,15 +7,15 @@ mod music_profile;
 mod music_root_folder;
 
 pub use music_album::{
-    AlbumEdit, AlbumSelection, AlbumView, NextLastAlbums, ReleaseView, album_views, delete_album,
-    next_and_last_albums, set_album_monitoring, update_album,
+    AlbumEdit, AlbumSelection, AlbumView, NextLastAlbums, ReleaseView, album_ids, album_views,
+    delete_album, next_and_last_albums, set_album_monitoring, update_album,
 };
 pub use music_artist::{
     AlbumInput, ArtistEdit, ArtistForRefresh, ArtistMetadataInput, ArtistView, NewArtist,
     ReleaseInput, StoredAlbum, TrackInput, add_artist, artist_albums, artist_for_refresh,
     artist_id_by_foreign, artist_views, clear_artist_add_options, delete_albums_except,
     delete_artist, finish_artist_refresh, insert_artist, note_credited_artist,
-    set_albums_monitored, stored_albums, update_artist, update_artist_metadata,
+    set_albums_monitored, set_artist_images, stored_albums, update_artist, update_artist_metadata,
     upsert_artist_metadata, write_album,
 };
 

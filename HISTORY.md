@@ -2381,3 +2381,15 @@ gains `nextAlbum` and `lastAlbum`. `denkeeper-db`: `music_album.rs`;
 `search_all`. Tests: release formats; `api_v1`'s album test against the
 fake MusicBrainz.
 
+## 2026-12-21: 19b4d, album covers and artist images
+D177. Album covers from the Cover Art Archive (noted by a refresh when a
+release has a front image, kept at 500 px), artist images from fanart.tv
+with the user's `fanart_api_key`, after each `RefreshArtist`, under
+`MediaCover/Artists/` and `MediaCover/Albums/`. Resources carry the
+images with local `url`s; `/api/v1/mediacover/artist|album/{id}/{file}`
+and `/MediaCover/Artists|Albums/...` serve them. Migration 81 stores the
+images. `denkeeper-metadata`: `cover_art.rs`; `denkeeper-server`:
+`music_covers.rs`. Tests: names, fallbacks and removals; fanart.tv's
+mapping; the key from config; `api_v1`'s album test with the fake
+archive and fanart.tv.
+

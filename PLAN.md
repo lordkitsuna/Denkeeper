@@ -1209,8 +1209,8 @@ naming, profiles, lists). Each part is its own commit, in this order:
     Lidarr's add validators, the MusicBrainz client in the server's
     state, `RefreshArtist` (and the scheduled refresh).
   - 19b4c (D177): `album` (list, get, monitor), `search`.
-  - 19b4d: album art from the Cover Art Archive, artist images from
-    fanart.tv or TheAudioDB with an optional key.
+  - 19b4d (D177): album art from the Cover Art Archive, artist images
+    from fanart.tv with an optional key.
 - 19c: the Music pages: artist index, artist details (albums by type,
   monitoring), album details (releases, tracks), add from MusicBrainz,
   edit, delete; Music in the sidebar under Movies.

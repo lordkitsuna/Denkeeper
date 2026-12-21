@@ -29,7 +29,7 @@ pub const BROWSE_LIMIT: u32 = 100;
 
 /// The application and its contact, as MusicBrainz asks: the project's
 /// address, never the user's.
-const USER_AGENT: &str = concat!(
+pub(crate) const USER_AGENT: &str = concat!(
     "Denkeeper/",
     env!("CARGO_PKG_VERSION"),
     " ( ",

@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO albums (artist_metadata_id, foreign_album_id, title, clean_title,\n            disambiguation, release_date, album_type, secondary_types, monitored, added,\n            last_info_sync, images)\n        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11)\n        ON CONFLICT (foreign_album_id) DO UPDATE SET\n            artist_metadata_id = EXCLUDED.artist_metadata_id, title = EXCLUDED.title,\n            clean_title = EXCLUDED.clean_title, disambiguation = EXCLUDED.disambiguation,\n            release_date = EXCLUDED.release_date, album_type = EXCLUDED.album_type,\n            secondary_types = EXCLUDED.secondary_types, last_info_sync = EXCLUDED.last_info_sync,\n            images = EXCLUDED.images\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Date",
+        "Text",
+        "TextArray",
+        "Bool",
+        "Timestamptz",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "cdb1f632d6aeec177bbb491e783870c4509e04625c00367188cfd668394a424a"
+}

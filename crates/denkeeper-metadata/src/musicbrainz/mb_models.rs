@@ -121,6 +121,14 @@ pub struct MbRelease {
     pub release_events: Vec<MbReleaseEvent>,
     pub label_info: Vec<MbLabelInfo>,
     pub media: Vec<MbMedium>,
+    pub cover_art_archive: MbCoverArtArchive,
+}
+
+/// Whether the Cover Art Archive has images of a release.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct MbCoverArtArchive {
+    pub front: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

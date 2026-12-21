@@ -775,6 +775,14 @@ pub fn router(ui: UiState) -> Router {
             routing::get(crate::api::media_cover_routes::movie_cover),
         )
         .route(
+            "/MediaCover/Artists/{artist_id}/{filename}",
+            routing::get(crate::api::media_cover_routes::artist_cover),
+        )
+        .route(
+            "/MediaCover/Albums/{album_id}/{filename}",
+            routing::get(crate::api::media_cover_routes::album_cover),
+        )
+        .route(
             "/add/import",
             routing::get(add_import_page::page).post(add_import_page::submit),
         )

@@ -2,6 +2,7 @@
 //! TheXEM's scene numbering, movies and music from MusicBrainz
 //! (docs/DECISIONS.md D13, D14, D77, D99, D177).
 
+pub mod cover_art;
 mod lookup;
 mod movie_collection;
 mod movie_metadata;

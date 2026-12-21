@@ -11,13 +11,14 @@ use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, NewComm
 use denkeeper_db::library;
 use denkeeper_db::music::{self, ArtistView, NewArtist, StoredAlbum};
 use denkeeper_db::sqlx::{self, PgPool};
+use denkeeper_metadata::cover_art::CoverArtClient;
 use denkeeper_metadata::musicbrainz::mb_client::{MusicBrainzClient, MusicBrainzError};
 use denkeeper_metadata::{map_artist, metadata_input};
 use denkeeper_parser::music_title::{clean_artist_name, normalize_artist_title};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{disk, naming};
+use crate::{disk, music_covers, naming};
 
 /// Where a new artist's folder goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,6 +374,7 @@ const NO_MUSICBRAINZ: &str = "MusicBrainz client not set up; artists can't be re
 async fn refresh_artists(
     pool: &PgPool,
     client: Option<&MusicBrainzClient>,
+    covers: Option<&CoverArtClient>,
     command: &Command,
 ) -> HandlerResult {
     let Some(client) = client else {
@@ -406,11 +408,18 @@ async fn refresh_artists(
             continue;
         }
         let refreshed = music::artist_views(pool, Some(*id)).await;
-        if let Ok(Some(artist)) = refreshed.map(|mut found| found.pop())
-            && let Err(error) = finish_artist_add(pool, &artist).await
-        {
-            tracing::warn!(artist_id = id, %error, "add options not applied");
+        if let Ok(Some(artist)) = refreshed.map(|mut found| found.pop()) {
+            if let Err(error) = finish_artist_add(pool, &artist).await {
+                tracing::warn!(artist_id = id, %error, "add options not applied");
+            }
+            if let Some(covers) = covers {
+                let root = crate::media_cover::root_folder();
+                music_covers::ensure_artist_covers(covers, pool, &root, &artist).await;
+            }
         }
+    }
+    if !ids.is_empty() {
+        music_covers::remove_gone_covers(pool, &crate::media_cover::root_folder()).await;
     }
     if failures.is_empty() {
         Ok(Some(format!("Refreshed {} artists", ids.len())))
@@ -423,7 +432,15 @@ async fn refresh_artists(
 }
 
 /// Registers `RefreshArtist`, a long-running command as Lidarr's.
-pub fn register(registry: &mut Registry, pool: PgPool, client: Option<Arc<MusicBrainzClient>>) {
+///
+/// `covers` fetches artist and album images after each refresh; none
+/// keeps no images.
+pub fn register(
+    registry: &mut Registry,
+    pool: PgPool,
+    client: Option<Arc<MusicBrainzClient>>,
+    covers: Option<Arc<CoverArtClient>>,
+) {
     let flags = commands::CommandFlags {
         is_long_running: true,
         ..commands::CommandFlags::default()
@@ -431,7 +448,8 @@ pub fn register(registry: &mut Registry, pool: PgPool, client: Option<Arc<MusicB
     registry.register("RefreshArtist", flags, move |command| {
         let pool = pool.clone();
         let client = client.clone();
-        async move { refresh_artists(&pool, client.as_deref(), &command).await }
+        let covers = covers.clone();
+        async move { refresh_artists(&pool, client.as_deref(), covers.as_deref(), &command).await }
     });
 }
 
@@ -491,6 +509,7 @@ mod tests {
             status: status.to_owned(),
             genres: Vec::new(),
             links: Value::Null,
+            images: Value::Null,
             rating: None,
             rating_votes: 0,
             clean_name: String::new(),

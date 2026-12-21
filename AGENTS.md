@@ -86,7 +86,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     command (D60); `src/backup_restore.rs`: restoring one, the dump at
     the next start before the migrations (D61).
   - `src/media_cover.rs`: series and movie posters and fanart kept under
-    `MediaCover/` (D67; movies in `MediaCover/Movies/`, D147).
+    `MediaCover/` (D67; movies in `MediaCover/Movies/`, D147);
+    `src/music_covers.rs`: artist images and album covers in
+    `MediaCover/Artists/` and `MediaCover/Albums/` (D177).
   - `src/metadata_files/`: the Kodi (XBMC) / Emby consumer's NFOs and
     images in series folders (`kodi.rs` renders, `writer.rs` writes and
     tracks them in `extra_files`; D71), and the Roksbox, WDTV and Plex
@@ -331,7 +333,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `language_routes.rs` (`/language`; D58; Radarr's languages and
     indexer flags, D170),
     `manual_import_routes.rs` (`/manualimport`; D62),
-    `media_cover_routes.rs` (`/mediacover`; D67; Radarr's, D147),
+    `media_cover_routes.rs` (`/mediacover`; D67; Radarr's, D147;
+    Lidarr's artist and album ones, D177),
     `backup_routes.rs` (`/system/backup`, restore; D60, D61),
     `custom_filter_routes.rs` (`/customfilter`; D110; Radarr's, D172),
     `auto_tagging_routes.rs` (`/autotagging`; D122; Radarr's, D173),
@@ -420,7 +423,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `mb_models.rs` (its JSON); `src/music_metadata.rs`: artists with
     their wanted albums, releases and tracks, and artist search, as
     Lidarr's `SkyHookProxy` maps them; `src/music_refresh.rs`:
-    `refresh_artist` (Lidarr's refresh services, one transaction).
+    `refresh_artist` (Lidarr's refresh services, one transaction);
+    `src/cover_art.rs`: the Cover Art Archive's album covers and
+    fanart.tv's artist images (with the user's key).
   - `src/xem/`: TheXEM client, `scene_entries` (upstream's mapping and
     extrapolation, pure) and `update_scene_numbering` (the scene ordering,
     run after each refresh; D77).

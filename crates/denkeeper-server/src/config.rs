@@ -88,6 +88,9 @@ pub struct MetadataConfig {
     /// The user's own TMDB key: a v3 API key or a v4 read access token. Without
     /// one, series can't be refreshed.
     pub tmdb_api_key: Option<Secret>,
+    /// The user's own fanart.tv key, for artist images (D177). Without
+    /// one, artists have no images; album covers need none.
+    pub fanart_api_key: Option<Secret>,
 }
 
 /// API and UI authentication.
@@ -233,6 +236,7 @@ struct FileHistory {
 #[serde(deny_unknown_fields)]
 struct FileMetadata {
     tmdb_api_key: Option<String>,
+    fanart_api_key: Option<String>,
 }
 
 // By hand so the key can't reach a log through `{:?}`.
@@ -242,6 +246,10 @@ impl fmt::Debug for FileMetadata {
             .field(
                 "tmdb_api_key",
                 &self.tmdb_api_key.as_ref().map(|_| "[redacted]"),
+            )
+            .field(
+                "fanart_api_key",
+                &self.fanart_api_key.as_ref().map(|_| "[redacted]"),
             )
             .finish()
     }
@@ -398,6 +406,10 @@ impl Config {
         let tmdb_api_key = env("DENKEEPER_TMDB_API_KEY")
             .or(file.metadata.tmdb_api_key)
             .map(|key| Secret::new(key.trim().to_owned()));
+        let fanart_api_key = env("DENKEEPER_FANART_API_KEY")
+            .or(file.metadata.fanart_api_key)
+            .map(|key| Secret::new(key.trim().to_owned()))
+            .filter(|key| !key.expose().is_empty());
 
         let url = env("DENKEEPER_DATABASE_URL")
             .or(file.database.url)
@@ -513,7 +525,10 @@ impl Config {
                 initial_username,
                 initial_password,
             },
-            metadata: MetadataConfig { tmdb_api_key },
+            metadata: MetadataConfig {
+                tmdb_api_key,
+                fanart_api_key,
+            },
             log: LogConfig {
                 level,
                 directory,
@@ -867,6 +882,29 @@ mod tests {
         );
         let shown = format!("{config:?}");
         assert!(!shown.contains("envtmdb"), "TMDB key leaked into {shown}");
+    }
+
+    #[test]
+    fn fanart_key_comes_from_file_or_environment_and_is_never_shown() {
+        assert_eq!(load(None, &[]).unwrap().metadata.fanart_api_key, None);
+        let file = "[metadata]\nfanart_api_key = \"filefanart\"\n";
+        let config = load(Some(file), &[]).unwrap();
+        assert_eq!(
+            config.metadata.fanart_api_key.as_ref().unwrap().expose(),
+            "filefanart"
+        );
+        let config = load(Some(file), &[("DENKEEPER_FANART_API_KEY", "envfanart")]).unwrap();
+        assert_eq!(
+            config.metadata.fanart_api_key.as_ref().unwrap().expose(),
+            "envfanart"
+        );
+        let blank = load(Some("[metadata]\nfanart_api_key = \" \"\n"), &[]).unwrap();
+        assert_eq!(blank.metadata.fanart_api_key, None);
+        let shown = format!("{config:?}");
+        assert!(
+            !shown.contains("envfanart"),
+            "fanart.tv key leaked into {shown}"
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! A fake MusicBrainz for tests: JSON per path and query (without
 //! `fmt`, parameters sorted), error statuses first when told, and every
-//! request recorded with its User-Agent.
+//! request recorded with its User-Agent. Outside `/ws/2` it also stands
+//! in for the Cover Art Archive and fanart.tv, with bytes per key.
 // Shared by several test binaries; each uses only part of it.
 #![allow(dead_code)]
 
@@ -22,6 +23,7 @@ pub struct Seen {
 #[derive(Default)]
 struct State {
     routes: HashMap<String, Value>,
+    bytes: HashMap<String, Vec<u8>>,
     script: VecDeque<StatusCode>,
     seen: Vec<Seen>,
 }
@@ -98,6 +100,21 @@ impl FakeMusicBrainz {
             .insert(key.to_owned(), body);
     }
 
+    /// Serves `body` as an image for `key` (the full path, `?`, the
+    /// query).
+    pub fn serve_bytes(&self, key: &str, body: &[u8]) {
+        self.state
+            .lock()
+            .unwrap()
+            .bytes
+            .insert(key.to_owned(), body.to_vec());
+    }
+
+    /// The fake's address without `/ws/2`, for the other services.
+    pub fn root_url(&self) -> String {
+        self.base_url.trim_end_matches("/ws/2").to_owned()
+    }
+
     pub fn fail_next(&self, statuses: &[StatusCode]) {
         self.state
             .lock()
@@ -125,6 +142,9 @@ fn answer(state: &Mutex<State>, uri: &Uri, headers: &HeaderMap) -> Response {
     });
     if let Some(status) = state.script.pop_front() {
         return (status, "{\"error\": \"slow down\"}").into_response();
+    }
+    if let Some(bytes) = state.bytes.get(&key) {
+        return bytes.clone().into_response();
     }
     match state.routes.get(&key) {
         Some(body) => axum::Json(body.clone()).into_response(),

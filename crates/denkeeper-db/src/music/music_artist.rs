@@ -72,6 +72,8 @@ pub struct AlbumInput {
     pub album_type: String,
     pub secondary_types: Vec<String>,
     pub releases: Vec<ReleaseInput>,
+    /// API v1's `MediaCover`s, `[{coverType, remoteUrl}]`.
+    pub images: serde_json::Value,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -350,13 +352,14 @@ pub async fn write_album(
         r#"
         INSERT INTO albums (artist_metadata_id, foreign_album_id, title, clean_title,
             disambiguation, release_date, album_type, secondary_types, monitored, added,
-            last_info_sync)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+            last_info_sync, images)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11)
         ON CONFLICT (foreign_album_id) DO UPDATE SET
             artist_metadata_id = EXCLUDED.artist_metadata_id, title = EXCLUDED.title,
             clean_title = EXCLUDED.clean_title, disambiguation = EXCLUDED.disambiguation,
             release_date = EXCLUDED.release_date, album_type = EXCLUDED.album_type,
-            secondary_types = EXCLUDED.secondary_types, last_info_sync = EXCLUDED.last_info_sync
+            secondary_types = EXCLUDED.secondary_types, last_info_sync = EXCLUDED.last_info_sync,
+            images = EXCLUDED.images
         RETURNING id
         "#,
         artist_metadata_id,
@@ -369,6 +372,7 @@ pub async fn write_album(
         &album.secondary_types,
         monitored_if_new,
         now,
+        album.images,
     )
     .fetch_one(&mut *connection)
     .await?;
@@ -549,6 +553,8 @@ pub struct ArtistView {
     pub status: String,
     pub genres: Vec<String>,
     pub links: serde_json::Value,
+    /// API v1's `MediaCover`s, `[{coverType, remoteUrl}]`.
+    pub images: serde_json::Value,
     pub rating: Option<f32>,
     pub rating_votes: i32,
     pub clean_name: String,
@@ -579,7 +585,7 @@ pub async fn artist_views(
         ArtistView,
         r#"
         SELECT a.id, a.artist_metadata_id, m.foreign_artist_id, m.name, m.disambiguation,
-               m.artist_type, m.status, m.genres, m.links, m.rating, m.rating_votes,
+               m.artist_type, m.status, m.genres, m.links, m.images, m.rating, m.rating_votes,
                a.clean_name, a.sort_name, a.path, a.monitored, a.monitor_new_items,
                a.quality_profile_id, a.metadata_profile_id, a.added, a.last_info_sync,
                a.add_options,
@@ -609,6 +615,22 @@ pub async fn artist_views(
     )
     .fetch_all(pool)
     .await
+}
+
+/// Stores the artist's images (fanart.tv's, as `MediaCover`s).
+pub async fn set_artist_images(
+    pool: &PgPool,
+    artist_metadata_id: i32,
+    images: &serde_json::Value,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE artist_metadata SET images = $2 WHERE id = $1",
+        artist_metadata_id,
+        images
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// The library artist with this MusicBrainz id.

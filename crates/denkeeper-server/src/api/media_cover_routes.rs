@@ -29,6 +29,46 @@ pub async fn movie_cover(Path((movie_id, name)): Path<(i32, String)>) -> Respons
     .await
 }
 
+/// Lidarr's `/api/v1/mediacover/artist/{artistId}/{filename}` (D177),
+/// shared with `/MediaCover/Artists/{artistId}/{filename}`, the address
+/// artist resources carry.
+pub async fn artist_cover(Path((artist_id, name)): Path<(i32, String)>) -> Response {
+    let root = crate::music_covers::artist_root(&media_cover::root_folder());
+    serve_music(root, artist_id, name).await
+}
+
+/// Lidarr's `/api/v1/mediacover/album/{albumId}/{filename}`, shared with
+/// `/MediaCover/Albums/{albumId}/{filename}`.
+pub async fn album_cover(Path((album_id, name)): Path<(i32, String)>) -> Response {
+    let root = crate::music_covers::album_root(&media_cover::root_folder());
+    serve_music(root, album_id, name).await
+}
+
+async fn serve_music(root: std::path::PathBuf, id: i32, name: String) -> Response {
+    let file = tokio::task::spawn_blocking(move || {
+        let path = crate::music_covers::cover_file(&root, id, &name)?;
+        let png = path.extension().is_some_and(|ext| ext == "png");
+        std::fs::read(path).ok().map(|bytes| (bytes, png))
+    })
+    .await
+    .ok()
+    .flatten();
+    match file {
+        Some((bytes, png)) => (
+            [
+                (
+                    header::CONTENT_TYPE,
+                    if png { "image/png" } else { "image/jpeg" },
+                ),
+                (header::CACHE_CONTROL, "private, max-age=86400"),
+            ],
+            Body::from(bytes),
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn serve(root: std::path::PathBuf, id: i32, name: String) -> Response {
     let file = tokio::task::spawn_blocking(move || {
         let path = media_cover::cover_file(&root, id, &name)?;

@@ -130,7 +130,7 @@ pub fn last_write(root: &Path, series_id: i32, kind: &str) -> Option<u64> {
         .map(|since| since.as_secs())
 }
 
-fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let partial = path.with_extension("jpg.partial~");
     let mut file = fs::File::create(&partial)?;
     file.write_all(bytes)?;

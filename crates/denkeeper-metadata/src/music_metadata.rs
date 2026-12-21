@@ -64,6 +64,9 @@ pub struct MusicAlbum {
     pub secondary_types: Vec<String>,
     /// The releases with tracks; the one with most tracks monitored.
     pub releases: Vec<MusicRelease>,
+    /// A release has a front cover in the Cover Art Archive, so the
+    /// release group's `front` answers.
+    pub has_cover: bool,
 }
 
 /// A release of an album (Lidarr's `AlbumRelease`).
@@ -85,6 +88,8 @@ pub struct MusicRelease {
     /// Milliseconds, the tracks' sum.
     pub duration_ms: i64,
     pub monitored: bool,
+    /// The Cover Art Archive has its front cover.
+    pub has_front_cover: bool,
 }
 
 /// A disc, side or file set (Lidarr's `Medium`).
@@ -270,6 +275,7 @@ pub fn map_release(release: &MbRelease, artist_id: &str) -> Option<MusicRelease>
         media,
         tracks,
         monitored: false,
+        has_front_cover: release.cover_art_archive.front,
     })
 }
 
@@ -308,6 +314,7 @@ pub fn map_album(group: &MbReleaseGroup, releases: Vec<MusicRelease>) -> MusicAl
             .clone()
             .unwrap_or_else(|| "Other".to_owned()),
         secondary_types: group.secondary_types.clone(),
+        has_cover: releases.iter().any(|release| release.has_front_cover),
         releases,
     }
 }
@@ -696,6 +703,7 @@ mod tests {
             ],
             duration_ms: 0,
             monitored: false,
+            has_front_cover: false,
         };
         let group: MbReleaseGroup = serde_json::from_value(
             json!({"id": "g", "title": "Album", "first-release-date": "1999"}),

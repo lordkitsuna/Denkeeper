@@ -4370,4 +4370,24 @@ owner's choices:
   already in the library come as the library's. `POST /album` (adding
   an album with its artist) and `albumstudio` come with the Music
   pages' needs.
+- **Images (19b4d)**: Lidarr gets images through its own metadata
+  server; Denkeeper asks the sources. Album covers come from the Cover
+  Art Archive: a refresh notes a cover when one of the album's releases
+  has a front image there (MusicBrainz says so on each release), and the
+  release group's `front-500` is kept as `cover.jpg` (originals can be
+  tens of megabytes). Artist images come from fanart.tv with the user's
+  own key (`[metadata] fanart_api_key`, `DENKEEPER_FANART_API_KEY`;
+  without one artists have none): the best liked thumb, background,
+  banner and HD logo as Lidarr's poster, fanart, banner and clearlogo
+  (a PNG, as Lidarr's `GetExtension`). TheAudioDB was the other choice;
+  its free key is shared and rate limited, so fanart.tv only. Images
+  are stored on the artist's metadata and the album (migration 81) and
+  fetched after each refresh, the changed or missing ones only (a
+  `sources.json` per folder, as the shows'). Lidarr keeps artists'
+  under `MediaCover/{artistId}/`, which series have (D67), so they go in
+  `MediaCover/Artists/{id}/`; albums' in `MediaCover/Albums/{id}/` as
+  Lidarr. Nothing is resized: a sized name (`poster-250.jpg`) is served
+  the full size, as Lidarr's controller falls back. A refresh removes
+  the folders of artists and albums that are gone. Search results show
+  no images (Lidarr proxies remote ones; Denkeeper has no proxy).
 

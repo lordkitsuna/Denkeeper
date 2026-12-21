@@ -50,6 +50,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v1/album/{id}"),
     ("delete", "/api/v1/album/{id}"),
     ("get", "/api/v1/search"),
+    ("get", "/api/v1/mediacover/artist/{artistId}/{filename}"),
+    ("get", "/api/v1/mediacover/album/{albumId}/{filename}"),
     ("get", "/api/v1/command"),
     ("post", "/api/v1/command"),
     ("get", "/api/v1/command/{id}"),
@@ -168,7 +170,12 @@ fn app(pool: PgPool) -> Router {
 
 fn app_with(pool: PgPool, musicbrainz: Option<Arc<MusicBrainzClient>>) -> Router {
     let mut registry = Registry::new();
-    denkeeper_server::music_artists::register(&mut registry, pool.clone(), musicbrainz.clone());
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        musicbrainz.clone(),
+        None,
+    );
     let config = Config::from_sources(None, |_| None).unwrap();
     denkeeper_server::app::router(
         &config.server,
@@ -518,7 +525,8 @@ fn serve_artist(fake: &FakeMusicBrainz) {
         fake.serve(
             &format!("/release?inc=media+recordings+artist-credits+labels&limit=100&offset=0&release-group={group}"),
             json!({"release-count": 1, "releases": [{"id": release, "title": "Release",
-                   "status": "Official", "media": [{"position": 1, "format": "CD", "tracks": [
+                   "status": "Official", "cover-art-archive": {"front": release == "b3"},
+                   "media": [{"position": 1, "format": "CD", "tracks": [
                        {"id": format!("{release}-t1"), "number": "1", "title": "One", "position": 1,
                         "length": 1000, "recording": {"id": format!("{release}-r1")}},
                        {"id": format!("{release}-t2"), "number": "2", "title": "Two", "position": 2,
@@ -564,7 +572,12 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
     let client =
         Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
     let mut registry = Registry::new();
-    denkeeper_server::music_artists::register(&mut registry, pool.clone(), Some(client.clone()));
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
     let app = app_with(pool.clone(), Some(client));
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
@@ -801,8 +814,34 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     );
     let client =
         Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    // Images: the album's cover from the "archive", the artist's from
+    // "fanart.tv"; covers kept in a folder of this binary's own.
+    let images = fake.root_url();
+    fake.serve_bytes("/caa/release-group/a3/front-500?", b"album jpeg");
+    fake.serve(
+        &format!("/fanart/music/{ARTIST}?api_key=fanart-test"),
+        json!({"artistthumb": [{"url": format!("{images}/img/thumb.jpg")}],
+               "hdmusiclogo": [{"url": format!("{images}/img/logo.png")}]}),
+    );
+    fake.serve_bytes("/img/thumb.jpg?", b"thumb jpeg");
+    fake.serve_bytes("/img/logo.png?", b"logo png");
+    let cover_root = tempfile::tempdir().unwrap().keep();
+    denkeeper_server::media_cover::use_root(cover_root);
+    let covers = Arc::new(
+        denkeeper_metadata::cover_art::CoverArtClient::with_bases(
+            format!("{images}/caa"),
+            format!("{images}/fanart"),
+            Some(Secret::new("fanart-test".to_owned())),
+        )
+        .unwrap(),
+    );
     let mut registry = Registry::new();
-    denkeeper_server::music_artists::register(&mut registry, pool.clone(), Some(client.clone()));
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        Some(covers),
+    );
     let app = app_with(pool.clone(), Some(client));
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
@@ -873,6 +912,55 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     spec.check("get", "/api/v1/artist/{id}", got.status, &got.body);
     assert_eq!(got.body["lastAlbum"]["title"], "Second");
     assert!(got.body.get("nextAlbum").is_none(), "nothing announced");
+
+    let poster = &got.body["images"][0];
+    assert_eq!(poster["coverType"], "poster");
+    assert_eq!(poster["remoteUrl"], format!("{images}/img/thumb.jpg"));
+    assert_eq!(poster["extension"], ".jpg");
+    let local = poster["url"].as_str().unwrap();
+    assert!(
+        local.starts_with(&format!(
+            "/MediaCover/Artists/{artist}/poster.jpg?lastWrite="
+        )),
+        "{local}"
+    );
+    assert_eq!(got.body["images"][1]["coverType"], "clearlogo");
+    assert_eq!(got.body["images"][1]["extension"], ".png");
+    let cover = &albums.body[1]["images"][0];
+    assert_eq!(cover["coverType"], "cover");
+    assert_eq!(
+        cover["remoteUrl"],
+        "https://coverartarchive.org/release-group/a3/front"
+    );
+    assert!(cover["url"].as_str().unwrap().starts_with(&format!(
+        "/MediaCover/Albums/{second_id}/cover.jpg?lastWrite="
+    )));
+    assert_eq!(first["images"], json!([]), "no front cover in the archive");
+    let image = |uri: String| {
+        app.clone().oneshot(
+            Request::get(uri)
+                .header("X-Api-Key", KEY)
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let served = image(format!(
+        "/api/v1/mediacover/album/{second_id}/cover-250.jpg"
+    ))
+    .await
+    .unwrap();
+    assert_eq!(served.status(), StatusCode::OK);
+    assert_eq!(served.headers()[header::CONTENT_TYPE], "image/jpeg");
+    let bytes = body::to_bytes(served.into_body(), 1024).await.unwrap();
+    assert_eq!(&bytes[..], b"album jpeg", "the full size stands in for 250");
+    let logo = image(format!("/api/v1/mediacover/artist/{artist}/clearlogo.png"))
+        .await
+        .unwrap();
+    assert_eq!(logo.headers()[header::CONTENT_TYPE], "image/png");
+    let missing = image(format!("/api/v1/mediacover/album/{first_id}/cover.jpg"))
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 
     let album = send(&app, "GET", &format!("/api/v1/album/{first_id}"), None).await;
     spec.check("get", "/api/v1/album/{id}", album.status, &album.body);

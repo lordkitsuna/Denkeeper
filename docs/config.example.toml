@@ -53,6 +53,11 @@ max_connections = 10
 # Access Token" works. Without one, series can't be refreshed.
 # DENKEEPER_TMDB_API_KEY
 # tmdb_api_key = ""
+# Your own fanart.tv key (free; create one in your fanart.tv account), for
+# artist images. Without one, artists have no images; album covers come from
+# the Cover Art Archive and need no key.
+# DENKEEPER_FANART_API_KEY
+# fanart_api_key = ""
 
 [log]
 # tracing filter, such as "info" or "denkeeper_server=debug". RUST_LOG wins.

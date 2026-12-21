@@ -5,6 +5,8 @@
 //! Lidarr).
 
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Bytes;
@@ -31,7 +33,7 @@ use crate::music_artists::{
     self, ArtistAddChoices, ArtistAddError, ArtistFolder, all_root_paths, artist_folder,
     artist_path_failure, artist_paths,
 };
-use crate::{disk, naming};
+use crate::{disk, music_covers, naming};
 
 /// The fields of an `ArtistResource` body that are read.
 #[derive(Debug, Default, Deserialize)]
@@ -77,9 +79,50 @@ fn ratings(rating: Option<f32>, votes: i32) -> Value {
     json!({"votes": votes, "value": rating.unwrap_or(0.0)})
 }
 
+/// Where image resources point: the URL base and the folder images are
+/// kept in.
+pub(crate) struct Covers {
+    url_base: Arc<str>,
+    root: PathBuf,
+}
+
+impl Covers {
+    pub(crate) fn of(api: &ApiState) -> Self {
+        Self {
+            url_base: api.url_base.clone(),
+            root: crate::media_cover::root_folder(),
+        }
+    }
+
+    /// An artist's images with the local copies' `url`s.
+    pub(crate) fn artist_images(&self, images: &Value, artist_id: i32) -> Value {
+        let mut images = images.clone();
+        music_covers::add_local_urls(
+            &mut images,
+            &format!("{}/MediaCover/Artists", self.url_base),
+            &music_covers::artist_root(&self.root),
+            artist_id,
+        );
+        images
+    }
+
+    /// An album's images with the local copies' `url`s.
+    pub(crate) fn album_images(&self, images: &Value, album_id: i32) -> Value {
+        let mut images = images.clone();
+        music_covers::add_local_urls(
+            &mut images,
+            &format!("{}/MediaCover/Albums", self.url_base),
+            &music_covers::album_root(&self.root),
+            album_id,
+        );
+        images
+    }
+}
+
 /// What artist resources read beside the artist: the music root
 /// folders and each artist's next and last albums.
 pub(crate) struct ArtistContext {
+    pub(crate) covers: Covers,
     roots: Vec<String>,
     next: HashMap<i32, AlbumView>,
     last: HashMap<i32, AlbumView>,
@@ -118,7 +161,12 @@ impl ArtistContext {
                 last.insert(pick.artist_id, album);
             }
         }
-        Ok(Self { roots, next, last })
+        Ok(Self {
+            covers: Covers::of(api),
+            roots,
+            next,
+            last,
+        })
     }
 }
 
@@ -135,7 +183,7 @@ pub(crate) fn resource(artist: &ArtistView, context: &ArtistContext) -> Value {
         "discogsId": 0,
         "disambiguation": artist.disambiguation,
         "links": artist.links,
-        "images": [],
+        "images": context.covers.artist_images(&artist.images, artist.id),
         "members": [],
         "path": artist.path,
         "qualityProfileId": artist.quality_profile_id,
@@ -169,10 +217,10 @@ pub(crate) fn resource(artist: &ArtistView, context: &ArtistContext) -> Value {
     // Lidarr's `LinkNextPreviousAlbums`: the album without its artist
     // or statistics.
     if let Some(album) = context.next.get(&artist.id) {
-        resource["nextAlbum"] = album_resource(album, false);
+        resource["nextAlbum"] = album_resource(album, false, &context.covers);
     }
     if let Some(album) = context.last.get(&artist.id) {
-        resource["lastAlbum"] = album_resource(album, false);
+        resource["lastAlbum"] = album_resource(album, false, &context.covers);
     }
     resource
 }

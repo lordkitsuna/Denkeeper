@@ -35,6 +35,8 @@ pub struct AlbumView {
     pub release_date: Option<NaiveDate>,
     pub album_type: String,
     pub secondary_types: Vec<String>,
+    /// API v1's `MediaCover`s, `[{coverType, remoteUrl}]`.
+    pub images: serde_json::Value,
     pub monitored: bool,
     pub any_release_ok: bool,
     /// The artist's quality profile (Lidarr's album `ProfileId`).
@@ -64,7 +66,7 @@ pub async fn album_views(
     let rows = sqlx::query!(
         r#"
         SELECT al.id, a.id AS artist_id, al.foreign_album_id, al.title, al.disambiguation,
-               al.release_date, al.album_type, al.secondary_types, al.monitored,
+               al.release_date, al.album_type, al.secondary_types, al.images, al.monitored,
                al.any_release_ok, a.quality_profile_id AS profile_id,
                CASE WHEN al.monitored AND al.release_date <= current_date
                     THEN stats.total ELSE 0 END AS "track_count!",
@@ -114,6 +116,7 @@ pub async fn album_views(
             release_date: row.release_date,
             album_type: row.album_type,
             secondary_types: row.secondary_types,
+            images: row.images,
             monitored: row.monitored,
             any_release_ok: row.any_release_ok,
             profile_id: row.profile_id,
@@ -233,4 +236,11 @@ pub async fn next_and_last_albums(pool: &PgPool) -> Result<Vec<NextLastAlbums>, 
     )
     .fetch_all(pool)
     .await
+}
+
+/// Every album's id, for removing the covers of albums that are gone.
+pub async fn album_ids(pool: &PgPool) -> Result<Vec<i32>, sqlx::Error> {
+    sqlx::query_scalar!("SELECT id FROM albums ORDER BY id")
+        .fetch_all(pool)
+        .await
 }
