@@ -1,0 +1,284 @@
+//! Deleting track files (Lidarr's `MediaFileDeletionService`; D177): the
+//! file to the recycle bin, its record with `trackFileDeleted` history for
+//! each of its tracks, then folders left empty.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use denkeeper_db::music::{self, ArtistView, NewMusicHistory, TrackFileRow};
+use denkeeper_db::sqlx::{self, Connection, PgPool};
+use serde_json::{Map, Value};
+
+use crate::import::file_attributes::remove_empty_subfolders;
+use crate::import::recycle_bin::recycle_file;
+use crate::music_search::music_grab::music_flag_names;
+
+/// Why files weren't deleted.
+#[derive(Debug, thiserror::Error)]
+pub enum DeleteTrackFileError {
+    /// The artist's root folder is missing or empty (Lidarr's 409).
+    #[error("{0}")]
+    RootFolder(String),
+    /// The file couldn't be removed from disk (Lidarr's 500).
+    #[error("Unable to delete track file")]
+    Disk,
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+    #[error("a blocking task failed: {0}")]
+    Task(#[from] tokio::task::JoinError),
+}
+
+/// Where Lidarr recycles a file of no artist.
+const UNMAPPED_FILES: &str = "Unmapped_Files";
+
+/// Lidarr's `DeleteTrackFile(artist, trackFile)` for each file of an
+/// artist, `DeleteTrackFile(trackFile, "Unmapped_Files")` for the others:
+/// the folder holding the artist's folder must be there and hold folders
+/// (409 otherwise, a guard against an unmounted disk); the file goes from
+/// disk when it is there (500 when it can't), then its record either way
+/// (with reason `Manual`). With "Delete Empty Folders" on, an artist folder
+/// left without files goes, else the empty folders under the file's.
+///
+/// # Errors
+/// As above, and the database's.
+pub async fn delete_track_files(
+    pool: &PgPool,
+    files: &[TrackFileRow],
+) -> Result<(), DeleteTrackFileError> {
+    let media = crate::media_settings::media_management(pool).await?;
+    let artists = music::artist_views(pool, None).await?;
+    for file in files {
+        let artist = file
+            .album_id
+            .and(file.artist_id)
+            .and_then(|id| artists.iter().find(|artist| artist.id == id));
+        let subfolder = match artist {
+            Some(artist) => match artist_subfolder(artist, &file.path).await? {
+                Some(subfolder) => subfolder,
+                None => {
+                    // The artist's folder is gone: only the record goes.
+                    forget(pool, file, "Manual").await?;
+                    continue;
+                }
+            },
+            None => UNMAPPED_FILES.to_owned(),
+        };
+        let path = PathBuf::from(&file.path);
+        let bin = media.recycle_bin.clone();
+        let target = path.clone();
+        let removed = tokio::task::spawn_blocking(move || {
+            if target.is_file() {
+                recycle_file(&bin, &target, &subfolder).map(|()| true)
+            } else {
+                Ok(false)
+            }
+        })
+        .await?;
+        match removed {
+            Ok(true) => tracing::info!(path = %path.display(), "track file deleted"),
+            Ok(false) => {}
+            Err(error) => {
+                tracing::error!(path = %path.display(), %error, "unable to delete track file");
+                return Err(DeleteTrackFileError::Disk);
+            }
+        }
+        forget(pool, file, "Manual").await?;
+        if let Some(artist) = artist.filter(|_| media.delete_empty_folders) {
+            let artist_path = PathBuf::from(&artist.path);
+            let album_folder = path.parent().map(Path::to_path_buf);
+            let _ = tokio::task::spawn_blocking(move || {
+                remove_empty_music_folders(&artist_path, album_folder.as_deref());
+            })
+            .await;
+        }
+    }
+    Ok(())
+}
+
+/// The folder under the recycle bin a file of `artist` goes to: the
+/// file's folder relative to the folder holding the artist's (Lidarr's
+/// subfolder); `None` when the artist's folder is gone.
+async fn artist_subfolder(
+    artist: &ArtistView,
+    file: &str,
+) -> Result<Option<String>, DeleteTrackFileError> {
+    let artist_path = PathBuf::from(&artist.path);
+    let root = artist_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let checked = root.clone();
+    let folder = artist_path.clone();
+    let (problem, artist_folder) =
+        tokio::task::spawn_blocking(move || (root_folder_problem(&checked), folder.is_dir()))
+            .await?;
+    if let Some(problem) = problem {
+        let root = root.display();
+        tracing::warn!(root = %root, problem, "not deleting track files");
+        return Err(DeleteTrackFileError::RootFolder(format!(
+            "Artist's root folder ({root}) {problem}."
+        )));
+    }
+    if !artist_folder {
+        return Ok(None);
+    }
+    let parent = Path::new(file).parent().unwrap_or(Path::new(""));
+    Ok(Some(
+        parent
+            .strip_prefix(&root)
+            .unwrap_or(parent)
+            .to_string_lossy()
+            .into_owned(),
+    ))
+}
+
+/// Why the folder can't be trusted, in Lidarr's words.
+fn root_folder_problem(root: &Path) -> Option<&'static str> {
+    if !root.is_dir() {
+        return Some("doesn't exist");
+    }
+    let has_folders = fs::read_dir(root).is_ok_and(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .any(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+    });
+    (!has_folders).then_some("is empty")
+}
+
+/// The file's record goes, its tracks left without a file, with Lidarr's
+/// `trackFileDeleted` history for each of them, in one transaction;
+/// `reason` is its `DeleteMediaFileReason`.
+async fn forget(
+    pool: &PgPool,
+    file: &TrackFileRow,
+    reason: &str,
+) -> Result<(), DeleteTrackFileError> {
+    let mut connection = pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
+    if music::delete_track_files(&mut transaction, &[file.id]).await? == 0 {
+        return Ok(());
+    }
+    if let Some(artist_id) = file.artist_id {
+        let mut data = Map::new();
+        data.insert("reason".to_owned(), Value::from(reason));
+        if let Some(group) = &file.release_group {
+            data.insert("releaseGroup".to_owned(), Value::from(group.as_str()));
+        }
+        data.insert("size".to_owned(), Value::from(file.size.to_string()));
+        data.insert(
+            "indexerFlags".to_owned(),
+            Value::from(music_flag_names(file.indexer_flags)),
+        );
+        let data = Value::Object(data);
+        for track_id in &file.track_ids {
+            NewMusicHistory {
+                artist_id,
+                album_id: file.album_id,
+                track_id: Some(*track_id),
+                event_type: "trackFileDeleted",
+                quality_id: file.quality_id,
+                revision_version: file.revision_version,
+                revision_real: file.revision_real,
+                revision_is_repack: file.revision_is_repack,
+                source_title: file.path.clone(),
+                download_id: None,
+                data: data.clone(),
+            }
+            .insert(&mut transaction)
+            .await?;
+        }
+    }
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// Lidarr's "Delete Empty Folders" after files are deleted: an artist
+/// folder without a file at any depth goes whole; else the empty folders
+/// under the album's folder. Blocking.
+pub fn remove_empty_music_folders(artist_path: &Path, album_folder: Option<&Path>) {
+    if !artist_path.is_dir() {
+        return;
+    }
+    if !has_files(artist_path) {
+        if let Err(error) = fs::remove_dir_all(artist_path) {
+            tracing::warn!(path = %artist_path.display(), %error, "unable to delete empty artist folder");
+        }
+    } else if let Some(folder) = album_folder.filter(|folder| folder.is_dir() && !has_files(folder))
+    {
+        remove_empty_subfolders(folder);
+    }
+}
+
+/// A file anywhere under `folder`; true when a folder can't be read, so
+/// nothing is deleted on doubt.
+fn has_files(folder: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return true;
+    };
+    entries.into_iter().any(|entry| {
+        let Ok(entry) = entry else {
+            return true;
+        };
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => has_files(&entry.path()),
+            _ => true,
+        }
+    })
+}
+
+/// Lidarr's `AlbumDeletedEvent` with files: each file of the deleted album
+/// to the recycle bin (no subfolder), then the folders left empty when the
+/// settings say so. Blocking; failures are logged.
+pub fn recycle_album_files(
+    bin: &str,
+    paths: &[String],
+    artist_path: &Path,
+    delete_empty_folders: bool,
+) {
+    for path in paths {
+        let path = Path::new(path);
+        if !path.is_file() {
+            continue;
+        }
+        match recycle_file(bin, path, "") {
+            Ok(()) => tracing::info!(path = %path.display(), "track file deleted"),
+            Err(error) => {
+                tracing::error!(path = %path.display(), %error, "unable to delete track file");
+            }
+        }
+    }
+    if delete_empty_folders {
+        let album_folder = paths
+            .first()
+            .and_then(|path| Path::new(path).parent())
+            .map(Path::to_path_buf);
+        remove_empty_music_folders(artist_path, album_folder.as_deref());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_artist_folder_without_files_goes_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let artist = dir.path().join("Artist");
+        fs::create_dir_all(artist.join("Album/CD1")).unwrap();
+        remove_empty_music_folders(&artist, Some(&artist.join("Album")));
+        assert!(!artist.exists());
+    }
+
+    #[test]
+    fn only_empty_folders_under_the_album_go_when_the_artist_has_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let artist = dir.path().join("Artist");
+        fs::create_dir_all(artist.join("Album/CD1")).unwrap();
+        fs::create_dir_all(artist.join("Other")).unwrap();
+        fs::write(artist.join("Other/01.flac"), b"x").unwrap();
+        remove_empty_music_folders(&artist, Some(&artist.join("Album")));
+        assert!(artist.join("Album").is_dir());
+        assert!(!artist.join("Album/CD1").exists());
+        assert!(artist.join("Other/01.flac").is_file());
+    }
+}

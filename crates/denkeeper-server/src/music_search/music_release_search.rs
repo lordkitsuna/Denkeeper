@@ -13,7 +13,7 @@ use denkeeper_db::downloads::{self, TrackedDownload};
 use denkeeper_db::indexers::{self, IndexerRow};
 use denkeeper_db::music::{
     self, AlbumMatchRow, ArtistJudgeRow, MusicHistoryRow, MusicQualityDefinitionRow,
-    MusicQualityProfileRow,
+    MusicQualityProfileRow, TrackFileRow, TrackFileSelection,
 };
 use denkeeper_db::profiles::{self, DelayProfile};
 use denkeeper_db::sqlx::{self, PgPool};
@@ -36,12 +36,13 @@ use tokio::task::JoinSet;
 use crate::client_cache;
 use crate::music_search::music_decision::{
     BlockedRelease, MusicContext, MusicDecision, MusicJudge, MusicMatch, MusicSource,
-    PendingAlbums, decide_music, prioritize_music, recorded_formats, unexpected,
+    PendingAlbums, decide_music, prioritize_music, recorded_formats, track_file_formats,
+    unexpected,
 };
 use crate::music_search::music_grab::music_flag_bits;
 use crate::music_search::music_specs::{
     ImportedAlbumGrab, LastAlbumEvent, MusicAlbumFacts, MusicArtistFacts, MusicDecisionSettings,
-    QueuedAlbums, SearchedMusic,
+    QueuedAlbums, SearchedMusic, TrackFileFacts,
 };
 use crate::search::release_search::{SearchMemos, memos_for};
 use crate::search::release_specs::{FreeSpace, Mode};
@@ -182,6 +183,18 @@ pub async fn load_artist(
         })
         .collect();
     let history = music::music_history_of(pool, artist_id, None).await?;
+    let files = music::track_files(pool, &TrackFileSelection::Artist(artist_id)).await?;
+    let missing_tracks = music::albums_missing_tracks(pool, artist_id).await?;
+    let paths: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
+    // Lidarr's `DeletedTrackFileSpecification` asks the disk.
+    let on_disk: Vec<bool> = tokio::task::spawn_blocking(move || {
+        paths
+            .iter()
+            .map(|path| std::path::Path::new(path).is_file())
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
     let mut queued = Vec::new();
     for download in downloads::music_queue_downloads(pool)
         .await?
@@ -203,6 +216,42 @@ pub async fn load_artist(
             failed_pending: download.state == "failedPending",
         });
     }
+    let album_facts: Vec<MusicAlbumFacts> = albums
+        .iter()
+        .map(|album| {
+            let of_album: Vec<(&TrackFileRow, bool)> = files
+                .iter()
+                .zip(on_disk.iter().copied().chain(std::iter::repeat(true)))
+                .filter(|(file, _)| file.album_id == Some(album.identity.id))
+                .collect();
+            // Lidarr scores the album's first file's formats.
+            let file_format_score = of_album.first().map_or(0, |(file, _)| {
+                track_file_formats(&profile, &formats, file).1
+            });
+            MusicAlbumFacts {
+                identity: album.identity.clone(),
+                durations: album.durations,
+                files: of_album
+                    .iter()
+                    .map(|(file, exists)| TrackFileFacts {
+                        quality: music_quality_model(&stored_music_quality(
+                            file.quality_id,
+                            file.revision_version,
+                            file.revision_real,
+                            file.revision_is_repack,
+                        )),
+                        release_group: file.release_group.clone(),
+                        date_added: file.date_added,
+                        exists: *exists,
+                    })
+                    .collect(),
+                tracks_missing: missing_tracks.contains(&album.identity.id),
+                file_format_score,
+                last_event: None,
+                imported_grab: None,
+            }
+        })
+        .collect();
     let mut judge = MusicJudge {
         artist: MusicArtistFacts {
             id: row.id,
@@ -212,18 +261,7 @@ pub async fn load_artist(
         },
         profile,
         formats,
-        albums: albums
-            .iter()
-            .map(|album| MusicAlbumFacts {
-                identity: album.identity.clone(),
-                durations: album.durations,
-                files: Vec::new(),
-                tracks_missing: true,
-                file_format_score: 0,
-                last_event: None,
-                imported_grab: None,
-            })
-            .collect(),
+        albums: album_facts,
         release_profiles,
         free_space,
         blocklist,

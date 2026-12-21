@@ -31,8 +31,8 @@ use crate::api::{
     parse_routes, provider_routes, quality_routes, queue_routes, radarr_routes,
     release_profile_routes, release_push, release_routes, remote_path_mapping_routes,
     rename_routes, root_folder_routes, season_pass_routes, series_add, series_edit,
-    series_editor_routes, series_routes, system_routes, tag_routes, ui_settings_routes,
-    wanted_routes,
+    series_editor_routes, series_routes, system_routes, tag_routes, track_file_routes,
+    ui_settings_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -188,6 +188,21 @@ fn lidarr_router() -> Router<ApiState> {
         .route("/api/v1/search", routing::get(album_routes::search))
         .route("/api/v1/track", routing::get(album_routes::tracks))
         .route("/api/v1/track/{id}", routing::get(album_routes::track))
+        .route("/api/v1/trackfile", routing::get(track_file_routes::list))
+        .route(
+            "/api/v1/trackfile/editor",
+            routing::put(track_file_routes::editor),
+        )
+        .route(
+            "/api/v1/trackfile/bulk",
+            routing::delete(track_file_routes::delete_bulk),
+        )
+        .route(
+            "/api/v1/trackfile/{id}",
+            routing::get(track_file_routes::get)
+                .put(track_file_routes::update)
+                .delete(track_file_routes::delete),
+        )
         .route(
             "/api/v1/mediacover/artist/{artist_id}/{filename}",
             routing::get(media_cover_routes::artist_cover),

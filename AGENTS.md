@@ -165,7 +165,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `Blocklisted`, both libraries; D136).
   - `src/music_import/`: importing tracks (D177): `audio_tag.rs`
     (Lidarr's `AudioTag` read with `lofty`, TagLib's codec
-    descriptions, the identification's track info).
+    descriptions, the identification's track info),
+    `track_file_deletion.rs` (deleting track files and a deleted
+    album's, folders left empty).
   - `src/music_search/`: Lidarr's release decisions (D177):
     `music_specs.rs` (its specifications over an artist and albums),
     `music_decision.rs` (a release's decision, `DownloadDecisionComparer`),
@@ -377,6 +379,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_queue_routes.rs` (its `/api/v1/queue`: reads, removal, held
     releases' grabs; D177), `album_routes.rs` (its
     `/api/v1/album`, `/api/v1/track` and `/api/v1/search`; D177),
+    `track_file_routes.rs` (its `/api/v1/trackfile`; D177),
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and
     grab; D134, D135), `movie_release_push.rs` (Radarr's push; D137),
     `movie_queue_routes.rs` (Radarr's queue; D138; removal and grabs,
@@ -628,7 +631,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_release_profile.rs` (Lidarr's delay and release profiles),
     `music_match_data.rs` (what music matching and decisions read),
     `music_history.rs` and `music_blocklist.rs` (Lidarr's history and
-    blocklist), `music_pending.rs` (its pending releases).
+    blocklist), `music_pending.rs` (its pending releases),
+    `track_file.rs` (track files and the tracks they hold).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

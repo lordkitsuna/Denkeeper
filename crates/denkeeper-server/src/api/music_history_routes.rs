@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use denkeeper_api::PagingResource;
 use denkeeper_db::music::{
     self, AlbumSelection, ArtistView, MusicBlocklistRow, MusicBlocklistSort, MusicHistoryFilter,
-    MusicHistoryRow, MusicHistorySort, TrackSelection,
+    MusicHistoryRow, MusicHistorySort, TrackFileRow, TrackSelection,
 };
 use denkeeper_db::profiles;
 use denkeeper_profiles::Library;
@@ -34,7 +34,7 @@ use crate::api::series_edit::read_body;
 use crate::downloads::music_failed::{
     FailedMusicDownload, album_ids_of, grabbed_history, mark_music_failed,
 };
-use crate::music_search::music_decision::recorded_formats;
+use crate::music_search::music_decision::{recorded_formats, track_file_formats};
 use crate::music_search::music_grab::music_flag_bits;
 use crate::music_search::music_release_search::{music_profile, stored_music_quality};
 
@@ -107,6 +107,34 @@ impl RecordedArtists {
                 .map(|(id, name)| json!({"id": id, "name": name}))
                 .collect(),
             score,
+        )
+    }
+
+    /// Lidarr's track file resource's formats (`{id, name}`), their
+    /// score and `QualityCutoffNotMet` in the artist's profile; none and
+    /// false for an artist or profile that is gone.
+    pub(crate) fn track_file_formats(
+        &self,
+        artist_id: i32,
+        file: &TrackFileRow,
+    ) -> (Vec<Value>, i32, bool) {
+        let Some((_, Some(profile))) = self.artists.get(&artist_id) else {
+            return (Vec::new(), 0, false);
+        };
+        let (formats, score) = track_file_formats(profile, &self.formats, file);
+        let quality = stored_music_quality(
+            file.quality_id,
+            file.revision_version,
+            file.revision_real,
+            file.revision_is_repack,
+        );
+        (
+            formats
+                .into_iter()
+                .map(|(id, name)| json!({"id": id, "name": name}))
+                .collect(),
+            score,
+            profile.quality_cutoff_not_met(&music_quality_model(&quality), None),
         )
     }
 

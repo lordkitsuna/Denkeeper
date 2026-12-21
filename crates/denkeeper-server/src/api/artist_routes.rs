@@ -200,12 +200,14 @@ pub(crate) fn resource(artist: &ArtistView, context: &ArtistContext) -> Value {
         "ratings": ratings(artist.rating, artist.rating_votes),
         "statistics": {
             "albumCount": artist.album_count,
-            "trackFileCount": 0,
+            "trackFileCount": artist.track_file_count,
             "trackCount": artist.track_count,
             "totalTrackCount": artist.total_track_count,
-            "sizeOnDisk": 0,
-            // Track files over track count; no files yet.
-            "percentOfTracks": 0.0,
+            "sizeOnDisk": artist.size_on_disk,
+            "percentOfTracks": crate::api::album_routes::percent_of_tracks(
+                artist.track_file_count,
+                artist.track_count,
+            ),
         },
     });
     if let Some(artist_type) = &artist.artist_type {

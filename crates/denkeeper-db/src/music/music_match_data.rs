@@ -169,8 +169,7 @@ pub struct MissingAlbum {
 /// Lidarr's `AlbumsWithoutFiles` as its missing search filters it: the
 /// monitored albums of monitored artists (one artist's, when given),
 /// released by `today`, whose monitored release has a track without a
-/// file; by id. Track files come with their import (19h): until then
-/// every track is without one.
+/// file; by id.
 ///
 /// # Errors
 /// The database's.
@@ -191,7 +190,7 @@ pub async fn missing_albums(
           AND EXISTS (
               SELECT 1 FROM album_releases r
               JOIN tracks t ON t.album_release_id = r.id
-              WHERE r.album_id = al.id AND r.monitored
+              WHERE r.album_id = al.id AND r.monitored AND t.track_file_id IS NULL
           )
         ORDER BY al.id
         "#,

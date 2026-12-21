@@ -13,6 +13,7 @@ mod music_pending;
 mod music_profile;
 mod music_release_profile;
 mod music_root_folder;
+mod track_file;
 
 pub use music_album::{
     AlbumEdit, AlbumSelection, AlbumView, NextLastAlbums, ReleaseView, TrackSelection, TrackView,
@@ -63,4 +64,8 @@ pub use music_release_profile::{
 pub use music_root_folder::{
     MusicRootFolder, MusicRootFolderSettings, artist_paths, delete_music_root_folder,
     insert_music_root_folder, music_root_folder, music_root_folders, update_music_root_folder,
+};
+pub use track_file::{
+    NewTrackFile, TrackFileEdit, TrackFileRow, TrackFileSelection, albums_missing_tracks,
+    delete_track_files, track_files, update_track_files,
 };

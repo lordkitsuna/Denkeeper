@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT al.id, a.id AS \"artist_id!\", al.last_search_time\n        FROM albums al\n        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id\n        WHERE al.monitored AND a.monitored\n          AND al.release_date <= $1\n          AND ($2::integer IS NULL OR a.id = $2)\n          AND EXISTS (\n              SELECT 1 FROM album_releases r\n              JOIN tracks t ON t.album_release_id = r.id\n              WHERE r.album_id = al.id AND r.monitored\n          )\n        ORDER BY al.id\n        ",
+  "query": "\n        SELECT al.id, a.id AS \"artist_id!\", al.last_search_time\n        FROM albums al\n        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id\n        WHERE al.monitored AND a.monitored\n          AND al.release_date <= $1\n          AND ($2::integer IS NULL OR a.id = $2)\n          AND EXISTS (\n              SELECT 1 FROM album_releases r\n              JOIN tracks t ON t.album_release_id = r.id\n              WHERE r.album_id = al.id AND r.monitored AND t.track_file_id IS NULL\n          )\n        ORDER BY al.id\n        ",
   "describe": {
     "columns": [
       {
@@ -49,5 +49,5 @@
       true
     ]
   },
-  "hash": "5514456e809387f7dec24a46dc4e2a45034bf3b669ea05b7a4585ee42d5798e7"
+  "hash": "646dccab664b1ea048979a2b48cc927b48d4bf349613a1493b577094e6123a67"
 }

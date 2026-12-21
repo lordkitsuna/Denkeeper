@@ -572,6 +572,9 @@ pub struct ArtistView {
     pub album_count: i64,
     pub track_count: i64,
     pub total_track_count: i64,
+    pub track_file_count: i64,
+    /// Bytes of the track files of those albums.
+    pub size_on_disk: i64,
     /// The newest album's release date, for the scheduled refresh.
     pub newest_album: Option<NaiveDate>,
 }
@@ -594,15 +597,24 @@ pub async fn artist_views(
                COALESCE(s.album_count, 0) AS "album_count!",
                COALESCE(s.track_count, 0) AS "track_count!",
                COALESCE(s.total_track_count, 0) AS "total_track_count!",
+               COALESCE(s.track_file_count, 0) AS "track_file_count!",
+               COALESCE((SELECT sum(f.size) FROM track_files f
+                         JOIN albums al ON al.id = f.album_id
+                         WHERE al.artist_metadata_id = a.artist_metadata_id
+                           AND EXISTS (SELECT 1 FROM album_releases r
+                                       JOIN tracks t ON t.album_release_id = r.id
+                                       WHERE r.album_id = al.id AND r.monitored)), 0)::int8
+                 AS "size_on_disk!",
                (SELECT max(al.release_date) FROM albums al
                 WHERE al.artist_metadata_id = a.artist_metadata_id) AS newest_album
         FROM artists a
         JOIN artist_metadata m ON m.id = a.artist_metadata_id
         LEFT JOIN LATERAL (
             SELECT count(DISTINCT al.id) AS album_count,
-                   count(*) FILTER (WHERE al.monitored AND al.release_date <= current_date)
-                     AS track_count,
-                   count(*) AS total_track_count
+                   count(*) FILTER (WHERE (al.monitored AND al.release_date <= current_date)
+                                       OR t.track_file_id IS NOT NULL) AS track_count,
+                   count(*) AS total_track_count,
+                   count(t.track_file_id) AS track_file_count
             FROM albums al
             JOIN album_releases r ON r.album_id = al.id AND r.monitored
             JOIN tracks t ON t.album_release_id = r.id

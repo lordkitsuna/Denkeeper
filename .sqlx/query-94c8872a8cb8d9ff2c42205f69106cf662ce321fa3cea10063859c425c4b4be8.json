@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT t.id, a.id AS artist_id, al.id AS album_id, r.id AS album_release_id,\n               t.foreign_track_id, t.foreign_recording_id, t.absolute_track_number,\n               t.track_number, t.title, t.duration, t.medium_number\n        FROM tracks t\n        JOIN album_releases r ON r.id = t.album_release_id\n        JOIN albums al ON al.id = r.album_id\n        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id\n        WHERE ($1::int4 IS NULL OR (a.id = $1 AND r.monitored))\n          AND ($2::int4 IS NULL OR (al.id = $2 AND r.monitored))\n          AND ($3::int4 IS NULL OR r.id = $3)\n          AND ($4::int4[] IS NULL OR t.id = ANY($4))\n        ORDER BY al.id, r.id, t.medium_number, t.absolute_track_number, t.id\n        ",
+  "query": "\n        SELECT t.id, a.id AS artist_id, al.id AS album_id, r.id AS album_release_id,\n               t.foreign_track_id, t.foreign_recording_id, t.absolute_track_number,\n               t.track_number, t.title, t.duration, t.medium_number, t.track_file_id\n        FROM tracks t\n        JOIN album_releases r ON r.id = t.album_release_id\n        JOIN albums al ON al.id = r.album_id\n        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id\n        WHERE ($1::int4 IS NULL OR (a.id = $1 AND r.monitored))\n          AND ($2::int4 IS NULL OR (al.id = $2 AND r.monitored))\n          AND ($3::int4 IS NULL OR r.id = $3)\n          AND ($4::int4[] IS NULL OR t.id = ANY($4))\n        ORDER BY al.id, r.id, t.medium_number, t.absolute_track_number, t.id\n        ",
   "describe": {
     "columns": [
       {
@@ -123,6 +123,17 @@
             "name": "medium_number"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "track_file_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "track_file_id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -144,8 +155,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "6fd8708df05e854c4e7fd3c50c0ba946f84fcf21638e787292e9566344341e71"
+  "hash": "94c8872a8cb8d9ff2c42205f69106cf662ce321fa3cea10063859c425c4b4be8"
 }

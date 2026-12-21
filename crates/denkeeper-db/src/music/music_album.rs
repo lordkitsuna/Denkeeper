@@ -42,9 +42,13 @@ pub struct AlbumView {
     /// The artist's quality profile (Lidarr's album `ProfileId`).
     pub profile_id: i32,
     /// Lidarr's album statistics over its monitored release: tracks
-    /// counted when the album is monitored and released; no files yet.
+    /// counted when they have a file, or the album is monitored and
+    /// released.
     pub track_count: i64,
     pub total_track_count: i64,
+    pub track_file_count: i64,
+    /// Bytes of the album's track files.
+    pub size_on_disk: i64,
     pub releases: Vec<ReleaseView>,
 }
 
@@ -68,12 +72,17 @@ pub async fn album_views(
         SELECT al.id, a.id AS artist_id, al.foreign_album_id, al.title, al.disambiguation,
                al.release_date, al.album_type, al.secondary_types, al.images, al.monitored,
                al.any_release_ok, a.quality_profile_id AS profile_id,
-               CASE WHEN al.monitored AND al.release_date <= current_date
-                    THEN stats.total ELSE 0 END AS "track_count!",
-               stats.total AS "total_track_count!"
+               stats.wanted AS "track_count!", stats.total AS "total_track_count!",
+               stats.with_files AS "track_file_count!",
+               COALESCE((SELECT sum(f.size) FROM track_files f WHERE f.album_id = al.id), 0)::int8
+                 AS "size_on_disk!"
         FROM albums al JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
         CROSS JOIN LATERAL (
-            SELECT count(*) AS total FROM album_releases r
+            SELECT count(*) AS total,
+                   count(*) FILTER (WHERE (al.monitored AND al.release_date <= current_date)
+                                       OR t.track_file_id IS NOT NULL) AS wanted,
+                   count(t.track_file_id) AS with_files
+            FROM album_releases r
             JOIN tracks t ON t.album_release_id = r.id
             WHERE r.album_id = al.id AND r.monitored
         ) stats
@@ -122,6 +131,8 @@ pub async fn album_views(
             profile_id: row.profile_id,
             track_count: row.track_count,
             total_track_count: row.total_track_count,
+            track_file_count: row.track_file_count,
+            size_on_disk: row.size_on_disk,
         })
         .collect())
 }
@@ -197,15 +208,40 @@ pub async fn update_album(
     Ok(true)
 }
 
-/// Removes an album with its releases and tracks; false when there was
-/// none. A refresh brings it back while MusicBrainz lists it (Lidarr's
-/// exclusion comes with the music lists).
-pub async fn delete_album(pool: &PgPool, album_id: i32) -> Result<bool, sqlx::Error> {
-    Ok(sqlx::query!("DELETE FROM albums WHERE id = $1", album_id)
-        .execute(pool)
+/// Removes an album with its releases and tracks; `None` when there was
+/// none. With `delete_files` its track files' records go too, and their
+/// paths are returned for the caller to remove from disk; without, the
+/// files stay as unmapped ones (Lidarr's `UnlinkFilesByAlbum`). A refresh
+/// brings the album back while MusicBrainz lists it (Lidarr's exclusion
+/// comes with the music lists).
+///
+/// # Errors
+/// The database's.
+pub async fn delete_album(
+    pool: &PgPool,
+    album_id: i32,
+    delete_files: bool,
+) -> Result<Option<Vec<String>>, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let paths = if delete_files {
+        sqlx::query_scalar!(
+            "DELETE FROM track_files WHERE album_id = $1 RETURNING path",
+            album_id
+        )
+        .fetch_all(&mut *transaction)
         .await?
-        .rows_affected()
-        > 0)
+    } else {
+        Vec::new()
+    };
+    let deleted = sqlx::query!("DELETE FROM albums WHERE id = $1", album_id)
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected();
+    if deleted == 0 {
+        return Ok(None);
+    }
+    transaction.commit().await?;
+    Ok(Some(paths))
 }
 
 /// Each artist's next and last monitored albums (Lidarr's
@@ -262,6 +298,7 @@ pub struct TrackView {
     /// Milliseconds.
     pub duration: i64,
     pub medium_number: i32,
+    pub track_file_id: Option<i32>,
 }
 
 /// Which tracks [`track_views`] reads (Lidarr's `GetTracks` order of
@@ -296,7 +333,7 @@ pub async fn track_views(
         r#"
         SELECT t.id, a.id AS artist_id, al.id AS album_id, r.id AS album_release_id,
                t.foreign_track_id, t.foreign_recording_id, t.absolute_track_number,
-               t.track_number, t.title, t.duration, t.medium_number
+               t.track_number, t.title, t.duration, t.medium_number, t.track_file_id
         FROM tracks t
         JOIN album_releases r ON r.id = t.album_release_id
         JOIN albums al ON al.id = r.album_id

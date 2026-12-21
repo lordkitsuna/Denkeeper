@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE track_files SET\n            quality_id = COALESCE($2, quality_id),\n            revision_version = COALESCE($3, revision_version),\n            revision_real = COALESCE($4, revision_real),\n            revision_is_repack = COALESCE($5, revision_is_repack),\n            scene_name = COALESCE($6, scene_name),\n            release_group = COALESCE($7, release_group)\n        WHERE id = ANY($1)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "Int4",
+        "Int2",
+        "Int2",
+        "Bool",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6e068af06a1acd0cf37524ea587df23fa12b57e0fac41030c70cd8d46ca9f94f"
+}

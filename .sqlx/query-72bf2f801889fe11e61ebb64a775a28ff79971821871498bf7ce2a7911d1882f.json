@@ -1,0 +1,218 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT f.id, a.id AS \"artist_id?\", f.album_id, f.path, f.size, f.modified, f.date_added,\n               f.original_file_path, f.scene_name, f.release_group, f.quality_id,\n               f.revision_version, f.revision_real, f.revision_is_repack, f.indexer_flags,\n               f.media_info,\n               array(SELECT t.id FROM tracks t WHERE t.track_file_id = f.id ORDER BY t.id)\n                 AS \"track_ids!\"\n        FROM track_files f\n        LEFT JOIN albums al ON al.id = f.album_id\n        LEFT JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id\n        WHERE ($1::int4 IS NULL OR a.id = $1)\n          AND ($2::int4[] IS NULL OR f.album_id = ANY($2))\n          AND ($3::int4[] IS NULL OR f.id = ANY($3))\n          AND (NOT $4 OR f.album_id IS NULL)\n        ORDER BY f.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "artist_id?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "album_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "album_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "modified",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "modified"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "date_added",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "date_added"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "original_file_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "original_file_path"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "scene_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "scene_name"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "release_group",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "release_group"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "quality_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "quality_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "revision_version",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "revision_version"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "revision_real",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "revision_real"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "revision_is_repack",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "revision_is_repack"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "indexer_flags",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "indexer_flags"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "media_info",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "media_info"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "track_ids!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array",
+        "Int4Array",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "72bf2f801889fe11e61ebb64a775a28ff79971821871498bf7ce2a7911d1882f"
+}

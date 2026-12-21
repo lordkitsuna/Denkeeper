@@ -1258,7 +1258,8 @@ naming, profiles, lists). Each part is its own commit, in this order:
   extras (lyrics, cover files) and the metadata consumers' files
   (Kodi's `artist.nfo` and `album.nfo`, Roksbox, WDTV); in parts.
   19h1 the distances and the track mapping (D177), 19h2 reading audio
-  tags (D177).
+  tags (D177), 19h3 track files: the table, `/api/v1/trackfile`,
+  statistics, decisions reading them (D177).
 - 19i: the rest of `/api/v1` and its pages: calendar, wanted,
   `albumstudio`, `track`, `trackfile`, history, `parse`, rename, the
   import lists (MusicBrainz series, Last.fm user and tag with the

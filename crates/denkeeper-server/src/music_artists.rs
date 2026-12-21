@@ -539,6 +539,8 @@ mod tests {
             album_count: 0,
             track_count: 0,
             total_track_count: 0,
+            track_file_count: 0,
+            size_on_disk: 0,
             newest_album: newest.map(|text| text.parse().unwrap()),
         }
     }

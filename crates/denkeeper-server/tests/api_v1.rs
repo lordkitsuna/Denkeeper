@@ -70,6 +70,12 @@ const ROUTES: &[(&str, &str)] = &[
     ("delete", "/api/v1/blocklist/bulk"),
     ("get", "/api/v1/track"),
     ("get", "/api/v1/track/{id}"),
+    ("get", "/api/v1/trackfile"),
+    ("get", "/api/v1/trackfile/{id}"),
+    ("put", "/api/v1/trackfile/{id}"),
+    ("delete", "/api/v1/trackfile/{id}"),
+    ("put", "/api/v1/trackfile/editor"),
+    ("delete", "/api/v1/trackfile/bulk"),
     ("get", "/api/v1/mediacover/artist/{artistId}/{filename}"),
     ("get", "/api/v1/mediacover/album/{albumId}/{filename}"),
     ("get", "/api/v1/command"),
@@ -1862,8 +1868,218 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     assert_eq!(searched.body[1]["id"], 2);
     assert_eq!(searched.body[1]["album"]["title"], "Made Up Band Covers");
 
-    let deleted = send(&app, "DELETE", &format!("/api/v1/album/{first_id}"), None).await;
+    // Track files (19h3): First's two tracks, each in a file under the
+    // artist's folder, and an unmapped file.
+    let artist_path = send(&app, "GET", &format!("/api/v1/artist/{artist}"), None)
+        .await
+        .body["path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let folder = std::path::Path::new(&artist_path).join("First (2001)");
+    std::fs::create_dir_all(&folder).unwrap();
+    let track_ids: Vec<i32> = sqlx::query_scalar(
+        "SELECT t.id FROM tracks t JOIN album_releases r ON r.id = t.album_release_id
+         WHERE r.album_id = $1 AND r.monitored ORDER BY t.absolute_track_number",
+    )
+    .bind(i32::try_from(first_id).unwrap())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let mut file_ids = Vec::new();
+    for (index, track) in track_ids.iter().enumerate() {
+        let path = folder.join(format!("0{} - Song.flac", index + 1));
+        std::fs::write(&path, vec![0u8; 1000]).unwrap();
+        let id: i32 = sqlx::query_scalar(
+            r#"INSERT INTO track_files (album_id, path, size, modified, quality_id,
+                                        release_group, media_info)
+               VALUES ($1, $2, 1000, now(), 6, 'GRP',
+                       '{"audioFormat": "Flac Audio", "audioBitrate": 900,
+                         "audioChannels": 2, "audioBits": 16, "audioSampleRate": 44100}')
+               RETURNING id"#,
+        )
+        .bind(i32::try_from(first_id).unwrap())
+        .bind(path.to_str().unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE tracks SET track_file_id = $1 WHERE id = $2")
+            .bind(id)
+            .bind(track)
+            .execute(&pool)
+            .await
+            .unwrap();
+        file_ids.push(id);
+    }
+    let elsewhere = tempfile::tempdir().unwrap();
+    let unmapped_path = elsewhere.path().join("Stray.mp3");
+    std::fs::write(&unmapped_path, b"not audio").unwrap();
+    let unmapped: i32 = sqlx::query_scalar(
+        "INSERT INTO track_files (path, size, modified, quality_id)
+         VALUES ($1, 9, now(), 4) RETURNING id",
+    )
+    .bind(unmapped_path.to_str().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let none = send(&app, "GET", "/api/v1/trackfile", None).await;
+    assert_eq!(none.status, StatusCode::BAD_REQUEST);
+    let unknown = send(&app, "GET", "/api/v1/trackfile?artistId=9999", None).await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    let files = send(
+        &app,
+        "GET",
+        &format!("/api/v1/trackfile?artistId={artist}"),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v1/trackfile", files.status, &files.body);
+    assert_eq!(files.body.as_array().unwrap().len(), 2);
+    let file = &files.body[0];
+    assert_eq!(file["artistId"], artist);
+    assert_eq!(file["albumId"], first_id);
+    assert_eq!(file["quality"]["quality"]["name"], "FLAC");
+    assert_eq!(file["qualityWeight"], 23, "FLAC's weight and version 1");
+    assert_eq!(file["releaseGroup"], "GRP");
+    assert_eq!(file["customFormats"], json!([]));
+    assert_eq!(file["mediaInfo"]["audioCodec"], "FLAC");
+    assert_eq!(file["mediaInfo"]["audioBitRate"], "900 kbps");
+    assert_eq!(file["mediaInfo"]["audioBits"], "16bit");
+    assert_eq!(file["mediaInfo"]["audioSampleRate"], "44.1kHz");
+    let by_albums = send(
+        &app,
+        "GET",
+        &format!("/api/v1/trackfile?albumId={second_id}&albumId={first_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(by_albums.body.as_array().unwrap().len(), 2);
+    let stray = send(&app, "GET", "/api/v1/trackfile?unmapped=true", None).await;
+    assert_eq!(stray.body.as_array().unwrap().len(), 1);
+    assert_eq!(stray.body[0]["artistId"], 0);
+    assert_eq!(stray.body[0]["albumId"], 0);
+    assert!(stray.body[0].get("customFormats").is_none());
+    let one = send(
+        &app,
+        "GET",
+        &format!("/api/v1/trackfile/{}", file_ids[0]),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v1/trackfile/{id}", one.status, &one.body);
+    assert_eq!(
+        one.body["audioTags"]["quality"]["quality"]["name"], "FLAC",
+        "not audio: the quality from the name"
+    );
+    assert_eq!(one.body["audioTags"]["trackNumbers"], json!([]));
+
+    let tracks = send(
+        &app,
+        "GET",
+        &format!("/api/v1/track?albumId={first_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(tracks.body[0]["hasFile"], true);
+    assert_eq!(tracks.body[0]["trackFileId"], file_ids[0]);
+    let album = send(&app, "GET", &format!("/api/v1/album/{first_id}"), None).await;
+    assert_eq!(album.body["statistics"]["trackFileCount"], 2);
+    assert_eq!(album.body["statistics"]["sizeOnDisk"], 2000);
+    assert_eq!(album.body["statistics"]["percentOfTracks"], 100.0);
+    let got = send(&app, "GET", &format!("/api/v1/artist/{artist}"), None).await;
+    assert_eq!(got.body["statistics"]["trackFileCount"], 2);
+    assert_eq!(got.body["statistics"]["sizeOnDisk"], 2000);
+
+    let mut edit = file.clone();
+    edit["quality"] = json!({"quality": {"id": 4}, "revision": {"version": 2}});
+    edit["releaseGroup"] = json!("NEW");
+    edit["sceneName"] = json!("Made.Up.Band-First-2001-NEW");
+    let edited = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/trackfile/{}", file_ids[0]),
+        Some(edit),
+    )
+    .await;
+    assert_eq!(edited.status, StatusCode::ACCEPTED, "{}", edited.body);
+    spec.check("put", "/api/v1/trackfile/{id}", edited.status, &edited.body);
+    assert_eq!(edited.body["quality"]["quality"]["name"], "MP3-320");
+    assert_eq!(edited.body["quality"]["revision"]["version"], 2);
+    assert_eq!(edited.body["releaseGroup"], "NEW");
+    assert!(
+        edited.body.get("sceneName").is_none(),
+        "Lidarr never takes a scene name"
+    );
+    let editor = send(
+        &app,
+        "PUT",
+        "/api/v1/trackfile/editor",
+        Some(json!({"trackFileIds": file_ids, "quality": {"quality": {"id": 6}}})),
+    )
+    .await;
+    assert_eq!(editor.status, StatusCode::ACCEPTED);
+    assert_eq!(editor.body.as_array().unwrap().len(), 2);
+    assert_eq!(editor.body[0]["quality"]["quality"]["name"], "FLAC");
+    assert_eq!(editor.body[0]["releaseGroup"], "NEW", "kept");
+
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/trackfile/{}", file_ids[0]),
+        None,
+    )
+    .await;
     assert_eq!(deleted.status, StatusCode::OK);
+    assert!(!folder.join("01 - Song.flac").exists());
+    let history: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM music_history
+         WHERE event_type = 'trackFileDeleted' AND track_id = $1 AND data->>'reason' = 'Manual'",
+    )
+    .bind(track_ids[0])
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(history, 1);
+    let gone = send(
+        &app,
+        "GET",
+        &format!("/api/v1/trackfile/{}", file_ids[0]),
+        None,
+    )
+    .await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    let tracks = send(
+        &app,
+        "GET",
+        &format!("/api/v1/track?albumId={first_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(tracks.body[0]["hasFile"], false);
+    let bulk = send(
+        &app,
+        "DELETE",
+        "/api/v1/trackfile/bulk",
+        Some(json!({"trackFileIds": [unmapped]})),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::OK);
+    assert_eq!(bulk.body, json!({}));
+    assert!(!unmapped_path.exists());
+
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/album/{first_id}?deleteFiles=true"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert!(
+        !folder.join("02 - Song.flac").exists(),
+        "the album's files go with it"
+    );
     let again = send(&app, "DELETE", &format!("/api/v1/album/{first_id}"), None).await;
     assert_eq!(again.status, StatusCode::NOT_FOUND);
     let left = send(&app, "GET", "/api/v1/album", None).await;
@@ -2752,6 +2968,54 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         json!(["Unable to parse release"])
     );
     assert_eq!(releases[3]["quality"]["quality"]["name"], "Unknown");
+
+    // With every track of Second in a FLAC file (19h3), Lidarr's disk
+    // specifications read the files: no upgrade.
+    let second_tracks: Vec<i32> = sqlx::query_scalar(
+        "SELECT t.id FROM tracks t JOIN album_releases r ON r.id = t.album_release_id
+         WHERE r.album_id = $1 AND r.monitored",
+    )
+    .bind(i32::try_from(second).unwrap())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(!second_tracks.is_empty());
+    for track in &second_tracks {
+        sqlx::query(
+            "WITH f AS (
+                 INSERT INTO track_files (album_id, path, size, modified, quality_id)
+                 VALUES ($1, '/nowhere/' || $2 || '.flac', 1, now(), 6) RETURNING id)
+             UPDATE tracks SET track_file_id = (SELECT id FROM f) WHERE id = $2",
+        )
+        .bind(i32::try_from(second).unwrap())
+        .bind(track)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let on_disk = send(
+        &app,
+        "GET",
+        &format!("/api/v1/release?albumId={second}"),
+        None,
+    )
+    .await;
+    let flac = &on_disk.body[0];
+    assert_eq!(flac["title"], "Made Up Band - Second (2005) [FLAC]");
+    assert_eq!(flac["approved"], false, "{flac}");
+    assert!(
+        flac["rejections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|reason| reason.as_str().unwrap().starts_with("Existing files")),
+        "{flac}"
+    );
+    sqlx::query("DELETE FROM track_files WHERE album_id = $1")
+        .bind(i32::try_from(second).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
 
     // Grabbing: the music's usenet blackhole takes the NZB; a history row
     // per album.

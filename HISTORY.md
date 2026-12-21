@@ -2660,3 +2660,17 @@ VBR told apart, tags, quality, duration), the album comment and status
 from Vorbis comments and ID3v2 user text, unreadable files, dates;
 `IsoCountries.Find`; the api_v1 album and the UI's album page show
 "United Kingdom" for `GB`.
+
+## 2026-12-21: 19h3, track files
+D177. Migration 87 (`track_files`, `tracks.track_file_id`);
+`denkeeper-db`'s `music/track_file.rs`; `api/track_file_routes.rs`
+(`/api/v1/trackfile`: list by artist, albums, ids or unmapped; get with
+the file's tags; quality and release group edits, one or with the
+editor; delete, one or in bulk); `music_import/track_file_deletion.rs`;
+album and artist statistics with files and size; tracks' `trackFileId`
+and `hasFile`; `DELETE /api/v1/album/{id}?deleteFiles=true`; the judge
+and `MissingAlbumSearch` read the files. Tests: the api_v1 album test
+lists, reads, edits and deletes files (history, tracks, statistics,
+disk, the album's files deleted with it); the release test's FLAC is
+rejected once Second's tracks have FLAC files; media info and quality
+weight units; empty folder clean-up units.

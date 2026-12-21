@@ -37,6 +37,24 @@ pub struct MediaInfo {
     pub audio_sample_rate: i32,
 }
 
+impl MediaInfo {
+    /// Lidarr's `MediaInfoModel` as stored with a track file and shown in
+    /// `ParsedTrackInfo`: camelCase, no format when none was read.
+    #[must_use]
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut model = serde_json::json!({
+            "audioBitrate": self.audio_bitrate,
+            "audioChannels": self.audio_channels,
+            "audioBits": self.audio_bits,
+            "audioSampleRate": self.audio_sample_rate,
+        });
+        if let Some(format) = &self.audio_format {
+            model["audioFormat"] = serde_json::json!(format);
+        }
+        model
+    }
+}
+
 /// What Lidarr's `AudioTag.Read` keeps of a file. Text fields are `None`
 /// when blank; numbers 0 when missing.
 #[derive(Debug, Clone, Default, PartialEq)]

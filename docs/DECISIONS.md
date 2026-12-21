@@ -4735,4 +4735,21 @@ owner's choices:
   `IsoCountries` is ported; release countries stay stored as
   MusicBrainz's codes, and `/api/v1/album` shows them by name, as
   Lidarr's metadata does.
+- **Track files (19h3)**: `track_files` holds Lidarr's `TrackFile`
+  (the full path, as Lidarr; quality as id and revision, as the music
+  history; `MediaInfoModel` as JSON) and `tracks.track_file_id` points
+  at it (`ON DELETE SET NULL`, Lidarr's `DetachTrackFile`). A file's
+  album is `NULL` when unmapped (Lidarr's `AlbumId` 0); a deleted
+  album's files become unmapped (`ON DELETE SET NULL`, its
+  `UnlinkFilesByAlbum`) unless `deleteFiles` asks for them to go, as
+  Lidarr's `AlbumDeletedEvent` handlers. Statistics count files as
+  Lidarr's `ArtistStatisticsRepository`, in the read views' SQL.
+  `PUT /api/v1/trackfile` never takes a scene name: Lidarr's
+  `SceneChecker` wants a release group that its track title parser
+  never sets. Deleting a file follows `MediaFileDeletionService`
+  (the root folder guard, the recycle bin subfolder, `Unmapped_Files`
+  for unmapped ones, "Delete Empty Folders" deleting an artist folder
+  left without files) with `trackFileDeleted` history per track. The
+  judge reads an artist's files, which tracks lack one and whether each
+  file is still on disk.
 

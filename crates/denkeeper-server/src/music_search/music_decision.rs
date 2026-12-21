@@ -5,6 +5,7 @@
 use std::cmp::Ordering;
 
 use chrono::{DateTime, Utc};
+use denkeeper_db::music::TrackFileRow;
 use denkeeper_db::profiles::DelayProfile;
 use denkeeper_indexers::{DownloadProtocol, ReleaseInfo};
 use denkeeper_matching::find_music::year_match;
@@ -134,6 +135,45 @@ pub fn recorded_formats(
             .and_then(|parsed| parsed.release_group.as_deref()),
         size,
         indexer_flags: indexer_flags & LIDARR_FLAGS,
+        ..FormatInput::default()
+    };
+    formats_of(profile, formats, &input)
+}
+
+/// Lidarr's `ParseCustomFormat(TrackFile, Artist)`: the scene name as
+/// the release title, else the original file's name, else the file's
+/// own; its group, size, flags and file name. The formats (id, name) and
+/// their score in `profile`.
+#[must_use]
+pub fn track_file_formats(
+    profile: &QualityProfile,
+    formats: &[CustomFormat],
+    file: &TrackFileRow,
+) -> (Vec<(i32, String)>, i32) {
+    let file_name = |path: &str| {
+        std::path::Path::new(path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    };
+    let filename = file_name(&file.path);
+    let release_title = file
+        .scene_name
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| {
+            file.original_file_path
+                .as_deref()
+                .filter(|path| !path.trim().is_empty())
+                .and_then(file_name)
+        })
+        .or_else(|| filename.clone())
+        .unwrap_or_default();
+    let input = FormatInput {
+        release_title: Some(&release_title),
+        filename: filename.as_deref(),
+        release_group: file.release_group.as_deref(),
+        size: file.size,
+        indexer_flags: file.indexer_flags & LIDARR_FLAGS,
         ..FormatInput::default()
     };
     formats_of(profile, formats, &input)

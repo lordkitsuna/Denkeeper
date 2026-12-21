@@ -25,6 +25,7 @@ use crate::api::artist_routes::{
 };
 use crate::api::query::Query;
 use crate::api::series_edit::read_body;
+use crate::music_import::track_file_deletion::recycle_album_files;
 
 /// Null fields left out, as Lidarr writes them.
 pub(crate) fn without_nulls(mut resource: Value) -> Value {
@@ -32,6 +33,14 @@ pub(crate) fn without_nulls(mut resource: Value) -> Value {
         object.retain(|_, value| !value.is_null());
     }
     resource
+}
+
+/// Lidarr's `PercentOfTracks`: track files over tracks, 0 without tracks.
+pub(crate) fn percent_of_tracks(track_files: i64, tracks: i64) -> f64 {
+    if tracks == 0 {
+        return 0.0;
+    }
+    track_files as f64 / tracks as f64 * 100.0
 }
 
 fn release_date(date: Option<chrono::NaiveDate>) -> Value {
@@ -143,12 +152,11 @@ pub(crate) fn album_resource(album: &AlbumView, statistics: bool, covers: &Cover
     }));
     if statistics {
         resource["statistics"] = json!({
-            "trackFileCount": 0,
+            "trackFileCount": album.track_file_count,
             "trackCount": album.track_count,
             "totalTrackCount": album.total_track_count,
-            "sizeOnDisk": 0,
-            // Track files over track count; no files yet.
-            "percentOfTracks": 0.0,
+            "sizeOnDisk": album.size_on_disk,
+            "percentOfTracks": percent_of_tracks(album.track_file_count, album.track_count),
         });
     }
     resource
@@ -416,23 +424,41 @@ pub async fn monitor(
 }
 
 /// `DELETE /api/v1/album/{id}`: 200; 404 for an unknown album, as
-/// upstream's `GetAlbum`. With no track files yet `deleteFiles` has
-/// nothing to delete; `addImportListExclusion` comes with the music
-/// lists.
+/// upstream's `GetAlbum`. With `deleteFiles` its track files go to the
+/// recycle bin (Lidarr's `AlbumDeletedEvent` handlers), else they stay as
+/// unmapped files; `addImportListExclusion` comes with the music lists.
 pub async fn delete(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
     RawQuery(raw): RawQuery,
 ) -> Result<StatusCode, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    query.bool("deleteFiles", false)?;
+    let delete_files = query.bool("deleteFiles", false)?;
     query.bool("addImportListExclusion", false)?;
-    if music::delete_album(&api.pool, id).await? {
-        tracing::info!(album_id = id, "album deleted");
-        Ok(StatusCode::OK)
-    } else {
-        Err(ApiError::NotFound)
+    let artist_path = match music::album_artist(&api.pool, id).await? {
+        Some(artist_id) => music::artist_views(&api.pool, Some(artist_id))
+            .await?
+            .pop()
+            .map(|artist| artist.path),
+        None => None,
+    };
+    let Some(paths) = music::delete_album(&api.pool, id, delete_files).await? else {
+        return Err(ApiError::NotFound);
+    };
+    tracing::info!(album_id = id, delete_files, "album deleted");
+    if let Some(artist_path) = artist_path.filter(|_| !paths.is_empty()) {
+        let media = crate::media_settings::media_management(&api.pool).await?;
+        let _ = tokio::task::spawn_blocking(move || {
+            recycle_album_files(
+                &media.recycle_bin,
+                &paths,
+                std::path::Path::new(&artist_path),
+                media.delete_empty_folders,
+            );
+        })
+        .await;
     }
+    Ok(StatusCode::OK)
 }
 
 /// `GET /api/v1/album/lookup?term=`: MusicBrainz's albums with their
@@ -490,7 +516,7 @@ pub(crate) fn track_resource(track: &TrackView) -> Value {
         "artistId": track.artist_id,
         "foreignTrackId": track.foreign_track_id,
         "foreignRecordingId": track.foreign_recording_id,
-        "trackFileId": 0,
+        "trackFileId": track.track_file_id.unwrap_or(0),
         "albumId": track.album_id,
         "explicit": false,
         "absoluteTrackNumber": track.absolute_track_number,
@@ -498,7 +524,7 @@ pub(crate) fn track_resource(track: &TrackView) -> Value {
         "title": track.title,
         "duration": track.duration,
         "mediumNumber": track.medium_number,
-        "hasFile": false,
+        "hasFile": track.track_file_id.is_some(),
         "ratings": {"votes": 0, "value": 0.0},
     })
 }
