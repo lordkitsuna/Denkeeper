@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use denkeeper_db::music::{self, ArtistView, NewMusicHistory, TrackFileRow};
-use denkeeper_db::sqlx::{self, Connection, PgPool};
+use denkeeper_db::sqlx::{self, Connection, PgConnection, PgPool};
 use serde_json::{Map, Value};
 
 use crate::import::file_attributes::remove_empty_subfolders;
@@ -155,7 +155,24 @@ async fn forget(
 ) -> Result<(), DeleteTrackFileError> {
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
-    if music::delete_track_files(&mut transaction, &[file.id]).await? == 0 {
+    record_deleted(&mut transaction, file, reason).await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// The file's record goes, its tracks left without a file, with Lidarr's
+/// `trackFileDeleted` history for each of them, in the caller's
+/// transaction; `reason` is its `DeleteMediaFileReason`. Nothing when
+/// the record is already gone.
+///
+/// # Errors
+/// The database's.
+pub(crate) async fn record_deleted(
+    connection: &mut PgConnection,
+    file: &TrackFileRow,
+    reason: &str,
+) -> Result<(), sqlx::Error> {
+    if music::delete_track_files(&mut *connection, &[file.id]).await? == 0 {
         return Ok(());
     }
     if let Some(artist_id) = file.artist_id {
@@ -184,11 +201,10 @@ async fn forget(
                 download_id: None,
                 data: data.clone(),
             }
-            .insert(&mut transaction)
+            .insert(&mut *connection)
             .await?;
         }
     }
-    transaction.commit().await?;
     Ok(())
 }
 

@@ -1,0 +1,184 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT r.id, r.media, al.id AS album_id, al.title, al.disambiguation, al.album_type,\n               al.foreign_album_id, al.release_date, ar.id AS artist_id, ar.path,\n               m.name, m.disambiguation AS artist_disambiguation, m.genres, m.foreign_artist_id\n        FROM album_releases r\n        JOIN albums al ON al.id = r.album_id\n        JOIN artist_metadata m ON m.id = al.artist_metadata_id\n        JOIN artists ar ON ar.artist_metadata_id = m.id\n        WHERE r.id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "media",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "media"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "album_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "disambiguation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "disambiguation"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "album_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "album_type"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "foreign_album_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "foreign_album_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "release_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "release_date"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "artist_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "artist_disambiguation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "disambiguation"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "genres",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "genres"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "foreign_artist_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "foreign_artist_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "38323c33788fcb8dd92bde4a39d48bc595495b7abc829e406750cec8a2aed4cb"
+}

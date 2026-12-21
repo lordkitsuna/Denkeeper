@@ -4803,4 +4803,21 @@ owner's choices:
   this year, as Lidarr's. Tracks of one file are ordered by medium and
   position (Lidarr: release and the printed track number). An unknown
   medium's tokens are empty (Lidarr throws).
+- **Importing approved files (19h5d)**: Lidarr's `ImportApprovedTracks`
+  with `UpgradeMediaFileService` and `TrackFileMovingService`, in
+  `music_import/music_import_approved.rs`. As the shows' imports (D28),
+  a file is placed under a temporary name, its record written with the
+  replaced files' `trackFileDeleted` (reason `Upgrade`) and its
+  `trackFileImported` history in one transaction, then named; the
+  replaced files go to the recycle bin after. Each album's release
+  becomes its monitored one. Files are imported by first track number,
+  the larger first, over Lidarr's quality order per artist; a track
+  already imported by an earlier file rejects the later one. Lidarr
+  never sets `SceneSource`, so imported tracks carry no scene name; the
+  history's source title is then the file name without extension, as
+  Lidarr's. The file date setting reads the album's release date. The
+  indexer flags come from the download's latest grab. A file already in
+  the library replaces the record at its path without history
+  (`ManualOverride`). The album's `downloadImported` waits for the
+  download's import (19h5e).
 

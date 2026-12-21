@@ -4318,3 +4318,246 @@ async fn music_naming_is_lidarrs(pool: PgPool) {
         "nothing saved"
     );
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
+    use denkeeper_profiles::upgradable::ProperDownloadTypes;
+    use denkeeper_server::import::transfer::Mode;
+    use denkeeper_server::music_import::music_import_approved::{
+        ImportOptions, ImportedDownload, MusicImportResultType, import_approved_tracks,
+    };
+    use denkeeper_server::music_import::music_import_decision::{
+        DownloadSource, MusicImportRequest, MusicImportSettings, music_import_decisions,
+    };
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
+    let app = app_with(pool.clone(), Some(client));
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+            "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    let artist = added.body["id"].as_i64().unwrap();
+    let artist_path = added.body["path"].as_str().unwrap().to_owned();
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command(
+            "RefreshArtist",
+            json!({"artistIds": [artist], "isNewArtist": true}),
+        ))
+        .await
+        .unwrap();
+    let mut naming = send(&app, "GET", "/api/v1/config/naming", None).await.body;
+    naming["renameTracks"] = json!(true);
+    send(&app, "PUT", "/api/v1/config/naming/1", Some(naming)).await;
+
+    let download = tempfile::tempdir().unwrap();
+    let folder = download.path().join("Made Up Band - First");
+    std::fs::create_dir_all(&folder).unwrap();
+    let paths: Vec<std::path::PathBuf> = ["One", "Two"]
+        .iter()
+        .zip(1..)
+        .map(|(title, number)| {
+            let path = folder.join(format!("0{number} {title}.flac"));
+            tagged_flac(&path, "Made Up Band", "First", title, number);
+            path
+        })
+        .collect();
+    let settings = MusicImportSettings {
+        propers: ProperDownloadTypes::PreferAndUpgrade,
+        minimum_free_space: None,
+        working_folders: Vec::new(),
+    };
+    let request = MusicImportRequest {
+        download: Some(DownloadSource {
+            title: "Made Up Band - First (2001) [FLAC]".to_owned(),
+            download_id: "hash".to_owned(),
+        }),
+        new_download: true,
+        ..MusicImportRequest::default()
+    };
+    let options = ImportOptions {
+        replace_existing: false,
+        download: Some(ImportedDownload {
+            download_id: "hash",
+            client_name: Some("Transmission"),
+            output_path: Some(&folder),
+        }),
+        mode: Mode::Copy,
+        folder: None,
+    };
+    let decide = || music_import_decisions(&pool, paths.clone(), &request, &settings, 2026);
+    let results = import_approved_tracks(&pool, decide().await.unwrap(), &options)
+        .await
+        .unwrap();
+    let types: Vec<MusicImportResultType> =
+        results.iter().map(|result| result.result_type()).collect();
+    assert_eq!(
+        types,
+        [
+            MusicImportResultType::Imported,
+            MusicImportResultType::Imported
+        ]
+    );
+    let album_folder = std::path::Path::new(&artist_path).join("First (2001)");
+    for (title, number) in [("One", 1), ("Two", 2)] {
+        assert!(
+            album_folder
+                .join(format!("Made Up Band - First - 0{number} - {title}.flac"))
+                .is_file(),
+            "{title} named by the default format"
+        );
+    }
+    assert!(paths.iter().all(|path| path.is_file()), "copied, not moved");
+
+    let files = send(
+        &app,
+        "GET",
+        &format!("/api/v1/trackfile?artistId={artist}"),
+        None,
+    )
+    .await;
+    let files = files.body.as_array().unwrap().clone();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["quality"]["quality"]["name"], "FLAC");
+    let first_ids: Vec<i64> = files
+        .iter()
+        .map(|file| file["id"].as_i64().unwrap())
+        .collect();
+    let history = send(&app, "GET", "/api/v1/history?page=1&pageSize=20", None).await;
+    let events: Vec<(&str, &str)> = history.body["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|record| {
+            (
+                record["eventType"].as_str().unwrap(),
+                record["downloadId"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        events,
+        [("trackFileImported", "hash"), ("trackFileImported", "hash")]
+    );
+    let imported = &history.body["records"][0]["data"];
+    assert_eq!(imported["downloadClient"], "Transmission");
+    assert!(
+        imported["droppedPath"]
+            .as_str()
+            .unwrap()
+            .contains("Made Up Band - First/"),
+        "the downloaded file's path"
+    );
+
+    // The same files again replace the ones imported: their records go
+    // with an upgrade's history, the names stay.
+    let again = import_approved_tracks(&pool, decide().await.unwrap(), &options)
+        .await
+        .unwrap();
+    assert!(
+        again
+            .iter()
+            .all(|result| result.result_type() == MusicImportResultType::Imported)
+    );
+    let files = send(
+        &app,
+        "GET",
+        &format!("/api/v1/trackfile?artistId={artist}"),
+        None,
+    )
+    .await;
+    let ids: Vec<i64> = files
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert!(ids.iter().all(|id| !first_ids.contains(id)), "new records");
+    assert!(
+        album_folder
+            .join("Made Up Band - First - 01 - One.flac")
+            .is_file()
+    );
+    let deleted: Vec<String> = sqlx::query_scalar(
+        "SELECT data->>'reason' FROM music_history WHERE event_type = 'trackFileDeleted'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(deleted, ["Upgrade", "Upgrade"]);
+
+    // A file already in its place is recorded as it is, without history.
+    let placed = album_folder.join("Made Up Band - First - 01 - One.flac");
+    let in_place = music_import_decisions(
+        &pool,
+        vec![placed.clone()],
+        &MusicImportRequest::default(),
+        &settings,
+        2026,
+    )
+    .await
+    .unwrap();
+    let kept = import_approved_tracks(
+        &pool,
+        in_place,
+        &ImportOptions {
+            download: None,
+            ..options
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        kept[0].result_type(),
+        MusicImportResultType::Imported,
+        "{:?}",
+        kept[0].errors
+    );
+    let paths_now: Vec<String> = sqlx::query_scalar("SELECT path FROM track_files ORDER BY path")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(paths_now.len(), 2);
+    assert!(paths_now.contains(&placed.to_string_lossy().into_owned()));
+    let history_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM music_history")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(history_rows, 6, "four imports and two upgrades");
+}

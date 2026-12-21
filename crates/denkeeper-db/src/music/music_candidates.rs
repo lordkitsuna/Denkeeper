@@ -1,12 +1,17 @@
 //! Library releases as identification reads them (Lidarr's
 //! `CandidateService` over the database; D177): a release by its
 //! MusicBrainz id, an album's releases, and releases with their album,
-//! artist and tracks; what import decisions read of an album.
+//! artist and tracks; what import decisions read of an album, and what
+//! naming and importing a release's files read and change.
 
+use chrono::Datelike;
 use denkeeper_matching::iso_countries::find_iso_country;
 use denkeeper_matching::music_distance::{CandidateRelease, CandidateTrack};
+use denkeeper_organizer::track_file_name_builder::{
+    NamingAlbum, NamingArtist, NamingMedium, NamingTrack,
+};
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 /// A library release in identification's shape, with the ids the
 /// import needs.
@@ -259,4 +264,171 @@ pub async fn album_import_facts(
             .map(|row| (row.id, row.album_release_id, row.track_file_id))
             .collect(),
     }))
+}
+
+/// What naming a release's files reads: its artist, album, media and
+/// tracks (each with its own artist).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseNaming {
+    pub release_id: i32,
+    pub album_id: i32,
+    pub artist_id: i32,
+    pub artist_path: String,
+    /// The album's release date.
+    pub release_date: Option<chrono::NaiveDate>,
+    pub artist: NamingArtist,
+    pub album: NamingAlbum,
+    pub media: Vec<NamingMedium>,
+    /// `(track id, track)`, by id.
+    pub tracks: Vec<(i32, NamingTrack)>,
+}
+
+/// `release_id`'s naming inputs; `None` when there is no such release or
+/// its artist isn't in the library. Albums carry no genres here.
+///
+/// # Errors
+/// The database's.
+pub async fn release_naming(
+    pool: &PgPool,
+    release_id: i32,
+) -> Result<Option<ReleaseNaming>, sqlx::Error> {
+    let Some(row) = sqlx::query!(
+        r#"
+        SELECT r.id, r.media, al.id AS album_id, al.title, al.disambiguation, al.album_type,
+               al.foreign_album_id, al.release_date, ar.id AS artist_id, ar.path,
+               m.name, m.disambiguation AS artist_disambiguation, m.genres, m.foreign_artist_id
+        FROM album_releases r
+        JOIN albums al ON al.id = r.album_id
+        JOIN artist_metadata m ON m.id = al.artist_metadata_id
+        JOIN artists ar ON ar.artist_metadata_id = m.id
+        WHERE r.id = $1
+        "#,
+        release_id
+    )
+    .fetch_optional(pool)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let tracks = sqlx::query!(
+        r#"
+        SELECT t.id, t.title, t.absolute_track_number, t.medium_number, m.name,
+               m.disambiguation, m.genres, m.foreign_artist_id
+        FROM tracks t JOIN artist_metadata m ON m.id = t.artist_metadata_id
+        WHERE t.album_release_id = $1
+        ORDER BY t.id
+        "#,
+        release_id
+    )
+    .fetch_all(pool)
+    .await?;
+    let media = row
+        .media
+        .as_array()
+        .map(|media| {
+            media
+                .iter()
+                .map(|medium| NamingMedium {
+                    number: medium["mediumNumber"]
+                        .as_i64()
+                        .and_then(|number| i32::try_from(number).ok())
+                        .unwrap_or(0),
+                    name: medium["mediumName"].as_str().unwrap_or_default().to_owned(),
+                    format: medium["mediumFormat"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Some(ReleaseNaming {
+        release_id: row.id,
+        album_id: row.album_id,
+        artist_id: row.artist_id,
+        artist_path: row.path,
+        release_date: row.release_date,
+        artist: NamingArtist {
+            name: row.name,
+            disambiguation: Some(row.artist_disambiguation),
+            genres: row.genres,
+            foreign_artist_id: row.foreign_artist_id,
+        },
+        album: NamingAlbum {
+            title: row.title,
+            disambiguation: Some(row.disambiguation),
+            album_type: row.album_type,
+            genres: Vec::new(),
+            foreign_album_id: row.foreign_album_id,
+            release_year: row.release_date.map(|date| date.year()),
+        },
+        media,
+        tracks: tracks
+            .into_iter()
+            .map(|track| {
+                (
+                    track.id,
+                    NamingTrack {
+                        title: track.title,
+                        absolute_track_number: track.absolute_track_number,
+                        medium_number: track.medium_number,
+                        artist: Some(NamingArtist {
+                            name: track.name,
+                            disambiguation: Some(track.disambiguation),
+                            genres: track.genres,
+                            foreign_artist_id: track.foreign_artist_id,
+                        }),
+                    },
+                )
+            })
+            .collect(),
+    }))
+}
+
+/// Makes `release_id` its album's monitored release (Lidarr's
+/// `SetMonitored`), in the caller's transaction; false when there is no
+/// such release.
+///
+/// # Errors
+/// The database's.
+pub async fn set_monitored_release(
+    connection: &mut PgConnection,
+    release_id: i32,
+) -> Result<bool, sqlx::Error> {
+    let Some(album_id) = sqlx::query_scalar!(
+        "SELECT album_id FROM album_releases WHERE id = $1",
+        release_id
+    )
+    .fetch_optional(&mut *connection)
+    .await?
+    else {
+        return Ok(false);
+    };
+    sqlx::query!(
+        "UPDATE album_releases SET monitored = false WHERE album_id = $1 AND monitored AND id <> $2",
+        album_id,
+        release_id
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "UPDATE album_releases SET monitored = true WHERE id = $1",
+        release_id
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(true)
+}
+
+/// The track file recorded at `path`, if any.
+///
+/// # Errors
+/// The database's.
+pub async fn track_file_at(
+    connection: &mut PgConnection,
+    path: &str,
+) -> Result<Option<i32>, sqlx::Error> {
+    sqlx::query_scalar!("SELECT id FROM track_files WHERE path = $1", path)
+        .fetch_optional(connection)
+        .await
 }

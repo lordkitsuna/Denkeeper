@@ -2721,3 +2721,15 @@ examples). Tests: the builder's samples, tokens, shortening, folders
 and rules; the routes' colon numbers and rules; api_v1's
 `music_naming_is_lidarrs` (defaults, examples saved and asked, a save,
 each rule, a bad colon number).
+
+## 2026-12-21: 19h5d, importing approved files
+D177. `music_import/music_import_approved.rs` (`import_approved_tracks`:
+ordering, monitored releases, replacing existing files, placing,
+recording, recycling the replaced files, file dates and permissions);
+`denkeeper-db`'s `release_naming`, `set_monitored_release` and
+`track_file_at`; `track_file_deletion.rs`'s history writing shared as
+`record_deleted`. Tests: Lidarr's `GetOriginalFilePath` cases; api_v1's
+`approved_music_files_are_imported_as_lidarrs` (two tagged FLACs of a
+download copied under the default names with their history, imported
+again as upgrades with the old records' history, a file already in its
+place recorded without history).

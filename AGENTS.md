@@ -170,7 +170,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     album's, folders left empty), `identification.rs` (files grouped and
     matched to a library release: Lidarr's `IdentificationService` and
     `CandidateService`), `music_import_decision.rs` (Lidarr's
-    `ImportDecisionMaker` and its import specifications).
+    `ImportDecisionMaker` and its import specifications),
+    `music_import_approved.rs` (Lidarr's `ImportApprovedTracks`:
+    placing, upgrades, track files and their history).
   - `src/music_search/`: Lidarr's release decisions (D177):
     `music_specs.rs` (its specifications over an artist and albums),
     `music_decision.rs` (a release's decision, `DownloadDecisionComparer`),
@@ -644,7 +646,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     blocklist), `music_pending.rs` (its pending releases),
     `track_file.rs` (track files and the tracks they hold),
     `music_candidates.rs` (library releases as identification reads
-    them, an album's import facts), `music_naming.rs` (Lidarr's naming
+    them, an album's import facts, a release's naming inputs),
+    `music_naming.rs` (Lidarr's naming
     settings row).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
