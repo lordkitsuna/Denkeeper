@@ -1112,7 +1112,8 @@ its own PR, in this order:
   - 17i5b8b2 (D171): the host, UI and media management settings
     (Radarr's own fields beside the shared ones).
   - 17i5b8c (D172): custom filters, parse, movie import and folder.
-  - 17i5b8d: auto tagging for movies (Radarr's conditions).
+  - 17i5b8d (D173): auto tagging for movies (Radarr's conditions).
+  - 17i5b8e: the movies' auto tagging rules on Settings > Tags.
   - 17i5b9: the movies on the Calendar and Wanted pages.
 - 17j: import from Radarr, like the Sonarr import (owner).
 

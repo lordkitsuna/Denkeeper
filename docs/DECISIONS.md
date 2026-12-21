@@ -4107,3 +4107,25 @@ serve the same state as Sonarr's, through the same handlers:
   their own `type` values (`movieIndex`, ...), so the lists don't mix in
   practice. v3 creates answer with a v3 Location, deletes with 200.
 - Auto tagging for movies (Radarr's own conditions) moves to 17i5b8d.
+
+## D173. Auto tagging for movies (2026-12-21)
+17i5b8d, after Radarr's `AutoTagging` (service, specifications,
+`AutoTaggingController`) and `MovieService.UpdateTags`:
+- Rules belong to one library (`auto_tags.library`, as custom formats,
+  D104): a Radarr rule tests movies with Radarr's conditions, a Sonarr
+  rule series with Sonarr's. Names are unique per library. Each API
+  sees only its library's rules; reading, editing or deleting the other
+  library's id is a 404 (a delete is quietly nothing, as for an unknown
+  id).
+- Radarr's conditions: Genre, Keyword, Monitored, Original Language
+  (Radarr's languages), Quality Profile, Root Folder, Runtime (minutes),
+  Status (`MovieStatusType`, checked), Studio, Tag (`movieTag`), Year;
+  schema in Radarr's order (`Order` 1, then Genre and Keyword).
+  Sonarr's own (Network, Original Country, Series Type) are refused for
+  movies and Radarr's own for series.
+- Applied when Radarr does: after an add (any add: API, import list,
+  collection; a failure there is logged, the movie stays added), after
+  an edit (alone or in bulk), and after a refresh, failed or not,
+  except a new movie's first (its add did), plus the movies a
+  scheduled refresh skips.
+- Settings > Tags shows the shows' rules only until 17i5b8e.

@@ -791,6 +791,8 @@ pub async fn update(
     )
     .await?;
     transaction.commit().await?;
+    // Radarr's `UpdateTags` in `UpdateMovie` (D173).
+    crate::auto_tagging::apply::apply_movie_auto_tags(&api.pool, &[id]).await?;
     Ok((StatusCode::ACCEPTED, Json(movie_resource(&api, id).await?)).into_response())
 }
 

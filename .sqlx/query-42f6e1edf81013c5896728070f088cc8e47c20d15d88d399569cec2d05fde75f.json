@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT a.id, a.name, a.remove_tags_automatically, a.specifications,\n               array(SELECT tag_id FROM auto_tag_tags x WHERE x.auto_tag_id = a.id\n                     ORDER BY 1) AS \"tags!\"\n        FROM auto_tags a ORDER BY a.id\n        ",
+  "query": "\n        SELECT a.id, a.library, a.name, a.remove_tags_automatically, a.specifications,\n               array(SELECT tag_id FROM auto_tag_tags x WHERE x.auto_tag_id = a.id\n                     ORDER BY 1) AS \"tags!\"\n        FROM auto_tags a ORDER BY a.id\n        ",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "library",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "auto_tags",
+            "name": "library"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "name",
         "type_info": "Text",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "remove_tags_automatically",
         "type_info": "Bool",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "specifications",
         "type_info": "Jsonb",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "tags!",
         "type_info": "Int4Array",
         "origin": "Expression"
@@ -62,8 +73,9 @@
       false,
       false,
       false,
+      false,
       null
     ]
   },
-  "hash": "fa84d35c299b73836bfe3a64aa5bfd558a186cbd4b847c80f776b9e591f1dda2"
+  "hash": "42f6e1edf81013c5896728070f088cc8e47c20d15d88d399569cec2d05fde75f"
 }

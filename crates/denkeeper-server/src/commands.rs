@@ -503,6 +503,11 @@ async fn refresh_movies(
         let rescan = crate::media_settings::media_management(pool)
             .await
             .is_ok_and(|media| rescan_after_refresh(&media.rescan_after_refresh, command.trigger));
+        // Radarr's `UpdateTags` for the movies not refreshed too.
+        if let Err(error) = crate::auto_tagging::apply::apply_movie_auto_tags(pool, &skipped).await
+        {
+            tracing::warn!(%error, "auto tags not applied");
+        }
         for id in skipped.iter().filter(|_| rescan) {
             if let Err(error) = crate::import::movie_disk_scan::scan_movie(pool, *id).await {
                 tracing::warn!(movie_id = id, %error, "movie rescan failed");
@@ -515,7 +520,16 @@ async fn refresh_movies(
         .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
     let mut failures = Vec::new();
     for id in &ids {
-        if let Err(error) = denkeeper_metadata::refresh_movie(pool, tmdb, *id, &country).await {
+        let refreshed = denkeeper_metadata::refresh_movie(pool, tmdb, *id, &country).await;
+        // Radarr's `UpdateTags` after a refresh, failed or not, but not
+        // for a new movie: its add did (D173).
+        if !arguments.is_new_movie
+            && let Err(error) =
+                crate::auto_tagging::apply::apply_movie_auto_tags(pool, &[*id]).await
+        {
+            tracing::warn!(movie_id = id, %error, "auto tags not applied");
+        }
+        if let Err(error) = refreshed {
             tracing::warn!(movie_id = id, %error, "movie refresh failed");
             failures.push(format!("movie {id}: {error}"));
         } else if let Ok(Some(movie)) = denkeeper_db::movies::movie(pool, *id).await {

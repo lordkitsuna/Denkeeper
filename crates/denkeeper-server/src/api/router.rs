@@ -289,6 +289,20 @@ fn radarr_router() -> Router<ApiState> {
         )
         .route("/api/v3/parse", routing::get(movie_parse_routes::parse))
         .route(
+            "/api/v3/autotagging",
+            routing::get(auto_tagging_routes::list_v3).post(auto_tagging_routes::create_v3),
+        )
+        .route(
+            "/api/v3/autotagging/schema",
+            routing::get(auto_tagging_routes::schema_v3),
+        )
+        .route(
+            "/api/v3/autotagging/{id}",
+            routing::get(auto_tagging_routes::get_v3)
+                .put(auto_tagging_routes::update_v3)
+                .delete(auto_tagging_routes::delete_v3),
+        )
+        .route(
             "/api/v3/customfilter",
             routing::get(custom_filter_routes::list).post(custom_filter_routes::create_v3),
         )

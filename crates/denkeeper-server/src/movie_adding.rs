@@ -149,6 +149,11 @@ pub async fn add_movie(
     commands::push_in(&mut transaction, &refresh).await?;
     transaction.commit().await?;
     tracing::info!(movie_id = id, title = %new.metadata.title, "movie added");
+    // Radarr's `UpdateTags` in `AddMovie` (D173); the movie is added
+    // either way.
+    if let Err(error) = crate::auto_tagging::apply::apply_movie_auto_tags(pool, &[id]).await {
+        tracing::warn!(movie_id = id, %error, "auto tags not applied");
+    }
     Ok((id, new.metadata.title))
 }
 

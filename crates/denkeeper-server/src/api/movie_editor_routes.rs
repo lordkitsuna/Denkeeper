@@ -253,6 +253,8 @@ pub async fn update(
     transaction.commit().await?;
     tracing::info!(count = rows.len(), "movies edited in bulk");
     let ids: Vec<i32> = rows.iter().map(|row| row.id).collect();
+    // Radarr's `UpdateTags` in `UpdateMovie(list)` (D173).
+    crate::auto_tagging::apply::apply_movie_auto_tags(&api.pool, &ids).await?;
     let mut stored = Vec::with_capacity(ids.len());
     for id in &ids {
         if let Some(row) = movies::movie(&api.pool, *id).await? {

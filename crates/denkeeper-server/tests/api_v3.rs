@@ -62,6 +62,12 @@ const ROUTES: &[(&str, &str)] = &[
     ("post", "/api/v3/movie/import"),
     ("get", "/api/v3/movie/{id}/folder"),
     ("get", "/api/v3/parse"),
+    ("get", "/api/v3/autotagging"),
+    ("post", "/api/v3/autotagging"),
+    ("get", "/api/v3/autotagging/schema"),
+    ("get", "/api/v3/autotagging/{id}"),
+    ("put", "/api/v3/autotagging/{id}"),
+    ("delete", "/api/v3/autotagging/{id}"),
     ("get", "/api/v3/customfilter"),
     ("post", "/api/v3/customfilter"),
     ("get", "/api/v3/customfilter/{id}"),
@@ -6910,6 +6916,199 @@ async fn radarrs_import_parse_folder_and_filters(pool: PgPool) {
     )
     .await;
     assert_eq!(deleted.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_auto_tagging_has_radarrs_rules(pool: PgPool) {
+    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 91000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let spec = Spec::load();
+    let fake = FakeTmdb::start().await;
+    fake.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let app = app(pool.clone(), Some(tmdb_client(&fake)));
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    let root = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
+    let long = send(&app, "POST", "/api/v3/tag", Some(json!({"label": "long"}))).await;
+    let long_id = long.body["id"].as_i64().unwrap();
+    let crime = send(&app, "POST", "/api/v3/tag", Some(json!({"label": "crime"}))).await;
+    let crime_id = crime.body["id"].as_i64().unwrap();
+
+    // Radarr's conditions in its schema.
+    let schema = send(&app, "GET", "/api/v3/autotagging/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v3/autotagging/schema",
+        schema.status,
+        &schema.body,
+    );
+    let names: Vec<&str> = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["implementation"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"KeywordSpecification"));
+    assert!(names.contains(&"RuntimeSpecification"));
+    assert!(!names.contains(&"NetworkSpecification"));
+    let runtime = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["implementation"] == "RuntimeSpecification")
+        .unwrap();
+    assert_eq!(runtime["fields"][0]["unit"], "minutes");
+
+    // A shows' rule of the same name doesn't show here or clash.
+    let rule = |name: &str, implementation: &str, fields: Value, tag: i64| {
+        json!({"name": name, "removeTagsAutomatically": true, "tags": [tag],
+               "specifications": [{"name": "c", "implementation": implementation,
+                                   "negate": false, "required": false,
+                                   "fields": fields}]})
+    };
+    let shows = send(
+        &app,
+        "POST",
+        "/api/v5/autotagging",
+        Some(rule(
+            "Long",
+            "GenreSpecification",
+            json!([{"name": "value", "value": ["Drama"]}]),
+            long_id,
+        )),
+    )
+    .await;
+    assert_eq!(shows.status, StatusCode::CREATED, "{}", shows.body);
+    let refused = send(
+        &app,
+        "POST",
+        "/api/v3/autotagging",
+        Some(rule(
+            "Long",
+            "NetworkSpecification",
+            json!([{"name": "value", "value": ["HBO"]}]),
+            long_id,
+        )),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    let created = send(
+        &app,
+        "POST",
+        "/api/v3/autotagging",
+        Some(rule(
+            "Long",
+            "RuntimeSpecification",
+            json!([{"name": "min", "value": 100}, {"name": "max", "value": 200}]),
+            long_id,
+        )),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check("post", "/api/v3/autotagging", created.status, &created.body);
+    let rule_id = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        created.location.as_deref(),
+        Some(format!("/api/v3/autotagging/{rule_id}").as_str())
+    );
+    let crime_rule = send(
+        &app,
+        "POST",
+        "/api/v3/autotagging",
+        Some(rule(
+            "Crime",
+            "GenreSpecification",
+            json!([{"name": "value", "value": ["crime"]}]),
+            crime_id,
+        )),
+    )
+    .await;
+    assert_eq!(
+        crime_rule.status,
+        StatusCode::CREATED,
+        "{}",
+        crime_rule.body
+    );
+    let listed = send(&app, "GET", "/api/v3/autotagging", None).await;
+    spec.check("get", "/api/v3/autotagging", listed.status, &listed.body);
+    assert_eq!(
+        listed.body.as_array().unwrap().len(),
+        2,
+        "the movies' rules only"
+    );
+    let shows_listed = send(&app, "GET", "/api/v5/autotagging", None).await;
+    assert_eq!(shows_listed.body.as_array().unwrap().len(), 1);
+    let other_library = send(&app, "GET", &format!("/api/v5/autotagging/{rule_id}"), None).await;
+    assert_eq!(other_library.status, StatusCode::NOT_FOUND);
+
+    // An added movie gets the rules' tags (runtime 118, Crime).
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "qualityProfileId": 4, "rootFolderPath": movies_path,
+                    "addOptions": {"searchForMovie": false}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    assert_eq!(added.body["tags"], json!([long_id, crime_id]));
+    let movie_id = added.body["id"].as_i64().unwrap();
+
+    // A rule no longer matching takes its tag off at the next edit.
+    let changed = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/autotagging/{rule_id}"),
+        Some(rule(
+            "Long",
+            "RuntimeSpecification",
+            json!([{"name": "min", "value": 150}, {"name": "max", "value": 200}]),
+            long_id,
+        )),
+    )
+    .await;
+    assert_eq!(changed.status, StatusCode::ACCEPTED, "{}", changed.body);
+    spec.check(
+        "put",
+        "/api/v3/autotagging/{id}",
+        changed.status,
+        &changed.body,
+    );
+    let mut movie = added.body.clone();
+    movie["monitored"] = json!(false);
+    let edited = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/movie/{movie_id}"),
+        Some(movie),
+    )
+    .await;
+    assert_eq!(edited.status, StatusCode::ACCEPTED, "{}", edited.body);
+    assert_eq!(edited.body["tags"], json!([crime_id]));
+
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/autotagging/{rule_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    let gone = send(&app, "GET", &format!("/api/v3/autotagging/{rule_id}"), None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

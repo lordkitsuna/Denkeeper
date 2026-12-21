@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE auto_tags SET name = $2, remove_tags_automatically = $3, specifications = $4\n         WHERE id = $1 AND library = $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Bool",
+        "Jsonb",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fc7e3fe663c9d73315d52e1678a09de82a683413313b707e2d24378f228db276"
+}

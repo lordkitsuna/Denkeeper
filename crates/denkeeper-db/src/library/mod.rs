@@ -17,8 +17,8 @@ mod tag;
 mod wanted;
 
 pub use auto_tag::{
-    AutoTagRow, NewAutoTag, SaveAutoTagError, auto_tag, auto_tags, change_series_tags,
-    delete_auto_tag, insert_auto_tag, update_auto_tag,
+    AutoTagRow, NewAutoTag, SaveAutoTagError, auto_tag, auto_tags, auto_tags_in, change_movie_tags,
+    change_series_tags, delete_auto_tag, insert_auto_tag, update_auto_tag,
 };
 pub use calendar::{CalendarEntry, calendar_entries};
 pub use episode::{

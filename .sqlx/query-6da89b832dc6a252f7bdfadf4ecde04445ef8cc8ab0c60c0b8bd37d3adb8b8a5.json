@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO auto_tags (name, remove_tags_automatically, specifications)\n         VALUES ($1, $2, $3) RETURNING id",
+  "query": "INSERT INTO auto_tags (library, name, remove_tags_automatically, specifications)\n         VALUES ($4, $1, $2, $3) RETURNING id",
   "describe": {
     "columns": [
       {
@@ -19,12 +19,13 @@
       "Left": [
         "Text",
         "Bool",
-        "Jsonb"
+        "Jsonb",
+        "Text"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "d3ed7658a024e2aaae0a29652a70ef181951e34f03aae27d167ef0d5075c5bc5"
+  "hash": "6da89b832dc6a252f7bdfadf4ecde04445ef8cc8ab0c60c0b8bd37d3adb8b8a5"
 }

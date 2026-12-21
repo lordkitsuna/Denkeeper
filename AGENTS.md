@@ -95,8 +95,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     D149, D150).
   - `src/upstream_hash.rs`: upstream's `GetHashInt31` ids.
   - `src/auto_tagging/`: auto tagging (D122): `rules.rs` (upstream's
-    conditions, validators, `GetTagChanges`), `apply.rs` (the rules on
-    stored series, after refreshes and edits), `countries.rs` (ISO
+    conditions, validators, `GetTagChanges`; Radarr's for the movies'
+    rules, D173), `apply.rs` (the rules on stored series and movies,
+    after adds, refreshes and edits), `countries.rs` (ISO
     3166-1 alpha-2 to alpha-3).
   - `src/lifecycle.rs`: the stop switch the API's shutdown and restart flip
     (D59).
@@ -314,7 +315,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `media_cover_routes.rs` (`/mediacover`; D67; Radarr's, D147),
     `backup_routes.rs` (`/system/backup`, restore; D60, D61),
     `custom_filter_routes.rs` (`/customfilter`; D110; Radarr's, D172),
-    `auto_tagging_routes.rs` (`/autotagging`; D122),
+    `auto_tagging_routes.rs` (`/autotagging`; D122; Radarr's, D173),
     `tag_routes.rs` (tags and their
     usage),
     `blocklist_routes.rs`, `custom_format_routes.rs`, `format_scores.rs`

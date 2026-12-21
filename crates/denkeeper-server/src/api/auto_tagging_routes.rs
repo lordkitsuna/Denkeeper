@@ -1,4 +1,5 @@
-//! `/api/v5/autotagging` (upstream's v5 `AutoTaggingController`; D122).
+//! `/api/v5/autotagging` (upstream's v5 `AutoTaggingController`; D122)
+//! and Radarr's `/api/v3/autotagging` over the movies' rules (D173).
 
 use axum::Json;
 use axum::body::Bytes;
@@ -10,26 +11,27 @@ use denkeeper_api::{
     SelectOptionResource, ValidationFailure,
 };
 use denkeeper_db::library::{self, AutoTagRow, NewAutoTag, SaveAutoTagError};
+use denkeeper_profiles::Library;
 use serde_json::{Map, Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::series_edit::read_body;
-use crate::auto_tagging::rules::{IMPLEMENTATIONS, StoredCondition, fields_of};
+use crate::auto_tagging::rules::{StoredCondition, fields_of, implementations};
 
 /// One condition in upstream's schema shape.
-fn schema_of(condition: &StoredCondition) -> AutoTaggingSpecificationSchema {
-    let implementation_name = IMPLEMENTATIONS
+fn schema_of(library: Library, condition: &StoredCondition) -> AutoTaggingSpecificationSchema {
+    let implementation_name = implementations(library)
         .iter()
         .find(|(implementation, _)| *implementation == condition.implementation)
         .map_or("", |(_, name)| name);
-    let fields = fields_of(&condition.implementation)
+    let fields = fields_of(library, &condition.implementation)
         .into_iter()
         .map(|shape| FieldResource {
             order: shape.order,
             name: shape.name.to_owned(),
             label: shape.label.to_owned(),
-            unit: None,
+            unit: shape.unit.map(str::to_owned),
             help_text: None,
             help_text_warning: None,
             help_link: None,
@@ -70,7 +72,7 @@ fn schema_of(condition: &StoredCondition) -> AutoTaggingSpecificationSchema {
     }
 }
 
-fn resource(row: &AutoTagRow) -> AutoTaggingResource {
+fn resource(library: Library, row: &AutoTagRow) -> AutoTaggingResource {
     let conditions: Vec<StoredCondition> =
         serde_json::from_value(row.specifications.clone()).unwrap_or_default();
     AutoTaggingResource {
@@ -78,17 +80,34 @@ fn resource(row: &AutoTagRow) -> AutoTaggingResource {
         name: row.name.clone(),
         remove_tags_automatically: row.remove_tags_automatically,
         tags: row.tags.clone(),
-        specifications: conditions.iter().map(schema_of).collect(),
+        specifications: conditions
+            .iter()
+            .map(|condition| schema_of(library, condition))
+            .collect(),
     }
 }
 
-/// Every rule, by id.
+/// The shows' rules, by id.
 pub async fn list(State(api): State<ApiState>) -> Result<Json<Vec<AutoTaggingResource>>, ApiError> {
+    list_in(&api, Library::Series).await
+}
+
+/// Radarr's: the movies' rules, by id.
+pub async fn list_v3(
+    State(api): State<ApiState>,
+) -> Result<Json<Vec<AutoTaggingResource>>, ApiError> {
+    list_in(&api, Library::Movies).await
+}
+
+async fn list_in(
+    api: &ApiState,
+    library: Library,
+) -> Result<Json<Vec<AutoTaggingResource>>, ApiError> {
     Ok(Json(
-        library::auto_tags(&api.pool)
+        library::auto_tags_in(&api.pool, library)
             .await?
             .iter()
-            .map(resource)
+            .map(|row| resource(library, row))
             .collect(),
     ))
 }
@@ -97,22 +116,49 @@ pub async fn get(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
 ) -> Result<Json<AutoTaggingResource>, ApiError> {
-    library::auto_tag(&api.pool, id)
+    get_in(&api, Library::Series, id).await
+}
+
+pub async fn get_v3(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<AutoTaggingResource>, ApiError> {
+    get_in(&api, Library::Movies, id).await
+}
+
+async fn get_in(
+    api: &ApiState,
+    library: Library,
+    id: i32,
+) -> Result<Json<AutoTaggingResource>, ApiError> {
+    library::auto_tag(&api.pool, library, id)
         .await?
-        .map(|row| Json(resource(&row)))
+        .map(|row| Json(resource(library, &row)))
         .ok_or(ApiError::NotFound)
 }
 
 /// Every condition, empty, as upstream's `GetTemplates`.
 pub async fn schema() -> Json<Vec<AutoTaggingSpecificationSchema>> {
+    schema_in(Library::Series)
+}
+
+/// Radarr's conditions.
+pub async fn schema_v3() -> Json<Vec<AutoTaggingSpecificationSchema>> {
+    schema_in(Library::Movies)
+}
+
+fn schema_in(library: Library) -> Json<Vec<AutoTaggingSpecificationSchema>> {
     Json(
-        IMPLEMENTATIONS
+        implementations(library)
             .iter()
             .map(|(implementation, _)| {
-                schema_of(&StoredCondition {
-                    implementation: (*implementation).to_owned(),
-                    ..StoredCondition::default()
-                })
+                schema_of(
+                    library,
+                    &StoredCondition {
+                        implementation: (*implementation).to_owned(),
+                        ..StoredCondition::default()
+                    },
+                )
             })
             .collect(),
     )
@@ -129,6 +175,7 @@ fn failure(
 
 /// A checked rule: its name, tags and conditions as stored.
 struct ValidRule {
+    library: Library,
     name: String,
     tags: Vec<i32>,
     specifications: Value,
@@ -137,6 +184,7 @@ struct ValidRule {
 /// Upstream's shared validators, then each condition's.
 async fn valid_rule(
     api: &ApiState,
+    library: Library,
     request: &AutoTaggingRequest,
     id: i32,
 ) -> Result<ValidRule, ApiError> {
@@ -149,7 +197,7 @@ async fn valid_rule(
             "'Name' must not be empty.",
             json!(request.name),
         ));
-    } else if library::auto_tags(&api.pool)
+    } else if library::auto_tags_in(&api.pool, library)
         .await?
         .iter()
         .any(|row| row.name == name && row.id != id)
@@ -208,7 +256,7 @@ async fn valid_rule(
                 .map(|field| (field.name.clone(), field.value.clone()))
                 .collect::<Map<_, _>>(),
         };
-        let found = condition.failures();
+        let found = condition.failures(library);
         if !found.is_empty() {
             return Err(ApiError::Validation(
                 found
@@ -217,9 +265,10 @@ async fn valid_rule(
                     .collect(),
             ));
         }
-        conditions.push(condition.normalized());
+        conditions.push(condition.normalized(library));
     }
     Ok(ValidRule {
+        library,
         name,
         tags,
         specifications: serde_json::to_value(conditions).unwrap_or(Value::Null),
@@ -246,6 +295,7 @@ fn save_error(error: SaveAutoTagError, rule: &ValidRule) -> ApiError {
 
 fn new_rule<'a>(rule: &'a ValidRule, request: &AutoTaggingRequest) -> NewAutoTag<'a> {
     NewAutoTag {
+        library: rule.library,
         name: &rule.name,
         remove_tags_automatically: request.remove_tags_automatically,
         tags: &rule.tags,
@@ -259,19 +309,41 @@ pub async fn create(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let request: AutoTaggingRequest = read_body(&headers, &body, "auto tagging")?;
-    let rule = valid_rule(&api, &request, 0).await?;
+    create_in(&api, Library::Series, &headers, &body).await
+}
+
+/// Radarr's: a movies' rule, its v3 `Location`.
+pub async fn create_v3(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    create_in(&api, Library::Movies, &headers, &body).await
+}
+
+async fn create_in(
+    api: &ApiState,
+    library: Library,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Result<Response, ApiError> {
+    let request: AutoTaggingRequest = read_body(headers, body, "auto tagging")?;
+    let rule = valid_rule(api, library, &request, 0).await?;
     let id = library::insert_auto_tag(&api.pool, new_rule(&rule, &request))
         .await
         .map_err(|error| save_error(error, &rule))?;
-    let stored = library::auto_tag(&api.pool, id)
+    let stored = library::auto_tag(&api.pool, library, id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let location = format!("{}/api/v5/autotagging/{id}", api.url_base);
+    let version = match library {
+        Library::Series => "v5",
+        Library::Movies => "v3",
+    };
+    let location = format!("{}/api/{version}/autotagging/{id}", api.url_base);
     Ok((
         StatusCode::CREATED,
         [(header::LOCATION, location)],
-        Json(resource(&stored)),
+        Json(resource(library, &stored)),
     )
         .into_response())
 }
@@ -283,18 +355,38 @@ pub async fn update(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let request: AutoTaggingRequest = read_body(&headers, &body, "auto tagging")?;
-    let rule = valid_rule(&api, &request, id).await?;
+    update_in(&api, Library::Series, id, &headers, &body).await
+}
+
+/// Radarr's: a movies' rule.
+pub async fn update_v3(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    update_in(&api, Library::Movies, id, &headers, &body).await
+}
+
+async fn update_in(
+    api: &ApiState,
+    library: Library,
+    id: i32,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Result<Response, ApiError> {
+    let request: AutoTaggingRequest = read_body(headers, body, "auto tagging")?;
+    let rule = valid_rule(api, library, &request, id).await?;
     if !library::update_auto_tag(&api.pool, id, new_rule(&rule, &request))
         .await
         .map_err(|error| save_error(error, &rule))?
     {
         return Err(ApiError::NotFound);
     }
-    let stored = library::auto_tag(&api.pool, id)
+    let stored = library::auto_tag(&api.pool, library, id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok((StatusCode::ACCEPTED, Json(resource(&stored))).into_response())
+    Ok((StatusCode::ACCEPTED, Json(resource(library, &stored))).into_response())
 }
 
 /// 204, also for an unknown id.
@@ -302,6 +394,15 @@ pub async fn delete(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
 ) -> Result<StatusCode, ApiError> {
-    library::delete_auto_tag(&api.pool, id).await?;
+    library::delete_auto_tag(&api.pool, Library::Series, id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Radarr's: 200, also for an unknown id.
+pub async fn delete_v3(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<StatusCode, ApiError> {
+    library::delete_auto_tag(&api.pool, Library::Movies, id).await?;
+    Ok(StatusCode::OK)
 }

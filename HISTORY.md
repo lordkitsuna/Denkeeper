@@ -2182,3 +2182,13 @@ movie or path twice) before adding any, then adds them as `POST
 /api/v3/movie/{id}/folder`: the folder name by the naming settings.
 `/api/v3/customfilter`: the shared filters, v3 Location, 200 on delete.
 Test: api_v3 `radarrs_import_parse_folder_and_filters`.
+
+## 2026-12-21: 17i5b8d, auto tagging for movies
+D173. Migration 76: `auto_tags.library`, names unique per library.
+`rules.rs` takes the library: Radarr's conditions (Keyword, Runtime,
+Studio beside the shared ones; its statuses, languages, `movieTag`),
+`TagFacts` for series and movies. `apply_movie_auto_tags` runs after a
+movie is added, edited (alone or in bulk) and refreshed (not a new
+movie's first refresh). `/api/v3/autotagging` (+ `/schema`, `/{id}`)
+over the movies' rules; v5 serves the shows' only. Tests: unit
+`movie_conditions_are_radarrs`, api_v3 `movie_auto_tagging_has_radarrs_rules`.

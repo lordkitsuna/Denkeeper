@@ -1,12 +1,15 @@
 //! Upstream's auto tagging rules (D122): `AutoTaggingService.GetTagChanges`,
 //! `SpecificationMatchesGroup` and the conditions under
 //! `NzbDrone.Core/AutoTagging/Specifications`, with their validators and
-//! field definitions.
+//! field definitions; Radarr's for the movies' rules (D173).
 
 use std::collections::BTreeSet;
 
 use denkeeper_db::library::{AutoTagRow, SeriesStatus, SeriesType, SeriesView};
+use denkeeper_db::movies::MovieRow;
 use denkeeper_parser::language::Language;
+use denkeeper_parser::movie_language::MovieLanguage;
+use denkeeper_profiles::Library;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -29,6 +32,31 @@ pub const IMPLEMENTATIONS: [(&str, &str); 11] = [
     ("SeriesTypeSpecification", "Series Type"),
 ];
 
+/// Radarr's conditions in its schema's order: `Order` 1, then Genre and
+/// Keyword's 2.
+pub const MOVIE_IMPLEMENTATIONS: [(&str, &str); 11] = [
+    ("MonitoredSpecification", "Monitored"),
+    ("OriginalLanguageSpecification", "Original Language"),
+    ("QualityProfileSpecification", "Quality Profile"),
+    ("RootFolderSpecification", "Root Folder"),
+    ("RuntimeSpecification", "Runtime"),
+    ("StatusSpecification", "Status"),
+    ("StudioSpecification", "Studio"),
+    ("TagSpecification", "Tag"),
+    ("YearSpecification", "Year"),
+    ("GenreSpecification", "Genre"),
+    ("KeywordSpecification", "Keyword"),
+];
+
+/// A library's conditions, `(implementation, implementation name)`.
+#[must_use]
+pub fn implementations(library: Library) -> &'static [(&'static str, &'static str)] {
+    match library {
+        Library::Series => &IMPLEMENTATIONS,
+        Library::Movies => &MOVIE_IMPLEMENTATIONS,
+    }
+}
+
 /// A condition as stored and as the API's fields carry it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -45,14 +73,17 @@ pub struct StoredCondition {
 #[derive(Debug, Clone, PartialEq)]
 enum Test {
     Genre(Vec<String>),
+    Keyword(Vec<String>),
     Monitored,
     Network(Vec<String>),
     OriginalCountry(Vec<String>),
     OriginalLanguage(i32),
     QualityProfile(i32),
     RootFolder(String),
+    Runtime { min: i32, max: i32 },
     SeriesType(i32),
     Status(i32),
+    Studio(Vec<String>),
     Tag(i32),
     Year { min: i32, max: i32 },
 }
@@ -65,6 +96,8 @@ pub struct FieldShape {
     /// Upstream's `FieldType` in camelCase: `tag`, `select`,
     /// `qualityProfile`, `rootFolder`, `seriesTag`, `number`.
     pub kind: &'static str,
+    /// Radarr's `Unit` (Runtime's `minutes`).
+    pub unit: Option<&'static str>,
     /// `(value, name, order)`.
     pub options: Vec<(i32, String, i32)>,
     /// What a new condition's field holds (`null` for lists and text).
@@ -77,6 +110,7 @@ fn field(order: i32, name: &'static str, label: &'static str, kind: &'static str
         name,
         label,
         kind,
+        unit: None,
         options: Vec::new(),
         default: match kind {
             "tag" | "rootFolder" => Value::Null,
@@ -85,10 +119,13 @@ fn field(order: i32, name: &'static str, label: &'static str, kind: &'static str
     }
 }
 
-/// The fields of a condition by its implementation; empty for Monitored
-/// and unknown ones.
+/// The fields of a condition by its library and implementation; empty
+/// for Monitored and unknown ones.
 #[must_use]
-pub fn fields_of(implementation: &str) -> Vec<FieldShape> {
+pub fn fields_of(library: Library, implementation: &str) -> Vec<FieldShape> {
+    if library == Library::Movies {
+        return movie_fields_of(implementation);
+    }
     match implementation {
         "GenreSpecification" => vec![field(1, "value", "Genre(s)", "tag")],
         "NetworkSpecification" => vec![field(1, "value", "Network(s)", "tag")],
@@ -129,6 +166,56 @@ pub fn fields_of(implementation: &str) -> Vec<FieldShape> {
             field(1, "min", "Minimum Year", "number"),
             field(2, "max", "Maximum Year", "number"),
         ],
+        _ => Vec::new(),
+    }
+}
+
+/// Radarr's fields: its own conditions, its languages, statuses and
+/// `movieTag`; the others as Sonarr's.
+fn movie_fields_of(implementation: &str) -> Vec<FieldShape> {
+    match implementation {
+        "KeywordSpecification" => vec![field(1, "value", "Keyword(s)", "tag")],
+        "StudioSpecification" => vec![field(1, "value", "Studio(s)", "tag")],
+        "RuntimeSpecification" => vec![
+            FieldShape {
+                unit: Some("minutes"),
+                ..field(1, "min", "Minimum Runtime", "number")
+            },
+            FieldShape {
+                unit: Some("minutes"),
+                ..field(2, "max", "Maximum Runtime", "number")
+            },
+        ],
+        "OriginalLanguageSpecification" => {
+            // Radarr's `OriginalLanguageFieldConverter` over its languages.
+            let mut languages: Vec<MovieLanguage> = MovieLanguage::ALL
+                .into_iter()
+                .filter(|l| l.id >= 0)
+                .collect();
+            languages.sort_by(|a, b| (a.id > 0).cmp(&(b.id > 0)).then(a.name.cmp(b.name)));
+            vec![FieldShape {
+                options: languages
+                    .iter()
+                    .map(|language| (language.id, language.name.to_owned(), 0))
+                    .collect(),
+                ..field(1, "value", "Language", "select")
+            }]
+        }
+        "StatusSpecification" => vec![FieldShape {
+            options: enum_options(&[
+                (-1, "Deleted"),
+                (0, "TBA"),
+                (1, "Announced"),
+                (2, "InCinemas"),
+                (3, "Released"),
+            ]),
+            ..field(1, "status", "Status", "select")
+        }],
+        "TagSpecification" => vec![field(1, "value", "Tag", "movieTag")],
+        "GenreSpecification"
+        | "QualityProfileSpecification"
+        | "RootFolderSpecification"
+        | "YearSpecification" => fields_of(Library::Series, implementation),
         _ => Vec::new(),
     }
 }
@@ -175,9 +262,21 @@ pub type Failure = (&'static str, String);
 
 impl StoredCondition {
     /// The condition read and checked by its validator. `Err` holds
-    /// upstream's failures, or an unknown implementation's.
-    fn test(&self) -> Result<Test, Vec<Failure>> {
+    /// upstream's failures, or an implementation the library lacks.
+    fn test(&self, library: Library) -> Result<Test, Vec<Failure>> {
         let value = self.fields.get("value");
+        if !implementations(library)
+            .iter()
+            .any(|(implementation, _)| *implementation == self.implementation)
+        {
+            return Err(vec![(
+                "Implementation",
+                format!(
+                    "{} is not a valid specification implementation",
+                    self.implementation
+                ),
+            )]);
+        }
         let not_empty = |items: Vec<String>| {
             if items.is_empty() {
                 Err(vec![("Value", "'Value' must not be empty.".to_owned())])
@@ -197,6 +296,41 @@ impl StoredCondition {
         };
         Ok(match self.implementation.as_str() {
             "GenreSpecification" => Test::Genre(not_empty(strings(value))?),
+            "KeywordSpecification" => Test::Keyword(not_empty(strings(value))?),
+            "StudioSpecification" => Test::Studio(not_empty(strings(value))?),
+            "RuntimeSpecification" => {
+                let min = int(self.fields.get("min"));
+                let max = int(self.fields.get("max"));
+                let mut failures = Vec::new();
+                if min < 0 {
+                    failures.push((
+                        "Min",
+                        "'Min' must be greater than or equal to '0'.".to_owned(),
+                    ));
+                }
+                if max == 0 {
+                    failures.push(("Max", "'Max' must not be empty.".to_owned()));
+                } else if max < min {
+                    failures.push((
+                        "Max",
+                        format!("'Max' must be greater than or equal to '{min}'."),
+                    ));
+                }
+                if !failures.is_empty() {
+                    return Err(failures);
+                }
+                Test::Runtime { min, max }
+            }
+            "StatusSpecification" if library == Library::Movies => {
+                let status = int(self.fields.get("status"));
+                if !(-1..=3).contains(&status) {
+                    return Err(vec![(
+                        "Status",
+                        format!("Invalid status type condition value: {status}"),
+                    )]);
+                }
+                Test::Status(status)
+            }
             "MonitoredSpecification" => Test::Monitored,
             "NetworkSpecification" => Test::Network(not_empty(strings(value))?),
             "OriginalCountrySpecification" => {
@@ -274,15 +408,15 @@ impl StoredCondition {
 
     /// Upstream's validator for this condition; the failures, if any.
     #[must_use]
-    pub fn failures(&self) -> Vec<Failure> {
-        self.test().err().unwrap_or_default()
+    pub fn failures(&self, library: Library) -> Vec<Failure> {
+        self.test(library).err().unwrap_or_default()
     }
 
     /// The fields upstream keeps: those of the implementation, each as
     /// sent or its default.
     #[must_use]
-    pub fn normalized(&self) -> Self {
-        let fields = fields_of(&self.implementation)
+    pub fn normalized(&self, library: Library) -> Self {
+        let fields = fields_of(library, &self.implementation)
             .into_iter()
             .map(|shape| {
                 let sent = self.fields.get(shape.name);
@@ -304,10 +438,16 @@ impl StoredCondition {
     }
 }
 
-/// What a series offers the conditions (upstream's `Series` fields).
+/// What a series or movie offers the conditions (upstream's `Series`
+/// fields, Radarr's `Movie` fields).
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct SeriesFacts {
+pub struct TagFacts {
     pub genres: Vec<String>,
+    /// A movie's TMDB keywords.
+    pub keywords: Vec<String>,
+    pub studio: Option<String>,
+    /// A movie's minutes.
+    pub runtime: i32,
     pub network: Option<String>,
     /// Alpha-3, upper case: TMDB's alpha-2 code mapped.
     pub original_country: Option<&'static str>,
@@ -317,18 +457,22 @@ pub struct SeriesFacts {
     pub root_folder: String,
     /// Upstream's `SeriesTypes` value.
     pub series_type: i32,
-    /// Upstream's `SeriesStatusType` value.
+    /// Upstream's `SeriesStatusType` value, Radarr's `MovieStatusType`
+    /// for a movie.
     pub status: i32,
     pub tags: Vec<i32>,
     pub year: i32,
     pub monitored: bool,
 }
 
-impl SeriesFacts {
+impl TagFacts {
     #[must_use]
     pub fn of(view: &SeriesView) -> Self {
         Self {
             genres: view.genres.clone(),
+            keywords: Vec::new(),
+            studio: None,
+            runtime: 0,
             network: view.network.clone(),
             original_country: view.original_country.as_deref().and_then(countries::alpha3),
             original_language: original_language(view.original_language.as_deref()).id,
@@ -350,6 +494,34 @@ impl SeriesFacts {
             monitored: view.monitored,
         }
     }
+
+    /// A movie's facts; `root_folder` is Radarr's `GetBestRootFolderPath`
+    /// and `original_language` its language id.
+    #[must_use]
+    pub fn of_movie(row: &MovieRow, root_folder: String, original_language: i32) -> Self {
+        Self {
+            genres: row.genres.clone(),
+            keywords: row.keywords.clone(),
+            studio: row.studio.clone(),
+            runtime: row.runtime,
+            network: None,
+            original_country: None,
+            original_language,
+            quality_profile_id: row.quality_profile_id,
+            root_folder,
+            series_type: 0,
+            status: match row.status.as_str() {
+                "deleted" => -1,
+                "announced" => 1,
+                "inCinemas" => 2,
+                "released" => 3,
+                _ => 0,
+            },
+            tags: row.tags.clone(),
+            year: row.year,
+            monitored: row.monitored,
+        }
+    }
 }
 
 fn path_equals(a: &str, b: &str) -> bool {
@@ -358,13 +530,22 @@ fn path_equals(a: &str, b: &str) -> bool {
 }
 
 impl Test {
-    fn matches(&self, series: &SeriesFacts) -> bool {
+    fn matches(&self, series: &TagFacts) -> bool {
         let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
         match self {
             Self::Genre(genres) => series
                 .genres
                 .iter()
                 .any(|genre| genres.iter().any(|wanted| same(wanted, genre))),
+            Self::Keyword(keywords) => series
+                .keywords
+                .iter()
+                .any(|keyword| keywords.iter().any(|wanted| same(wanted, keyword))),
+            Self::Studio(studios) => series
+                .studio
+                .as_deref()
+                .is_some_and(|studio| studios.iter().any(|wanted| same(wanted, studio))),
+            Self::Runtime { min, max } => series.runtime >= *min && series.runtime <= *max,
             Self::Monitored => series.monitored,
             Self::Network(networks) => series
                 .network
@@ -396,12 +577,17 @@ impl AutoTagRule {
     /// `None` when a stored condition no longer reads (never saved so).
     #[must_use]
     pub fn read(row: &AutoTagRow) -> Option<Self> {
+        let library = if row.library == "movies" {
+            Library::Movies
+        } else {
+            Library::Series
+        };
         let stored: Vec<StoredCondition> =
             serde_json::from_value(row.specifications.clone()).ok()?;
         let conditions = stored
             .iter()
             .map(|condition| {
-                condition.test().ok().map(|test| {
+                condition.test(library).ok().map(|test| {
                     (
                         condition.implementation.clone(),
                         condition.negate,
@@ -420,7 +606,7 @@ impl AutoTagRule {
 
     /// Upstream's `SpecificationMatchesGroup.DidMatch` for every kind of
     /// condition: within a kind, no required one fails and one matches.
-    fn matches(&self, series: &SeriesFacts) -> bool {
+    fn matches(&self, series: &TagFacts) -> bool {
         let kinds: BTreeSet<&str> = self
             .conditions
             .iter()
@@ -445,7 +631,7 @@ impl AutoTagRule {
 /// series yet) and to remove (a rule that doesn't match and removes its
 /// tags automatically). A tag in both is added (upstream removes first).
 #[must_use]
-pub fn tag_changes(rules: &[AutoTagRule], series: &SeriesFacts) -> (Vec<i32>, Vec<i32>) {
+pub fn tag_changes(rules: &[AutoTagRule], series: &TagFacts) -> (Vec<i32>, Vec<i32>) {
     let mut add = BTreeSet::new();
     let mut remove = BTreeSet::new();
     for rule in rules {
@@ -476,6 +662,7 @@ mod tests {
     fn rule(conditions: &[StoredCondition], tags: &[i32], remove: bool) -> AutoTagRule {
         AutoTagRule::read(&AutoTagRow {
             id: 1,
+            library: "series".to_owned(),
             name: "r".to_owned(),
             remove_tags_automatically: remove,
             tags: tags.to_vec(),
@@ -484,9 +671,12 @@ mod tests {
         .unwrap()
     }
 
-    fn drama() -> SeriesFacts {
-        SeriesFacts {
+    fn drama() -> TagFacts {
+        TagFacts {
             genres: vec!["Drama".to_owned(), "Crime".to_owned()],
+            keywords: Vec::new(),
+            studio: None,
+            runtime: 0,
             network: Some("HBO".to_owned()),
             original_country: countries::alpha3("US"),
             original_language: 1,
@@ -591,8 +781,100 @@ mod tests {
     }
 
     #[test]
+    fn movie_conditions_are_radarrs() {
+        let movie = TagFacts {
+            keywords: vec!["heist".to_owned(), "Las Vegas".to_owned()],
+            studio: Some("Fictional Pictures".to_owned()),
+            runtime: 118,
+            status: 3,
+            ..TagFacts::default()
+        };
+        let matches = |c: StoredCondition| {
+            AutoTagRule::read(&AutoTagRow {
+                id: 1,
+                library: "movies".to_owned(),
+                name: "r".to_owned(),
+                remove_tags_automatically: false,
+                tags: vec![1],
+                specifications: serde_json::to_value([c]).unwrap(),
+            })
+            .unwrap()
+            .matches(&movie)
+        };
+        assert!(matches(condition(
+            "KeywordSpecification",
+            json!({"value": ["LAS VEGAS"]})
+        )));
+        assert!(!matches(condition(
+            "KeywordSpecification",
+            json!({"value": ["vegas"]})
+        )));
+        assert!(matches(condition(
+            "StudioSpecification",
+            json!({"value": ["fictional pictures"]})
+        )));
+        assert!(matches(condition(
+            "RuntimeSpecification",
+            json!({"min": 90, "max": 120})
+        )));
+        assert!(!matches(condition(
+            "RuntimeSpecification",
+            json!({"min": 120, "max": 180})
+        )));
+        assert!(matches(condition(
+            "StatusSpecification",
+            json!({"status": 3})
+        )));
+
+        let movies = |c: StoredCondition| c.failures(Library::Movies);
+        assert_eq!(
+            movies(condition(
+                "RuntimeSpecification",
+                json!({"min": 60, "max": 0})
+            )),
+            [("Max", "'Max' must not be empty.".to_owned())]
+        );
+        assert_eq!(
+            movies(condition(
+                "RuntimeSpecification",
+                json!({"min": 60, "max": 30})
+            )),
+            [(
+                "Max",
+                "'Max' must be greater than or equal to '60'.".to_owned()
+            )]
+        );
+        assert_eq!(
+            movies(condition("StatusSpecification", json!({"status": 4}))),
+            [(
+                "Status",
+                "Invalid status type condition value: 4".to_owned()
+            )]
+        );
+        assert_eq!(
+            movies(condition("NetworkSpecification", json!({"value": ["HBO"]}))),
+            [(
+                "Implementation",
+                "NetworkSpecification is not a valid specification implementation".to_owned()
+            )],
+            "Sonarr's conditions aren't Radarr's"
+        );
+        assert_eq!(
+            condition("KeywordSpecification", json!({"value": ["x"]})).failures(Library::Series)[0]
+                .0,
+            "Implementation"
+        );
+        let runtime = fields_of(Library::Movies, "RuntimeSpecification");
+        assert_eq!(runtime[0].unit, Some("minutes"));
+        assert_eq!(
+            fields_of(Library::Movies, "TagSpecification")[0].kind,
+            "movieTag"
+        );
+    }
+
+    #[test]
     fn validators_say_what_upstreams_do() {
-        let failures = |c: StoredCondition| c.failures();
+        let failures = |c: StoredCondition| c.failures(Library::Series);
         assert_eq!(
             failures(condition("GenreSpecification", json!({}))),
             vec![("Value", "'Value' must not be empty.".to_owned())]
@@ -636,12 +918,12 @@ mod tests {
             json!({"value": ["Drama", 3], "extra": true}),
         );
         assert_eq!(
-            Value::Object(sent.normalized().fields),
+            Value::Object(sent.normalized(Library::Series).fields),
             json!({"value": ["Drama", "3"]})
         );
         let year = condition("YearSpecification", json!({"min": "1990"}));
         assert_eq!(
-            Value::Object(year.normalized().fields),
+            Value::Object(year.normalized(Library::Series).fields),
             json!({"min": 1990, "max": 0})
         );
     }
