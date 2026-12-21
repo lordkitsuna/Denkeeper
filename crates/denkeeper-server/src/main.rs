@@ -389,6 +389,21 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
             database.pool().clone(),
             api_key.expose().len(),
         );
+        // MusicBrainz needs no key (D177); a client that can't be set up
+        // leaves music unrefreshed, as TMDB's absence does the rest.
+        let musicbrainz = match denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient::new()
+        {
+            Ok(client) => Some(Arc::new(client)),
+            Err(error) => {
+                tracing::warn!(%error, "MusicBrainz: client not set up; no music metadata");
+                None
+            }
+        };
+        denkeeper_server::music_artists::register(
+            &mut registry,
+            database.pool().clone(),
+            musicbrainz.clone(),
+        );
         let registry = Arc::new(registry);
         let lifecycle = Lifecycle::new(stop_tx.clone());
         let state = AppState {
@@ -400,6 +415,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
                 registry: registry.clone(),
                 url_base: config.server.url_base.as_str().into(),
                 tmdb,
+                musicbrainz,
                 releases: Arc::default(),
                 log_files,
                 lifecycle: lifecycle.clone(),

@@ -7,19 +7,26 @@
 // in-test allowance doesn't reach helper functions outside `#[test]`.
 #![allow(clippy::unwrap_used)]
 
+// The fake MusicBrainz lives with the metadata crate's tests.
+#[path = "../../denkeeper-metadata/tests/support/music_brainz.rs"]
+mod music_brainz;
+
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::{self, Body};
 use axum::http::{Request, StatusCode, header};
 use denkeeper_db::Secret;
 use denkeeper_db::commands::Registry;
+use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_server::api::ApiState;
 use denkeeper_server::app_state::AppState;
 use denkeeper_server::config::Config;
 use denkeeper_server::lifecycle::Lifecycle;
 use denkeeper_server::ping::FixedHealth;
 use denkeeper_server::ui::ui_state::UiState;
+use music_brainz::FakeMusicBrainz;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -30,6 +37,12 @@ const KEY: &str = "0123456789abcdef0123456789abcdef";
 /// Lidarr's spec.
 const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/system/status"),
+    ("get", "/api/v1/artist"),
+    ("post", "/api/v1/artist"),
+    ("get", "/api/v1/artist/lookup"),
+    ("get", "/api/v1/artist/{id}"),
+    ("put", "/api/v1/artist/{id}"),
+    ("delete", "/api/v1/artist/{id}"),
     ("get", "/api/v1/command"),
     ("post", "/api/v1/command"),
     ("get", "/api/v1/command/{id}"),
@@ -143,6 +156,12 @@ fn to_json_schema(value: &mut Value) {
 }
 
 fn app(pool: PgPool) -> Router {
+    app_with(pool, None)
+}
+
+fn app_with(pool: PgPool, musicbrainz: Option<Arc<MusicBrainzClient>>) -> Router {
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(&mut registry, pool.clone(), musicbrainz.clone());
     let config = Config::from_sources(None, |_| None).unwrap();
     denkeeper_server::app::router(
         &config.server,
@@ -152,9 +171,10 @@ fn app(pool: PgPool) -> Router {
             api: ApiState {
                 api_key: Arc::new(Secret::new(KEY.to_owned())),
                 pool,
-                registry: Arc::new(Registry::new()),
+                registry: Arc::new(registry),
                 url_base: "".into(),
                 tmdb: None,
+                musicbrainz,
                 releases: Arc::default(),
                 log_files: None,
                 lifecycle: Lifecycle::default(),
@@ -462,4 +482,289 @@ async fn music_root_folders_carry_lidarrs_settings(pool: PgPool) {
     );
     let removed = send(&app, "DELETE", &format!("/api/v1/tag/{tag}"), None).await;
     assert_eq!(removed.status, StatusCode::OK);
+}
+
+/// A made-up artist; nothing here is real MusicBrainz data.
+const ARTIST: &str = "11111111-2222-3333-4444-555555555555";
+
+fn serve_artist(fake: &FakeMusicBrainz) {
+    fake.serve(
+        &format!("/artist/{ARTIST}?inc=aliases+genres+ratings+url-rels"),
+        json!({"id": ARTIST, "name": "Made Up Band", "sort-name": "Band, Made Up",
+               "disambiguation": "UK", "type": "Group", "life-span": {"ended": false},
+               "genres": [{"name": "rock", "count": 2}], "rating": {"value": 4.0, "votes-count": 3},
+               "relations": [{"type": "official homepage", "url": {"resource": "https://band.invalid/"}}]}),
+    );
+    fake.serve(
+        "/artist?limit=25&query=made up band",
+        json!({"artists": [{"id": ARTIST, "name": "Made Up Band", "score": 100}]}),
+    );
+    fake.serve(
+        &format!("/release-group?artist={ARTIST}&inc=artist-credits&limit=100&offset=0"),
+        json!({"release-group-count": 3, "release-groups": [
+            {"id": "a1", "title": "First", "primary-type": "Album", "first-release-date": "2001"},
+            {"id": "a2", "title": "A Single", "primary-type": "Single", "first-release-date": "2003"},
+            {"id": "a3", "title": "Second", "primary-type": "Album", "first-release-date": "2005-06"}
+        ]}),
+    );
+    for (group, release) in [("a1", "b1"), ("a3", "b3")] {
+        fake.serve(
+            &format!("/release?inc=media+recordings+artist-credits+labels&limit=100&offset=0&release-group={group}"),
+            json!({"release-count": 1, "releases": [{"id": release, "title": "Release",
+                   "status": "Official", "media": [{"position": 1, "format": "CD", "tracks": [
+                       {"id": format!("{release}-t1"), "number": "1", "title": "One", "position": 1,
+                        "length": 1000, "recording": {"id": format!("{release}-r1")}},
+                       {"id": format!("{release}-t2"), "number": "2", "title": "Two", "position": 2,
+                        "length": 1000, "recording": {"id": format!("{release}-r2")}}
+                   ]}]}]}),
+        );
+    }
+}
+
+fn command(name: &str, body: Value) -> denkeeper_db::commands::Command {
+    use denkeeper_db::commands::{Command, CommandResult, Priority, Status, Trigger};
+    Command {
+        id: 1,
+        name: name.to_owned(),
+        body,
+        priority: Priority::Normal,
+        trigger: Trigger::Manual,
+        status: Status::Started,
+        result: CommandResult::Unknown,
+        message: None,
+        exception: None,
+        requires_disk_access: false,
+        is_exclusive: false,
+        is_long_running: true,
+        send_updates_to_client: true,
+        update_scheduled_task: false,
+        client_user_agent: None,
+        queued_at: chrono::Utc::now(),
+        started_at: None,
+        ended_at: None,
+        state_changed_at: chrono::Utc::now(),
+        attempts: 1,
+        max_attempts: 1,
+        suppress_messages: false,
+    }
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) {
+    let spec = Spec::load();
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(&mut registry, pool.clone(), Some(client.clone()));
+    let app = app_with(pool.clone(), Some(client));
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    let folder = send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    assert_eq!(folder.status, StatusCode::CREATED);
+
+    let found = send(
+        &app,
+        "GET",
+        "/api/v1/artist/lookup?term=Made%20Up%20Band",
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v1/artist/lookup", found.status, &found.body);
+    assert_eq!(found.body[0]["artistName"], "Made Up Band");
+    assert_eq!(found.body[0]["folder"], "Made Up Band");
+    assert_eq!(found.body[0]["id"], 0);
+
+    let refused = send(&app, "POST", "/api/v1/artist", Some(json!({}))).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let fields: Vec<&str> = refused
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["propertyName"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            "QualityProfileId",
+            "MetadataProfileId",
+            "Path",
+            "ArtistName",
+            "ForeignArtistId"
+        ]
+    );
+
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata, "monitored": true,
+            "monitorNewItems": "new",
+            "addOptions": {"monitor": "latest", "searchForMissingAlbums": false},
+        })),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    spec.check("post", "/api/v1/artist", added.status, &added.body);
+    let id = added.body["id"].as_i64().unwrap();
+    assert_eq!(
+        added.location.as_deref(),
+        Some(format!("/api/v1/artist/{id}").as_str())
+    );
+    assert_eq!(added.body["path"], format!("{root}/Made Up Band"));
+    assert_eq!(added.body["sortName"], "made up band");
+    assert_eq!(added.body["cleanName"], "madeupband");
+    assert_eq!(added.body["rootFolderPath"], root);
+    assert_eq!(added.body["links"][0]["name"], "official homepage");
+    let queued: Vec<Value> =
+        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'RefreshArtist'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(queued, [json!({"artistIds": [id], "isNewArtist": true})]);
+
+    let again = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(
+            json!({"artistName": "Made Up Band", "foreignArtistId": ARTIST,
+                    "rootFolderPath": root, "qualityProfileId": quality,
+                    "metadataProfileId": metadata}),
+        ),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST);
+    assert_eq!(again.body[0]["errorCode"], "ArtistExistsValidator");
+
+    let refreshed = registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command("RefreshArtist", queued[0].clone()))
+        .await
+        .unwrap();
+    assert_eq!(refreshed.as_deref(), Some("Refreshed 1 artists"));
+    let got = send(&app, "GET", &format!("/api/v1/artist/{id}"), None).await;
+    spec.check("get", "/api/v1/artist/{id}", got.status, &got.body);
+    assert_eq!(
+        got.body["statistics"]["albumCount"], 2,
+        "the single isn't wanted"
+    );
+    assert_eq!(got.body["statistics"]["totalTrackCount"], 4);
+    assert_eq!(
+        got.body["statistics"]["trackCount"], 2,
+        "only the latest is monitored"
+    );
+    assert!(
+        got.body.get("addOptions").is_none(),
+        "the add options are done"
+    );
+    let monitored: Vec<String> =
+        sqlx::query_scalar("SELECT foreign_album_id FROM albums WHERE monitored ORDER BY 1")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(monitored, ["a3"], "addOptions.monitor = latest");
+
+    let listed = send(&app, "GET", &format!("/api/v1/artist?mbId={ARTIST}"), None).await;
+    spec.check("get", "/api/v1/artist", listed.status, &listed.body);
+    assert_eq!(listed.body.as_array().unwrap().len(), 1);
+    let none = send(
+        &app,
+        "GET",
+        "/api/v1/artist?mbId=99999999-2222-3333-4444-555555555555",
+        None,
+    )
+    .await;
+    assert_eq!(none.body, json!([]));
+    let found = send(
+        &app,
+        "GET",
+        "/api/v1/artist/lookup?term=Made%20Up%20Band",
+        None,
+    )
+    .await;
+    assert_eq!(found.body[0]["id"], id, "the library's artist");
+
+    let tag = send(&app, "POST", "/api/v1/tag", Some(json!({"label": "rock"})))
+        .await
+        .body["id"]
+        .clone();
+    let mut edit = got.body.clone();
+    edit["monitored"] = json!(false);
+    edit["path"] = json!(format!("{root}/Elsewhere"));
+    edit["tags"] = json!([tag]);
+    edit["monitorNewItems"] = json!("none");
+    let edited = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/artist/{id}"),
+        Some(edit.clone()),
+    )
+    .await;
+    assert_eq!(edited.status, StatusCode::ACCEPTED, "{}", edited.body);
+    spec.check("put", "/api/v1/artist/{id}", edited.status, &edited.body);
+    assert_eq!(
+        (
+            &edited.body["monitored"],
+            &edited.body["path"],
+            &edited.body["tags"],
+            &edited.body["monitorNewItems"]
+        ),
+        (
+            &json!(false),
+            &json!(format!("{root}/Elsewhere")),
+            &json!([tag]),
+            &json!("none")
+        )
+    );
+    let details = send(&app, "GET", "/api/v1/tag/detail", None).await;
+    assert_eq!(details.body[0]["artistIds"], json!([id]));
+    edit["qualityProfileId"] = json!(99);
+    edit["path"] = json!(root);
+    let bad = send(&app, "PUT", &format!("/api/v1/artist/{id}"), Some(edit)).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    let codes: Vec<&str> = bad
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorCode"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        ["QualityProfileExistsValidator", "RootFolderValidator"]
+    );
+
+    let deleted = send(&app, "DELETE", &format!("/api/v1/artist/{id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert_eq!(
+        send(&app, "GET", &format!("/api/v1/artist/{id}"), None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let albums: i64 = sqlx::query_scalar("SELECT count(*) FROM albums")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(albums, 0, "its albums go with it");
 }

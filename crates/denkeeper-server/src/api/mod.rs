@@ -1,10 +1,12 @@
-//! `/api`: Sonarr API v5 routes (docs/DECISIONS.md D2, D11, D12), and
-//! Radarr API v3 routes for movies (D98, D101).
+//! `/api`: Sonarr API v5 routes (docs/DECISIONS.md D2, D11, D12),
+//! Radarr API v3 routes for movies (D98, D101) and Lidarr API v1 routes
+//! for music (D177).
 
 mod api_error;
 mod api_info;
 mod api_key;
 mod api_state;
+mod artist_routes;
 mod auto_tagging_routes;
 pub(crate) mod backup_routes;
 mod blocklist_routes;

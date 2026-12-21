@@ -1,0 +1,533 @@
+//! Lidarr's `/api/v1/artist` (D177): artists listed, read, looked up on
+//! MusicBrainz, added with Lidarr's `ArtistController` rules, edited and
+//! deleted. Ported from Lidarr's `ArtistController`,
+//! `ArtistLookupController` and `ArtistResource` (GPLv3, Copyright Team
+//! Lidarr).
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use chrono::SecondsFormat;
+use denkeeper_db::commands::{Priority, Trigger};
+use denkeeper_db::library;
+use denkeeper_db::music::{self, ArtistEdit, ArtistView};
+use denkeeper_metadata::musicbrainz::mb_client::{MusicBrainzClient, MusicBrainzError};
+use denkeeper_metadata::{MusicArtist, search_artists};
+use denkeeper_parser::music_title::{clean_artist_name, normalize_artist_title};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::api::api_error::ApiError;
+use crate::api::api_state::ApiState;
+use crate::api::query::Query;
+use crate::api::series_add::{Failures, blank, text_value};
+use crate::api::series_edit::read_body;
+use crate::music_artists::{
+    self, ArtistAddChoices, ArtistAddError, ArtistFolder, all_root_paths, artist_folder,
+    artist_path_failure, artist_paths,
+};
+use crate::{disk, naming};
+
+/// The fields of an `ArtistResource` body that are read.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ArtistRequest {
+    artist_name: Option<String>,
+    foreign_artist_id: Option<String>,
+    path: Option<String>,
+    root_folder_path: Option<String>,
+    quality_profile_id: Option<i32>,
+    metadata_profile_id: Option<i32>,
+    monitored: Option<bool>,
+    monitor_new_items: Option<String>,
+    tags: Option<Vec<i32>>,
+    add_options: Option<Value>,
+}
+
+fn musicbrainz(api: &ApiState) -> Result<&MusicBrainzClient, ApiError> {
+    api.musicbrainz
+        .as_deref()
+        .ok_or_else(|| ApiError::Unavailable("MusicBrainz client not set up".to_owned()))
+}
+
+fn timestamp(time: chrono::DateTime<chrono::Utc>) -> String {
+    time.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+/// Lidarr's `GetBestRootFolderPath`: the music root folder holding the
+/// path, the longest when nested, else the path's parent.
+fn root_folder_path(path: &str, roots: &[String]) -> String {
+    roots
+        .iter()
+        .filter(|root| disk::is_parent_path(root, path))
+        .max_by_key(|root| root.len())
+        .cloned()
+        .unwrap_or_else(|| {
+            path.rsplit_once('/')
+                .map_or_else(String::new, |(parent, _)| parent.to_owned())
+        })
+}
+
+fn ratings(rating: Option<f32>, votes: i32) -> Value {
+    json!({"votes": votes, "value": rating.unwrap_or(0.0)})
+}
+
+/// A library artist as Lidarr's `ArtistResource`; null fields left out.
+fn resource(artist: &ArtistView, roots: &[String]) -> Value {
+    let mut resource = json!({
+        "id": artist.id,
+        "status": artist.status,
+        "ended": artist.status == "ended",
+        "artistName": artist.name,
+        "foreignArtistId": artist.foreign_artist_id,
+        "tadbId": 0,
+        "discogsId": 0,
+        "disambiguation": artist.disambiguation,
+        "links": artist.links,
+        "images": [],
+        "members": [],
+        "path": artist.path,
+        "qualityProfileId": artist.quality_profile_id,
+        "metadataProfileId": artist.metadata_profile_id,
+        "monitored": artist.monitored,
+        "monitorNewItems": artist.monitor_new_items,
+        "rootFolderPath": root_folder_path(&artist.path, roots),
+        "folder": artist.path.rsplit('/').next().unwrap_or_default(),
+        "genres": artist.genres,
+        "cleanName": artist.clean_name,
+        "sortName": artist.sort_name,
+        "tags": artist.tags,
+        "added": timestamp(artist.added),
+        "ratings": ratings(artist.rating, artist.rating_votes),
+        "statistics": {
+            "albumCount": artist.album_count,
+            "trackFileCount": 0,
+            "trackCount": artist.track_count,
+            "totalTrackCount": artist.total_track_count,
+            "sizeOnDisk": 0,
+            // Track files over track count; no files yet.
+            "percentOfTracks": 0.0,
+        },
+    });
+    if let Some(artist_type) = &artist.artist_type {
+        resource["artistType"] = json!(artist_type);
+    }
+    if let Some(options) = &artist.add_options {
+        resource["addOptions"] = options.clone();
+    }
+    resource
+}
+
+/// A MusicBrainz artist not in the library, as Lidarr's lookup shows it:
+/// a new `Artist`'s resource with the folder it would get.
+fn lookup_resource(artist: &MusicArtist) -> Value {
+    let mut resource = json!({
+        "id": 0,
+        "status": if artist.ended { "ended" } else { "continuing" },
+        "ended": artist.ended,
+        "artistName": artist.name,
+        "foreignArtistId": artist.foreign_artist_id,
+        "tadbId": 0,
+        "discogsId": 0,
+        "disambiguation": artist.disambiguation,
+        "links": artist.links.iter().map(|(name, url)| json!({"url": url, "name": name})).collect::<Vec<_>>(),
+        "images": [],
+        "members": [],
+        "qualityProfileId": 0,
+        "metadataProfileId": 0,
+        "monitored": false,
+        "monitorNewItems": "all",
+        "folder": artist_folder(&artist.name),
+        "genres": artist.genres,
+        "cleanName": clean_artist_name(&artist.name),
+        "sortName": normalize_artist_title(&artist.name),
+        "tags": [],
+        "added": "0001-01-01T00:00:00Z",
+        "ratings": json!({"votes": artist.rating_votes, "value": artist.rating.unwrap_or(0.0)}),
+    });
+    if let Some(artist_type) = &artist.artist_type {
+        resource["artistType"] = json!(artist_type);
+    }
+    resource
+}
+
+async fn music_roots(api: &ApiState) -> Result<Vec<String>, ApiError> {
+    Ok(music::music_root_folders(&api.pool)
+        .await?
+        .into_iter()
+        .map(|root| root.path)
+        .collect())
+}
+
+async fn artist_resource(api: &ApiState, id: i32) -> Result<Value, ApiError> {
+    let roots = music_roots(api).await?;
+    music::artist_views(&api.pool, Some(id))
+        .await?
+        .first()
+        .map(|artist| resource(artist, &roots))
+        .ok_or(ApiError::NotFound)
+}
+
+/// `GET /api/v1/artist`: every artist, or the one with `mbId`.
+pub async fn list(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let roots = music_roots(&api).await?;
+    let only = match query.text("mbId").map(str::trim) {
+        Some(mbid) if !mbid.is_empty() => {
+            match music::artist_id_by_foreign(&api.pool, &mbid.to_lowercase()).await? {
+                Some(id) => Some(id),
+                None => return Ok(Json(Vec::new())),
+            }
+        }
+        _ => None,
+    };
+    Ok(Json(
+        music::artist_views(&api.pool, only)
+            .await?
+            .iter()
+            .map(|artist| resource(artist, &roots))
+            .collect(),
+    ))
+}
+
+pub async fn get(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<Value>, ApiError> {
+    Ok(Json(artist_resource(&api, id).await?))
+}
+
+/// `GET /api/v1/artist/lookup?term=`: MusicBrainz's artists, the
+/// library's own resource for those already added (Lidarr's
+/// `MapSearchResult`).
+pub async fn lookup(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let term = query.text("term").unwrap_or_default();
+    let found = search_artists(musicbrainz(&api)?, term)
+        .await
+        .map_err(|error| ApiError::Unavailable(format!("MusicBrainz search failed: {error}")))?;
+    let roots = music_roots(&api).await?;
+    let library = music::artist_views(&api.pool, None).await?;
+    Ok(Json(
+        found
+            .iter()
+            .map(|artist| {
+                library
+                    .iter()
+                    .find(|known| known.foreign_artist_id == artist.foreign_artist_id)
+                    .map_or_else(|| lookup_resource(artist), |known| resource(known, &roots))
+            })
+            .collect(),
+    ))
+}
+
+/// The profile rules both POST and PUT apply: `ValidId`, then the
+/// `…ExistsValidator`s.
+async fn check_profiles(
+    api: &ApiState,
+    request: &ArtistRequest,
+    failures: &mut Failures,
+) -> Result<(), ApiError> {
+    let quality = request.quality_profile_id.unwrap_or(0);
+    let metadata = request.metadata_profile_id.unwrap_or(0);
+    let qualities = music::music_quality_profiles(&api.pool).await?;
+    let metadatas = music::music_metadata_profiles(&api.pool).await?;
+    for (field, display, value, known, code, message) in [
+        (
+            "QualityProfileId",
+            "Quality Profile Id",
+            quality,
+            qualities.iter().any(|profile| profile.id == quality),
+            "QualityProfileExistsValidator",
+            "Quality Profile does not exist",
+        ),
+        (
+            "MetadataProfileId",
+            "Metadata Profile Id",
+            metadata,
+            metadatas.iter().any(|profile| profile.id == metadata),
+            "MetadataProfileExistsValidator",
+            "Metadata profile does not exist",
+        ),
+    ] {
+        if value <= 0 {
+            failures.add(
+                field,
+                "GreaterThanValidator",
+                format!("'{display}' must be greater than '0'."),
+                json!(value),
+            );
+        } else if !known {
+            failures.add(field, code, message.to_owned(), json!(value));
+        }
+    }
+    Ok(())
+}
+
+async fn check_tags(api: &ApiState, tags: &[i32]) -> Result<(), ApiError> {
+    let known: Vec<i32> = library::tags(&api.pool)
+        .await?
+        .iter()
+        .map(|tag| tag.id)
+        .collect();
+    if let Some(unknown) = tags.iter().find(|tag| !known.contains(tag)) {
+        return Err(ApiError::BadRequest(format!(
+            "Tag {unknown} does not exist"
+        )));
+    }
+    Ok(())
+}
+
+/// Lidarr's `NewItemMonitorTypes`, `all` when unknown (the enum's
+/// default).
+fn monitor_new_items(text: Option<&str>) -> String {
+    ["all", "none", "new"]
+        .into_iter()
+        .find(|option| text.is_some_and(|text| option.eq_ignore_ascii_case(text)))
+        .unwrap_or("all")
+        .to_owned()
+}
+
+/// `POST /api/v1/artist`: 201 with the artist, by Lidarr's rules; its
+/// refresh is queued with it.
+pub async fn create(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let request: ArtistRequest = read_body(&headers, &body, "artist")?;
+    let roots = all_root_paths(&api.pool).await?;
+    let artists = artist_paths(&api.pool).await?;
+    let music_roots = music_roots(&api).await?;
+    let mut failures = Failures::default();
+    check_profiles(&api, &request, &mut failures).await?;
+    let path = request.path.as_deref();
+    let root = request.root_folder_path.as_deref();
+    if !blank(path) {
+        if let Some((code, message)) =
+            artist_path_failure(path.unwrap_or_default(), &roots, &artists, None)
+        {
+            failures.add("Path", code, message, text_value(path));
+        }
+    } else if blank(root) {
+        failures.add(
+            "Path",
+            "PathValidator",
+            format!("Invalid Path: '{}'", path.unwrap_or_default()),
+            text_value(path),
+        );
+    } else {
+        let raw = root.unwrap_or_default();
+        if !disk::is_valid_path(raw) {
+            failures.add(
+                "RootFolderPath",
+                "PathValidator",
+                format!("Invalid Path: '{raw}'"),
+                text_value(root),
+            );
+        } else if !music_roots.contains(&disk::clean_path(raw)) {
+            failures.add(
+                "RootFolderPath",
+                "RootFolderExistsValidator",
+                format!("Root folder '{raw}' does not exist"),
+                text_value(root),
+            );
+        } else if let Some(name) = request
+            .artist_name
+            .as_deref()
+            .filter(|n| !n.trim().is_empty())
+        {
+            let folder = artist_folder(name);
+            let clean = disk::clean_path(raw);
+            let root_name = clean.rsplit('/').next().unwrap_or_default();
+            if naming::root_folder_is_series_folder(root_name, &folder) {
+                failures.add(
+                    "RootFolderPath",
+                    "ArtistFolderAsRootFolderValidator",
+                    format!("Root folder path '{raw}' contains artist folder '{folder}'"),
+                    text_value(root),
+                );
+            }
+        }
+    }
+    if blank(request.artist_name.as_deref()) {
+        failures.empty(
+            "ArtistName",
+            "Artist Name",
+            text_value(request.artist_name.as_deref()),
+        );
+    }
+    let foreign = request
+        .foreign_artist_id
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    if foreign.is_empty() {
+        failures.empty(
+            "ForeignArtistId",
+            "Foreign Artist Id",
+            text_value(request.foreign_artist_id.as_deref()),
+        );
+    } else if music::artist_id_by_foreign(&api.pool, &foreign)
+        .await?
+        .is_some()
+    {
+        failures.add(
+            "ForeignArtistId",
+            "ArtistExistsValidator",
+            "This artist has already been added.".to_owned(),
+            json!(foreign),
+        );
+    }
+    failures.into_result()?;
+    let tags = request.tags.clone().unwrap_or_default();
+    check_tags(&api, &tags).await?;
+    let choices = ArtistAddChoices {
+        folder: match path.filter(|path| !path.trim().is_empty()) {
+            Some(path) => ArtistFolder::Path(path.to_owned()),
+            None => ArtistFolder::Root(root.unwrap_or_default().to_owned()),
+        },
+        monitored: request.monitored.unwrap_or(true),
+        monitor_new_items: monitor_new_items(request.monitor_new_items.as_deref()),
+        quality_profile_id: request.quality_profile_id.unwrap_or(0),
+        metadata_profile_id: request.metadata_profile_id.unwrap_or(0),
+        tags,
+        add_options: request.add_options.clone(),
+    };
+    let refresh = api
+        .registry
+        .new_command(
+            "RefreshArtist",
+            Value::Null,
+            Priority::Normal,
+            Trigger::Unspecified,
+        )
+        .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
+    let id =
+        match music_artists::add_artist(&api.pool, musicbrainz(&api)?, &foreign, &choices, refresh)
+            .await
+        {
+            Ok(id) => id,
+            Err(ArtistAddError::Exists) => {
+                return Err(ApiError::Validation(vec![
+                    denkeeper_api::ValidationFailure::rule(
+                        "ForeignArtistId",
+                        "ArtistExistsValidator",
+                        "This artist has already been added.".to_owned(),
+                        json!(foreign),
+                    ),
+                ]));
+            }
+            Err(ArtistAddError::NotFound) => {
+                return Err(ApiError::Validation(vec![
+                    denkeeper_api::ValidationFailure::rule(
+                        "MusicbrainzId",
+                        "ArtistNotFound",
+                        "An artist with this ID was not found".to_owned(),
+                        json!(foreign),
+                    ),
+                ]));
+            }
+            Err(error @ ArtistAddError::MusicBrainz(MusicBrainzError::Setup(_))) => {
+                return Err(ApiError::Internal(error.to_string()));
+            }
+            Err(error @ ArtistAddError::MusicBrainz(_)) => {
+                return Err(ApiError::Unavailable(error.to_string()));
+            }
+            Err(ArtistAddError::Path(code, message, built)) => {
+                return Err(ApiError::Validation(vec![
+                    denkeeper_api::ValidationFailure::rule("Path", code, message, json!(built)),
+                ]));
+            }
+            Err(ArtistAddError::Database(error)) => return Err(error.into()),
+        };
+    let location = format!("{}/api/v1/artist/{id}", api.url_base);
+    Ok((
+        StatusCode::CREATED,
+        [(header::LOCATION, location)],
+        Json(artist_resource(&api, id).await?),
+    )
+        .into_response())
+}
+
+/// `PUT /api/v1/artist/{id}`: 202 with the artist. The path, monitoring,
+/// profiles and tags change; moving the folder's files with a new path
+/// comes with the music files (Lidarr queues `MoveArtist`).
+pub async fn update(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let request: ArtistRequest = read_body(&headers, &body, "artist")?;
+    let current = music::artist_views(&api.pool, Some(id))
+        .await?
+        .pop()
+        .ok_or(ApiError::NotFound)?;
+    let mut failures = Failures::default();
+    check_profiles(&api, &request, &mut failures).await?;
+    let path = request
+        .path
+        .clone()
+        .filter(|path| !path.trim().is_empty())
+        .unwrap_or_else(|| current.path.clone());
+    let roots = all_root_paths(&api.pool).await?;
+    let artists = artist_paths(&api.pool).await?;
+    if let Some((code, message)) = artist_path_failure(&path, &roots, &artists, Some(id)) {
+        failures.add("Path", code, message, json!(path));
+    }
+    failures.into_result()?;
+    let tags = request.tags.clone().unwrap_or_else(|| current.tags.clone());
+    check_tags(&api, &tags).await?;
+    let edit = ArtistEdit {
+        path: disk::clean_path(&path),
+        monitored: request.monitored.unwrap_or(current.monitored),
+        monitor_new_items: request.monitor_new_items.as_deref().map_or_else(
+            || current.monitor_new_items.clone(),
+            |text| monitor_new_items(Some(text)),
+        ),
+        quality_profile_id: request
+            .quality_profile_id
+            .unwrap_or(current.quality_profile_id),
+        metadata_profile_id: request
+            .metadata_profile_id
+            .unwrap_or(current.metadata_profile_id),
+        tags,
+    };
+    if !music::update_artist(&api.pool, id, &edit).await? {
+        return Err(ApiError::NotFound);
+    }
+    Ok((StatusCode::ACCEPTED, Json(artist_resource(&api, id).await?)).into_response())
+}
+
+/// `DELETE /api/v1/artist/{id}`: 200 whether or not it existed, as
+/// upstream; with `deleteFiles=true` its folder goes too (recycled as a
+/// deleted series' is). `addImportListExclusion` comes with the music
+/// lists.
+pub async fn delete(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    RawQuery(raw): RawQuery,
+) -> Result<StatusCode, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let delete_files = query.bool("deleteFiles", false)?;
+    if let Some(path) = music::delete_artist(&api.pool, id).await? {
+        tracing::info!(artist_id = id, delete_files, "artist deleted");
+        if delete_files {
+            let pool = api.pool.clone();
+            tokio::spawn(async move {
+                crate::import::series_folder::delete_series_folder(&pool, path).await;
+            });
+        }
+    }
+    Ok(StatusCode::OK)
+}

@@ -2358,3 +2358,16 @@ path, DELETE), `qualitydefinition`, `qualityprofile` and
 `openapi/lidarr-v1.json`; `tests/api_v1.rs` checks every response
 against it (201 and 202 against the 200 schema the spec lists).
 
+## 2026-12-21: 19b4b, artists in the API
+D177. `/api/v1/artist`: list (`mbId`), get, lookup on MusicBrainz, add
+with Lidarr's `ArtistController` rules and `AddArtistService` (folder,
+clean and sort names, the refresh queued in the add's transaction),
+edit (path, monitoring, profiles, tags), delete (albums with it, the
+folder with `deleteFiles`). `music_artists.rs`: the add,
+`RefreshArtist` (named artists, or all by `ShouldRefreshArtist`, daily
+on the scheduler) and the add options applied after the first refresh
+(`AlbumMonitoredService`). The MusicBrainz client joins `ApiState`.
+`denkeeper-parser`: Lidarr's `NormalizeTitle`. Tests: units for the
+monitoring options, paths and refresh rule; `api_v1`'s artist test
+against the fake MusicBrainz.
+

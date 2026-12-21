@@ -5,6 +5,7 @@ use std::sync::Arc;
 use denkeeper_db::Secret;
 use denkeeper_db::commands::Registry;
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::tmdb::TmdbClient;
 
 use crate::lifecycle::Lifecycle;
@@ -23,6 +24,9 @@ pub struct ApiState {
     /// For series lookup; `None` without a TMDB key, and lookups then fail
     /// with 503.
     pub tmdb: Option<Arc<TmdbClient>>,
+    /// For artist lookups and adds (D177); `None` in tests that don't
+    /// serve a fake MusicBrainz, and those requests then fail with 503.
+    pub musicbrainz: Option<Arc<MusicBrainzClient>>,
     /// Interactive search results, for grabbing.
     pub releases: Arc<ReleaseCache>,
     /// The log folder (D33); `None` when log files are off.

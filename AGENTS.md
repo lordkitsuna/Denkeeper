@@ -119,7 +119,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `RefreshMonitoredDownloads`, `RssSync` (both libraries, D140), the
     search commands (the movies' too),
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
-    `ImportSonarr`, `ImportRadarr` (D176), `CheckHealth`, `ImportListSync`, `MoveSeries`,
+    `ImportSonarr`, `ImportRadarr` (D176), `RefreshArtist` (D177,
+    registered by `music_artists.rs`), `CheckHealth`, `ImportListSync`, `MoveSeries`,
     `RenameFiles` and `ManualImport` (both libraries; D151),
     `DownloadedMoviesScan` (D151), `RenameMovie` (D143), `RescanMovie`
     (D144), `MoveMovie` (D145), `RefreshCollections` (D157),
@@ -134,6 +135,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/movie_import_lists.rs`: the movie list sync (fetch, TMDB
     matching, adds, the clean library; D161), run by `ImportListSync`
     beside the shows' (`import_lists/list_sync.rs`).
+  - `src/music_artists.rs`: adding an artist from MusicBrainz,
+    `RefreshArtist` with Lidarr's should-refresh rule, the add options
+    after the first refresh (D177).
   - `src/movie_adding.rs`: adding a movie from TMDB with the add
     choices, shared by `POST /api/v3/movie`, the collection sync
     (D158) and the Radarr import (without a notice; D176).
@@ -338,7 +342,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_routes.rs` and `radarr_routes.rs` (Radarr's `/api/v3`: movies,
     status, root folders, tags, qualities; D101),
     `lidarr_routes.rs` (Lidarr's `/api/v1`: status, commands, tags, music
-    root folders, qualities, metadata profiles; D177),
+    root folders, qualities, metadata profiles; D177), `artist_routes.rs`
+    (Lidarr's `/api/v1/artist`; D177),
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and
     grab; D134, D135), `movie_release_push.rs` (Radarr's push; D137),
     `movie_queue_routes.rs` (Radarr's queue; D138; removal and grabs,
@@ -432,7 +437,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `src/quality_parser.rs`, `src/language_parser.rs`: the parsers;
     `src/movie_language_parser.rs`: Radarr's language parser (D126);
     `src/music_quality.rs`: Lidarr's qualities (D177);
-    `src/music_title.rs`: Lidarr's `CleanArtistName`;
+    `src/music_title.rs`: Lidarr's `CleanArtistName` and `NormalizeTitle`;
     `src/movie_quality_parser.rs`: Radarr's quality parser (D106);
     `src/movie_title_parser.rs`: Radarr's title parser, clean titles,
     slugs, scene names; `src/movie_release_group_parser.rs`;

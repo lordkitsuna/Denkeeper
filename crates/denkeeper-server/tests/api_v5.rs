@@ -394,6 +394,7 @@ fn app_with(pool: PgPool, tmdb: Option<Arc<TmdbClient>>, lifecycle: Lifecycle) -
                 registry: Arc::new(registry),
                 url_base: "".into(),
                 tmdb,
+                musicbrainz: None,
                 releases: Arc::default(),
                 log_files: None,
                 lifecycle,

@@ -4331,4 +4331,25 @@ owner's choices:
   only 200 for POSTs and PUTs whose controllers answer 201 and 202;
   Denkeeper answers as the code does and the tests check those bodies
   against the 200 schema.
+- **Artists in the API (19b4b)**: `/api/v1/artist` lists, reads, looks
+  up (MusicBrainz's search, or `lidarr:`/`mbid:` ids; artists already
+  added come as the library's), adds, edits and deletes. Adding follows
+  `ArtistController`'s rules and `AddArtistService`: the folder is
+  Lidarr's default `{Artist Name}` under the root folder, then with the
+  disambiguation, then numbered, while another artist has it; the clean
+  name is `CleanArtistName`, the sort name Lidarr's `NormalizeTitle`;
+  `addOptions.monitor = none` adds the artist unmonitored; the
+  `RefreshArtist` for it is queued in the add's transaction. After an
+  artist's first refresh its add options set its albums' monitoring
+  (`AlbumMonitoredService`; with no track files yet every released
+  album counts as missing) and are cleared; the search they may ask for
+  comes with the music searches. A PUT with a new path stores it; moving
+  the files comes with music files (Lidarr queues `MoveArtist`).
+  Deleting removes the artist and its albums (its metadata stays for
+  tracks crediting it), the folder too with `deleteFiles`.
+  `RefreshArtist` takes `artistIds` (or the older `artistId`), else
+  refreshes every artist for a user and those `ShouldRefreshArtist`
+  picks on its daily schedule. The MusicBrainz client is in the
+  server's state; tests give it a fake or none (503). `nextAlbum` and
+  `lastAlbum` come with the album resources (19b4c).
 

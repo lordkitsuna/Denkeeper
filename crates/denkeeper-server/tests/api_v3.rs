@@ -381,6 +381,7 @@ fn app(pool: PgPool, tmdb: Option<Arc<TmdbClient>>) -> Router {
                 registry: Arc::new(registry),
                 url_base: "".into(),
                 tmdb,
+                musicbrainz: None,
                 releases: Arc::default(),
                 log_files: None,
                 lifecycle: Lifecycle::default(),

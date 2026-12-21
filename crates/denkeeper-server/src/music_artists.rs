@@ -1,0 +1,559 @@
+//! Artists added and refreshed (D177): Lidarr's `AddArtistService` (the
+//! folder, the clean and sort names, the refresh queued with the add),
+//! `RefreshArtistCommand` with `ShouldRefreshArtist`, and the add options
+//! applied after an artist's first refresh (`AlbumMonitoredService`).
+//! Ported from Lidarr (GPLv3, Copyright Team Lidarr).
+
+use std::sync::Arc;
+
+use chrono::{NaiveDate, Utc};
+use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, NewCommand, Registry};
+use denkeeper_db::library;
+use denkeeper_db::music::{self, ArtistView, NewArtist, StoredAlbum};
+use denkeeper_db::sqlx::{self, PgPool};
+use denkeeper_metadata::musicbrainz::mb_client::{MusicBrainzClient, MusicBrainzError};
+use denkeeper_metadata::{map_artist, metadata_input};
+use denkeeper_parser::music_title::{clean_artist_name, normalize_artist_title};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{disk, naming};
+
+/// Where a new artist's folder goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArtistFolder {
+    /// A path the caller has checked.
+    Path(String),
+    /// A root folder: the artist's name goes under it, and the path is
+    /// checked.
+    Root(String),
+}
+
+/// The user's settings for a new artist.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArtistAddChoices {
+    pub folder: ArtistFolder,
+    pub monitored: bool,
+    /// `all`, `none` or `new`.
+    pub monitor_new_items: String,
+    pub quality_profile_id: i32,
+    pub metadata_profile_id: i32,
+    pub tags: Vec<i32>,
+    /// Lidarr's `AddArtistOptions`, kept until the first refresh.
+    pub add_options: Option<Value>,
+}
+
+/// Why an artist wasn't added.
+#[derive(Debug, thiserror::Error)]
+pub enum ArtistAddError {
+    #[error("This artist has already been added.")]
+    Exists,
+    #[error("An artist with this ID was not found")]
+    NotFound,
+    #[error("MusicBrainz lookup failed: {0}")]
+    MusicBrainz(MusicBrainzError),
+    /// Upstream's validator name, its message and the path.
+    #[error("{1}")]
+    Path(&'static str, String, String),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// Lidarr's artist path rules (`ArtistController`'s shared ones): a valid
+/// path, not a root folder, not another artist's (`except` is the
+/// artist being edited), not above one, not a system folder.
+#[must_use]
+pub fn artist_path_failure(
+    raw: &str,
+    roots: &[String],
+    artists: &[(i32, String)],
+    except: Option<i32>,
+) -> Option<(&'static str, String)> {
+    if !disk::is_valid_path(raw) {
+        return Some(("PathValidator", format!("Invalid Path: '{raw}'")));
+    }
+    let path = disk::clean_path(raw);
+    if roots.contains(&path) {
+        return Some((
+            "RootFolderValidator",
+            format!("Path '{path}' is already configured as a root folder"),
+        ));
+    }
+    if artists
+        .iter()
+        .any(|(id, existing)| Some(*id) != except && *existing == path)
+    {
+        return Some((
+            "ArtistPathValidator",
+            format!("Path '{path}' is already configured for an existing artist"),
+        ));
+    }
+    if artists
+        .iter()
+        .any(|(_, existing)| disk::is_parent_path(&path, existing))
+    {
+        return Some((
+            "ArtistAncestorValidator",
+            format!("Path '{path}' is an ancestor of an existing artist"),
+        ));
+    }
+    if let Some((relation, folder)) = disk::system_folder(&path) {
+        return Some((
+            "SystemFolderValidator",
+            format!("Path '{path}' is {relation} system folder {folder}"),
+        ));
+    }
+    None
+}
+
+/// Every root folder of any library, cleaned.
+pub async fn all_root_paths(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    let mut roots: Vec<String> = music::music_root_folders(pool)
+        .await?
+        .into_iter()
+        .map(|root| root.path)
+        .collect();
+    roots.extend(
+        library::root_folders(pool)
+            .await?
+            .into_iter()
+            .map(|root| root.path),
+    );
+    roots.extend(
+        library::movie_root_folders(pool)
+            .await?
+            .into_iter()
+            .map(|root| root.path),
+    );
+    Ok(roots)
+}
+
+/// Every artist's id and cleaned path.
+pub async fn artist_paths(pool: &PgPool) -> Result<Vec<(i32, String)>, sqlx::Error> {
+    Ok(music::artist_views(pool, None)
+        .await?
+        .into_iter()
+        .map(|artist| (artist.id, disk::clean_path(&artist.path)))
+        .collect())
+}
+
+/// Lidarr's default artist folder (`{Artist Name}`), cleaned for the
+/// file system.
+#[must_use]
+pub fn artist_folder(name: &str) -> String {
+    naming::clean_file_name(name)
+}
+
+/// Lidarr's `SetPropertiesAndValidate` path: the folder under the root,
+/// then with the disambiguation, then numbered, while another artist has
+/// it.
+fn unique_path(base: &str, disambiguation: &str, taken: &[(i32, String)]) -> String {
+    let exists = |path: &str| taken.iter().any(|(_, existing)| existing == path);
+    let mut path = base.to_owned();
+    if !exists(&path) {
+        return path;
+    }
+    if !disambiguation.trim().is_empty() {
+        path = format!("{path} ({disambiguation})");
+    }
+    if exists(&path) {
+        let stem = path.clone();
+        let mut number = 1;
+        loop {
+            path = format!("{stem} ({number})");
+            if !exists(&path) {
+                break;
+            }
+            number += 1;
+        }
+    }
+    path
+}
+
+/// Lidarr's `AddArtist`: MusicBrainz's artist, the folder under a root
+/// folder, and in one transaction the artist stored and `refresh` queued
+/// for it (its body becomes the new artist's `RefreshArtist` arguments).
+/// The new id.
+///
+/// # Errors
+/// Already in the library, unknown to MusicBrainz, MusicBrainz failing,
+/// a path breaking upstream's rules, or the database's.
+pub async fn add_artist(
+    pool: &PgPool,
+    client: &MusicBrainzClient,
+    foreign_artist_id: &str,
+    choices: &ArtistAddChoices,
+    mut refresh: NewCommand,
+) -> Result<i32, ArtistAddError> {
+    if music::artist_id_by_foreign(pool, foreign_artist_id)
+        .await?
+        .is_some()
+    {
+        return Err(ArtistAddError::Exists);
+    }
+    let artist = match client.artist(foreign_artist_id).await {
+        Ok(artist) => map_artist(&artist),
+        Err(MusicBrainzError::NotFound(_)) => return Err(ArtistAddError::NotFound),
+        Err(error) => return Err(ArtistAddError::MusicBrainz(error)),
+    };
+    // MusicBrainz answers a merged id with the artist it went into.
+    if artist.foreign_artist_id != foreign_artist_id
+        && music::artist_id_by_foreign(pool, &artist.foreign_artist_id)
+            .await?
+            .is_some()
+    {
+        return Err(ArtistAddError::Exists);
+    }
+    let taken = artist_paths(pool).await?;
+    let path = match &choices.folder {
+        ArtistFolder::Path(path) => disk::clean_path(path),
+        ArtistFolder::Root(root) => {
+            let base = format!("{}/{}", disk::clean_path(root), artist_folder(&artist.name));
+            let built = unique_path(&base, &artist.disambiguation, &taken);
+            let roots = all_root_paths(pool).await?;
+            if let Some((code, message)) = artist_path_failure(&built, &roots, &taken, None) {
+                return Err(ArtistAddError::Path(code, message, built));
+            }
+            built
+        }
+    };
+    // Upstream: monitoring no albums adds the artist unmonitored.
+    let monitor_none = choices
+        .add_options
+        .as_ref()
+        .and_then(|options| options["monitor"].as_str())
+        .is_some_and(|monitor| monitor.eq_ignore_ascii_case("none"));
+    let new = NewArtist {
+        metadata: metadata_input(&artist),
+        clean_name: clean_artist_name(&artist.name),
+        sort_name: normalize_artist_title(&artist.name),
+        path,
+        monitored: choices.monitored && !monitor_none,
+        monitor_new_items: choices.monitor_new_items.clone(),
+        quality_profile_id: choices.quality_profile_id,
+        metadata_profile_id: choices.metadata_profile_id,
+        tags: choices.tags.clone(),
+        add_options: choices.add_options.clone(),
+    };
+    let mut transaction = pool.begin().await?;
+    let id = match music::insert_artist(&mut transaction, &new).await {
+        Ok(id) => id,
+        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+            return Err(ArtistAddError::Exists);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    refresh.body = json!({"artistIds": [id], "isNewArtist": true});
+    commands::push_in(&mut transaction, &refresh).await?;
+    transaction.commit().await?;
+    tracing::info!(artist_id = id, name = %artist.name, "artist added");
+    Ok(id)
+}
+
+/// Lidarr's `ShouldRefreshArtist`: never refreshed; over 30 days ago;
+/// not within 12 hours; continuing and over 2 days ago; or its newest
+/// album out within 30 days.
+#[must_use]
+pub fn should_refresh_artist(artist: &ArtistView, now: chrono::DateTime<Utc>) -> bool {
+    let Some(last) = artist.last_info_sync else {
+        return true;
+    };
+    if last < now - chrono::TimeDelta::days(30) {
+        return true;
+    }
+    if last >= now - chrono::TimeDelta::hours(12) {
+        return false;
+    }
+    if artist.status != "ended" && last < now - chrono::TimeDelta::days(2) {
+        return true;
+    }
+    artist
+        .newest_album
+        .is_some_and(|date| date > (now - chrono::TimeDelta::days(30)).date_naive())
+}
+
+/// Lidarr's `MonitoringOptions` as stored in `add_options`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct MonitoringOptions {
+    monitor: Option<String>,
+    albums_to_monitor: Vec<String>,
+}
+
+/// Lidarr's `SetAlbumMonitoredStatus` over the albums a new artist's
+/// first refresh brought: the albums named, or the `monitor` option.
+/// With no track files yet, every released album counts as missing.
+/// The albums to monitor and to unmonitor; `None` leaves them as the
+/// refresh set them.
+fn monitoring_changes(
+    options: &MonitoringOptions,
+    albums: &[StoredAlbum],
+    today: NaiveDate,
+) -> Option<(Vec<i32>, Vec<i32>)> {
+    let ids = |pick: &dyn Fn(&StoredAlbum) -> bool| -> Vec<i32> {
+        albums
+            .iter()
+            .filter(|album| pick(album))
+            .map(|album| album.id)
+            .collect()
+    };
+    if !options.albums_to_monitor.is_empty() {
+        let named =
+            |album: &StoredAlbum| options.albums_to_monitor.contains(&album.foreign_album_id);
+        return Some((ids(&named), ids(&|album| !named(album))));
+    }
+    let released = |album: &StoredAlbum| album.release_date.is_some_and(|date| date <= today);
+    // .NET orders a missing date first.
+    let first = albums
+        .iter()
+        .min_by_key(|album| album.release_date)
+        .map(|album| album.id);
+    let latest = albums
+        .iter()
+        .rev()
+        .max_by_key(|album| album.release_date)
+        .map(|album| album.id);
+    let only = |chosen: Option<i32>| {
+        Some((
+            chosen.into_iter().collect(),
+            ids(&|album| Some(album.id) != chosen),
+        ))
+    };
+    match options
+        .monitor
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("all") => Some((ids(&|_| true), Vec::new())),
+        Some("future" | "existing") => Some((Vec::new(), ids(&released))),
+        Some("missing") => Some((ids(&released), Vec::new())),
+        Some("latest") => only(latest),
+        Some("first") => only(first),
+        Some("none") => Some((Vec::new(), ids(&|_| true))),
+        _ => None,
+    }
+}
+
+/// The add options of an artist whose first refresh is done, then
+/// cleared (Lidarr's `ArtistScannedHandler`). The search they may ask
+/// for comes with the music searches.
+async fn finish_artist_add(pool: &PgPool, artist: &ArtistView) -> Result<(), sqlx::Error> {
+    let Some(stored) = &artist.add_options else {
+        return Ok(());
+    };
+    let options: MonitoringOptions = serde_json::from_value(stored.clone()).unwrap_or_default();
+    let albums = music::artist_albums(pool, artist.artist_metadata_id).await?;
+    if let Some((monitor, unmonitor)) =
+        monitoring_changes(&options, &albums, Utc::now().date_naive())
+    {
+        music::set_albums_monitored(pool, &monitor, true).await?;
+        music::set_albums_monitored(pool, &unmonitor, false).await?;
+    }
+    music::clear_artist_add_options(pool, artist.id).await
+}
+
+/// `RefreshArtistCommand`'s arguments, in any letter case.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RefreshArtistArguments {
+    #[serde(default)]
+    artist_ids: Vec<i32>,
+    /// Lidarr's older single `artistId`.
+    #[serde(default)]
+    artist_id: Option<i32>,
+}
+
+const NO_MUSICBRAINZ: &str = "MusicBrainz client not set up; artists can't be refreshed";
+
+/// Refreshes the artists named, or every artist: all for a user's
+/// refresh, those `ShouldRefreshArtist` picks for a scheduled one. One
+/// failing doesn't stop the others; the command fails at the end naming
+/// them.
+async fn refresh_artists(
+    pool: &PgPool,
+    client: Option<&MusicBrainzClient>,
+    command: &Command,
+) -> HandlerResult {
+    let Some(client) = client else {
+        return Err(CommandError::new(NO_MUSICBRAINZ.to_owned()));
+    };
+    let arguments =
+        denkeeper_api::case_insensitive::from_value::<RefreshArtistArguments>(command.body.clone())
+            .map_err(|error| {
+                CommandError::new(format!("Invalid RefreshArtist arguments: {error}"))
+            })?;
+    let mut ids = arguments.artist_ids;
+    ids.extend(arguments.artist_id.filter(|id| *id > 0));
+    let artists = music::artist_views(pool, None)
+        .await
+        .map_err(|error| CommandError::new(format!("Could not list artists: {error}")))?;
+    if ids.is_empty() {
+        let now = Utc::now();
+        ids = artists
+            .iter()
+            .filter(|artist| {
+                command.trigger == commands::Trigger::Manual || should_refresh_artist(artist, now)
+            })
+            .map(|artist| artist.id)
+            .collect();
+    }
+    let mut failures = Vec::new();
+    for id in &ids {
+        if let Err(error) = denkeeper_metadata::refresh_artist(pool, client, *id).await {
+            tracing::warn!(artist_id = id, %error, "artist refresh failed");
+            failures.push(format!("artist {id}: {error}"));
+            continue;
+        }
+        let refreshed = music::artist_views(pool, Some(*id)).await;
+        if let Ok(Some(artist)) = refreshed.map(|mut found| found.pop())
+            && let Err(error) = finish_artist_add(pool, &artist).await
+        {
+            tracing::warn!(artist_id = id, %error, "add options not applied");
+        }
+    }
+    if failures.is_empty() {
+        Ok(Some(format!("Refreshed {} artists", ids.len())))
+    } else {
+        Err(CommandError::new(format!(
+            "Refresh failed for {}",
+            failures.join("; ")
+        )))
+    }
+}
+
+/// Registers `RefreshArtist`, a long-running command as Lidarr's.
+pub fn register(registry: &mut Registry, pool: PgPool, client: Option<Arc<MusicBrainzClient>>) {
+    let flags = commands::CommandFlags {
+        is_long_running: true,
+        ..commands::CommandFlags::default()
+    };
+    registry.register("RefreshArtist", flags, move |command| {
+        let pool = pool.clone();
+        let client = client.clone();
+        async move { refresh_artists(&pool, client.as_deref(), &command).await }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn album(id: i32, date: Option<&str>) -> StoredAlbum {
+        StoredAlbum {
+            id,
+            foreign_album_id: format!("a{id}"),
+            monitored: true,
+            release_date: date.map(|text| text.parse().unwrap()),
+        }
+    }
+
+    #[test]
+    fn add_options_monitor_as_lidarrs() {
+        let today: NaiveDate = "2026-12-21".parse().unwrap();
+        let albums = [
+            album(1, Some("2001-01-01")),
+            album(2, None),
+            album(3, Some("2030-01-01")),
+            album(4, Some("2020-01-01")),
+        ];
+        let with = |monitor: &str| MonitoringOptions {
+            monitor: Some(monitor.to_owned()),
+            albums_to_monitor: Vec::new(),
+        };
+        let changes = |options: &MonitoringOptions| monitoring_changes(options, &albums, today);
+        assert_eq!(changes(&with("all")), Some((vec![1, 2, 3, 4], vec![])));
+        assert_eq!(changes(&with("future")), Some((vec![], vec![1, 4])));
+        assert_eq!(changes(&with("missing")), Some((vec![1, 4], vec![])));
+        assert_eq!(changes(&with("latest")), Some((vec![3], vec![1, 2, 4])));
+        assert_eq!(
+            changes(&with("first")),
+            Some((vec![2], vec![1, 3, 4])),
+            "an undated album sorts first"
+        );
+        assert_eq!(changes(&with("unknown")), None);
+        let named = MonitoringOptions {
+            monitor: Some("none".to_owned()),
+            albums_to_monitor: vec!["a4".to_owned()],
+        };
+        assert_eq!(changes(&named), Some((vec![4], vec![1, 2, 3])));
+    }
+
+    fn artist(days_ago: Option<i64>, status: &str, newest: Option<&str>) -> ArtistView {
+        let now = now();
+        ArtistView {
+            id: 1,
+            artist_metadata_id: 1,
+            foreign_artist_id: String::new(),
+            name: String::new(),
+            disambiguation: String::new(),
+            artist_type: None,
+            status: status.to_owned(),
+            genres: Vec::new(),
+            links: Value::Null,
+            rating: None,
+            rating_votes: 0,
+            clean_name: String::new(),
+            sort_name: String::new(),
+            path: String::new(),
+            monitored: true,
+            monitor_new_items: "all".to_owned(),
+            quality_profile_id: 1,
+            metadata_profile_id: 1,
+            added: now,
+            last_info_sync: days_ago.map(|days| now - chrono::TimeDelta::days(days)),
+            add_options: None,
+            tags: Vec::new(),
+            album_count: 0,
+            track_count: 0,
+            total_track_count: 0,
+            newest_album: newest.map(|text| text.parse().unwrap()),
+        }
+    }
+
+    fn now() -> chrono::DateTime<Utc> {
+        "2026-12-21T12:00:00Z".parse().unwrap()
+    }
+
+    #[test]
+    fn artists_refresh_by_lidarrs_rules() {
+        let now = now();
+        assert!(should_refresh_artist(&artist(None, "ended", None), now));
+        assert!(should_refresh_artist(&artist(Some(31), "ended", None), now));
+        assert!(!should_refresh_artist(
+            &artist(Some(0), "continuing", None),
+            now
+        ));
+        assert!(should_refresh_artist(
+            &artist(Some(3), "continuing", None),
+            now
+        ));
+        assert!(!should_refresh_artist(
+            &artist(Some(1), "continuing", None),
+            now
+        ));
+        assert!(!should_refresh_artist(
+            &artist(Some(10), "ended", Some("2020-01-01")),
+            now
+        ));
+        assert!(should_refresh_artist(
+            &artist(Some(10), "ended", Some("2026-12-10")),
+            now
+        ));
+    }
+
+    #[test]
+    fn taken_paths_get_the_disambiguation_then_a_number() {
+        let taken = [
+            (1, "/music/Band".to_owned()),
+            (2, "/music/Band (UK)".to_owned()),
+        ];
+        assert_eq!(unique_path("/music/Other", "UK", &taken), "/music/Other");
+        assert_eq!(unique_path("/music/Band", "", &taken), "/music/Band (1)");
+        assert_eq!(
+            unique_path("/music/Band", "UK", &taken),
+            "/music/Band (UK) (1)"
+        );
+        assert_eq!(unique_path("/music/Band", "US", &taken), "/music/Band (US)");
+    }
+}

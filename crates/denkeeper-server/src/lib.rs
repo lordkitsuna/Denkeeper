@@ -26,6 +26,7 @@ pub mod movie_adding;
 pub mod movie_collections;
 pub mod movie_import_lists;
 pub mod movie_search;
+pub mod music_artists;
 pub mod naming;
 pub mod naming_inputs;
 pub mod notifications;

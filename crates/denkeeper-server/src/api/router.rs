@@ -13,8 +13,8 @@ use crate::api::metadata_provider::{MetadataConsumers, MovieMetadataConsumers};
 use crate::api::movie_import_list_provider::MovieImportLists;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
-    api_info, api_key, auto_tagging_routes, backup_routes, blocklist_routes, calendar_feed,
-    calendar_routes, client_settings_routes, command_routes, custom_filter_routes,
+    api_info, api_key, artist_routes, auto_tagging_routes, backup_routes, blocklist_routes,
+    calendar_feed, calendar_routes, client_settings_routes, command_routes, custom_filter_routes,
     custom_format_routes, delay_profile_routes, episode_file_routes, episode_routes,
     filesystem_routes, general_settings_routes, health_routes, history_routes,
     import_list_exclusion_routes, import_list_settings_routes, language_routes, lidarr_routes,
@@ -73,6 +73,17 @@ fn provider_router<K: ProviderKind>(base: &str) -> Router<ApiState> {
 fn lidarr_router() -> Router<ApiState> {
     Router::new()
         .route("/api/v1/system/status", routing::get(lidarr_routes::status))
+        .route(
+            "/api/v1/artist",
+            routing::get(artist_routes::list).post(artist_routes::create),
+        )
+        .route("/api/v1/artist/lookup", routing::get(artist_routes::lookup))
+        .route(
+            "/api/v1/artist/{id}",
+            routing::get(artist_routes::get)
+                .put(artist_routes::update)
+                .delete(artist_routes::delete),
+        )
         .route(
             "/api/v1/command",
             routing::get(command_routes::list).post(lidarr_routes::create_command),

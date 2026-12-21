@@ -1,0 +1,303 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT a.id, a.artist_metadata_id, m.foreign_artist_id, m.name, m.disambiguation,\n               m.artist_type, m.status, m.genres, m.links, m.rating, m.rating_votes,\n               a.clean_name, a.sort_name, a.path, a.monitored, a.monitor_new_items,\n               a.quality_profile_id, a.metadata_profile_id, a.added, a.last_info_sync,\n               a.add_options,\n               array(SELECT tag_id FROM artist_tags t WHERE t.artist_id = a.id ORDER BY 1)\n                 AS \"tags!\",\n               COALESCE(s.album_count, 0) AS \"album_count!\",\n               COALESCE(s.track_count, 0) AS \"track_count!\",\n               COALESCE(s.total_track_count, 0) AS \"total_track_count!\",\n               (SELECT max(al.release_date) FROM albums al\n                WHERE al.artist_metadata_id = a.artist_metadata_id) AS newest_album\n        FROM artists a\n        JOIN artist_metadata m ON m.id = a.artist_metadata_id\n        LEFT JOIN LATERAL (\n            SELECT count(DISTINCT al.id) AS album_count,\n                   count(*) FILTER (WHERE al.monitored AND al.release_date <= current_date)\n                     AS track_count,\n                   count(*) AS total_track_count\n            FROM albums al\n            JOIN album_releases r ON r.album_id = al.id AND r.monitored\n            JOIN tracks t ON t.album_release_id = r.id\n            WHERE al.artist_metadata_id = a.artist_metadata_id\n        ) s ON true\n        WHERE $1::int4 IS NULL OR a.id = $1\n        ORDER BY a.sort_name, a.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "artist_metadata_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "artist_metadata_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "foreign_artist_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "foreign_artist_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "disambiguation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "disambiguation"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "artist_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "artist_type"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "genres",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "genres"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "links",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "links"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "rating",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "rating"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "rating_votes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "rating_votes"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "clean_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "clean_name"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "sort_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "sort_name"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "monitored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "monitored"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "monitor_new_items",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "monitor_new_items"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "quality_profile_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "quality_profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "metadata_profile_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "metadata_profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "added",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "added"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "last_info_sync",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "last_info_sync"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "add_options",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "add_options"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "tags!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 22,
+        "name": "album_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 23,
+        "name": "track_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 24,
+        "name": "total_track_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 25,
+        "name": "newest_album",
+        "type_info": "Date",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "ff0ccdfdd2d6bfa7ccb911242b0c5108809b91fd154c72c9dad249a91c8be755"
+}

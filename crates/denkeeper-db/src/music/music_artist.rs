@@ -237,7 +237,21 @@ pub async fn update_artist_metadata(
 /// A path or metadata already in the library breaks a unique rule.
 pub async fn add_artist(pool: &PgPool, artist: &NewArtist) -> Result<i32, sqlx::Error> {
     let mut transaction = pool.begin().await?;
-    let metadata_id = upsert_artist_metadata(&mut transaction, &artist.metadata).await?;
+    let id = insert_artist(&mut transaction, artist).await?;
+    transaction.commit().await?;
+    Ok(id)
+}
+
+/// [`add_artist`] inside the caller's transaction, so what goes with the
+/// add (its refresh) is written with it.
+///
+/// # Errors
+/// As [`add_artist`].
+pub async fn insert_artist(
+    connection: &mut PgConnection,
+    artist: &NewArtist,
+) -> Result<i32, sqlx::Error> {
+    let metadata_id = upsert_artist_metadata(&mut *connection, &artist.metadata).await?;
     let id = sqlx::query_scalar!(
         r#"
         INSERT INTO artists (artist_metadata_id, clean_name, sort_name, path, monitored,
@@ -255,7 +269,7 @@ pub async fn add_artist(pool: &PgPool, artist: &NewArtist) -> Result<i32, sqlx::
         artist.metadata_profile_id,
         artist.add_options,
     )
-    .fetch_one(&mut *transaction)
+    .fetch_one(&mut *connection)
     .await?;
     sqlx::query!(
         "INSERT INTO artist_tags (artist_id, tag_id) SELECT $1, tag FROM unnest($2::int4[]) AS tag
@@ -263,9 +277,8 @@ pub async fn add_artist(pool: &PgPool, artist: &NewArtist) -> Result<i32, sqlx::
         id,
         &artist.tags
     )
-    .execute(&mut *transaction)
+    .execute(connection)
     .await?;
-    transaction.commit().await?;
     Ok(id)
 }
 
@@ -516,6 +529,211 @@ pub async fn finish_artist_refresh(
         now
     )
     .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// What the API shows of a library artist: its row, metadata, tags and
+/// Lidarr's statistics (`ArtistStatisticsRepository`: over the monitored
+/// release of each album, tracks counted when the album is monitored and
+/// released; no track files yet).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArtistView {
+    pub id: i32,
+    pub artist_metadata_id: i32,
+    pub foreign_artist_id: String,
+    pub name: String,
+    pub disambiguation: String,
+    pub artist_type: Option<String>,
+    /// `continuing` or `ended`.
+    pub status: String,
+    pub genres: Vec<String>,
+    pub links: serde_json::Value,
+    pub rating: Option<f32>,
+    pub rating_votes: i32,
+    pub clean_name: String,
+    pub sort_name: String,
+    pub path: String,
+    pub monitored: bool,
+    pub monitor_new_items: String,
+    pub quality_profile_id: i32,
+    pub metadata_profile_id: i32,
+    pub added: DateTime<Utc>,
+    pub last_info_sync: Option<DateTime<Utc>>,
+    pub add_options: Option<serde_json::Value>,
+    pub tags: Vec<i32>,
+    /// Albums with a monitored release holding tracks.
+    pub album_count: i64,
+    pub track_count: i64,
+    pub total_track_count: i64,
+    /// The newest album's release date, for the scheduled refresh.
+    pub newest_album: Option<NaiveDate>,
+}
+
+/// Library artists by sort name, or only `only`.
+pub async fn artist_views(
+    pool: &PgPool,
+    only: Option<i32>,
+) -> Result<Vec<ArtistView>, sqlx::Error> {
+    sqlx::query_as!(
+        ArtistView,
+        r#"
+        SELECT a.id, a.artist_metadata_id, m.foreign_artist_id, m.name, m.disambiguation,
+               m.artist_type, m.status, m.genres, m.links, m.rating, m.rating_votes,
+               a.clean_name, a.sort_name, a.path, a.monitored, a.monitor_new_items,
+               a.quality_profile_id, a.metadata_profile_id, a.added, a.last_info_sync,
+               a.add_options,
+               array(SELECT tag_id FROM artist_tags t WHERE t.artist_id = a.id ORDER BY 1)
+                 AS "tags!",
+               COALESCE(s.album_count, 0) AS "album_count!",
+               COALESCE(s.track_count, 0) AS "track_count!",
+               COALESCE(s.total_track_count, 0) AS "total_track_count!",
+               (SELECT max(al.release_date) FROM albums al
+                WHERE al.artist_metadata_id = a.artist_metadata_id) AS newest_album
+        FROM artists a
+        JOIN artist_metadata m ON m.id = a.artist_metadata_id
+        LEFT JOIN LATERAL (
+            SELECT count(DISTINCT al.id) AS album_count,
+                   count(*) FILTER (WHERE al.monitored AND al.release_date <= current_date)
+                     AS track_count,
+                   count(*) AS total_track_count
+            FROM albums al
+            JOIN album_releases r ON r.album_id = al.id AND r.monitored
+            JOIN tracks t ON t.album_release_id = r.id
+            WHERE al.artist_metadata_id = a.artist_metadata_id
+        ) s ON true
+        WHERE $1::int4 IS NULL OR a.id = $1
+        ORDER BY a.sort_name, a.id
+        "#,
+        only
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// The library artist with this MusicBrainz id.
+pub async fn artist_id_by_foreign(
+    pool: &PgPool,
+    foreign_artist_id: &str,
+) -> Result<Option<i32>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT a.id FROM artists a JOIN artist_metadata m ON m.id = a.artist_metadata_id
+           WHERE m.foreign_artist_id = $1"#,
+        foreign_artist_id
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// What `PUT /api/v1/artist/{id}` changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtistEdit {
+    pub path: String,
+    pub monitored: bool,
+    pub monitor_new_items: String,
+    pub quality_profile_id: i32,
+    pub metadata_profile_id: i32,
+    pub tags: Vec<i32>,
+}
+
+/// False when there is no such artist.
+pub async fn update_artist(
+    pool: &PgPool,
+    artist_id: i32,
+    edit: &ArtistEdit,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let updated = sqlx::query!(
+        r#"
+        UPDATE artists SET path = $2, monitored = $3, monitor_new_items = $4,
+            quality_profile_id = $5, metadata_profile_id = $6
+        WHERE id = $1
+        "#,
+        artist_id,
+        edit.path,
+        edit.monitored,
+        edit.monitor_new_items,
+        edit.quality_profile_id,
+        edit.metadata_profile_id,
+    )
+    .execute(&mut *transaction)
+    .await?
+    .rows_affected();
+    if updated == 0 {
+        return Ok(false);
+    }
+    sqlx::query!("DELETE FROM artist_tags WHERE artist_id = $1", artist_id)
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::query!(
+        "INSERT INTO artist_tags (artist_id, tag_id) SELECT $1, tag FROM unnest($2::int4[]) AS tag
+         ON CONFLICT DO NOTHING",
+        artist_id,
+        &edit.tags
+    )
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(true)
+}
+
+/// Removes an artist and its albums (with their releases and tracks);
+/// its metadata stays, as other artists' tracks may credit it. The
+/// removed artist's path, or `None` when there was no such artist.
+pub async fn delete_artist(pool: &PgPool, artist_id: i32) -> Result<Option<String>, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let Some(row) = sqlx::query!(
+        "DELETE FROM artists WHERE id = $1 RETURNING path, artist_metadata_id",
+        artist_id
+    )
+    .fetch_optional(&mut *transaction)
+    .await?
+    else {
+        return Ok(None);
+    };
+    sqlx::query!(
+        "DELETE FROM albums WHERE artist_metadata_id = $1",
+        row.artist_metadata_id
+    )
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(Some(row.path))
+}
+
+/// Sets the albums named monitored or not (Lidarr's
+/// `ToggleAlbumsMonitoredState`).
+pub async fn set_albums_monitored(
+    pool: &PgPool,
+    album_ids: &[i32],
+    monitored: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE albums SET monitored = $2 WHERE id = ANY($1)",
+        album_ids,
+        monitored
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// The artist's albums for its add options.
+pub async fn artist_albums(
+    pool: &PgPool,
+    artist_metadata_id: i32,
+) -> Result<Vec<StoredAlbum>, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    stored_albums(&mut connection, artist_metadata_id).await
+}
+
+/// The add options are done with (Lidarr's `RemoveAddOptions`).
+pub async fn clear_artist_add_options(pool: &PgPool, artist_id: i32) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE artists SET add_options = NULL WHERE id = $1",
+        artist_id
+    )
+    .execute(pool)
     .await?;
     Ok(())
 }

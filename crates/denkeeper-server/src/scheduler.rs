@@ -33,6 +33,9 @@ const TASKS: &[(&str, i32, Priority)] = &[
     // upstream's should-refresh rules pick (D156).
     ("RefreshSeries", 720, Priority::Low),
     ("RefreshMovie", 1440, Priority::Low),
+    // Lidarr's daily `RefreshArtistCommand`, by `ShouldRefreshArtist`
+    // (D177).
+    ("RefreshArtist", 1440, Priority::Low),
     // Radarr's daily `RefreshCollectionsCommand` (D157).
     ("RefreshCollections", 1440, Priority::Low),
     // Upstream's `ImportListSyncCommand` every 5 minutes; each list is

@@ -6,10 +6,12 @@ mod music_profile;
 mod music_root_folder;
 
 pub use music_artist::{
-    AlbumInput, ArtistForRefresh, ArtistMetadataInput, NewArtist, ReleaseInput, StoredAlbum,
-    TrackInput, add_artist, artist_for_refresh, delete_albums_except, finish_artist_refresh,
-    note_credited_artist, stored_albums, update_artist_metadata, upsert_artist_metadata,
-    write_album,
+    AlbumInput, ArtistEdit, ArtistForRefresh, ArtistMetadataInput, ArtistView, NewArtist,
+    ReleaseInput, StoredAlbum, TrackInput, add_artist, artist_albums, artist_for_refresh,
+    artist_id_by_foreign, artist_views, clear_artist_add_options, delete_albums_except,
+    delete_artist, finish_artist_refresh, insert_artist, note_credited_artist,
+    set_albums_monitored, stored_albums, update_artist, update_artist_metadata,
+    upsert_artist_metadata, write_album,
 };
 
 pub use music_profile::{

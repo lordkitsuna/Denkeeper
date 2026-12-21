@@ -76,6 +76,7 @@ mod tests {
             registry: Arc::new(Registry::new()),
             url_base: "".into(),
             tmdb: None,
+            musicbrainz: None,
             releases: Arc::default(),
             log_files: None,
             lifecycle: Default::default(),

@@ -122,6 +122,7 @@ fn app_with_ui(
                 registry: Arc::new(registry),
                 url_base: url_base.into(),
                 tmdb,
+                musicbrainz: None,
                 releases: Arc::default(),
                 log_files,
                 lifecycle: Default::default(),
