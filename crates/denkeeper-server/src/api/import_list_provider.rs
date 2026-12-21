@@ -405,7 +405,10 @@ impl ProviderKind for ImportLists {
         Ok(())
     }
 
-    async fn test(definition: &Definition<ImportListOptions>) -> Vec<SettingsFailure> {
+    async fn test(
+        _api: &ApiState,
+        definition: &Definition<ImportListOptions>,
+    ) -> Vec<SettingsFailure> {
         match ImportList::new(&definition.implementation, &definition.settings) {
             Ok(list) => list.test().await,
             Err(error) => vec![SettingsFailure::new(

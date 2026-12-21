@@ -2097,3 +2097,13 @@ toggles, the footer adding the ticked movies or excluding them); the
 sidebar's Movies > Discover. Test: TMDB's trending and popular movies
 sorted and filtered, one added, one excluded, the default filter
 leaving both out.
+
+## 2026-12-21: 17i5b5, the TMDb lists
+D165. denkeeper-importlists: `tmdb_lists.rs` (TMDb Popular, List,
+Company, Keyword and Person: fields, validators, the requests as a
+`TmdbPlan`, parsing TMDB's answers), `MovieImportList::tmdb_plan`.
+denkeeper-metadata: `TmdbClient::get_json`. denkeeper-server: the sync
+and the list test read a TMDb list's pages through the TMDB client;
+`ProviderKind::test` gets the `ApiState`. Tests: the plans, validators
+and parsing (unit); a TMDb Company list refused, tested, synced over
+two pages and its movie added; a TMDb Person test failing (api_v3).

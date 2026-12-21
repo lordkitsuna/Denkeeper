@@ -1879,7 +1879,12 @@ async fn movie_import_lists_are_radarrs(pool: PgPool) {
             "Plex Watchlist RSS",
             "Radarr",
             "RSS List",
-            "StevenLu Custom"
+            "StevenLu Custom",
+            "TMDb Company",
+            "TMDb Keyword",
+            "TMDb List",
+            "TMDb Person",
+            "TMDb Popular"
         ]
     );
     let radarr = &schema.body[2];
@@ -2073,6 +2078,163 @@ async fn movie_import_lists_are_radarrs(pool: PgPool) {
     let listed = send(&app, "GET", "/api/v3/importlist", None).await;
     spec.check("get", "/api/v3/importlist", listed.status, &listed.body);
     assert_eq!(listed.body, json!([]));
+}
+
+/// Radarr's TMDb lists (D165): validated as Radarr's, tested and synced
+/// through the server's TMDB client, every page read.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn tmdb_lists_are_read_through_tmdb(pool: PgPool) {
+    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 88000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(
+        "/discover/movie",
+        json!({"page": 1, "total_pages": 2, "results": [
+            {"id": 920_040, "title": "Company Heist", "release_date": "2023-01-01"},
+            {"id": 920_041, "title": "Undated Heist", "release_date": ""}
+        ]}),
+    );
+    let mut details = movie_details();
+    details["id"] = json!(920_040);
+    details["imdb_id"] = json!("tt9200040");
+    details["title"] = json!("Company Heist");
+    details["original_title"] = json!("Company Heist");
+    details["release_date"] = json!("2023-01-01");
+    details["belongs_to_collection"] = Value::Null;
+    details["release_dates"] = json!({"results": []});
+    tmdb.serve("/movie/920040", details);
+    let client = tmdb_client(&tmdb);
+    let app = app(pool.clone(), Some(client.clone()));
+    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let spec = Spec::load();
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    let profiles = send(&app, "GET", "/api/v3/qualityprofile", None).await;
+    let profile = profiles.body[0]["id"].as_i64().unwrap();
+
+    let schema = send(&app, "GET", "/api/v3/importlist/schema", None).await;
+    let popular = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|template| template["implementation"] == "TMDbPopularImport")
+        .unwrap();
+    assert_eq!(popular["listType"], "tmdb");
+    assert_eq!(popular["minRefreshInterval"], "12:00:00");
+    let names: Vec<&str> = popular["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| field["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names[0], "tMDbListType");
+    assert_eq!(names[1], "filterCriteria.minVoteAverage");
+    let language = &popular["fields"][8];
+    assert_eq!(language["selectOptions"][2]["name"], "en");
+    assert_eq!(language["selectOptions"][2]["hint"], "English");
+
+    let list = |implementation: &str, contract: &str, fields: Value| {
+        json!({
+            "name": format!("{implementation} list"), "implementation": implementation,
+            "configContract": contract, "enabled": true, "enableAuto": true,
+            "monitor": "movieOnly", "rootFolderPath": movies_path,
+            "qualityProfileId": profile, "searchOnAdd": false,
+            "minimumAvailability": "released", "fields": fields
+        })
+    };
+    let refused = send(
+        &app,
+        "POST",
+        "/api/v3/importlist",
+        Some(list(
+            "TMDbCompanyImport",
+            "TMDbCompanySettings",
+            json!([{"name": "companyId", "value": "0"}]),
+        )),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(refused.body[0]["propertyName"], "CompanyId");
+    assert_eq!(
+        refused.body[0]["errorMessage"],
+        "'Company Id' is not in the correct format."
+    );
+    let person = send(
+        &app,
+        "POST",
+        "/api/v3/importlist/test",
+        Some(list(
+            "TMDbPersonImport",
+            "TMDbPersonSettings",
+            json!([{"name": "personId", "value": "287"}, {"name": "personCast", "value": true}]),
+        )),
+    )
+    .await;
+    assert_eq!(person.status, StatusCode::BAD_REQUEST, "{}", person.body);
+    assert!(
+        person.body[0]["errorMessage"]
+            .as_str()
+            .unwrap()
+            .starts_with("Unable to connect to import list:"),
+        "TMDB has no such person: {}",
+        person.body
+    );
+    let company = list(
+        "TMDbCompanyImport",
+        "TMDbCompanySettings",
+        json!([{"name": "companyId", "value": "3"}]),
+    );
+    let tested = send(
+        &app,
+        "POST",
+        "/api/v3/importlist/test",
+        Some(company.clone()),
+    )
+    .await;
+    assert_eq!(tested.status, StatusCode::NO_CONTENT, "{}", tested.body);
+    let created = send(&app, "POST", "/api/v3/importlist", Some(company)).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v3/importlist",
+        StatusCode::CREATED,
+        &created.body,
+    );
+    let id = created.body["id"].as_i64().unwrap();
+
+    let before = tmdb.seen().len();
+    let synced = registry
+        .get("ImportListSync")
+        .unwrap()
+        .start(command("ImportListSync", json!({"movieDefinitionId": id})))
+        .await
+        .unwrap();
+    assert_eq!(
+        synced.as_deref(),
+        Some("Import List Sync Completed. Items found: 1, Movies added: 1")
+    );
+    let pages: Vec<String> = tmdb.seen()[before..]
+        .iter()
+        .filter(|seen| seen.path == "/discover/movie")
+        .map(|seen| seen.query.clone())
+        .collect();
+    assert_eq!(pages.len(), 2, "both pages: {pages:?}");
+    assert!(pages.iter().all(|query| query.contains("with_companies=3")));
+    assert!(pages[1].contains("page=2"), "{pages:?}");
+    let library = send(&app, "GET", "/api/v3/movie", None).await;
+    assert_eq!(library.body[0]["tmdbId"], 920_040);
+    assert_eq!(library.body[0]["addOptions"]["addMethod"], "list");
 }
 
 /// The movie lists' sync: matched by TMDB, IMDb id, added with the

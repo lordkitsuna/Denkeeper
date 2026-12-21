@@ -346,7 +346,10 @@ impl<const MOVIES: bool> ProviderKind for IndexerKind<MOVIES> {
         Ok(())
     }
 
-    async fn test(definition: &Definition<IndexerOptions>) -> Vec<SettingsFailure> {
+    async fn test(
+        _api: &ApiState,
+        definition: &Definition<IndexerOptions>,
+    ) -> Vec<SettingsFailure> {
         match Indexer::new_for(
             Self::LIBRARY,
             &definition.implementation,

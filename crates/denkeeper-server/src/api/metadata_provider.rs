@@ -462,7 +462,10 @@ impl<const MOVIES: bool> ProviderKind for MetadataKind<MOVIES> {
     }
 
     /// Upstream's `MetadataBase.Test()`: nothing to reach.
-    async fn test(_definition: &Definition<MetadataOptions>) -> Vec<SettingsFailure> {
+    async fn test(
+        _api: &ApiState,
+        _definition: &Definition<MetadataOptions>,
+    ) -> Vec<SettingsFailure> {
         Vec::new()
     }
 

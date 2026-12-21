@@ -11,8 +11,12 @@ use chrono::{Duration, Utc};
 use denkeeper_db::commands::CommandError;
 use denkeeper_db::movies::{self, MovieImportListRow, MovieListItemRow};
 use denkeeper_db::sqlx::{self, PgPool};
-use denkeeper_importlists::{MovieImportList, MovieListItem, find_movie_implementation};
+use denkeeper_importlists::{
+    ImportListError, MovieImportList, MovieListItem, TmdbPaging, TmdbPlan,
+    find_movie_implementation,
+};
 use denkeeper_metadata::tmdb::{TmdbClient, TmdbError};
+use denkeeper_provider::SettingsFailure;
 use serde_json::{Value, json};
 
 use crate::import_lists::list_fetch;
@@ -148,7 +152,10 @@ async fn fetch_list(
     let name = &row.definition.name;
     let fetched =
         match MovieImportList::new(&row.definition.implementation, &row.definition.settings) {
-            Ok(list) => list.fetch().await,
+            Ok(list) => match list.tmdb_plan(Utc::now().date_naive()) {
+                Some(plan) => fetch_tmdb_list(tmdb, &plan).await,
+                None => list.fetch().await,
+            },
             Err(error) => Err(error),
         };
     let items = match fetched {
@@ -172,6 +179,89 @@ async fn fetch_list(
     movies::replace_movie_list_items(pool, row.id, &rows).await?;
     movies::record_movie_list_synced(pool, row.id).await?;
     Ok(Some(rows))
+}
+
+/// A TMDb list's error as the list's own, for its back-off (D165).
+fn list_error(error: TmdbError) -> ImportListError {
+    match error {
+        TmdbError::Unauthorized => ImportListError::Status {
+            status: 401,
+            redirect: false,
+        },
+        TmdbError::NotFound(_) => ImportListError::Status {
+            status: 404,
+            redirect: false,
+        },
+        TmdbError::Status { status, .. } => ImportListError::Status {
+            status,
+            redirect: false,
+        },
+        TmdbError::Request { source, .. } | TmdbError::Setup(source) => {
+            ImportListError::Http(source)
+        }
+        TmdbError::Decode { source, .. } => ImportListError::Parse(source.to_string()),
+    }
+}
+
+/// One of a TMDb list's pages; `None` asks without `page`.
+async fn tmdb_page(
+    tmdb: &TmdbClient,
+    plan: &TmdbPlan,
+    page: Option<u32>,
+) -> Result<Value, ImportListError> {
+    let number = page.map(|page| page.to_string());
+    let mut query: Vec<(&str, &str)> = plan
+        .query
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
+    if let Some(number) = &number {
+        query.push(("page", number));
+    }
+    tmdb.get_json(&plan.path, &query).await.map_err(list_error)
+}
+
+/// A TMDb list's movies (D165): its plan's pages through TMDB, each read
+/// as the list reads them. Any page failing fails the fetch, as
+/// Radarr's.
+async fn fetch_tmdb_list(
+    tmdb: &TmdbClient,
+    plan: &TmdbPlan,
+) -> Result<Vec<MovieListItem>, ImportListError> {
+    let mut items = Vec::new();
+    match plan.paging {
+        TmdbPaging::Single => items.extend(plan.parse(&tmdb_page(tmdb, plan, None).await?)),
+        TmdbPaging::Pages(pages) => {
+            for page in 1..=pages {
+                items.extend(plan.parse(&tmdb_page(tmdb, plan, Some(page)).await?));
+            }
+        }
+        TmdbPaging::AllPages => {
+            let first = tmdb_page(tmdb, plan, Some(1)).await?;
+            items.extend(plan.parse(&first));
+            for page in 2..=TmdbPlan::total_pages(&first) {
+                items.extend(plan.parse(&tmdb_page(tmdb, plan, Some(page)).await?));
+            }
+        }
+    }
+    Ok(items)
+}
+
+/// A TMDb list's test (D165): its first page read through TMDB.
+pub(crate) async fn test_tmdb_list(
+    tmdb: Option<&TmdbClient>,
+    plan: &TmdbPlan,
+) -> Vec<SettingsFailure> {
+    let first = match tmdb {
+        Some(tmdb) => {
+            let page = (plan.paging != TmdbPaging::Single).then_some(1);
+            tmdb_page(tmdb, plan, page)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        None => Err("no TMDB API key is set ([metadata] tmdb_api_key)".to_owned()),
+    };
+    plan.test_failures(first)
 }
 
 /// Whether the list is fetched now: not backing off, and (unless `now`)

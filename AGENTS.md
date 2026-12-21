@@ -442,7 +442,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   `src/import_list_item.rs` (what a list gives); Radarr's lists (D160):
   `src/radarr_list.rs`, `src/movie_feed_lists.rs` (Custom Lists,
   StevenLu, RSS List, Plex Watchlist RSS), `src/movie_import_list.rs`,
-  `src/movie_list_item.rs`; `tests/lists.rs` and `tests/movie_lists.rs`
+  `src/movie_list_item.rs`, `src/tmdb_lists.rs` (the TMDb lists'
+  settings, requests and parsing, read through the server's TMDB
+  client; D165); `tests/lists.rs` and `tests/movie_lists.rs`
   against fake servers.
 - `crates/denkeeper-http/`: outbound HTTP settings every client shares:
   `src/outbound_proxy.rs` (the proxy in use, bypass rules; D97);

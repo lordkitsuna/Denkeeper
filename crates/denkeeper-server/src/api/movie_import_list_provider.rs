@@ -351,9 +351,18 @@ impl ProviderKind for MovieImportLists {
         Ok(())
     }
 
-    async fn test(definition: &Definition<MovieImportListOptions>) -> Vec<SettingsFailure> {
+    /// A TMDb list's test reads its first page through TMDB (D165).
+    async fn test(
+        api: &ApiState,
+        definition: &Definition<MovieImportListOptions>,
+    ) -> Vec<SettingsFailure> {
         match MovieImportList::new(&definition.implementation, &definition.settings) {
-            Ok(list) => list.test().await,
+            Ok(list) => match list.tmdb_plan(chrono::Utc::now().date_naive()) {
+                Some(plan) => {
+                    crate::movie_import_lists::test_tmdb_list(api.tmdb.as_deref(), &plan).await
+                }
+                None => list.test().await,
+            },
             Err(error) => vec![SettingsFailure::new(
                 "",
                 format!("Test was aborted due to an error: {error}"),

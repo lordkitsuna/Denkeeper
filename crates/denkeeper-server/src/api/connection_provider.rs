@@ -290,7 +290,10 @@ impl<const MOVIES: bool> ProviderKind for ConnectionKind<MOVIES> {
     }
 
     /// Sends the implementation's test message.
-    async fn test(definition: &Definition<ConnectionOptions>) -> Vec<SettingsFailure> {
+    async fn test(
+        _api: &ApiState,
+        definition: &Definition<ConnectionOptions>,
+    ) -> Vec<SettingsFailure> {
         match Connection::new(&definition.implementation, &definition.settings) {
             Ok(connection) => connection.test().await,
             Err(error) => vec![SettingsFailure::new(

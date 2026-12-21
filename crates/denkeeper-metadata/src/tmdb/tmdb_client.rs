@@ -223,6 +223,19 @@ impl TmdbClient {
         self.get("/movie/popular", &[]).await
     }
 
+    /// Any of TMDB's `/3` resources as plain JSON: the TMDb import lists'
+    /// requests (D165), which their crate describes.
+    ///
+    /// # Errors
+    /// As every request: TMDB's refusal, the network, the answer.
+    pub async fn get_json(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<serde_json::Value, TmdbError> {
+        self.get(path, query).await
+    }
+
     /// The first page of movies matching `query`, of `year` when given.
     pub async fn search_movie(
         &self,

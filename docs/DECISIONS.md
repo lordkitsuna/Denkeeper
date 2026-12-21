@@ -3935,3 +3935,28 @@ Collections page:
   (`POST /api/v3/importlist/movie`) and Add Exclusion
   (`POST /api/v3/exclusions/bulk`, titles and years from discover).
   Movies already in the library have no checkbox.
+
+## D165. The TMDb lists (2026-12-21)
+17i5b5, ported from Radarr's `ImportLists/TMDb`:
+- TMDb Popular, TMDb List, TMDb Company, TMDb Keyword and TMDb Person,
+  with Radarr's fields (names as its schema builds them:
+  `tMDbListType`, `filterCriteria.*`), validators, minimum refresh
+  interval (12 hours) and parsing. TMDb User stays out: it needs
+  TMDB's OAuth.
+- Radarr sends these to TMDB with its own key; Denkeeper sends them
+  through its TMDB client with the owner's key (`[metadata]
+  tmdb_api_key`), so they share its pacing and retries. Without a key
+  the test says so and the sync doesn't run (it needs TMDB anyway).
+- denkeeper-importlists stays free of TMDB: a list describes its
+  requests (`TmdbPlan`: path, query, paging) and reads the answers;
+  the server fetches the pages.
+- TMDb List asks TMDB's `/3/list/{id}` (its `items`), not Radarr's
+  `/4/list/{id}`: v4 takes only a read access token, and the owner
+  may have set a v3 key. Both answers are read.
+- Paging: Popular reads three pages; List, Company and Keyword read
+  every page the first answer names (Radarr asks once without `page`
+  first; page 1 is the same answer), up to TMDB's 500; Person is one
+  request. A failing page fails the fetch, as Radarr's.
+- A TMDb list's test reads its first page, with Radarr's
+  `TestConnection` messages. `ProviderKind::test` now gets the
+  `ApiState` for this; the other kinds ignore it.

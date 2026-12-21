@@ -298,7 +298,7 @@ impl<const MOVIES: bool> ProviderKind for ClientKind<MOVIES> {
 
     /// A movie copy is tested under Sonarr's setting names (D130), its
     /// failures named back.
-    async fn test(definition: &Definition<ClientOptions>) -> Vec<SettingsFailure> {
+    async fn test(_api: &ApiState, definition: &Definition<ClientOptions>) -> Vec<SettingsFailure> {
         let settings = if MOVIES {
             series_settings(&definition.settings)
         } else {

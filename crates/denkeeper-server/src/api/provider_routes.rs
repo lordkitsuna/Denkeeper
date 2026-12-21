@@ -142,6 +142,7 @@ pub(crate) trait ProviderKind: Send + Sync + 'static {
 
     /// Upstream's `Test()`: what stops the provider from working.
     fn test(
+        api: &ApiState,
         definition: &Definition<Self::Options>,
     ) -> impl Future<Output = Vec<SettingsFailure>> + Send;
 
@@ -321,7 +322,7 @@ pub async fn create<K: ProviderKind>(
     let options = options(raw.as_deref(), K::API, Method::Post)?;
     let (request, body) = request::<K>(&headers, &body)?;
     let definition = definition::<K>(&api, &request, &body, None, Method::Post).await?;
-    check::<K>(&definition, &options, Check::WhenEnabled).await?;
+    check::<K>(&api, &definition, &options, Check::WhenEnabled).await?;
     let id = K::insert(&api.pool, &definition)
         .await
         .map_err(|error| save_error(error, &definition.name))?;
@@ -361,7 +362,7 @@ pub async fn update<K: ProviderKind>(
     let definition =
         definition::<K>(&api, &request, &body, Some((id, &existing)), Method::Put).await?;
     if definition != existing {
-        check::<K>(&definition, &options, Check::WhenEnabled).await?;
+        check::<K>(&api, &definition, &options, Check::WhenEnabled).await?;
         let updated = K::update(&api.pool, id, &definition)
             .await
             .map_err(|error| save_error(error, &definition.name))?;
@@ -475,7 +476,7 @@ pub async fn test<K: ProviderKind>(
     };
     let existing = existing.as_ref().map(|definition| (request.id, definition));
     let definition = definition::<K>(&api, &request, &body, existing, Method::Test).await?;
-    check::<K>(&definition, &options, Check::Always).await?;
+    check::<K>(&api, &definition, &options, Check::Always).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -492,7 +493,7 @@ pub async fn test_all<K: ProviderKind>(State(api): State<ApiState>) -> Result<Re
         if !K::is_enabled(&definition.options) || !valid {
             continue;
         }
-        let failures = K::test(&definition).await;
+        let failures = K::test(&api, &definition).await;
         let errors = failures.iter().any(|failure| !failure.is_warning);
         results.push(ProviderTestAllResult {
             id,
@@ -651,6 +652,7 @@ enum Check {
 /// Upstream's `Validate` then `Test`, each stopping on what the options
 /// let block.
 async fn check<K: ProviderKind>(
+    api: &ApiState,
     definition: &Definition<K::Options>,
     options: &Options,
     when: Check,
@@ -669,7 +671,7 @@ async fn check<K: ProviderKind>(
         }
     }
     if let Some(blocking) = options.testing
-        && let Some(failures) = blocking.blocked(&K::test(definition).await)
+        && let Some(failures) = blocking.blocked(&K::test(api, definition).await)
     {
         return Err(refuse(failures));
     }

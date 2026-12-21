@@ -3,7 +3,7 @@
 use denkeeper_provider::{FieldDefinition, SettingsFailure};
 use serde_json::{Map, Value};
 
-use crate::{custom_list, movie_feed_lists, plex_rss_list, radarr_list, sonarr_list};
+use crate::{custom_list, movie_feed_lists, plex_rss_list, radarr_list, sonarr_list, tmdb_lists};
 
 /// Upstream's `ImportListType`: how the UI groups lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,6 +192,56 @@ const MOVIE_IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 24 * 60,
         fields: movie_feed_lists::stevenlu_fields,
         validate: movie_feed_lists::validate_link,
+        radarr: true,
+    },
+    Implementation {
+        implementation: "TMDbCompanyImport",
+        implementation_name: "TMDb Company",
+        config_contract: "TMDbCompanySettings",
+        list_type: ListType::Tmdb,
+        min_refresh_minutes: 12 * 60,
+        fields: tmdb_lists::company_fields,
+        validate: tmdb_lists::validate_company,
+        radarr: true,
+    },
+    Implementation {
+        implementation: "TMDbKeywordImport",
+        implementation_name: "TMDb Keyword",
+        config_contract: "TMDbKeywordSettings",
+        list_type: ListType::Tmdb,
+        min_refresh_minutes: 12 * 60,
+        fields: tmdb_lists::keyword_fields,
+        validate: tmdb_lists::validate_keyword,
+        radarr: true,
+    },
+    Implementation {
+        implementation: "TMDbListImport",
+        implementation_name: "TMDb List",
+        config_contract: "TMDbListSettings",
+        list_type: ListType::Tmdb,
+        min_refresh_minutes: 12 * 60,
+        fields: tmdb_lists::list_fields,
+        validate: tmdb_lists::validate_list,
+        radarr: true,
+    },
+    Implementation {
+        implementation: "TMDbPersonImport",
+        implementation_name: "TMDb Person",
+        config_contract: "TMDbPersonSettings",
+        list_type: ListType::Tmdb,
+        min_refresh_minutes: 12 * 60,
+        fields: tmdb_lists::person_fields,
+        validate: tmdb_lists::validate_person,
+        radarr: true,
+    },
+    Implementation {
+        implementation: "TMDbPopularImport",
+        implementation_name: "TMDb Popular",
+        config_contract: "TMDbPopularSettings",
+        list_type: ListType::Tmdb,
+        min_refresh_minutes: 12 * 60,
+        fields: tmdb_lists::popular_fields,
+        validate: tmdb_lists::validate_popular,
         radarr: true,
     },
 ];
