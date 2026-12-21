@@ -3383,6 +3383,12 @@ async fn log_files_list_live_and_archived_days(pool: PgPool) {
         "/api/v5/log/file/denkeeper.2026-11-01.txt"
     );
     assert_eq!(list[1]["downloadUrl"], "/logfile/denkeeper.2026-11-01.txt");
+    // Radarr's list: the same files, read through v3 (D169).
+    let radarr = api_json(&app, "/api/v3/log/file").await;
+    assert_eq!(
+        radarr[1]["contentsUrl"],
+        "/api/v3/log/file/denkeeper.2026-11-01.txt"
+    );
     let request = Request::get("/api/v5/log/file/denkeeper.2026-11-01.txt")
         .header("X-Api-Key", "k".repeat(32))
         .body(Body::empty())

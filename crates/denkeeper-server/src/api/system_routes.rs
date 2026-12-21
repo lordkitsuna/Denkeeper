@@ -166,6 +166,33 @@ pub async fn task(
         .ok_or(ApiError::NotFound)
 }
 
+/// Radarr's `TaskResource` times aren't nullable: a task that hasn't run
+/// shows .NET's `DateTime.MinValue` (D169).
+fn radarr_task(task: TaskResource) -> serde_json::Value {
+    let mut value = serde_json::to_value(task).unwrap_or_default();
+    for key in ["lastExecution", "lastStartTime"] {
+        if value[key].is_null() {
+            value[key] = serde_json::json!("0001-01-01T00:00:00Z");
+        }
+    }
+    value
+}
+
+/// Radarr's `GET /api/v3/system/task`: the one scheduler's tasks.
+pub async fn tasks_v3(state: State<ApiState>) -> Result<Json<Vec<serde_json::Value>>, ApiError> {
+    let Json(tasks) = tasks(state).await?;
+    Ok(Json(tasks.into_iter().map(radarr_task).collect()))
+}
+
+/// Radarr's `GET /api/v3/system/task/{id}`.
+pub async fn task_v3(
+    state: State<ApiState>,
+    id: Path<i32>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Json(found) = task(state, id).await?;
+    Ok(Json(radarr_task(found)))
+}
+
 /// Stops the server after answering (upstream's `Shutdown`).
 pub async fn shutdown(State(api): State<ApiState>) -> Json<SystemShutdownResource> {
     api.lifecycle.shut_down();

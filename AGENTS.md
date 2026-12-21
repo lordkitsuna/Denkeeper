@@ -344,7 +344,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     custom format and delay profile routes serve both libraries; D104,
     D105),
     `wanted_routes.rs` (missing and cutoff unmet), `system_routes.rs`
-    (status, tasks, restart, shutdown; D32, D59), `health_routes.rs` (D36;
+    (status, tasks, restart, shutdown; D32, D59; also Radarr's, D169),
+    `health_routes.rs` (D36;
     Radarr's, D168), `calendar_routes.rs`, `log_routes.rs` (the
     database log, D124; log files, archived days included; D33).
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.

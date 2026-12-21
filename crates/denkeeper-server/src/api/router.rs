@@ -83,6 +83,41 @@ fn radarr_router() -> Router<ApiState> {
         ))
         .route("/api/v3/system/status", routing::get(radarr_routes::status))
         .route("/api/v3/health", routing::get(health_routes::list_movies))
+        // One Denkeeper: Radarr's system routes read the shared state
+        // through the shows' handlers (D169).
+        .route("/api/v3/log", routing::get(log_routes::events))
+        .route("/api/v3/log/file", routing::get(log_routes::list_v3))
+        .route(
+            "/api/v3/log/file/{filename}",
+            routing::get(log_routes::file),
+        )
+        .route("/api/v3/system/backup", routing::get(backup_routes::list))
+        .route(
+            "/api/v3/system/backup/{id}",
+            routing::delete(backup_routes::delete),
+        )
+        .route(
+            "/api/v3/system/backup/restore/{id}",
+            routing::post(backup_routes::restore),
+        )
+        .route(
+            "/api/v3/system/backup/restore/upload",
+            routing::post(backup_routes::restore_upload)
+                .layer(axum::extract::DefaultBodyLimit::max(5_000_000_000)),
+        )
+        .route(
+            "/api/v3/system/restart",
+            routing::post(system_routes::restart),
+        )
+        .route(
+            "/api/v3/system/shutdown",
+            routing::post(system_routes::shutdown),
+        )
+        .route("/api/v3/system/task", routing::get(system_routes::tasks_v3))
+        .route(
+            "/api/v3/system/task/{id}",
+            routing::get(system_routes::task_v3),
+        )
         .route(
             "/api/v3/calendar",
             routing::get(movie_calendar_routes::list),

@@ -4032,3 +4032,19 @@ Telegram, MediaBrowser, `NotificationService.GetMessage`,
   merges both reports by source, a source failing in both being one
   issue with its messages joined by ` | ` when they differ, an error if
   either is. Health notices go once per linked pair (D167).
+
+## D169. Radarr's system routes (2026-12-21)
+17i5b8a. One Denkeeper has one database log, one set of log files, one
+backup folder, one scheduler and one process, so Radarr's system routes
+serve the same state as Sonarr's, through the same handlers:
+- `/api/v3/log` and the log files as v5 (Radarr's `LogResource` adds a
+  `method` Denkeeper doesn't record; left out, as Radarr leaves out
+  nulls). The file list's `contentsUrl` points at `/api/v3/log/file`.
+- Backups, their delete and restore (D60, D61), restart and shutdown
+  (D59): the same as v5's.
+- Tasks: the one scheduler's list, RefreshSeries included. Radarr's
+  `TaskResource` times aren't nullable: a task that hasn't run shows
+  `0001-01-01T00:00:00Z` (`DateTime.MinValue`, Radarr's own value for
+  a task's start time before it runs).
+- `/api/v3/update` and `/api/v3/system/routes` wait, as v5's do (no
+  updater, no route listing).

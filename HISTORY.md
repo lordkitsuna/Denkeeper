@@ -2139,3 +2139,12 @@ folder warning, with Radarr's `RemovedMovieCheck` and
 both libraries' issues merged by source (`merged`). Tests: unit (the
 movies' checks, collection roots, the merge), api_v3
 `movie_health_is_radarrs`.
+
+## 2026-12-21: 17i5b8a, Radarr's system routes
+D169. `/api/v3/log`, `/api/v3/log/file` (contents read through v3),
+`/api/v3/log/file/{filename}`, `/api/v3/system/backup` with delete and
+restore, `/api/v3/system/restart`, `/api/v3/system/shutdown` and
+`/api/v3/system/task` (`DateTime.MinValue` for a task that hasn't run)
+through the shows' handlers. Tests: api_v3
+`radarrs_system_routes_read_the_shared_state`, ui's log file test reads
+Radarr's list too.

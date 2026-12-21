@@ -72,6 +72,16 @@ pub async fn events(
 
 /// Newest first, as upstream; empty when log files are off.
 pub async fn list(State(api): State<ApiState>) -> Result<Json<Vec<LogFileResource>>, ApiError> {
+    log_files(&api, "v5").await
+}
+
+/// Radarr's `GET /api/v3/log/file`: the same files, read through v3
+/// (D169).
+pub async fn list_v3(State(api): State<ApiState>) -> Result<Json<Vec<LogFileResource>>, ApiError> {
+    log_files(&api, "v3").await
+}
+
+async fn log_files(api: &ApiState, version: &str) -> Result<Json<Vec<LogFileResource>>, ApiError> {
     let Some(files) = &api.log_files else {
         return Ok(Json(Vec::new()));
     };
@@ -85,7 +95,7 @@ pub async fn list(State(api): State<ApiState>) -> Result<Json<Vec<LogFileResourc
             .enumerate()
             .map(|(index, entry)| LogFileResource {
                 id: i32::try_from(index + 1).unwrap_or(i32::MAX),
-                contents_url: format!("{}/api/v5/log/file/{}", api.url_base, entry.name),
+                contents_url: format!("{}/api/{version}/log/file/{}", api.url_base, entry.name),
                 download_url: format!("{}/logfile/{}", api.url_base, entry.name),
                 filename: entry.name,
                 last_write_time: entry.last_write,

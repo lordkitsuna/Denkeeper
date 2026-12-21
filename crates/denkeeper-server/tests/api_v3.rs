@@ -48,6 +48,17 @@ const KEY: &str = "0123456789abcdef0123456789abcdef";
 const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v3/system/status"),
     ("get", "/api/v3/health"),
+    ("get", "/api/v3/log"),
+    ("get", "/api/v3/log/file"),
+    ("get", "/api/v3/log/file/{filename}"),
+    ("get", "/api/v3/system/backup"),
+    ("delete", "/api/v3/system/backup/{id}"),
+    ("post", "/api/v3/system/backup/restore/{id}"),
+    ("post", "/api/v3/system/backup/restore/upload"),
+    ("post", "/api/v3/system/restart"),
+    ("post", "/api/v3/system/shutdown"),
+    ("get", "/api/v3/system/task"),
+    ("get", "/api/v3/system/task/{id}"),
     ("get", "/api/v3/command"),
     ("post", "/api/v3/command"),
     ("get", "/api/v3/command/{id}"),
@@ -6474,6 +6485,64 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
 }
 
 /// A command as the worker hands it to a handler.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn radarrs_system_routes_read_the_shared_state(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone(), None);
+    sqlx::query(
+        "INSERT INTO logs.events (time, level, logger, message)
+         VALUES (now(), 'warn', 'denkeeper_server::search', 'indexer slow')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let log = send(&app, "GET", "/api/v3/log?page=1&pageSize=5", None).await;
+    spec.check("get", "/api/v3/log", log.status, &log.body);
+    assert_eq!(log.body["records"][0]["message"], "indexer slow");
+    let files = send(&app, "GET", "/api/v3/log/file", None).await;
+    spec.check("get", "/api/v3/log/file", files.status, &files.body);
+    let backups = send(&app, "GET", "/api/v3/system/backup", None).await;
+    spec.check(
+        "get",
+        "/api/v3/system/backup",
+        backups.status,
+        &backups.body,
+    );
+    let missing = send(&app, "POST", "/api/v3/system/backup/restore/12345", None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    denkeeper_db::commands::ensure_scheduled_task(&pool, "RssSync", 15)
+        .await
+        .unwrap();
+    let tasks = send(&app, "GET", "/api/v3/system/task", None).await;
+    spec.check("get", "/api/v3/system/task", tasks.status, &tasks.body);
+    let shows = send(&app, "GET", "/api/v5/system/task", None).await;
+    assert_eq!(
+        tasks.body[0]["taskName"], shows.body[0]["taskName"],
+        "one scheduler"
+    );
+    assert_eq!(shows.body[0]["lastExecution"], Value::Null);
+    assert_eq!(
+        tasks.body[0]["lastExecution"], "0001-01-01T00:00:00Z",
+        "never null"
+    );
+    let first = tasks.body[0]["id"].as_i64().unwrap();
+    let task = send(&app, "GET", &format!("/api/v3/system/task/{first}"), None).await;
+    spec.check("get", "/api/v3/system/task/{id}", task.status, &task.body);
+    assert_eq!(task.body["taskName"], tasks.body[0]["taskName"]);
+
+    let restart = send(&app, "POST", "/api/v3/system/restart", None).await;
+    spec.check(
+        "post",
+        "/api/v3/system/restart",
+        restart.status,
+        &restart.body,
+    );
+    assert_eq!(restart.body, json!({"restarting": true}));
+    let shut = send(&app, "POST", "/api/v3/system/shutdown", None).await;
+    spec.check("post", "/api/v3/system/shutdown", shut.status, &shut.body);
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_health_is_radarrs(pool: PgPool) {
     let spec = Spec::load();

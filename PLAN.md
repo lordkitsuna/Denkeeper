@@ -1105,8 +1105,8 @@ its own PR, in this order:
   - 17i5b7 (D168): health for movies: `/api/v3/health` over the
     movies' folders, clients and indexers with Radarr's checks; both
     libraries' issues announced together.
-  - 17i5b8a: Radarr's system routes over the shared state (tasks,
-    backups, logs, restart, shutdown, update, routes).
+  - 17i5b8a (D169): Radarr's system routes over the shared state
+    (tasks, backups, logs, restart, shutdown).
   - 17i5b8b: filesystem, disk space, the host, UI, media management and
     download client settings, remote path mappings, languages, indexer
     flags, localization.
