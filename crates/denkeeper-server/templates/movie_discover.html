@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <h1>Discover</h1><span class="count">{{ rows.len() }}</span>
+  <span class="toolbar-gap"></span>
+  <form class="inline-form" action="{{ action }}" method="get">
+    <input type="hidden" name="options" value="1">
+    <label>Filter <select name="filter">{% for choice in filters %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select></label>
+    <label>Sort <select name="sort">{% for choice in sorts %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select></label>
+    <label class="checkbox"><input type="checkbox" name="trending" value="on"{% if trending %} checked{% endif %}> Trending</label>
+    <label class="checkbox"><input type="checkbox" name="popular" value="on"{% if popular %} checked{% endif %}> Popular</label>
+    <button class="tool-button" type="submit">Show</button>
+  </form>
+</div>
+<div class="content">
+  {% if let Some(notice) = notice %}
+  <div class="alert info" role="status">{{ notice }}</div>
+  {% endif %}
+  {% if let Some(error) = error %}
+  <div class="alert danger" role="alert">TMDB's trending and popular movies could not be read: {{ error }}</div>
+  {% endif %}
+  {% if rows.is_empty() %}
+  <div class="empty">
+    {% if total == 0 %}
+    <h2>Nothing to discover yet</h2>
+    <p>Movies appear here from TMDB's trending and popular movies and from the enabled lists in <a href="{{ settings }}/importlists">Settings &gt; Movies &gt; Import Lists</a>, once they have synced.</p>
+    {% else %}
+    <h2>No movies match the filter</h2>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="table-scroll">
+  <table class="list">
+    <thead>
+      <tr><th class="narrow"></th><th>Movie Title</th><th class="numeric">Year</th><th>Status</th><th class="hide-small">Studio</th><th class="hide-small">Genres</th><th class="numeric">TMDb Rating</th><th>Lists</th></tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr{% if row.excluded %} class="unmonitored"{% endif %}>
+        <td class="narrow">{% if row.link.is_none() %}<input type="checkbox" form="discover-select" name="tmdbId" value="{{ row.tmdb_id }}" aria-label="Select {{ row.title }}">{% endif %}</td>
+        <td class="title">
+          {% if let Some(link) = row.link %}<a href="{{ link }}">{{ row.title }}</a>{% else %}{{ row.title }}{% endif %}
+          {% for badge in row.badges %} <span class="badge">{{ badge }}</span>{% endfor %}
+          {% if row.excluded %} <span class="badge muted">Excluded</span>{% endif %}
+          {% if row.link.is_some() %} <span class="badge success">In library</span>{% endif %}
+          {% if !row.overview.is_empty() %}<div class="muted overview">{{ row.overview }}</div>{% endif %}
+        </td>
+        <td class="numeric">{{ row.year }}</td>
+        <td>{{ row.status }}</td>
+        <td class="hide-small">{{ row.studio }}</td>
+        <td class="hide-small">{{ row.genres }}</td>
+        <td class="numeric">{{ row.rating }}</td>
+        <td>{% for list in row.lists %}<span class="badge">{{ list }}</span> {% endfor %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <form id="discover-select" class="select-footer" action="{{ action }}" method="post">
+    <label>Monitor <select name="monitor">{% for choice in monitor %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select></label>
+    <label>Quality Profile <select name="qualityProfileId">{% for choice in profiles %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select></label>
+    <label>Minimum Availability <select name="minimumAvailability">{% for choice in availability %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select></label>
+    <label>Root Folder <select name="rootFolderPath">{% for choice in root_folders %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}</select></label>
+    <label class="checkbox"><input type="checkbox" name="searchOnAdd" value="on"> Search on Add</label>
+    <button class="button primary" type="submit" name="intent" value="add">Add Movies</button>
+    <button class="button" type="submit" name="intent" value="exclude">Add Exclusion</button>
+    {% if root_folders.is_empty() %}<span class="help">No movie root folders yet: add one in <a href="{{ settings }}">Settings &gt; Movies</a>.</span>{% endif %}
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

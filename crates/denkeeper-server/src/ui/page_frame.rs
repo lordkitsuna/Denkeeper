@@ -31,6 +31,7 @@ const NAV: &[NavSection] = &[
             ("Add New", "/movies/add"),
             ("Manual Import", "/movies/import"),
             ("Collections", "/movies/collections"),
+            ("Discover", "/movies/discover"),
         ],
     },
     NavSection {

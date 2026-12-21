@@ -5149,6 +5149,124 @@ fn movie_command(name: &str, body: Value) -> denkeeper_db::commands::Command {
     }
 }
 
+/// Movies > Discover: TMDB's trending and popular movies filtered and
+/// sorted, the selected ones added or excluded (D164).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movies_are_discovered_added_and_excluded_through_the_page(pool: PgPool) {
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    fake.serve(
+        "/trending/movie/week",
+        json!({"results": [
+            {"id": 920_030, "title": "Trendy Heist", "release_date": "2024-01-01", "popularity": 50.0},
+            {"id": 920_031, "title": "Quiet Heist", "release_date": "2019-05-01", "popularity": 80.0}
+        ]}),
+    );
+    fake.serve(
+        "/movie/popular",
+        json!({"results": [
+            {"id": 920_032, "title": "Popular Heist", "release_date": "2020-02-02", "popularity": 90.0}
+        ]}),
+    );
+    fake.serve(
+        "/movie/920030",
+        json!({"id": 920_030, "imdb_id": "tt9100030", "title": "Trendy Heist",
+               "release_date": "2024-01-01", "runtime": 101}),
+    );
+    let app = app_with_tmdb(&pool, "", Some(tmdb_client(&fake)));
+    let cookie = sign_in(&app, false).await;
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().display().to_string();
+    let (status, _) = api_post(&app, "/api/v3/rootfolder", &json!({"path": root})).await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    let page = signed_in(&app, "GET", "/movies/discover", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let order: Vec<usize> = ["Popular Heist", "Quiet Heist", "Trendy Heist"]
+        .iter()
+        .map(|title| {
+            page.body
+                .find(title)
+                .unwrap_or_else(|| panic!("{title}: {}", page.body))
+        })
+        .collect();
+    assert!(order.is_sorted(), "by popularity, descending: {order:?}");
+    assert!(
+        page.body.contains(r#"href="/movies/discover""#),
+        "the sidebar"
+    );
+    let trending = signed_in(
+        &app,
+        "GET",
+        "/movies/discover?options=1&filter=all&sort=title&trending=on",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(!trending.body.contains("Popular Heist"), "popular left out");
+    assert!(
+        trending.body.find("Quiet Heist").unwrap() < trending.body.find("Trendy Heist").unwrap(),
+        "by title"
+    );
+
+    let added = signed_in(
+        &app,
+        "POST",
+        "/movies/discover",
+        &cookie,
+        Some(&format!(
+            "tmdbId=920030&monitor=movieOnly&qualityProfileId=4&minimumAvailability=released\
+             &rootFolderPath={}&intent=add",
+            root.replace('/', "%2F")
+        )),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    assert_eq!(added.location.as_deref(), Some("/movies/discover?added=1"));
+    let movies = api_json(&app, "/api/v3/movie").await;
+    assert_eq!(movies[0]["tmdbId"], 920_030);
+    assert_eq!(movies[0]["monitored"], true);
+
+    let excluded = signed_in(
+        &app,
+        "POST",
+        "/movies/discover",
+        &cookie,
+        Some("tmdbId=920031&intent=exclude"),
+    )
+    .await;
+    assert_eq!(
+        excluded.location.as_deref(),
+        Some("/movies/discover?excluded=1")
+    );
+    let exclusions = api_json(&app, "/api/v3/exclusions").await;
+    assert_eq!(exclusions[0]["tmdbId"], 920_031);
+    assert_eq!(exclusions[0]["movieTitle"], "Quiet Heist");
+    assert_eq!(exclusions[0]["movieYear"], 2019);
+
+    // The default filter leaves out what is in the library or excluded.
+    let page = signed_in(&app, "GET", "/movies/discover?added=1", &cookie, None).await;
+    assert!(page.body.contains("Movies added: 1."));
+    assert!(page.body.contains("Popular Heist"));
+    assert!(!page.body.contains("Quiet Heist"));
+    assert!(!page.body.contains("Trendy Heist"));
+    let all = signed_in(
+        &app,
+        "GET",
+        "/movies/discover?options=1&filter=all&trending=on&popular=on",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(all.body.contains("Excluded"));
+    assert!(
+        all.body
+            .contains(r#"<a href="/movies/trendy-heist-920030">Trendy Heist</a>"#),
+        "{}",
+        all.body
+    );
+}
+
 /// Settings > Movies > Import Lists: Radarr's lists, their options and
 /// the movie exclusions (D163).
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

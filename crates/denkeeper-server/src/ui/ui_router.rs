@@ -25,6 +25,7 @@ use crate::ui::list_sync_pages;
 use crate::ui::live_events;
 use crate::ui::manual_import_page;
 use crate::ui::movie_collection_page;
+use crate::ui::movie_discover_page;
 use crate::ui::movie_import_page;
 use crate::ui::movie_list_pages;
 use crate::ui::movie_naming_page;
@@ -58,6 +59,7 @@ const BUILT: &[&str] = &[
     "/movies/add",
     "/movies/import",
     "/movies/collections",
+    "/movies/discover",
     "/settings/movies",
     "/add/new",
     "/add/import",
@@ -137,6 +139,10 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/movies/collections/{id}/edit",
             routing::get(movie_collection_page::show_edit).post(movie_collection_page::save_edit),
+        )
+        .route(
+            "/movies/discover",
+            routing::get(movie_discover_page::page).post(movie_discover_page::submit),
         )
         .route(
             "/movies/import",

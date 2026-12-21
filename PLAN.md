@@ -1094,7 +1094,9 @@ its own PR, in this order:
   - 17i5b3b (D163): Settings > Movies > Import Lists: the movie lists
     through the provider pages, the clean library level, Sync Lists and
     the movie exclusions.
-  - 17i5b4 and on: a discover page, TMDb lists, connection events for movies, health, what the two
+  - 17i5b4 (D164): Movies > Discover: the lists' and TMDB's movies
+    filtered and sorted, the selected ones added or excluded.
+  - 17i5b5 and on: TMDb lists, connection events for movies, health, what the two
     APIs share (logs, backups, system), and the movies on the Calendar
     and Wanted pages.
 - 17j: import from Radarr, like the Sonarr import (owner).

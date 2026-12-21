@@ -3920,3 +3920,18 @@ Collections page:
 - The movie exclusions are listed there with a small add form (TMDB id,
   title, year); an exclusion that exists already is refused with a
   notice, as the API refuses it (D159).
+
+## D164. Movies > Discover (2026-12-21)
+17i5b4, after Radarr's `frontend/src/DiscoverMovie`:
+- A table, not Radarr's posters or overviews: the movie, year, status,
+  studio, genres, TMDb rating and the lists naming it, with Trending,
+  Popular, Excluded and In library badges. Filters are Radarr's four
+  (All, Popular, Trending, New Non-Excluded, the default); sorting is by
+  popularity (Radarr's default, descending), title, year or TMDb rating.
+  Trending and popular are on unless the options form turns them off.
+- If TMDB can't be read, the page shows the lists' movies and says so.
+- The footer is Radarr's: Monitor, Quality Profile, Minimum
+  Availability, Root Folder, Search on Add, Add Movies
+  (`POST /api/v3/importlist/movie`) and Add Exclusion
+  (`POST /api/v3/exclusions/bulk`, titles and years from discover).
+  Movies already in the library have no checkbox.

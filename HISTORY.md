@@ -2088,3 +2088,12 @@ selects); `ui/movie_list_pages.rs` (the clean library level, Sync
 Lists, the movie exclusions added and removed); a link from Settings >
 Movies. Test: a list added, edited and removed, the level saved, an
 exclusion added, refused twice and removed, through the pages.
+
+## 2026-12-21: 17i5b4, Movies > Discover
+D164. denkeeper-server: `ui/movie_discover_page.rs` and
+`templates/movie_discover.html` (Radarr's filters, sorting by
+popularity, title, year or TMDb rating, the trending and popular
+toggles, the footer adding the ticked movies or excluding them); the
+sidebar's Movies > Discover. Test: TMDB's trending and popular movies
+sorted and filtered, one added, one excluded, the default filter
+leaving both out.
