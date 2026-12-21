@@ -1263,8 +1263,8 @@ naming, profiles, lists). Each part is its own commit, in this order:
   files, 19h4b identifying them as library releases, 19h5a names filling
   missing tags, 19h5b import decisions, 19h5c naming, 19h5d importing
   approved files, 19h5e1 music downloads imported by the poll, 19h5e2
-  `DownloadedAlbumsScan`, 19h5e3 Wanted and `CutoffUnmetAlbumSearch`
-  (D177).
+  `DownloadedAlbumsScan`, 19h5e3 Wanted and `CutoffUnmetAlbumSearch`,
+  19h5e4 Settings > Music > Naming (D177).
 - 19i: the rest of `/api/v1` and its pages: calendar, wanted,
   `albumstudio`, `track`, `trackfile`, history, `parse`, rename, the
   import lists (MusicBrainz series, Last.fm user and tag with the

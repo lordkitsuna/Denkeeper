@@ -2768,3 +2768,10 @@ missing search. Tests: Lidarr's sort keys; api_v1's import test reads
 both lists (nothing, an album that lost a file, the unmonitored list,
 a file below the Lossless profile's cutoff, includeArtist, by id) and
 runs the search (the queued album left out, then searched).
+
+## 2026-12-21: 19h5e4, Settings > Music > Naming
+D177. `ui/music_naming_page.rs` and `settings_music_naming.html`
+(renaming, colon replacement, the track and artist folder formats with
+Lidarr's examples), linked from Settings > Music. Tests: ui's
+`music_naming_is_shown_with_examples_and_saved` (defaults and examples,
+an empty format refused, a save read back through the API).

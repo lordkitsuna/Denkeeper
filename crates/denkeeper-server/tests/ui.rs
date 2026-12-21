@@ -7414,3 +7414,75 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
         Some("/settings/music?notice=deleted")
     );
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_naming_is_shown_with_examples_and_saved(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let settings = signed_in(&app, "GET", "/settings/music", &cookie, None).await;
+    assert!(
+        settings.body.contains(r#"href="/settings/music/naming""#),
+        "{}",
+        settings.body
+    );
+    let naming = signed_in(&app, "GET", "/settings/music/naming", &cookie, None).await;
+    assert_eq!(naming.status, StatusCode::OK, "{}", naming.body);
+    assert!(naming.body.contains("Rename Tracks"), "{}", naming.body);
+    assert!(
+        naming.body.contains(r#"value="4" selected"#),
+        "Lidarr's smart replace: {}",
+        naming.body
+    );
+    assert!(
+        naming.body.contains("Example: <code>The Artist Name"),
+        "{}",
+        naming.body
+    );
+    let empty = signed_in(
+        &app,
+        "POST",
+        "/settings/music/naming",
+        &cookie,
+        Some("renameTracks=on&colonReplacementFormat=1&standardTrackFormat=&multiDiscTrackFormat=%7Btrack%3A00%7D+%7BTrack+Title%7D&artistFolderFormat=%7BArtist+Name%7D"),
+    )
+    .await;
+    assert_eq!(empty.status, StatusCode::OK);
+    assert!(empty.body.contains("StandardTrackFormat"), "{}", empty.body);
+    assert!(empty.body.contains("No valid example"), "{}", empty.body);
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/music/naming",
+        &cookie,
+        Some("renameTracks=on&replaceIllegalCharacters=on&colonReplacementFormat=1&standardTrackFormat=%7BAlbum+Title%7D%2F%7Btrack%3A00%7D+-+%7BTrack+Title%7D&multiDiscTrackFormat=%7BAlbum+Title%7D%2F%7Bmedium%3A0%7D-%7Btrack%3A00%7D+-+%7BTrack+Title%7D&artistFolderFormat=%7BArtist+Name%7D"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/music/naming?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let stored = api_json(&app, "/api/v1/config/naming").await;
+    assert_eq!(stored["renameTracks"], true);
+    assert_eq!(stored["colonReplacementFormat"], 1);
+    assert_eq!(
+        stored["standardTrackFormat"],
+        "{Album Title}/{track:00} - {Track Title}"
+    );
+    let shown = signed_in(
+        &app,
+        "GET",
+        "/settings/music/naming?notice=saved",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(shown.body.contains("Naming saved."), "{}", shown.body);
+    assert!(
+        shown.body.contains(r#"value="1" selected"#),
+        "{}",
+        shown.body
+    );
+}

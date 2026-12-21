@@ -31,6 +31,7 @@ use crate::ui::movie_list_pages;
 use crate::ui::movie_naming_page;
 use crate::ui::movie_pages;
 use crate::ui::movie_wanted_pages;
+use crate::ui::music_naming_page;
 use crate::ui::music_pages;
 use crate::ui::music_profile_pages;
 use crate::ui::naming_form;
@@ -164,6 +165,10 @@ pub fn router(ui: UiState) -> Router {
             routing::get(music_pages::show_delete).post(music_pages::delete),
         )
         .route("/settings/music", routing::get(music_pages::settings))
+        .route(
+            "/settings/music/naming",
+            routing::get(music_naming_page::page).post(music_naming_page::save),
+        )
         .route(
             "/settings/music/profiles",
             routing::get(profile_pages::music_profiles),

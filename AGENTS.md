@@ -266,6 +266,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     delete, Settings > Movies; D102; the movie's file and commands,
     D152), `movie_import_page.rs` (Movies > Manual Import; D152),
     `movie_naming_page.rs` (Settings > Movies > Naming; D152),
+    `music_naming_page.rs` (Settings > Music > Naming; D177),
     `movie_collection_page.rs` (Movies > Collections; D158),
     `movie_discover_page.rs` (Movies > Discover; D164),
     `movie_list_pages.rs` (Settings > Movies > Import Lists' options and

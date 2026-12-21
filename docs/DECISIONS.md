@@ -4865,4 +4865,7 @@ owner's choices:
   has none). `/{id}` is the album with its artist. `CutoffUnmetAlbumSearch`
   searches the monitored ones not in the queue as the missing search
   does, its `artistId` ignored as Lidarr's.
+- **Settings > Music > Naming (19h5e4)**: the movies' naming page
+  (D152) over `/api/v1/config/naming`, with Lidarr's colon replacement
+  numbers and its three formats; an empty example shows as none.
 

@@ -30,6 +30,7 @@ pub mod movie_list_pages;
 pub mod movie_naming_page;
 pub mod movie_pages;
 pub mod movie_wanted_pages;
+pub mod music_naming_page;
 pub mod music_pages;
 pub mod music_profile_pages;
 pub mod naming_form;
