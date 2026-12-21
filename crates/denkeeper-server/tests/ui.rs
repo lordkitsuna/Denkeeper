@@ -4006,7 +4006,7 @@ async fn a_connection_is_kept_for_both_libraries_from_one_form(pool: PgPool) {
             "id={id}&implementation=Webhook&library=series&intent=save&name=Hook&onGrab=on\
              &field.url={url}&field.method=1&field.username=&field.password=secret\
              &field.headers={}",
-            if other { "&otherLibrary=on" } else { "" }
+            if other { "&copy.movies=on" } else { "" }
         )
     };
 
@@ -4121,6 +4121,145 @@ async fn a_connection_is_kept_for_both_libraries_from_one_form(pool: PgPool) {
     );
     assert_eq!(api_json(&app, "/api/v5/connection").await, json!([]));
     assert_eq!(api_json(&app, "/api/v3/notification").await, json!([]));
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_indexer_is_kept_for_all_three_libraries_from_one_form(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    // No switch is on, so saving doesn't test it.
+    let form = |id: i64, library: &str, copies: &[&str]| {
+        let mut body = format!(
+            "id={id}&implementation=Torznab&library={library}&intent=save&name=Tracker\
+             &priority=25&downloadClientId=0&field.baseUrl=http%3A%2F%2F127.0.0.1%3A1%2F7%2F\
+             &field.apiPath=%2Fapi&field.apiKey=secret&field.categories=3000%2C+3010"
+        );
+        for copy in copies {
+            body.push_str(&format!("&copy.{copy}=on"));
+        }
+        body
+    };
+
+    // Saved for the music with both other boxes ticked: three copies,
+    // linked, each with its library's categories.
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/indexers/save",
+        &cookie,
+        Some(&form(0, "music", &["series", "movies"])),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/indexers?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let music = api_json(&app, "/api/v1/indexer").await;
+    let shows = api_json(&app, "/api/v5/indexer").await;
+    let movies = api_json(&app, "/api/v3/indexer").await;
+    let categories = |resource: &Value| {
+        resource["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|field| field["name"] == "categories")
+            .unwrap()["value"]
+            .clone()
+    };
+    assert_eq!(categories(&music[0]), json!([3000, 3010]));
+    assert_eq!(categories(&shows[0]), json!([5030, 5040]));
+    assert_eq!(categories(&movies[0])[0], 2000);
+    let music_id = music[0]["id"].as_i64().unwrap();
+    let show_id = shows[0]["id"].as_i64().unwrap();
+    let stored = denkeeper_db::indexers::indexer(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        i32::try_from(show_id).unwrap(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(stored.definition.settings["apiKey"], "secret");
+
+    // Listed once with three libraries; Add offers each library; the
+    // music copy's form ticks and links the other two.
+    let page = signed_in(&app, "GET", "/settings/indexers", &cookie, None).await;
+    assert_eq!(page.body.matches(">Tracker<").count(), 1, "{}", page.body);
+    assert!(
+        page.body.contains(r#"<span class="badge">Music</span>"#)
+            && page.body.contains("library=music\">for Music</a>"),
+        "{}",
+        page.body
+    );
+    let music_form = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/indexers/{music_id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        music_form
+            .body
+            .contains(r#"name="copy.series" value="on" checked"#)
+            && music_form
+                .body
+                .contains(r#"name="copy.movies" value="on" checked"#)
+            && music_form
+                .body
+                .contains(&format!(r#"href="/settings/indexers/{show_id}""#))
+            && music_form.body.contains("Early Download Limit"),
+        "{}",
+        music_form.body
+    );
+
+    // Unticking Movies on the music's form removes only the movies' copy.
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/indexers/save",
+        &cookie,
+        Some(&form(music_id, "music", &["series"])),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/indexers?notice=saved"),
+        "{}",
+        saved.body
+    );
+    assert_eq!(api_json(&app, "/api/v3/indexer").await, json!([]));
+    assert_eq!(
+        api_json(&app, "/api/v5/indexer")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Deleting the entry removes every copy.
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/indexers/{music_id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        deleted.location.as_deref(),
+        Some("/settings/indexers?notice=deleted"),
+        "{} {}",
+        deleted.status,
+        deleted.body
+    );
+    assert_eq!(api_json(&app, "/api/v5/indexer").await, json!([]));
+    assert_eq!(api_json(&app, "/api/v1/indexer").await, json!([]));
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

@@ -36,7 +36,7 @@
     <h2>Add {{ singular }}</h2>
     <ul class="settings-index">
       {% for (implementation, name) in implementations %}
-      <li><a href="{{ here }}/new?implementation={{ implementation }}"><strong>{{ name }}</strong></a>{% if linked %} <a class="muted" href="{{ here }}/new?implementation={{ implementation }}&amp;library=movies">for Movies</a>{% endif %}</li>
+      <li><a href="{{ here }}/new?implementation={{ implementation }}"><strong>{{ name }}</strong></a>{% for (key, label) in add_for %} <a class="muted" href="{{ here }}/new?implementation={{ implementation }}&amp;library={{ key }}">for {{ label }}</a>{% endfor %}</li>
       {% endfor %}
     </ul>
   </section>

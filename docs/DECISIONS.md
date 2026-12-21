@@ -4531,4 +4531,11 @@ owner's choices:
   test payload. A linked save pushes only the shared settings the saved
   copy has, and linking ignores a shared setting one copy lacks. Music
   notices (their messages) come with the steps that raise them.
+- **Music on the provider pages (19f4)**: Settings > Indexers, Download
+  Clients and Connect list each linked provider once with every
+  library it has a copy in, offer adding one for any library, and give
+  each form a checkbox per other library (`copy.<library>`) that adds
+  or removes that library's copy, as D132 did for two. Lidarr's
+  triggers on a music connection's form. Metadata consumers stay the
+  shows' and movies' until the music's metadata files (19h).
 

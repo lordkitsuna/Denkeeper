@@ -13,12 +13,14 @@
     <input type="hidden" name="id" value="{{ id }}">
     <input type="hidden" name="implementation" value="{{ implementation }}">
     <input type="hidden" name="library" value="{{ library }}">
-    {% if let Some(other) = other %}
+    {% if !others.is_empty() %}
     <fieldset class="field">
       <legend>Libraries</legend>
       <label class="checkbox"><input type="checkbox" checked disabled> {{ library_label }} (this copy)</label>
-      <label class="checkbox"><input type="checkbox" name="otherLibrary" value="on"{% if other.checked %} checked{% endif %}> {{ other.label }}</label>
-      <span class="help">Both copies share the name and the connection settings. Each has its own switches and library settings{% if let Some(url) = other.url %}: <a href="{{ url }}">edit the {{ other.label }} copy</a>{% endif %}. Unticking removes the {{ other.label }} copy.</span>
+      {% for other in others %}
+      <label class="checkbox"><input type="checkbox" name="{{ other.name }}" value="on"{% if other.checked %} checked{% endif %}> {{ other.label }}</label>
+      {% endfor %}
+      <span class="help">The copies share the name and the connection settings. Each has its own switches and library settings{% for other in others %}{% if let Some(url) = other.url %}; <a href="{{ url }}">edit the {{ other.label }} copy</a>{% endif %}{% endfor %}. Unticking a library removes its copy.</span>
     </fieldset>
     {% endif %}
     <div class="field">

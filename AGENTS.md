@@ -249,7 +249,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (the movies' Wanted lists; D175), `manual_import_page.rs` (Wanted > Manual Import; D64), `settings_pages.rs` (settings index, media management root
     folders, general: sign-in, account, API key), `provider_pages.rs`
     (indexers, download clients, connections, import lists and metadata (D72), forms from field lists;
-    one entry per linked copy pair, a checkbox per library, D132),
+    one entry per linked provider, a checkbox per library, D132; the
+    music's too, D177),
     `profile_pages.rs` (quality profiles, quality titles; the shows',
     the movies' or the music's by `Library`, D103, D177),
     `delay_profile_pages.rs` (delay profiles with tags; D38),

@@ -39,9 +39,13 @@ pub enum ProviderKind {
 
 impl ProviderKind {
     /// Where the library's copies are served: Radarr's `/api/v3` for the
-    /// movies'. Import lists are the shows' only.
+    /// movies', Lidarr's `/api/v1` for the music's. Import lists are the
+    /// shows' only.
     fn api(self, library: Library) -> &'static str {
         match (self, library) {
+            (Self::Indexers, Library::Music) => "/api/v1/indexer",
+            (Self::DownloadClients, Library::Music) => "/api/v1/downloadclient",
+            (Self::Connections, Library::Music) => "/api/v1/notification",
             (Self::Indexers, Library::Movies) => "/api/v3/indexer",
             (Self::DownloadClients, Library::Movies) => "/api/v3/downloadclient",
             (Self::Connections, Library::Movies) => "/api/v3/notification",
@@ -64,9 +68,12 @@ impl ProviderKind {
     }
 
     /// The libraries with providers of this kind: metadata consumers are
-    /// each library's own, not linked (D148).
+    /// each library's own, not linked (D148); the music's come with its
+    /// metadata files (19h).
     fn libraries(self) -> &'static [Library] {
-        if self.linked() || self == Self::Metadata {
+        if self.linked() {
+            &[Library::Series, Library::Movies, Library::Music]
+        } else if self == Self::Metadata {
             &[Library::Series, Library::Movies]
         } else if self == Self::MovieImportLists {
             &[Library::Movies]
@@ -109,10 +116,11 @@ impl ProviderKind {
 
     /// The kind's own switches (upstream's resource properties outside
     /// `fields`), as (JSON name, label); a movie connection's are Radarr's
-    /// triggers.
+    /// triggers, a music connection's Lidarr's.
     fn switches(self, library: Library) -> &'static [(&'static str, &'static str)] {
         match self {
             Self::Connections if library == Library::Movies => MOVIE_TRIGGERS,
+            Self::Connections if library == Library::Music => MUSIC_TRIGGERS,
             Self::Indexers => &[
                 ("enableRss", "Enable RSS"),
                 ("enableAutomaticSearch", "Enable Automatic Search"),
@@ -174,6 +182,24 @@ impl ProviderKind {
     }
 }
 
+/// Lidarr's notification triggers, in its order and words.
+const MUSIC_TRIGGERS: &[(&str, &str)] = &[
+    ("onGrab", "On Grab"),
+    ("onReleaseImport", "On Release Import"),
+    ("onUpgrade", "On Upgrade"),
+    ("onRename", "On Rename"),
+    ("onArtistAdd", "On Artist Add"),
+    ("onArtistDelete", "On Artist Delete"),
+    ("onAlbumDelete", "On Album Delete"),
+    ("onHealthIssue", "On Health Issue"),
+    ("includeHealthWarnings", "Include Health Warnings"),
+    ("onHealthRestored", "On Health Restored"),
+    ("onDownloadFailure", "On Download Failure"),
+    ("onImportFailure", "On Import Failure"),
+    ("onTrackRetag", "On Track Retag"),
+    ("onApplicationUpdate", "On Application Update"),
+];
+
 /// Radarr's notification triggers, in its order and words.
 const MOVIE_TRIGGERS: &[(&str, &str)] = &[
     ("onGrab", "On Grab"),
@@ -205,12 +231,12 @@ fn library_label(library: Library) -> &'static str {
     }
 }
 
-/// The pages pair the shows' and the movies' copies; music's copy and
-/// its checkbox come with 19f (D177).
-fn other_library(library: Library) -> Library {
+/// The library's name in a form and a query.
+fn library_key(library: Library) -> &'static str {
     match library {
-        Library::Series | Library::Music => Library::Movies,
-        Library::Movies => Library::Series,
+        Library::Series => "series",
+        Library::Movies => "movies",
+        Library::Music => "music",
     }
 }
 
@@ -222,7 +248,7 @@ struct LibraryCopy {
     link_id: i32,
 }
 
-/// Every copy of the kind's providers, both libraries'; empty for a kind
+/// Every copy of the kind's providers, every library's; empty for a kind
 /// that isn't linked.
 async fn copies(
     ui: &UiState,
@@ -290,12 +316,14 @@ async fn library_of(
         .map(|copy| copy.library))
 }
 
-/// The other library's copy linked to `id`.
-fn linked_copy(copies: &[LibraryCopy], id: i32) -> Option<LibraryCopy> {
+/// `library`'s copy linked to the copy `id`, if another library's.
+fn linked_copy(copies: &[LibraryCopy], id: i32, library: Library) -> Option<LibraryCopy> {
     let copy = copies.iter().find(|copy| copy.id == id)?;
     copies
         .iter()
-        .find(|other| other.link_id == copy.link_id && other.id != copy.id)
+        .find(|other| {
+            other.link_id == copy.link_id && other.id != copy.id && other.library == library
+        })
         .copied()
 }
 
@@ -327,8 +355,10 @@ struct ProvidersPage {
     frame: PageFrame,
     /// Protocol and priority columns.
     has_priority: bool,
-    /// The libraries column and the movies' add links.
+    /// The libraries column and the other libraries' add links.
     linked: bool,
+    /// The other libraries' add links: (query value, label).
+    add_for: Vec<(&'static str, &'static str)>,
     here: String,
     singular: &'static str,
     /// No adding or removing.
@@ -464,6 +494,13 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
         frame: PageFrame::new(ui, viewer, kind.title(), kind.page()),
         has_priority: kind.has_priority(),
         linked: kind.linked(),
+        add_for: kind
+            .libraries()
+            .iter()
+            .skip(1)
+            .filter(|_| kind.linked())
+            .map(|&library| (library_key(library), library_label(library)))
+            .collect(),
         here: format!("{}{}", ui.url_base, kind.page()),
         singular: kind.singular(),
         fixed: kind.fixed(),
@@ -658,11 +695,12 @@ struct ProviderFormPage {
     action: String,
     singular: &'static str,
     id: i64,
-    /// This copy's library, as posted (`series`, `movies`) and as shown.
+    /// This copy's library, as posted (`series`, `movies`, `music`) and
+    /// as shown.
     library: &'static str,
     library_label: &'static str,
-    /// A linked kind's other library.
-    other: Option<OtherLibrary>,
+    /// A linked kind's other libraries.
+    others: Vec<OtherLibrary>,
     implementation: String,
     implementation_name: String,
     info_link: String,
@@ -680,8 +718,10 @@ struct ProviderFormPage {
     tested: bool,
 }
 
-/// The other library's checkbox on a linked kind's form.
+/// Another library's checkbox on a linked kind's form.
 struct OtherLibrary {
+    /// The checkbox's name, `copy.<library>`.
+    name: String,
     label: &'static str,
     checked: bool,
     /// Its copy's form, when it has one.
@@ -845,12 +885,12 @@ async fn movie_import_list_selects(
     ])
 }
 
-/// What a form shows besides the resource: its library, whether the other
-/// library's box is ticked (`None`: as stored), its errors and whether a
-/// test passed.
+/// What a form shows besides the resource: its library, which other
+/// libraries' boxes are ticked (`None`: as stored), its errors and whether
+/// a test passed.
 struct FormState {
     library: Library,
-    want_other: Option<bool>,
+    want_others: Option<Vec<Library>>,
     errors: Vec<String>,
     tested: bool,
 }
@@ -859,7 +899,7 @@ impl FormState {
     fn new(library: Library) -> Self {
         Self {
             library,
-            want_other: None,
+            want_others: None,
             errors: Vec::new(),
             tested: false,
         }
@@ -875,27 +915,31 @@ async fn form_page(
 ) -> Response {
     let FormState {
         library,
-        want_other,
+        want_others,
         errors,
         tested,
     } = state;
     let id = resource["id"].as_i64().unwrap_or_default();
-    let other = if kind.linked() {
+    let mut others = Vec::new();
+    if kind.linked() {
         let copies = match copies(ui, kind).await {
             Ok(copies) => copies,
             Err(error) => return page_frame::server_error(&error),
         };
-        let linked = i32::try_from(id)
-            .ok()
-            .and_then(|id| linked_copy(&copies, id));
-        Some(OtherLibrary {
-            label: library_label(other_library(library)),
-            checked: want_other.unwrap_or(linked.is_some()),
-            url: linked.map(|copy| format!("{}{}/{}", ui.url_base, kind.page(), copy.id)),
-        })
-    } else {
-        None
-    };
+        for &other in kind.libraries().iter().filter(|other| **other != library) {
+            let linked = i32::try_from(id)
+                .ok()
+                .and_then(|id| linked_copy(&copies, id, other));
+            others.push(OtherLibrary {
+                name: format!("copy.{}", library_key(other)),
+                label: library_label(other),
+                checked: want_others
+                    .as_ref()
+                    .map_or(linked.is_some(), |want| want.contains(&other)),
+                url: linked.map(|copy| format!("{}{}/{}", ui.url_base, kind.page(), copy.id)),
+            });
+        }
+    }
     let clients = if kind == ProviderKind::Indexers {
         let clients: Vec<Value> = match ui
             .api()
@@ -954,13 +998,9 @@ async fn form_page(
         action: format!("{}{}/save", ui.url_base, kind.page()),
         singular: kind.singular(),
         id,
-        library: match library {
-            Library::Series => "series",
-            Library::Movies => "movies",
-            Library::Music => "music",
-        },
+        library: library_key(library),
         library_label: library_label(library),
-        other,
+        others,
         implementation: text(&resource["implementation"]),
         implementation_name: text(&resource["implementationName"]),
         info_link: text(&resource["infoLink"]),
@@ -1000,19 +1040,18 @@ async fn template(
 #[derive(Debug, Deserialize)]
 pub struct NewQuery {
     implementation: String,
-    /// `movies` for a movie copy; the shows' otherwise.
+    /// `movies` or `music` for that library's copy; the shows' otherwise.
     library: Option<String>,
 }
 
-/// The library a form posts or a query names: `movies`, or the shows'.
+/// The library a form posts or a query names, among the kind's: the
+/// kind's first when it names none of them.
 fn posted_library(kind: ProviderKind, value: Option<&str>) -> Library {
-    if kind.libraries() == [Library::Movies]
-        || (kind.libraries().contains(&Library::Movies) && value == Some("movies"))
-    {
-        Library::Movies
-    } else {
-        Library::Series
-    }
+    kind.libraries()
+        .iter()
+        .copied()
+        .find(|&library| value == Some(library_key(library)))
+        .unwrap_or(kind.libraries()[0])
 }
 
 async fn new(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: &NewQuery) -> Response {
@@ -1197,10 +1236,20 @@ async fn save(
         // Presets are part of the schema entry, not of a provider.
         map.remove("presets");
     }
-    let want_other = posted.first("otherLibrary").is_some();
+    let want_others: Vec<Library> = kind
+        .libraries()
+        .iter()
+        .copied()
+        .filter(|&other| {
+            other != library
+                && posted
+                    .first(&format!("copy.{}", library_key(other)))
+                    .is_some()
+        })
+        .collect();
     let state = |errors: Vec<String>, tested: bool| FormState {
         library,
-        want_other: Some(want_other),
+        want_others: Some(want_others.clone()),
         errors,
         tested,
     };
@@ -1221,9 +1270,16 @@ async fn save(
             if kind.linked() {
                 let saved_id =
                     i32::try_from(saved["id"].as_i64().unwrap_or_default()).unwrap_or(id);
-                if let Err(errors) =
-                    other_copy(ui, client, kind, library, saved_id, want_other).await
-                {
+                let mut errors = Vec::new();
+                for &other in kind.libraries().iter().filter(|other| **other != library) {
+                    let want = want_others.contains(&other);
+                    if let Err(more) =
+                        other_copy(ui, client, kind, library, saved_id, other, want).await
+                    {
+                        errors.extend(more);
+                    }
+                }
+                if !errors.is_empty() {
                     return form_page(ui, viewer, kind, &saved, state(errors, false)).await;
                 }
             }
@@ -1246,8 +1302,8 @@ async fn save(
     }
 }
 
-/// Adds or removes the other library's copy of the saved copy `id`, as its
-/// checkbox asks (D132). The errors say the save went through and what
+/// Adds or removes the `other` library's copy of the saved copy `id`, as
+/// its checkbox asks (D132). The errors say the save went through and what
 /// stopped the other copy.
 async fn other_copy(
     ui: &UiState,
@@ -1255,9 +1311,9 @@ async fn other_copy(
     kind: ProviderKind,
     library: Library,
     id: i32,
+    other: Library,
     want: bool,
 ) -> Result<(), Vec<String>> {
-    let other = other_library(library);
     let failed = |error: &dyn std::fmt::Display| {
         vec![format!(
             "Saved for {}; the {} copy was not changed: {error}",
@@ -1266,8 +1322,8 @@ async fn other_copy(
         )]
     };
     let copies = copies(ui, kind).await.map_err(|error| failed(&error))?;
-    match (want, linked_copy(&copies, id)) {
-        (true, None) => add_copy(ui, client, kind, library, id)
+    match (want, linked_copy(&copies, id, other)) {
+        (true, None) => add_copy(ui, client, kind, library, id, other)
             .await
             .map_err(|errors| {
                 errors
@@ -1290,18 +1346,18 @@ async fn other_copy(
     }
 }
 
-/// Adds the other library's copy of copy `id` through that library's API:
-/// its schema entry with this copy's name, tags, switches both have, and
-/// the settings linked copies share, read as stored (not masked). The API
-/// links the two (D129–D131).
+/// Adds the `other` library's copy of copy `id` through that library's
+/// API: its schema entry with this copy's name, tags, switches both have,
+/// and the settings linked copies share, read as stored (not masked). The
+/// API links the two (D129–D131, D177).
 async fn add_copy(
     ui: &UiState,
     client: &ClientInfo,
     kind: ProviderKind,
     library: Library,
     id: i32,
+    other: Library,
 ) -> Result<(), Vec<String>> {
-    let other = other_library(library);
     let one = |error: &dyn std::fmt::Display| vec![error.to_string()];
     let source: Value = ui
         .api()

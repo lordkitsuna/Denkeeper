@@ -2510,3 +2510,11 @@ serves `/api/v1/notification`, linked to the shows' and movies'
 copies; migration 83 lets the music's connections store Lidarr's
 events. Tests: `music_connections`' unit tests, `api_v1`'s
 `music_connections_have_lidarrs_events_and_link_to_the_other_copies`.
+
+## 2026-12-21: 19f4, the third library on the provider pages
+D177. `provider_pages.rs`: the linked kinds span the shows, the movies
+and the music; the form's single other-library checkbox became one per
+library (`copy.series`, `copy.movies`, `copy.music`), the Add list a
+link per library, and a music connection shows Lidarr's triggers.
+Tests: `ui`'s `an_indexer_is_kept_for_all_three_libraries_from_one_form`;
+the two-library connection test posts `copy.movies`.
