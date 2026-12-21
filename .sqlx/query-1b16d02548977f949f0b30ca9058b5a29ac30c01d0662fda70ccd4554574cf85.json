@@ -1,0 +1,211 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT b.id, b.artist_id, b.album_ids, b.source_title, b.quality_id, b.revision_version,\n               b.revision_real, b.revision_is_repack, b.date, b.published_date, b.size,\n               b.protocol, b.indexer, b.indexer_flags, b.message, b.torrent_info_hash\n        FROM music_blocklist b JOIN artists a ON a.id = b.artist_id\n        ORDER BY\n            CASE WHEN $1 = 'date' AND $2 THEN b.date END ASC,\n            CASE WHEN $1 = 'date' AND NOT $2 THEN b.date END DESC,\n            CASE WHEN $1 = 'artist' AND $2 THEN a.sort_name END ASC,\n            CASE WHEN $1 = 'artist' AND NOT $2 THEN a.sort_name END DESC,\n            CASE WHEN $1 = 'sourceTitle' AND $2 THEN b.source_title END ASC,\n            CASE WHEN $1 = 'sourceTitle' AND NOT $2 THEN b.source_title END DESC,\n            CASE WHEN $1 = 'indexer' AND $2 THEN b.indexer END ASC,\n            CASE WHEN $1 = 'indexer' AND NOT $2 THEN b.indexer END DESC,\n            b.id\n        LIMIT $3 OFFSET $4\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "artist_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "artist_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "album_ids",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "album_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "source_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "source_title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "quality_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "quality_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "revision_version",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "revision_version"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "revision_real",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "revision_real"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "revision_is_repack",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "revision_is_repack"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "date"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "published_date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "published_date"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "protocol",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "protocol"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "indexer",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "indexer"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "indexer_flags",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "indexer_flags"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "message"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "torrent_info_hash",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_blocklist",
+            "name": "torrent_info_hash"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "1b16d02548977f949f0b30ca9058b5a29ac30c01d0662fda70ccd4554574cf85"
+}

@@ -54,6 +54,12 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/search"),
     ("get", "/api/v1/release"),
     ("post", "/api/v1/release"),
+    ("get", "/api/v1/history"),
+    ("get", "/api/v1/history/since"),
+    ("get", "/api/v1/history/artist"),
+    ("get", "/api/v1/blocklist"),
+    ("delete", "/api/v1/blocklist/{id}"),
+    ("delete", "/api/v1/blocklist/bulk"),
     ("get", "/api/v1/track"),
     ("get", "/api/v1/track/{id}"),
     ("get", "/api/v1/mediacover/artist/{artistId}/{filename}"),
@@ -2843,6 +2849,143 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     .unwrap();
     assert_eq!(held, [second, first].map(|id| i32::try_from(id).unwrap()));
     drop(connection);
+
+    // The grab in the history, Lidarr's shape.
+    let history = send(
+        &app,
+        "GET",
+        "/api/v1/history?includeArtist=true&includeAlbum=true&sortKey=albums.title",
+        None,
+    )
+    .await;
+    assert_eq!(history.status, StatusCode::OK, "{}", history.body);
+    spec.check("get", "/api/v1/history", history.status, &history.body);
+    assert_eq!(history.body["totalRecords"], 1);
+    assert_eq!(history.body["sortKey"], "albums.title");
+    let row = &history.body["records"][0];
+    assert_eq!(row["eventType"], "grabbed");
+    assert_eq!(row["albumId"], second);
+    assert_eq!(row["trackId"], 0);
+    assert_eq!(row["quality"]["quality"]["name"], "FLAC");
+    assert_eq!(row["artist"]["id"], artist);
+    assert_eq!(row["album"]["title"], "Second");
+    assert!(row.get("track").is_none(), "not asked for");
+    assert!(row.get("downloadId").is_none(), "a blackhole gives none");
+    let failures = send(&app, "GET", "/api/v1/history?eventType=4", None).await;
+    assert_eq!(failures.body["totalRecords"], 0);
+    let by_quality = send(
+        &app,
+        "GET",
+        &format!("/api/v1/history?quality=6&artistIds={artist}"),
+        None,
+    )
+    .await;
+    assert_eq!(by_quality.body["totalRecords"], 1);
+    let since = send(
+        &app,
+        "GET",
+        "/api/v1/history/since?date=2020-01-01T00:00:00Z&eventType=grabbed",
+        None,
+    )
+    .await;
+    assert_eq!(since.status, StatusCode::OK, "{}", since.body);
+    spec.check("get", "/api/v1/history/since", since.status, &since.body);
+    assert_eq!(since.body.as_array().unwrap().len(), 1);
+    let of_album = send(
+        &app,
+        "GET",
+        &format!("/api/v1/history/artist?artistId={artist}&albumId={second}"),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v1/history/artist",
+        of_album.status,
+        &of_album.body,
+    );
+    assert_eq!(of_album.body.as_array().unwrap().len(), 1);
+    let of_first = send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v1/history/artist?artistId={artist}&albumId={}",
+            albums.body[0]["id"]
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(of_first.body, json!([]));
+    let no_artist = send(&app, "GET", "/api/v1/history/artist?artistId=999", None).await;
+    assert_eq!(no_artist.status, StatusCode::NOT_FOUND);
+
+    // The blocklist: paged with each row's artist, removed one at a time
+    // or in bulk.
+    let mut connection = pool.acquire().await.unwrap();
+    let mut blocked = Vec::new();
+    for title in [
+        "Made Up Band - First (2001) [MP3 320]",
+        "Made Up Band - Second (2005) [FLAC]",
+    ] {
+        blocked.push(
+            denkeeper_db::music::NewMusicBlocklist {
+                artist_id: i32::try_from(artist).unwrap(),
+                album_ids: vec![i32::try_from(second).unwrap()],
+                source_title: title.to_owned(),
+                quality_id: 6,
+                revision_version: 1,
+                revision_real: 0,
+                revision_is_repack: false,
+                published_date: None,
+                size: Some(400_000),
+                protocol: "usenet".to_owned(),
+                indexer: Some("Usenet music".to_owned()),
+                indexer_flags: 0,
+                message: Some("Download failed".to_owned()),
+                torrent_info_hash: None,
+            }
+            .insert(&mut connection)
+            .await
+            .unwrap(),
+        );
+    }
+    drop(connection);
+    let listed = send(
+        &app,
+        "GET",
+        "/api/v1/blocklist?sortKey=sourceTitle&sortDirection=ascending",
+        None,
+    )
+    .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    spec.check("get", "/api/v1/blocklist", listed.status, &listed.body);
+    assert_eq!(listed.body["totalRecords"], 2);
+    let first_blocked = &listed.body["records"][0];
+    assert_eq!(
+        first_blocked["sourceTitle"],
+        "Made Up Band - First (2001) [MP3 320]"
+    );
+    assert_eq!(first_blocked["albumIds"], json!([second]));
+    assert_eq!(first_blocked["protocol"], "usenet");
+    assert_eq!(first_blocked["artist"]["artistName"], "Made Up Band");
+    let removed = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/blocklist/{}", blocked[0]),
+        None,
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::OK);
+    let bulk = send(
+        &app,
+        "DELETE",
+        "/api/v1/blocklist/bulk",
+        Some(json!({"ids": [blocked[1], 999]})),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::OK, "{}", bulk.body);
+    let emptied = send(&app, "GET", "/api/v1/blocklist", None).await;
+    assert_eq!(emptied.body["totalRecords"], 0);
 
     // The artist's search: by name alone, both monitored albums wanted.
     let by_artist = send(

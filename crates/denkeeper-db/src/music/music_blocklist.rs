@@ -99,3 +99,76 @@ pub async fn music_blocklist_of(
     .fetch_all(pool)
     .await
 }
+
+/// Lidarr's sortable blocklist columns.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MusicBlocklistSort {
+    #[default]
+    Date,
+    /// `artists.sortName`.
+    ArtistSortName,
+    SourceTitle,
+    Indexer,
+}
+
+impl MusicBlocklistSort {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Date => "date",
+            Self::ArtistSortName => "artist",
+            Self::SourceTitle => "sourceTitle",
+            Self::Indexer => "indexer",
+        }
+    }
+}
+
+/// How many rows there are.
+pub async fn music_blocklist_count(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM music_blocklist"#)
+        .fetch_one(pool)
+        .await
+}
+
+/// One page, sorted (then by id, for a stable order).
+pub async fn music_blocklist_page(
+    pool: &PgPool,
+    sort: MusicBlocklistSort,
+    ascending: bool,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<MusicBlocklistRow>, sqlx::Error> {
+    sqlx::query_as!(
+        MusicBlocklistRow,
+        r#"
+        SELECT b.id, b.artist_id, b.album_ids, b.source_title, b.quality_id, b.revision_version,
+               b.revision_real, b.revision_is_repack, b.date, b.published_date, b.size,
+               b.protocol, b.indexer, b.indexer_flags, b.message, b.torrent_info_hash
+        FROM music_blocklist b JOIN artists a ON a.id = b.artist_id
+        ORDER BY
+            CASE WHEN $1 = 'date' AND $2 THEN b.date END ASC,
+            CASE WHEN $1 = 'date' AND NOT $2 THEN b.date END DESC,
+            CASE WHEN $1 = 'artist' AND $2 THEN a.sort_name END ASC,
+            CASE WHEN $1 = 'artist' AND NOT $2 THEN a.sort_name END DESC,
+            CASE WHEN $1 = 'sourceTitle' AND $2 THEN b.source_title END ASC,
+            CASE WHEN $1 = 'sourceTitle' AND NOT $2 THEN b.source_title END DESC,
+            CASE WHEN $1 = 'indexer' AND $2 THEN b.indexer END ASC,
+            CASE WHEN $1 = 'indexer' AND NOT $2 THEN b.indexer END DESC,
+            b.id
+        LIMIT $3 OFFSET $4
+        "#,
+        sort.key(),
+        ascending,
+        limit,
+        offset,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Deletes the rows; unknown ids are ignored, as Lidarr.
+pub async fn delete_music_blocklist(pool: &PgPool, ids: &[i32]) -> Result<(), sqlx::Error> {
+    sqlx::query!("DELETE FROM music_blocklist WHERE id = ANY($1)", ids)
+        .execute(pool)
+        .await?;
+    Ok(())
+}

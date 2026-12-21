@@ -1,0 +1,175 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT h.id, h.artist_id, h.album_id, h.track_id, h.event_type::text AS \"event_type!\",\n               h.date, h.quality_id, h.revision_version, h.revision_real, h.revision_is_repack,\n               h.source_title, h.download_id, h.data\n        FROM music_history h\n        JOIN artists a ON a.id = h.artist_id\n        LEFT JOIN albums al ON al.id = h.album_id\n        WHERE (cardinality($1::text[]) = 0 OR h.event_type::text = ANY($1))\n          AND ($2::int4 IS NULL OR h.album_id = $2)\n          AND ($3::text IS NULL OR h.download_id = $3)\n          AND (cardinality($4::int4[]) = 0 OR h.artist_id = ANY($4))\n          AND (cardinality($5::int4[]) = 0 OR h.quality_id = ANY($5))\n        ORDER BY\n            CASE WHEN $6 = 'date' AND $7 THEN h.date END ASC,\n            CASE WHEN $6 = 'date' AND NOT $7 THEN h.date END DESC,\n            CASE WHEN $6 = 'artist' AND $7 THEN a.sort_name END ASC,\n            CASE WHEN $6 = 'artist' AND NOT $7 THEN a.sort_name END DESC,\n            CASE WHEN $6 = 'album' AND $7 THEN al.title END ASC,\n            CASE WHEN $6 = 'album' AND NOT $7 THEN al.title END DESC,\n            h.id\n        LIMIT $8 OFFSET $9\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "artist_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "artist_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "album_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "album_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "track_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "track_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "event_type!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "date"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "quality_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "quality_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "revision_version",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "revision_version"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "revision_real",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "revision_real"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "revision_is_repack",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "revision_is_repack"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "source_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "source_title"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "data",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "data"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Int4",
+        "Text",
+        "Int4Array",
+        "Int4Array",
+        "Text",
+        "Bool",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "7acec42120f92a2a0f2dba4edc0b03da502f4f592bae6c79aebeea1194983fdc"
+}

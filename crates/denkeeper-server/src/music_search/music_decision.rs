@@ -9,7 +9,7 @@ use denkeeper_db::profiles::DelayProfile;
 use denkeeper_indexers::{DownloadProtocol, ReleaseInfo};
 use denkeeper_matching::find_music::year_match;
 use denkeeper_parser::music_quality_parser::{MusicQualityModel, parse_music_quality};
-use denkeeper_parser::music_title_parser::ParsedAlbumInfo;
+use denkeeper_parser::music_title_parser::{ParsedAlbumInfo, parse_album_title};
 use denkeeper_profiles::custom_format::{CustomFormat, FormatInput};
 use denkeeper_profiles::music_profiles::music_quality_model;
 use denkeeper_profiles::quality_profile::QualityProfile;
@@ -108,6 +108,35 @@ impl MusicJudge {
         };
         formats_of(&self.profile, &self.formats, &input)
     }
+}
+
+/// Lidarr's `ParseCustomFormat` for a recorded release (a history or
+/// blocklist row): the title parsed for its release title and group,
+/// with the recorded size and flags. The formats (id, name) and their
+/// score in `profile`.
+#[must_use]
+pub fn recorded_formats(
+    profile: &QualityProfile,
+    formats: &[CustomFormat],
+    source_title: &str,
+    size: i64,
+    indexer_flags: i32,
+) -> (Vec<(i32, String)>, i32) {
+    let parsed = parse_album_title(source_title);
+    let input = FormatInput {
+        release_title: Some(
+            parsed
+                .as_ref()
+                .map_or(source_title, |parsed| parsed.release_title.as_str()),
+        ),
+        release_group: parsed
+            .as_ref()
+            .and_then(|parsed| parsed.release_group.as_deref()),
+        size,
+        indexer_flags: indexer_flags & LIDARR_FLAGS,
+        ..FormatInput::default()
+    };
+    formats_of(profile, formats, &input)
 }
 
 /// The indexer a release came from.

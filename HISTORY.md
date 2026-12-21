@@ -2570,3 +2570,12 @@ flag names), the judge's blocklist and album events,
 the music's usenet blackhole (history rows, forced and unknown
 releases, validation) and records a tracked grab's albums; Lidarr's
 recent albums and flags.
+
+## 2026-12-21: 19g3b, the music's history and blocklist routes
+D177. `denkeeper-db`: paged history (filters, Lidarr's sort columns),
+since a date, per album; paged blocklist and removal.
+`denkeeper-server`: `api/music_history_routes.rs` (`/api/v1/history`,
+`/since`, `/artist`, `/api/v1/blocklist`, `/{id}`, `/bulk`),
+`music_decision::recorded_formats`. Tests: the api_v1 release test reads
+the grab back with its artist and album, filters and sorts it, and
+lists and removes blocklist rows; Lidarr's event numbers.

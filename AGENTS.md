@@ -362,7 +362,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_release_profile_routes.rs` (Lidarr's `/api/v1/releaseprofile`;
     D177; its delay profiles are `delay_profile_routes.rs`'), `artist_routes.rs`
     (Lidarr's `/api/v1/artist`; D177), `music_release_routes.rs` (its
-    `/api/v1/release`: search and grab; D177), `album_routes.rs` (its
+    `/api/v1/release`: search and grab; D177), `music_history_routes.rs`
+    (its `/api/v1/history` and `/api/v1/blocklist`; D177), `album_routes.rs` (its
     `/api/v1/album`, `/api/v1/track` and `/api/v1/search`; D177),
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and
     grab; D134, D135), `movie_release_push.rs` (Radarr's push; D137),

@@ -25,12 +25,18 @@ pub use music_artist::{
     set_albums_monitored, set_artist_images, stored_albums, update_artist, update_artist_metadata,
     upsert_artist_metadata, write_album,
 };
-pub use music_blocklist::{MusicBlocklistRow, NewMusicBlocklist, music_blocklist_of};
+pub use music_blocklist::{
+    MusicBlocklistRow, MusicBlocklistSort, NewMusicBlocklist, delete_music_blocklist,
+    music_blocklist_count, music_blocklist_of, music_blocklist_page,
+};
 pub use music_delay_profile::{
     delete_music_delay_profile, insert_music_delay_profile, music_delay_profile,
     music_delay_profiles, reorder_music_delay_profiles, update_music_delay_profile,
 };
-pub use music_history::{MusicHistoryRow, NewMusicHistory, music_history_of};
+pub use music_history::{
+    MusicHistoryFilter, MusicHistoryRow, MusicHistorySort, NewMusicHistory, album_history_of,
+    music_history_count, music_history_of, music_history_page, music_history_since,
+};
 pub use music_match_data::{
     AlbumMatchRow, ArtistJudgeRow, album_artist, artist_album_matches, artist_judge_row,
     music_artist_identities,

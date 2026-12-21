@@ -4601,4 +4601,12 @@ owner's choices:
   artist and albums, so it can be forced, as Lidarr's. The grab's
   notification comes with the music's notices; the judge now reads the
   artist's blocklist and each album's last event and imported grab.
+- **Music history and blocklist routes (19g3b)**: `/api/v1/history`,
+  `/since` and `/artist`, and `/api/v1/blocklist` with its removals, as
+  Lidarr's controllers; each row's custom formats come from its title,
+  size and flags (Lidarr's `ParseCustomFormat` for a recorded release),
+  scored in its artist's profile. Sorting follows Lidarr's sortable
+  columns (history: date, artist, album; blocklist: date, artist, source
+  title, indexer); other keys sort by date. `POST
+  /api/v1/history/failed/{id}` comes with failed music downloads (19g4).
 

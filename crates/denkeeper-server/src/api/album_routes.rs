@@ -26,7 +26,7 @@ use crate::api::query::Query;
 use crate::api::series_edit::read_body;
 
 /// Null fields left out, as Lidarr writes them.
-fn without_nulls(mut resource: Value) -> Value {
+pub(crate) fn without_nulls(mut resource: Value) -> Value {
     if let Some(object) = resource.as_object_mut() {
         object.retain(|_, value| !value.is_null());
     }
@@ -478,7 +478,7 @@ pub async fn search(
     ))
 }
 
-fn track_resource(track: &TrackView) -> Value {
+pub(crate) fn track_resource(track: &TrackView) -> Value {
     json!({
         "id": track.id,
         "artistId": track.artist_id,
