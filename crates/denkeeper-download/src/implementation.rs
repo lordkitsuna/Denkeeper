@@ -47,10 +47,11 @@ pub struct Implementation {
 
 impl Implementation {
     /// The library's fields: Sonarr's, or Radarr's for the movies (D130).
+    /// Music's are Sonarr's until Lidarr's names come (19f; D177).
     #[must_use]
     pub fn fields(&self, library: Library) -> Vec<FieldDefinition> {
         match library {
-            Library::Series => (self.fields)(),
+            Library::Series | Library::Music => (self.fields)(),
             Library::Movies => movie_settings::movie_fields(self.implementation, (self.fields)()),
         }
     }
@@ -65,7 +66,7 @@ impl Implementation {
         settings: &Map<String, Value>,
     ) -> Vec<SettingsFailure> {
         match library {
-            Library::Series => (self.validate)(settings),
+            Library::Series | Library::Music => (self.validate)(settings),
             Library::Movies => movie_settings::movie_failures((self.validate)(
                 &movie_settings::series_settings(settings),
             )),
@@ -78,6 +79,7 @@ impl Implementation {
         let app = match library {
             Library::Series => "sonarr",
             Library::Movies => "radarr",
+            Library::Music => "lidarr",
         };
         format!(
             "https://wiki.servarr.com/{app}/supported#{}",

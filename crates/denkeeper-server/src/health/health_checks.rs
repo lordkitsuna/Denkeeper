@@ -624,6 +624,8 @@ pub async fn health_report(
             denkeeper_db::library::movie_root_folders(pool).await?,
             denkeeper_db::library::movie_paths(pool).await?,
         ),
+        // Music's root folders come with 19b3 (D177).
+        Library::Music => (Vec::new(), Vec::new()),
     };
     let roots: Vec<String> = roots.into_iter().map(|root| root.path).collect();
     let folders = series_root_folders(&roots, &paths);

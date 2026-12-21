@@ -19,11 +19,12 @@ pub use quality_profile::{
 };
 pub use upgradable::{ProperDownloadTypes, UpgradeRejection};
 
-/// Which library something belongs to: the shows' (Sonarr's) or the
-/// movies' (Radarr's). Profiles, formats and their settings are kept
-/// apart per library (D98).
+/// Which library something belongs to: the shows' (Sonarr's), the
+/// movies' (Radarr's) or music's (Lidarr's; D177). Profiles, formats and
+/// their settings are kept apart per library (D98).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Library {
     Series,
     Movies,
+    Music,
 }

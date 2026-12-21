@@ -610,3 +610,59 @@ async fn a_movie_grab_is_tracked_outside_the_shows_queue(pool: PgPool) {
             .unwrap();
     assert_eq!(after, None, "a deleted movie leaves its download unmatched");
 }
+
+/// Music is the third library (D177): a client's copy for each joins
+/// one link group, and each library lists only its own copy.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_link_group_holds_one_copy_per_library(pool: PgPool) {
+    use denkeeper_profiles::Library;
+    let shows = downloads::insert_download_client(
+        &pool,
+        Library::Series,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
+    let link = downloads::download_clients(&pool, Library::Series)
+        .await
+        .unwrap()[0]
+        .link_id;
+    let mut ids = vec![shows];
+    for library in [Library::Movies, Library::Music] {
+        ids.push(
+            downloads::insert_download_client(
+                &pool,
+                library,
+                &definition("Transmission"),
+                Some(link),
+            )
+            .await
+            .unwrap(),
+        );
+    }
+    for (library, id) in [Library::Series, Library::Movies, Library::Music]
+        .into_iter()
+        .zip(&ids)
+    {
+        let rows = downloads::download_clients(&pool, library).await.unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| (row.id, row.link_id))
+                .collect::<Vec<_>>(),
+            [(*id, link)],
+            "{library:?}"
+        );
+    }
+    assert!(
+        downloads::insert_download_client(
+            &pool,
+            Library::Music,
+            &definition("Transmission"),
+            Some(link),
+        )
+        .await
+        .is_err(),
+        "one copy per library in a group"
+    );
+}

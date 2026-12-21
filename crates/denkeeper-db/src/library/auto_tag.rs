@@ -9,6 +9,7 @@ fn column(library: Library) -> &'static str {
     match library {
         Library::Series => "series",
         Library::Movies => "movies",
+        Library::Music => "music",
     }
 }
 

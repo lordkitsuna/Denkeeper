@@ -133,6 +133,8 @@ pub(crate) fn connect(
     let settings = match library {
         Library::Series => definition.settings.clone(),
         Library::Movies => denkeeper_download::series_settings(&definition.settings),
+        // Sonarr's names until Lidarr's come (19f; D177).
+        Library::Music => definition.settings.clone(),
     };
     client_cache::download_client(
         client.id,
@@ -222,6 +224,7 @@ fn turn_key(library: Library, protocol: &str) -> String {
     match library {
         Library::Series => protocol.to_owned(),
         Library::Movies => format!("movies:{protocol}"),
+        Library::Music => format!("music:{protocol}"),
     }
 }
 

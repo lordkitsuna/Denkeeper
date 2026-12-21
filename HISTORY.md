@@ -2291,3 +2291,17 @@ tags first and fingerprinting later and optional, tag writing off by
 default, a Lidarr import last from its schema. Lidarr's reference
 commit recorded in AGENTS.md.
 
+## 2026-12-21: 19b1, the third library
+D177. `Library::Music` beside `Series` and `Movies`; every match on a
+library has its music arm. Music gets Lidarr's four custom format
+kinds, its wiki links and `/api/v1` paths; providers take the shows'
+fields and validators until Lidarr's names come (19f), connections no
+events yet; delay profiles, auto tagging conditions and health give
+music nothing until their parts. Migration 77 lets every per-library
+table (root folders, custom formats, indexers, download clients,
+connections, metadata consumers, auto tags) hold `music`; a link group
+holds one copy per library, three now. PLAN's 19b split into four
+parts so profiles come before the artists that name them. Tests:
+db `downloads` (one copy per library in a link group), the music
+format kinds.
+

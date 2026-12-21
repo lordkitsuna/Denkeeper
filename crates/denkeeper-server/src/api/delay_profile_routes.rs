@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use denkeeper_api::{DelayProfileRequest, DelayProfileResource, ValidationFailure};
 use denkeeper_db::movies;
 use denkeeper_db::profiles::{self, DEFAULT_DELAY_PROFILE, DelayProfile, SaveDelayProfileError};
-use denkeeper_profiles::Library::{self, Movies, Series};
+use denkeeper_profiles::Library::{self, Movies, Music, Series};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -21,6 +21,8 @@ async fn all(api: &ApiState, library: Library) -> Result<Vec<DelayProfile>, ApiE
     Ok(match library {
         Series => profiles::delay_profiles(&api.pool).await?,
         Movies => movies::movie_delay_profiles(&api.pool).await?,
+        // Music's delay profiles come with 19d3 (D177).
+        Music => Vec::new(),
     })
 }
 
@@ -28,6 +30,7 @@ async fn one(api: &ApiState, library: Library, id: i32) -> Result<Option<DelayPr
     Ok(match library {
         Series => profiles::delay_profile(&api.pool, id).await?,
         Movies => movies::movie_delay_profile(&api.pool, id).await?,
+        Music => None,
     })
 }
 
@@ -35,6 +38,7 @@ fn api_path(library: Library) -> &'static str {
     match library {
         Series => "/api/v5",
         Movies => "/api/v3",
+        Music => "/api/v1",
     }
 }
 
@@ -203,6 +207,7 @@ async fn create_in(
     let id = match library {
         Series => profiles::insert_delay_profile(&api.pool, &profile).await,
         Movies => movies::insert_movie_delay_profile(&api.pool, &profile).await,
+        Music => return Err(ApiError::NotFound),
     }
     .map_err(save_error)?;
     let location = format!("{}{}/delayprofile/{id}", api.url_base, api_path(library));
@@ -243,6 +248,7 @@ async fn update_in(
     let updated = match library {
         Series => profiles::update_delay_profile(&api.pool, &profile).await,
         Movies => movies::update_movie_delay_profile(&api.pool, &profile).await,
+        Music => return Err(ApiError::NotFound),
     }
     .map_err(save_error)?;
     if !updated {
@@ -316,6 +322,7 @@ async fn reorder_in(
     let all = match library {
         Series => profiles::reorder_delay_profiles(&api.pool, id, after).await?,
         Movies => movies::reorder_movie_delay_profiles(&api.pool, id, after).await?,
+        Music => return Err(ApiError::NotFound),
     };
     Ok(Json(all.iter().map(resource).collect()))
 }

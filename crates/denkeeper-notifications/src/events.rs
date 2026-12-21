@@ -62,12 +62,14 @@ impl Event {
         Event::ManualInteractionRequired,
     ];
 
-    /// The library's events: Sonarr's or Radarr's.
+    /// The library's events: Sonarr's or Radarr's; none for music until
+    /// Lidarr's come (19f; D177).
     #[must_use]
     pub fn of(library: Library) -> &'static [Event] {
         match library {
             Library::Series => &Self::ALL,
             Library::Movies => &Self::MOVIES,
+            Library::Music => &[],
         }
     }
 

@@ -54,6 +54,8 @@ pub fn implementations(library: Library) -> &'static [(&'static str, &'static st
     match library {
         Library::Series => &IMPLEMENTATIONS,
         Library::Movies => &MOVIE_IMPLEMENTATIONS,
+        // Lidarr's conditions come with 19i (D177).
+        Library::Music => &[],
     }
 }
 

@@ -1183,19 +1183,22 @@ library is the third `Library` (D98's split: shared tags, account,
 general settings, providers entered once; separate root folders,
 naming, profiles, lists). Each part is its own commit, in this order:
 - 19a (this plan, D177).
-- 19b: the music library, in three parts:
-  - 19b1: `Library::Music` everywhere a library is chosen (parts not
-    built yet refuse music plainly); the music tables (artists and
-    their metadata, albums, album releases with media, tracks); a
-    MusicBrainz client in `denkeeper-metadata` (1 request a second,
-    Denkeeper's User-Agent with the project URL, bounded retries; a
-    fake MusicBrainz under `tests/support`); artist lookup and refresh
-    as Lidarr's `SkyHookProxy` maps them (release groups to albums,
-    releases to tracks).
+- 19b: the music library, in four parts (profiles before the artists
+  that name them):
+  - 19b1 (D177): `Library::Music` everywhere a library is chosen (parts
+    not built yet give music nothing, or the shows' behaviour where no
+    route reaches it); the per-library tables take `music`.
   - 19b2: Lidarr's qualities (its own ids), default definitions and
     profiles, and metadata profiles (primary and secondary album types,
     release statuses), which decide the albums an artist gets; seeded.
-  - 19b3: the first `/api/v1` routes: `system/status` (`appName`
+  - 19b3: the music tables (artists and their metadata, albums, album
+    releases with media, tracks); a MusicBrainz client in
+    `denkeeper-metadata` (1 request a second, Denkeeper's User-Agent
+    with the project URL, bounded retries; a fake MusicBrainz under
+    `tests/support`); artist lookup and refresh as Lidarr's
+    `SkyHookProxy` maps them (release groups to albums, releases to
+    tracks).
+  - 19b4: the first `/api/v1` routes: `system/status` (`appName`
     "Lidarr"), `artist` (list, get, lookup, add, edit, delete), `album`
     (list, get, monitor), `search`, `rootfolder`, `tag`,
     `qualityprofile`, `metadataprofile`, `qualitydefinition` (read),

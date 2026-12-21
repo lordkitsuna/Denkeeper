@@ -27,6 +27,7 @@ struct Row {
 /// The `library` column's values.
 const SERIES: &str = "series";
 const MOVIES: &str = "movies";
+const MUSIC: &str = "music";
 
 fn decode(row: Row, library: Library) -> Result<CustomFormat, sqlx::Error> {
     let stored: Vec<StoredSpecification> = serde_json::from_value(row.specifications)
@@ -70,6 +71,7 @@ fn column(library: Library) -> &'static str {
     match library {
         Library::Series => SERIES,
         Library::Movies => MOVIES,
+        Library::Music => MUSIC,
     }
 }
 
@@ -218,6 +220,8 @@ pub async fn delete_formats_in(
             .execute(&mut *transaction)
             .await?;
         }
+        // Music's profiles and their scores come with 19b2 and 19d2.
+        Library::Music => {}
     }
     transaction.commit().await
 }

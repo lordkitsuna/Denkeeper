@@ -97,9 +97,20 @@ impl Library {
         match self {
             Self::Series => &IMPLEMENTATIONS,
             Self::Movies => &MOVIE_IMPLEMENTATIONS,
+            Self::Music => &MUSIC_IMPLEMENTATIONS,
         }
     }
 }
+
+/// Lidarr's implementations in its `schema` order (`Order`; D177): four
+/// of the shows' kinds. Their values follow the shows' until music's
+/// formats are built (19d2).
+pub const MUSIC_IMPLEMENTATIONS: [(&str, &str); 4] = [
+    ("ReleaseTitleSpecification", "Release Title"),
+    ("IndexerFlagSpecification", "Indexer Flag"),
+    ("SizeSpecification", "Size"),
+    ("ReleaseGroupSpecification", "Release Group"),
+];
 
 /// Radarr's implementations in its `schema` order (`Order`).
 pub const MOVIE_IMPLEMENTATIONS: [(&str, &str); 10] = [
@@ -1002,6 +1013,7 @@ mod tests {
             "BLURAY"
         );
         assert_eq!(Library::Movies.implementations().len(), 10);
+        assert_eq!(Library::Music.implementations().len(), 4);
     }
 
     fn stored(implementation: &str, fields: Value) -> Result<Specification, String> {

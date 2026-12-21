@@ -4271,4 +4271,13 @@ owner's choices:
 - No test calls MusicBrainz, the Cover Art Archive, fanart.tv,
   TheAudioDB, AcoustID or Last.fm: each gets a fake under
   `tests/support`.
+- **The third library (19b1)**: `Library::Music`, stored as `music` in
+  every per-library table (migration 77). Until a part builds music's
+  side, its arm gives nothing (no events, no delay profiles, no auto
+  tagging conditions) or, where no route can reach it yet, the shows'
+  behaviour (provider fields and validators, until 19f); the provider
+  pages still pair shows and movies until music's checkbox (19f).
+  Lidarr's custom formats have four of Sonarr's kinds (release title,
+  indexer flag, size, release group) and its Newznab API key hosts are
+  Radarr's.
 

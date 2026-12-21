@@ -45,6 +45,7 @@ impl Implementation {
         let app = match library {
             Library::Series => "sonarr",
             Library::Movies => "radarr",
+            Library::Music => "lidarr",
         };
         format!(
             "https://wiki.servarr.com/{app}/supported#{}",

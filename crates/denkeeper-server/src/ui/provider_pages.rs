@@ -201,12 +201,15 @@ fn library_label(library: Library) -> &'static str {
     match library {
         Library::Series => "Shows",
         Library::Movies => "Movies",
+        Library::Music => "Music",
     }
 }
 
+/// The pages pair the shows' and the movies' copies; music's copy and
+/// its checkbox come with 19f (D177).
 fn other_library(library: Library) -> Library {
     match library {
-        Library::Series => Library::Movies,
+        Library::Series | Library::Music => Library::Movies,
         Library::Movies => Library::Series,
     }
 }
@@ -954,6 +957,7 @@ async fn form_page(
         library: match library {
             Library::Series => "series",
             Library::Movies => "movies",
+            Library::Music => "music",
         },
         library_label: library_label(library),
         other,

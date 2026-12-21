@@ -39,7 +39,7 @@ pub const SHARED_SETTINGS: &[&str] = &[
     "rejectBlocklistedTorrentHashesWhileGrabbing",
 ];
 
-/// Radarr's hosts that need an API key (Newznab only).
+/// Radarr's hosts that need an API key (Newznab only); Lidarr's too.
 const RADARR_API_KEY_HOSTS: &[&str] = &[
     "nzbs.org",
     "nzb.su",
@@ -463,7 +463,8 @@ pub(crate) fn validate(
             let lower = url.to_lowercase();
             let hosts = match library {
                 Library::Series => API_KEY_HOSTS,
-                Library::Movies => RADARR_API_KEY_HOSTS,
+                // Lidarr's list is Radarr's.
+                Library::Movies | Library::Music => RADARR_API_KEY_HOSTS,
             };
             hosts.iter().any(|host| lower.contains(host))
         });

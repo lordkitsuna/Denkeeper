@@ -338,6 +338,7 @@ async fn create_in(
     let version = match library {
         Library::Series => "v5",
         Library::Movies => "v3",
+        Library::Music => "v1",
     };
     let location = format!("{}/api/{version}/autotagging/{id}", api.url_base);
     Ok((

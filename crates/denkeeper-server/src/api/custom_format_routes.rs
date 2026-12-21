@@ -11,7 +11,7 @@ use denkeeper_api::{
     CustomFormatSpecificationSchema, FieldResource, SelectOptionResource, ValidationFailure,
 };
 use denkeeper_db::profiles::{self, SaveFormatError};
-use denkeeper_profiles::Library::{self, Movies, Series};
+use denkeeper_profiles::Library::{self, Movies, Music, Series};
 use denkeeper_profiles::custom_format::{
     Condition, CustomFormat, PRESETS, Pattern, Specification, StoredSpecification, fields_of,
     movie_fields_of,
@@ -24,11 +24,13 @@ use crate::api::series_edit::read_body;
 
 const INFO_LINK: &str = "https://wiki.servarr.com/sonarr/settings#custom-formats-2";
 const MOVIE_INFO_LINK: &str = "https://wiki.servarr.com/radarr/settings#custom-formats-2";
+const MUSIC_INFO_LINK: &str = "https://wiki.servarr.com/lidarr/settings#custom-formats-2";
 
 fn api_path(library: Library) -> &'static str {
     match library {
         Series => "/api/v5",
         Movies => "/api/v3",
+        Music => "/api/v1",
     }
 }
 
@@ -41,7 +43,8 @@ fn schema_of(stored: &StoredSpecification, library: Library) -> CustomFormatSpec
         .find(|(implementation, _)| *implementation == stored.implementation)
         .map_or("", |(_, name)| name);
     let shapes = match library {
-        Series => fields_of(&stored.implementation),
+        // Lidarr's four kinds are the shows' (D177).
+        Series | Music => fields_of(&stored.implementation),
         Movies => movie_fields_of(&stored.implementation),
     };
     let fields = shapes
@@ -98,6 +101,7 @@ fn schema_of(stored: &StoredSpecification, library: Library) -> CustomFormatSpec
         info_link: match library {
             Series => INFO_LINK,
             Movies => MOVIE_INFO_LINK,
+            Music => MUSIC_INFO_LINK,
         }
         .to_owned(),
         negate: stored.negate,
