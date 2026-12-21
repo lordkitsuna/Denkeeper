@@ -10,6 +10,7 @@ use crate::api::download_client_provider::{DownloadClients, MovieDownloadClients
 use crate::api::import_list_provider::ImportLists;
 use crate::api::indexer_provider::{Indexers, MovieIndexers};
 use crate::api::metadata_provider::{MetadataConsumers, MovieMetadataConsumers};
+use crate::api::movie_import_list_provider::MovieImportLists;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
     api_info, api_key, auto_tagging_routes, backup_routes, blocklist_routes, calendar_feed,
@@ -20,7 +21,7 @@ use crate::api::{
     manual_import_routes, media_cover_routes, media_management_routes, movie_blocklist_routes,
     movie_calendar_routes, movie_collection_routes, movie_credit_routes, movie_editor_routes,
     movie_exclusion_routes, movie_extra_file_routes, movie_file_routes, movie_history_routes,
-    movie_manual_import_routes, movie_naming_routes, movie_queue_routes,
+    movie_list_config_routes, movie_manual_import_routes, movie_naming_routes, movie_queue_routes,
     movie_release_profile_routes, movie_release_push, movie_release_routes, movie_rename_routes,
     movie_routes, movie_title_routes, naming_routes, parse_routes, provider_routes, quality_routes,
     queue_routes, radarr_routes, release_profile_routes, release_push, release_routes,
@@ -72,6 +73,7 @@ fn radarr_router() -> Router<ApiState> {
     Router::new()
         .merge(provider_router::<MovieIndexers>("/api/v3/indexer"))
         .merge(provider_router::<MovieConnections>("/api/v3/notification"))
+        .merge(provider_router::<MovieImportLists>("/api/v3/importlist"))
         .merge(provider_router::<MovieMetadataConsumers>(
             "/api/v3/metadata",
         ))
@@ -114,6 +116,15 @@ fn radarr_router() -> Router<ApiState> {
         .route(
             "/api/v3/alttitle/{id}",
             routing::get(movie_title_routes::get),
+        )
+        .route(
+            "/api/v3/config/importlist",
+            routing::get(movie_list_config_routes::config),
+        )
+        .route(
+            "/api/v3/config/importlist/{id}",
+            routing::get(movie_list_config_routes::config_by_id)
+                .put(movie_list_config_routes::update_config),
         )
         .route(
             "/api/v3/config/metadata",

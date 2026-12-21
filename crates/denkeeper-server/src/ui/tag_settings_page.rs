@@ -276,7 +276,11 @@ async fn cards(ui: &UiState) -> Result<(Vec<TagCard>, Vec<AutoTagCard>), LoadErr
             count_label(usage.series_ids.len(), "series", "series"),
             count_label(usage.movie_ids.len(), "movie", "movies"),
             count_label(delay_count, "delay profile", "delay profiles"),
-            count_label(usage.import_list_ids.len(), "import list", "import lists"),
+            count_label(
+                usage.import_list_ids.len() + usage.movie_import_list_ids.len(),
+                "import list",
+                "import lists",
+            ),
             count_label(usage.connection_ids.len(), "connection", "connections"),
             count_label(release_count, "release profile", "release profiles"),
             count_label(usage.indexer_ids.len(), "indexer", "indexers"),

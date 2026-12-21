@@ -44,6 +44,8 @@ mod movie_exclusion_routes;
 mod movie_extra_file_routes;
 pub(crate) mod movie_file_routes;
 pub(crate) mod movie_history_routes;
+pub(crate) mod movie_import_list_provider;
+mod movie_list_config_routes;
 mod movie_manual_import_routes;
 mod movie_naming_routes;
 mod movie_queue_routes;

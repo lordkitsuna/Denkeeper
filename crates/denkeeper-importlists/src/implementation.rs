@@ -3,7 +3,7 @@
 use denkeeper_provider::{FieldDefinition, SettingsFailure};
 use serde_json::{Map, Value};
 
-use crate::{custom_list, plex_rss_list, sonarr_list};
+use crate::{custom_list, movie_feed_lists, plex_rss_list, radarr_list, sonarr_list};
 
 /// Upstream's `ImportListType`: how the UI groups lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +29,20 @@ impl ListType {
             Self::Tmdb => "tmdb",
             Self::Other => "other",
             Self::Advanced => "advanced",
+        }
+    }
+
+    /// Radarr's `ListOrder`: its enum's number, in its own order.
+    #[must_use]
+    pub fn movie_order(self) -> i32 {
+        match self {
+            Self::Program => 0,
+            Self::Tmdb => 1,
+            Self::Trakt => 2,
+            Self::Plex => 3,
+            Self::Simkl => 4,
+            Self::Other => 5,
+            Self::Advanced => 6,
         }
     }
 
@@ -59,6 +73,8 @@ pub struct Implementation {
     pub min_refresh_minutes: i64,
     fields: fn() -> Vec<FieldDefinition>,
     validate: fn(&Map<String, Value>) -> Vec<SettingsFailure>,
+    /// A movie list (Radarr's; D160).
+    radarr: bool,
 }
 
 impl Implementation {
@@ -77,9 +93,20 @@ impl Implementation {
     #[must_use]
     pub fn info_link(&self) -> String {
         format!(
-            "https://wiki.servarr.com/sonarr/supported#{}",
+            "https://wiki.servarr.com/{}/supported#{}",
+            if self.radarr { "radarr" } else { "sonarr" },
             self.implementation.to_lowercase()
         )
+    }
+
+    /// The `listOrder` the API gives: Sonarr's or Radarr's numbering.
+    #[must_use]
+    pub fn list_order(&self) -> i32 {
+        if self.radarr {
+            self.list_type.movie_order()
+        } else {
+            self.list_type.order()
+        }
     }
 }
 
@@ -92,6 +119,7 @@ const IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 6 * 60,
         fields: custom_list::fields,
         validate: custom_list::validate,
+        radarr: false,
     },
     Implementation {
         implementation: "PlexRssImport",
@@ -101,6 +129,7 @@ const IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 6 * 60,
         fields: plex_rss_list::fields,
         validate: plex_rss_list::validate,
+        radarr: false,
     },
     Implementation {
         implementation: "SonarrImport",
@@ -110,8 +139,77 @@ const IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 5,
         fields: sonarr_list::fields,
         validate: sonarr_list::validate,
+        radarr: false,
     },
 ];
+
+const MOVIE_IMPLEMENTATIONS: &[Implementation] = &[
+    Implementation {
+        implementation: "RadarrListImport",
+        implementation_name: "Custom Lists",
+        config_contract: "RadarrListSettings",
+        list_type: ListType::Advanced,
+        min_refresh_minutes: 12 * 60,
+        fields: movie_feed_lists::custom_fields,
+        validate: movie_feed_lists::validate_custom,
+        radarr: true,
+    },
+    Implementation {
+        implementation: "PlexRssImport",
+        implementation_name: "Plex Watchlist RSS",
+        config_contract: "PlexRssImportSettings",
+        list_type: ListType::Plex,
+        min_refresh_minutes: 6 * 60,
+        fields: movie_feed_lists::plex_rss_fields,
+        validate: movie_feed_lists::validate_plex,
+        radarr: true,
+    },
+    Implementation {
+        implementation: "RadarrImport",
+        implementation_name: "Radarr",
+        config_contract: "RadarrSettings",
+        list_type: ListType::Program,
+        min_refresh_minutes: 15,
+        fields: radarr_list::fields,
+        validate: radarr_list::validate,
+        radarr: true,
+    },
+    Implementation {
+        implementation: "RSSImport",
+        implementation_name: "RSS List",
+        config_contract: "RSSImportSettings",
+        list_type: ListType::Advanced,
+        min_refresh_minutes: 12 * 60,
+        fields: movie_feed_lists::rss_fields,
+        validate: movie_feed_lists::validate_link,
+        radarr: true,
+    },
+    Implementation {
+        implementation: "StevenLuImport",
+        implementation_name: "StevenLu Custom",
+        config_contract: "StevenLuSettings",
+        list_type: ListType::Advanced,
+        min_refresh_minutes: 24 * 60,
+        fields: movie_feed_lists::stevenlu_fields,
+        validate: movie_feed_lists::validate_link,
+        radarr: true,
+    },
+];
+
+/// Radarr's movie lists this build has, by name as its schema sorts
+/// them (D160).
+#[must_use]
+pub fn movie_implementations() -> &'static [Implementation] {
+    MOVIE_IMPLEMENTATIONS
+}
+
+/// The movie list implementation named `name`, in any letter case.
+#[must_use]
+pub fn find_movie_implementation(name: &str) -> Option<&'static Implementation> {
+    MOVIE_IMPLEMENTATIONS
+        .iter()
+        .find(|implementation| implementation.implementation.eq_ignore_ascii_case(name))
+}
 
 /// Every implementation, by class name.
 #[must_use]

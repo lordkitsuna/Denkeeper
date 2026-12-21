@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE movie_import_lists\n        SET name = $2, implementation = $3, config_contract = $4, settings = $5, enabled = $6,\n            enable_auto = $7, monitor = $8, quality_profile_id = $9, root_folder_path = $10,\n            search_on_add = $11, minimum_availability = $12\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Bool",
+        "Bool",
+        "Text",
+        "Int4",
+        "Text",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c93d66a6a0747831034d23e4fae325cce188a7431cb711f92e42b363e19eb68c"
+}

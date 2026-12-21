@@ -83,7 +83,7 @@ fn parse_tag_existing(text: &str) -> Option<&'static str> {
 }
 
 /// A `TimeSpan` as .NET writes it (`06:00:00`).
-fn time_span(minutes: i64) -> String {
+pub(crate) fn time_span(minutes: i64) -> String {
     format!("{:02}:{:02}:00", minutes / 60, minutes % 60)
 }
 

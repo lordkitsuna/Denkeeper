@@ -3822,3 +3822,33 @@ Collections page:
 - A page listing and removing movie exclusions comes with the movie
   import lists (17i5b).
 
+
+## D160. Movie import lists (2026-12-21)
+17i5b1, ported from Radarr's `ImportListDefinition`,
+`ImportListResource`, `ImportListBulkResource`, `ImportListController`,
+`ImportListConfigController`, and its `Radarr`, `RadarrList`,
+`StevenLu`, `RSSImport` and `Rss/Plex` lists:
+- Their own tables (`movie_import_lists` with tags, and
+  `movie_import_list_config` for `listSyncLevel`), as the movies'
+  connections and metadata consumers have: Radarr's definition shares
+  no option with Sonarr's but the name and settings.
+- `/api/v3/importlist` is a provider kind on the generic routes
+  (schema sorted by name as Radarr's, CRUD, test, test all, actions,
+  bulk). Templates are enabled when their default settings are valid,
+  with automatic add on, as Radarr's `DefaultDefinitions`; RSS List has
+  its two IMDb presets, with the template's options (Radarr gives them
+  quality profile 1). `listOrder` is Radarr's `ImportListType` number,
+  which orders the types differently from Sonarr's.
+- The lists here need neither OAuth nor Radarr's metadata server:
+  another Radarr (`/api/v3/movie`, filtered by profile, tag and root
+  folder), Custom Lists (a JSON array of TMDB ids), StevenLu Custom,
+  RSS List (titles read by Radarr's title parser, else the IMDb id in
+  the link) and Plex Watchlist RSS. Left out: TMDb's six lists (they
+  go through Radarr's metadata server or need a TMDb session), IMDb
+  Lists and StevenLu List (Radarr's metadata server), Trakt, Simkl and
+  Plex Watchlist (OAuth), and CouchPotato.
+- `PUT /api/v3/config/importlist/{id}` stores one of the five levels
+  Radarr's UI offers; Radarr stores any text, and another is a 400 here.
+- Saving a list doesn't queue a sync yet: the movie list sync comes in
+  17i5b2, which decides how Radarr's `ImportListSync` command shares its
+  name with Sonarr's.

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT list_sync_level FROM movie_import_list_config WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "list_sync_level",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_config",
+            "name": "list_sync_level"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "47be5ba64f6ad76b80c2cd65e07876ffc857cf287c0fb07da28d2cbc7f15e7aa"
+}

@@ -91,6 +91,16 @@ pub struct MovieMetadataConfigResource {
     pub certification_country: Value,
 }
 
+/// Radarr's `ImportListConfigResource` (D160): `listSyncLevel` is one of
+/// `disabled`, `logOnly`, `keepAndUnmonitor`, `removeAndKeep` and
+/// `removeAndDelete`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MovieImportListConfigResource {
+    pub id: i32,
+    pub list_sync_level: Option<String>,
+}
+
 /// Radarr's `CreditResource` (D147): a role in a movie's cast or crew.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

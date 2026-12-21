@@ -2041,3 +2041,17 @@ sync skipping excluded movies; the delete page's "Add List Exclusion".
 Tests: the exclusions API against the spec; a collection's excluded
 sequel left out; the delete page excluding.
 
+
+## 2026-12-21: 17i5b1, movie import lists
+D160. Migration 73: `movie_import_lists`, `movie_import_list_tags`,
+`movie_import_list_config`. denkeeper-importlists: `radarr_list.rs`
+(another Radarr), `movie_feed_lists.rs` (Custom Lists, StevenLu Custom,
+RSS List, Plex Watchlist RSS), `movie_import_list.rs`,
+`movie_list_item.rs`, the movie implementations beside the shows'.
+denkeeper-db: `movies/movie_import_list.rs`; tag usage lists the movie
+lists. denkeeper-api: `MovieImportListConfigResource`. denkeeper-server:
+`movie_import_list_provider.rs` (`/api/v3/importlist` as a provider
+kind), `movie_list_config_routes.rs` (`/api/v3/config/importlist`).
+Tests: the lists against fake servers (filters, test answers, actions,
+parsers); an API test of the schema, saving with Radarr's validators,
+test, test all, bulk edit, tag details, the sync level and delete.

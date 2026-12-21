@@ -85,7 +85,8 @@ fn tag_details(usage: &library::TagUsage) -> Value {
     // The other kinds come with the movie library's own (17f, 17i).
     json!({
         "id": usage.id, "label": usage.label,
-        "delayProfileIds": usage.movie_delay_profile_ids, "importListIds": [],
+        "delayProfileIds": usage.movie_delay_profile_ids,
+        "importListIds": usage.movie_import_list_ids,
         "notificationIds": [], "releaseProfileIds": usage.movie_release_profile_ids,
         "indexerIds": [],
         "downloadClientIds": [], "autoTagIds": [], "movieIds": usage.movie_ids,

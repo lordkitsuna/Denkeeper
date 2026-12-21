@@ -1,0 +1,167 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT l.id, l.name, l.implementation, l.config_contract, l.settings, l.enabled,\n               l.enable_auto, l.monitor, l.quality_profile_id, l.root_folder_path,\n               l.search_on_add, l.minimum_availability,\n               array(SELECT t.tag_id FROM movie_import_list_tags t\n                     WHERE t.import_list_id = l.id ORDER BY t.tag_id) AS \"tags!\"\n        FROM movie_import_lists l\n        WHERE $1::int4 IS NULL OR l.id = $1\n        ORDER BY l.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_import_lists",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_import_lists",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "implementation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_import_lists",
+            "name": "implementation"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "config_contract",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_import_lists",
+            "name": "config_contract"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "settings",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "movie_import_lists",
+            "name": "settings"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "movie_import_lists",
+            "name": "enabled"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "enable_auto",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "movie_import_lists",
+            "name": "enable_auto"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "monitor",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_import_lists",
+            "name": "monitor"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "quality_profile_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_import_lists",
+            "name": "quality_profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "root_folder_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_import_lists",
+            "name": "root_folder_path"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "search_on_add",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "movie_import_lists",
+            "name": "search_on_add"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "minimum_availability",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_import_lists",
+            "name": "minimum_availability"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "tags!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "0900baabbd2b6732915bfd00ac2543e95df1f44472f848657d9baea4b3c24d95"
+}

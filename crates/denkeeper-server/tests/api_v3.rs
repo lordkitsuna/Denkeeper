@@ -195,6 +195,20 @@ const ROUTES: &[(&str, &str)] = &[
     ("post", "/api/v3/metadata/test"),
     ("post", "/api/v3/metadata/testall"),
     ("post", "/api/v3/metadata/action/{name}"),
+    ("get", "/api/v3/importlist"),
+    ("post", "/api/v3/importlist"),
+    ("get", "/api/v3/importlist/{id}"),
+    ("put", "/api/v3/importlist/{id}"),
+    ("delete", "/api/v3/importlist/{id}"),
+    ("put", "/api/v3/importlist/bulk"),
+    ("delete", "/api/v3/importlist/bulk"),
+    ("get", "/api/v3/importlist/schema"),
+    ("post", "/api/v3/importlist/test"),
+    ("post", "/api/v3/importlist/testall"),
+    ("post", "/api/v3/importlist/action/{name}"),
+    ("get", "/api/v3/config/importlist"),
+    ("get", "/api/v3/config/importlist/{id}"),
+    ("put", "/api/v3/config/importlist/{id}"),
 ];
 
 struct Spec {
@@ -1830,6 +1844,228 @@ async fn connections_are_each_librarys_copy_linked(pool: PgPool) {
     let none = send(&app, "GET", "/api/v3/notification", None).await;
     spec.check("get", "/api/v3/notification", none.status, &none.body);
     assert_eq!(none.body, json!([]));
+}
+
+/// Radarr's import lists are the movies' own (D160).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_import_lists_are_radarrs(pool: PgPool) {
+    let app = app(pool.clone(), None);
+    let spec = Spec::load();
+    let schema = send(&app, "GET", "/api/v3/importlist/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v3/importlist/schema",
+        schema.status,
+        &schema.body,
+    );
+    let names: Vec<&str> = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|template| template["implementationName"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Custom Lists",
+            "Plex Watchlist RSS",
+            "Radarr",
+            "RSS List",
+            "StevenLu Custom"
+        ]
+    );
+    let radarr = &schema.body[2];
+    assert_eq!(
+        (
+            &radarr["enabled"],
+            &radarr["enableAuto"],
+            &radarr["listType"],
+            &radarr["listOrder"],
+            &radarr["minRefreshInterval"],
+            &radarr["infoLink"],
+        ),
+        (
+            &json!(false),
+            &json!(true),
+            &json!("program"),
+            &json!(0),
+            &json!("00:15:00"),
+            &json!("https://wiki.servarr.com/radarr/supported#radarrimport"),
+        )
+    );
+    let stevenlu = &schema.body[4];
+    assert_eq!(stevenlu["enabled"], true, "its default URL is valid");
+    assert_eq!(stevenlu["listOrder"], 6);
+    assert_eq!(stevenlu["minRefreshInterval"], "24:00:00");
+    assert_eq!(
+        stevenlu["fields"][0]["value"],
+        "https://popular-movies-data.stevenlu.com/movies.json"
+    );
+    let presets: Vec<&str> = schema.body[3]["presets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|preset| preset["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(presets, ["IMDb List", "IMDb Watchlist"]);
+
+    // A list of its own, read through HTTP from a local server.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let router = Router::new().route(
+            "/list",
+            axum::routing::get(|| async { axum::Json(json!([{"id": 603}])) }),
+        );
+        axum::serve(listener, router).await.unwrap();
+    });
+    let list_url = format!("http://127.0.0.1:{port}/list");
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    let profiles = send(&app, "GET", "/api/v3/qualityprofile", None).await;
+    let profile = profiles.body[0]["id"].as_i64().unwrap();
+    let tag = send(&app, "POST", "/api/v3/tag", Some(json!({"label": "lists"}))).await;
+    let tag_id = tag.body["id"].as_i64().unwrap();
+
+    let body = |root: &str, profile: i64, url: &str| {
+        json!({
+            "name": "Mine", "implementation": "RadarrListImport",
+            "configContract": "RadarrListSettings", "enabled": true, "enableAuto": true,
+            "monitor": "movieAndCollection", "rootFolderPath": root,
+            "qualityProfileId": profile, "searchOnAdd": true,
+            "minimumAvailability": "released", "tags": [tag_id],
+            "fields": [{"name": "url", "value": url}]
+        })
+    };
+    let refused = send(
+        &app,
+        "POST",
+        "/api/v3/importlist",
+        Some(body("/nowhere", 0, &list_url)),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    let properties: Vec<&str> = refused
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["propertyName"].as_str().unwrap())
+        .collect();
+    assert_eq!(properties, ["RootFolderPath", "QualityProfileId"]);
+
+    let created = send(
+        &app,
+        "POST",
+        "/api/v3/importlist",
+        Some(body(&movies_path, profile, &list_url)),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check("post", "/api/v3/importlist", created.status, &created.body);
+    let id = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        created.location.as_deref(),
+        Some(format!("/api/v3/importlist/{id}").as_str())
+    );
+    assert_eq!(created.body["monitor"], "movieAndCollection");
+    assert_eq!(created.body["minimumAvailability"], "released");
+    assert_eq!(created.body["listType"], "advanced");
+    assert_eq!(created.body["minRefreshInterval"], "12:00:00");
+    assert_eq!(created.body["tags"], json!([tag_id]));
+
+    let tested = send(
+        &app,
+        "POST",
+        "/api/v3/importlist/test",
+        Some(body(
+            &movies_path,
+            profile,
+            &format!("http://127.0.0.1:{port}/gone"),
+        )),
+    )
+    .await;
+    assert_eq!(tested.status, StatusCode::BAD_REQUEST, "{}", tested.body);
+    assert!(
+        tested.body[0]["errorMessage"]
+            .as_str()
+            .unwrap()
+            .contains("unexpected StatusCode [404]"),
+        "{}",
+        tested.body
+    );
+    let all = send(&app, "POST", "/api/v3/importlist/testall", None).await;
+    assert_eq!(all.status, StatusCode::OK, "{}", all.body);
+    assert_eq!(
+        all.body,
+        json!([{"id": id, "isValid": true, "validationFailures": []}])
+    );
+
+    let bulk = send(
+        &app,
+        "PUT",
+        "/api/v3/importlist/bulk",
+        Some(json!({"ids": [id], "enabled": false, "minimumAvailability": "inCinemas"})),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::OK, "{}", bulk.body);
+    let shown = send(&app, "GET", &format!("/api/v3/importlist/{id}"), None).await;
+    spec.check("get", "/api/v3/importlist/{id}", shown.status, &shown.body);
+    assert_eq!(
+        (&shown.body["enabled"], &shown.body["minimumAvailability"]),
+        (&json!(false), &json!("inCinemas"))
+    );
+    let details = send(&app, "GET", &format!("/api/v3/tag/detail/{tag_id}"), None).await;
+    assert_eq!(details.body["importListIds"], json!([id]));
+    let shows = send(&app, "GET", "/api/v5/importlist", None).await;
+    assert_eq!(shows.body, json!([]), "the shows' lists are apart");
+
+    let config = send(&app, "GET", "/api/v3/config/importlist", None).await;
+    spec.check(
+        "get",
+        "/api/v3/config/importlist",
+        config.status,
+        &config.body,
+    );
+    assert_eq!(config.body, json!({"id": 1, "listSyncLevel": "disabled"}));
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v3/config/importlist/1",
+        Some(json!({"id": 1, "listSyncLevel": "removeAndKeep"})),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v3/config/importlist/{id}",
+        saved.status,
+        &saved.body,
+    );
+    let by_id = send(&app, "GET", "/api/v3/config/importlist/1", None).await;
+    assert_eq!(by_id.body["listSyncLevel"], "removeAndKeep");
+    let wrong = send(
+        &app,
+        "PUT",
+        "/api/v3/config/importlist/1",
+        Some(json!({"listSyncLevel": "everything"})),
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
+
+    let deleted = send(&app, "DELETE", &format!("/api/v3/importlist/{id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    let listed = send(&app, "GET", "/api/v3/importlist", None).await;
+    spec.check("get", "/api/v3/importlist", listed.status, &listed.body);
+    assert_eq!(listed.body, json!([]));
 }
 
 /// Radarr's metadata consumers are the movies' own (D148).

@@ -322,6 +322,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `/api/v3/alttitle` and `/api/v3/config/metadata`; D155),
     `movie_collection_routes.rs` (Radarr's `/api/v3/collection`; D157),
     `movie_exclusion_routes.rs` (Radarr's `/api/v3/exclusions`; D159),
+    `movie_import_list_provider.rs` (Radarr's `/api/v3/importlist`) and
+    `movie_list_config_routes.rs` (`/api/v3/config/importlist`; D160),
     `movie_naming_routes.rs` (Radarr's `/api/v3/config/naming`; D141),
     `movie_rename_routes.rs` (Radarr's `/api/v3/rename`; D143),
     `movie_extra_file_routes.rs` (Radarr's `/api/v3/extrafile`; D146),
@@ -429,7 +431,11 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   `src/implementation.rs` (what `schema` lists), `src/import_list.rs`
   (the list enum: fetch, test, actions), `src/sonarr_list.rs`,
   `src/custom_list.rs`, `src/plex_rss_list.rs`, `src/list_http.rs`,
-  `src/import_list_item.rs` (what a list gives).
+  `src/import_list_item.rs` (what a list gives); Radarr's lists (D160):
+  `src/radarr_list.rs`, `src/movie_feed_lists.rs` (Custom Lists,
+  StevenLu, RSS List, Plex Watchlist RSS), `src/movie_import_list.rs`,
+  `src/movie_list_item.rs`; `tests/lists.rs` and `tests/movie_lists.rs`
+  against fake servers.
 - `crates/denkeeper-http/`: outbound HTTP settings every client shares:
   `src/outbound_proxy.rs` (the proxy in use, bypass rules; D97);
   `tests/proxied.rs` (fake HTTP and SOCKS5 proxies).
@@ -501,6 +507,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     settings; D141; its metadata settings, D155), `movie_extra_file.rs` (their extras; D146),
     `movie_collection.rs` (collections, their tags and movies; D157),
     `movie_exclusion.rs` (import list exclusions; D159),
+    `movie_import_list.rs` (import lists, the sync level; D160),
     `movie_credit.rs` (cast and crew; D147).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).

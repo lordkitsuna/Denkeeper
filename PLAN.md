@@ -1081,8 +1081,12 @@ its own PR, in this order:
   - 17i5a (D159): import list exclusions (`/api/v3/exclusions`), set
     by a delete's `addImportExclusion` (the API, the editor, the delete
     page), honoured by the collections.
-  - 17i5b and on: movie import lists (the lists, their sync, an
-    exclusions page), connection events for movies, health, what the two
+  - 17i5b1 (D160): movie import lists stored and served
+    (`/api/v3/importlist`, `/api/v3/config/importlist`) with the lists
+    that need neither OAuth nor Radarr's metadata server: Radarr, Custom
+    Lists, RSS List, StevenLu Custom, Plex Watchlist RSS.
+  - 17i5b2 and on: the movie list sync (`/api/v3/importlist/movie`),
+    TMDb lists, the pages (lists, an exclusions page), connection events for movies, health, what the two
     APIs share (logs, backups, system), and the movies on the Calendar
     and Wanted pages.
 - 17j: import from Radarr, like the Sonarr import (owner).

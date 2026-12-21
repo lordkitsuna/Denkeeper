@@ -90,6 +90,8 @@ pub struct TagUsage {
     /// The movies' delay and release profiles (D105).
     pub movie_delay_profile_ids: Vec<i32>,
     pub movie_release_profile_ids: Vec<i32>,
+    /// The movies' import lists (D160).
+    pub movie_import_list_ids: Vec<i32>,
     /// Auto tagging rules that give the tag (D122).
     pub auto_tag_ids: Vec<i32>,
 }
@@ -108,6 +110,7 @@ impl TagUsage {
             && self.movie_ids.is_empty()
             && self.movie_delay_profile_ids.is_empty()
             && self.movie_release_profile_ids.is_empty()
+            && self.movie_import_list_ids.is_empty()
             && self.auto_tag_ids.is_empty())
     }
 }
@@ -142,6 +145,8 @@ pub async fn tag_usage(pool: &PgPool) -> Result<Vec<TagUsage>, sqlx::Error> {
                      WHERE x.tag_id = t.id ORDER BY 1) AS "movie_delay_profile_ids!",
                array(SELECT release_profile_id FROM movie_release_profile_tags x
                      WHERE x.tag_id = t.id ORDER BY 1) AS "movie_release_profile_ids!",
+               array(SELECT import_list_id FROM movie_import_list_tags x
+                     WHERE x.tag_id = t.id ORDER BY 1) AS "movie_import_list_ids!",
                array(SELECT auto_tag_id FROM auto_tag_tags x WHERE x.tag_id = t.id
                      ORDER BY 1) AS "auto_tag_ids!"
         FROM tags t ORDER BY t.id
