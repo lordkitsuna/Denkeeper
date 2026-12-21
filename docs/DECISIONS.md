@@ -4236,3 +4236,39 @@ by name and missing ones take Radarr's defaults.
   Radarr's settings) and their files; 17j3 the providers, lists,
   metadata consumers, path mappings and auto tagging; 17j4 the page.
   History and blocklist aren't imported, as with Sonarr's (D35).
+
+## D177. Music beside shows and movies (Lidarr) (2026-12-21)
+The owner: Denkeeper covers the third media type too. Plan: PLAN.md
+step 19. D98's split holds, with music as the third library. The
+owner's choices:
+- **API**: Lidarr's API v1 at `/api/v1`, beside v5 and v3, the same API
+  key; `system/status` says `appName` "Lidarr" so clients (Prowlarr and
+  the rest) see a Lidarr.
+- **Metadata from MusicBrainz directly** (owner), not Lidarr's own
+  metadata server (`api.lidarr.audio`), which the Lidarr project runs
+  for Lidarr. MusicBrainz's public API asks for at most one request a
+  second and a User-Agent naming the application and a contact: it is
+  `Denkeeper/<version> ( <project URL> )`, never the owner's details.
+  Lidarr's `SkyHookProxy` mapping is followed over MusicBrainz's own
+  data (artists, release groups as albums, releases, recordings as
+  tracks). Album art from the Cover Art Archive; artist images from
+  fanart.tv or TheAudioDB only with a key the user gives, else none.
+  First adds of large artists are slower than Lidarr's; refreshes fetch
+  only what changed where MusicBrainz allows.
+- **Identification** by tags, names and durations first (Lidarr's
+  distance and track mapping, ported with its test cases).
+  Fingerprinting comes later and optional (owner): pure-Rust
+  Chromaprint and AcoustID with the user's own key (19k).
+- **Tag writing** (owner): Lidarr's retag, off by default as in Lidarr,
+  with `lofty` (pure Rust, no TagLib).
+- **Lists not ported**: Spotify (signs in through Lidarr's OAuth
+  service) and Lidarr Lists (Lidarr's hosted service).
+- **Lidarr import**: last, from Lidarr's schema with made-up rows; the
+  owner has no Lidarr install (19l).
+- **Providers**: the link groups (D129-D131) already allow one copy
+  per library (`UNIQUE (link_id, library)`), so music joins as a third
+  copy; the UI gets a third checkbox.
+- No test calls MusicBrainz, the Cover Art Archive, fanart.tv,
+  TheAudioDB, AcoustID or Last.fm: each gets a fake under
+  `tests/support`.
+

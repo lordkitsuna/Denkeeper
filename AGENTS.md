@@ -598,6 +598,12 @@ Planned crates are listed in `PLAN.md`; add each to this map when it exists.
   `git clone --depth 1 --branch develop https://github.com/Radarr/Radarr ../radarr-ref`.
   Its contract: `src/Radarr.Api.V3/openapi.json` (166 paths, 239
   operations, 160 schemas). Radarr is GPLv3 too.
+- Music (D177) follows Lidarr's `develop` branch, API v1. Reference
+  commit: `f6025269321d67784e22215ec97e108a37d8099c` (2026-12-20). Get
+  it read-only:
+  `git clone --depth 1 --branch develop https://github.com/Lidarr/Lidarr ../lidarr-ref`.
+  Its contract: `src/Lidarr.Api.V1/openapi.json` (161 paths, 235
+  operations, 141 schemas). Lidarr is GPLv3 too.
 - The v5 contract: `src/Sonarr.Api.V5/openapi.json` (169 paths, 241 operations,
   183 schemas at the reference commit).
 - Sonarr is GPLv3, as is this repo, so porting logic and test cases is allowed.

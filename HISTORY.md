@@ -2283,3 +2283,11 @@ listed on the Settings index) queues `ImportRadarr` with the path and
 dry run, then shows that command's report, live while it runs; each
 page shows only its own command. Tests: ui
 `the_radarr_import_page_queues_its_own_command`. Step 17j is done.
+
+## 2026-12-21: 19a, the music plan
+D177. Step 19 planned with the owner: Lidarr's API v1, music as the
+third library, metadata from MusicBrainz directly, identification by
+tags first and fingerprinting later and optional, tag writing off by
+default, a Lidarr import last from its schema. Lidarr's reference
+commit recorded in AGENTS.md.
+

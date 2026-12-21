@@ -1172,3 +1172,80 @@ reference commit. Each part is its own PR:
 - 18g3 (D124): System > Events: the database log (D3) and `/api/v5/log`.
 - 18h (D125): the UI settings in use: Light and Auto themes, colour-impaired
   mode, header colour.
+
+## Step 19: music (Lidarr) (D177)
+The owner (2026-12-21): the last media type. Denkeeper does what Lidarr
+does, beside the shows and movies. Lidarr's API v1 is served at
+`/api/v1` with the same API key (no clash with `/api/v5` or `/api/v3`);
+the UI gets Music under Movies and the music settings. Reference:
+Lidarr's `develop` branch, cloned read-only beside the others. The
+library is the third `Library` (D98's split: shared tags, account,
+general settings, providers entered once; separate root folders,
+naming, profiles, lists). Each part is its own commit, in this order:
+- 19a (this plan, D177).
+- 19b: the music library, in three parts:
+  - 19b1: `Library::Music` everywhere a library is chosen (parts not
+    built yet refuse music plainly); the music tables (artists and
+    their metadata, albums, album releases with media, tracks); a
+    MusicBrainz client in `denkeeper-metadata` (1 request a second,
+    Denkeeper's User-Agent with the project URL, bounded retries; a
+    fake MusicBrainz under `tests/support`); artist lookup and refresh
+    as Lidarr's `SkyHookProxy` maps them (release groups to albums,
+    releases to tracks).
+  - 19b2: Lidarr's qualities (its own ids), default definitions and
+    profiles, and metadata profiles (primary and secondary album types,
+    release statuses), which decide the albums an artist gets; seeded.
+  - 19b3: the first `/api/v1` routes: `system/status` (`appName`
+    "Lidarr"), `artist` (list, get, lookup, add, edit, delete), `album`
+    (list, get, monitor), `search`, `rootfolder`, `tag`,
+    `qualityprofile`, `metadataprofile`, `qualitydefinition` (read),
+    `RefreshArtist`; album art from the Cover Art Archive, artist
+    images from fanart.tv or TheAudioDB with an optional key.
+- 19c: the Music pages: artist index, artist details (albums by type,
+  monitoring), album details (releases, tracks), add from MusicBrainz,
+  edit, delete; Music in the sidebar under Movies.
+- 19d: music profiles, separate from the others: editing quality
+  definitions, quality and metadata profiles (19d1); custom formats
+  with Lidarr's conditions and format scores (19d2); delay and release
+  profiles (19d3).
+- 19e: the music parser: Lidarr's `Parser` with its fixtures
+  (`QualityParserFixture`, `MusicParserFixture`, `ArtistTitleInfoFixture`
+  and the rest) beside the others: the quality parser (codecs,
+  bitrates, bit depth; 19e1), the title parser (artist, album, year,
+  discographies, release group; 19e2), matching a release to an artist
+  and albums (`ParsingService`; 19e3).
+- 19f: indexers, download clients and connections for the third
+  library: a linked copy per library as D129-D131 (the link groups take
+  a third copy), Lidarr's fields (music categories, `t=music` searches,
+  the music category and priorities), Lidarr's connection events,
+  `/api/v1` provider routes, a third checkbox in the UI.
+- 19g: finding albums: Lidarr's decision specifications, interactive
+  search, RSS sync, `AlbumSearch`, `ArtistSearch`, the missing and
+  cutoff unmet searches, grabs, the queue, tracked downloads, history,
+  blocklist, failed downloads; in parts like 17g.
+- 19h: importing tracks: reading audio tags (`lofty`, pure Rust);
+  Lidarr's identification (candidate releases, `DistanceCalculator`,
+  the Munkres track mapping, its `IdentificationService` test cases)
+  by tags, names and durations; import decisions; naming (Lidarr's
+  `FileNameBuilder`: artist and album folders, track and multi-disc
+  formats); rename, rescan, manual import, `DownloadedAlbumsScan`;
+  extras (lyrics, cover files) and the metadata consumers' files
+  (Kodi's `artist.nfo` and `album.nfo`, Roksbox, WDTV); in parts.
+- 19i: the rest of `/api/v1` and its pages: calendar, wanted,
+  `albumstudio`, `track`, `trackfile`, history, `parse`, rename, the
+  import lists (MusicBrainz series, Last.fm user and tag with the
+  user's Last.fm key, Headphones, Lidarr, custom) and exclusions,
+  health checks, auto tagging, Calendar and Wanted, in parts.
+  Not ported: Spotify lists (they sign in through Lidarr's own OAuth
+  service) and Lidarr Lists (Lidarr's hosted service).
+- 19j: writing audio tags: Lidarr's `retag` and the "write audio tags"
+  setting with `lofty`, off by default as in Lidarr.
+- 19k: fingerprinting, optional: Chromaprint in pure Rust
+  (`rusty-chromaprint`) and AcoustID lookups with the user's own key,
+  for files whose tags don't identify them; Lidarr's "allow
+  fingerprinting" setting.
+- 19l: import from Lidarr, like the Sonarr and Radarr imports, last:
+  from Lidarr's schema at the reference commit (migration 81) with
+  made-up rows, as the owner has no Lidarr install to test on. The
+  owner may drop it.
+
