@@ -5103,16 +5103,19 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     )
     .await;
     assert!(confirm.body.contains("Delete Movie Folder"));
+    assert!(confirm.body.contains("Add List Exclusion"));
     let deleted = signed_in(
         &app,
         "POST",
         &format!("/movies/{slug}/delete"),
         &cookie,
-        Some(""),
+        Some("addImportExclusion=on"),
     )
     .await;
     assert_eq!(deleted.location.as_deref(), Some("/movies"));
     assert_eq!(api_json(&app, "/api/v3/movie").await, json!([]));
+    let excluded = api_json(&app, "/api/v3/exclusions").await;
+    assert_eq!(excluded.as_array().unwrap().len(), 1, "{excluded}");
     let gone = signed_in(&app, "GET", &format!("/movies/{slug}"), &cookie, None).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }

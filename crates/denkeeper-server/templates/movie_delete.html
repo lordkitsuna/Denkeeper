@@ -7,6 +7,8 @@
     <p class="muted">Folder: {{ path }}</p>
     <label class="checkbox"><input type="checkbox" name="deleteFiles" value="on"> Delete Movie Folder</label>
     <p class="help">Deletes the folder and everything in it: into the recycle bin when one is set (Settings > Media Management), otherwise permanently. A folder that holds another movie, a series or a root folder is kept.</p>
+    <label class="checkbox"><input type="checkbox" name="addImportExclusion" value="on"> Add List Exclusion</label>
+    <p class="help">Keeps import lists and collections from adding this movie again.</p>
     <div class="form-actions">
       <a class="button" href="{{ cancel }}">Cancel</a>
       <button class="button danger" type="submit">Delete</button>

@@ -112,10 +112,9 @@ fn queued(name: &str, body: Value) -> NewCommand {
 /// Radarr's `SyncCollectionMovies`: a monitored collection's movies in
 /// cinemas or released and not in the library are added with its
 /// profile, root folder, minimum availability and tags, monitored,
-/// searched for when it searches on add. One that can't be added is
-/// logged and skipped, as Radarr's `AddMovies` with `ignoreErrors`. The
-/// number added. (Nothing is excluded until movie import list exclusions
-/// exist.)
+/// searched for when it searches on add; excluded ones are left out
+/// (D159). One that can't be added is logged and skipped, as Radarr's
+/// `AddMovies` with `ignoreErrors`. The number added.
 ///
 /// # Errors
 /// The database's reading the collection's movies.
@@ -142,7 +141,9 @@ pub async fn sync_collection_movies(
     };
     let mut added = 0;
     for part in parts.iter().filter(|part| {
-        part.movie_id.is_none() && matches!(part.part.status.as_str(), "inCinemas" | "released")
+        part.movie_id.is_none()
+            && !part.excluded
+            && matches!(part.part.status.as_str(), "inCinemas" | "released")
     }) {
         let tmdb_id = part.part.tmdb_id;
         let refresh = queued("RefreshMovie", Value::Null);

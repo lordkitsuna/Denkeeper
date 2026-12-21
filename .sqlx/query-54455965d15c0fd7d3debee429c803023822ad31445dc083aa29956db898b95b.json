@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT e.id, e.tmdb_id, e.movie_title, e.movie_year\n        FROM unnest($1::int4[]) WITH ORDINALITY AS wanted (tmdb_id, n)\n        JOIN movie_import_list_exclusions e ON e.tmdb_id = wanted.tmdb_id\n        ORDER BY wanted.n\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_exclusions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tmdb_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_exclusions",
+            "name": "tmdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "movie_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_exclusions",
+            "name": "movie_title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "movie_year",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_import_list_exclusions",
+            "name": "movie_year"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "54455965d15c0fd7d3debee429c803023822ad31445dc083aa29956db898b95b"
+}

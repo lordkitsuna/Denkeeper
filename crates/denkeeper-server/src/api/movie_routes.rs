@@ -718,8 +718,8 @@ pub async fn update(
 }
 
 /// 200; the folder goes too with `deleteFiles=true` (recycled as a
-/// series folder is, D54). `addImportExclusion` waits for movie import
-/// lists (17i).
+/// series folder is, D54), and `addImportExclusion=true` excludes the
+/// movie from import lists and collections (D159).
 pub async fn delete(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
@@ -727,7 +727,8 @@ pub async fn delete(
 ) -> Result<StatusCode, ApiError> {
     let query = Query::parse(raw.as_deref())?;
     let delete_files = query.bool("deleteFiles", false)?;
-    if remove_movie(&api, id, delete_files).await? {
+    let exclude = query.bool("addImportExclusion", false)?;
+    if remove_movie(&api, id, delete_files, exclude).await? {
         Ok(StatusCode::OK)
     } else {
         Err(ApiError::NotFound)
@@ -735,19 +736,31 @@ pub async fn delete(
 }
 
 /// Deletes a movie, its covers, and with `delete_files` its folder (in
-/// the background); `false` when there is no such movie.
+/// the background); with `exclude`, Radarr's `MoviesDeletedEvent`
+/// handler excludes it, in the same transaction (D159). `false` when
+/// there is no such movie.
 pub(crate) async fn remove_movie(
     api: &ApiState,
     id: i32,
     delete_files: bool,
+    exclude: bool,
 ) -> Result<bool, ApiError> {
     let Some(row) = movies::movie(&api.pool, id).await? else {
         return Ok(false);
     };
-    if !movies::delete_movie(&api.pool, id).await? {
+    let mut transaction = api.pool.begin().await?;
+    if exclude {
+        movies::add_movie_exclusions(
+            &mut transaction,
+            &[(row.tmdb_id, row.title.clone(), row.year.max(0))],
+        )
+        .await?;
+    }
+    if !movies::delete_movie_in(&mut transaction, id).await? {
         return Ok(false);
     }
-    tracing::info!(movie_id = id, delete_files, "movie deleted");
+    transaction.commit().await?;
+    tracing::info!(movie_id = id, delete_files, exclude, "movie deleted");
     // Radarr's `MediaCoverService` on `MoviesDeletedEvent` (D147).
     let _ = tokio::task::spawn_blocking(move || {
         let root = crate::media_cover::root_folder();

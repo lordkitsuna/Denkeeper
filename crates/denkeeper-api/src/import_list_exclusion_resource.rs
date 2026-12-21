@@ -14,7 +14,20 @@ pub struct ImportListExclusionResource {
     pub title: Option<String>,
 }
 
-/// `DELETE /api/v5/importlistexclusion/bulk`'s body.
+/// Radarr's `ImportListExclusionResource` (D159); its provider fields are
+/// always null, so never written.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MovieExclusionResource {
+    pub id: i32,
+    pub tmdb_id: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub movie_title: Option<String>,
+    pub movie_year: i32,
+}
+
+/// `DELETE /api/v5/importlistexclusion/bulk`'s body, and Radarr's
+/// `DELETE /api/v3/exclusions/bulk`'s.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ImportListExclusionBulkResource {

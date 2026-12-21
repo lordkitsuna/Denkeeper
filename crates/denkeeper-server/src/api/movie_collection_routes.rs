@@ -45,8 +45,8 @@ fn bare_resource(row: MovieCollectionRow) -> CollectionResource {
 }
 
 /// Radarr's `MapToResource`: each collection with its movies, each named
-/// by the movie folder format and marked when in the library. Nothing is
-/// excluded yet: movie import list exclusions come with 17i5.
+/// by the movie folder format and marked when in the library or excluded
+/// (D159).
 async fn resources(
     api: &ApiState,
     rows: Vec<MovieCollectionRow>,
@@ -110,7 +110,7 @@ fn movie_resource(
         genres: part.genres.clone(),
         folder,
         is_existing: part.movie_id.is_some(),
-        is_excluded: false,
+        is_excluded: part.excluded,
     }
 }
 

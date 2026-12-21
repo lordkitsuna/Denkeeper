@@ -585,8 +585,14 @@ pub async fn take_movie_add_options(
 
 /// Deletes a movie (its tags and titles go with it); `false` if it was gone.
 pub async fn delete_movie(pool: &PgPool, id: i32) -> Result<bool, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    delete_movie_in(&mut connection, id).await
+}
+
+/// [`delete_movie`] on a connection, in the caller's transaction.
+pub async fn delete_movie_in(connection: &mut PgConnection, id: i32) -> Result<bool, sqlx::Error> {
     let done = sqlx::query!("DELETE FROM movies WHERE id = $1", id)
-        .execute(pool)
+        .execute(connection)
         .await?;
     Ok(done.rows_affected() > 0)
 }

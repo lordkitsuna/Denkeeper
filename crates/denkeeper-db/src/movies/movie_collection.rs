@@ -67,6 +67,8 @@ pub struct CollectionPart {
     /// Minutes; 0 when unknown.
     pub runtime: i32,
     pub genres: Vec<String>,
+    /// On the import list exclusions (D159).
+    pub excluded: bool,
 }
 
 /// The settings a collection is created with or changed to.
@@ -255,7 +257,9 @@ pub async fn movie_collection_parts(
         SELECT p.collection_id, p.tmdb_id, p.title, p.clean_title, p.sort_title,
                coalesce(m.status, p.status) AS "status!", p.overview, p.year, p.images,
                p.ratings, m.id AS "movie_id?", m.imdb_id AS "imdb_id?",
-               m.runtime AS "runtime?", m.genres AS "genres?"
+               m.runtime AS "runtime?", m.genres AS "genres?",
+               EXISTS (SELECT 1 FROM movie_import_list_exclusions e
+                       WHERE e.tmdb_id = p.tmdb_id) AS "excluded!"
         FROM movie_collection_parts p
         LEFT JOIN movies m ON m.tmdb_id = p.tmdb_id
         WHERE p.collection_id = ANY($1)
@@ -284,6 +288,7 @@ pub async fn movie_collection_parts(
             imdb_id: row.imdb_id,
             runtime: row.runtime.unwrap_or_default(),
             genres: row.genres.unwrap_or_default(),
+            excluded: row.excluded,
         })
         .collect())
 }

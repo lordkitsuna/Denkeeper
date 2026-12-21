@@ -2031,3 +2031,13 @@ Collections: the list, an edit, a refresh). Tests: an API test adding a
 collection's released sequel with its settings, not the announced one,
 and nothing when unmonitored; a UI test listing, editing and refreshing.
 
+## 2026-12-21: 17i5a, movie import list exclusions
+D159. Migration 72: `movie_import_list_exclusions`. denkeeper-db:
+`movie_exclusion.rs`, `delete_movie_in`. denkeeper-api:
+`MovieExclusionResource`. denkeeper-server: `movie_exclusion_routes.rs`
+(`/api/v3/exclusions` with paged, bulk and id routes); `remove_movie`
+excludes with `addImportExclusion`; collections' `isExcluded` and the
+sync skipping excluded movies; the delete page's "Add List Exclusion".
+Tests: the exclusions API against the spec; a collection's excluded
+sequel left out; the delete page excluding.
+

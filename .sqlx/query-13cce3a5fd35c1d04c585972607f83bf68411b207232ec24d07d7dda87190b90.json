@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE movie_import_list_exclusions SET tmdb_id = $2, movie_title = $3, movie_year = $4\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "13cce3a5fd35c1d04c585972607f83bf68411b207232ec24d07d7dda87190b90"
+}

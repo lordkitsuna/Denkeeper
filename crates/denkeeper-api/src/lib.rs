@@ -79,7 +79,7 @@ pub use general_settings_resource::GeneralSettingsResource;
 pub use health_resource::HealthResource;
 pub use history_resource::{HistoryResource, history_event_type};
 pub use import_list_exclusion_resource::{
-    ImportListExclusionBulkResource, ImportListExclusionResource,
+    ImportListExclusionBulkResource, ImportListExclusionResource, MovieExclusionResource,
 };
 pub use import_list_settings_resource::ImportListSettingsResource;
 pub use language_resource::LanguageResource;

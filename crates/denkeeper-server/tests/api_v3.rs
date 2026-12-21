@@ -53,6 +53,14 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v3/calendar"),
     ("get", "/api/v3/alttitle"),
     ("get", "/api/v3/collection"),
+    ("get", "/api/v3/exclusions"),
+    ("post", "/api/v3/exclusions"),
+    ("get", "/api/v3/exclusions/paged"),
+    ("post", "/api/v3/exclusions/bulk"),
+    ("delete", "/api/v3/exclusions/bulk"),
+    ("get", "/api/v3/exclusions/{id}"),
+    ("put", "/api/v3/exclusions/{id}"),
+    ("delete", "/api/v3/exclusions/{id}"),
     ("put", "/api/v3/collection"),
     ("get", "/api/v3/collection/{id}"),
     ("put", "/api/v3/collection/{id}"),
@@ -3388,11 +3396,44 @@ async fn monitored_collections_add_their_missing_movies(pool: PgPool) {
     )
     .await;
     assert_eq!(unmonitored.status, StatusCode::ACCEPTED);
-    send(&app, "DELETE", &format!("/api/v3/movie/{new_id}"), None).await;
+    send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/movie/{new_id}?addImportExclusion=true"),
+        None,
+    )
+    .await;
     assert_eq!(
         sync().await.unwrap().as_deref(),
         Some("Refreshed 1 collections, added 0 movies")
     );
+    // Monitored again, the excluded sequel stays out (D159).
+    let excluded = send(&app, "GET", "/api/v3/exclusions", None).await;
+    assert_eq!(excluded.body[0]["tmdbId"], 920_010);
+    assert_eq!(excluded.body[0]["movieTitle"], "Possible Heist 2");
+    assert_eq!(excluded.body[0]["movieYear"], 2023);
+    send(
+        &app,
+        "PUT",
+        &format!("/api/v3/collection/{id}"),
+        Some(json!({"monitored": true})),
+    )
+    .await;
+    assert_eq!(
+        sync().await.unwrap().as_deref(),
+        Some("Refreshed 1 collections, added 0 movies")
+    );
+    let kept = send(&app, "GET", &format!("/api/v3/collection/{id}"), None).await;
+    let sequel = kept.body["movies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|movie| movie["tmdbId"] == 920_010)
+        .unwrap()
+        .clone();
+    assert_eq!(sequel["isExcluded"], true);
+    assert_eq!(sequel["isExisting"], false);
+    assert_eq!(kept.body["missingMovies"], 1, "the announced third only");
     assert_eq!(
         send(&app, "GET", "/api/v3/movie", None)
             .await
@@ -3401,6 +3442,153 @@ async fn monitored_collections_add_their_missing_movies(pool: PgPool) {
             .unwrap()
             .len(),
         1
+    );
+}
+
+/// Radarr's import list exclusions: added, listed, paged, edited and
+/// deleted, one at a time and in bulk (D159).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_exclusions_are_radarrs(pool: PgPool) {
+    let app = app(pool.clone(), None);
+    let spec = Spec::load();
+    let created = send(
+        &app,
+        "POST",
+        "/api/v3/exclusions",
+        Some(json!({"tmdbId": 603, "movieTitle": "The Matrix", "movieYear": 1999})),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check("post", "/api/v3/exclusions", created.status, &created.body);
+    let id = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        created.location.as_deref(),
+        Some(format!("/api/v3/exclusions/{id}").as_str())
+    );
+    assert_eq!(
+        created.body,
+        json!({"id": id, "tmdbId": 603, "movieTitle": "The Matrix", "movieYear": 1999})
+    );
+    let again = send(
+        &app,
+        "POST",
+        "/api/v3/exclusions",
+        Some(json!({"tmdbId": 603, "movieTitle": "The Matrix"})),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        again.body[0]["errorMessage"],
+        "This exclusion has already been added."
+    );
+    let bad = send(
+        &app,
+        "POST",
+        "/api/v3/exclusions",
+        Some(json!({"tmdbId": 0, "movieTitle": " ", "movieYear": -1})),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad.body.as_array().unwrap().len(), 3, "{}", bad.body);
+
+    let one = send(&app, "GET", &format!("/api/v3/exclusions/{id}"), None).await;
+    spec.check("get", "/api/v3/exclusions/{id}", one.status, &one.body);
+    assert_eq!(one.body, created.body);
+    let missing = send(&app, "GET", "/api/v3/exclusions/999999", None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    let edited = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/exclusions/{id}"),
+        Some(json!({"id": id, "tmdbId": 603, "movieTitle": "Matrix", "movieYear": 1999})),
+    )
+    .await;
+    assert_eq!(edited.status, StatusCode::ACCEPTED, "{}", edited.body);
+    spec.check(
+        "put",
+        "/api/v3/exclusions/{id}",
+        edited.status,
+        &edited.body,
+    );
+    assert_eq!(edited.body["movieTitle"], "Matrix");
+    let gone = send(
+        &app,
+        "PUT",
+        "/api/v3/exclusions/999999",
+        Some(json!({"tmdbId": 1, "movieTitle": "X"})),
+    )
+    .await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+
+    // Bulk: the excluded one is left as it is, every one comes back.
+    let bulk = send(
+        &app,
+        "POST",
+        "/api/v3/exclusions/bulk",
+        Some(json!([
+            {"tmdbId": 604, "movieTitle": "The Matrix Reloaded", "movieYear": 2003},
+            {"tmdbId": 603, "movieTitle": "Ignored", "movieYear": 1999},
+            {"tmdbId": 605, "movieTitle": "The Matrix Revolutions", "movieYear": 2003}
+        ])),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::OK, "{}", bulk.body);
+    spec.check("post", "/api/v3/exclusions/bulk", bulk.status, &bulk.body);
+    let titles: Vec<&str> = bulk
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["movieTitle"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        ["The Matrix Reloaded", "Matrix", "The Matrix Revolutions"]
+    );
+    let all = send(&app, "GET", "/api/v3/exclusions", None).await;
+    spec.check("get", "/api/v3/exclusions", all.status, &all.body);
+    assert_eq!(all.body.as_array().unwrap().len(), 3);
+
+    // Paged: newest first, or by a sort key.
+    let page = send(&app, "GET", "/api/v3/exclusions/paged?pageSize=2", None).await;
+    spec.check("get", "/api/v3/exclusions/paged", page.status, &page.body);
+    assert_eq!(page.body["totalRecords"], 3);
+    assert_eq!(page.body["sortKey"], "id");
+    assert_eq!(page.body["records"][0]["tmdbId"], 605);
+    let by_title = send(
+        &app,
+        "GET",
+        "/api/v3/exclusions/paged?sortKey=movieTitle&sortDirection=ascending&page=1&pageSize=5",
+        None,
+    )
+    .await;
+    assert_eq!(by_title.body["records"][0]["movieTitle"], "Matrix");
+    assert_eq!(by_title.body["sortDirection"], "ascending");
+
+    // Deletes: one (unknown ids too), then in bulk.
+    let deleted = send(&app, "DELETE", &format!("/api/v3/exclusions/{id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    let unknown = send(&app, "DELETE", "/api/v3/exclusions/999999", None).await;
+    assert_eq!(unknown.status, StatusCode::OK);
+    let ids: Vec<i64> = bulk
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_i64().unwrap())
+        .collect();
+    let cleared = send(
+        &app,
+        "DELETE",
+        "/api/v3/exclusions/bulk",
+        Some(json!({"ids": ids})),
+    )
+    .await;
+    assert_eq!(cleared.status, StatusCode::OK);
+    assert_eq!(cleared.body, json!({}));
+    assert_eq!(
+        send(&app, "GET", "/api/v3/exclusions", None).await.body,
+        json!([])
     );
 }
 

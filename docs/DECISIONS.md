@@ -3798,3 +3798,27 @@ Collections page:
   or by the button). Radarr's poster grid, filters and bulk editor are
   left out.
 
+## D159. Movie import list exclusions (2026-12-21)
+17i5a, ported from Radarr's `ImportListExclusion`,
+`ImportListExclusionService`, `ImportListExclusionController` and
+`ImportListExclusionExistsValidator`:
+- Their own table, `movie_import_list_exclusions` (TMDB id, title,
+  year): TMDB's movie ids are a different number space from its TV ids,
+  so the shows' table (D46) can't hold them.
+- `/api/v3/exclusions`: the full list, the paged one (Radarr's sort
+  keys, newest first by default), one by id, add (201; a TMDB id, a
+  title, a year not below 0, not excluded yet), edit (202), delete
+  (200, unknown ids too), and bulk add and delete. A bulk add stores the
+  TMDB ids not excluded yet and returns the stored exclusion of every
+  id given; Radarr returns its input as it was, new ids unset. Entries
+  without a TMDB id or title are skipped there rather than failing the
+  call.
+- Deleting a movie with `addImportExclusion` (`DELETE
+  /api/v3/movie/{id}`, the movie editor's delete, and the delete page's
+  new "Add List Exclusion") excludes it in the delete's transaction, as
+  Radarr's `MoviesDeletedEvent` handler.
+- Collections mark excluded movies (`isExcluded`), leave them out of
+  `missingMovies`, and the sync skips them.
+- A page listing and removing movie exclusions comes with the movie
+  import lists (17i5b).
+

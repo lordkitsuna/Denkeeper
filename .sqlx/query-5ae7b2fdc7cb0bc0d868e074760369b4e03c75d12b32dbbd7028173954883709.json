@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT p.collection_id, p.tmdb_id, p.title, p.clean_title, p.sort_title,\n               coalesce(m.status, p.status) AS \"status!\", p.overview, p.year, p.images,\n               p.ratings, m.id AS \"movie_id?\", m.imdb_id AS \"imdb_id?\",\n               m.runtime AS \"runtime?\", m.genres AS \"genres?\"\n        FROM movie_collection_parts p\n        LEFT JOIN movies m ON m.tmdb_id = p.tmdb_id\n        WHERE p.collection_id = ANY($1)\n        ORDER BY p.collection_id, p.year = 0, p.year, p.sort_title\n        ",
+  "query": "\n        SELECT p.collection_id, p.tmdb_id, p.title, p.clean_title, p.sort_title,\n               coalesce(m.status, p.status) AS \"status!\", p.overview, p.year, p.images,\n               p.ratings, m.id AS \"movie_id?\", m.imdb_id AS \"imdb_id?\",\n               m.runtime AS \"runtime?\", m.genres AS \"genres?\",\n               EXISTS (SELECT 1 FROM movie_import_list_exclusions e\n                       WHERE e.tmdb_id = p.tmdb_id) AS \"excluded!\"\n        FROM movie_collection_parts p\n        LEFT JOIN movies m ON m.tmdb_id = p.tmdb_id\n        WHERE p.collection_id = ANY($1)\n        ORDER BY p.collection_id, p.year = 0, p.year, p.sort_title\n        ",
   "describe": {
     "columns": [
       {
@@ -151,6 +151,12 @@
             "name": "genres"
           }
         }
+      },
+      {
+        "ordinal": 14,
+        "name": "excluded!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -172,8 +178,9 @@
       false,
       true,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "aa58fc989b7d82a2508481ca4640738e9335de509e3fdbf2cb28bd2e8b271fb4"
+  "hash": "5ae7b2fdc7cb0bc0d868e074760369b4e03c75d12b32dbbd7028173954883709"
 }

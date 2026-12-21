@@ -23,7 +23,6 @@ use crate::disk;
 use crate::import::movie_import_download::naming_movie_of;
 
 /// Radarr's `MovieEditorResource`; anything `None` stays as it is.
-/// `addImportExclusion` is accepted and waits for movie import lists.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MovieEditorRequest {
@@ -264,18 +263,22 @@ pub async fn update(
 }
 
 /// `DELETE`: 200 with `{}`; each movie as `DELETE /api/v3/movie/{id}` with
-/// the request's `deleteFiles`; unknown ids are skipped.
+/// the request's `deleteFiles` and `addImportExclusion` (D159); unknown
+/// ids are skipped.
 pub async fn delete(
     State(api): State<ApiState>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<Value>, ApiError> {
     let request: MovieEditorRequest = read_body(&headers, &body, "movie editor")?;
-    if request.add_import_exclusion {
-        tracing::debug!("addImportExclusion waits for movie import lists");
-    }
     for id in &request.movie_ids {
-        remove_movie(&api, *id, request.delete_files).await?;
+        remove_movie(
+            &api,
+            *id,
+            request.delete_files,
+            request.add_import_exclusion,
+        )
+        .await?;
     }
     Ok(Json(json!({})))
 }

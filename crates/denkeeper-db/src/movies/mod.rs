@@ -4,13 +4,14 @@
 //! history and blocklist (D135, D136), pending releases (D137), movie
 //! files and Radarr's naming settings (D141), their extra files (D146),
 //! cast and crew (D147), Radarr's metadata settings (D155), collections
-//! (D157).
+//! (D157), import list exclusions (D159).
 
 mod movie;
 mod movie_blocklist;
 mod movie_collection;
 mod movie_credit;
 mod movie_delay_profile;
+mod movie_exclusion;
 mod movie_extra_file;
 mod movie_file;
 mod movie_history;
@@ -22,10 +23,10 @@ mod movie_release_profile;
 
 pub use movie::{
     MovieMetadata, MovieRow, MovieSettings, MovieTranslation, NewMovie, alternative_title,
-    alternative_titles, delete_movie, finish_movie_move, insert_movie, movie, movie_by_slug,
-    movie_by_tmdb_id, movie_path_for_move, movies, set_movie_last_search_time, set_movie_monitored,
-    set_movie_pending_path, set_movie_status, take_movie_add_options, translations,
-    update_movie_metadata, update_movie_settings,
+    alternative_titles, delete_movie, delete_movie_in, finish_movie_move, insert_movie, movie,
+    movie_by_slug, movie_by_tmdb_id, movie_path_for_move, movies, set_movie_last_search_time,
+    set_movie_monitored, set_movie_pending_path, set_movie_status, take_movie_add_options,
+    translations, update_movie_metadata, update_movie_settings,
 };
 pub use movie_blocklist::{
     MovieBlocklistFilter, MovieBlocklistRow, MovieBlocklistSort, NewMovieBlocklist,
@@ -43,6 +44,11 @@ pub use movie_credit::{
 pub use movie_delay_profile::{
     delete_movie_delay_profile, insert_movie_delay_profile, movie_delay_profile,
     movie_delay_profiles, reorder_movie_delay_profiles, update_movie_delay_profile,
+};
+pub use movie_exclusion::{
+    MovieExclusionRow, MovieExclusionSort, add_movie_exclusions, conflicting_movie_exclusion,
+    delete_movie_exclusions, movie_exclusion, movie_exclusion_count, movie_exclusion_page,
+    movie_exclusions, update_movie_exclusion,
 };
 pub use movie_extra_file::{
     MovieExtraFile, NewMovieExtraFile, delete_movie_extra_files, move_movie_extra_file,

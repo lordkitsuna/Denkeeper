@@ -1078,8 +1078,11 @@ its own PR, in this order:
     (Radarr's `SyncCollectionMovies`, through the add path the API
     shares), queued after a monitored collection is kept, and Movies >
     Collections.
-  - 17i5 and on: import lists and exclusions (with the collections'
-    `isExcluded`), connection events for movies, health, what the two
+  - 17i5a (D159): import list exclusions (`/api/v3/exclusions`), set
+    by a delete's `addImportExclusion` (the API, the editor, the delete
+    page), honoured by the collections.
+  - 17i5b and on: movie import lists (the lists, their sync, an
+    exclusions page), connection events for movies, health, what the two
     APIs share (logs, backups, system), and the movies on the Calendar
     and Wanted pages.
 - 17j: import from Radarr, like the Sonarr import (owner).

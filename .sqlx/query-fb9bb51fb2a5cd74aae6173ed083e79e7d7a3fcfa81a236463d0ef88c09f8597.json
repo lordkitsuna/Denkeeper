@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO movie_import_list_exclusions (tmdb_id, movie_title, movie_year)\n        SELECT DISTINCT ON (tmdb_id) tmdb_id, movie_title, movie_year\n        FROM unnest($1::int4[], $2::text[], $3::int4[]) AS x (tmdb_id, movie_title, movie_year)\n        ON CONFLICT (tmdb_id) DO NOTHING\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array",
+        "TextArray",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fb9bb51fb2a5cd74aae6173ed083e79e7d7a3fcfa81a236463d0ef88c09f8597"
+}
