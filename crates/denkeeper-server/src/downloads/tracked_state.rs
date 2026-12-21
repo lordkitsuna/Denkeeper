@@ -193,6 +193,67 @@ pub fn evaluate_movie(
     })
 }
 
+/// Lidarr's checks for a music download (`FailedDownloadService.Check`
+/// and `CompletedDownloadService.Check`): as [`evaluate_movie`], with
+/// its messages. `artist_known` is an artist from the title (Lidarr's
+/// `GetArtist`) or the grab's.
+pub fn evaluate_music(
+    known: Known<'_>,
+    item: &DownloadClientItem,
+    artist_known: bool,
+) -> Option<Evaluation> {
+    if !matches!(known.state, "downloading" | "importBlocked") {
+        return None;
+    }
+    let mut state = if known.state == "importBlocked" {
+        "importBlocked"
+    } else {
+        "downloading"
+    };
+    let mut warnings = Vec::new();
+    match item.status {
+        DownloadItemStatus::Failed if !known.grabbed => {
+            warnings.push("Download wasn't grabbed by Denkeeper, skipping".to_owned());
+        }
+        DownloadItemStatus::Failed => state = "failedPending",
+        DownloadItemStatus::Completed => {
+            if !known.grabbed
+                && item
+                    .category
+                    .as_deref()
+                    .is_none_or(|category| category.trim().is_empty())
+            {
+                warnings.push(
+                    "Download wasn't grabbed by Denkeeper and not in a category, Skipping."
+                        .to_owned(),
+                );
+            } else if artist_known {
+                state = "importPending";
+            } else {
+                warnings.push(
+                    "Artist name mismatch, automatic import is not possible. Check the download troubleshooting entry on the wiki for common causes."
+                        .to_owned(),
+                );
+                state = "importBlocked";
+            }
+        }
+        _ => {}
+    }
+    let messages = if warnings.is_empty() {
+        Vec::new()
+    } else {
+        vec![StatusMessage {
+            title: item.title.clone(),
+            messages: warnings,
+        }]
+    };
+    Some(Evaluation {
+        state,
+        status: if messages.is_empty() { "ok" } else { "warning" },
+        messages,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,5 +497,48 @@ mod tests {
             grabbed: true,
         };
         assert_eq!(evaluate_movie(imported, &done, by_title), None);
+    }
+
+    #[test]
+    fn music_downloads_are_checked_as_lidarrs() {
+        let grabbed = Known {
+            state: "downloading",
+            grabbed: true,
+        };
+        let stranger = Known {
+            state: "downloading",
+            grabbed: false,
+        };
+        let done = item(DownloadItemStatus::Completed, None);
+        let pending = evaluate_music(grabbed, &done, true).unwrap();
+        assert_eq!((pending.state, pending.status), ("importPending", "ok"));
+        let blocked = evaluate_music(grabbed, &done, false).unwrap();
+        assert_eq!(
+            (blocked.state, blocked.status),
+            ("importBlocked", "warning")
+        );
+        assert!(blocked.messages[0].messages[0].starts_with("Artist name mismatch"));
+        let skipped = evaluate_music(stranger, &done, true).unwrap();
+        assert_eq!(skipped.state, "downloading");
+        assert!(skipped.messages[0].messages[0].contains("not in a category"));
+        let in_category = item(DownloadItemStatus::Completed, Some("music"));
+        assert_eq!(
+            evaluate_music(stranger, &in_category, true).unwrap().state,
+            "importPending"
+        );
+        let failed = item(DownloadItemStatus::Failed, None);
+        assert_eq!(
+            evaluate_music(grabbed, &failed, true).unwrap().state,
+            "failedPending"
+        );
+        assert_eq!(
+            evaluate_music(stranger, &failed, true).unwrap().status,
+            "warning"
+        );
+        let imported = Known {
+            state: "imported",
+            grabbed: true,
+        };
+        assert!(evaluate_music(imported, &done, true).is_none());
     }
 }

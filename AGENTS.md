@@ -180,7 +180,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `CutoffUnmetMoviesSearch`, D141), `movie_rss_sync.rs`
     (RSS sync for movies; D140).
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
-    `movie_poll.rs` (a movie client's poll; D138; its imports, D142), `movie_failed.rs`
+    `movie_poll.rs` (a movie client's poll; D138; its imports, D142),
+    `music_poll.rs` (a music client's poll; D177), `movie_failed.rs`
     (failing a movie download; D139),
     `failed.rs` (failing a download: blocklist, history, redownload; D26),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`

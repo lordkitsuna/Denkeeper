@@ -2579,3 +2579,12 @@ since a date, per album; paged blocklist and removal.
 `music_decision::recorded_formats`. Tests: the api_v1 release test reads
 the grab back with its artist and album, filters and sorts it, and
 lists and removes blocklist rows; Lidarr's event numbers.
+
+## 2026-12-21: 19g4a, polling music clients
+D177. `denkeeper-db`: tracked downloads read and write an artist and
+its albums (`MatchUpdate`, `TrackedDownload`), `music_queue_downloads`,
+`music_grabs_of_download`. `denkeeper-server`:
+`downloads/music_poll.rs`, `tracked_state::evaluate_music`, the music
+clients in `RefreshMonitoredDownloads`. Tests: Lidarr's checks; the
+api_v1 release test polls the music blackhole's watch folder (an
+artist's download and an unknown one).

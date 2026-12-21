@@ -2987,6 +2987,60 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     let emptied = send(&app, "GET", "/api/v1/blocklist", None).await;
     assert_eq!(emptied.body["totalRecords"], 0);
 
+    // The music client's poll: downloads in the watch folder are matched
+    // to the artist and its album by their titles.
+    for name in [
+        "Made Up Band - Second (2005) [FLAC]",
+        "Nobody Here - Nothing (2010) [FLAC]",
+    ] {
+        let folder = watch_folder.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("01 - One.flac"), b"audio").unwrap();
+    }
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let tracked: Vec<(String, Option<i32>, String)> = sqlx::query_as(
+        "SELECT title, artist_id, state FROM tracked_downloads WHERE artist_id IS NOT NULL
+            OR title LIKE 'Nobody%' ORDER BY title",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let artist_id = i32::try_from(artist).unwrap();
+    assert_eq!(
+        tracked,
+        [
+            (
+                "Made Up Band - Discography".to_owned(),
+                Some(artist_id),
+                "downloading".to_owned()
+            ),
+            (
+                "Made Up Band - Second (2005) [FLAC]".to_owned(),
+                Some(artist_id),
+                "downloading".to_owned()
+            ),
+            (
+                "Nobody Here - Nothing (2010) [FLAC]".to_owned(),
+                None,
+                "downloading".to_owned()
+            ),
+        ]
+    );
+    let polled = denkeeper_db::downloads::music_queue_downloads(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.view.title.starts_with("Made Up Band - Second"))
+        .unwrap();
+    assert_eq!(polled.album_ids, [i32::try_from(second).unwrap()]);
+    let shows = send(&app, "GET", "/api/v5/queue", None).await;
+    assert_eq!(
+        shows.body["totalRecords"], 0,
+        "the shows' queue has its own"
+    );
+
     // The artist's search: by name alone, both monitored albums wanted.
     let by_artist = send(
         &app,

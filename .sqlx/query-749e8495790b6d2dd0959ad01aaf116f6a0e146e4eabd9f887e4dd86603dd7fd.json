@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,\n               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,\n               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,\n               d.can_move_files, d.has_post_import_category, d.state, d.status,\n               d.status_messages, d.series_id, d.movie_id,\n               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)\n                         FROM tracked_download_episodes e\n                         WHERE e.tracked_download_id = d.id), '{}') AS \"episode_ids!\",\n               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,\n               d.gone_at\n        FROM tracked_downloads d\n        JOIN download_clients c ON c.id = d.download_client_id\n        WHERE d.id = $1\n        ",
+  "query": "\n        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,\n               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,\n               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,\n               d.can_move_files, d.has_post_import_category, d.state, d.status,\n               d.status_messages, d.series_id, d.movie_id,\n               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)\n                         FROM tracked_download_episodes e\n                         WHERE e.tracked_download_id = d.id), '{}') AS \"episode_ids!\",\n               d.artist_id,\n               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)\n                         FROM tracked_download_albums a\n                         WHERE a.tracked_download_id = d.id), '{}') AS \"album_ids!\",\n               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,\n               d.gone_at\n        FROM tracked_downloads d\n        JOIN download_clients c ON c.id = d.download_client_id\n        WHERE d.gone_at IS NULL AND d.state NOT IN ('imported', 'failed', 'ignored')\n          AND c.library = 'music'\n        ORDER BY d.remaining_ms NULLS LAST, d.id\n        ",
   "describe": {
     "columns": [
       {
@@ -253,6 +253,23 @@
       },
       {
         "ordinal": 23,
+        "name": "artist_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "artist_id"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
+        "name": "album_ids!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 25,
         "name": "matched_title",
         "type_info": "Text",
         "origin": {
@@ -263,7 +280,7 @@
         }
       },
       {
-        "ordinal": 24,
+        "ordinal": 26,
         "name": "match_ambiguous",
         "type_info": "Bool",
         "origin": {
@@ -274,7 +291,7 @@
         }
       },
       {
-        "ordinal": 25,
+        "ordinal": 27,
         "name": "added",
         "type_info": "Timestamptz",
         "origin": {
@@ -285,7 +302,7 @@
         }
       },
       {
-        "ordinal": 26,
+        "ordinal": 28,
         "name": "indexer",
         "type_info": "Text",
         "origin": {
@@ -296,7 +313,7 @@
         }
       },
       {
-        "ordinal": 27,
+        "ordinal": 29,
         "name": "first_seen",
         "type_info": "Timestamptz",
         "origin": {
@@ -307,7 +324,7 @@
         }
       },
       {
-        "ordinal": 28,
+        "ordinal": 30,
         "name": "last_seen",
         "type_info": "Timestamptz",
         "origin": {
@@ -318,7 +335,7 @@
         }
       },
       {
-        "ordinal": 29,
+        "ordinal": 31,
         "name": "gone_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -330,9 +347,7 @@
       }
     ],
     "parameters": {
-      "Left": [
-        "Int4"
-      ]
+      "Left": []
     },
     "nullable": [
       false,
@@ -359,6 +374,8 @@
       true,
       null,
       true,
+      null,
+      true,
       false,
       true,
       true,
@@ -367,5 +384,5 @@
       true
     ]
   },
-  "hash": "bbd0f640d5dfda82d61f4968bffb7cce878c75f3a04e6fc6ee8065fbbec7a213"
+  "hash": "749e8495790b6d2dd0959ad01aaf116f6a0e146e4eabd9f887e4dd86603dd7fd"
 }

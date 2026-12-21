@@ -25,6 +25,10 @@ pub struct TrackedDownload {
     pub episode_ids: Vec<i32>,
     /// A movie client's download: the movie (D138).
     pub movie_id: Option<i32>,
+    /// A music client's download: the artist and its albums, in order
+    /// (D177).
+    pub artist_id: Option<i32>,
+    pub album_ids: Vec<i32>,
     /// The title the match was made from; `None` before the first match.
     pub matched_title: Option<String>,
     pub match_ambiguous: bool,
@@ -81,6 +85,10 @@ pub struct MatchUpdate {
     pub episode_ids: Vec<i32>,
     /// A movie client's match (D138); never with a series.
     pub movie_id: Option<i32>,
+    /// A music client's match: the artist and its albums (D177); never
+    /// with a series or a movie.
+    pub artist_id: Option<i32>,
+    pub album_ids: Vec<i32>,
     pub ambiguous: bool,
 }
 
@@ -108,6 +116,8 @@ struct Row {
     series_id: Option<i32>,
     episode_ids: Vec<i32>,
     movie_id: Option<i32>,
+    artist_id: Option<i32>,
+    album_ids: Vec<i32>,
     matched_title: Option<String>,
     match_ambiguous: bool,
     added: Option<DateTime<Utc>>,
@@ -147,6 +157,8 @@ impl From<Row> for TrackedDownload {
             series_id: row.series_id,
             episode_ids: row.episode_ids,
             movie_id: row.movie_id,
+            artist_id: row.artist_id,
+            album_ids: row.album_ids,
             matched_title: row.matched_title,
             match_ambiguous: row.match_ambiguous,
             added: row.added,
@@ -173,6 +185,10 @@ pub async fn queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
                          WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
+               d.artist_id,
+               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
+                         FROM tracked_download_albums a
+                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
                d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
                d.gone_at
         FROM tracked_downloads d
@@ -200,12 +216,47 @@ pub async fn movie_queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
                          WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
+               d.artist_id,
+               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
+                         FROM tracked_download_albums a
+                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
                d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
                d.gone_at
         FROM tracked_downloads d
         JOIN download_clients c ON c.id = d.download_client_id
         WHERE d.gone_at IS NULL AND d.state NOT IN ('imported', 'failed', 'ignored')
           AND c.library = 'movies'
+        ORDER BY d.remaining_ms NULLS LAST, d.id
+        "#
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(TrackedDownload::from).collect())
+}
+
+/// The music's queue: as [`queue_downloads`], the music clients' (D177).
+pub async fn music_queue_downloads(pool: &PgPool) -> Result<Vec<TrackedDownload>, sqlx::Error> {
+    let rows = sqlx::query_as!(
+        Row,
+        r#"
+        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
+               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
+               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
+               d.can_move_files, d.has_post_import_category, d.state, d.status,
+               d.status_messages, d.series_id, d.movie_id,
+               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
+                         FROM tracked_download_episodes e
+                         WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
+               d.artist_id,
+               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
+                         FROM tracked_download_albums a
+                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
+               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
+               d.gone_at
+        FROM tracked_downloads d
+        JOIN download_clients c ON c.id = d.download_client_id
+        WHERE d.gone_at IS NULL AND d.state NOT IN ('imported', 'failed', 'ignored')
+          AND c.library = 'music'
         ORDER BY d.remaining_ms NULLS LAST, d.id
         "#
     )
@@ -230,6 +281,10 @@ pub async fn tracked_downloads_of_client(
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
                          WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
+               d.artist_id,
+               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
+                         FROM tracked_download_albums a
+                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
                d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
                d.gone_at
         FROM tracked_downloads d
@@ -259,6 +314,10 @@ pub async fn tracked_download(
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
                          WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
+               d.artist_id,
+               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
+                         FROM tracked_download_albums a
+                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
                d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
                d.gone_at
         FROM tracked_downloads d
@@ -290,6 +349,10 @@ pub async fn tracked_download_by_download_id(
                coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
                          FROM tracked_download_episodes e
                          WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
+               d.artist_id,
+               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
+                         FROM tracked_download_albums a
+                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
                d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
                d.gone_at
         FROM tracked_downloads d
@@ -326,9 +389,9 @@ pub async fn apply_poll(
                 total_size, remaining_size, remaining_ms, seed_ratio, client_status,
                 client_message, can_be_removed, can_move_files, has_post_import_category,
                 state, status, status_messages, series_id, matched_title, match_ambiguous,
-                movie_id)
+                movie_id, artist_id)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                    $18, $20, $21, coalesce($22, false), $23)
+                    $18, $20, $21, coalesce($22, false), $23, $24)
             ON CONFLICT (download_client_id, download_id) DO UPDATE SET
                 title = excluded.title, category = excluded.category,
                 output_path = excluded.output_path, total_size = excluded.total_size,
@@ -344,6 +407,8 @@ pub async fn apply_poll(
                                  ELSE tracked_downloads.series_id END,
                 movie_id = CASE WHEN $19 THEN excluded.movie_id
                                 ELSE tracked_downloads.movie_id END,
+                artist_id = CASE WHEN $19 THEN excluded.artist_id
+                                 ELSE tracked_downloads.artist_id END,
                 matched_title = CASE WHEN $19 THEN excluded.matched_title
                                      ELSE tracked_downloads.matched_title END,
                 match_ambiguous = CASE WHEN $19 THEN excluded.match_ambiguous
@@ -374,6 +439,7 @@ pub async fn apply_poll(
             matched.map(|matched| matched.title.as_str()),
             matched.map(|matched| matched.ambiguous),
             matched.and_then(|matched| matched.movie_id),
+            matched.and_then(|matched| matched.artist_id),
         )
         .fetch_one(&mut *transaction)
         .await?;
@@ -393,6 +459,24 @@ pub async fn apply_poll(
                 "#,
                 id,
                 &matched.episode_ids,
+            )
+            .execute(&mut *transaction)
+            .await?;
+            sqlx::query!(
+                "DELETE FROM tracked_download_albums WHERE tracked_download_id = $1",
+                id
+            )
+            .execute(&mut *transaction)
+            .await?;
+            sqlx::query!(
+                r#"
+                INSERT INTO tracked_download_albums (tracked_download_id, album_id, position)
+                SELECT $1, album, position::int4
+                FROM unnest($2::int4[]) WITH ORDINALITY AS listed (album, position)
+                ON CONFLICT DO NOTHING
+                "#,
+                id,
+                &matched.album_ids,
             )
             .execute(&mut *transaction)
             .await?;

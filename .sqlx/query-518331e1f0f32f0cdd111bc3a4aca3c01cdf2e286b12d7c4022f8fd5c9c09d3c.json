@@ -1,0 +1,167 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, artist_id, album_id, track_id, event_type::text AS \"event_type!\", date,\n               quality_id, revision_version, revision_real, revision_is_repack, source_title,\n               download_id, data\n        FROM music_history\n        WHERE download_id = $1 AND event_type = 'grabbed'\n        ORDER BY date DESC, id DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "artist_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "artist_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "album_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "album_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "track_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "track_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "event_type!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "date"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "quality_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "quality_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "revision_version",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "revision_version"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "revision_real",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "revision_real"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "revision_is_repack",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "revision_is_repack"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "source_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "source_title"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "data",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "data"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "518331e1f0f32f0cdd111bc3a4aca3c01cdf2e286b12d7c4022f8fd5c9c09d3c"
+}

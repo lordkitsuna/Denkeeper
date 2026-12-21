@@ -60,6 +60,8 @@ pub(crate) async fn poll_movie_client(
                 series_id: None,
                 episode_ids: Vec::new(),
                 movie_id: by_title.or(track.grabbed_movie),
+                artist_id: None,
+                album_ids: Vec::new(),
                 ambiguous: false,
             }),
         };

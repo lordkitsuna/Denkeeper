@@ -1,7 +1,7 @@
 //! The `RefreshMonitoredDownloads` command (upstream's
 //! `DownloadMonitoringService.Refresh`): poll every enabled client, the
-//! shows' then the movies' (D138), and write what it holds to
-//! `tracked_downloads`, one transaction per client.
+//! shows', the movies' (D138) then the music's (D177), and write what it
+//! holds to `tracked_downloads`, one transaction per client.
 
 use denkeeper_db::commands::{CommandError, HandlerResult};
 use denkeeper_db::downloads::{
@@ -11,6 +11,7 @@ use denkeeper_db::library;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{DownloadClient, DownloadClientError, DownloadClientItem};
 use denkeeper_matching::library::SeriesIdentity;
+use denkeeper_profiles::Library;
 
 use crate::client_cache;
 use crate::downloads::release_match::{ReleaseMatch, SeriesFound, match_release};
@@ -26,19 +27,29 @@ pub async fn refresh_monitored_downloads(pool: &PgPool) -> HandlerResult {
     let movie_clients = downloads::download_clients(pool, denkeeper_profiles::Library::Movies)
         .await
         .map_err(database)?;
+    let music_clients = downloads::download_clients(pool, denkeeper_profiles::Library::Music)
+        .await
+        .map_err(database)?;
     let mut identities = None;
     let mut movie_identities = None;
+    let mut music_library = crate::downloads::music_poll::MusicLibrary::default();
     let mut unreachable = Vec::new();
     let polls = clients
         .iter()
-        .map(|client| (client, false))
-        .chain(movie_clients.iter().map(|client| (client, true)));
-    for (client, movies) in polls.filter(|(client, _)| client.definition.enable) {
-        let polled = if movies {
-            crate::downloads::movie_poll::poll_movie_client(pool, client, &mut movie_identities)
-                .await
-        } else {
-            poll_client(pool, client, &mut identities).await
+        .map(|client| (client, Library::Series))
+        .chain(movie_clients.iter().map(|client| (client, Library::Movies)))
+        .chain(music_clients.iter().map(|client| (client, Library::Music)));
+    for (client, library) in polls.filter(|(client, _)| client.definition.enable) {
+        let polled = match library {
+            Library::Series => poll_client(pool, client, &mut identities).await,
+            Library::Movies => {
+                crate::downloads::movie_poll::poll_movie_client(pool, client, &mut movie_identities)
+                    .await
+            }
+            Library::Music => {
+                crate::downloads::music_poll::poll_music_client(pool, client, &mut music_library)
+                    .await
+            }
         };
         match polled {
             Ok(()) => downloads::record_poll(pool, client.id, None)
@@ -116,6 +127,8 @@ async fn poll_client(
                     series_id: matched.series_id(),
                     episode_ids: matched.episode_ids.clone(),
                     movie_id: None,
+                    artist_id: None,
+                    album_ids: Vec::new(),
                     ambiguous: matched.episodes_ambiguous,
                 };
                 (matched, Some(update))

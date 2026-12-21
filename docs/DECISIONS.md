@@ -4609,4 +4609,15 @@ owner's choices:
   columns (history: date, artist, album; blocklist: date, artist, source
   title, indexer); other keys sort by date. `POST
   /api/v1/history/failed/{id}` comes with failed music downloads (19g4).
+- **Polling music clients (19g4a)**: `RefreshMonitoredDownloads` polls
+  the music's clients after the shows' and the movies'. A download's
+  title is read and mapped as Lidarr's `TrackDownload` (the artist it
+  names, several with the name being none, and its albums); without an
+  artist or albums, the grab's artist and every album grabbed under the
+  download id stand in (Lidarr's history fallback). A grabbed download
+  keeps the grab's, as the movies'. The checks are Lidarr's
+  `FailedDownloadService.Check` and `CompletedDownloadService.Check`,
+  with "Denkeeper" for "Lidarr" in the messages, as the others'. Failing
+  and importing come later (19g4c, 19h): until then music downloads wait
+  as `failedPending` or `importPending`.
 

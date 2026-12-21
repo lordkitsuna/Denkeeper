@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                INSERT INTO tracked_download_albums (tracked_download_id, album_id, position)\n                SELECT $1, album, position::int4\n                FROM unnest($2::int4[]) WITH ORDINALITY AS listed (album, position)\n                ON CONFLICT DO NOTHING\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4c5ee07b8a89f15c4660b39e28ebc5d3ec5231472a36db4b5c10ddb77eb347f8"
+}

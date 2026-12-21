@@ -1,0 +1,171 @@
+//! A music client's poll (Lidarr's `DownloadMonitoringService` with
+//! `TrackedDownloadService.TrackDownload`; D177): what the client holds,
+//! matched to an artist and its albums and checked as Lidarr checks it,
+//! written to `tracked_downloads`. Failed downloads are failed and
+//! finished ones imported by later steps (19g4c, 19h); until then they
+//! wait as `failedPending` and `importPending`.
+
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
+use denkeeper_db::downloads::{self, ClientView, DownloadClientRow, MatchUpdate, TrackedUpdate};
+use denkeeper_db::music::{self, MusicHistoryRow};
+use denkeeper_db::sqlx::PgPool;
+use denkeeper_matching::find_music::{MusicAlbumIdentity, MusicArtistIdentity, map_release};
+use denkeeper_parser::music_title_parser::parse_album_title;
+use denkeeper_profiles::Library;
+
+use crate::downloads::monitor::{PollError, client_view, record_folders};
+use crate::downloads::tracked_state::{Known, evaluate_music};
+use crate::search::grab::connect;
+
+/// What matching reads, loaded on the first title that needs it and kept
+/// for the command: every artist, and the albums of each artist a title
+/// names.
+#[derive(Default)]
+pub(crate) struct MusicLibrary {
+    artists: Option<Vec<MusicArtistIdentity>>,
+    albums: HashMap<i32, Vec<MusicAlbumIdentity>>,
+}
+
+/// Polls one music client.
+pub(crate) async fn poll_music_client(
+    pool: &PgPool,
+    client: &DownloadClientRow,
+    library: &mut MusicLibrary,
+) -> Result<(), PollError> {
+    let connection = connect(client, Library::Music)
+        .map_err(PollError::Client)?
+        .with_path_mappings(crate::downloads::path_mappings::path_mappings(pool).await?);
+    let items = connection.items().await.map_err(PollError::Client)?;
+    let existing = downloads::tracked_downloads_of_client(pool, client.id).await?;
+    let mut updates = Vec::with_capacity(items.len());
+    for item in &items {
+        let known = existing
+            .iter()
+            .find(|row| row.view.download_id == item.download_id);
+        let by_title = title_match(pool, library, &item.title).await?;
+        let grabs = music::music_grabs_of_download(pool, &item.download_id).await?;
+        let grabbed = grabbed_match(&grabs);
+        // A grabbed download keeps the grab's artist and albums, as the
+        // movies keep the grab's movie (D138); others follow their title,
+        // then the grab's (Lidarr's history fallback).
+        let matched = match known {
+            Some(row) if row.added.is_some() => None,
+            Some(row)
+                if row.matched_title.as_deref() == Some(item.title.as_str())
+                    && row.artist_id.is_some() =>
+            {
+                None
+            }
+            _ => {
+                let (artist_id, album_ids) = match (&by_title, &grabbed) {
+                    (Some((artist, albums)), _) if !albums.is_empty() => {
+                        (Some(*artist), albums.clone())
+                    }
+                    (_, Some((artist, albums))) => (Some(*artist), albums.clone()),
+                    (Some((artist, albums)), None) => (Some(*artist), albums.clone()),
+                    (None, None) => (None, Vec::new()),
+                };
+                Some(MatchUpdate {
+                    title: item.title.clone(),
+                    series_id: None,
+                    episode_ids: Vec::new(),
+                    movie_id: None,
+                    artist_id,
+                    album_ids,
+                    ambiguous: false,
+                })
+            }
+        };
+        let state = Known {
+            state: known.map_or("downloading", |row| row.state.as_str()),
+            grabbed: known.is_some_and(|row| row.added.is_some()) || !grabs.is_empty(),
+        };
+        let artist_known = by_title.is_some() || grabbed.is_some();
+        let view: ClientView = client_view(item);
+        let update = match evaluate_music(state, item, artist_known) {
+            Some(evaluation) => TrackedUpdate {
+                view,
+                state: evaluation.state.to_owned(),
+                status: evaluation.status.to_owned(),
+                status_messages: evaluation.messages,
+                matched,
+            },
+            None => {
+                let row = known.expect("evaluate keeps the state only of stored rows");
+                TrackedUpdate {
+                    view,
+                    state: row.state.clone(),
+                    status: row.status.clone(),
+                    status_messages: row.status_messages.clone(),
+                    matched,
+                }
+            }
+        };
+        updates.push(update);
+    }
+    downloads::apply_poll(pool, client.id, &client.definition.protocol, &updates).await?;
+    record_folders(pool, client.id, &connection).await?;
+    Ok(())
+}
+
+/// Lidarr's `ParseAlbumTitle` and `Map` for a download's title: the
+/// artist it names (several with the name is none) and its albums.
+async fn title_match(
+    pool: &PgPool,
+    library: &mut MusicLibrary,
+    title: &str,
+) -> Result<Option<(i32, Vec<i32>)>, PollError> {
+    let Some(parsed) = parse_album_title(title).filter(|parsed| !parsed.artist_name.is_empty())
+    else {
+        return Ok(None);
+    };
+    if library.artists.is_none() {
+        library.artists = Some(music::music_artist_identities(pool).await?);
+    }
+    let artists = library.artists.as_deref().unwrap_or_default();
+    // Which artist, to load its albums before mapping.
+    let Ok(Some(artist)) =
+        map_release(&parsed, artists, None, |_| Vec::new()).map(|mapping| mapping.artist)
+    else {
+        return Ok(None);
+    };
+    if let Entry::Vacant(entry) = library.albums.entry(artist.id) {
+        let albums = music::artist_album_matches(pool, artist.id)
+            .await?
+            .into_iter()
+            .map(|album| album.identity)
+            .collect();
+        entry.insert(albums);
+    }
+    let albums = library.albums.get(&artist.id).cloned().unwrap_or_default();
+    let mapping = map_release(&parsed, artists, None, |_| albums)
+        .ok()
+        .and_then(|mapping| {
+            mapping.artist.map(|artist| {
+                (
+                    artist.id,
+                    mapping.albums.iter().map(|album| album.id).collect(),
+                )
+            })
+        });
+    Ok(mapping)
+}
+
+/// The grab's artist and albums: the newest grab's artist, with every
+/// album grabbed under the download id (Lidarr's history fallback).
+fn grabbed_match(grabs: &[MusicHistoryRow]) -> Option<(i32, Vec<i32>)> {
+    let artist_id = grabs.first()?.artist_id;
+    let mut albums: Vec<i32> = Vec::new();
+    for album in grabs
+        .iter()
+        .filter(|grab| grab.artist_id == artist_id)
+        .filter_map(|grab| grab.album_id)
+    {
+        if !albums.contains(&album) {
+            albums.push(album);
+        }
+    }
+    Some((artist_id, albums))
+}
