@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <a class="tool-button" href="{{ artist_link }}">{{ artist_name }}</a>
+</div>
+<div class="content">
+  {% if let Some(notice) = notice %}
+  <div class="alert info" role="status">{{ notice }}</div>
+  {% endif %}
+  <section class="series-header">
+    {% if let Some(cover) = cover %}
+    <img class="poster" src="{{ cover }}" alt="" width="140" height="140">
+    {% endif %}
+    <div class="series-info">
+      <div class="series-title-line">
+        <form action="{{ here }}/monitor" method="post">
+          <button class="monitor-toggle{% if monitored %} on{% endif %}" type="submit" title="{% if monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if monitored %}Unmonitor album{% else %}Monitor album{% endif %}"></button>
+        </form>
+        <h1>{{ title }}{% if !disambiguation.is_empty() %} <span class="muted">({{ disambiguation }})</span>{% endif %}</h1>
+      </div>
+      <ul class="facts">
+        <li><a href="{{ artist_link }}">{{ artist_name }}</a></li>
+        {% for fact in facts %}{% if !fact.is_empty() %}<li>{{ fact }}</li>{% endif %}{% endfor %}
+      </ul>
+      <dl class="labels">
+        <div><dt>Links</dt><dd><a href="{{ musicbrainz_link }}" rel="noreferrer">MusicBrainz</a></dd></div>
+      </dl>
+      {% if !releases.is_empty() %}
+      <form class="inline-form" action="{{ here }}/release" method="post">
+        <div class="field grow">
+          <label for="releaseId">Release</label>
+          <select id="releaseId" name="releaseId">
+            {% for release in releases %}<option value="{{ release.id }}"{% if release.monitored %} selected{% endif %}>{{ release.label }}</option>{% endfor %}
+          </select>
+        </div>
+        <label class="checkbox"><input type="checkbox" name="anyReleaseOk" value="on"{% if any_release_ok %} checked{% endif %}> Any release</label>
+        <button class="button primary" type="submit">Save</button>
+      </form>
+      <p class="help">The release whose tracks are wanted. With Any release, a download of another release of the album counts too.</p>
+      {% endif %}
+    </div>
+  </section>
+  {% if media.is_empty() %}
+  <p class="muted">No tracks: the album has no release with tracks yet.</p>
+  {% endif %}
+  {% for medium in media %}
+  <section class="settings-section">
+    <h2>{{ medium.heading }}</h2>
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th class="numeric narrow">#</th><th>Title</th><th class="numeric">Duration</th></tr></thead>
+      <tbody>
+        {% for track in medium.tracks %}
+        <tr><td class="numeric narrow">{{ track.number }}</td><td>{{ track.title }}</td><td class="numeric">{{ track.duration }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

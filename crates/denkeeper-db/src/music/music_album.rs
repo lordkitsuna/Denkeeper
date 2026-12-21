@@ -244,3 +244,74 @@ pub async fn album_ids(pool: &PgPool) -> Result<Vec<i32>, sqlx::Error> {
         .fetch_all(pool)
         .await
 }
+
+/// A track as `/api/v1/track` shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackView {
+    pub id: i32,
+    /// The album's artist (Lidarr's `Track.Artist`), not a guest the
+    /// track credits.
+    pub artist_id: i32,
+    pub album_id: i32,
+    pub album_release_id: i32,
+    pub foreign_track_id: String,
+    pub foreign_recording_id: String,
+    pub absolute_track_number: i32,
+    pub track_number: String,
+    pub title: String,
+    /// Milliseconds.
+    pub duration: i64,
+    pub medium_number: i32,
+}
+
+/// Which tracks [`track_views`] reads (Lidarr's `GetTracks` order of
+/// precedence is the caller's).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum TrackSelection {
+    /// The tracks of the artist's albums' monitored releases.
+    Artist(i32),
+    /// The album's monitored release's.
+    Album(i32),
+    /// Any one release's.
+    Release(i32),
+    Ids(Vec<i32>),
+    #[default]
+    None,
+}
+
+/// Tracks by medium and position.
+pub async fn track_views(
+    pool: &PgPool,
+    selection: &TrackSelection,
+) -> Result<Vec<TrackView>, sqlx::Error> {
+    let (artist, album, release, ids) = match selection {
+        TrackSelection::Artist(id) => (Some(*id), None, None, None),
+        TrackSelection::Album(id) => (None, Some(*id), None, None),
+        TrackSelection::Release(id) => (None, None, Some(*id), None),
+        TrackSelection::Ids(ids) => (None, None, None, Some(ids.as_slice())),
+        TrackSelection::None => return Ok(Vec::new()),
+    };
+    sqlx::query_as!(
+        TrackView,
+        r#"
+        SELECT t.id, a.id AS artist_id, al.id AS album_id, r.id AS album_release_id,
+               t.foreign_track_id, t.foreign_recording_id, t.absolute_track_number,
+               t.track_number, t.title, t.duration, t.medium_number
+        FROM tracks t
+        JOIN album_releases r ON r.id = t.album_release_id
+        JOIN albums al ON al.id = r.album_id
+        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
+        WHERE ($1::int4 IS NULL OR (a.id = $1 AND r.monitored))
+          AND ($2::int4 IS NULL OR (al.id = $2 AND r.monitored))
+          AND ($3::int4 IS NULL OR r.id = $3)
+          AND ($4::int4[] IS NULL OR t.id = ANY($4))
+        ORDER BY al.id, r.id, t.medium_number, t.absolute_track_number, t.id
+        "#,
+        artist,
+        album,
+        release,
+        ids,
+    )
+    .fetch_all(pool)
+    .await
+}

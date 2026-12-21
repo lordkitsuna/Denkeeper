@@ -55,7 +55,7 @@
               <button class="monitor-toggle{% if album.monitored %} on{% endif %}" type="submit" title="{% if album.monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if album.monitored %}Unmonitor {{ album.title }}{% else %}Monitor {{ album.title }}{% endif %}"></button>
             </form>
           </td>
-          <td>{{ album.title }}</td>
+          <td><a href="{{ album.link }}">{{ album.title }}</a></td>
           <td class="nowrap">{{ album.release_date }}</td>
           <td class="hide-small">{{ album.secondary_types }}</td>
           <td class="numeric">{{ album.tracks }}</td>

@@ -230,6 +230,7 @@ struct AlbumGroup {
 
 struct AlbumRow {
     id: i64,
+    link: String,
     title: String,
     release_date: String,
     secondary_types: String,
@@ -252,10 +253,14 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
     }
 }
 
-fn album_row(album: &Value) -> AlbumRow {
+fn album_row(base: &str, album: &Value) -> AlbumRow {
     let statistics = &album["statistics"];
     AlbumRow {
         id: album["id"].as_i64().unwrap_or(0),
+        link: format!(
+            "{base}/music/album/{}",
+            album["foreignAlbumId"].as_str().unwrap_or_default()
+        ),
         title: album["title"].as_str().unwrap_or_default().to_owned(),
         release_date: album["releaseDate"]
             .as_str()
@@ -279,7 +284,7 @@ fn album_row(album: &Value) -> AlbumRow {
 }
 
 /// Albums by Lidarr's primary types, newest first within each.
-fn album_groups(albums: &[Value]) -> Vec<AlbumGroup> {
+fn album_groups(base: &str, albums: &[Value]) -> Vec<AlbumGroup> {
     let type_of = |album: &Value| {
         let kind = album["albumType"].as_str().unwrap_or("Other");
         if ALBUM_TYPES.contains(&kind) {
@@ -294,7 +299,7 @@ fn album_groups(albums: &[Value]) -> Vec<AlbumGroup> {
             let mut rows: Vec<AlbumRow> = albums
                 .iter()
                 .filter(|album| type_of(album) == *kind)
-                .map(album_row)
+                .map(|album| album_row(base, album))
                 .collect();
             rows.sort_by(|a, b| b.release_date.cmp(&a.release_date));
             (!rows.is_empty()).then(|| AlbumGroup {
@@ -361,7 +366,7 @@ pub async fn details(
             artist.foreign_artist_id
         ),
         notice: notice(query.notice.as_deref()),
-        groups: album_groups(&albums),
+        groups: album_groups(&ui.url_base, &albums),
         disambiguation: artist.disambiguation,
         name: artist.artist_name,
     };
@@ -459,6 +464,319 @@ pub async fn refresh(
         .send(Method::POST, "/api/v1/command", Some(&body), Some(&client))
         .await;
     back(&ui, &mbid, sent, "RefreshArtist")
+}
+
+// ---- An album ----
+
+#[derive(Template)]
+#[template(path = "music_album.html")]
+struct AlbumDetailsPage {
+    frame: PageFrame,
+    title: String,
+    disambiguation: String,
+    here: String,
+    artist_name: String,
+    artist_link: String,
+    cover: Option<String>,
+    facts: Vec<String>,
+    monitored: bool,
+    any_release_ok: bool,
+    musicbrainz_link: String,
+    notice: Option<&'static str>,
+    releases: Vec<ReleaseRow>,
+    media: Vec<MediumRows>,
+}
+
+struct ReleaseRow {
+    id: i64,
+    label: String,
+    monitored: bool,
+}
+
+struct MediumRows {
+    heading: String,
+    tracks: Vec<TrackRow>,
+}
+
+struct TrackRow {
+    number: String,
+    title: String,
+    duration: String,
+}
+
+/// `m:ss`, or `h:mm:ss` from an hour.
+fn duration(milliseconds: i64) -> String {
+    let seconds = milliseconds.max(0) / 1000;
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+/// A release as the album page offers it: title, format, tracks, where
+/// and by whom.
+fn release_label(release: &Value) -> String {
+    let mut parts = vec![release["title"].as_str().unwrap_or_default().to_owned()];
+    let mut details = Vec::new();
+    for field in ["format", "disambiguation"] {
+        if let Some(text) = release[field].as_str().filter(|text| !text.is_empty()) {
+            details.push(text.to_owned());
+        }
+    }
+    details.push(format!(
+        "{} tracks",
+        release["trackCount"].as_i64().unwrap_or(0)
+    ));
+    for field in ["country", "label"] {
+        let joined = release[field]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !joined.is_empty() {
+            details.push(joined);
+        }
+    }
+    parts.push(format!("({})", details.join(", ")));
+    parts.join(" ")
+}
+
+/// Tracks by medium, headed `Disc 1 (CD)` from the release's media.
+fn medium_rows(media: &Value, tracks: &[Value]) -> Vec<MediumRows> {
+    let mut numbers: Vec<i64> = tracks
+        .iter()
+        .filter_map(|track| track["mediumNumber"].as_i64())
+        .collect();
+    numbers.dedup();
+    numbers
+        .into_iter()
+        .map(|number| {
+            let medium = media
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|medium| medium["mediumNumber"].as_i64() == Some(number));
+            let format = medium
+                .and_then(|medium| medium["mediumFormat"].as_str())
+                .unwrap_or_default();
+            let name = medium
+                .and_then(|medium| medium["mediumName"].as_str())
+                .unwrap_or_default();
+            let mut heading = format!("Disc {number}");
+            if !format.is_empty() {
+                heading.push_str(&format!(" ({format})"));
+            }
+            if !name.is_empty() {
+                heading.push_str(&format!(": {name}"));
+            }
+            MediumRows {
+                heading,
+                tracks: tracks
+                    .iter()
+                    .filter(|track| track["mediumNumber"].as_i64() == Some(number))
+                    .map(|track| TrackRow {
+                        number: track["trackNumber"].as_str().unwrap_or_default().to_owned(),
+                        title: track["title"].as_str().unwrap_or_default().to_owned(),
+                        duration: duration(track["duration"].as_i64().unwrap_or(0)),
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+/// The library album with this MusicBrainz id, with its artist.
+async fn album_by_mbid(ui: &UiState, mbid: &str) -> Result<Option<Value>, ApiCallError> {
+    let path = format!(
+        "/api/v1/album?foreignAlbumId={}",
+        ui_access::percent_encode(mbid)
+    );
+    let found: Vec<Value> = ui.api().get(&path).await?;
+    let Some(id) = found.first().and_then(|album| album["id"].as_i64()) else {
+        return Ok(None);
+    };
+    match ui.api().get(&format!("/api/v1/album/{id}")).await {
+        Ok(album) => Ok(Some(album)),
+        Err(ApiCallError::NotFound) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn album_notice(key: Option<&str>) -> Option<&'static str> {
+    match key? {
+        "monitor" => Some("Monitoring changed."),
+        "release" => Some("Release saved."),
+        _ => None,
+    }
+}
+
+/// `GET /music/album/{mbid}`: the album, its releases and the monitored
+/// release's tracks.
+pub async fn album(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(mbid): Path<String>,
+    Query(query): Query<DetailsQuery>,
+) -> Response {
+    let not_found = |ui: &UiState, viewer: &Viewer| {
+        crate::ui::other_pages::not_found_page(ui, viewer, &format!("/music/album/{mbid}"))
+    };
+    let album = match album_by_mbid(&ui, &mbid).await {
+        Ok(Some(album)) => album,
+        Ok(None) => return not_found(&ui, &viewer),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let id = album["id"].as_i64().unwrap_or(0);
+    let tracks: Vec<Value> = match ui.api().get(&format!("/api/v1/track?albumId={id}")).await {
+        Ok(tracks) => tracks,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let title = album["title"].as_str().unwrap_or_default().to_owned();
+    let artist = &album["artist"];
+    let mut facts = vec![album["albumType"].as_str().unwrap_or_default().to_owned()];
+    facts.extend(
+        album["secondaryTypes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned),
+    );
+    if let Some(date) = album["releaseDate"]
+        .as_str()
+        .and_then(|date| date.get(..10))
+    {
+        facts.push(date.to_owned());
+    }
+    let length = album["duration"].as_i64().unwrap_or(0);
+    if length > 0 {
+        facts.push(duration(length));
+    }
+    let empty = Vec::new();
+    let releases = album["releases"].as_array().unwrap_or(&empty);
+    let page = AlbumDetailsPage {
+        frame: PageFrame::new(&ui, &viewer, &title, "/music"),
+        disambiguation: album["disambiguation"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        here: format!("{}/music/album/{mbid}", ui.url_base),
+        artist_name: artist["artistName"].as_str().unwrap_or_default().to_owned(),
+        artist_link: format!(
+            "{}/music/{}",
+            ui.url_base,
+            artist["foreignArtistId"].as_str().unwrap_or_default()
+        ),
+        cover: album["images"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|image| image["coverType"] == "cover")
+            .and_then(|image| image["url"].as_str())
+            .map(str::to_owned),
+        facts,
+        monitored: album["monitored"].as_bool().unwrap_or(false),
+        any_release_ok: album["anyReleaseOk"].as_bool().unwrap_or(false),
+        musicbrainz_link: format!("https://musicbrainz.org/release-group/{mbid}"),
+        notice: album_notice(query.notice.as_deref()),
+        releases: releases
+            .iter()
+            .map(|release| ReleaseRow {
+                id: release["id"].as_i64().unwrap_or(0),
+                label: release_label(release),
+                monitored: release["monitored"].as_bool().unwrap_or(false),
+            })
+            .collect(),
+        media: medium_rows(&album["media"], &tracks),
+        title,
+    };
+    page_frame::render(&page, StatusCode::OK)
+}
+
+fn back_to_album(
+    ui: &UiState,
+    mbid: &str,
+    sent: Result<Value, ApiCallError>,
+    notice: &str,
+) -> Response {
+    match sent {
+        Ok(_) => Redirect::to(&format!(
+            "{}/music/album/{mbid}?notice={notice}",
+            ui.url_base
+        ))
+        .into_response(),
+        Err(ApiCallError::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
+    }
+}
+
+/// `POST /music/album/{mbid}/monitor`: flips the album's monitoring.
+pub async fn monitor_album_page(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(mbid): Path<String>,
+) -> Response {
+    let album = match album_by_mbid(&ui, &mbid).await {
+        Ok(Some(album)) => album,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let body = json!({
+        "albumIds": [album["id"]],
+        "monitored": !album["monitored"].as_bool().unwrap_or(false),
+    });
+    let sent = ui
+        .api()
+        .send(
+            Method::PUT,
+            "/api/v1/album/monitor",
+            Some(&body),
+            Some(&client),
+        )
+        .await;
+    back_to_album(&ui, &mbid, sent, "monitor")
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseForm {
+    release_id: i64,
+    any_release_ok: Option<String>,
+}
+
+/// `POST /music/album/{mbid}/release`: which release is monitored and
+/// whether any release may be grabbed; `PUT /api/v1/album/{id}`.
+pub async fn choose_release(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(mbid): Path<String>,
+    Form(form): Form<ReleaseForm>,
+) -> Response {
+    let mut album = match album_by_mbid(&ui, &mbid).await {
+        Ok(Some(album)) => album,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let id = album["id"].as_i64().unwrap_or(0);
+    for release in album["releases"].as_array_mut().into_iter().flatten() {
+        let chosen = release["id"].as_i64() == Some(form.release_id);
+        release["monitored"] = json!(chosen);
+    }
+    album["anyReleaseOk"] = json!(form.any_release_ok.is_some());
+    let sent = ui
+        .api()
+        .send(
+            Method::PUT,
+            &format!("/api/v1/album/{id}"),
+            Some(&album),
+            Some(&client),
+        )
+        .await;
+    back_to_album(&ui, &mbid, sent, "release")
 }
 
 // ---- Edit and delete ----
@@ -1107,6 +1425,29 @@ mod tests {
     }
 
     #[test]
+    fn durations_releases_and_media_read_as_lidarrs() {
+        assert_eq!(duration(61_000), "1:01");
+        assert_eq!(duration(3_725_000), "1:02:05");
+        assert_eq!(
+            release_label(
+                &json!({"title": "Release", "format": "2xCD", "trackCount": 20,
+                                  "country": ["GB"], "label": ["Made Up"]})
+            ),
+            "Release (2xCD, 20 tracks, GB, Made Up)"
+        );
+        let media = json!([{"mediumNumber": 1, "mediumFormat": "CD", "mediumName": ""},
+                           {"mediumNumber": 2, "mediumFormat": "CD", "mediumName": "Bonus"}]);
+        let tracks = [
+            json!({"mediumNumber": 1, "trackNumber": "1", "title": "One", "duration": 1000}),
+            json!({"mediumNumber": 2, "trackNumber": "1", "title": "Extra", "duration": 0}),
+        ];
+        let rows = medium_rows(&media, &tracks);
+        assert_eq!(rows[0].heading, "Disc 1 (CD)");
+        assert_eq!(rows[1].heading, "Disc 2 (CD): Bonus");
+        assert_eq!(rows[1].tracks[0].title, "Extra");
+    }
+
+    #[test]
     fn albums_group_by_lidarrs_types_newest_first() {
         let albums = [
             json!({"id": 1, "title": "First", "albumType": "Album", "releaseDate": "2001-01-01T00:00:00Z"}),
@@ -1115,7 +1456,7 @@ mod tests {
             json!({"id": 3, "title": "Odd", "albumType": "Mixtape"}),
             json!({"id": 4, "title": "Lead", "albumType": "Single", "monitored": true}),
         ];
-        let groups = album_groups(&albums);
+        let groups = album_groups("", &albums);
         let kinds: Vec<&str> = groups
             .iter()
             .map(|group| group.album_type.as_str())
@@ -1129,6 +1470,7 @@ mod tests {
         assert_eq!(titles, ["Live", "First"]);
         assert_eq!(groups[0].albums[0].secondary_types, "Live");
         assert_eq!(groups[0].albums[0].tracks, "0 / 12");
+        assert_eq!(groups[0].albums[0].link, "/music/album/");
         assert!(groups[1].albums[0].monitored);
     }
 }

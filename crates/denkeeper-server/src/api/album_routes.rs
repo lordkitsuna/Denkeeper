@@ -10,7 +10,9 @@ use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use denkeeper_db::music::{self, AlbumEdit, AlbumSelection, AlbumView, ArtistView, ReleaseView};
+use denkeeper_db::music::{
+    self, AlbumEdit, AlbumSelection, AlbumView, ArtistView, ReleaseView, TrackSelection, TrackView,
+};
 use denkeeper_metadata::{AlbumHit, MusicAlbum, SearchHit, search_albums, search_all};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -474,6 +476,69 @@ pub async fn search(
             })
             .collect(),
     ))
+}
+
+fn track_resource(track: &TrackView) -> Value {
+    json!({
+        "id": track.id,
+        "artistId": track.artist_id,
+        "foreignTrackId": track.foreign_track_id,
+        "foreignRecordingId": track.foreign_recording_id,
+        "trackFileId": 0,
+        "albumId": track.album_id,
+        "explicit": false,
+        "absoluteTrackNumber": track.absolute_track_number,
+        "trackNumber": track.track_number,
+        "title": track.title,
+        "duration": track.duration,
+        "mediumNumber": track.medium_number,
+        "hasFile": false,
+        "ratings": {"votes": 0, "value": 0.0},
+    })
+}
+
+/// `GET /api/v1/track`: Lidarr's `GetTracks`. An artist's (without
+/// `albumId`), a release's, an album's monitored release's, or by ids;
+/// 400 without any of them.
+pub async fn tracks(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let artist_id = query.int("artistId")?;
+    let album_id = query.int("albumId")?;
+    let release_id = query.int("albumReleaseId")?;
+    let track_ids = query.ints("trackIds")?;
+    let selection = match (artist_id, album_id, release_id) {
+        (Some(artist), None, _) => TrackSelection::Artist(artist),
+        (_, _, Some(release)) => TrackSelection::Release(release),
+        (_, Some(album), None) => TrackSelection::Album(album),
+        (None, None, None) if !track_ids.is_empty() => TrackSelection::Ids(track_ids),
+        (None, None, None) => {
+            return Err(ApiError::BadRequest(
+                "One of artistId, albumId, albumReleaseId or trackIds must be provided".to_owned(),
+            ));
+        }
+    };
+    Ok(Json(
+        music::track_views(&api.pool, &selection)
+            .await?
+            .iter()
+            .map(track_resource)
+            .collect(),
+    ))
+}
+
+/// `GET /api/v1/track/{id}`.
+pub async fn track(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<Value>, ApiError> {
+    music::track_views(&api.pool, &TrackSelection::Ids(vec![id]))
+        .await?
+        .first()
+        .map(|track| Json(track_resource(track)))
+        .ok_or(ApiError::NotFound)
 }
 
 #[cfg(test)]

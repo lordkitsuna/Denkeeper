@@ -6714,6 +6714,79 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     );
     let albums = api_json(&app, "/api/v1/album").await;
     assert_eq!(albums[0]["monitored"], true);
+    // The album's page: its releases, the monitored one's tracks.
+    denkeeper_db::sqlx::query(
+        "WITH r AS (
+             INSERT INTO album_releases (album_id, foreign_release_id, title, status, media,
+                                         track_count, monitored, countries)
+             VALUES ($1, 'b1', 'Made Up Album', 'Official',
+                     '[{\"mediumNumber\": 1, \"mediumName\": \"\", \"mediumFormat\": \"CD\"}]', 2,
+                     true, '{GB}'),
+                    ($1, 'b2', 'Made Up Album', 'Official', '[]', 0, false, '{US}')
+             RETURNING id, foreign_release_id)
+         INSERT INTO tracks (album_release_id, foreign_track_id, foreign_recording_id,
+                             artist_metadata_id, track_number, absolute_track_number, title,
+                             duration, medium_number)
+         SELECT r.id, 't' || n, 'rec' || n, (SELECT artist_metadata_id FROM artists), n::text, n,
+                'Song ' || n, 61000 * n, 1
+         FROM r, generate_series(1, 2) n WHERE r.foreign_release_id = 'b1'",
+    )
+    .bind(album)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let page = signed_in(&app, "GET", &format!("/music/{ARTIST}"), &cookie, None).await;
+    assert!(
+        page.body.contains(r#"href="/music/album/a1""#),
+        "{}",
+        page.body
+    );
+    let page = signed_in(&app, "GET", "/music/album/a1", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("Disc 1 (CD)"), "{}", page.body);
+    assert!(page.body.contains("Song 2"), "{}", page.body);
+    assert!(page.body.contains("2:02"), "{}", page.body);
+    assert!(page.body.contains("(CD, 2 tracks, GB)"), "{}", page.body);
+    assert!(page.body.contains(&format!(r#"href="/music/{ARTIST}""#)));
+    let other_release: i64 = denkeeper_db::sqlx::query_scalar(
+        "SELECT id::int8 FROM album_releases WHERE foreign_release_id = 'b2'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let chosen = signed_in(
+        &app,
+        "POST",
+        "/music/album/a1/release",
+        &cookie,
+        Some(&format!("releaseId={other_release}")),
+    )
+    .await;
+    assert_eq!(
+        chosen.location.as_deref(),
+        Some("/music/album/a1?notice=release")
+    );
+    let stored = api_json(&app, &format!("/api/v1/album/{album}")).await;
+    assert_eq!(stored["anyReleaseOk"], false);
+    assert_eq!(stored["releases"][1]["monitored"], true);
+    assert_eq!(stored["releases"][0]["monitored"], false);
+    let page = signed_in(&app, "GET", "/music/album/a1", &cookie, None).await;
+    assert!(
+        page.body.contains("No tracks"),
+        "the chosen release has none"
+    );
+    let flipped = signed_in(&app, "POST", "/music/album/a1/monitor", &cookie, Some("")).await;
+    assert_eq!(
+        flipped.location.as_deref(),
+        Some("/music/album/a1?notice=monitor")
+    );
+    assert_eq!(
+        api_json(&app, &format!("/api/v1/album/{album}")).await["monitored"],
+        false
+    );
+    let missing = signed_in(&app, "GET", "/music/album/nope", &cookie, None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
     let other = signed_in(
         &app,
         "POST",

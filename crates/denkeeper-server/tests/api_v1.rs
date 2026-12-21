@@ -50,6 +50,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v1/album/{id}"),
     ("delete", "/api/v1/album/{id}"),
     ("get", "/api/v1/search"),
+    ("get", "/api/v1/track"),
+    ("get", "/api/v1/track/{id}"),
     ("get", "/api/v1/mediacover/artist/{artistId}/{filename}"),
     ("get", "/api/v1/mediacover/album/{albumId}/{filename}"),
     ("get", "/api/v1/command"),
@@ -961,6 +963,51 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+    // Tracks: the album's monitored release's, a release's, by id.
+    let none = send(&app, "GET", "/api/v1/track", None).await;
+    assert_eq!(none.status, StatusCode::BAD_REQUEST);
+    let tracks = send(
+        &app,
+        "GET",
+        &format!("/api/v1/track?albumId={first_id}"),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v1/track", tracks.status, &tracks.body);
+    let titles: Vec<&str> = tracks
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|track| track["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["One", "Two"]);
+    assert_eq!(tracks.body[0]["artistId"], artist);
+    assert_eq!(tracks.body[0]["foreignTrackId"], "b1-t1");
+    let all = send(
+        &app,
+        "GET",
+        &format!("/api/v1/track?artistId={artist}"),
+        None,
+    )
+    .await;
+    assert_eq!(all.body.as_array().unwrap().len(), 4);
+    let release = albums.body[0]["releases"][0]["id"].clone();
+    let by_release = send(
+        &app,
+        "GET",
+        &format!("/api/v1/track?albumReleaseId={release}"),
+        None,
+    )
+    .await;
+    assert_eq!(by_release.body.as_array().unwrap().len(), 2);
+    let id = tracks.body[1]["id"].clone();
+    let one = send(&app, "GET", &format!("/api/v1/track/{id}"), None).await;
+    spec.check("get", "/api/v1/track/{id}", one.status, &one.body);
+    assert_eq!(one.body["title"], "Two");
+    let by_ids = send(&app, "GET", &format!("/api/v1/track?trackIds={id}"), None).await;
+    assert_eq!(by_ids.body.as_array().unwrap().len(), 1);
 
     let album = send(&app, "GET", &format!("/api/v1/album/{first_id}"), None).await;
     spec.check("get", "/api/v1/album/{id}", album.status, &album.body);

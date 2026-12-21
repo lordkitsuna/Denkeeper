@@ -2404,3 +2404,12 @@ Tests: album grouping and labels; `ui`'s music test adds, views,
 monitors, refreshes, edits and deletes an artist with the fake
 MusicBrainz.
 
+## 2026-12-21: 19c2, the album's page
+D177. `/api/v1/track` and `/api/v1/track/{id}` (Lidarr's `GetTracks`
+precedence; tracks by disc and position). The album's page at
+`/music/album/{mbid}`: facts, cover, the release choice with Any
+release, the monitored release's tracks by disc; album titles on the
+artist's page link to it. Tests: durations, release labels and discs;
+`api_v1`'s track reads; `ui`'s music test views an album, chooses a
+release and flips its monitoring.
+

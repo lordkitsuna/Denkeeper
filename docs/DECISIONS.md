@@ -4403,4 +4403,11 @@ owner's choices:
   moving files); delete can take the folder. Every change goes through
   `/api/v1` in process (D30). Only local images are shown: remote ones'
   hosts don't expect the pages to load them.
+- **Albums' pages and tracks (19c2)**: `/api/v1/track` follows Lidarr's
+  `GetTracks`: an artist's (without `albumId`), a release's, an album's
+  monitored release's, or by ids, 400 without any; a track's `artistId`
+  is its album's artist, not a guest it credits. An album's page is
+  `/music/album/{MusicBrainz id}`: its facts, its releases to choose the
+  monitored one from (with Any release, Lidarr's `anyReleaseOk`) and
+  the monitored release's tracks by disc.
 

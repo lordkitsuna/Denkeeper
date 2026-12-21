@@ -231,7 +231,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     grabbing; D114), `series_edit_page.rs` (edit,
     delete), `add_series_page.rs` (lookup and add), `add_import_page.rs` (Library
     Import; D66), `music_pages.rs` (Music: index, Add New, the artist's
-    page, edit, delete, Settings > Music; D177), `movie_pages.rs` (Movies: index, details, add, edit,
+    and album's pages, edit, delete, Settings > Music; D177), `movie_pages.rs` (Movies: index, details, add, edit,
     delete, Settings > Movies; D102; the movie's file and commands,
     D152), `movie_import_page.rs` (Movies > Manual Import; D152),
     `movie_naming_page.rs` (Settings > Movies > Naming; D152),
@@ -348,7 +348,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `lidarr_routes.rs` (Lidarr's `/api/v1`: status, commands, tags, music
     root folders, qualities, metadata profiles; D177), `artist_routes.rs`
     (Lidarr's `/api/v1/artist`; D177), `album_routes.rs` (its
-    `/api/v1/album` and `/api/v1/search`; D177),
+    `/api/v1/album`, `/api/v1/track` and `/api/v1/search`; D177),
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and
     grab; D134, D135), `movie_release_push.rs` (Radarr's push; D137),
     `movie_queue_routes.rs` (Radarr's queue; D138; removal and grabs,

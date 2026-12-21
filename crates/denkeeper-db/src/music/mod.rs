@@ -7,8 +7,9 @@ mod music_profile;
 mod music_root_folder;
 
 pub use music_album::{
-    AlbumEdit, AlbumSelection, AlbumView, NextLastAlbums, ReleaseView, album_ids, album_views,
-    delete_album, next_and_last_albums, set_album_monitoring, update_album,
+    AlbumEdit, AlbumSelection, AlbumView, NextLastAlbums, ReleaseView, TrackSelection, TrackView,
+    album_ids, album_views, delete_album, next_and_last_albums, set_album_monitoring, track_views,
+    update_album,
 };
 pub use music_artist::{
     AlbumInput, ArtistEdit, ArtistForRefresh, ArtistMetadataInput, ArtistView, NewArtist,

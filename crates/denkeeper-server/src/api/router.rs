@@ -88,6 +88,8 @@ fn lidarr_router() -> Router<ApiState> {
                 .delete(album_routes::delete),
         )
         .route("/api/v1/search", routing::get(album_routes::search))
+        .route("/api/v1/track", routing::get(album_routes::tracks))
+        .route("/api/v1/track/{id}", routing::get(album_routes::track))
         .route(
             "/api/v1/mediacover/artist/{artist_id}/{filename}",
             routing::get(media_cover_routes::artist_cover),

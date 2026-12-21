@@ -138,6 +138,15 @@ pub fn router(ui: UiState) -> Router {
             "/music/add",
             routing::get(music_pages::show_add).post(music_pages::add),
         )
+        .route("/music/album/{mbid}", routing::get(music_pages::album))
+        .route(
+            "/music/album/{mbid}/monitor",
+            routing::post(music_pages::monitor_album_page),
+        )
+        .route(
+            "/music/album/{mbid}/release",
+            routing::post(music_pages::choose_release),
+        )
         .route("/music/{mbid}", routing::get(music_pages::details))
         .route("/music/{mbid}/monitor", routing::post(music_pages::monitor))
         .route("/music/{mbid}/refresh", routing::post(music_pages::refresh))
