@@ -52,7 +52,13 @@ pub async fn list(
             .await?
             .ok_or(ApiError::NotFound)?,
         (_, Some(download_id)) => {
-            match downloads::tracked_download_by_download_id(&api.pool, download_id).await? {
+            match downloads::tracked_download_by_download_id(
+                &api.pool,
+                denkeeper_profiles::Library::Movies,
+                download_id,
+            )
+            .await?
+            {
                 Some(tracked) if !tracked.view.output_path.is_empty() => {
                     let path = tracked.view.output_path.clone();
                     manual

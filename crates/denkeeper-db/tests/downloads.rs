@@ -587,10 +587,26 @@ async fn a_movie_grab_is_tracked_outside_the_shows_queue(pool: PgPool) {
         "the shows' queue lists the shows' clients only"
     );
     assert!(
-        downloads::tracked_download_by_download_id(&pool, "MOVIEHASH")
-            .await
-            .unwrap()
-            .is_none()
+        downloads::tracked_download_by_download_id(
+            &pool,
+            denkeeper_profiles::Library::Series,
+            "MOVIEHASH"
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+    let found = downloads::tracked_download_by_download_id(
+        &pool,
+        denkeeper_profiles::Library::Movies,
+        "MOVIEHASH",
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        found.map(|tracked| tracked.id),
+        Some(id),
+        "the movie clients' own"
     );
     let (series_id, _) = series_with_episodes(&pool).await;
     let both = sqlx::query("UPDATE tracked_downloads SET series_id = $2 WHERE id = $1")

@@ -11,7 +11,7 @@ use sqlx::PgPool;
 
 use crate::SaveProviderError;
 
-fn column(library: Library) -> &'static str {
+pub(crate) fn column(library: Library) -> &'static str {
     match library {
         Library::Series => "series",
         Library::Movies => "movies",

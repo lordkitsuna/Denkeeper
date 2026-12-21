@@ -3,6 +3,7 @@
 
 use chrono::DateTime;
 use chrono::Utc;
+use denkeeper_profiles::Library;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
@@ -331,11 +332,12 @@ pub async fn tracked_download(
     Ok(row.map(TrackedDownload::from))
 }
 
-/// The download one of the shows' clients knows by `download_id`
+/// The download one of `library`'s clients knows by `download_id`
 /// (upstream's `TrackedDownloadService.Find`): one still listed first,
 /// else the one seen last.
 pub async fn tracked_download_by_download_id(
     pool: &PgPool,
+    library: Library,
     download_id: &str,
 ) -> Result<Option<TrackedDownload>, sqlx::Error> {
     let row = sqlx::query_as!(
@@ -357,11 +359,12 @@ pub async fn tracked_download_by_download_id(
                d.gone_at
         FROM tracked_downloads d
         JOIN download_clients c ON c.id = d.download_client_id
-        WHERE d.download_id = $1 AND c.library = 'series'
+        WHERE d.download_id = $1 AND c.library = $2
         ORDER BY d.gone_at IS NOT NULL, d.last_seen DESC
         LIMIT 1
         "#,
-        download_id
+        download_id,
+        super::download_client::column(library)
     )
     .fetch_optional(pool)
     .await?;

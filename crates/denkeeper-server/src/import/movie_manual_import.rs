@@ -589,7 +589,14 @@ impl<'a> MovieManualImport<'a> {
             .as_deref()
             .filter(|id| !id.trim().is_empty())
         {
-            Some(id) => downloads::tracked_download_by_download_id(self.pool, id).await?,
+            Some(id) => {
+                downloads::tracked_download_by_download_id(
+                    self.pool,
+                    denkeeper_profiles::Library::Movies,
+                    id,
+                )
+                .await?
+            }
             None => None,
         };
         let facts = match &tracked {
@@ -997,9 +1004,13 @@ async fn import_files(pool: &PgPool, files: &[ImportFile], mode: Option<Mode>) -
             .as_deref()
             .filter(|id| !id.trim().is_empty())
         {
-            Some(id) => downloads::tracked_download_by_download_id(pool, id)
-                .await
-                .map_err(database)?,
+            Some(id) => downloads::tracked_download_by_download_id(
+                pool,
+                denkeeper_profiles::Library::Movies,
+                id,
+            )
+            .await
+            .map_err(database)?,
             None => None,
         };
         match manual
@@ -1106,9 +1117,13 @@ pub async fn run_downloaded_movies_scan(pool: &PgPool, command: &Command) -> Han
         .filter(|id| !id.trim().is_empty())
     {
         Some(id) => {
-            let found = downloads::tracked_download_by_download_id(pool, id)
-                .await
-                .map_err(database)?;
+            let found = downloads::tracked_download_by_download_id(
+                pool,
+                denkeeper_profiles::Library::Movies,
+                id,
+            )
+            .await
+            .map_err(database)?;
             if found.is_none() {
                 tracing::warn!(download_id = id, %path, "scan for an unknown download; importing as a folder");
             }

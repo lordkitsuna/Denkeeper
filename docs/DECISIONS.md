@@ -4913,4 +4913,9 @@ owner's choices:
   `matched` scan, in one transaction (`AlbumEditedService`; Lidarr
   reads a file's tracks from the monitored release only, so its files
   lose them by the change itself).
+- **Downloads found by their id per library (found in 19h7)**: the
+  lookup by download id read the shows' clients only (since clients
+  became per library, D130), so the movies' manual import, its
+  `ManualImport` and `DownloadedMoviesScan`, and `DownloadedAlbumsScan`
+  never found their own downloads. The lookup now takes the library.
 

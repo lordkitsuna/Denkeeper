@@ -126,10 +126,14 @@ pub async fn run_downloaded_albums_scan(pool: &PgPool, command: &Command) -> Han
         .filter(|id| !id.trim().is_empty())
     {
         Some(id) => {
-            let found = downloads::tracked_download_by_download_id(pool, id)
-                .await
-                .map_err(database)?
-                .filter(|tracked| tracked.artist_id.is_some());
+            let found = downloads::tracked_download_by_download_id(
+                pool,
+                denkeeper_profiles::Library::Music,
+                id,
+            )
+            .await
+            .map_err(database)?
+            .filter(|tracked| tracked.artist_id.is_some());
             if found.is_none() {
                 tracing::warn!(download_id = id, %path, "scan for an unknown download; importing as a folder");
             }

@@ -2806,3 +2806,10 @@ scan of the artist's folder (`music_disk_scan::rescan_album_files`,
 the rescan rule; api_v1 checks the scans queued by a root folder and a
 new artist, and an album's files unlinked by an edit and matched again
 by the queued scan.
+
+## 2026-12-21: downloads found by their id per library
+D177 (a fix). `tracked_download_by_download_id` takes the library; the
+movies' manual import and `DownloadedMoviesScan`, and
+`DownloadedAlbumsScan`, look among their own clients' downloads. Test:
+the database suite finds a movie client's download among the movies'
+and not among the shows'.

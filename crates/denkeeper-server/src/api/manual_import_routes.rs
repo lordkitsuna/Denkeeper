@@ -53,8 +53,12 @@ pub async fn list(
                 continue;
             }
             seen.push(download_id);
-            let Some(tracked) =
-                downloads::tracked_download_by_download_id(&api.pool, download_id).await?
+            let Some(tracked) = downloads::tracked_download_by_download_id(
+                &api.pool,
+                denkeeper_profiles::Library::Series,
+                download_id,
+            )
+            .await?
             else {
                 continue;
             };

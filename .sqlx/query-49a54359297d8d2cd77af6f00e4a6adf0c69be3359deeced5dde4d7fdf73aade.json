@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,\n               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,\n               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,\n               d.can_move_files, d.has_post_import_category, d.state, d.status,\n               d.status_messages, d.series_id, d.movie_id,\n               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)\n                         FROM tracked_download_episodes e\n                         WHERE e.tracked_download_id = d.id), '{}') AS \"episode_ids!\",\n               d.artist_id,\n               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)\n                         FROM tracked_download_albums a\n                         WHERE a.tracked_download_id = d.id), '{}') AS \"album_ids!\",\n               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,\n               d.gone_at\n        FROM tracked_downloads d\n        JOIN download_clients c ON c.id = d.download_client_id\n        WHERE d.download_id = $1 AND c.library = 'series'\n        ORDER BY d.gone_at IS NOT NULL, d.last_seen DESC\n        LIMIT 1\n        ",
+  "query": "\n        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,\n               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,\n               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,\n               d.can_move_files, d.has_post_import_category, d.state, d.status,\n               d.status_messages, d.series_id, d.movie_id,\n               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)\n                         FROM tracked_download_episodes e\n                         WHERE e.tracked_download_id = d.id), '{}') AS \"episode_ids!\",\n               d.artist_id,\n               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)\n                         FROM tracked_download_albums a\n                         WHERE a.tracked_download_id = d.id), '{}') AS \"album_ids!\",\n               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,\n               d.gone_at\n        FROM tracked_downloads d\n        JOIN download_clients c ON c.id = d.download_client_id\n        WHERE d.download_id = $1 AND c.library = $2\n        ORDER BY d.gone_at IS NOT NULL, d.last_seen DESC\n        LIMIT 1\n        ",
   "describe": {
     "columns": [
       {
@@ -348,6 +348,7 @@
     ],
     "parameters": {
       "Left": [
+        "Text",
         "Text"
       ]
     },
@@ -386,5 +387,5 @@
       true
     ]
   },
-  "hash": "d26a5377487e418e3343f4be863c2131c87ec88beee7965a8a3e9ef416ac0cb2"
+  "hash": "49a54359297d8d2cd77af6f00e4a6adf0c69be3359deeced5dde4d7fdf73aade"
 }
