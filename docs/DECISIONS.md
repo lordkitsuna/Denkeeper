@@ -4771,4 +4771,11 @@ owner's choices:
   `denkeeper-matching`; candidates are loaded with their countries by
   name. Releases redirected in MusicBrainz aren't followed: their old
   ids aren't stored.
+- **Names filling missing tags (19h5a)**: Lidarr's
+  `AggregateFilenameInfo` is ported into `denkeeper-matching`, which
+  takes `fancy-regex` (the parser's version) for its back-references.
+  It runs on each group before candidates are looked for, as Lidarr's
+  release augmenters do. Like upstream it fills the title, not the clean
+  title the track distance reads, so a title from a name doesn't count
+  in the distance.
 

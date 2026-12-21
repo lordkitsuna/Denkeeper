@@ -2692,3 +2692,10 @@ tagged files as First, a release named by its id, no artist, an album
 and an artist override, and one new file with First's two existing
 files; `best_release` picks the closest candidate with its existing
 files.
+
+## 2026-12-21: 19h5a, names filling missing tags
+D177. `denkeeper-matching`'s `music_filename.rs`
+(`aggregate_filename_info`), `fancy-regex` as its dependency;
+`FileTrackInfo.title`; identification runs it on each group. Tests:
+Lidarr's `AggregateFilenameInfoFixture` (the Adele example and its 56
+generated cases).

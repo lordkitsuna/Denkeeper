@@ -516,7 +516,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     and `MapReleaseTracks`, `GetBestRelease` (D177);
     `tests/music_identification.rs`:
     their fixtures; `src/music_grouping.rs`: Lidarr's
-    `TrackGroupingService`, with `tests/music_grouping.rs`.
+    `TrackGroupingService`, with `tests/music_grouping.rs`;
+    `src/music_filename.rs`: its `AggregateFilenameInfo`, with
+    `tests/music_filename.rs`.
 - `crates/denkeeper-profiles/`: quality definitions and profiles (D24):
   `src/quality_definition.rs` (upstream's defaults), `src/quality_profile.rs`
   (model, index, comparer, default profiles; jsonb shape),

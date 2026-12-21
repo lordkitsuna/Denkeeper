@@ -14,6 +14,7 @@ use denkeeper_matching::music_distance::{
     Candidate, Distance, LocalTrack, Penalty, ReleaseMatch, TrackMapping, VARIOUS_ARTIST_IDS,
     best_release, most_common,
 };
+use denkeeper_matching::music_filename::aggregate_filename_info;
 use denkeeper_matching::music_grouping::{group_tracks, is_various_artists};
 
 use crate::music_import::audio_tag::{file_track_info, read_audio_tag};
@@ -75,11 +76,15 @@ pub async fn identify(
     config: IdentificationConfig,
     current_year: i32,
 ) -> Result<Vec<IdentifiedRelease>, sqlx::Error> {
-    let groups = if config.single_release {
+    let mut groups = if config.single_release {
         vec![tracks]
     } else {
         group_tracks(tracks)
     };
+    // Lidarr's release augmenters, before candidates are looked for.
+    for group in &mut groups {
+        aggregate_filename_info(group);
+    }
     let mut identified = Vec::with_capacity(groups.len());
     for group in groups {
         identified.push(identify_release(pool, group, overrides, config, current_year).await?);

@@ -568,6 +568,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "denkeeper-parser",
+ "fancy-regex 0.21.0",
  "tracing",
  "unicode-general-category",
 ]

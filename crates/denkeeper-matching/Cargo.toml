@@ -13,5 +13,6 @@ workspace = true
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 denkeeper-parser = { version = "0.1.0", path = "../denkeeper-parser" }
+fancy-regex = "0.21.0"
 tracing = "0.1.44"
 unicode-general-category = "1.1.0"

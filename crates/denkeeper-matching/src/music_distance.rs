@@ -273,6 +273,8 @@ const PREFERRED_COUNTRIES: [&str; 4] = ["United States", "United Kingdom", "Euro
 /// distances use).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FileTrackInfo {
+    /// The title as tagged (or read from the file's name).
+    pub title: Option<String>,
     /// The title without featured artists and edition notes
     /// (`CleanTrackTitle`).
     pub clean_title: Option<String>,

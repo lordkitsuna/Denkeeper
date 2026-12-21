@@ -472,6 +472,7 @@ pub fn file_track_info(tag: &AudioTag, country: impl Fn(&str) -> Option<String>)
         .or_else(|| tag.performers.first())
         .cloned();
     FileTrackInfo {
+        title: tag.title.clone(),
         clean_title: tag.title.as_deref().map(clean_track_title),
         artist_title: artist,
         album_title: tag.album.clone(),

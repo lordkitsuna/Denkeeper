@@ -14,5 +14,6 @@ pub mod iso_countries;
 pub mod library;
 pub mod munkres;
 pub mod music_distance;
+pub mod music_filename;
 pub mod music_grouping;
 mod season_parts;

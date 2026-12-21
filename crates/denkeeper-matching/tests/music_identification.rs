@@ -311,6 +311,7 @@ fn given_release(
 fn given_local(track: &CandidateTrack, release: &CandidateRelease) -> LocalTrack {
     LocalTrack {
         info: FileTrackInfo {
+            title: Some(track.title.clone()),
             clean_title: Some(clean_track_title(&track.title)),
             artist_title: Some(track.artist_name.clone()),
             album_title: Some(release.title.clone()),
