@@ -304,6 +304,8 @@ async fn enqueue(
         Event::Download if notice.is_upgrade() => &["Download", "Upgrade"],
         Event::EpisodeFileDeleteForUpgrade => &["EpisodeFileDelete", "EpisodeFileDeleteForUpgrade"],
         Event::MovieFileDeleteForUpgrade => &["MovieFileDelete", "MovieFileDeleteForUpgrade"],
+        // Lidarr's `OnReleaseImport` sends an upgrade only with `OnUpgrade`.
+        Event::ReleaseImport if notice.is_upgrade() => &["ReleaseImport", "Upgrade"],
         other => std::slice::from_ref(match other {
             Event::Grab => &"Grab",
             Event::Download => &"Download",
@@ -322,6 +324,13 @@ async fn enqueue(
             Event::MovieDelete => &"MovieDelete",
             Event::MovieFileDelete => &"MovieFileDelete",
             Event::MovieFileDeleteForUpgrade => &"MovieFileDeleteForUpgrade",
+            Event::ReleaseImport => &"ReleaseImport",
+            Event::ArtistAdd => &"ArtistAdd",
+            Event::ArtistDelete => &"ArtistDelete",
+            Event::AlbumDelete => &"AlbumDelete",
+            Event::DownloadFailure => &"DownloadFailure",
+            Event::ImportFailure => &"ImportFailure",
+            Event::TrackRetag => &"TrackRetag",
         }),
     };
     let health = matches!(notice.event, Event::HealthIssue | Event::HealthRestored);

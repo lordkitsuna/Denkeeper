@@ -144,6 +144,24 @@ pub(crate) fn movie_test_payload(instance_name: &str) -> Value {
     })
 }
 
+/// Lidarr's `BuildTestPayload` (D177): an artist and an album, nulls
+/// left out as its serializer does.
+pub(crate) fn music_test_payload(instance_name: &str) -> Value {
+    json!({
+        "artist": {
+            "id": 1,
+            "name": "Test Name",
+            "path": "C:\\testpath",
+            "mbId": "aaaaa-aaa-aaaa-aaaaaa",
+            "tags": ["test-tag"]
+        },
+        "albums": [{"id": 123, "title": "Test title"}],
+        "eventType": "Test",
+        "instanceName": instance_name,
+        "applicationUrl": ""
+    })
+}
+
 /// Upstream's `WebhookProxy.SendWebhook`: the method, basic auth when a
 /// username or password is set, and the extra headers.
 pub(crate) async fn send(

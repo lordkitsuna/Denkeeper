@@ -139,6 +139,15 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/remotepathmapping/{id}"),
     ("put", "/api/v1/remotepathmapping/{id}"),
     ("delete", "/api/v1/remotepathmapping/{id}"),
+    ("get", "/api/v1/notification"),
+    ("post", "/api/v1/notification"),
+    ("get", "/api/v1/notification/{id}"),
+    ("put", "/api/v1/notification/{id}"),
+    ("delete", "/api/v1/notification/{id}"),
+    ("get", "/api/v1/notification/schema"),
+    ("post", "/api/v1/notification/test"),
+    ("post", "/api/v1/notification/testall"),
+    ("post", "/api/v1/notification/action/{name}"),
 ];
 
 struct Spec {
@@ -2350,5 +2359,170 @@ async fn music_download_clients_are_lidarrs_and_linked_to_the_other_copies(pool:
     spec.check("get", "/api/v1/downloadclient", none.status, &none.body);
     assert_eq!(none.body, json!([]));
     let shows = send(&app, "GET", "/api/v5/downloadclient", None).await;
+    assert_eq!(shows.body.as_array().unwrap().len(), 1);
+}
+
+/// A Telegram connection with nothing turned on (so saving doesn't test
+/// it).
+fn telegram(name: &str, chat: &str) -> Value {
+    json!({
+        "name": name, "implementation": "Telegram", "configContract": "TelegramSettings",
+        "tags": [],
+        "fields": [
+            {"name": "botToken", "value": "token"},
+            {"name": "chatId", "value": chat},
+        ]
+    })
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_connections_have_lidarrs_events_and_link_to_the_other_copies(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool);
+
+    // Lidarr's events, fields and links.
+    let schema = send(&app, "GET", "/api/v1/notification/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v1/notification/schema",
+        schema.status,
+        &schema.body,
+    );
+    let template = |name: &str| {
+        schema
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|template| template["implementation"] == name)
+            .unwrap()
+            .clone()
+    };
+    let emby = template("MediaBrowser");
+    assert_eq!(emby["supportsOnReleaseImport"], true);
+    assert_eq!(emby["supportsOnUpgrade"], true);
+    assert_eq!(emby["supportsOnDownloadFailure"], false);
+    assert_eq!(emby.get("onSeriesAdd"), None);
+    assert_eq!(emby.get("onManualInteractionRequired"), None);
+    assert!(
+        emby["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|field| field["name"] != "mapFrom")
+    );
+    let telegram_template = template("Telegram");
+    assert_eq!(telegram_template["supportsOnRename"], false);
+    assert_eq!(telegram_template["supportsOnTrackRetag"], false);
+    assert_eq!(telegram_template["supportsOnArtistAdd"], true);
+    let discord = template("Discord");
+    assert_eq!(
+        discord["infoLink"],
+        "https://wiki.servarr.com/lidarr/supported#discord"
+    );
+    assert_eq!(
+        field(&discord, "importFields"),
+        json!((0..10).collect::<Vec<i32>>())
+    );
+    assert_eq!(
+        template("Webhook")["link"],
+        "https://wiki.servarr.com/lidarr/settings#connections"
+    );
+
+    // A shows' Telegram with the instance name in its title, and the same
+    // chat added to the music, linked.
+    let mut show_body = telegram("Chat", "42");
+    show_body["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "includeInstanceNameInTitle", "value": true}));
+    let show = send(&app, "POST", "/api/v5/connection", Some(show_body)).await;
+    assert_eq!(show.status, StatusCode::CREATED, "{}", show.body);
+    let show_id = show.body["id"].as_i64().unwrap();
+    let music = send(
+        &app,
+        "POST",
+        "/api/v1/notification",
+        Some(telegram("Chat", "42")),
+    )
+    .await;
+    assert_eq!(music.status, StatusCode::CREATED, "{}", music.body);
+    spec.check("post", "/api/v1/notification", music.status, &music.body);
+    let music_id = music.body["id"].as_i64().unwrap();
+    assert_eq!(
+        music.location.as_deref(),
+        Some(format!("/api/v1/notification/{music_id}").as_str())
+    );
+
+    // An event turned on makes it enabled and tested; forceSave skips the
+    // test on PUT. The chat reaches the shows' copy, its instance name
+    // option stays.
+    let mut enabled = music.body.clone();
+    enabled["onReleaseImport"] = json!(true);
+    enabled["onArtistAdd"] = json!(true);
+    for field in enabled["fields"].as_array_mut().unwrap() {
+        if field["name"] == "chatId" {
+            field["value"] = json!("43");
+        }
+    }
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/notification/{music_id}?forceSave=true"),
+        Some(enabled),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v1/notification/{id}",
+        saved.status,
+        &saved.body,
+    );
+    assert_eq!(saved.body["onReleaseImport"], true);
+    assert_eq!(saved.body["onArtistAdd"], true);
+    let show = send(&app, "GET", &format!("/api/v5/connection/{show_id}"), None).await;
+    assert_eq!(field(&show.body, "chatId"), "43");
+    assert_eq!(field(&show.body, "includeInstanceNameInTitle"), true);
+    let music = send(
+        &app,
+        "GET",
+        &format!("/api/v1/notification/{music_id}"),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v1/notification/{id}",
+        music.status,
+        &music.body,
+    );
+    assert_eq!(music.body["onArtistAdd"], true);
+    assert_eq!(
+        field(&music.body, "includeInstanceNameInTitle"),
+        Value::Null
+    );
+
+    // Lidarr's validator.
+    let mut empty = telegram("Other", "");
+    empty["onGrab"] = json!(true);
+    let refused = send(&app, "POST", "/api/v1/notification", Some(empty)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused.body[0]["propertyName"], "ChatId");
+
+    // Deleting the music's copy leaves the shows'.
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/notification/{music_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert_eq!(deleted.body, json!({}));
+    let none = send(&app, "GET", "/api/v1/notification", None).await;
+    spec.check("get", "/api/v1/notification", none.status, &none.body);
+    assert_eq!(none.body, json!([]));
+    let shows = send(&app, "GET", "/api/v5/connection", None).await;
     assert_eq!(shows.body.as_array().unwrap().len(), 1);
 }

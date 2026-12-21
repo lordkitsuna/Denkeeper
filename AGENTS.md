@@ -317,8 +317,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `connection_provider.rs` (D37), `metadata_provider.rs` (D70; Radarr's `/api/v3/metadata`, D148); the
     indexers, download clients and connections also as Radarr's
     `/api/v3/indexer`, `/api/v3/downloadclient` and `/api/v3/notification`
-    (D129, D130, D131); the indexers and download clients also as
-    Lidarr's `/api/v1/indexer` and `/api/v1/downloadclient` (D177),
+    (D129, D130, D131); all three also as Lidarr's `/api/v1/indexer`,
+    `/api/v1/downloadclient` and `/api/v1/notification` (D177),
     `queue_routes.rs`,
     `release_routes.rs` (search and grab), `release_push.rs` (D76), `history_routes.rs`,
     `quality_routes.rs` (quality definitions and profiles),
@@ -544,7 +544,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   `src/discord_movie_messages.rs` (Radarr's embeds; D166),
   `src/connection.rs` (test and send), `src/events.rs` (Sonarr's and
   Radarr's), `src/movie_connections.rs` (Radarr's fields and validators;
-  D131), `src/notice.rs`
+  D131), `src/music_connections.rs` (Lidarr's; D177), `src/notice.rs`
   (what a message says, stored in the outbox), `src/discord_messages.rs`
   and `src/webhook_messages.rs` (upstream's embeds and payloads per
   event); `tests/support/`

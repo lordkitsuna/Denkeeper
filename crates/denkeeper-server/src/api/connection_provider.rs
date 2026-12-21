@@ -1,8 +1,9 @@
 //! [`Connections`]: `/api/v5/connection` as a provider kind (upstream's
 //! `Sonarr.Api.V5/Connections`: `ConnectionController`, `ConnectionResource`),
-//! and [`MovieConnections`]: Radarr's `/api/v3/notification` (D131). Each
-//! library has its own copy of a connection; a copy saved through either
-//! API brings its linked copy's name and shared settings along.
+//! [`MovieConnections`]: Radarr's `/api/v3/notification` (D131), and
+//! [`MusicConnections`]: Lidarr's `/api/v1/notification` (D177). Each
+//! library has its own copy of a connection; a copy saved through any API
+//! brings its linked copies' name and shared settings along.
 
 use denkeeper_db::SaveProviderError;
 use denkeeper_db::connections::{self, ConnectionDefinition};
@@ -14,45 +15,48 @@ use serde_json::{Map, Value};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::provider_routes::{Definition, ProviderApi, ProviderImplementation, ProviderKind};
+use crate::api::provider_routes::{
+    Definition, LIB_MOVIES, LIB_MUSIC, LIB_SHOWS, ProviderApi, ProviderImplementation,
+    ProviderKind, api_of, library_of,
+};
 use crate::api::series_add::Failures;
 
-/// The connections of one library: the movies' when `MOVIES`.
-pub(crate) struct ConnectionKind<const MOVIES: bool>;
+/// The connections of one library (a `LIB_*` value).
+pub(crate) struct ConnectionKind<const KIND: u8>;
 
 /// The shows' connections, `/api/v5/connection`.
-pub(crate) type Connections = ConnectionKind<false>;
+pub(crate) type Connections = ConnectionKind<LIB_SHOWS>;
 /// The movies' connections, Radarr's `/api/v3/notification`.
-pub(crate) type MovieConnections = ConnectionKind<true>;
+pub(crate) type MovieConnections = ConnectionKind<LIB_MOVIES>;
+/// The music's connections, Lidarr's `/api/v1/notification`.
+pub(crate) type MusicConnections = ConnectionKind<LIB_MUSIC>;
 
-/// Both libraries' events, each once.
+/// Every library's events, each once.
 fn every_event() -> impl Iterator<Item = Event> {
-    Event::ALL.into_iter().chain(
-        Event::MOVIES
-            .into_iter()
-            .filter(|event| !Event::ALL.contains(event)),
-    )
+    let mut events: Vec<Event> = Vec::new();
+    for event in Event::ALL
+        .into_iter()
+        .chain(Event::MOVIES)
+        .chain(Event::MUSIC)
+    {
+        if !events.contains(&event) {
+            events.push(event);
+        }
+    }
+    events.into_iter()
 }
 
-impl<const MOVIES: bool> ConnectionKind<MOVIES> {
-    const LIBRARY: Library = if MOVIES {
-        Library::Movies
-    } else {
-        Library::Series
-    };
+impl<const KIND: u8> ConnectionKind<KIND> {
+    const LIBRARY: Library = library_of(KIND);
 
-    /// The other library's copy to link a new one to: same implementation,
-    /// name (ignoring case) and shared settings, not yet linked to a copy
-    /// here.
+    /// Another library's copy to link a new one to: same implementation,
+    /// name (ignoring case) and the shared settings both have, in a link
+    /// with no copy here yet; the shows' first, then the movies', then the
+    /// music's.
     pub(crate) async fn link_for(
         pool: &PgPool,
         definition: &ConnectionDefinition,
     ) -> Result<Option<i32>, denkeeper_db::sqlx::Error> {
-        let other = if MOVIES {
-            Library::Series
-        } else {
-            Library::Movies
-        };
         let Some(implementation) = find_implementation(&definition.implementation) else {
             return Ok(None);
         };
@@ -62,22 +66,35 @@ impl<const MOVIES: bool> ConnectionKind<MOVIES> {
             .iter()
             .map(|row| row.link_id)
             .collect();
-        let same = |row: &ConnectionDefinition, key: &str| {
-            row.settings.get(key).unwrap_or(&Value::Null)
-                == definition.settings.get(key).unwrap_or(&Value::Null)
+        // A setting one library lacks (the music's Telegram has no
+        // instance name) doesn't keep copies apart.
+        let same = |row: &ConnectionDefinition, key: &str| match (
+            row.settings.get(key),
+            definition.settings.get(key),
+        ) {
+            (Some(theirs), Some(ours)) => theirs == ours,
+            _ => true,
         };
-        Ok(connections::connections(pool, other)
-            .await?
-            .into_iter()
-            .find(|row| {
-                row.definition
-                    .implementation
-                    .eq_ignore_ascii_case(&definition.implementation)
-                    && row.definition.name.to_lowercase() == definition.name.to_lowercase()
-                    && shared.iter().all(|key| same(&row.definition, key))
-                    && !here.contains(&row.link_id)
-            })
-            .map(|row| row.link_id))
+        for other in [Library::Series, Library::Movies, Library::Music] {
+            if other == Self::LIBRARY {
+                continue;
+            }
+            let found = connections::connections(pool, other)
+                .await?
+                .into_iter()
+                .find(|row| {
+                    row.definition
+                        .implementation
+                        .eq_ignore_ascii_case(&definition.implementation)
+                        && row.definition.name.to_lowercase() == definition.name.to_lowercase()
+                        && shared.iter().all(|key| same(&row.definition, key))
+                        && !here.contains(&row.link_id)
+                });
+            if let Some(row) = found {
+                return Ok(Some(row.link_id));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -149,18 +166,18 @@ fn flag(body: &Value, key: &str) -> Result<Option<bool>, ApiError> {
     }
 }
 
-impl<const MOVIES: bool> ProviderKind for ConnectionKind<MOVIES> {
+impl<const KIND: u8> ProviderKind for ConnectionKind<KIND> {
     type Options = ConnectionOptions;
 
-    /// Radarr's route is `notification`.
-    const PATH: &'static str = if MOVIES { "notification" } else { "connection" };
+    /// Radarr's and Lidarr's route is `notification`.
+    const PATH: &'static str = if KIND == LIB_SHOWS {
+        "connection"
+    } else {
+        "notification"
+    };
     const NOUN: &'static str = "connection";
     const BULK: bool = false;
-    const API: ProviderApi = if MOVIES {
-        ProviderApi::V3
-    } else {
-        ProviderApi::V5
-    };
+    const API: ProviderApi = api_of(KIND);
 
     fn implementations() -> Vec<ProviderImplementation> {
         implementations()
@@ -216,7 +233,10 @@ impl<const MOVIES: bool> ProviderKind for ConnectionKind<MOVIES> {
         let found = implementation.and_then(|i| find_implementation(i.implementation));
         let mut map = Map::new();
         if let Some(found) = found {
-            map.insert("link".to_owned(), Value::from(found.link));
+            map.insert(
+                "link".to_owned(),
+                Value::from(found.link_for(Self::LIBRARY)),
+            );
         }
         for &event in Event::of(Self::LIBRARY) {
             map.insert(
@@ -289,14 +309,15 @@ impl<const MOVIES: bool> ProviderKind for ConnectionKind<MOVIES> {
         Ok(())
     }
 
-    /// Sends the implementation's test message (Radarr's for a movie copy;
-    /// D166).
+    /// Sends the implementation's test message (Radarr's for a movie copy, D166;
+    /// Lidarr's for a music copy, D177).
     async fn test(
         _api: &ApiState,
         definition: &Definition<ConnectionOptions>,
     ) -> Vec<SettingsFailure> {
         match Connection::new(&definition.implementation, &definition.settings) {
-            Ok(connection) if MOVIES => connection.test_movies().await,
+            Ok(connection) if KIND == LIB_MOVIES => connection.test_movies().await,
+            Ok(connection) if KIND == LIB_MUSIC => connection.test_music().await,
             Ok(connection) => connection.test().await,
             Err(error) => vec![SettingsFailure::new(
                 "",

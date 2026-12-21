@@ -5,7 +5,7 @@ use denkeeper_provider::{FieldDefinition, SettingsFailure};
 use serde_json::{Map, Value};
 
 use crate::events::{Event, Supports};
-use crate::{discord, media_browser, movie_connections, telegram, webhook};
+use crate::{discord, media_browser, movie_connections, music_connections, telegram, webhook};
 
 /// One implementation: what the `schema` route lists, its settings and the
 /// events it handles.
@@ -23,15 +23,26 @@ pub struct Implementation {
 }
 
 impl Implementation {
-    /// The library's fields: Sonarr's, or Radarr's for the movies (D131).
-    /// Music's are Sonarr's until Lidarr's come (19f; D177).
+    /// The library's fields: Sonarr's, Radarr's for the movies (D131) or
+    /// Lidarr's for the music (D177).
     #[must_use]
     pub fn fields(&self, library: Library) -> Vec<FieldDefinition> {
         match library {
-            Library::Series | Library::Music => (self.fields)(),
+            Library::Series => (self.fields)(),
             Library::Movies => {
                 movie_connections::movie_fields(self.implementation, (self.fields)())
             }
+            Library::Music => music_connections::music_fields(self.implementation, (self.fields)()),
+        }
+    }
+
+    /// Upstream's `Link`: Webhook's points at the app's wiki.
+    #[must_use]
+    pub fn link_for(&self, library: Library) -> &'static str {
+        if library == Library::Music && self.implementation == "Webhook" {
+            "https://wiki.servarr.com/lidarr/settings#connections"
+        } else {
+            self.link
         }
     }
 
@@ -43,12 +54,15 @@ impl Implementation {
         settings: &Map<String, Value>,
     ) -> Vec<SettingsFailure> {
         match library {
-            Library::Series | Library::Music => (self.validate)(settings),
+            Library::Series => (self.validate)(settings),
             Library::Movies => movie_connections::movie_failures(
                 self.implementation,
                 settings,
                 (self.validate)(settings),
             ),
+            Library::Music => {
+                music_connections::music_failures(self.implementation, (self.validate)(settings))
+            }
         }
     }
 
@@ -78,8 +92,8 @@ impl Implementation {
     }
 }
 
-/// Discord and Webhook override every hook upstream, Sonarr's and
-/// Radarr's.
+/// Discord and Webhook override every hook upstream, Sonarr's, Radarr's
+/// and Lidarr's.
 const EVERY_EVENT: Supports = Supports(&[
     Event::Grab,
     Event::Download,
@@ -98,11 +112,19 @@ const EVERY_EVENT: Supports = Supports(&[
     Event::MovieDelete,
     Event::MovieFileDelete,
     Event::MovieFileDeleteForUpgrade,
+    Event::ReleaseImport,
+    Event::ArtistAdd,
+    Event::ArtistDelete,
+    Event::AlbumDelete,
+    Event::DownloadFailure,
+    Event::ImportFailure,
+    Event::TrackRetag,
 ]);
 
 /// Emby / Jellyfin overrides every hook but `OnManualInteractionRequired`
-/// (D84); in Radarr also not `OnMovieAdded`.
-const MEDIA_BROWSER_EVENTS: [Event; 15] = [
+/// (D84); in Radarr also not `OnMovieAdded`; in Lidarr not the download
+/// and import failures (its `OnUpgrade` follows `OnReleaseImport`).
+const MEDIA_BROWSER_EVENTS: [Event; 20] = [
     Event::Grab,
     Event::Download,
     Event::Upgrade,
@@ -118,10 +140,16 @@ const MEDIA_BROWSER_EVENTS: [Event; 15] = [
     Event::MovieDelete,
     Event::MovieFileDelete,
     Event::MovieFileDeleteForUpgrade,
+    Event::ReleaseImport,
+    Event::ArtistAdd,
+    Event::ArtistDelete,
+    Event::AlbumDelete,
+    Event::TrackRetag,
 ];
 
-/// Telegram overrides every hook but `OnRename` (D83), in Radarr too.
-const TELEGRAM_EVENTS: [Event; 16] = [
+/// Telegram overrides every hook but `OnRename` (D83), in Radarr too; in
+/// Lidarr also not `OnTrackRetag`.
+const TELEGRAM_EVENTS: [Event; 22] = [
     Event::Grab,
     Event::Download,
     Event::Upgrade,
@@ -138,6 +166,12 @@ const TELEGRAM_EVENTS: [Event; 16] = [
     Event::MovieDelete,
     Event::MovieFileDelete,
     Event::MovieFileDeleteForUpgrade,
+    Event::ReleaseImport,
+    Event::ArtistAdd,
+    Event::ArtistDelete,
+    Event::AlbumDelete,
+    Event::DownloadFailure,
+    Event::ImportFailure,
 ];
 
 const IMPLEMENTATIONS: &[Implementation] = &[

@@ -27,7 +27,15 @@ pub fn title(event: Event) -> Option<&'static str> {
         Event::MovieAdded => "Movie Added",
         Event::MovieDelete => "Movie Deleted",
         Event::MovieFileDelete | Event::MovieFileDeleteForUpgrade => "Movie File Deleted",
-        Event::Rename => return None,
+        // Lidarr's come with the music's notices (D177).
+        Event::Rename
+        | Event::ReleaseImport
+        | Event::ArtistAdd
+        | Event::ArtistDelete
+        | Event::AlbumDelete
+        | Event::DownloadFailure
+        | Event::ImportFailure
+        | Event::TrackRetag => return None,
     })
 }
 
@@ -226,7 +234,15 @@ pub fn message(notice: &Notice) -> Option<String> {
         | Event::MovieAdded
         | Event::MovieDelete
         | Event::MovieFileDelete
-        | Event::MovieFileDeleteForUpgrade => None,
+        | Event::MovieFileDeleteForUpgrade
+        // Nor music notices yet (D177).
+        | Event::ReleaseImport
+        | Event::ArtistAdd
+        | Event::ArtistDelete
+        | Event::AlbumDelete
+        | Event::DownloadFailure
+        | Event::ImportFailure
+        | Event::TrackRetag => None,
     }
 }
 

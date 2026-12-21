@@ -11,6 +11,7 @@ mod http;
 mod implementation;
 mod media_browser;
 mod movie_connections;
+mod music_connections;
 mod notice;
 mod telegram;
 mod upstream_message;

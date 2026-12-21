@@ -4520,4 +4520,15 @@ owner's choices:
   `/api/v1/remotepathmapping` the shared mappings, its `PUT` answering
   202 as Lidarr's. Found then: a stored music client was read back as
   the shows'; fixed.
+- **Music connections (19f3)**: a music copy of a connection, linked as
+  D131's, with Lidarr's events (`ReleaseImport` for its import, artist
+  and album hooks, download and import failures, track retags; no
+  manual interaction), checked by the schema (migration 83), and each
+  implementation's Lidarr hooks (`OnUpgrade` follows `OnReleaseImport`).
+  Lidarr's fields: Discord's own field lists, its author as "Host", no
+  manual interaction fields; Telegram without instance name or
+  metadata links; Emby / Jellyfin without path mapping; its Webhook
+  test payload. A linked save pushes only the shared settings the saved
+  copy has, and linking ignores a shared setting one copy lacks. Music
+  notices (their messages) come with the steps that raise them.
 

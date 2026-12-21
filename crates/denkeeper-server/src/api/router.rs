@@ -5,7 +5,7 @@ use axum::middleware;
 use axum::routing;
 
 use crate::api::api_state::ApiState;
-use crate::api::connection_provider::{Connections, MovieConnections};
+use crate::api::connection_provider::{Connections, MovieConnections, MusicConnections};
 use crate::api::download_client_provider::{
     DownloadClients, MovieDownloadClients, MusicDownloadClients,
 };
@@ -77,6 +77,7 @@ fn lidarr_router() -> Router<ApiState> {
     Router::new()
         .route("/api/v1/system/status", routing::get(lidarr_routes::status))
         .merge(provider_router::<MusicIndexers>("/api/v1/indexer"))
+        .merge(provider_router::<MusicConnections>("/api/v1/notification"))
         .merge(provider_router::<MusicDownloadClients>(
             "/api/v1/downloadclient",
         ))

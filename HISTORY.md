@@ -2501,3 +2501,12 @@ the shared rows; grabs read a music client's settings under Sonarr's
 names. A music client row was read back with the shows' library;
 fixed. Tests: `music_settings`' unit tests, `api_v1`'s
 `music_download_clients_are_lidarrs_and_linked_to_the_other_copies`.
+
+## 2026-12-21: 19f3, music connections
+D177. `Event` gains Lidarr's hooks; `denkeeper-notifications::
+music_connections` holds Lidarr's fields and validator differences,
+`Connection::test_music` its Webhook test payload. `MusicConnections`
+serves `/api/v1/notification`, linked to the shows' and movies'
+copies; migration 83 lets the music's connections store Lidarr's
+events. Tests: `music_connections`' unit tests, `api_v1`'s
+`music_connections_have_lidarrs_events_and_link_to_the_other_copies`.

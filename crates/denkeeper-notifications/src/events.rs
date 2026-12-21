@@ -1,5 +1,6 @@
 //! [`Event`]: the kinds of thing a connection can be told about (upstream's
-//! `NotificationBase` hooks, Sonarr's and Radarr's; D131), and which ones an
+//! `NotificationBase` hooks, Sonarr's, Radarr's and Lidarr's; D131, D177),
+//! and which ones an
 //! implementation handles.
 
 use denkeeper_profiles::Library;
@@ -26,6 +27,14 @@ pub enum Event {
     MovieDelete,
     MovieFileDelete,
     MovieFileDeleteForUpgrade,
+    /// Lidarr's own hooks (D177); its import is `ReleaseImport`.
+    ReleaseImport,
+    ArtistAdd,
+    ArtistDelete,
+    AlbumDelete,
+    DownloadFailure,
+    ImportFailure,
+    TrackRetag,
 }
 
 impl Event {
@@ -45,6 +54,23 @@ impl Event {
         Event::ManualInteractionRequired,
     ];
 
+    /// Lidarr's events, in its resource's order (no manual interaction).
+    pub const MUSIC: [Event; 13] = [
+        Event::Grab,
+        Event::ReleaseImport,
+        Event::Upgrade,
+        Event::Rename,
+        Event::ArtistAdd,
+        Event::ArtistDelete,
+        Event::AlbumDelete,
+        Event::HealthIssue,
+        Event::HealthRestored,
+        Event::DownloadFailure,
+        Event::ImportFailure,
+        Event::TrackRetag,
+        Event::ApplicationUpdate,
+    ];
+
     /// Sonarr's events, in its resource's order.
     pub const ALL: [Event; 13] = [
         Event::Grab,
@@ -62,14 +88,13 @@ impl Event {
         Event::ManualInteractionRequired,
     ];
 
-    /// The library's events: Sonarr's or Radarr's; none for music until
-    /// Lidarr's come (19f; D177).
+    /// The library's events: Sonarr's, Radarr's or Lidarr's.
     #[must_use]
     pub fn of(library: Library) -> &'static [Event] {
         match library {
             Library::Series => &Self::ALL,
             Library::Movies => &Self::MOVIES,
-            Library::Music => &[],
+            Library::Music => &Self::MUSIC,
         }
     }
 
@@ -94,6 +119,13 @@ impl Event {
             Event::MovieDelete => "MovieDelete",
             Event::MovieFileDelete => "MovieFileDelete",
             Event::MovieFileDeleteForUpgrade => "MovieFileDeleteForUpgrade",
+            Event::ReleaseImport => "ReleaseImport",
+            Event::ArtistAdd => "ArtistAdd",
+            Event::ArtistDelete => "ArtistDelete",
+            Event::AlbumDelete => "AlbumDelete",
+            Event::DownloadFailure => "DownloadFailure",
+            Event::ImportFailure => "ImportFailure",
+            Event::TrackRetag => "TrackRetag",
         }
     }
 }
