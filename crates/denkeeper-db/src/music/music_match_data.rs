@@ -200,3 +200,89 @@ pub async fn missing_albums(
     .fetch_all(pool)
     .await
 }
+
+/// An album on Lidarr's Wanted lists, with what their sort keys read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WantedAlbum {
+    pub id: i32,
+    pub artist_id: i32,
+    pub artist_sort_name: String,
+    pub title: String,
+    pub album_type: String,
+    pub release_date: Option<NaiveDate>,
+    pub last_search_time: Option<DateTime<Utc>>,
+}
+
+/// Lidarr's `AlbumsWithoutFiles` with the Wanted filter: albums released
+/// by `today` whose monitored release has a track without a file; the
+/// monitored ones of monitored artists, or with `monitored` false every
+/// other; by id.
+///
+/// # Errors
+/// The database's.
+pub async fn wanted_missing_albums(
+    pool: &PgPool,
+    monitored: bool,
+    today: NaiveDate,
+) -> Result<Vec<WantedAlbum>, sqlx::Error> {
+    sqlx::query_as!(
+        WantedAlbum,
+        r#"
+        SELECT al.id, a.id AS "artist_id!", a.sort_name AS artist_sort_name, al.title,
+               al.album_type, al.release_date, al.last_search_time
+        FROM albums al
+        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
+        WHERE (al.monitored AND a.monitored) = $1
+          AND al.release_date <= $2
+          AND EXISTS (
+              SELECT 1 FROM album_releases r
+              JOIN tracks t ON t.album_release_id = r.id
+              WHERE r.album_id = al.id AND r.monitored AND t.track_file_id IS NULL
+          )
+        ORDER BY al.id
+        "#,
+        monitored,
+        today
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Lidarr's `AlbumsWhereCutoffUnmet` with the Wanted filter: albums whose
+/// monitored release has a track file of a quality below its artist's
+/// profile's cutoff, `(profile id, quality id)` pairs given side by
+/// side; monitored as [`wanted_missing_albums`]; by id.
+///
+/// # Errors
+/// The database's.
+pub async fn cutoff_unmet_albums(
+    pool: &PgPool,
+    monitored: bool,
+    profile_ids: &[i32],
+    quality_ids: &[i32],
+) -> Result<Vec<WantedAlbum>, sqlx::Error> {
+    sqlx::query_as!(
+        WantedAlbum,
+        r#"
+        SELECT al.id, a.id AS "artist_id!", a.sort_name AS artist_sort_name, al.title,
+               al.album_type, al.release_date, al.last_search_time
+        FROM albums al
+        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
+        WHERE (al.monitored AND a.monitored) = $1
+          AND EXISTS (
+              SELECT 1 FROM album_releases r
+              JOIN tracks t ON t.album_release_id = r.id
+              JOIN track_files f ON f.id = t.track_file_id
+              JOIN unnest($2::int4[], $3::int4[]) AS below (profile_id, quality_id)
+                ON below.profile_id = a.quality_profile_id AND below.quality_id = f.quality_id
+              WHERE r.album_id = al.id AND r.monitored
+          )
+        ORDER BY al.id
+        "#,
+        monitored,
+        profile_ids,
+        quality_ids
+    )
+    .fetch_all(pool)
+    .await
+}

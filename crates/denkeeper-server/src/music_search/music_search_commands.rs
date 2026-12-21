@@ -1,6 +1,7 @@
 //! Lidarr's automatic album and artist searches (`AlbumSearchService`
 //! and `ArtistSearchService`'s `AlbumSearchCommand`,
-//! `MissingAlbumSearchCommand` and `ArtistSearchCommand`; D177): search
+//! `MissingAlbumSearchCommand`, `CutoffUnmetAlbumSearchCommand` and
+//! `ArtistSearchCommand`; D177): search
 //! the indexers, decide, and grab.
 //! Ported from Lidarr (GPLv3, Copyright Team Lidarr).
 
@@ -14,7 +15,9 @@ use denkeeper_db::music::MissingAlbum;
 use serde::Deserialize;
 
 use crate::music_search::music_process::process_music_decisions;
-use crate::music_search::music_release_search::{MusicTarget, load_artist, search_music};
+use crate::music_search::music_release_search::{
+    MusicTarget, load_artist, music_profile, search_music,
+};
 use crate::search::grab::ReleaseSource;
 use crate::search::release_specs::Mode;
 
@@ -138,6 +141,78 @@ pub async fn missing_album_search(pool: &PgPool, command: &Command) -> HandlerRe
     let albums = music::missing_albums(pool, arguments.artist_id, Utc::now().date_naive())
         .await
         .map_err(database)?;
+    search_bulk(pool, albums, command).await
+}
+
+/// `CutoffUnmetAlbumSearchCommand` (Lidarr's `AlbumSearchService`): the
+/// monitored albums of monitored artists with a track file below the
+/// cutoff, not in the queue, searched as the missing search does. Its
+/// `artistId` is ignored, as Lidarr's.
+///
+/// # Errors
+/// A database error.
+pub async fn cutoff_unmet_album_search(pool: &PgPool, command: &Command) -> HandlerResult {
+    let (profiles, qualities) = music_qualities_below_cutoff(pool).await.map_err(database)?;
+    let albums = if profiles.is_empty() {
+        Vec::new()
+    } else {
+        music::cutoff_unmet_albums(pool, true, &profiles, &qualities)
+            .await
+            .map_err(database)?
+    };
+    let albums = albums
+        .into_iter()
+        .map(|album| MissingAlbum {
+            id: album.id,
+            artist_id: album.artist_id,
+            last_search_time: album.last_search_time,
+        })
+        .collect();
+    search_bulk(pool, albums, command).await
+}
+
+/// Lidarr's `AlbumCutoffService`: each profile's qualities below its
+/// cutoff (the entries before the cutoff's, or before the first allowed
+/// quality's when upgrades are off), as `(profile ids, quality ids)`
+/// side by side.
+///
+/// # Errors
+/// The database's.
+pub(crate) async fn music_qualities_below_cutoff(
+    pool: &PgPool,
+) -> Result<(Vec<i32>, Vec<i32>), denkeeper_db::sqlx::Error> {
+    let definitions = music::music_quality_definitions(pool).await?;
+    let mut profile_ids = Vec::new();
+    let mut quality_ids = Vec::new();
+    for row in music::music_quality_profiles(pool).await? {
+        let profile = music_profile(&row, &definitions);
+        let cutoff = if profile.upgrade_allowed {
+            profile.cutoff
+        } else {
+            match profile.first_allowed_quality() {
+                Some(quality) => quality.id,
+                None => continue,
+            }
+        };
+        let index = profile.index_of(cutoff, false).index;
+        for item in profile.items.iter().take(index) {
+            let qualities = item
+                .quality
+                .into_iter()
+                .chain(item.items.iter().filter_map(|inner| inner.quality));
+            for quality in qualities {
+                profile_ids.push(row.id);
+                quality_ids.push(quality.id);
+            }
+        }
+    }
+    Ok((profile_ids, quality_ids))
+}
+
+/// Lidarr's `SearchForBulkAlbums` after the queue's albums are left
+/// out: least recently searched first, each searched and its decisions
+/// processed; a failed search is logged and skipped.
+async fn search_bulk(pool: &PgPool, albums: Vec<MissingAlbum>, command: &Command) -> HandlerResult {
     let queued: HashSet<i32> = downloads::music_queue_downloads(pool)
         .await
         .map_err(database)?

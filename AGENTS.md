@@ -122,8 +122,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     search commands (the movies' too),
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
     `ImportSonarr`, `ImportRadarr` (D176), `RefreshArtist` (D177,
-    registered by `music_artists.rs`), `AlbumSearch`, `MissingAlbumSearch`
-    and `ArtistSearch` (D177), `CheckHealth`, `ImportListSync`, `MoveSeries`,
+    registered by `music_artists.rs`), `AlbumSearch`, `MissingAlbumSearch`,
+    `CutoffUnmetAlbumSearch` and `ArtistSearch` (D177), `CheckHealth`, `ImportListSync`, `MoveSeries`,
     `RenameFiles` and `ManualImport` (both libraries; D151),
     `DownloadedMoviesScan` (D151), `DownloadedAlbumsScan` (D177),
     `RenameMovie` (D143), `RescanMovie`
@@ -392,6 +392,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `/api/v1/album`, `/api/v1/track` and `/api/v1/search`; D177),
     `track_file_routes.rs` (its `/api/v1/trackfile`; D177),
     `music_naming_routes.rs` (its `/api/v1/config/naming`; D177),
+    `music_wanted_routes.rs` (its `/api/v1/wanted/missing` and
+    `/cutoff`; D177),
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and
     grab; D134, D135), `movie_release_push.rs` (Radarr's push; D137),
     `movie_queue_routes.rs` (Radarr's queue; D138; removal and grabs,
@@ -647,7 +649,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     API shows and edits them), `music_root_folder.rs` (music root
     folders with Lidarr's settings), `music_delay_profile.rs` and
     `music_release_profile.rs` (Lidarr's delay and release profiles),
-    `music_match_data.rs` (what music matching and decisions read),
+    `music_match_data.rs` (what music matching and decisions read, the
+    Wanted lists),
     `music_history.rs` and `music_blocklist.rs` (Lidarr's history and
     blocklist), `music_pending.rs` (its pending releases),
     `track_file.rs` (track files and the tracks they hold),

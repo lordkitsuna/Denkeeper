@@ -54,6 +54,10 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/search"),
     ("get", "/api/v1/release"),
     ("post", "/api/v1/release"),
+    ("get", "/api/v1/wanted/missing"),
+    ("get", "/api/v1/wanted/missing/{id}"),
+    ("get", "/api/v1/wanted/cutoff"),
+    ("get", "/api/v1/wanted/cutoff/{id}"),
     ("get", "/api/v1/queue"),
     ("delete", "/api/v1/queue/{id}"),
     ("delete", "/api/v1/queue/bulk"),
@@ -4845,5 +4849,135 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
     assert_eq!(
         scan(json!({})).await.unwrap_err().message,
         "A path must be provided"
+    );
+
+    // Lidarr's Wanted lists: an album that lost a track file is missing;
+    // one with a file below its artist's profile's cutoff is cutoff
+    // unmet, and `CutoffUnmetAlbumSearch` searches it.
+    let spec = Spec::load();
+    let nothing = send(&app, "GET", "/api/v1/wanted/missing", None).await;
+    assert_eq!(nothing.status, StatusCode::OK, "{}", nothing.body);
+    spec.check(
+        "get",
+        "/api/v1/wanted/missing",
+        nothing.status,
+        &nothing.body,
+    );
+    assert_eq!(nothing.body["totalRecords"], 0, "{}", nothing.body);
+    let files = send(
+        &app,
+        "GET",
+        &format!("/api/v1/trackfile?artistId={artist}"),
+        None,
+    )
+    .await;
+    let lost = files
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| {
+            file["path"]
+                .as_str()
+                .unwrap()
+                .ends_with("First - 02 - Two.flac")
+        })
+        .unwrap()["id"]
+        .clone();
+    let deleted = send(&app, "DELETE", &format!("/api/v1/trackfile/{lost}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
+    let missing = send(
+        &app,
+        "GET",
+        "/api/v1/wanted/missing?includeArtist=true&sortKey=albums.title&sortDirection=ascending",
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v1/wanted/missing",
+        missing.status,
+        &missing.body,
+    );
+    assert_eq!(missing.body["totalRecords"], 1);
+    assert_eq!(missing.body["sortKey"], "albums.title");
+    assert_eq!(missing.body["sortDirection"], "ascending");
+    let first = &missing.body["records"][0];
+    assert_eq!(first["title"], "First");
+    assert_eq!(first["artist"]["artistName"], "Made Up Band");
+    assert_eq!(first["statistics"]["trackFileCount"], 1);
+    let by_id = send(
+        &app,
+        "GET",
+        &format!("/api/v1/wanted/missing/{}", first["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(by_id.status, StatusCode::OK);
+    assert_eq!(by_id.body["title"], "First");
+    let unmonitored = send(&app, "GET", "/api/v1/wanted/missing?monitored=false", None).await;
+    assert!(
+        unmonitored.body["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|record| record["title"] != "First"),
+        "a monitored album isn't among the unmonitored"
+    );
+
+    let none_below = send(&app, "GET", "/api/v1/wanted/cutoff", None).await;
+    spec.check(
+        "get",
+        "/api/v1/wanted/cutoff",
+        none_below.status,
+        &none_below.body,
+    );
+    assert_eq!(none_below.body["totalRecords"], 0, "{}", none_below.body);
+    let lossless: i32 =
+        sqlx::query_scalar("SELECT id FROM music_quality_profiles WHERE name = 'Lossless'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    sqlx::query("UPDATE artists SET quality_profile_id = $1")
+        .bind(lossless)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE track_files SET quality_id = 4 WHERE path LIKE '%Second - 01 - One.flac'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let below = send(&app, "GET", "/api/v1/wanted/cutoff", None).await;
+    spec.check("get", "/api/v1/wanted/cutoff", below.status, &below.body);
+    assert_eq!(below.body["totalRecords"], 1, "{}", below.body);
+    assert_eq!(below.body["sortKey"], "releaseDate");
+    assert_eq!(below.body["sortDirection"], "descending");
+    assert_eq!(below.body["records"][0]["title"], "Second");
+    assert!(below.body["records"][0].get("artist").is_none());
+    let search = || {
+        let pool = pool.clone();
+        async move {
+            denkeeper_server::music_search::music_search_commands::cutoff_unmet_album_search(
+                &pool,
+                &command("CutoffUnmetAlbumSearch", json!({})),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(
+        search().await.as_deref(),
+        Some("Completed search for 0 albums. 0 reports downloaded."),
+        "the album's failed download is still queued"
+    );
+    sqlx::query(
+        "DELETE FROM tracked_downloads WHERE title = 'Made Up Band - Second (2005) [FLAC]'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        search().await.as_deref(),
+        Some("Completed search for 1 albums. 0 reports downloaded.")
     );
 }

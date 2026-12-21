@@ -280,8 +280,8 @@ pub fn registry(
             }
         },
     );
-    // Lidarr's `AlbumSearchCommand`, `MissingAlbumSearchCommand` and
-    // `ArtistSearchCommand` (D177).
+    // Lidarr's `AlbumSearchCommand`, `MissingAlbumSearchCommand`,
+    // `CutoffUnmetAlbumSearchCommand` and `ArtistSearchCommand` (D177).
     let album_pool = pool.clone();
     registry.register("AlbumSearch", CommandFlags::default(), move |command| {
         let pool = album_pool.clone();
@@ -296,6 +296,20 @@ pub fn registry(
             async move {
                 crate::music_search::music_search_commands::missing_album_search(&pool, &command)
                     .await
+            }
+        },
+    );
+    let cutoff_pool = pool.clone();
+    registry.register(
+        "CutoffUnmetAlbumSearch",
+        CommandFlags::default(),
+        move |command| {
+            let pool = cutoff_pool.clone();
+            async move {
+                crate::music_search::music_search_commands::cutoff_unmet_album_search(
+                    &pool, &command,
+                )
+                .await
             }
         },
     );

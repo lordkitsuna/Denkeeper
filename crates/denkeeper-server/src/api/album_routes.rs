@@ -304,7 +304,7 @@ pub async fn list(
     ))
 }
 
-async fn album_with_artist(api: &ApiState, id: i32) -> Result<Value, ApiError> {
+pub(crate) async fn album_with_artist(api: &ApiState, id: i32) -> Result<Value, ApiError> {
     let album = music::album_views(
         &api.pool,
         &AlbumSelection {

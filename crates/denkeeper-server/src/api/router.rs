@@ -28,10 +28,10 @@ use crate::api::{
     movie_release_push, movie_release_routes, movie_rename_routes, movie_routes,
     movie_settings_routes, movie_title_routes, music_history_routes, music_naming_routes,
     music_profile_routes, music_queue_routes, music_release_profile_routes, music_release_routes,
-    naming_routes, parse_routes, provider_routes, quality_routes, queue_routes, radarr_routes,
-    release_profile_routes, release_push, release_routes, remote_path_mapping_routes,
-    rename_routes, root_folder_routes, season_pass_routes, series_add, series_edit,
-    series_editor_routes, series_routes, system_routes, tag_routes, track_file_routes,
+    music_wanted_routes, naming_routes, parse_routes, provider_routes, quality_routes,
+    queue_routes, radarr_routes, release_profile_routes, release_push, release_routes,
+    remote_path_mapping_routes, rename_routes, root_folder_routes, season_pass_routes, series_add,
+    series_edit, series_editor_routes, series_routes, system_routes, tag_routes, track_file_routes,
     ui_settings_routes, wanted_routes,
 };
 
@@ -164,6 +164,22 @@ fn lidarr_router() -> Router<ApiState> {
         .route(
             "/api/v1/config/naming/{id}",
             routing::get(music_naming_routes::get_by_id).put(music_naming_routes::update),
+        )
+        .route(
+            "/api/v1/wanted/missing",
+            routing::get(music_wanted_routes::missing),
+        )
+        .route(
+            "/api/v1/wanted/missing/{id}",
+            routing::get(music_wanted_routes::album),
+        )
+        .route(
+            "/api/v1/wanted/cutoff",
+            routing::get(music_wanted_routes::cutoff),
+        )
+        .route(
+            "/api/v1/wanted/cutoff/{id}",
+            routing::get(music_wanted_routes::album),
         )
         .route("/api/v1/history", routing::get(music_history_routes::list))
         .route(

@@ -49,8 +49,9 @@ pub use music_history::{
     music_history_of_download, music_history_page, music_history_since,
 };
 pub use music_match_data::{
-    AlbumMatchRow, ArtistJudgeRow, MissingAlbum, album_artist, artist_album_matches,
-    artist_judge_row, missing_albums, music_artist_identities,
+    AlbumMatchRow, ArtistJudgeRow, MissingAlbum, WantedAlbum, album_artist, artist_album_matches,
+    artist_judge_row, cutoff_unmet_albums, missing_albums, music_artist_identities,
+    wanted_missing_albums,
 };
 pub use music_naming::{music_naming_config, save_music_naming_config};
 pub use music_pending::{

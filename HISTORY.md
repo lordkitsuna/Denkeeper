@@ -2757,3 +2757,14 @@ Lidarr's `ProcessPath`, `ProcessFolder`, `ProcessFile`, import modes,
 Tests: import modes, empty folders' reasons, the music folder rule;
 api_v1's import test scans a folder of the artist (imported, the
 folder deleted), an unknown artist's, a missing path and no path.
+
+## 2026-12-21: 19h5e3, Wanted and CutoffUnmetAlbumSearch
+D177. `api/music_wanted_routes.rs` (`/api/v1/wanted/missing`,
+`/api/v1/wanted/cutoff`, both by id); `denkeeper-db`'s
+`wanted_missing_albums` and `cutoff_unmet_albums`;
+`music_search_commands.rs`'s `cutoff_unmet_album_search`, the profiles'
+qualities below the cutoff and the bulk search shared with the
+missing search. Tests: Lidarr's sort keys; api_v1's import test reads
+both lists (nothing, an album that lost a file, the unmonitored list,
+a file below the Lossless profile's cutoff, includeArtist, by id) and
+runs the search (the queued album left out, then searched).

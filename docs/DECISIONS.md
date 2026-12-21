@@ -4852,4 +4852,17 @@ owner's choices:
   out (Linux doesn't lock files). Nothing imported fails the command
   with the reasons, as `DownloadedMoviesScan` does (Lidarr reports it
   unsuccessful).
+- **Wanted (19h5e3)**: Lidarr's `/api/v1/wanted/missing` and `/cutoff`
+  as its `AlbumsWithoutFiles` and `AlbumsWhereCutoffUnmet` read them:
+  missing is a released album whose monitored release has a track
+  without a file; cutoff unmet an album whose monitored release has a
+  file of a quality before its artist's profile's cutoff (the first
+  allowed quality when upgrades are off), custom format scores not
+  read, as Lidarr's query doesn't. The lists are filtered in SQL and
+  sorted and paged in memory, as the movies' (D154), by Lidarr's page
+  keys; anything else, and no key, is the release date, newest first
+  unless `ascending` is asked (Lidarr's missing default; its cutoff list
+  has none). `/{id}` is the album with its artist. `CutoffUnmetAlbumSearch`
+  searches the monitored ones not in the queue as the missing search
+  does, its `artistId` ignored as Lidarr's.
 
