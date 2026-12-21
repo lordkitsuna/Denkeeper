@@ -58,13 +58,13 @@ fn event_name(number: i32) -> Option<&'static str> {
 
 /// What rows of several artists are shown with: each artist, its profile
 /// in the shared shape, and the music's custom formats.
-struct RecordedArtists {
+pub(crate) struct RecordedArtists {
     artists: HashMap<i32, (ArtistView, Option<QualityProfile>)>,
     formats: Vec<CustomFormat>,
 }
 
 impl RecordedArtists {
-    async fn load(api: &ApiState, ids: &[i32]) -> Result<Self, ApiError> {
+    pub(crate) async fn load(api: &ApiState, ids: &[i32]) -> Result<Self, ApiError> {
         let profiles = music::music_quality_profiles(&api.pool).await?;
         let definitions = music::music_quality_definitions(&api.pool).await?;
         let artists = music::artist_views(&api.pool, None)
@@ -87,7 +87,13 @@ impl RecordedArtists {
 
     /// The formats (`{id, name}`) and their score for a recorded release
     /// of `artist_id`; none for an artist or profile that is gone.
-    fn formats(&self, artist_id: i32, title: &str, size: i64, flags: i32) -> (Vec<Value>, i32) {
+    pub(crate) fn formats(
+        &self,
+        artist_id: i32,
+        title: &str,
+        size: i64,
+        flags: i32,
+    ) -> (Vec<Value>, i32) {
         let Some((_, Some(profile))) = self.artists.get(&artist_id) else {
             return (Vec::new(), 0);
         };
@@ -101,6 +107,17 @@ impl RecordedArtists {
         )
     }
 
+    /// Whether the artist is still in the library.
+    pub(crate) fn knows(&self, artist_id: i32) -> bool {
+        self.artists.contains_key(&artist_id)
+    }
+
+    pub(crate) fn sort_name(&self, artist_id: i32) -> Option<&str> {
+        self.artists
+            .get(&artist_id)
+            .map(|(artist, _)| artist.sort_name.as_str())
+    }
+
     fn profile(&self, artist_id: i32) -> Option<&QualityProfile> {
         self.artists
             .get(&artist_id)
@@ -108,7 +125,7 @@ impl RecordedArtists {
     }
 
     /// The artists as resources, by id.
-    async fn resources(&self, api: &ApiState) -> Result<HashMap<i32, Value>, ApiError> {
+    pub(crate) async fn resources(&self, api: &ApiState) -> Result<HashMap<i32, Value>, ApiError> {
         let context = ArtistContext::load(api).await?;
         Ok(self
             .artists

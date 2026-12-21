@@ -54,6 +54,9 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/search"),
     ("get", "/api/v1/release"),
     ("post", "/api/v1/release"),
+    ("get", "/api/v1/queue"),
+    ("get", "/api/v1/queue/status"),
+    ("get", "/api/v1/queue/details"),
     ("get", "/api/v1/history"),
     ("get", "/api/v1/history/since"),
     ("get", "/api/v1/history/artist"),
@@ -3040,6 +3043,100 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         shows.body["totalRecords"], 0,
         "the shows' queue has its own"
     );
+
+    // Lidarr's queue: an item per album of a known artist's download; the
+    // unknown one only when asked for.
+    let queue = send(
+        &app,
+        "GET",
+        "/api/v1/queue?includeArtist=true&includeAlbum=true",
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v1/queue", queue.status, &queue.body);
+    assert_eq!(queue.body["totalRecords"], 1, "{}", queue.body);
+    assert_eq!(queue.body["sortKey"], "timeleft");
+    assert_eq!(queue.body["sortDirection"], "descending");
+    let item = &queue.body["records"][0];
+    assert_eq!(item["artistId"], artist);
+    assert_eq!(item["albumId"], second);
+    assert_eq!(item["title"], "Made Up Band - Second (2005) [FLAC]");
+    assert_eq!(item["quality"]["quality"]["name"], "FLAC");
+    assert_eq!(item["trackedDownloadState"], "downloading");
+    assert_eq!(item["trackedDownloadStatus"], "ok");
+    assert_eq!(item["artist"]["id"], artist);
+    assert_eq!(item["album"]["id"], second);
+    assert_eq!(item["downloadForced"], false);
+    assert!(item["customFormats"].is_array());
+    let bare = send(&app, "GET", "/api/v1/queue", None).await;
+    assert!(
+        bare.body["records"][0].get("artist").is_none(),
+        "{}",
+        bare.body
+    );
+    let all = send(
+        &app,
+        "GET",
+        "/api/v1/queue?includeUnknownArtistItems=true&sortKey=artists.sortName&sortDirection=ascending",
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v1/queue", all.status, &all.body);
+    assert_eq!(all.body["totalRecords"], 2);
+    let titles: Vec<&str> = all.body["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|record| record["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Made Up Band - Second (2005) [FLAC]",
+            "Nobody Here - Nothing (2010) [FLAC]"
+        ]
+    );
+    assert!(all.body["records"][1].get("artistId").is_none());
+    let filtered = send(
+        &app,
+        "GET",
+        "/api/v1/queue?includeUnknownArtistItems=true&protocol=TorrentDownloadProtocol",
+        None,
+    )
+    .await;
+    assert_eq!(
+        filtered.body["totalRecords"], 0,
+        "the blackhole is usenet's"
+    );
+    let by_quality = send(&app, "GET", "/api/v1/queue?quality=1", None).await;
+    assert_eq!(by_quality.body["totalRecords"], 0);
+    let status = send(&app, "GET", "/api/v1/queue/status", None).await;
+    spec.check("get", "/api/v1/queue/status", status.status, &status.body);
+    assert_eq!(
+        (
+            &status.body["totalCount"],
+            &status.body["count"],
+            &status.body["unknownCount"]
+        ),
+        (&json!(2), &json!(1), &json!(1))
+    );
+    let details = send(
+        &app,
+        "GET",
+        &format!("/api/v1/queue/details?artistId={artist}"),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v1/queue/details",
+        details.status,
+        &details.body,
+    );
+    assert_eq!(details.body.as_array().unwrap().len(), 1);
+    assert_eq!(details.body[0]["album"]["id"], second, "albums by default");
+    let by_album = send(&app, "GET", "/api/v1/queue/details?albumIds=999", None).await;
+    assert_eq!(by_album.body, json!([]));
 
     // The artist's search: by name alone, both monitored albums wanted.
     let by_artist = send(

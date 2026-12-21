@@ -200,7 +200,7 @@ async fn album_artist(pool: &denkeeper_db::sqlx::PgPool, album_id: i32) -> Resul
 /// Lidarr's `QualityWeight`: the quality's place in its default profile
 /// (`GetDefaultProfile("")`, whatever the artist's) times 100, plus the
 /// revision.
-fn quality_weight(quality: &MusicQualityModel) -> i32 {
+pub(crate) fn quality_weight(quality: &MusicQualityModel) -> i32 {
     let profile = music_default_profile("", MusicQuality::UNKNOWN, &[]);
     let id = quality.quality.id;
     let index = profile
@@ -215,7 +215,7 @@ fn quality_weight(quality: &MusicQualityModel) -> i32 {
     index * 100 + quality.revision.real * 10 + quality.revision.version
 }
 
-fn quality_json(quality: &MusicQualityModel) -> Value {
+pub(crate) fn quality_json(quality: &MusicQualityModel) -> Value {
     json!({
         "quality": {"id": quality.quality.id, "name": quality.quality.name},
         "revision": {

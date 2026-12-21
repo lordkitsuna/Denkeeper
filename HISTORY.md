@@ -2588,3 +2588,10 @@ its albums (`MatchUpdate`, `TrackedDownload`), `music_queue_downloads`,
 clients in `RefreshMonitoredDownloads`. Tests: Lidarr's checks; the
 api_v1 release test polls the music blackhole's watch folder (an
 artist's download and an unknown one).
+
+## 2026-12-21: 19g4b, Lidarr's queue reads
+D177. `api/music_queue_routes.rs`: `GET /api/v1/queue` (paged, Lidarr's
+filters and sort keys), `/api/v1/queue/status`, `/api/v1/queue/details`;
+`RecordedArtists` shared from the history routes. Tests: the api_v1
+release test reads the polled downloads through all three, checked
+against Lidarr's spec.

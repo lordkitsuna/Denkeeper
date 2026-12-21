@@ -4620,4 +4620,18 @@ owner's choices:
   with "Denkeeper" for "Lidarr" in the messages, as the others'. Failing
   and importing come later (19g4c, 19h): until then music downloads wait
   as `failedPending` or `importPending`.
+- **Lidarr's queue reads (19g4b)**: `GET /api/v1/queue`, `/status` and
+  `/details` list the music clients' downloads, one item per album as
+  Lidarr's `QueueService.MapQueue` (ids its `GetHashInt31` of
+  `trackedDownload-{client}-{downloadId}-album{albumId}`), one without
+  an album when none is known. The music has no pending releases yet, so
+  there are none in the queue. As Lidarr's `PagingResource`, a request
+  without `sortDirection` sorts descending, and an unknown sort key is
+  the time left; its `album` key (an object .NET can't order) keeps the
+  order. The `protocol` filter takes Lidarr's class names
+  (`UsenetDownloadProtocol`, what its filter compares) or the spec's
+  `usenet` / `torrent`. States are Lidarr's names
+  (`downloadFailedPending`, `downloadFailed`). The quality is the
+  title's, else the grab's; `trackHasFileCount` is 0 until tracks are
+  imported (19h).
 
