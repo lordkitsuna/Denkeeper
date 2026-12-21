@@ -2,6 +2,7 @@
 //! Radarr API v3 routes for movies (D98, D101) and Lidarr API v1 routes
 //! for music (D177).
 
+mod album_routes;
 mod api_error;
 mod api_info;
 mod api_key;

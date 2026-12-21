@@ -1,0 +1,236 @@
+//! Library albums as the API shows them (D177): an album of a library
+//! artist with its releases and Lidarr's album statistics, and the
+//! album edits `/api/v1/album` makes.
+
+use chrono::NaiveDate;
+use sqlx::PgPool;
+
+/// A release of an album.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReleaseView {
+    pub id: i32,
+    pub album_id: i32,
+    pub foreign_release_id: String,
+    pub title: String,
+    pub status: String,
+    /// Milliseconds.
+    pub duration: i64,
+    pub track_count: i32,
+    /// API v1's `MediumResource`s.
+    pub media: serde_json::Value,
+    pub disambiguation: String,
+    pub countries: Vec<String>,
+    pub labels: Vec<String>,
+    pub monitored: bool,
+}
+
+/// An album of a library artist; `releases` filled by [`album_views`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlbumView {
+    pub id: i32,
+    pub artist_id: i32,
+    pub foreign_album_id: String,
+    pub title: String,
+    pub disambiguation: String,
+    pub release_date: Option<NaiveDate>,
+    pub album_type: String,
+    pub secondary_types: Vec<String>,
+    pub monitored: bool,
+    pub any_release_ok: bool,
+    /// The artist's quality profile (Lidarr's album `ProfileId`).
+    pub profile_id: i32,
+    /// Lidarr's album statistics over its monitored release: tracks
+    /// counted when the album is monitored and released; no files yet.
+    pub track_count: i64,
+    pub total_track_count: i64,
+    pub releases: Vec<ReleaseView>,
+}
+
+/// Which albums [`album_views`] reads; all `None` reads every album of
+/// a library artist.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AlbumSelection {
+    pub artist_id: Option<i32>,
+    pub album_ids: Option<Vec<i32>>,
+    pub foreign_album_id: Option<String>,
+}
+
+/// Albums of library artists by release date, then id, with their
+/// releases.
+pub async fn album_views(
+    pool: &PgPool,
+    selection: &AlbumSelection,
+) -> Result<Vec<AlbumView>, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT al.id, a.id AS artist_id, al.foreign_album_id, al.title, al.disambiguation,
+               al.release_date, al.album_type, al.secondary_types, al.monitored,
+               al.any_release_ok, a.quality_profile_id AS profile_id,
+               CASE WHEN al.monitored AND al.release_date <= current_date
+                    THEN stats.total ELSE 0 END AS "track_count!",
+               stats.total AS "total_track_count!"
+        FROM albums al JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
+        CROSS JOIN LATERAL (
+            SELECT count(*) AS total FROM album_releases r
+            JOIN tracks t ON t.album_release_id = r.id
+            WHERE r.album_id = al.id AND r.monitored
+        ) stats
+        WHERE ($1::int4 IS NULL OR a.id = $1)
+          AND ($2::int4[] IS NULL OR al.id = ANY($2))
+          AND ($3::text IS NULL OR al.foreign_album_id = $3)
+        ORDER BY al.release_date NULLS FIRST, al.id
+        "#,
+        selection.artist_id,
+        selection.album_ids.as_deref(),
+        selection.foreign_album_id,
+    )
+    .fetch_all(pool)
+    .await?;
+    let ids: Vec<i32> = rows.iter().map(|row| row.id).collect();
+    let releases = sqlx::query_as!(
+        ReleaseView,
+        r#"
+        SELECT id, album_id, foreign_release_id, title, status, duration, track_count, media,
+               disambiguation, countries, labels, monitored
+        FROM album_releases WHERE album_id = ANY($1) ORDER BY album_id, id
+        "#,
+        &ids
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| AlbumView {
+            releases: releases
+                .iter()
+                .filter(|release| release.album_id == row.id)
+                .cloned()
+                .collect(),
+            id: row.id,
+            artist_id: row.artist_id,
+            foreign_album_id: row.foreign_album_id,
+            title: row.title,
+            disambiguation: row.disambiguation,
+            release_date: row.release_date,
+            album_type: row.album_type,
+            secondary_types: row.secondary_types,
+            monitored: row.monitored,
+            any_release_ok: row.any_release_ok,
+            profile_id: row.profile_id,
+            track_count: row.track_count,
+            total_track_count: row.total_track_count,
+        })
+        .collect())
+}
+
+/// Sets the albums' monitoring; the ids that exist.
+pub async fn set_album_monitoring(
+    pool: &PgPool,
+    album_ids: &[i32],
+    monitored: bool,
+) -> Result<Vec<i32>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "UPDATE albums SET monitored = $2 WHERE id = ANY($1) RETURNING id",
+        album_ids,
+        monitored
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// What `PUT /api/v1/album/{id}` changes: the album's flags and which
+/// of its releases is monitored (`None` keeps it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumEdit {
+    pub monitored: bool,
+    pub any_release_ok: bool,
+    pub monitored_release: Option<i32>,
+}
+
+/// False when there is no such album. A release that isn't the album's
+/// is ignored.
+pub async fn update_album(
+    pool: &PgPool,
+    album_id: i32,
+    edit: &AlbumEdit,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let updated = sqlx::query!(
+        "UPDATE albums SET monitored = $2, any_release_ok = $3 WHERE id = $1",
+        album_id,
+        edit.monitored,
+        edit.any_release_ok
+    )
+    .execute(&mut *transaction)
+    .await?
+    .rows_affected();
+    if updated == 0 {
+        return Ok(false);
+    }
+    if let Some(release) = edit.monitored_release {
+        let owned = sqlx::query_scalar!(
+            "SELECT id FROM album_releases WHERE id = $1 AND album_id = $2",
+            release,
+            album_id
+        )
+        .fetch_optional(&mut *transaction)
+        .await?;
+        if owned.is_some() {
+            sqlx::query!(
+                "UPDATE album_releases SET monitored = false WHERE album_id = $1 AND monitored",
+                album_id
+            )
+            .execute(&mut *transaction)
+            .await?;
+            sqlx::query!(
+                "UPDATE album_releases SET monitored = true WHERE id = $1",
+                release
+            )
+            .execute(&mut *transaction)
+            .await?;
+        }
+    }
+    transaction.commit().await?;
+    Ok(true)
+}
+
+/// Removes an album with its releases and tracks; false when there was
+/// none. A refresh brings it back while MusicBrainz lists it (Lidarr's
+/// exclusion comes with the music lists).
+pub async fn delete_album(pool: &PgPool, album_id: i32) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query!("DELETE FROM albums WHERE id = $1", album_id)
+        .execute(pool)
+        .await?
+        .rows_affected()
+        > 0)
+}
+
+/// Each artist's next and last monitored albums (Lidarr's
+/// `GetNextAlbums` and `GetLastAlbums`): the first released after today,
+/// the latest released by today.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NextLastAlbums {
+    pub artist_id: i32,
+    pub next: Option<i32>,
+    pub last: Option<i32>,
+}
+
+pub async fn next_and_last_albums(pool: &PgPool) -> Result<Vec<NextLastAlbums>, sqlx::Error> {
+    sqlx::query_as!(
+        NextLastAlbums,
+        r#"
+        SELECT a.id AS "artist_id!",
+               (SELECT al.id FROM albums al
+                WHERE al.artist_metadata_id = a.artist_metadata_id AND al.monitored
+                  AND al.release_date > current_date
+                ORDER BY al.release_date, al.id LIMIT 1) AS next,
+               (SELECT al.id FROM albums al
+                WHERE al.artist_metadata_id = a.artist_metadata_id AND al.monitored
+                  AND al.release_date <= current_date
+                ORDER BY al.release_date DESC, al.id LIMIT 1) AS last
+        FROM artists a
+        "#
+    )
+    .fetch_all(pool)
+    .await
+}

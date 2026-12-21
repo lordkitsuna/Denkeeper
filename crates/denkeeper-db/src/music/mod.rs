@@ -1,10 +1,15 @@
 //! The music library (D177): Lidarr's quality definitions, quality
 //! profiles and metadata profiles; artists, albums, releases and tracks.
 
+mod music_album;
 mod music_artist;
 mod music_profile;
 mod music_root_folder;
 
+pub use music_album::{
+    AlbumEdit, AlbumSelection, AlbumView, NextLastAlbums, ReleaseView, album_views, delete_album,
+    next_and_last_albums, set_album_monitoring, update_album,
+};
 pub use music_artist::{
     AlbumInput, ArtistEdit, ArtistForRefresh, ArtistMetadataInput, ArtistView, NewArtist,
     ReleaseInput, StoredAlbum, TrackInput, add_artist, artist_albums, artist_for_refresh,

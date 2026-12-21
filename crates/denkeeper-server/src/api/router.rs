@@ -13,10 +13,10 @@ use crate::api::metadata_provider::{MetadataConsumers, MovieMetadataConsumers};
 use crate::api::movie_import_list_provider::MovieImportLists;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
-    api_info, api_key, artist_routes, auto_tagging_routes, backup_routes, blocklist_routes,
-    calendar_feed, calendar_routes, client_settings_routes, command_routes, custom_filter_routes,
-    custom_format_routes, delay_profile_routes, episode_file_routes, episode_routes,
-    filesystem_routes, general_settings_routes, health_routes, history_routes,
+    album_routes, api_info, api_key, artist_routes, auto_tagging_routes, backup_routes,
+    blocklist_routes, calendar_feed, calendar_routes, client_settings_routes, command_routes,
+    custom_filter_routes, custom_format_routes, delay_profile_routes, episode_file_routes,
+    episode_routes, filesystem_routes, general_settings_routes, health_routes, history_routes,
     import_list_exclusion_routes, import_list_settings_routes, language_routes, lidarr_routes,
     log_routes, manual_import_routes, media_cover_routes, media_management_routes,
     movie_blocklist_routes, movie_calendar_routes, movie_collection_routes, movie_credit_routes,
@@ -78,6 +78,16 @@ fn lidarr_router() -> Router<ApiState> {
             routing::get(artist_routes::list).post(artist_routes::create),
         )
         .route("/api/v1/artist/lookup", routing::get(artist_routes::lookup))
+        .route("/api/v1/album", routing::get(album_routes::list))
+        .route("/api/v1/album/lookup", routing::get(album_routes::lookup))
+        .route("/api/v1/album/monitor", routing::put(album_routes::monitor))
+        .route(
+            "/api/v1/album/{id}",
+            routing::get(album_routes::get)
+                .put(album_routes::update)
+                .delete(album_routes::delete),
+        )
+        .route("/api/v1/search", routing::get(album_routes::search))
         .route(
             "/api/v1/artist/{id}",
             routing::get(artist_routes::get)

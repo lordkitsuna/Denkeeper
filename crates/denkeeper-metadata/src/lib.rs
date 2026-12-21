@@ -20,9 +20,9 @@ pub use movie_metadata::{
     refresh_movie, sort_title as movie_sort_title,
 };
 pub use music_metadata::{
-    AlbumFilter, ArtistDetails, ArtistTerm, MusicAlbum, MusicArtist, MusicMedium, MusicRelease,
-    MusicTrack, artist_details, map_album, map_artist, map_release, parse_artist_term,
-    partial_date, search_artists,
+    AlbumFilter, AlbumHit, ArtistDetails, ArtistTerm, MusicAlbum, MusicArtist, MusicMedium,
+    MusicRelease, MusicTrack, SearchHit, artist_details, map_album, map_artist, map_release,
+    parse_artist_term, partial_date, search_albums, search_all, search_artists,
 };
 pub use music_refresh::{
     ArtistRefreshError, ArtistRefreshReport, metadata_input, refresh_artist,

@@ -10,7 +10,8 @@ use serde::de::DeserializeOwned;
 use tokio::sync::Mutex;
 
 use crate::musicbrainz::mb_models::{
-    MbArtist, MbArtistSearch, MbReleaseBrowse, MbReleaseGroupBrowse,
+    MbArtist, MbArtistSearch, MbReleaseBrowse, MbReleaseGroup, MbReleaseGroupBrowse,
+    MbReleaseGroupSearch,
 };
 use crate::tmdb::tmdb_client::install_ring_provider;
 
@@ -152,6 +153,24 @@ impl MusicBrainzClient {
     /// Artists matching a search, best first.
     pub async fn search_artists(&self, query: &str) -> Result<MbArtistSearch, MusicBrainzError> {
         self.get("/artist", &[("query", query), ("limit", "25")])
+            .await
+    }
+
+    /// A release group with its credits.
+    pub async fn release_group(&self, mbid: &str) -> Result<MbReleaseGroup, MusicBrainzError> {
+        self.get(
+            &format!("/release-group/{}", id_segment(mbid)),
+            &[("inc", "artist-credits")],
+        )
+        .await
+    }
+
+    /// Release groups matching a search, best first, with their credits.
+    pub async fn search_release_groups(
+        &self,
+        query: &str,
+    ) -> Result<MbReleaseGroupSearch, MusicBrainzError> {
+        self.get("/release-group", &[("query", query), ("limit", "25")])
             .await
     }
 

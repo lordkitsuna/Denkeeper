@@ -43,6 +43,13 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/artist/{id}"),
     ("put", "/api/v1/artist/{id}"),
     ("delete", "/api/v1/artist/{id}"),
+    ("get", "/api/v1/album"),
+    ("get", "/api/v1/album/lookup"),
+    ("put", "/api/v1/album/monitor"),
+    ("get", "/api/v1/album/{id}"),
+    ("put", "/api/v1/album/{id}"),
+    ("delete", "/api/v1/album/{id}"),
+    ("get", "/api/v1/search"),
     ("get", "/api/v1/command"),
     ("post", "/api/v1/command"),
     ("get", "/api/v1/command/{id}"),
@@ -767,4 +774,176 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
         .await
         .unwrap();
     assert_eq!(albums, 0, "its albums go with it");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
+    let spec = Spec::load();
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let other = "99999999-8888-7777-6666-555555555555";
+    fake.serve(
+        "/release-group?limit=25&query=second",
+        json!({"release-groups": [
+            {"id": "a3", "title": "Second", "primary-type": "Album", "score": 100,
+             "artist-credit": [{"artist": {"id": ARTIST, "name": "Made Up Band"}}]},
+            {"id": "c9", "title": "Second", "primary-type": "EP", "score": 80,
+             "first-release-date": "2010-02-03",
+             "artist-credit": [{"artist": {"id": other, "name": "Other Band"}}]}
+        ]}),
+    );
+    fake.serve(
+        "/release-group?limit=25&query=made up band",
+        json!({"release-groups": [
+            {"id": "c9", "title": "Made Up Band Covers", "primary-type": "Album", "score": 90,
+             "artist-credit": [{"artist": {"id": other, "name": "Other Band"}}]}
+        ]}),
+    );
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(&mut registry, pool.clone(), Some(client.clone()));
+    let app = app_with(pool.clone(), Some(client));
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+            "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    let artist = added.body["id"].as_i64().unwrap();
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command(
+            "RefreshArtist",
+            json!({"artistIds": [artist], "isNewArtist": true}),
+        ))
+        .await
+        .unwrap();
+
+    let albums = send(
+        &app,
+        "GET",
+        &format!("/api/v1/album?artistId={artist}"),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v1/album", albums.status, &albums.body);
+    let titles: Vec<&str> = albums
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|album| album["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["First", "Second"]);
+    let first = &albums.body[0];
+    assert_eq!(first["releaseDate"], "2001-01-01T00:00:00Z");
+    assert_eq!(first["releases"][0]["format"], "CD");
+    assert_eq!(first["mediumCount"], 1);
+    assert_eq!(first["duration"], 2000);
+    assert_eq!(first["statistics"]["totalTrackCount"], 2);
+    assert!(first.get("artist").is_none());
+    let first_id = first["id"].as_i64().unwrap();
+    let second_id = albums.body[1]["id"].as_i64().unwrap();
+
+    let got = send(&app, "GET", &format!("/api/v1/artist/{artist}"), None).await;
+    spec.check("get", "/api/v1/artist/{id}", got.status, &got.body);
+    assert_eq!(got.body["lastAlbum"]["title"], "Second");
+    assert!(got.body.get("nextAlbum").is_none(), "nothing announced");
+
+    let album = send(&app, "GET", &format!("/api/v1/album/{first_id}"), None).await;
+    spec.check("get", "/api/v1/album/{id}", album.status, &album.body);
+    assert_eq!(album.body["artist"]["id"], artist);
+
+    let monitored = send(
+        &app,
+        "PUT",
+        "/api/v1/album/monitor",
+        Some(json!({"albumIds": [second_id, 9999], "monitored": false})),
+    )
+    .await;
+    assert_eq!(monitored.status, StatusCode::ACCEPTED);
+    // The spec gives this no body; Lidarr's controller answers the albums.
+    assert_eq!(monitored.body.as_array().unwrap().len(), 1);
+    assert_eq!(monitored.body[0]["monitored"], false);
+    let got = send(&app, "GET", &format!("/api/v1/artist/{artist}"), None).await;
+    assert_eq!(
+        got.body["lastAlbum"]["title"], "First",
+        "only monitored albums count"
+    );
+
+    let mut edit = album.body.clone();
+    edit["anyReleaseOk"] = json!(false);
+    let edited = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/album/{first_id}"),
+        Some(edit),
+    )
+    .await;
+    assert_eq!(edited.status, StatusCode::ACCEPTED, "{}", edited.body);
+    spec.check("put", "/api/v1/album/{id}", edited.status, &edited.body);
+    assert_eq!(edited.body["anyReleaseOk"], false);
+
+    let one = send(&app, "GET", "/api/v1/album?foreignAlbumId=a1", None).await;
+    assert_eq!(one.body.as_array().unwrap().len(), 1);
+    let all = send(
+        &app,
+        "GET",
+        "/api/v1/album?foreignAlbumId=a1&includeAllArtistAlbums=true",
+        None,
+    )
+    .await;
+    assert_eq!(all.body.as_array().unwrap().len(), 2);
+
+    let found = send(&app, "GET", "/api/v1/album/lookup?term=Second", None).await;
+    spec.check("get", "/api/v1/album/lookup", found.status, &found.body);
+    assert_eq!(found.body[0]["id"], second_id, "the library's album");
+    assert_eq!(found.body[0]["artist"]["id"], artist);
+    assert_eq!(found.body[1]["id"], 0);
+    assert_eq!(found.body[1]["albumType"], "EP");
+    assert_eq!(found.body[1]["releaseDate"], "2010-02-03T00:00:00Z");
+    assert_eq!(found.body[1]["artist"]["artistName"], "Other Band");
+    assert_eq!(found.body[1]["artist"]["folder"], "Other Band");
+
+    let searched = send(&app, "GET", "/api/v1/search?term=Made%20Up%20Band", None).await;
+    spec.check("get", "/api/v1/search", searched.status, &searched.body);
+    assert_eq!(searched.body[0]["id"], 1);
+    assert_eq!(searched.body[0]["foreignId"], ARTIST);
+    assert_eq!(
+        searched.body[0]["artist"]["id"], artist,
+        "by score, the library's artist"
+    );
+    assert_eq!(searched.body[1]["id"], 2);
+    assert_eq!(searched.body[1]["album"]["title"], "Made Up Band Covers");
+
+    let deleted = send(&app, "DELETE", &format!("/api/v1/album/{first_id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    let again = send(&app, "DELETE", &format!("/api/v1/album/{first_id}"), None).await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+    let left = send(&app, "GET", "/api/v1/album", None).await;
+    assert_eq!(left.body.as_array().unwrap().len(), 1);
 }

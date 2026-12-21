@@ -4352,4 +4352,22 @@ owner's choices:
   picks on its daily schedule. The MusicBrainz client is in the
   server's state; tests give it a fake or none (503). `nextAlbum` and
   `lastAlbum` come with the album resources (19b4c).
+- **Albums and search in the API (19b4c)**: `/api/v1/album` lists
+  (all, an artist's, by ids, by MusicBrainz id with
+  `includeAllArtistAlbums`), reads (with the artist), edits
+  (monitoring, `anyReleaseOk`, which release is monitored), sets
+  monitoring in bulk (`/album/monitor`; the spec gives it no body,
+  Lidarr's controller answers the albums, as Denkeeper does) and
+  deletes (a refresh brings the album back while MusicBrainz lists it,
+  until the music lists' exclusions). Statistics are Lidarr's album
+  ones over the monitored release. The artist resource gains
+  `nextAlbum` and `lastAlbum` (monitored albums after today, and by
+  today). `album/lookup` and `/search` read MusicBrainz's release
+  group search, without releases (one request per album otherwise);
+  `/search` asks for artists and release groups and merges them by
+  MusicBrainz's score, an artist first on a tie, where Lidarr's own
+  metadata server answers one mixed search. Found albums and artists
+  already in the library come as the library's. `POST /album` (adding
+  an album with its artist) and `albumstudio` come with the Music
+  pages' needs.
 

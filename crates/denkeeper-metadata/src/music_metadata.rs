@@ -477,6 +477,110 @@ pub async fn search_artists(
     }
 }
 
+/// An album found by a search, without its releases (fetching them
+/// would cost a request each), with its first credited artist.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlbumHit {
+    pub album: MusicAlbum,
+    pub artist: Option<MusicArtist>,
+}
+
+fn album_hit(group: &MbReleaseGroup) -> AlbumHit {
+    AlbumHit {
+        album: map_album(group, Vec::new()),
+        artist: group
+            .artist_credit
+            .first()
+            .filter(|credit| !credit.artist.id.is_empty())
+            .map(|credit| map_artist(&credit.artist)),
+    }
+}
+
+/// Lidarr's `SearchForNewAlbum`: an id term looks the release group
+/// up, text searches MusicBrainz's release groups (best first).
+///
+/// # Errors
+/// The request's failure; an unknown id is no results.
+pub async fn search_albums(
+    client: &MusicBrainzClient,
+    term: &str,
+) -> Result<Vec<AlbumHit>, MusicBrainzError> {
+    match parse_artist_term(term) {
+        ArtistTerm::BadId => Ok(Vec::new()),
+        ArtistTerm::Id(id) => match client.release_group(&id).await {
+            Ok(group) => Ok(vec![album_hit(&group)]),
+            Err(MusicBrainzError::NotFound(_)) => Ok(Vec::new()),
+            Err(error) => Err(error),
+        },
+        ArtistTerm::Text(text) if text.is_empty() => Ok(Vec::new()),
+        ArtistTerm::Text(text) => Ok(client
+            .search_release_groups(&escape_query(&text))
+            .await?
+            .release_groups
+            .iter()
+            .map(album_hit)
+            .collect()),
+    }
+}
+
+/// One of `/api/v1/search`'s results.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SearchHit {
+    Artist(MusicArtist),
+    Album(AlbumHit),
+}
+
+/// Lidarr's `SearchForNewEntity`: an id is an artist's, else an
+/// album's; text searches artists and albums, merged by MusicBrainz's
+/// score (an artist first on a tie), where Lidarr's metadata server
+/// answers one mixed search.
+///
+/// # Errors
+/// A request's failure; an unknown id is no results.
+pub async fn search_all(
+    client: &MusicBrainzClient,
+    term: &str,
+) -> Result<Vec<SearchHit>, MusicBrainzError> {
+    match parse_artist_term(term) {
+        ArtistTerm::BadId => Ok(Vec::new()),
+        ArtistTerm::Id(id) => match client.artist(&id).await {
+            Ok(artist) => Ok(vec![SearchHit::Artist(map_artist(&artist))]),
+            Err(MusicBrainzError::NotFound(_)) => Ok(search_albums(client, &format!("mbid:{id}"))
+                .await?
+                .into_iter()
+                .map(SearchHit::Album)
+                .collect()),
+            Err(error) => Err(error),
+        },
+        ArtistTerm::Text(text) if text.is_empty() => Ok(Vec::new()),
+        ArtistTerm::Text(text) => {
+            let query = escape_query(&text);
+            let artists = client.search_artists(&query).await?.artists;
+            let groups = client.search_release_groups(&query).await?.release_groups;
+            let mut hits: Vec<(u32, usize, SearchHit)> = artists
+                .iter()
+                .map(|artist| {
+                    (
+                        artist.score.unwrap_or(0),
+                        0,
+                        SearchHit::Artist(map_artist(artist)),
+                    )
+                })
+                .chain(groups.iter().map(|group| {
+                    (
+                        group.score.unwrap_or(0),
+                        1,
+                        SearchHit::Album(album_hit(group)),
+                    )
+                }))
+                .collect();
+            // Stable: each source keeps its own order within a score.
+            hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            Ok(hits.into_iter().map(|(_, _, hit)| hit).collect())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

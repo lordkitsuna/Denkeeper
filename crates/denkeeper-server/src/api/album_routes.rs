@@ -1,0 +1,494 @@
+//! Lidarr's `/api/v1/album` and `/api/v1/search` (D177): library
+//! albums listed, read, edited, monitored and deleted; albums and
+//! artists found on MusicBrainz. Ported from Lidarr's `AlbumController`,
+//! `AlbumControllerWithSignalR`, `AlbumLookupController`,
+//! `SearchController`, `AlbumResource` and `AlbumReleaseResource`
+//! (GPLv3, Copyright Team Lidarr).
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use denkeeper_db::music::{self, AlbumEdit, AlbumSelection, AlbumView, ArtistView, ReleaseView};
+use denkeeper_metadata::{AlbumHit, MusicAlbum, SearchHit, search_albums, search_all};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::api::api_error::ApiError;
+use crate::api::api_state::ApiState;
+use crate::api::artist_routes::{
+    ArtistContext, lookup_resource, musicbrainz, resource as artist_json,
+};
+use crate::api::query::Query;
+use crate::api::series_edit::read_body;
+
+/// Null fields left out, as Lidarr writes them.
+fn without_nulls(mut resource: Value) -> Value {
+    if let Some(object) = resource.as_object_mut() {
+        object.retain(|_, value| !value.is_null());
+    }
+    resource
+}
+
+fn release_date(date: Option<chrono::NaiveDate>) -> Value {
+    date.map_or(Value::Null, |date| {
+        json!(format!("{}T00:00:00Z", date.format("%Y-%m-%d")))
+    })
+}
+
+/// Lidarr's release `Format`: the media's formats in medium order, each
+/// once, `2xCD` when repeated.
+fn release_format(media: &Value) -> String {
+    let mut media: Vec<(i64, String)> = media
+        .as_array()
+        .map(|media| {
+            media
+                .iter()
+                .map(|medium| {
+                    (
+                        medium["mediumNumber"].as_i64().unwrap_or(0),
+                        medium["mediumFormat"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    media.sort_by_key(|(number, _)| *number);
+    let mut groups: Vec<(String, usize)> = Vec::new();
+    for (_, format) in media {
+        match groups.iter_mut().find(|(known, _)| *known == format) {
+            Some((_, count)) => *count += 1,
+            None => groups.push((format, 1)),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(format, count)| {
+            if count == 1 {
+                format
+            } else {
+                format!("{count}x{format}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `MediumCount`: the media numbered above zero.
+fn medium_count(media: &Value) -> usize {
+    media.as_array().map_or(0, |media| {
+        media
+            .iter()
+            .filter(|medium| medium["mediumNumber"].as_i64().unwrap_or(0) > 0)
+            .count()
+    })
+}
+
+fn release_resource(release: &ReleaseView) -> Value {
+    json!({
+        "id": release.id,
+        "albumId": release.album_id,
+        "foreignReleaseId": release.foreign_release_id,
+        "title": release.title,
+        "status": release.status,
+        "duration": release.duration,
+        "trackCount": release.track_count,
+        "media": release.media,
+        "mediumCount": medium_count(&release.media),
+        "disambiguation": release.disambiguation,
+        "country": release.countries,
+        "label": release.labels,
+        "format": release_format(&release.media),
+        "monitored": release.monitored,
+    })
+}
+
+/// A library album as Lidarr's `AlbumResource`, with its statistics
+/// when the list or item reads them; the artist is the caller's.
+pub(crate) fn album_resource(album: &AlbumView, statistics: bool) -> Value {
+    let selected = album.releases.iter().find(|release| release.monitored);
+    let media = selected.map_or_else(|| json!([]), |release| release.media.clone());
+    let mut resource = without_nulls(json!({
+        "id": album.id,
+        "title": album.title,
+        "disambiguation": album.disambiguation,
+        "artistId": album.artist_id,
+        "foreignAlbumId": album.foreign_album_id,
+        "monitored": album.monitored,
+        "anyReleaseOk": album.any_release_ok,
+        "profileId": album.profile_id,
+        "duration": selected.map_or(0, |release| release.duration),
+        "albumType": album.album_type,
+        "secondaryTypes": album.secondary_types,
+        "mediumCount": medium_count(&media),
+        "ratings": {"votes": 0, "value": 0.0},
+        "releaseDate": release_date(album.release_date),
+        "releases": album.releases.iter().map(release_resource).collect::<Vec<_>>(),
+        "genres": [],
+        "media": media,
+        "images": [],
+        "links": [],
+    }));
+    if statistics {
+        resource["statistics"] = json!({
+            "trackFileCount": 0,
+            "trackCount": album.track_count,
+            "totalTrackCount": album.total_track_count,
+            "sizeOnDisk": 0,
+            // Track files over track count; no files yet.
+            "percentOfTracks": 0.0,
+        });
+    }
+    resource
+}
+
+/// An album MusicBrainz found that isn't in the library: a new album's
+/// resource, without releases (a search doesn't fetch them).
+fn new_album_resource(album: &MusicAlbum) -> Value {
+    without_nulls(json!({
+        "id": 0,
+        "title": album.title,
+        "disambiguation": album.disambiguation,
+        "artistId": 0,
+        "foreignAlbumId": album.foreign_album_id,
+        "monitored": false,
+        "anyReleaseOk": true,
+        "profileId": 0,
+        "duration": 0,
+        "albumType": album.album_type,
+        "secondaryTypes": album.secondary_types,
+        "mediumCount": 0,
+        "ratings": {"votes": 0, "value": 0.0},
+        "releaseDate": release_date(album.release_date),
+        "releases": [],
+        "genres": [],
+        "media": [],
+        "images": [],
+        "links": [],
+    }))
+}
+
+/// What lookups and searches read of the library to show what's
+/// already in it.
+struct Library {
+    context: ArtistContext,
+    artists: Vec<ArtistView>,
+    albums: Vec<AlbumView>,
+}
+
+impl Library {
+    async fn load(api: &ApiState) -> Result<Self, ApiError> {
+        Ok(Self {
+            context: ArtistContext::load(api).await?,
+            artists: music::artist_views(&api.pool, None).await?,
+            albums: music::album_views(&api.pool, &AlbumSelection::default()).await?,
+        })
+    }
+
+    fn artist(&self, foreign_artist_id: &str) -> Option<Value> {
+        self.artists
+            .iter()
+            .find(|artist| artist.foreign_artist_id == foreign_artist_id)
+            .map(|artist| artist_json(artist, &self.context))
+    }
+
+    fn artist_by_id(&self, id: i32) -> Option<Value> {
+        self.artists
+            .iter()
+            .find(|artist| artist.id == id)
+            .map(|artist| artist_json(artist, &self.context))
+    }
+
+    /// The library's album with its artist, or the found one with its
+    /// first credited artist.
+    fn album(&self, hit: &AlbumHit) -> Value {
+        if let Some(album) = self
+            .albums
+            .iter()
+            .find(|album| album.foreign_album_id == hit.album.foreign_album_id)
+        {
+            let mut resource = album_resource(album, true);
+            if let Some(artist) = self.artist_by_id(album.artist_id) {
+                resource["artist"] = artist;
+            }
+            return resource;
+        }
+        let mut resource = new_album_resource(&hit.album);
+        if let Some(artist) = &hit.artist {
+            resource["artist"] = self
+                .artist(&artist.foreign_artist_id)
+                .unwrap_or_else(|| lookup_resource(artist));
+        }
+        resource
+    }
+}
+
+fn search_failed(error: impl std::fmt::Display) -> ApiError {
+    ApiError::Unavailable(format!("MusicBrainz search failed: {error}"))
+}
+
+/// `GET /api/v1/album`: every library album, an artist's, one by its
+/// MusicBrainz id (or all its artist's with `includeAllArtistAlbums`)
+/// or those with `albumIds`; with statistics, without the artist.
+pub async fn list(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let artist_id = query.int("artistId")?;
+    let album_ids = query.ints("albumIds")?;
+    let foreign = query
+        .text("foreignAlbumId")
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_lowercase);
+    let selection = if let Some(artist_id) = artist_id {
+        AlbumSelection {
+            artist_id: Some(artist_id),
+            ..AlbumSelection::default()
+        }
+    } else if let Some(foreign) = foreign {
+        let found = music::album_views(
+            &api.pool,
+            &AlbumSelection {
+                foreign_album_id: Some(foreign),
+                ..AlbumSelection::default()
+            },
+        )
+        .await?;
+        let Some(album) = found.first() else {
+            return Ok(Json(Vec::new()));
+        };
+        if !query.bool("includeAllArtistAlbums", false)? {
+            return Ok(Json(vec![album_resource(album, true)]));
+        }
+        AlbumSelection {
+            artist_id: Some(album.artist_id),
+            ..AlbumSelection::default()
+        }
+    } else if album_ids.is_empty() {
+        AlbumSelection::default()
+    } else {
+        AlbumSelection {
+            album_ids: Some(album_ids),
+            ..AlbumSelection::default()
+        }
+    };
+    Ok(Json(
+        music::album_views(&api.pool, &selection)
+            .await?
+            .iter()
+            .map(|album| album_resource(album, true))
+            .collect(),
+    ))
+}
+
+async fn album_with_artist(api: &ApiState, id: i32) -> Result<Value, ApiError> {
+    let album = music::album_views(
+        &api.pool,
+        &AlbumSelection {
+            album_ids: Some(vec![id]),
+            ..AlbumSelection::default()
+        },
+    )
+    .await?
+    .pop()
+    .ok_or(ApiError::NotFound)?;
+    let mut resource = album_resource(&album, true);
+    let context = ArtistContext::load(api).await?;
+    if let Some(artist) = music::artist_views(&api.pool, Some(album.artist_id))
+        .await?
+        .first()
+    {
+        resource["artist"] = artist_json(artist, &context);
+    }
+    Ok(resource)
+}
+
+/// `GET /api/v1/album/{id}`: the album with its artist.
+pub async fn get(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<Value>, ApiError> {
+    Ok(Json(album_with_artist(&api, id).await?))
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ReleaseRequest {
+    id: i32,
+    monitored: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct AlbumRequest {
+    monitored: Option<bool>,
+    any_release_ok: Option<bool>,
+    releases: Option<Vec<ReleaseRequest>>,
+}
+
+/// `PUT /api/v1/album/{id}`: 202 with the album. Lidarr's `ToModel`
+/// takes the album's monitoring, `anyReleaseOk` and which release is
+/// monitored.
+pub async fn update(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let request: AlbumRequest = read_body(&headers, &body, "album")?;
+    let current = music::album_views(
+        &api.pool,
+        &AlbumSelection {
+            album_ids: Some(vec![id]),
+            ..AlbumSelection::default()
+        },
+    )
+    .await?
+    .pop()
+    .ok_or(ApiError::NotFound)?;
+    let edit = AlbumEdit {
+        monitored: request.monitored.unwrap_or(current.monitored),
+        any_release_ok: request.any_release_ok.unwrap_or(current.any_release_ok),
+        monitored_release: request
+            .releases
+            .as_deref()
+            .and_then(|releases| releases.iter().find(|release| release.monitored))
+            .map(|release| release.id),
+    };
+    if !music::update_album(&api.pool, id, &edit).await? {
+        return Err(ApiError::NotFound);
+    }
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(album_with_artist(&api, id).await?),
+    )
+        .into_response())
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct MonitorRequest {
+    album_ids: Vec<i32>,
+    monitored: bool,
+}
+
+/// `PUT /api/v1/album/monitor`: 202 with the albums.
+pub async fn monitor(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let request: MonitorRequest = read_body(&headers, &body, "albums")?;
+    let ids = music::set_album_monitoring(&api.pool, &request.album_ids, request.monitored).await?;
+    let albums = if ids.is_empty() {
+        Vec::new()
+    } else {
+        music::album_views(
+            &api.pool,
+            &AlbumSelection {
+                album_ids: Some(ids),
+                ..AlbumSelection::default()
+            },
+        )
+        .await?
+    };
+    let resources: Vec<Value> = albums
+        .iter()
+        .map(|album| album_resource(album, true))
+        .collect();
+    Ok((StatusCode::ACCEPTED, Json(resources)).into_response())
+}
+
+/// `DELETE /api/v1/album/{id}`: 200; 404 for an unknown album, as
+/// upstream's `GetAlbum`. With no track files yet `deleteFiles` has
+/// nothing to delete; `addImportListExclusion` comes with the music
+/// lists.
+pub async fn delete(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    RawQuery(raw): RawQuery,
+) -> Result<StatusCode, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    query.bool("deleteFiles", false)?;
+    query.bool("addImportListExclusion", false)?;
+    if music::delete_album(&api.pool, id).await? {
+        tracing::info!(album_id = id, "album deleted");
+        Ok(StatusCode::OK)
+    } else {
+        Err(ApiError::NotFound)
+    }
+}
+
+/// `GET /api/v1/album/lookup?term=`: MusicBrainz's albums with their
+/// artists; the library's own resource for those already added.
+pub async fn lookup(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let term = query.text("term").unwrap_or_default();
+    let found = search_albums(musicbrainz(&api)?, term)
+        .await
+        .map_err(search_failed)?;
+    let library = Library::load(&api).await?;
+    Ok(Json(found.iter().map(|hit| library.album(hit)).collect()))
+}
+
+/// `GET /api/v1/search?term=`: artists and albums, numbered from 1, as
+/// Lidarr's `SearchController`.
+pub async fn search(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let term = query.text("term").unwrap_or_default();
+    let found = search_all(musicbrainz(&api)?, term)
+        .await
+        .map_err(search_failed)?;
+    let library = Library::load(&api).await?;
+    Ok(Json(
+        found
+            .iter()
+            .zip(1..)
+            .map(|(hit, id)| match hit {
+                SearchHit::Artist(artist) => json!({
+                    "id": id,
+                    "foreignId": artist.foreign_artist_id,
+                    "artist": library
+                        .artist(&artist.foreign_artist_id)
+                        .unwrap_or_else(|| lookup_resource(artist)),
+                }),
+                SearchHit::Album(hit) => json!({
+                    "id": id,
+                    "foreignId": hit.album.foreign_album_id,
+                    "album": library.album(hit),
+                }),
+            })
+            .collect(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn release_formats_count_repeated_media() {
+        let media = json!([
+            {"mediumNumber": 3, "mediumFormat": "DVD-Video"},
+            {"mediumNumber": 1, "mediumFormat": "CD"},
+            {"mediumNumber": 2, "mediumFormat": "CD"},
+        ]);
+        assert_eq!(release_format(&media), "2xCD, DVD-Video");
+        assert_eq!(medium_count(&media), 3);
+        assert_eq!(release_format(&json!([])), "");
+    }
+}

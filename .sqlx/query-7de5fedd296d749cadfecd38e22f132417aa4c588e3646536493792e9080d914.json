@@ -1,0 +1,160 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, album_id, foreign_release_id, title, status, duration, track_count, media,\n               disambiguation, countries, labels, monitored\n        FROM album_releases WHERE album_id = ANY($1) ORDER BY album_id, id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "album_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "album_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "foreign_release_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "foreign_release_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "duration",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "duration"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "track_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "track_count"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "media",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "media"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "disambiguation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "disambiguation"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "countries",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "countries"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "labels",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "labels"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "monitored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "monitored"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7de5fedd296d749cadfecd38e22f132417aa4c588e3646536493792e9080d914"
+}

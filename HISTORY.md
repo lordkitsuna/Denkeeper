@@ -2371,3 +2371,13 @@ on the scheduler) and the add options applied after the first refresh
 monitoring options, paths and refresh rule; `api_v1`'s artist test
 against the fake MusicBrainz.
 
+## 2026-12-21: 19b4c, albums and search in the API
+D177. `/api/v1/album`: list (artist, ids, MusicBrainz id), get with the
+artist, edit (monitoring, `anyReleaseOk`, the monitored release), bulk
+monitoring, delete; `album/lookup` and `/api/v1/search` on
+MusicBrainz's release group and artist searches. The artist resource
+gains `nextAlbum` and `lastAlbum`. `denkeeper-db`: `music_album.rs`;
+`denkeeper-metadata`: release group lookup and search, `search_albums`,
+`search_all`. Tests: release formats; `api_v1`'s album test against the
+fake MusicBrainz.
+

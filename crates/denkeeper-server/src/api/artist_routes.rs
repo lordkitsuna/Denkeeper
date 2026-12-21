@@ -4,6 +4,8 @@
 //! `ArtistLookupController` and `ArtistResource` (GPLv3, Copyright Team
 //! Lidarr).
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
@@ -12,13 +14,14 @@ use axum::response::{IntoResponse, Response};
 use chrono::SecondsFormat;
 use denkeeper_db::commands::{Priority, Trigger};
 use denkeeper_db::library;
-use denkeeper_db::music::{self, ArtistEdit, ArtistView};
+use denkeeper_db::music::{self, AlbumSelection, AlbumView, ArtistEdit, ArtistView};
 use denkeeper_metadata::musicbrainz::mb_client::{MusicBrainzClient, MusicBrainzError};
 use denkeeper_metadata::{MusicArtist, search_artists};
 use denkeeper_parser::music_title::{clean_artist_name, normalize_artist_title};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::api::album_routes::album_resource;
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::query::Query;
@@ -46,13 +49,13 @@ struct ArtistRequest {
     add_options: Option<Value>,
 }
 
-fn musicbrainz(api: &ApiState) -> Result<&MusicBrainzClient, ApiError> {
+pub(crate) fn musicbrainz(api: &ApiState) -> Result<&MusicBrainzClient, ApiError> {
     api.musicbrainz
         .as_deref()
         .ok_or_else(|| ApiError::Unavailable("MusicBrainz client not set up".to_owned()))
 }
 
-fn timestamp(time: chrono::DateTime<chrono::Utc>) -> String {
+pub(crate) fn timestamp(time: chrono::DateTime<chrono::Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
@@ -74,8 +77,54 @@ fn ratings(rating: Option<f32>, votes: i32) -> Value {
     json!({"votes": votes, "value": rating.unwrap_or(0.0)})
 }
 
+/// What artist resources read beside the artist: the music root
+/// folders and each artist's next and last albums.
+pub(crate) struct ArtistContext {
+    roots: Vec<String>,
+    next: HashMap<i32, AlbumView>,
+    last: HashMap<i32, AlbumView>,
+}
+
+impl ArtistContext {
+    pub(crate) async fn load(api: &ApiState) -> Result<Self, ApiError> {
+        let roots = music_roots(api).await?;
+        let picks = music::next_and_last_albums(&api.pool).await?;
+        let ids: Vec<i32> = picks
+            .iter()
+            .flat_map(|pick| [pick.next, pick.last])
+            .flatten()
+            .collect();
+        let albums = if ids.is_empty() {
+            Vec::new()
+        } else {
+            music::album_views(
+                &api.pool,
+                &AlbumSelection {
+                    album_ids: Some(ids),
+                    ..AlbumSelection::default()
+                },
+            )
+            .await?
+        };
+        let find =
+            |id: Option<i32>| id.and_then(|id| albums.iter().find(|album| album.id == id).cloned());
+        let mut next = HashMap::new();
+        let mut last = HashMap::new();
+        for pick in &picks {
+            if let Some(album) = find(pick.next) {
+                next.insert(pick.artist_id, album);
+            }
+            if let Some(album) = find(pick.last) {
+                last.insert(pick.artist_id, album);
+            }
+        }
+        Ok(Self { roots, next, last })
+    }
+}
+
 /// A library artist as Lidarr's `ArtistResource`; null fields left out.
-fn resource(artist: &ArtistView, roots: &[String]) -> Value {
+pub(crate) fn resource(artist: &ArtistView, context: &ArtistContext) -> Value {
+    let roots = &context.roots;
     let mut resource = json!({
         "id": artist.id,
         "status": artist.status,
@@ -117,12 +166,20 @@ fn resource(artist: &ArtistView, roots: &[String]) -> Value {
     if let Some(options) = &artist.add_options {
         resource["addOptions"] = options.clone();
     }
+    // Lidarr's `LinkNextPreviousAlbums`: the album without its artist
+    // or statistics.
+    if let Some(album) = context.next.get(&artist.id) {
+        resource["nextAlbum"] = album_resource(album, false);
+    }
+    if let Some(album) = context.last.get(&artist.id) {
+        resource["lastAlbum"] = album_resource(album, false);
+    }
     resource
 }
 
 /// A MusicBrainz artist not in the library, as Lidarr's lookup shows it:
 /// a new `Artist`'s resource with the folder it would get.
-fn lookup_resource(artist: &MusicArtist) -> Value {
+pub(crate) fn lookup_resource(artist: &MusicArtist) -> Value {
     let mut resource = json!({
         "id": 0,
         "status": if artist.ended { "ended" } else { "continuing" },
@@ -161,12 +218,12 @@ async fn music_roots(api: &ApiState) -> Result<Vec<String>, ApiError> {
         .collect())
 }
 
-async fn artist_resource(api: &ApiState, id: i32) -> Result<Value, ApiError> {
-    let roots = music_roots(api).await?;
+pub(crate) async fn artist_resource(api: &ApiState, id: i32) -> Result<Value, ApiError> {
+    let context = ArtistContext::load(api).await?;
     music::artist_views(&api.pool, Some(id))
         .await?
         .first()
-        .map(|artist| resource(artist, &roots))
+        .map(|artist| resource(artist, &context))
         .ok_or(ApiError::NotFound)
 }
 
@@ -176,7 +233,7 @@ pub async fn list(
     RawQuery(raw): RawQuery,
 ) -> Result<Json<Vec<Value>>, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let roots = music_roots(&api).await?;
+    let context = ArtistContext::load(&api).await?;
     let only = match query.text("mbId").map(str::trim) {
         Some(mbid) if !mbid.is_empty() => {
             match music::artist_id_by_foreign(&api.pool, &mbid.to_lowercase()).await? {
@@ -190,7 +247,7 @@ pub async fn list(
         music::artist_views(&api.pool, only)
             .await?
             .iter()
-            .map(|artist| resource(artist, &roots))
+            .map(|artist| resource(artist, &context))
             .collect(),
     ))
 }
@@ -214,7 +271,7 @@ pub async fn lookup(
     let found = search_artists(musicbrainz(&api)?, term)
         .await
         .map_err(|error| ApiError::Unavailable(format!("MusicBrainz search failed: {error}")))?;
-    let roots = music_roots(&api).await?;
+    let context = ArtistContext::load(&api).await?;
     let library = music::artist_views(&api.pool, None).await?;
     Ok(Json(
         found
@@ -223,7 +280,10 @@ pub async fn lookup(
                 library
                     .iter()
                     .find(|known| known.foreign_artist_id == artist.foreign_artist_id)
-                    .map_or_else(|| lookup_resource(artist), |known| resource(known, &roots))
+                    .map_or_else(
+                        || lookup_resource(artist),
+                        |known| resource(known, &context),
+                    )
             })
             .collect(),
     ))

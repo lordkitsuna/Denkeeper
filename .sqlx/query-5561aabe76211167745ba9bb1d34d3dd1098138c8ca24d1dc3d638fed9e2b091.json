@@ -1,0 +1,164 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT al.id, a.id AS artist_id, al.foreign_album_id, al.title, al.disambiguation,\n               al.release_date, al.album_type, al.secondary_types, al.monitored,\n               al.any_release_ok, a.quality_profile_id AS profile_id,\n               CASE WHEN al.monitored AND al.release_date <= current_date\n                    THEN stats.total ELSE 0 END AS \"track_count!\",\n               stats.total AS \"total_track_count!\"\n        FROM albums al JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id\n        CROSS JOIN LATERAL (\n            SELECT count(*) AS total FROM album_releases r\n            JOIN tracks t ON t.album_release_id = r.id\n            WHERE r.album_id = al.id AND r.monitored\n        ) stats\n        WHERE ($1::int4 IS NULL OR a.id = $1)\n          AND ($2::int4[] IS NULL OR al.id = ANY($2))\n          AND ($3::text IS NULL OR al.foreign_album_id = $3)\n        ORDER BY al.release_date NULLS FIRST, al.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "artist_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "foreign_album_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "foreign_album_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "disambiguation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "disambiguation"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "release_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "release_date"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "album_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "album_type"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "secondary_types",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "secondary_types"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "monitored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "monitored"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "any_release_ok",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "any_release_ok"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "profile_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "quality_profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "track_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "total_track_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "5561aabe76211167745ba9bb1d34d3dd1098138c8ca24d1dc3d638fed9e2b091"
+}

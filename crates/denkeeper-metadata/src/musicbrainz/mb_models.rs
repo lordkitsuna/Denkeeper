@@ -89,6 +89,15 @@ pub struct MbReleaseGroup {
     /// `YYYY`, `YYYY-MM` or `YYYY-MM-DD`; empty when unknown.
     pub first_release_date: String,
     pub artist_credit: Vec<MbArtistCredit>,
+    /// A search hit's score, 0 to 100.
+    pub score: Option<u32>,
+}
+
+/// `GET /release-group?query=`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct MbReleaseGroupSearch {
+    pub release_groups: Vec<MbReleaseGroup>,
 }
 
 /// `GET /release?release-group=`: one page.
