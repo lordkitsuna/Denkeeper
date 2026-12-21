@@ -3195,7 +3195,10 @@ async fn movie_collections_are_kept_refreshed_and_edited(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(queued, 1);
+    assert_eq!(
+        queued, 2,
+        "one when kept monitored (D158), one by the bulk edit"
+    );
 
     // RefreshCollections: TMDB's changes replace what was kept.
     let mut changed = collection.clone();
@@ -3238,6 +3241,166 @@ async fn movie_collections_are_kept_refreshed_and_edited(pool: PgPool) {
     assert_eq!(
         send(&app, "GET", "/api/v3/collection", None).await.body,
         json!([])
+    );
+}
+
+/// A monitored collection adds its movies in cinemas or released that the
+/// library lacks, with its own settings (D158).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn monitored_collections_add_their_missing_movies(pool: PgPool) {
+    // Movie ids no other test's covers use: the covers folder is shared.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 86000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_server::media_cover::use_root(tempfile::tempdir().unwrap().keep());
+    let tmdb = FakeTmdb::start().await;
+    tmdb.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let mut sequel = movie_details();
+    sequel["id"] = json!(920_010);
+    sequel["imdb_id"] = json!("tt9100011");
+    sequel["title"] = json!("Possible Heist 2");
+    sequel["original_title"] = json!("Possible Heist 2");
+    sequel["release_date"] = json!("2023-06-01");
+    sequel["release_dates"] = json!({"results": []});
+    tmdb.serve("/movie/920010", sequel);
+    tmdb.serve(
+        "/collection/920001",
+        json!({
+            "id": 920_001, "name": "Possible Heist Collection",
+            "parts": [
+                {"id": MOVIE, "title": "Possible Heist", "release_date": "2021-03-05"},
+                {"id": 920_010, "title": "Possible Heist 2", "release_date": "2023-06-01"},
+                {"id": 920_011, "title": "Possible Heist 3", "release_date": ""}
+            ]
+        }),
+    );
+    let client = tmdb_client(&tmdb);
+    let app = app(pool.clone(), Some(client.clone()));
+    let registry = denkeeper_server::commands::registry(pool.clone(), Some(client), None);
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    let tag = send(
+        &app,
+        "POST",
+        "/api/v3/tag",
+        Some(json!({"label": "heists"})),
+    )
+    .await;
+    let tag_id = tag.body["id"].as_i64().unwrap();
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "qualityProfileId": 4, "rootFolderPath": movies_path,
+                    "tags": [tag_id], "addOptions": {"monitor": "movieAndCollection"}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let movie_id = added.body["id"].as_i64().unwrap();
+    registry
+        .get("RefreshMovie")
+        .unwrap()
+        .start(command("RefreshMovie", json!({"movieIds": [movie_id]})))
+        .await
+        .unwrap();
+
+    // Kept monitored, it queues its own sync.
+    let collection = send(&app, "GET", "/api/v3/collection", None).await;
+    let id = collection.body[0]["id"].as_i64().unwrap();
+    assert_eq!(collection.body[0]["monitored"], true);
+    let queued: Vec<Value> =
+        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'RefreshCollections'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(queued, vec![json!({"collectionIds": [id]})]);
+
+    // The sync adds the released sequel, not the announced third.
+    let sync = || {
+        registry.get("RefreshCollections").unwrap().start(command(
+            "RefreshCollections",
+            json!({"collectionIds": [id]}),
+        ))
+    };
+    assert_eq!(
+        sync().await.unwrap().as_deref(),
+        Some("Refreshed 1 collections, added 1 movies")
+    );
+    let library = send(&app, "GET", "/api/v3/movie", None).await;
+    assert_eq!(library.body.as_array().unwrap().len(), 2);
+    let new = library
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|movie| movie["tmdbId"] == 920_010)
+        .unwrap();
+    assert_eq!(new["title"], "Possible Heist 2");
+    assert_eq!(
+        new["path"],
+        format!("{movies_path}/Possible Heist 2 (2023)")
+    );
+    assert_eq!(new["monitored"], true);
+    assert_eq!(new["qualityProfileId"], 4);
+    assert_eq!(new["minimumAvailability"], "released");
+    assert_eq!(new["tags"], json!([tag_id]));
+    let new_id = new["id"].as_i64().unwrap();
+    let options: Value =
+        sqlx::query_scalar("SELECT add_options FROM movies WHERE tmdb_id = 920010")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(options["addMethod"], "collection");
+    assert_eq!(options["searchForMovie"], false);
+    let refreshes: Vec<Value> = sqlx::query_scalar(
+        "SELECT body FROM commands WHERE name = 'RefreshMovie' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        refreshes,
+        vec![json!({"movieIds": [new_id], "isNewMovie": true})]
+    );
+    let kept = send(&app, "GET", &format!("/api/v3/collection/{id}"), None).await;
+    assert_eq!(kept.body["missingMovies"], 1, "the announced third");
+
+    // Nothing left to add; an unmonitored collection adds nothing.
+    assert_eq!(
+        sync().await.unwrap().as_deref(),
+        Some("Refreshed 1 collections, added 0 movies")
+    );
+    let unmonitored = send(
+        &app,
+        "PUT",
+        &format!("/api/v3/collection/{id}"),
+        Some(json!({"monitored": false})),
+    )
+    .await;
+    assert_eq!(unmonitored.status, StatusCode::ACCEPTED);
+    send(&app, "DELETE", &format!("/api/v3/movie/{new_id}"), None).await;
+    assert_eq!(
+        sync().await.unwrap().as_deref(),
+        Some("Refreshed 1 collections, added 0 movies")
+    );
+    assert_eq!(
+        send(&app, "GET", "/api/v3/movie", None)
+            .await
+            .body
+            .as_array()
+            .unwrap()
+            .len(),
+        1
     );
 }
 

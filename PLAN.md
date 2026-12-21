@@ -1074,9 +1074,10 @@ its own PR, in this order:
   - 17i4a (D157): collections kept as movies refresh,
     `RefreshCollections` from TMDB (daily, 15 days per collection),
     `/api/v3/collection` reads and edits.
-  - 17i4b: monitored collections adding their missing movies (Radarr's
-    `SyncCollectionMovies`, through a shared add path), queued after a
-    monitored collection is kept, and a Collections page.
+  - 17i4b (D158): monitored collections adding their missing movies
+    (Radarr's `SyncCollectionMovies`, through the add path the API
+    shares), queued after a monitored collection is kept, and Movies >
+    Collections.
   - 17i5 and on: import lists and exclusions (with the collections'
     `isExcluded`), connection events for movies, health, what the two
     APIs share (logs, backups, system), and the movies on the Calendar

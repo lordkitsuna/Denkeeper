@@ -2021,3 +2021,13 @@ options in any case; an API test keeping a collection with the movie's
 add choices, reading, editing and bulk editing it, refreshing it from
 TMDB, removing it when TMDB drops it and with its last movie.
 
+## 2026-12-21: 17i4b, monitored collections add their movies
+D158. denkeeper-server: `movie_adding.rs` (the add path `POST
+/api/v3/movie` and the sync share), `sync_collection_movies` in
+`movie_collections.rs`, run by `RefreshCollections` and queued when a
+monitored collection is kept; `ui/movie_collection_page.rs` with
+`movie_collections.html` and `movie_collection_edit.html` (Movies >
+Collections: the list, an edit, a refresh). Tests: an API test adding a
+collection's released sequel with its settings, not the announced one,
+and nothing when unmonitored; a UI test listing, editing and refreshing.
+

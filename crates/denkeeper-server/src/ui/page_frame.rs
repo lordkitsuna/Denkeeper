@@ -30,6 +30,7 @@ const NAV: &[NavSection] = &[
         children: &[
             ("Add New", "/movies/add"),
             ("Manual Import", "/movies/import"),
+            ("Collections", "/movies/collections"),
         ],
     },
     NavSection {

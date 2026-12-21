@@ -13,9 +13,9 @@ use denkeeper_api::{
 };
 use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::library;
-use denkeeper_db::movies::{self, MovieFileRow, MovieMetadata, MovieRow, NewMovie};
+use denkeeper_db::movies::{self, MovieFileRow, MovieRow};
 use denkeeper_metadata::MovieCandidate;
-use denkeeper_organizer::movie_file_name_builder::{MovieNamingConfig, NamingMovie, movie_folder};
+use denkeeper_organizer::movie_file_name_builder::MovieNamingConfig;
 use denkeeper_parser::language::{IsoLanguage, Language};
 use serde_json::{Value, json};
 
@@ -27,6 +27,9 @@ use crate::api::query::Query;
 use crate::api::series_add::{Failures, blank, text_value};
 use crate::api::series_edit::read_body;
 use crate::disk;
+use crate::movie_adding::{
+    self, MovieAddChoices, MovieAddError, MovieFolder, folder_name, movie_path_failure,
+};
 
 const ALREADY_ADDED: &str = "This movie has already been added";
 
@@ -302,29 +305,6 @@ fn is_available(
     from.is_some_and(|from| now >= from)
 }
 
-/// What naming reads of a movie's metadata.
-pub(crate) fn naming_movie(meta: &MovieMetadata) -> NamingMovie {
-    NamingMovie {
-        title: meta.title.clone(),
-        original_title: meta.original_title.clone(),
-        year: meta.year,
-        imdb_id: meta.imdb_id.clone(),
-        tmdb_id: meta.tmdb_id.into(),
-        certification: meta.certification.clone(),
-        collection_title: meta.collection_title.clone(),
-        translations: meta
-            .translations
-            .iter()
-            .map(|translation| (translation.language_id, translation.title.clone()))
-            .collect(),
-    }
-}
-
-/// Radarr's `GetMovieFolder`: the movie folder format's name.
-fn folder_name(config: &MovieNamingConfig, meta: &MovieMetadata) -> String {
-    movie_folder(config, &naming_movie(meta))
-}
-
 pub(crate) async fn resources(
     api: &ApiState,
     rows: &[MovieRow],
@@ -467,48 +447,6 @@ pub async fn lookup_imdb(
         .ok_or(ApiError::NotFound)
 }
 
-/// Upstream's path rules for a movie folder, across both libraries' root
-/// folders: valid, not a root folder, not another movie's, not above one,
-/// not a system folder.
-fn movie_path_failure(
-    raw: &str,
-    roots: &[String],
-    movie_paths: &[String],
-) -> Option<(&'static str, String)> {
-    if !disk::is_valid_path(raw) {
-        return Some(("PathValidator", format!("Invalid Path: '{raw}'")));
-    }
-    let path = disk::clean_path(raw);
-    if roots.contains(&path) {
-        return Some((
-            "RootFolderValidator",
-            format!("Path '{path}' is already configured as a root folder"),
-        ));
-    }
-    if movie_paths.contains(&path) {
-        return Some((
-            "MoviePathValidator",
-            format!("Path '{path}' is already configured for another movie"),
-        ));
-    }
-    if movie_paths
-        .iter()
-        .any(|existing| disk::is_parent_path(&path, existing))
-    {
-        return Some((
-            "MovieAncestorValidator",
-            format!("Path '{path}' is an ancestor of an existing movie"),
-        ));
-    }
-    if let Some((relation, folder)) = disk::system_folder(&path) {
-        return Some((
-            "SystemFolderValidator",
-            format!("Path '{path}' is {relation} system folder {folder}"),
-        ));
-    }
-    None
-}
-
 async fn all_roots(api: &ApiState) -> Result<(Vec<library::RootFolder>, Vec<String>), ApiError> {
     let movie_roots = library::movie_root_folders(&api.pool).await?;
     let mut roots: Vec<String> = movie_roots.iter().map(|root| root.path.clone()).collect();
@@ -604,53 +542,6 @@ pub async fn create(
         );
     }
     failures.into_result()?;
-    if movies::movie_by_tmdb_id(&api.pool, tmdb_id)
-        .await?
-        .is_some()
-    {
-        return Err(ApiError::Validation(vec![
-            denkeeper_api::ValidationFailure::rule(
-                "TmdbId",
-                "MovieExistsValidator",
-                ALREADY_ADDED.to_owned(),
-                json!(tmdb_id),
-            ),
-        ]));
-    }
-    let details = match tmdb(&api)?.movie_details(i64::from(tmdb_id)).await {
-        Ok(details) => details,
-        Err(denkeeper_metadata::tmdb::TmdbError::NotFound(_)) => {
-            return Err(ApiError::BadRequest(format!(
-                "A movie with this ID was not found ({tmdb_id})"
-            )));
-        }
-        Err(error) => {
-            return Err(ApiError::Unavailable(format!(
-                "TMDB lookup failed: {error}"
-            )));
-        }
-    };
-    let metadata: MovieMetadata = denkeeper_metadata::movie_metadata(
-        &details,
-        &movies::movie_certification_country(&api.pool).await?,
-        Utc::now(),
-    );
-    let movie_path = match path.filter(|path| !path.trim().is_empty()) {
-        Some(path) => disk::clean_path(path),
-        None => {
-            let built = format!(
-                "{}/{}",
-                disk::clean_path(root.unwrap_or_default()),
-                folder_name(&movies::movie_naming_config(&api.pool).await?, &metadata)
-            );
-            if let Some((code, message)) = movie_path_failure(&built, &roots, &paths) {
-                return Err(ApiError::Validation(vec![
-                    denkeeper_api::ValidationFailure::rule("Path", code, message, json!(built)),
-                ]));
-            }
-            built
-        }
-    };
     let tags = request.tags.clone().unwrap_or_default();
     let known: Vec<i32> = library::tags(&api.pool)
         .await?
@@ -662,24 +553,35 @@ pub async fn create(
             "Tag {unknown} does not exist"
         )));
     }
-    let add_options = request
-        .add_options
-        .as_ref()
-        .map(|options| serde_json::to_value(options).unwrap_or(Value::Null));
-    let new = NewMovie {
-        title_slug: denkeeper_metadata::movie_title_slug(&metadata.title, metadata.tmdb_id),
-        metadata,
-        path: movie_path,
+    let choices = MovieAddChoices {
+        folder: match path.filter(|path| !path.trim().is_empty()) {
+            Some(path) => MovieFolder::Path(path.to_owned()),
+            None => MovieFolder::Root(root.unwrap_or_default().to_owned()),
+        },
         monitored: request.monitored.unwrap_or(true),
         minimum_availability: minimum.to_owned(),
         quality_profile_id: profile,
         tags,
-        add_options,
+        add_options: request
+            .add_options
+            .as_ref()
+            .map(|options| serde_json::to_value(options).unwrap_or(Value::Null)),
     };
-    let mut transaction = api.pool.begin().await?;
-    let id = match movies::insert_movie(&mut transaction, &new).await {
-        Ok(id) => id,
-        Err(denkeeper_db::sqlx::Error::Database(error)) if error.is_unique_violation() => {
+    // Radarr's `MovieAddedHandler`: refresh the new movie, which scans its
+    // folder and then runs the add options (D153).
+    let refresh = api
+        .registry
+        .new_command(
+            "RefreshMovie",
+            Value::Null,
+            Priority::Normal,
+            Trigger::Unspecified,
+        )
+        .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
+    let id = match movie_adding::add_movie(&api.pool, tmdb(&api)?, tmdb_id, &choices, refresh).await
+    {
+        Ok((id, _)) => id,
+        Err(MovieAddError::Exists) => {
             return Err(ApiError::Validation(vec![
                 denkeeper_api::ValidationFailure::rule(
                     "TmdbId",
@@ -689,23 +591,19 @@ pub async fn create(
                 ),
             ]));
         }
-        Err(error) => return Err(error.into()),
+        Err(error @ MovieAddError::NotFound(_)) => {
+            return Err(ApiError::BadRequest(error.to_string()));
+        }
+        Err(error @ MovieAddError::Tmdb(_)) => {
+            return Err(ApiError::Unavailable(error.to_string()));
+        }
+        Err(MovieAddError::Path(code, message, built)) => {
+            return Err(ApiError::Validation(vec![
+                denkeeper_api::ValidationFailure::rule("Path", code, message, json!(built)),
+            ]));
+        }
+        Err(MovieAddError::Database(error)) => return Err(error.into()),
     };
-    movies::update_movie_metadata(&mut transaction, id, &new.metadata).await?;
-    // Radarr's `MovieAddedHandler`: refresh the new movie, which scans its
-    // folder and then runs the add options (D153).
-    let refresh = api
-        .registry
-        .new_command(
-            "RefreshMovie",
-            json!({"movieIds": [id], "isNewMovie": true}),
-            Priority::Normal,
-            Trigger::Unspecified,
-        )
-        .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
-    commands::push_in(&mut transaction, &refresh).await?;
-    transaction.commit().await?;
-    tracing::info!(movie_id = id, title = %new.metadata.title, "movie added");
     let location = format!("{}/api/v3/movie/{id}", api.url_base);
     Ok((
         StatusCode::CREATED,
@@ -868,6 +766,7 @@ pub(crate) async fn remove_movie(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use denkeeper_db::movies::MovieMetadata;
 
     fn day(text: &str) -> Option<DateTime<Utc>> {
         Some(

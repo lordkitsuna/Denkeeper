@@ -22,7 +22,7 @@ use crate::ui::ui_access::{self, Viewer};
 use crate::ui::ui_state::UiState;
 
 /// Radarr's minimum availability options, in its order.
-const AVAILABILITY: &[(&str, &str)] = &[
+pub(crate) const AVAILABILITY: &[(&str, &str)] = &[
     ("announced", "Announced"),
     ("inCinemas", "In Cinemas"),
     ("released", "Released"),
@@ -66,7 +66,7 @@ pub(crate) struct MovieSummary {
 }
 
 /// Radarr's `MovieStatusType` labels.
-fn status_label(status: &str) -> &'static str {
+pub(crate) fn status_label(status: &str) -> &'static str {
     match status {
         "tba" => "TBA",
         "announced" => "Announced",
@@ -76,18 +76,18 @@ fn status_label(status: &str) -> &'static str {
     }
 }
 
-fn availability_label(value: &str) -> &'static str {
+pub(crate) fn availability_label(value: &str) -> &'static str {
     AVAILABILITY
         .iter()
         .find(|(key, _)| *key == value)
         .map_or("Released", |(_, label)| label)
 }
 
-async fn movie_profiles(ui: &UiState) -> Result<Vec<NamedItem>, ApiCallError> {
+pub(crate) async fn movie_profiles(ui: &UiState) -> Result<Vec<NamedItem>, ApiCallError> {
     ui.api().get("/api/v3/qualityprofile").await
 }
 
-fn profile_name(profiles: &[NamedItem], id: i32) -> String {
+pub(crate) fn profile_name(profiles: &[NamedItem], id: i32) -> String {
     profiles
         .iter()
         .find(|profile| profile.id == id)

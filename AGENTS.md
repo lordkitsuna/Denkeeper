@@ -126,7 +126,11 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/refresh_rules.rs`: which series and movies a scheduled refresh
     fetches (upstream's should-refresh rules; D156).
   - `src/movie_collections.rs`: collections kept as movies refresh,
-    `RefreshCollections` (D157).
+    `RefreshCollections` (D157), monitored ones adding their movies
+    (D158).
+  - `src/movie_adding.rs`: adding a movie from TMDB with the add
+    choices, shared by `POST /api/v3/movie` and the collection sync
+    (D158).
   - `src/series_adding.rs`: adding a series from TMDB details with the
     add choices, shared by `POST /api/v5/series` and the list sync.
   - `src/import_lists/`: the import list sync (D47): `list_fetch.rs`
@@ -215,7 +219,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     Import; D66), `movie_pages.rs` (Movies: index, details, add, edit,
     delete, Settings > Movies; D102; the movie's file and commands,
     D152), `movie_import_page.rs` (Movies > Manual Import; D152),
-    `movie_naming_page.rs` (Settings > Movies > Naming; D152), `activity_pages.rs`
+    `movie_naming_page.rs` (Settings > Movies > Naming; D152),
+    `movie_collection_page.rs` (Movies > Collections; D158), `activity_pages.rs`
     (queue with sorting and bulk actions, D118; history with filters,
     details and Mark as Failed, blocklist with bulk removal, D119), `live_events.rs` (`sonarr_ui`
     notifications to `GET /events`), `wanted_pages.rs` (missing, cutoff

@@ -3771,3 +3771,30 @@ Ported from Sonarr's `TaskManager`, `RefreshSeriesService` and
   list exclusions exist (17i5).
 - Monitored collections adding their missing movies is 17i4b.
 
+## D158. Monitored collections add their movies (2026-12-21)
+17i4b, ported from Radarr's `RefreshCollectionService.SyncCollectionMovies`,
+`MovieCollectionAddedHandler` and `AddMovieService`, and the frontend's
+Collections page:
+- `RefreshCollections` syncs every collection it looks at, fetched again
+  or not, as Radarr: a monitored one adds its movies in cinemas or
+  released that the library lacks, with its profile, root folder,
+  minimum availability and tags, monitored, `addMethod: collection`
+  and `searchForMovie` from its search on add. A movie that can't be
+  added (unknown to TMDB, a path taken) is logged and skipped, as
+  Radarr's `AddMovies` with `ignoreErrors`. Nothing is excluded until
+  movie import list exclusions exist (17i5).
+- A collection kept monitored queues `RefreshCollections` for itself,
+  as Radarr's added handler; an unmonitored one doesn't, its movies
+  being stored already (D157).
+- `movie_adding.rs` holds what `POST /api/v3/movie` did after its
+  checks (TMDB's details, the folder under the root, the path rules,
+  the insert, the new movie's `RefreshMovie`), so both paths add a
+  movie the same way. The tag check now comes before the TMDB fetch.
+- Movies > Collections lists each collection with its settings and
+  movies (linked when in the library), edits one's settings (monitored,
+  search on add, profile, minimum availability, root folder) through
+  `PUT /api/v3/collection/{id}`, and queues `RefreshCollections`. A
+  collection monitored there adds its movies at the next refresh (daily,
+  or by the button). Radarr's poster grid, filters and bulk editor are
+  left out.
+

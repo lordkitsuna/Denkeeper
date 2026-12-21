@@ -1,16 +1,20 @@
 //! Radarr's movie collections (D157): a collection kept once a library
-//! movie in it is refreshed, and `RefreshCollections` fetching them again.
+//! movie in it is refreshed, `RefreshCollections` fetching them again,
+//! and monitored collections adding their missing movies (D158).
 
 use chrono::{DateTime, TimeDelta, Utc};
-use denkeeper_db::commands::{Command, CommandError, HandlerResult, Trigger};
+use denkeeper_db::commands::{
+    self, Command, CommandError, CommandFlags, HandlerResult, NewCommand, Priority, Trigger,
+};
 use denkeeper_db::library;
 use denkeeper_db::movies::{self, CollectionSettings, MovieCollectionRow, MovieRow};
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_metadata::tmdb::{TmdbClient, TmdbError};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::disk;
+use crate::movie_adding::{self, MovieAddChoices, MovieFolder};
 
 /// Why a collection wasn't kept or fetched.
 #[derive(Debug, thiserror::Error)]
@@ -72,6 +76,92 @@ pub async fn ensure_movie_collection(
     let added = movies::add_movie_collection(pool, &info, &settings).await?;
     if let Some(id) = added {
         tracing::info!(collection_id = id, tmdb_id, title = %info.title, "collection added");
+        // Radarr's `MovieCollectionAddedHandler`; only a monitored
+        // collection has anything to sync, its movies being stored (D158).
+        if settings.monitored {
+            commands::push(
+                pool,
+                &queued("RefreshCollections", json!({"collectionIds": [id]})),
+            )
+            .await?;
+        }
+    }
+    Ok(added)
+}
+
+/// A command queued after a handler's own work, as upstream's event
+/// handlers push one.
+fn queued(name: &str, body: Value) -> NewCommand {
+    NewCommand {
+        name: name.to_owned(),
+        body,
+        priority: Priority::Normal,
+        trigger: Trigger::Unspecified,
+        flags: CommandFlags {
+            is_long_running: true,
+            ..CommandFlags::default()
+        },
+        send_updates_to_client: false,
+        update_scheduled_task: true,
+        client_user_agent: None,
+        max_attempts: 2,
+        suppress_messages: false,
+    }
+}
+
+/// Radarr's `SyncCollectionMovies`: a monitored collection's movies in
+/// cinemas or released and not in the library are added with its
+/// profile, root folder, minimum availability and tags, monitored,
+/// searched for when it searches on add. One that can't be added is
+/// logged and skipped, as Radarr's `AddMovies` with `ignoreErrors`. The
+/// number added. (Nothing is excluded until movie import list exclusions
+/// exist.)
+///
+/// # Errors
+/// The database's reading the collection's movies.
+pub async fn sync_collection_movies(
+    pool: &PgPool,
+    tmdb: &TmdbClient,
+    collection: &MovieCollectionRow,
+) -> Result<usize, sqlx::Error> {
+    if !collection.monitored {
+        return Ok(0);
+    }
+    let parts = movies::movie_collection_parts(pool, &[collection.id]).await?;
+    let choices = MovieAddChoices {
+        folder: MovieFolder::Root(collection.root_folder_path.clone()),
+        monitored: true,
+        minimum_availability: collection.minimum_availability.clone(),
+        quality_profile_id: collection.quality_profile_id,
+        tags: collection.tags.clone(),
+        add_options: Some(json!({
+            "monitor": "movieOnly",
+            "searchForMovie": collection.search_on_add,
+            "addMethod": "collection",
+        })),
+    };
+    let mut added = 0;
+    for part in parts.iter().filter(|part| {
+        part.movie_id.is_none() && matches!(part.part.status.as_str(), "inCinemas" | "released")
+    }) {
+        let tmdb_id = part.part.tmdb_id;
+        let refresh = queued("RefreshMovie", Value::Null);
+        match movie_adding::add_movie(pool, tmdb, tmdb_id, &choices, refresh).await {
+            Ok((movie_id, _)) => {
+                added += 1;
+                tracing::info!(
+                    collection_id = collection.id,
+                    movie_id,
+                    "collection movie added"
+                );
+            }
+            Err(error) => tracing::warn!(
+                collection_id = collection.id,
+                tmdb_id,
+                %error,
+                "collection movie not added"
+            ),
+        }
     }
     Ok(added)
 }
@@ -103,11 +193,11 @@ struct RefreshCollectionsArguments {
 }
 
 /// Radarr's `RefreshCollectionService`: the collections named, or every
-/// one a user asks for or `ShouldRefresh` picks. Title, overview, images
-/// and movies come from TMDB again; a collection TMDB no longer has is
-/// removed. One failing doesn't stop the others; the command fails at the
-/// end naming them. (Adding a monitored collection's missing movies comes
-/// with 17i4b.)
+/// one; those named, or a user asks for, or `ShouldRefresh` picks, are
+/// fetched again (title, overview, images and movies from TMDB; one TMDB
+/// no longer has is removed), then each monitored one adds its missing
+/// movies. One failing doesn't stop the others; the command fails at the
+/// end naming them.
 pub async fn refresh_collections(
     pool: &PgPool,
     tmdb: Option<&TmdbClient>,
@@ -127,24 +217,33 @@ pub async fn refresh_collections(
         .map_err(database)?;
     let now = Utc::now();
     let mut refreshed = 0;
+    let mut added = 0;
     let mut failures = Vec::new();
     for collection in all {
-        if !named
-            && command.trigger != Trigger::Manual
-            && !should_refresh_collection(&collection, now)
-        {
-            continue;
-        }
-        match refresh_collection(pool, tmdb, &collection).await {
-            Ok(()) => refreshed += 1,
-            Err(error) => {
-                tracing::warn!(collection_id = collection.id, %error, "collection refresh failed");
-                failures.push(format!("{}: {error}", collection.title));
+        let due = named
+            || command.trigger == Trigger::Manual
+            || should_refresh_collection(&collection, now);
+        if due {
+            match refresh_collection(pool, tmdb, &collection).await {
+                Ok(true) => refreshed += 1,
+                Ok(false) => continue,
+                Err(error) => {
+                    tracing::warn!(collection_id = collection.id, %error, "collection refresh failed");
+                    failures.push(format!("{}: {error}", collection.title));
+                    continue;
+                }
             }
+        }
+        // Radarr's `SyncCollectionMovies`, refreshed or not (D158).
+        match sync_collection_movies(pool, tmdb, &collection).await {
+            Ok(count) => added += count,
+            Err(error) => failures.push(format!("{}: {error}", collection.title)),
         }
     }
     if failures.is_empty() {
-        Ok(Some(format!("Refreshed {refreshed} collections")))
+        Ok(Some(format!(
+            "Refreshed {refreshed} collections, added {added} movies"
+        )))
     } else {
         Err(CommandError::new(format!(
             "Refresh failed for {}",
@@ -153,16 +252,18 @@ pub async fn refresh_collections(
     }
 }
 
-/// Radarr's `RefreshCollectionInfo` for one collection.
+/// Radarr's `RefreshCollectionInfo` for one collection; `false` when
+/// TMDB no longer has it and it was removed.
 async fn refresh_collection(
     pool: &PgPool,
     tmdb: &TmdbClient,
     collection: &MovieCollectionRow,
-) -> Result<(), CollectionError> {
+) -> Result<bool, CollectionError> {
     match denkeeper_metadata::fetch_collection(tmdb, collection.tmdb_id).await? {
         Some(info) => {
             movies::update_movie_collection_info(pool, collection.id, &info).await?;
             tracing::debug!(collection_id = collection.id, "collection refreshed");
+            Ok(true)
         }
         None => {
             movies::delete_movie_collection(pool, collection.id).await?;
@@ -171,9 +272,9 @@ async fn refresh_collection(
                 tmdb_id = collection.tmdb_id,
                 "collection no longer on TMDB; removed"
             );
+            Ok(false)
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]

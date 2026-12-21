@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <h1>Collections</h1>
+  <span class="count">{{ collections.len() }}</span>
+  <span class="toolbar-gap"></span>
+  <form action="{{ frame.base }}/movies/collections/refresh" method="post">
+    <button class="tool-button" type="submit">Refresh Collections</button>
+  </form>
+</div>
+<div class="content">
+  {% if let Some(notice) = notice %}
+  <div class="alert info" role="status">{{ notice }}</div>
+  {% endif %}
+  {% if collections.is_empty() %}
+  <div class="empty">
+    <h2>No collections yet</h2>
+    <p>A collection appears here once a movie in it is added and refreshed.</p>
+  </div>
+  {% endif %}
+  {% for collection in collections %}
+  <section class="collection{% if !collection.monitored %} unmonitored{% endif %}">
+    <h2>{{ collection.title }}</h2>
+    <p class="muted">
+      {% if collection.monitored %}Monitored{% else %}Unmonitored{% endif %}
+      &middot; {{ collection.profile }} &middot; {{ collection.availability }}
+      &middot; {{ collection.root }}
+      {% if collection.search_on_add %}&middot; Search on add{% endif %}
+      &middot; {{ collection.missing }} missing
+      &middot; <a href="{{ collection.edit }}">Edit</a>
+    </p>
+    {% if !collection.overview.is_empty() %}<p>{{ collection.overview }}</p>{% endif %}
+    <div class="table-scroll">
+    <table class="list">
+      <thead>
+        <tr><th>Movie Title</th><th class="numeric">Year</th><th>Status</th><th>Library</th></tr>
+      </thead>
+      <tbody>
+        {% for movie in collection.movies %}
+        <tr>
+          <td class="title">{% if let Some(link) = movie.link %}<a href="{{ link }}">{{ movie.title }}</a>{% else %}{{ movie.title }}{% endif %}</td>
+          <td class="numeric">{{ movie.year }}</td>
+          <td>{{ movie.status }}</td>
+          <td>{% if movie.link.is_some() %}In library{% else %}<span class="muted">Missing</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

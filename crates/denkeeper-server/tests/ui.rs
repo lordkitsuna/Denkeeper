@@ -97,6 +97,7 @@ fn app_with_ui(
         "RescanMovie",
         "MoviesSearch",
         "RenameMovie",
+        "RefreshCollections",
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
     }
@@ -5143,6 +5144,180 @@ fn movie_command(name: &str, body: Value) -> denkeeper_db::commands::Command {
         max_attempts: 1,
         suppress_messages: false,
     }
+}
+
+/// Movies > Collections: the collections with their movies, one edited,
+/// and a refresh queued (D158).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_collections_are_shown_and_edited_through_the_pages(pool: PgPool) {
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    fake.serve(
+        &format!("/movie/{MOVIE}"),
+        json!({"id": MOVIE, "imdb_id": "tt9100010", "title": "Possible Heist",
+               "release_date": "2021-03-05", "runtime": 118}),
+    );
+    let app = app_with_tmdb(&pool, "", Some(tmdb_client(&fake)));
+    let cookie = sign_in(&app, false).await;
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().display().to_string();
+    let (status, _) = api_post(&app, "/api/v3/rootfolder", &json!({"path": root})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, added) = api_post(
+        &app,
+        "/api/v3/movie",
+        &json!({"tmdbId": MOVIE, "qualityProfileId": 4, "rootFolderPath": root}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{added}");
+    let empty = signed_in(&app, "GET", "/movies/collections", &cookie, None).await;
+    assert_eq!(empty.status, StatusCode::OK);
+    assert!(empty.body.contains("No collections yet"), "{}", empty.body);
+    let part = |tmdb_id: i32, title: &str, year: i32| denkeeper_db::movies::CollectionPartInfo {
+        tmdb_id,
+        title: title.to_owned(),
+        clean_title: title.to_lowercase().replace(' ', ""),
+        sort_title: title.to_lowercase(),
+        status: "released".to_owned(),
+        overview: None,
+        year,
+        images: json!([]),
+        ratings: json!({}),
+    };
+    let id = denkeeper_db::movies::add_movie_collection(
+        &pool,
+        &denkeeper_db::movies::CollectionInfo {
+            tmdb_id: 920_001,
+            title: "Possible Heist Collection".to_owned(),
+            clean_title: "possibleheistcollection".to_owned(),
+            sort_title: "possible heist collection".to_owned(),
+            overview: Some("Every job.".to_owned()),
+            images: json!([]),
+            parts: vec![
+                part(i32::try_from(MOVIE).unwrap(), "Possible Heist", 2021),
+                part(920_010, "Possible Heist 2", 2023),
+            ],
+        },
+        &denkeeper_db::movies::CollectionSettings {
+            monitored: false,
+            search_on_add: false,
+            quality_profile_id: 4,
+            minimum_availability: "released".to_owned(),
+            root_folder_path: root.clone(),
+            tags: Vec::new(),
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+
+    // The list: each movie, linked when in the library.
+    let page = signed_in(&app, "GET", "/movies/collections", &cookie, None).await;
+    assert!(
+        page.body.contains("Possible Heist Collection"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("Every job."));
+    assert!(page.body.contains("Unmonitored"));
+    assert!(page.body.contains("1 missing"));
+    assert!(
+        page.body.contains(&format!(
+            r#"<a href="/movies/possible-heist-{MOVIE}">Possible Heist</a>"#
+        )),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("Possible Heist 2"));
+    assert!(
+        page.body.contains(r#"href="/movies/collections""#),
+        "the sidebar"
+    );
+
+    // One edited.
+    let edit_uri = format!("/movies/collections/{id}/edit");
+    let edit = signed_in(&app, "GET", &edit_uri, &cookie, None).await;
+    assert_eq!(edit.status, StatusCode::OK);
+    assert!(
+        edit.body
+            .contains(&format!(r#"<option value="{root}" selected>"#)),
+        "{}",
+        edit.body
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        &edit_uri,
+        &cookie,
+        Some(&format!(
+            "monitored=on&searchOnAdd=on&qualityProfileId=4&minimumAvailability=inCinemas&rootFolderPath={}",
+            root.replace('/', "%2F")
+        )),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/movies/collections?notice=saved")
+    );
+    let stored = api_json(&app, &format!("/api/v3/collection/{id}")).await;
+    assert_eq!(stored["monitored"], true);
+    assert_eq!(stored["searchOnAdd"], true);
+    assert_eq!(stored["minimumAvailability"], "inCinemas");
+    let bad = signed_in(
+        &app,
+        "POST",
+        &edit_uri,
+        &cookie,
+        Some("qualityProfileId=999&minimumAvailability=released&rootFolderPath=%2Fx"),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert!(
+        bad.body.contains("Quality Profile does not exist"),
+        "{}",
+        bad.body
+    );
+    let missing = signed_in(
+        &app,
+        "GET",
+        "/movies/collections/999999/edit",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    // A refresh by hand.
+    let refresh = signed_in(
+        &app,
+        "POST",
+        "/movies/collections/refresh",
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        refresh.location.as_deref(),
+        Some("/movies/collections?notice=refresh")
+    );
+    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM commands")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(
+        names.iter().any(|name| name == "RefreshCollections"),
+        "{names:?}"
+    );
+    let noticed = signed_in(
+        &app,
+        "GET",
+        "/movies/collections?notice=refresh",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(noticed.body.contains("Collection refresh queued."));
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
