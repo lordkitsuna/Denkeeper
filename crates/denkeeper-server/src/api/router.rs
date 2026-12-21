@@ -126,6 +126,26 @@ fn lidarr_router() -> Router<ApiState> {
         .route("/api/v1/album/lookup", routing::get(album_routes::lookup))
         .route("/api/v1/queue", routing::get(music_queue_routes::list))
         .route(
+            "/api/v1/queue/{id}",
+            routing::delete(music_queue_routes::delete),
+        )
+        .route(
+            "/api/v1/queue/bulk",
+            routing::delete(music_queue_routes::bulk_delete),
+        )
+        .route(
+            "/api/v1/queue/grab/{id}",
+            routing::post(music_queue_routes::grab),
+        )
+        .route(
+            "/api/v1/queue/grab/bulk",
+            routing::post(music_queue_routes::grab_bulk),
+        )
+        .route(
+            "/api/v1/history/failed/{id}",
+            routing::post(music_history_routes::mark_failed),
+        )
+        .route(
             "/api/v1/queue/status",
             routing::get(music_queue_routes::status),
         )

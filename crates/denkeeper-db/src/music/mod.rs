@@ -35,8 +35,8 @@ pub use music_delay_profile::{
 };
 pub use music_history::{
     MusicHistoryFilter, MusicHistoryRow, MusicHistorySort, NewMusicHistory, album_history_of,
-    music_grabs_of_download, music_history_count, music_history_of, music_history_page,
-    music_history_since,
+    music_grabs_of_download, music_history_count, music_history_entry, music_history_of,
+    music_history_page, music_history_since,
 };
 pub use music_match_data::{
     AlbumMatchRow, ArtistJudgeRow, album_artist, artist_album_matches, artist_judge_row,

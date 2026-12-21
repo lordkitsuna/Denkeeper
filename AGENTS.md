@@ -184,7 +184,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (RSS sync for movies; D140).
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
     `movie_poll.rs` (a movie client's poll; D138; its imports, D142),
-    `music_poll.rs` (a music client's poll; D177), `movie_failed.rs`
+    `music_poll.rs` (a music client's poll; D177), `music_failed.rs`
+    (failing a music download; D177), `movie_failed.rs`
     (failing a movie download; D139),
     `failed.rs` (failing a download: blocklist, history, redownload; D26),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
@@ -368,7 +369,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (Lidarr's `/api/v1/artist`; D177), `music_release_routes.rs` (its
     `/api/v1/release`: search and grab; D177), `music_history_routes.rs`
     (its `/api/v1/history` and `/api/v1/blocklist`; D177),
-    `music_queue_routes.rs` (its `/api/v1/queue` reads; D177), `album_routes.rs` (its
+    `music_queue_routes.rs` (its `/api/v1/queue`: reads, removal; D177), `album_routes.rs` (its
     `/api/v1/album`, `/api/v1/track` and `/api/v1/search`; D177),
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and
     grab; D134, D135), `movie_release_push.rs` (Radarr's push; D137),

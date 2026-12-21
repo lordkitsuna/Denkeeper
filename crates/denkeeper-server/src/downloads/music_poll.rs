@@ -1,9 +1,9 @@
 //! A music client's poll (Lidarr's `DownloadMonitoringService` with
 //! `TrackedDownloadService.TrackDownload`; D177): what the client holds,
 //! matched to an artist and its albums and checked as Lidarr checks it,
-//! written to `tracked_downloads`. Failed downloads are failed and
-//! finished ones imported by later steps (19g4c, 19h); until then they
-//! wait as `failedPending` and `importPending`.
+//! written to `tracked_downloads`. Failed downloads Denkeeper grabbed are
+//! then failed (`music_failed.rs`); finished ones are imported by a later
+//! step (19h) and until then wait as `importPending`.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -106,6 +106,7 @@ pub(crate) async fn poll_music_client(
         updates.push(update);
     }
     downloads::apply_poll(pool, client.id, &client.definition.protocol, &updates).await?;
+    crate::downloads::music_failed::process_failed_music(pool, client.id).await?;
     record_folders(pool, client.id, &connection).await?;
     Ok(())
 }

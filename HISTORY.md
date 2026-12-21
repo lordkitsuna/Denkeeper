@@ -2605,3 +2605,13 @@ pending releases), `music_search/music_search_commands.rs`
 Tests: the api_v1 release test now sees Second rejected for the queue,
 runs both commands (a grab of First, a missing album's failure) and
 checks the last search time.
+
+## 2026-12-21: 19g4d, failed music downloads and queue removal
+D177. `downloads/music_failed.rs` (blocklist and history rows, the
+redownload search, client removal, `process_failed_music` after each
+music poll); `music_history_entry`; `DELETE /api/v1/queue/{id}`,
+`/api/v1/queue/bulk`, `POST /api/v1/queue/grab/{id}` and `/bulk` (404:
+nothing held), `POST /api/v1/history/failed/{id}`. Tests: Lidarr's
+blocklist and history rows; the api_v1 release test marks First's grab
+failed (blocklist, history, AlbumSearch pushed), ignores Second's
+download and removes the unknown one from the blackhole.

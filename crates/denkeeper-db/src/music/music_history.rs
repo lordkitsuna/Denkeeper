@@ -270,3 +270,23 @@ pub async fn music_grabs_of_download(
     .fetch_all(pool)
     .await
 }
+
+/// One history row by id.
+pub async fn music_history_entry(
+    pool: &PgPool,
+    id: i32,
+) -> Result<Option<MusicHistoryRow>, sqlx::Error> {
+    sqlx::query_as!(
+        MusicHistoryRow,
+        r#"
+        SELECT id, artist_id, album_id, track_id, event_type::text AS "event_type!", date,
+               quality_id, revision_version, revision_real, revision_is_repack, source_title,
+               download_id, data
+        FROM music_history
+        WHERE id = $1
+        "#,
+        id,
+    )
+    .fetch_optional(pool)
+    .await
+}

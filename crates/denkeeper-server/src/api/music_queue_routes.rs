@@ -1,7 +1,8 @@
 //! Lidarr's `/api/v1/queue` reads (`QueueController.GetQueue`,
 //! `QueueStatusController`, `QueueDetailsController`; D177): the music
 //! clients' downloads not finished with, one item per album as Lidarr's
-//! `QueueService.MapQueue` lists them. The music has no pending releases
+//! `QueueService.MapQueue` lists them; removing them
+//! (`QueueController.RemoveAction`). The music has no pending releases
 //! yet, so the queue is its downloads alone. Ported from Lidarr's
 //! `QueueController`, `QueueService`, `QueueResource` and the status and
 //! details controllers (GPLv3, Copyright Team Lidarr).
@@ -10,13 +11,17 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use axum::Json;
-use axum::extract::{RawQuery, State};
+use axum::body::Bytes;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, NaiveDate, Utc};
 use denkeeper_api::PagingResource;
-use denkeeper_db::downloads::{self, StatusMessage};
+use denkeeper_db::downloads::{self, StatusMessage, TrackedDownload};
 use denkeeper_db::music::{self, AlbumSelection, AlbumView};
+use denkeeper_db::sqlx::Connection;
 use denkeeper_parser::music_quality_parser::MusicQualityModel;
-use denkeeper_parser::music_title_parser::remove_file_extension;
+use denkeeper_parser::music_title_parser::{parse_album_title, remove_file_extension};
+use denkeeper_profiles::Library;
 use serde_json::{Value, json};
 
 use crate::api::album_routes::{album_resource, without_nulls};
@@ -26,12 +31,18 @@ use crate::api::artist_routes::Covers;
 use crate::api::music_history_routes::RecordedArtists;
 use crate::api::music_release_routes::{quality_json, quality_weight};
 use crate::api::query::Query;
+use crate::downloads::music_failed::{
+    FailedMusicDownload, grabbed_history, mark_music_failed, remove_from,
+};
 use crate::music_search::music_release_search::{QueuedRelease, queued_release};
+use crate::search::grab::connect;
 use crate::upstream_hash::hash_int31;
 
 /// One queue item (Lidarr's `Queue`): a download, or one of its albums.
 struct Entry {
     id: i32,
+    /// The tracked download's row.
+    tracked_id: i32,
     artist_id: Option<i32>,
     album_id: Option<i32>,
     /// The client's title, for the custom formats.
@@ -138,6 +149,7 @@ async fn music_queue(api: &ApiState) -> Result<MusicQueue, ApiError> {
                     view.download_id,
                     album_id.unwrap_or(0)
                 )),
+                tracked_id: row.id,
                 artist_id,
                 album_id,
                 release_title: view.title.clone(),
@@ -495,4 +507,215 @@ pub async fn details(
         &included,
         &Covers::of(&api),
     )))
+}
+
+/// What the removal's query asks (Lidarr's `RemoveAction` arguments).
+#[derive(Debug, Clone, Copy)]
+struct Removal {
+    remove_from_client: bool,
+    blocklist: bool,
+    skip_redownload: bool,
+    change_category: bool,
+}
+
+fn removal(query: &Query) -> Result<Removal, ApiError> {
+    Ok(Removal {
+        remove_from_client: query.bool("removeFromClient", true)?,
+        blocklist: query.bool("blocklist", false)?,
+        skip_redownload: query.bool("skipRedownload", false)?,
+        change_category: query.bool("changeCategory", false)?,
+    })
+}
+
+/// Lidarr's `GetTrackedDownload`: the download a queue id is an item of.
+async fn tracked_of(api: &ApiState, id: i32) -> Result<Option<TrackedDownload>, ApiError> {
+    let queue = music_queue(api).await?;
+    let Some(tracked_id) = queue
+        .entries
+        .iter()
+        .find(|entry| entry.id == id)
+        .map(|entry| entry.tracked_id)
+    else {
+        return Ok(None);
+    };
+    Ok(downloads::music_queue_downloads(&api.pool)
+        .await?
+        .into_iter()
+        .find(|row| row.id == tracked_id))
+}
+
+/// Lidarr's tracked `Remove` then `StopTracking`: the client removes the
+/// download or changes its category, a blocklist fails it, and with
+/// neither it is ignored. The row then leaves the queue: gone from the
+/// client, failed or ignored (as the movies', D139).
+async fn remove_tracked(
+    api: &ApiState,
+    row: &TrackedDownload,
+    removal: Removal,
+) -> Result<(), ApiError> {
+    let client = if removal.remove_from_client || removal.change_category {
+        Some(
+            downloads::download_client(&api.pool, row.download_client_id)
+                .await?
+                .ok_or_else(|| {
+                    ApiError::BadRequest("The download's client no longer exists".to_owned())
+                })?,
+        )
+    } else {
+        None
+    };
+    if let Some(client) = &client {
+        let done = if removal.remove_from_client {
+            remove_from(client, &row.view.download_id).await
+        } else {
+            match connect(client, Library::Music) {
+                Ok(connection) => connection
+                    .mark_imported(&row.view.download_id)
+                    .await
+                    .map_err(|error| error.to_string()),
+                Err(error) => Err(error.to_string()),
+            }
+        };
+        done.map_err(|error| {
+            ApiError::Unavailable(format!("{}: {error}", client.definition.name))
+        })?;
+    }
+    if removal.blocklist {
+        // Lidarr's `MarkAsFailed(trackedDownload)`: nothing without a grab.
+        let (grabs, album_ids) = grabbed_history(&api.pool, &row.view.download_id).await?;
+        if let Some(grab) = grabs.first() {
+            mark_music_failed(
+                &api.pool,
+                &FailedMusicDownload {
+                    event: grab,
+                    album_ids,
+                    tracked: Some(row),
+                    failed_row: Some(row.id),
+                    message: "Manually marked as failed".to_owned(),
+                    skip_redownload: removal.skip_redownload,
+                    remove_from_client: !removal.remove_from_client,
+                },
+            )
+            .await?;
+        }
+    } else if !removal.remove_from_client && !removal.change_category {
+        ignore(api, row).await?;
+    }
+    if client.is_some() {
+        downloads::stop_tracking(&api.pool, row.id).await?;
+    }
+    Ok(())
+}
+
+/// Lidarr's `IgnoreDownload`: a `downloadIgnored` row per album and the
+/// row ignored; a download of no known artist or album is left as it is
+/// ("Unable to ignore download for unknown artist/album").
+async fn ignore(api: &ApiState, row: &TrackedDownload) -> Result<(), ApiError> {
+    let Some(artist_id) = row.artist_id.filter(|_| !row.album_ids.is_empty()) else {
+        tracing::warn!(title = %row.view.title, "unable to ignore download for unknown artist/album");
+        return Ok(());
+    };
+    let release = queued_release(&api.pool, row).await?;
+    let quality = release.quality;
+    let mut data = serde_json::Map::new();
+    let mut put = |key: &str, value: Option<String>| {
+        if let Some(value) = value {
+            data.insert(key.to_owned(), Value::String(value));
+        }
+    };
+    put("downloadClient", Some(row.download_client_name.clone()));
+    put("message", Some("Manually ignored".to_owned()));
+    put(
+        "releaseGroup",
+        parse_album_title(&row.view.title).and_then(|parsed| parsed.release_group),
+    );
+    put("size", Some(row.view.total_size.to_string()));
+    put("indexer", row.indexer.clone());
+    let data = Value::Object(data);
+    let mut connection = api.pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
+    for album_id in &row.album_ids {
+        music::NewMusicHistory {
+            artist_id,
+            album_id: Some(*album_id),
+            track_id: None,
+            event_type: "downloadIgnored",
+            quality_id: quality.quality.id,
+            revision_version: i16::try_from(quality.revision.version).unwrap_or(1),
+            revision_real: i16::try_from(quality.revision.real).unwrap_or(0),
+            revision_is_repack: quality.revision.is_repack,
+            source_title: row.view.title.clone(),
+            download_id: Some(row.view.download_id.clone()),
+            data: data.clone(),
+        }
+        .insert(&mut transaction)
+        .await?;
+    }
+    downloads::set_tracked_state(&mut *transaction, row.id, "ignored").await?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// `DELETE /api/v1/queue/{id}`: 200 once removed; 404 for an unknown id.
+pub async fn delete(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    RawQuery(raw): RawQuery,
+) -> Result<StatusCode, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let removal = removal(&query)?;
+    let row = tracked_of(&api, id).await?.ok_or(ApiError::NotFound)?;
+    remove_tracked(&api, &row, removal).await?;
+    Ok(StatusCode::OK)
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct BulkRequest {
+    ids: Vec<i32>,
+}
+
+/// `DELETE /api/v1/queue/bulk`: each download once; unknown ids are
+/// skipped, as Lidarr's. 200 with `{}`.
+pub async fn bulk_delete(
+    State(api): State<ApiState>,
+    RawQuery(raw): RawQuery,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let query = Query::parse(raw.as_deref())?;
+    let removal = removal(&query)?;
+    let request: BulkRequest = crate::api::series_edit::read_body(&headers, &body, "queue items")?;
+    let mut tracked: Vec<TrackedDownload> = Vec::new();
+    for id in request.ids {
+        if let Some(row) = tracked_of(&api, id).await?
+            && !tracked
+                .iter()
+                .any(|known| known.view.download_id == row.view.download_id)
+        {
+            tracked.push(row);
+        }
+    }
+    for row in &tracked {
+        remove_tracked(&api, row, removal).await?;
+    }
+    Ok(Json(json!({})))
+}
+
+/// `POST /api/v1/queue/grab/{id}`: a held release sent now. The music
+/// keeps no pending releases yet, so every id is a 404, as Lidarr's for
+/// an id that isn't one.
+pub async fn grab(Path(_id): Path<i32>) -> Result<Json<Value>, ApiError> {
+    Err(ApiError::NotFound)
+}
+
+/// `POST /api/v1/queue/grab/bulk`: as [`grab`], 404 at the first id;
+/// none is `{}`.
+pub async fn grab_bulk(headers: HeaderMap, body: Bytes) -> Result<Json<Value>, ApiError> {
+    let request: BulkRequest = crate::api::series_edit::read_body(&headers, &body, "queue items")?;
+    if request.ids.is_empty() {
+        Ok(Json(json!({})))
+    } else {
+        Err(ApiError::NotFound)
+    }
 }

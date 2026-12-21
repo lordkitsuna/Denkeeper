@@ -31,6 +31,9 @@ use crate::api::api_state::ApiState;
 use crate::api::artist_routes::{ArtistContext, Covers, resource as artist_json};
 use crate::api::query::Query;
 use crate::api::series_edit::read_body;
+use crate::downloads::music_failed::{
+    FailedMusicDownload, album_ids_of, grabbed_history, mark_music_failed,
+};
 use crate::music_search::music_decision::recorded_formats;
 use crate::music_search::music_grab::music_flag_bits;
 use crate::music_search::music_release_search::{music_profile, stored_music_quality};
@@ -487,6 +490,56 @@ pub async fn delete_blocklisted_bulk(
     let request: BulkBody = denkeeper_api::case_insensitive::from_value(posted)
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     music::delete_music_blocklist(&api.pool, &request.ids).await?;
+    Ok(Json(json!({})))
+}
+
+/// `POST /api/v1/history/failed/{id}` (Lidarr's `MarkAsFailed(historyId)`):
+/// the release blocklisted, a `downloadFailed` row per album, and a
+/// search for a replacement when the settings say so. A row with a
+/// download id fails every album grabbed under it, the row's own first;
+/// a download of it still in the queue leaves it as failed but stays in
+/// its client. 200 with `{}`; 404 for an unknown id.
+pub async fn mark_failed(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<Value>, ApiError> {
+    let event = music::music_history_entry(&api.pool, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let (album_ids, failed_row) = match event
+        .download_id
+        .as_deref()
+        .filter(|download_id| !download_id.trim().is_empty())
+    {
+        None => (event.album_id.into_iter().collect(), None),
+        Some(download_id) => {
+            let mut events = Vec::new();
+            if event.event_type == "grabbed" {
+                events.push(event.clone());
+            }
+            let (grabs, _) = grabbed_history(&api.pool, download_id).await?;
+            events.extend(grabs.into_iter().filter(|grab| grab.id != event.id));
+            let failed_row = denkeeper_db::downloads::music_queue_downloads(&api.pool)
+                .await?
+                .into_iter()
+                .find(|row| row.view.download_id.eq_ignore_ascii_case(download_id))
+                .map(|row| row.id);
+            (album_ids_of(&events), failed_row)
+        }
+    };
+    mark_music_failed(
+        &api.pool,
+        &FailedMusicDownload {
+            event: &event,
+            album_ids,
+            tracked: None,
+            failed_row,
+            message: "Manually marked as failed".to_owned(),
+            skip_redownload: false,
+            remove_from_client: false,
+        },
+    )
+    .await?;
     Ok(Json(json!({})))
 }
 

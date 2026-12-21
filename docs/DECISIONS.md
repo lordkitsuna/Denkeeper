@@ -4648,4 +4648,21 @@ owner's choices:
   `UpdateLastSearchTime`. The judge's queue is now the music clients'
   downloads of the artist (Lidarr's `QueueSpecification`), their quality
   the title's, else the grab's.
+- **Failed music downloads and queue removal (19g4d)**: a music client's
+  `failedPending` download Denkeeper grabbed is failed after each poll,
+  as Lidarr's `ProcessFailed`; `POST /api/v1/history/failed/{id}` and a
+  queue removal with `blocklist` fail one by hand ("Manually marked as
+  failed"). Failing writes, in one transaction: a blocklist row for the
+  grab's protocol (Lidarr's `UsenetBlocklist` / `TorrentBlocklist`; none
+  for a protocol neither knows) with every album grabbed under the
+  download id; a `downloadFailed` row per album; the tracked row failed;
+  and, when the settings redownload, Lidarr's choice of search: one
+  album's `AlbumSearch`, `ArtistSearch` when the albums are all the
+  artist's, else `AlbumSearch` for them. The client then removes it when
+  its settings say so. `DELETE /api/v1/queue/{id}` and `/bulk` follow
+  Lidarr's `Remove` (unknown ids in bulk skipped, as its); without
+  removal, blocklist or category change the download is ignored, a
+  `downloadIgnored` row per album, unless its artist or albums are
+  unknown. The queue's grab routes answer 404: no music release is held
+  yet (19g5). History data keys are camelCase, as the grabs'.
 

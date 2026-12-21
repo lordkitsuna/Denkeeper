@@ -55,6 +55,11 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/release"),
     ("post", "/api/v1/release"),
     ("get", "/api/v1/queue"),
+    ("delete", "/api/v1/queue/{id}"),
+    ("delete", "/api/v1/queue/bulk"),
+    ("post", "/api/v1/queue/grab/{id}"),
+    ("post", "/api/v1/queue/grab/bulk"),
+    ("post", "/api/v1/history/failed/{id}"),
     ("get", "/api/v1/queue/status"),
     ("get", "/api/v1/queue/details"),
     ("get", "/api/v1/history"),
@@ -3222,6 +3227,149 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     .await
     .unwrap_err();
     assert_eq!(missing.message, "Album with ID 999 does not exist");
+
+    // Lidarr's MarkAsFailed for First's grab: the release blocklisted, a
+    // downloadFailed row for its album, and an AlbumSearch to replace it.
+    let first = albums.body[0]["id"].as_i64().unwrap();
+    let grab_id: i32 = sqlx::query_scalar(
+        "SELECT id FROM music_history
+         WHERE source_title LIKE 'Made Up Band - First%' AND event_type = 'grabbed'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let marked = send(
+        &app,
+        "POST",
+        &format!("/api/v1/history/failed/{grab_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(marked.status, StatusCode::OK, "{}", marked.body);
+    assert_eq!(marked.body, json!({}));
+    let blocked: (Vec<i32>, String, Option<String>) = sqlx::query_as(
+        "SELECT album_ids, protocol, message FROM music_blocklist
+         WHERE source_title LIKE 'Made Up Band - First%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        blocked,
+        (
+            vec![i32::try_from(first).unwrap()],
+            "usenet".to_owned(),
+            Some("Manually marked as failed".to_owned())
+        )
+    );
+    let failed_rows: Vec<(Option<i32>, String)> = sqlx::query_as(
+        "SELECT album_id, data->>'message' FROM music_history WHERE event_type = 'downloadFailed'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        failed_rows,
+        [(
+            Some(i32::try_from(first).unwrap()),
+            "Manually marked as failed".to_owned()
+        )]
+    );
+    let redownload: Vec<Value> =
+        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'AlbumSearch' ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(redownload.len(), 1);
+    assert_eq!(redownload[0]["albumIds"], json!([first]));
+    let gone = send(&app, "POST", "/api/v1/history/failed/999999", None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+
+    // Queue removal: ignoring Second's download (not from the client),
+    // removing the unknown one from the client; unknown ids are a 404
+    // alone and skipped in bulk; there are no pending releases to grab.
+    let all = send(
+        &app,
+        "GET",
+        "/api/v1/queue?includeUnknownArtistItems=true",
+        None,
+    )
+    .await;
+    let id_of = |prefix: &str| {
+        all.body["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|record| record["title"].as_str().unwrap().starts_with(prefix))
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let (second_item, unknown_item) = (id_of("Made Up Band - Second"), id_of("Nobody Here"));
+    let ignored = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/queue/{second_item}?removeFromClient=false"),
+        None,
+    )
+    .await;
+    assert_eq!(ignored.status, StatusCode::OK, "{}", ignored.body);
+    let ignored_rows: Vec<(Option<i32>, String)> = sqlx::query_as(
+        "SELECT album_id, data->>'message' FROM music_history WHERE event_type = 'downloadIgnored'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        ignored_rows,
+        [(
+            Some(i32::try_from(second).unwrap()),
+            "Manually ignored".to_owned()
+        )]
+    );
+    assert!(
+        watch_folder
+            .path()
+            .join("Made Up Band - Second (2005) [FLAC]")
+            .exists(),
+        "left in the client"
+    );
+    let removed = send(
+        &app,
+        "DELETE",
+        "/api/v1/queue/bulk",
+        Some(json!({"ids": [unknown_item, 12345]})),
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    assert_eq!(removed.body, json!({}));
+    assert!(
+        !watch_folder
+            .path()
+            .join("Nobody Here - Nothing (2010) [FLAC]")
+            .exists(),
+        "removed from the client"
+    );
+    let left = send(
+        &app,
+        "GET",
+        "/api/v1/queue?includeUnknownArtistItems=true",
+        None,
+    )
+    .await;
+    assert_eq!(left.body["totalRecords"], 0, "{}", left.body);
+    let missing = send(&app, "DELETE", "/api/v1/queue/12345", None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    let no_pending = send(&app, "POST", "/api/v1/queue/grab/12345", None).await;
+    assert_eq!(no_pending.status, StatusCode::NOT_FOUND);
+    let none = send(
+        &app,
+        "POST",
+        "/api/v1/queue/grab/bulk",
+        Some(json!({"ids": []})),
+    )
+    .await;
+    assert_eq!(none.body, json!({}));
 
     // Without a search: the RSS feed's decisions, unparsable ones left out.
     let rss = send(&app, "GET", "/api/v1/release", None).await;
