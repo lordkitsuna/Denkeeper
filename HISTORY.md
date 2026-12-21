@@ -2348,3 +2348,13 @@ listed only under their first credited artist. `denkeeper-parser`'s
 names, `tests/music_refresh.rs` (two refreshes against the fake
 MusicBrainz and PostgreSQL; a failed fetch writes nothing).
 
+## 2026-12-21: 19b4a, the first `/api/v1` routes
+D177. Lidarr's API v1 beside v3 and v5: `system/status` as Lidarr,
+the shared `command` queue and `tag`s (details with `artistIds`),
+`rootfolder` with Lidarr's name and add defaults (migration 80,
+`music_root_folders` and their default tags; POST, PUT but for the
+path, DELETE), `qualitydefinition`, `qualityprofile` and
+`metadataprofile` read. Lidarr's spec vendored as
+`openapi/lidarr-v1.json`; `tests/api_v1.rs` checks every response
+against it (201 and 202 against the 200 schema the spec lists).
+

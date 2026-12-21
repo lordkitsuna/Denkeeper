@@ -13,3 +13,9 @@ unchanged from the `develop` branch at commit
 `6aaf5d3880c5a8bf090c00e437ac3b313c8f2425` (2026-12-14). Radarr is GPL-3.0
 too. It is the contract the movie routes under `/api/v3` are tested
 against (D98).
+
+`lidarr-v1.json` is Lidarr's `src/Lidarr.Api.V1/openapi.json`, copied
+unchanged from the `develop` branch at commit
+`f6025269321d67784e22215ec97e108a37d8099c` (2026-12-20). Lidarr is
+GPL-3.0 too. It is the contract the music routes under `/api/v1` are
+tested against (D177).

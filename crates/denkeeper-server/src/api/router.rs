@@ -17,11 +17,11 @@ use crate::api::{
     calendar_routes, client_settings_routes, command_routes, custom_filter_routes,
     custom_format_routes, delay_profile_routes, episode_file_routes, episode_routes,
     filesystem_routes, general_settings_routes, health_routes, history_routes,
-    import_list_exclusion_routes, import_list_settings_routes, language_routes, log_routes,
-    manual_import_routes, media_cover_routes, media_management_routes, movie_blocklist_routes,
-    movie_calendar_routes, movie_collection_routes, movie_credit_routes, movie_discover_routes,
-    movie_editor_routes, movie_exclusion_routes, movie_extra_file_routes, movie_file_routes,
-    movie_history_routes, movie_list_config_routes, movie_manual_import_routes,
+    import_list_exclusion_routes, import_list_settings_routes, language_routes, lidarr_routes,
+    log_routes, manual_import_routes, media_cover_routes, media_management_routes,
+    movie_blocklist_routes, movie_calendar_routes, movie_collection_routes, movie_credit_routes,
+    movie_discover_routes, movie_editor_routes, movie_exclusion_routes, movie_extra_file_routes,
+    movie_file_routes, movie_history_routes, movie_list_config_routes, movie_manual_import_routes,
     movie_naming_routes, movie_parse_routes, movie_queue_routes, movie_release_profile_routes,
     movie_release_push, movie_release_routes, movie_rename_routes, movie_routes,
     movie_settings_routes, movie_title_routes, naming_routes, parse_routes, provider_routes,
@@ -67,6 +67,72 @@ fn provider_router<K: ProviderKind>(base: &str) -> Router<ApiState> {
         &format!("{base}/bulk"),
         routing::put(provider_routes::bulk_update::<K>).delete(provider_routes::bulk_delete::<K>),
     )
+}
+
+/// The music routes under `/api/v1`, Lidarr's API (D177).
+fn lidarr_router() -> Router<ApiState> {
+    Router::new()
+        .route("/api/v1/system/status", routing::get(lidarr_routes::status))
+        .route(
+            "/api/v1/command",
+            routing::get(command_routes::list).post(lidarr_routes::create_command),
+        )
+        .route(
+            "/api/v1/command/{id}",
+            routing::get(command_routes::get).delete(command_routes::cancel),
+        )
+        .route(
+            "/api/v1/tag",
+            routing::get(tag_routes::list).post(lidarr_routes::create_tag),
+        )
+        .route(
+            "/api/v1/tag/detail",
+            routing::get(lidarr_routes::list_tag_details),
+        )
+        .route(
+            "/api/v1/tag/detail/{id}",
+            routing::get(lidarr_routes::get_tag_details),
+        )
+        .route(
+            "/api/v1/tag/{id}",
+            routing::get(tag_routes::get)
+                .put(tag_routes::update)
+                .delete(lidarr_routes::delete_tag),
+        )
+        .route(
+            "/api/v1/rootfolder",
+            routing::get(lidarr_routes::list_root_folders).post(lidarr_routes::create_root_folder),
+        )
+        .route(
+            "/api/v1/rootfolder/{id}",
+            routing::get(lidarr_routes::get_root_folder)
+                .put(lidarr_routes::update_root_folder)
+                .delete(lidarr_routes::delete_root_folder),
+        )
+        .route(
+            "/api/v1/qualitydefinition",
+            routing::get(lidarr_routes::list_definitions),
+        )
+        .route(
+            "/api/v1/qualitydefinition/{id}",
+            routing::get(lidarr_routes::get_definition),
+        )
+        .route(
+            "/api/v1/qualityprofile",
+            routing::get(lidarr_routes::list_profiles),
+        )
+        .route(
+            "/api/v1/qualityprofile/{id}",
+            routing::get(lidarr_routes::get_profile),
+        )
+        .route(
+            "/api/v1/metadataprofile",
+            routing::get(lidarr_routes::list_metadata_profiles),
+        )
+        .route(
+            "/api/v1/metadataprofile/{id}",
+            routing::get(lidarr_routes::get_metadata_profile),
+        )
 }
 
 /// The movie routes under `/api/v3`, Radarr's API (D98, D101).
@@ -940,6 +1006,7 @@ pub fn router(state: ApiState) -> Router {
             routing::get(episode_routes::get).put(series_edit::update_episode),
         )
         .merge(radarr_router())
+        .merge(lidarr_router())
         .route_layer(middleware::from_fn_with_state(
             state.api_key.clone(),
             api_key::require,

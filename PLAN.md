@@ -1200,12 +1200,17 @@ naming, profiles, lists). Each part is its own commit, in this order:
   - 19b3b (D177): the music tables (artists and their metadata, albums,
     album releases with media, tracks); artist refresh into them
     (Lidarr's refresh services; lookup comes with the API in 19b4).
-  - 19b4: the first `/api/v1` routes: `system/status` (`appName`
-    "Lidarr"), `artist` (list, get, lookup, add, edit, delete), `album`
-    (list, get, monitor), `search`, `rootfolder`, `tag`,
-    `qualityprofile`, `metadataprofile`, `qualitydefinition` (read),
-    `RefreshArtist`; album art from the Cover Art Archive, artist
-    images from fanart.tv or TheAudioDB with an optional key.
+  - 19b4a (D177): `/api/v1` beside v3 and v5 with Lidarr's spec
+    vendored: `system/status` (`appName` "Lidarr"), `command`, `tag`
+    (with artist usage), `rootfolder` (with Lidarr's name and add
+    defaults, editable), `qualitydefinition`, `qualityprofile` and
+    `metadataprofile` (read).
+  - 19b4b: `artist` (list, get, lookup, add, edit, delete) with Lidarr's
+    add validators, the MusicBrainz client in the server's state,
+    `RefreshArtist` (and the scheduled refresh).
+  - 19b4c: `album` (list, get, monitor), `search`.
+  - 19b4d: album art from the Cover Art Archive, artist images from
+    fanart.tv or TheAudioDB with an optional key.
 - 19c: the Music pages: artist index, artist details (albums by type,
   monitoring), album details (releases, tracks), add from MusicBrainz,
   edit, delete; Music in the sidebar under Movies.

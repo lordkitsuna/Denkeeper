@@ -52,6 +52,7 @@ DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests -
 DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test ui --locked
 DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test sonarr_import --locked
 DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test radarr_import --locked
+DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test api_v1 --locked
 DATABASE_URL=postgres://... cargo test -p denkeeper-metadata --features db-tests --test refresh --locked
 ```
 Each `#[sqlx::test]` creates and drops its own database, so the role needs
@@ -336,6 +337,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (formats and scores for history and queue resources),
     `movie_routes.rs` and `radarr_routes.rs` (Radarr's `/api/v3`: movies,
     status, root folders, tags, qualities; D101),
+    `lidarr_routes.rs` (Lidarr's `/api/v1`: status, commands, tags, music
+    root folders, qualities, metadata profiles; D177),
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and
     grab; D134, D135), `movie_release_push.rs` (Radarr's push; D137),
     `movie_queue_routes.rs` (Radarr's queue; D138; removal and grabs,
@@ -379,10 +382,12 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     feature, opt-in; `tools/db-perf/run.sh`, `docs/db-performance.md`).
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
     spec (`db-tests` feature); its `ROUTES` list must name every served route.
-    `tests/api_v3.rs`: the same for Radarr's `/api/v3` (D101).
+    `tests/api_v3.rs`: the same for Radarr's `/api/v3` (D101);
+    `tests/api_v1.rs` for Lidarr's `/api/v1` (D177).
 - `crates/denkeeper-api/`: API v5 resources and JSON rules.
   - `openapi/v5.json`: Sonarr's spec, vendored (see `openapi/README.md`);
-    `openapi/radarr-v3.json`: Radarr's (D101). `src/movie_resource.rs`:
+    `openapi/radarr-v3.json`: Radarr's (D101); `openapi/lidarr-v1.json`:
+    Lidarr's (D177). `src/movie_resource.rs`:
     the movie resources; `src/movie_history_resource.rs`: Radarr's
     history and blocklist resources (D136); `src/movie_queue_resource.rs`:
     Radarr's queue resource (D138); `src/movie_file_resource.rs`: Radarr's
@@ -560,7 +565,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/music/`: the music library (D177): `music_profile.rs` (Lidarr's
     quality definitions, quality and metadata profiles),
     `music_artist.rs` (artists, their metadata, albums, releases and
-    tracks; what a refresh writes).
+    tracks; what a refresh writes), `music_root_folder.rs` (music root
+    folders with Lidarr's settings).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

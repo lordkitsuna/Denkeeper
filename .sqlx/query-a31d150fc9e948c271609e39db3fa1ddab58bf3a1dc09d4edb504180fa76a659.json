@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE music_root_folders SET name = $2, default_metadata_profile_id = $3,\n            default_quality_profile_id = $4, default_monitor_option = $5,\n            default_new_item_monitor_option = $6\n        WHERE root_folder_id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Int4",
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a31d150fc9e948c271609e39db3fa1ddab58bf3a1dc09d4edb504180fa76a659"
+}

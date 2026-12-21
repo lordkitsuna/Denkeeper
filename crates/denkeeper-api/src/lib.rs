@@ -140,7 +140,7 @@ pub use series_resource::{
     SeasonResource, SeasonStatisticsResource, SeasonTypeResource, SeriesResource,
     SeriesStatisticsResource, at_midnight, poster_url, series_status, series_type,
 };
-pub use spec::{OPENAPI_RADARR_V3, OPENAPI_V5};
+pub use spec::{OPENAPI_LIDARR_V1, OPENAPI_RADARR_V3, OPENAPI_V5};
 pub use system_resource::{
     SystemResource, SystemRestartResource, SystemShutdownResource, TaskResource,
 };

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM music_root_folder_tags WHERE root_folder_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "50624d46857250daffe17984a8709c3ff470c1fc8c72d4ec873a5070ab9523a5"
+}

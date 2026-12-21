@@ -4319,4 +4319,16 @@ owner's choices:
   albums and releases keeping their flags, one release monitored per
   album as `MonitorSingleRelease` picks (files counted once there are
   any). Clean names are Lidarr's `CleanArtistName`.
+- **`/api/v1` (19b4a)**: Lidarr's API beside v3 and v5, same key, its
+  spec vendored as `openapi/lidarr-v1.json` and every response tested
+  against it (`tests/api_v1.rs`). Status is the shows' with Lidarr's
+  name, version 4.0.0.0 (the reference's major) and only Lidarr's
+  fields. Commands and tags are shared; tag details list artists.
+  Music root folders are `root_folders` rows of the music library with
+  `music_root_folders` beside them (name, default metadata and quality
+  profiles, monitor options, default tags), validated as Lidarr's
+  controller does and editable but for the path. Lidarr's spec lists
+  only 200 for POSTs and PUTs whose controllers answer 201 and 202;
+  Denkeeper answers as the code does and the tests check those bodies
+  against the 200 schema.
 

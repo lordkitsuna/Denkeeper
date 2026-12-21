@@ -1,0 +1,105 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT r.id, r.path, m.name, m.default_metadata_profile_id,\n               m.default_quality_profile_id, m.default_monitor_option,\n               m.default_new_item_monitor_option,\n               array(SELECT tag_id FROM music_root_folder_tags t\n                     WHERE t.root_folder_id = r.id ORDER BY 1) AS \"default_tags!\"\n        FROM root_folders r JOIN music_root_folders m ON m.root_folder_id = r.id\n        WHERE r.library = 'music'\n        ORDER BY r.path, r.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "root_folders",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "root_folders",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_root_folders",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "default_metadata_profile_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_root_folders",
+            "name": "default_metadata_profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "default_quality_profile_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_root_folders",
+            "name": "default_quality_profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "default_monitor_option",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_root_folders",
+            "name": "default_monitor_option"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "default_new_item_monitor_option",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_root_folders",
+            "name": "default_new_item_monitor_option"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "default_tags!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "f16de1d21261654ff9cc47bcb756a26b9750d750dc7c081ef727a94e4919ac54"
+}
