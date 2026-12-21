@@ -214,7 +214,7 @@ async fn form(
             },
             &path,
         ),
-        shows: !library.movies,
+        shows: !library.movies(),
         back: format!("{}{}", ui.url_base, library.profiles),
         action: format!("{}{}/release/save", ui.url_base, library.profiles),
         id,
@@ -251,7 +251,7 @@ async fn new_in(ui: &UiState, viewer: &Viewer, library: &Library) -> Response {
         excluded: String::new(),
     };
     let mut blank = blank_profile();
-    if library.movies {
+    if library.movies() {
         blank = json!({"id": 0, "name": null, "enabled": true, "required": [], "ignored": [],
             "indexerId": 0, "tags": []});
     }
@@ -370,7 +370,7 @@ async fn save_in(
         "tags": [],
         "excludedTags": []
     });
-    if library.movies {
+    if library.movies() {
         profile = json!({
             "id": id,
             "name": profile["name"],
@@ -392,7 +392,7 @@ async fn save_in(
         Err(messages) => return form(ui, viewer, library, &profile, typed, messages).await,
     };
     profile["tags"] = Value::Array(tag_ids);
-    if !library.movies {
+    if !library.movies() {
         let excluded_ids = match tag_ids_for(ui, client, &typed.excluded).await {
             Ok(ids) => ids,
             Err(messages) => return form(ui, viewer, library, &profile, typed, messages).await,

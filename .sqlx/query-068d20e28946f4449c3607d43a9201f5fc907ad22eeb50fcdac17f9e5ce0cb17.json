@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE music_quality_definitions\n            SET title = $2, min_size = $3, max_size = $4, preferred_size = $5\n            WHERE id = $1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Float8",
+        "Float8",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "068d20e28946f4449c3607d43a9201f5fc907ad22eeb50fcdac17f9e5ce0cb17"
+}

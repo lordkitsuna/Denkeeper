@@ -1,7 +1,8 @@
 //! `/settings/profiles` and `/settings/quality`: quality profiles (allowed
 //! qualities and their order, sizes, cutoff, format scores) and quality
 //! titles, through `/api/v5/qualityprofile` and `/api/v5/qualitydefinition`
-//! (step 8e3); the movies' through `/api/v3` under Settings > Movies (D103).
+//! (step 8e3); the movies' through `/api/v3` under Settings > Movies (D103),
+//! the music's through `/api/v1` under Settings > Music (D177).
 //! Upstream: `frontend/src/Settings/{Profiles/Quality,Quality}`.
 
 use askama::Template;
@@ -13,6 +14,8 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 use serde_json::Value;
 
+use denkeeper_profiles::Library as Kind;
+
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::other_pages;
@@ -21,27 +24,48 @@ use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
 /// Which library's profiles a page edits: the shows' through `/api/v5`,
-/// or the movies' through `/api/v3` under Settings > Movies (D103).
+/// the movies' through `/api/v3` under Settings > Movies (D103), or the
+/// music's through `/api/v1` under Settings > Music (D177).
 #[derive(Debug, Clone, Copy)]
 pub struct Library {
     pub(crate) api: &'static str,
     pub(crate) profiles: &'static str,
     quality: &'static str,
-    pub(crate) movies: bool,
+    kind: Kind,
+}
+
+impl Library {
+    /// The movies' library (Radarr's API and wording).
+    pub(crate) fn movies(self) -> bool {
+        self.kind == Kind::Movies
+    }
+
+    /// Radarr and Lidarr keep sizes on the quality definitions; Sonarr
+    /// v5 on each profile's qualities.
+    fn sizes_on_definitions(self) -> bool {
+        self.kind != Kind::Series
+    }
 }
 
 pub const SHOWS: Library = Library {
     api: "/api/v5",
     profiles: "/settings/profiles",
     quality: "/settings/quality",
-    movies: false,
+    kind: Kind::Series,
 };
 
 pub const MOVIES: Library = Library {
     api: "/api/v3",
     profiles: "/settings/movies/profiles",
     quality: "/settings/movies/quality",
-    movies: true,
+    kind: Kind::Movies,
+};
+
+pub const MUSIC: Library = Library {
+    api: "/api/v1",
+    profiles: "/settings/music/profiles",
+    quality: "/settings/music/quality",
+    kind: Kind::Music,
 };
 
 fn notice(key: Option<&str>) -> Option<&'static str> {
@@ -55,7 +79,7 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
 
 #[derive(Debug, Deserialize)]
 pub struct NoticeQuery {
-    notice: Option<String>,
+    pub(crate) notice: Option<String>,
 }
 
 fn text(value: &Value) -> String {
@@ -98,8 +122,12 @@ fn integer(text: Option<&str>, default: i64) -> i64 {
 struct ProfilesPage {
     frame: PageFrame,
     here: String,
-    /// The shows' page also lists delay and release profiles.
+    /// The shows' page names series in its help, the movies' movies.
     shows: bool,
+    /// Delay and release profiles are listed too (not yet for music).
+    delays: bool,
+    /// Lidarr's page links its metadata profiles.
+    music: bool,
     notice: Option<&'static str>,
     error: Option<String>,
     rows: Vec<ProfileRow>,
@@ -174,25 +202,32 @@ async fn profiles_page(
     } else {
         StatusCode::OK
     };
-    let delay_rows = match crate::ui::delay_profile_pages::delay_rows(ui, &library).await {
-        Ok(rows) => rows,
-        Err(error) => return page_frame::server_error(&error),
-    };
-    let release_rows = match crate::ui::release_profile_pages::release_rows(ui, &library).await {
-        Ok(rows) => rows,
-        Err(error) => return page_frame::server_error(&error),
-    };
-    let title = if library.movies {
-        "Movie Profiles"
+    let music = library.kind == Kind::Music;
+    let (delay_rows, release_rows) = if music {
+        (Vec::new(), Vec::new())
     } else {
-        "Profiles"
+        let delay_rows = match crate::ui::delay_profile_pages::delay_rows(ui, &library).await {
+            Ok(rows) => rows,
+            Err(error) => return page_frame::server_error(&error),
+        };
+        match crate::ui::release_profile_pages::release_rows(ui, &library).await {
+            Ok(rows) => (delay_rows, rows),
+            Err(error) => return page_frame::server_error(&error),
+        }
+    };
+    let title = match library.kind {
+        Kind::Series => "Profiles",
+        Kind::Movies => "Movie Profiles",
+        Kind::Music => "Music Profiles",
     };
     let page = ProfilesPage {
         delay_rows,
         release_rows,
         frame: PageFrame::new(ui, viewer, title, library.profiles),
         here: format!("{}{}", ui.url_base, library.profiles),
-        shows: !library.movies,
+        shows: library.kind == Kind::Series,
+        delays: !music,
+        music,
         notice,
         error,
         rows,
@@ -217,6 +252,15 @@ pub async fn movie_profiles(
     profiles_page(MOVIES, &ui, &viewer, notice(query.notice.as_deref()), None).await
 }
 
+/// `GET /settings/music/profiles`.
+pub async fn music_profiles(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<NoticeQuery>,
+) -> Response {
+    profiles_page(MUSIC, &ui, &viewer, notice(query.notice.as_deref()), None).await
+}
+
 // ---- Profile form ----
 
 #[derive(Template)]
@@ -238,6 +282,8 @@ struct ProfileFormPage {
     /// Shows' profiles carry sizes per quality; Radarr's keep them on the
     /// quality definitions.
     sizes: bool,
+    /// Lidarr's profiles have no minimum upgrade score.
+    upgrade_score: bool,
 }
 
 struct ItemRow {
@@ -342,7 +388,8 @@ async fn profile_form(
         ),
         back: format!("{}{}", ui.url_base, library.profiles),
         action: format!("{}{}/save", ui.url_base, library.profiles),
-        sizes: !library.movies,
+        sizes: !library.sizes_on_definitions(),
+        upgrade_score: library.kind != Kind::Music,
         id,
         name: text(&profile["name"]),
         upgrade_allowed: profile["upgradeAllowed"] == true,
@@ -379,6 +426,14 @@ pub async fn new_movie_profile(
     new_profile_in(MOVIES, &ui, &viewer).await
 }
 
+/// `GET /settings/music/profiles/new`.
+pub async fn new_music_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+) -> Response {
+    new_profile_in(MUSIC, &ui, &viewer).await
+}
+
 async fn edit_profile_in(library: Library, ui: &UiState, viewer: &Viewer, id: i32) -> Response {
     match ui
         .api()
@@ -405,6 +460,15 @@ pub async fn edit_movie_profile(
     Path(id): Path<i32>,
 ) -> Response {
     edit_profile_in(MOVIES, &ui, &viewer, id).await
+}
+
+/// `GET /settings/music/profiles/{id}`.
+pub async fn edit_music_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<i32>,
+) -> Response {
+    edit_profile_in(MUSIC, &ui, &viewer, id).await
 }
 
 /// Writes the posted values into `profile`: switches, cutoff, scores, each
@@ -531,6 +595,16 @@ pub async fn save_movie_profile(
     save_profile_in(MOVIES, &ui, &viewer, &client, &body).await
 }
 
+/// `POST /settings/music/profiles/save`.
+pub async fn save_music_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    save_profile_in(MUSIC, &ui, &viewer, &client, &body).await
+}
+
 async fn delete_profile_in(
     library: Library,
     ui: &UiState,
@@ -574,6 +648,16 @@ pub async fn delete_movie_profile(
     delete_profile_in(MOVIES, &ui, &viewer, &client, id).await
 }
 
+/// `POST /settings/music/profiles/{id}/delete`.
+pub async fn delete_music_profile(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i32>,
+) -> Response {
+    delete_profile_in(MUSIC, &ui, &viewer, &client, id).await
+}
+
 // ---- Quality titles ----
 
 #[derive(Template)]
@@ -584,8 +668,12 @@ struct QualityPage {
     notice: Option<&'static str>,
     errors: Vec<String>,
     rows: Vec<QualityRow>,
-    /// Radarr keeps sizes on its definitions: the movie page edits them.
+    /// Radarr and Lidarr keep sizes on their definitions: their pages
+    /// edit them.
     sizes: bool,
+    /// What the sizes are in, and their upper bound if the API has one.
+    size_help: &'static str,
+    size_max: Option<u32>,
 }
 
 struct QualityRow {
@@ -632,15 +720,21 @@ async fn quality_page(
         frame: PageFrame::new(
             ui,
             viewer,
-            if library.movies {
-                "Movie Quality"
-            } else {
-                "Quality"
+            match library.kind {
+                Kind::Series => "Quality",
+                Kind::Movies => "Movie Quality",
+                Kind::Music => "Music Quality",
             },
             library.quality,
         ),
         action: format!("{}{}", ui.url_base, library.quality),
-        sizes: library.movies,
+        sizes: library.sizes_on_definitions(),
+        size_help: if library.kind == Kind::Music {
+            "The names shown for each music quality, and their sizes in kilobits a second (empty means no limit), as Lidarr keeps them."
+        } else {
+            "The names shown for each movie quality, and their sizes in MB per minute (0 to 2000; empty means no limit), as Radarr keeps them."
+        },
+        size_max: (library.kind == Kind::Movies).then_some(2000),
         notice,
         errors,
         rows,
@@ -681,6 +775,22 @@ pub async fn movie_quality(
     .await
 }
 
+/// `GET /settings/music/quality`: music quality titles and sizes.
+pub async fn music_quality(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<NoticeQuery>,
+) -> Response {
+    quality_page(
+        MUSIC,
+        &ui,
+        &viewer,
+        notice(query.notice.as_deref()),
+        Vec::new(),
+    )
+    .await
+}
+
 /// Every title (and, for movies, size) at once: `PUT
 /// /api/v5/qualitydefinition`, or Radarr's `PUT
 /// /api/v3/qualitydefinition/update`.
@@ -702,7 +812,7 @@ async fn save_quality_in(
         if let Some(title) = posted.get(&format!("title.{id}")) {
             definition["title"] = Value::String(title.trim().to_owned());
         }
-        if library.movies {
+        if library.sizes_on_definitions() {
             for (field, input) in [
                 ("minSize", "min"),
                 ("preferredSize", "preferred"),
@@ -713,7 +823,7 @@ async fn save_quality_in(
         }
     }
     let body = Value::Array(definitions);
-    let path = if library.movies {
+    let path = if library.sizes_on_definitions() {
         format!("{list}/update")
     } else {
         list
@@ -751,6 +861,16 @@ pub async fn save_movie_quality(
     body: Bytes,
 ) -> Response {
     save_quality_in(MOVIES, &ui, &viewer, &client, &body).await
+}
+
+/// `POST /settings/music/quality`.
+pub async fn save_music_quality(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    save_quality_in(MUSIC, &ui, &viewer, &client, &body).await
 }
 
 #[cfg(test)]

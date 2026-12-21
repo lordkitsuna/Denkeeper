@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM music_quality_profile_format_items WHERE quality_profile_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "940ba2aa65301193616b53cd43467cb7c4c6d035aaf44f737ef15ea7060ac2bd"
+}

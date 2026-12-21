@@ -4410,4 +4410,27 @@ owner's choices:
   `/music/album/{MusicBrainz id}`: its facts, its releases to choose the
   monitored one from (with Any release, Lidarr's `anyReleaseOk`) and
   the monitored release's tracks by disc.
+- **Editing music profiles (19d1)**: `/api/v1/qualitydefinition`
+  (`PUT /{id}`, `PUT /update`), `/api/v1/qualityprofile` and
+  `/api/v1/metadataprofile` (`POST`, `PUT`, `DELETE`, `GET /schema`) as
+  Lidarr's controllers. Definitions take any sizes (Lidarr checks none;
+  kilobits a second); an empty title keeps the old one. Quality
+  profiles run Radarr's item and cutoff validators over Lidarr's
+  qualities (Lidarr's are the same code) and have no minimum upgrade
+  score. Metadata profiles need a name other than "None" and an allowed
+  primary type, secondary type and release status. Deleting a profile
+  an artist or a root folder uses answers Lidarr's 400 ("Profile [n] is
+  in use.", "Metadata profile [n] is in use."), by the foreign keys.
+  Where Lidarr throws an `InvalidOperationException` (a 500) for
+  altering the None profile, Denkeeper answers 400 with its message, and
+  checks the stored name, so renaming None isn't a way round it; None
+  isn't deleted either. A metadata profile name in use is a 400 on
+  `Name` ("'Name' must be unique."), where Lidarr's database throws.
+  `PUT /qualitydefinition/update` answers 202 with every definition, as
+  Lidarr's `UpdateMany`, though the spec documents no body. The pages
+  are the shows' and movies' profile and quality pages with a third
+  library (Settings > Music > Profiles and Quality Sizes; sizes on the
+  definitions, no delay or release profiles until 19d3), and Metadata
+  Profiles at `/settings/music/profiles/metadata`, None listed but not
+  edited.
 

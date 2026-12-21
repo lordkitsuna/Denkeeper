@@ -231,7 +231,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     grabbing; D114), `series_edit_page.rs` (edit,
     delete), `add_series_page.rs` (lookup and add), `add_import_page.rs` (Library
     Import; D66), `music_pages.rs` (Music: index, Add New, the artist's
-    and album's pages, edit, delete, Settings > Music; D177), `movie_pages.rs` (Movies: index, details, add, edit,
+    and album's pages, edit, delete, Settings > Music; D177),
+    `music_profile_pages.rs` (Settings > Music's metadata profiles;
+    D177), `movie_pages.rs` (Movies: index, details, add, edit,
     delete, Settings > Movies; D102; the movie's file and commands,
     D152), `movie_import_page.rs` (Movies > Manual Import; D152),
     `movie_naming_page.rs` (Settings > Movies > Naming; D152),
@@ -248,8 +250,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     folders, general: sign-in, account, API key), `provider_pages.rs`
     (indexers, download clients, connections, import lists and metadata (D72), forms from field lists;
     one entry per linked copy pair, a checkbox per library, D132),
-    `profile_pages.rs` (quality profiles, quality titles; the shows' or
-    the movies' by `Library`, D103),
+    `profile_pages.rs` (quality profiles, quality titles; the shows',
+    the movies' or the music's by `Library`, D103, D177),
     `delay_profile_pages.rs` (delay profiles with tags; D38),
     `release_profile_pages.rs` (release profiles; D40; both also the
     movies' by `Library`, D105),
@@ -346,7 +348,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_routes.rs` and `radarr_routes.rs` (Radarr's `/api/v3`: movies,
     status, root folders, tags, qualities; D101),
     `lidarr_routes.rs` (Lidarr's `/api/v1`: status, commands, tags, music
-    root folders, qualities, metadata profiles; D177), `artist_routes.rs`
+    root folders, qualities, metadata profiles; D177),
+    `music_profile_routes.rs` (editing them; D177), `artist_routes.rs`
     (Lidarr's `/api/v1/artist`; D177), `album_routes.rs` (its
     `/api/v1/album`, `/api/v1/track` and `/api/v1/search`; D177),
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and

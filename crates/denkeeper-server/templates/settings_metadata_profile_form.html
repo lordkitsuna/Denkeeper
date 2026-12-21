@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>{{ frame.title }}</h1><span class="toolbar-gap"></span><a class="tool-button" href="{{ back }}">Back</a></div>
+<div class="content">
+  {% if !errors.is_empty() %}<div class="alert danger" role="alert">{% for error in errors %}<div>{{ error }}</div>{% endfor %}</div>{% endif %}
+  <form action="{{ action }}" method="post" class="form-page">
+    <input type="hidden" name="id" value="{{ id }}">
+    <div class="field"><label for="name">Name</label><input id="name" type="text" name="name" value="{{ name }}" required></div>
+    {% for group in groups %}
+    <fieldset class="settings-section">
+      <legend>{{ group.label }}</legend>
+      {% for kind in group.kinds %}
+      <label class="checkbox"><input type="checkbox" name="{{ kind.0 }}" value="on"{% if kind.2 %} checked{% endif %}> {{ kind.1 }}</label>
+      {% endfor %}
+    </fieldset>
+    {% endfor %}
+    <div class="form-actions"><button class="button primary" type="submit">Save</button></div>
+  </form>
+</div>
+{% endblock %}

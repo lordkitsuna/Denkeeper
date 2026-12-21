@@ -455,7 +455,7 @@ fn item_resource(item: &MusicProfileItem) -> Value {
     Value::Object(resource)
 }
 
-fn profile_resource(row: &MusicQualityProfileRow, formats: &[CustomFormat]) -> Value {
+pub(crate) fn profile_resource(row: &MusicQualityProfileRow, formats: &[CustomFormat]) -> Value {
     json!({
         "id": row.id, "name": row.name, "upgradeAllowed": row.upgrade_allowed,
         "cutoff": row.cutoff,
@@ -492,7 +492,7 @@ pub async fn get_definition(
         .ok_or(ApiError::NotFound)
 }
 
-async fn music_formats(api: &ApiState) -> Result<Vec<CustomFormat>, ApiError> {
+pub(crate) async fn music_formats(api: &ApiState) -> Result<Vec<CustomFormat>, ApiError> {
     Ok(denkeeper_db::profiles::formats_in(&api.pool, Library::Music).await?)
 }
 
@@ -537,7 +537,7 @@ fn kind_items(items: &[MetadataItem], kinds: &[AlbumKind], field: &str) -> Vec<V
         .collect()
 }
 
-fn metadata_profile_resource(row: &MusicMetadataProfileRow) -> Value {
+pub(crate) fn metadata_profile_resource(row: &MusicMetadataProfileRow) -> Value {
     let mut secondary: Vec<AlbumKind> = SECONDARY_ALBUM_TYPES.to_vec();
     secondary.push(AUDIOBOOK);
     json!({

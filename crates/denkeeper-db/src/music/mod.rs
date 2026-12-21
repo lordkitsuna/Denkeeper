@@ -21,8 +21,12 @@ pub use music_artist::{
 };
 
 pub use music_profile::{
-    MusicMetadataProfileRow, MusicQualityDefinitionRow, MusicQualityProfileRow,
-    music_metadata_profiles, music_quality_definitions, music_quality_profiles,
+    DeleteMusicProfileError, MusicMetadataProfileInput, MusicMetadataProfileRow,
+    MusicQualityDefinitionInput, MusicQualityDefinitionRow, MusicQualityProfileInput,
+    MusicQualityProfileRow, delete_music_metadata_profile, delete_music_quality_profile,
+    insert_music_metadata_profile, insert_music_quality_profile, music_metadata_profiles,
+    music_quality_definitions, music_quality_profiles, update_music_metadata_profile,
+    update_music_quality_definitions, update_music_quality_profile,
 };
 pub use music_root_folder::{
     MusicRootFolder, MusicRootFolderSettings, artist_paths, delete_music_root_folder,

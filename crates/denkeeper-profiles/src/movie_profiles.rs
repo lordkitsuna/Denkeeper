@@ -274,6 +274,17 @@ pub fn validate_movie_profile(
     items: &[MovieProfileItem],
     cutoff: i32,
 ) -> Vec<(&'static str, &'static str)> {
+    let all: Vec<i32> = MovieQuality::ALL.iter().map(|quality| quality.id).collect();
+    validate_profile_items(items, cutoff, &all)
+}
+
+/// The checks of [`validate_movie_profile`] against `all`, the quality
+/// ids a profile must hold; Lidarr's validators are Radarr's.
+pub(crate) fn validate_profile_items(
+    items: &[MovieProfileItem],
+    cutoff: i32,
+    all: &[i32],
+) -> Vec<(&'static str, &'static str)> {
     let mut failures = Vec::new();
     let mut fail = |message| failures.push(("Items", message));
     if items.is_empty() {
@@ -337,10 +348,7 @@ pub fn validate_movie_profile(
     {
         fail("Qualities can only be used once");
     }
-    if MovieQuality::ALL
-        .iter()
-        .any(|quality| !qualities.contains(&quality.id))
-    {
+    if all.iter().any(|quality| !qualities.contains(quality)) {
         fail("Must contain all qualities");
     }
     if items

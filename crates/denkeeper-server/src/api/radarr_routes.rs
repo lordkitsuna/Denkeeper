@@ -459,7 +459,7 @@ pub async fn update_definitions(
 
 /// An item of a `QualityProfileResource` as stored: a quality by its id,
 /// or a group with its members.
-fn read_item(value: &Value) -> MovieProfileItem {
+pub(crate) fn read_item(value: &Value) -> MovieProfileItem {
     MovieProfileItem {
         id: value["id"]
             .as_i64()
@@ -480,7 +480,7 @@ fn read_item(value: &Value) -> MovieProfileItem {
     }
 }
 
-fn int(value: &Value, key: &str, default: i32) -> i32 {
+pub(crate) fn int(value: &Value, key: &str, default: i32) -> i32 {
     value[key]
         .as_i64()
         .and_then(|number| i32::try_from(number).ok())

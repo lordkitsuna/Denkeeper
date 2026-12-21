@@ -4,6 +4,7 @@
 <div class="content">
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
   {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+  {% if music %}<p class="help">Which albums an artist gets is its metadata profile's: <a href="{{ here }}/metadata">Metadata Profiles</a>.</p>{% endif %}
   <div class="table-scroll">
   <table class="list">
     <thead><tr><th>Name</th><th>Qualities</th><th>Cutoff</th><th></th></tr></thead>
@@ -24,6 +25,7 @@
   </table>
   </div>
 
+  {% if delays %}
   <section class="settings-section">
     <div class="toolbar"><h2>Delay Profiles</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/delay/new">Add Delay Profile</a></div>
     <p class="help">The first profile whose tags a {% if shows %}series{% else %}movie{% endif %} has applies; the default applies to the rest.</p>
@@ -73,5 +75,6 @@
     </table>
     </div>
   </section>
+  {% endif %}
 </div>
 {% endblock %}

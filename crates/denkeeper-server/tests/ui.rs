@@ -6381,6 +6381,231 @@ async fn movie_profiles_and_quality_sizes_save_through_the_api(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let settings = signed_in(&app, "GET", "/settings/music", &cookie, None).await;
+    assert!(settings.body.contains(r#"href="/settings/music/profiles""#));
+    assert!(
+        settings
+            .body
+            .contains(r#"href="/settings/music/profiles/metadata""#)
+    );
+    assert!(settings.body.contains(r#"href="/settings/music/quality""#));
+
+    // Quality profiles: Lidarr's, without delay or release profiles yet.
+    let list = signed_in(&app, "GET", "/settings/music/profiles", &cookie, None).await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    assert!(list.body.contains("<h1>Music Profiles</h1>"));
+    assert!(list.body.contains("Lossless"));
+    assert!(!list.body.contains("Delay Profiles"));
+    let form = signed_in(&app, "GET", "/settings/music/profiles/1", &cookie, None).await;
+    assert_eq!(form.status, StatusCode::OK);
+    assert!(form.body.contains("FLAC"));
+    assert!(
+        !form.body.contains("Preferred</th>"),
+        "sizes are the definitions'"
+    );
+    assert!(
+        !form.body.contains("minUpgradeFormatScore"),
+        "Lidarr has none"
+    );
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/music/profiles/save",
+        &cookie,
+        Some("id=0&name=Wave&cutoff=13"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused
+            .body
+            .contains("Must contain at least one allowed quality")
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/music/profiles/save",
+        &cookie,
+        Some("id=0&name=Wave&upgradeAllowed=on&cutoff=13&q13.allowed=on"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/music/profiles?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let profiles = api_json(&app, "/api/v1/qualityprofile").await;
+    let wave = profiles
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|profile| profile["name"] == "Wave")
+        .unwrap();
+    assert_eq!(wave["cutoff"], 13);
+    let id = wave["id"].as_i64().unwrap();
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/music/profiles/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/settings/music/profiles?notice=deleted")
+    );
+
+    // Quality titles and sizes, in kilobits a second.
+    let quality = signed_in(&app, "GET", "/settings/music/quality", &cookie, None).await;
+    assert!(quality.body.contains("kilobits a second"));
+    assert!(
+        !quality.body.contains(r#"max="2000""#),
+        "Lidarr sets no bound"
+    );
+    let definitions = api_json(&app, "/api/v1/qualitydefinition").await;
+    let wav = definitions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["quality"]["name"] == "WAV")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/music/quality",
+        &cookie,
+        Some(&format!(
+            "title.{wav}=Wave&min.{wav}=0&preferred.{wav}=1400&max.{wav}=3000"
+        )),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/music/quality?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let wav = api_json(&app, &format!("/api/v1/qualitydefinition/{wav}")).await;
+    assert_eq!(wav["title"], "Wave");
+    assert_eq!(wav["maxSize"], 3000.0);
+
+    // Metadata profiles: None is listed, not edited.
+    let metadata = api_json(&app, "/api/v1/metadataprofile").await;
+    let none = metadata
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|profile| profile["name"] == "None")
+        .unwrap()["id"]
+        .clone();
+    let list = signed_in(
+        &app,
+        "GET",
+        "/settings/music/profiles/metadata",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    assert!(list.body.contains("Standard"));
+    assert!(!list.body.contains(&format!(
+        r#"href="/settings/music/profiles/metadata/{none}""#
+    )));
+    let form = signed_in(
+        &app,
+        "GET",
+        "/settings/music/profiles/metadata/new",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(form.body.contains("Audio drama"), "{}", form.body);
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/music/profiles/metadata/save",
+        &cookie,
+        Some("id=0&name=Live"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused
+            .body
+            .contains("Must have at least one allowed primary type")
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/music/profiles/metadata/save",
+        &cookie,
+        Some("id=0&name=Live&primary.0=on&secondary.6=on&status.0=on"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/music/profiles/metadata?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let metadata = api_json(&app, "/api/v1/metadataprofile").await;
+    let live = metadata
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|profile| profile["name"] == "Live")
+        .unwrap()["id"]
+        .clone();
+    let form = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/music/profiles/metadata/{live}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        form.body
+            .contains(r#"name="secondary.6" value="on" checked"#)
+    );
+    assert!(
+        !form
+            .body
+            .contains(r#"name="secondary.0" value="on" checked"#)
+    );
+    let kept = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/music/profiles/metadata/{none}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::BAD_REQUEST);
+    assert!(kept.body.contains("Metadata profile [None] is in use."));
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/music/profiles/metadata/{live}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/settings/music/profiles/metadata?notice=deleted")
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_custom_formats_have_their_own_pages(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");

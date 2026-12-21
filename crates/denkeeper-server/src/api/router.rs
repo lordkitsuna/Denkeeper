@@ -24,9 +24,9 @@ use crate::api::{
     movie_file_routes, movie_history_routes, movie_list_config_routes, movie_manual_import_routes,
     movie_naming_routes, movie_parse_routes, movie_queue_routes, movie_release_profile_routes,
     movie_release_push, movie_release_routes, movie_rename_routes, movie_routes,
-    movie_settings_routes, movie_title_routes, naming_routes, parse_routes, provider_routes,
-    quality_routes, queue_routes, radarr_routes, release_profile_routes, release_push,
-    release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
+    movie_settings_routes, movie_title_routes, music_profile_routes, naming_routes, parse_routes,
+    provider_routes, quality_routes, queue_routes, radarr_routes, release_profile_routes,
+    release_push, release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
     season_pass_routes, series_add, series_edit, series_editor_routes, series_routes,
     system_routes, tag_routes, ui_settings_routes, wanted_routes,
 };
@@ -145,24 +145,42 @@ fn lidarr_router() -> Router<ApiState> {
             routing::get(lidarr_routes::list_definitions),
         )
         .route(
+            "/api/v1/qualitydefinition/update",
+            routing::put(music_profile_routes::update_definitions),
+        )
+        .route(
             "/api/v1/qualitydefinition/{id}",
-            routing::get(lidarr_routes::get_definition),
+            routing::get(lidarr_routes::get_definition)
+                .put(music_profile_routes::update_definition),
         )
         .route(
             "/api/v1/qualityprofile",
-            routing::get(lidarr_routes::list_profiles),
+            routing::get(lidarr_routes::list_profiles).post(music_profile_routes::create_profile),
+        )
+        .route(
+            "/api/v1/qualityprofile/schema",
+            routing::get(music_profile_routes::profile_schema),
         )
         .route(
             "/api/v1/qualityprofile/{id}",
-            routing::get(lidarr_routes::get_profile),
+            routing::get(lidarr_routes::get_profile)
+                .put(music_profile_routes::update_profile)
+                .delete(music_profile_routes::delete_profile),
         )
         .route(
             "/api/v1/metadataprofile",
-            routing::get(lidarr_routes::list_metadata_profiles),
+            routing::get(lidarr_routes::list_metadata_profiles)
+                .post(music_profile_routes::create_metadata_profile),
+        )
+        .route(
+            "/api/v1/metadataprofile/schema",
+            routing::get(music_profile_routes::metadata_profile_schema),
         )
         .route(
             "/api/v1/metadataprofile/{id}",
-            routing::get(lidarr_routes::get_metadata_profile),
+            routing::get(lidarr_routes::get_metadata_profile)
+                .put(music_profile_routes::update_metadata_profile)
+                .delete(music_profile_routes::delete_metadata_profile),
         )
 }
 

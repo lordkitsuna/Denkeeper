@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE music_metadata_profiles SET\n            name = $2, primary_album_types = $3, secondary_album_types = $4,\n            release_statuses = $5\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Jsonb",
+        "Jsonb",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4fa05e01a6e6fc7f01c2cf778e64c78c1cd7e2b91007d9d7a9e92f480196d3fa"
+}

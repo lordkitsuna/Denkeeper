@@ -2413,3 +2413,16 @@ artist's page link to it. Tests: durations, release labels and discs;
 `api_v1`'s track reads; `ui`'s music test views an album, chooses a
 release and flips its monitoring.
 
+## 2026-12-21: 19d1, editing music profiles
+D177. Lidarr's `PUT /api/v1/qualitydefinition/{id}` and `/update`, and
+`POST`, `PUT`, `DELETE` and `GET /schema` for `/api/v1/qualityprofile`
+and `/api/v1/metadataprofile`, with Lidarr's validators and in-use
+messages (`music_profile_routes.rs`; the database writes in
+`music_profile.rs`; the item and cutoff checks shared with Radarr's as
+`validate_profile_items`). Settings > Music links Profiles, Metadata
+Profiles (`music_profile_pages.rs`) and Quality Sizes; the profile and
+quality pages take a third library. Tests: the defaults pass Lidarr's
+validators; `api_v1` edits definitions and both kinds of profile, with
+the refusals; `ui` saves a quality profile, sizes and a metadata
+profile through the pages.
+

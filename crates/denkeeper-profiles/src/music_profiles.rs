@@ -437,6 +437,17 @@ pub fn music_default_profiles() -> Vec<MusicDefaultProfile> {
     ]
 }
 
+/// Lidarr's `QualityItemsValidator` and `ValidCutoffValidator` (Radarr's,
+/// over Lidarr's qualities): (property, message) per failure.
+#[must_use]
+pub fn validate_music_profile(
+    items: &[MusicProfileItem],
+    cutoff: i32,
+) -> Vec<(&'static str, &'static str)> {
+    let all: Vec<i32> = MusicQuality::ALL.iter().map(|quality| quality.id).collect();
+    crate::movie_profiles::validate_profile_items(items, cutoff, &all)
+}
+
 /// One of Lidarr's primary album types, secondary album types or
 /// release statuses: an id and its MusicBrainz name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -566,6 +577,30 @@ mod tests {
         let mut ids: Vec<i32> = DEFAULTS.iter().map(|d| d.quality.id).collect();
         ids.sort_unstable();
         assert_eq!(ids, (0..=37).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn default_profiles_pass_lidarrs_validators() {
+        for profile in music_default_profiles() {
+            assert!(
+                validate_music_profile(&profile.items, profile.cutoff).is_empty(),
+                "{}",
+                profile.name
+            );
+        }
+        let default = music_default_profile("", Q::UNKNOWN, &[]);
+        assert_eq!(
+            validate_music_profile(&default.items, default.cutoff),
+            [
+                ("Items", "Must contain at least one allowed quality"),
+                ("Cutoff", "Cutoff must be an allowed quality or group"),
+            ]
+        );
+        let missing: Vec<MusicProfileItem> = default.items[1..].to_vec();
+        assert!(
+            validate_music_profile(&missing, default.cutoff)
+                .contains(&("Items", "Must contain all qualities"))
+        );
     }
 
     #[test]

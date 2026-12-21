@@ -32,6 +32,7 @@ use crate::ui::movie_naming_page;
 use crate::ui::movie_pages;
 use crate::ui::movie_wanted_pages;
 use crate::ui::music_pages;
+use crate::ui::music_profile_pages;
 use crate::ui::naming_form;
 use crate::ui::options_pages;
 use crate::ui::other_pages;
@@ -163,6 +164,50 @@ pub fn router(ui: UiState) -> Router {
             routing::get(music_pages::show_delete).post(music_pages::delete),
         )
         .route("/settings/music", routing::get(music_pages::settings))
+        .route(
+            "/settings/music/profiles",
+            routing::get(profile_pages::music_profiles),
+        )
+        .route(
+            "/settings/music/profiles/new",
+            routing::get(profile_pages::new_music_profile),
+        )
+        .route(
+            "/settings/music/profiles/save",
+            routing::post(profile_pages::save_music_profile),
+        )
+        .route(
+            "/settings/music/profiles/{id}",
+            routing::get(profile_pages::edit_music_profile),
+        )
+        .route(
+            "/settings/music/profiles/{id}/delete",
+            routing::post(profile_pages::delete_music_profile),
+        )
+        .route(
+            "/settings/music/quality",
+            routing::get(profile_pages::music_quality).post(profile_pages::save_music_quality),
+        )
+        .route(
+            "/settings/music/profiles/metadata",
+            routing::get(music_profile_pages::metadata_profiles),
+        )
+        .route(
+            "/settings/music/profiles/metadata/new",
+            routing::get(music_profile_pages::new_metadata_profile),
+        )
+        .route(
+            "/settings/music/profiles/metadata/save",
+            routing::post(music_profile_pages::save_metadata_profile),
+        )
+        .route(
+            "/settings/music/profiles/metadata/{id}",
+            routing::get(music_profile_pages::edit_metadata_profile),
+        )
+        .route(
+            "/settings/music/profiles/metadata/{id}/delete",
+            routing::post(music_profile_pages::delete_metadata_profile),
+        )
         .route(
             "/settings/music/rootfolder",
             routing::post(music_pages::add_root_folder),

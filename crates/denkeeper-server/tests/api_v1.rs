@@ -76,6 +76,16 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/qualityprofile/{id}"),
     ("get", "/api/v1/metadataprofile"),
     ("get", "/api/v1/metadataprofile/{id}"),
+    ("put", "/api/v1/qualitydefinition/{id}"),
+    ("put", "/api/v1/qualitydefinition/update"),
+    ("post", "/api/v1/qualityprofile"),
+    ("put", "/api/v1/qualityprofile/{id}"),
+    ("delete", "/api/v1/qualityprofile/{id}"),
+    ("get", "/api/v1/qualityprofile/schema"),
+    ("post", "/api/v1/metadataprofile"),
+    ("put", "/api/v1/metadataprofile/{id}"),
+    ("delete", "/api/v1/metadataprofile/{id}"),
+    ("get", "/api/v1/metadataprofile/schema"),
 ];
 
 struct Spec {
@@ -355,6 +365,304 @@ async fn status_says_lidarr_and_the_profiles_are_lidarrs(pool: PgPool) {
         standard.body["primaryAlbumTypes"][0]["albumType"]["name"], "Single",
         "Lidarr's order: by name descending"
     );
+}
+
+fn messages(body: &Value) -> Vec<&str> {
+    body.as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorMessage"].as_str().unwrap())
+        .collect()
+}
+
+/// Allows the item holding `quality` (a quality or its group, with the
+/// group's members) and returns the id a cutoff names it by.
+fn allow(profile: &mut Value, quality: &str) -> i64 {
+    for item in profile["items"].as_array_mut().unwrap() {
+        let holds = item["quality"]["name"] == quality
+            || item["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|member| member["quality"]["name"] == quality);
+        if holds {
+            item["allowed"] = json!(true);
+            for member in item["items"].as_array_mut().unwrap() {
+                member["allowed"] = json!(true);
+            }
+            return item["quality"]["id"]
+                .as_i64()
+                .unwrap_or_else(|| item["id"].as_i64().unwrap());
+        }
+    }
+    panic!("no {quality}");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn profiles_and_definitions_are_edited_as_lidarrs(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool);
+
+    // Definitions: Lidarr checks no sizes; an empty title keeps the old.
+    let definitions = send(&app, "GET", "/api/v1/qualitydefinition", None).await;
+    let mut sent = definitions.body.clone();
+    sent[0]["title"] = json!("Mystery");
+    sent[1]["title"] = json!("");
+    sent[1]["maxSize"] = json!(500.0);
+    let updated = send(&app, "PUT", "/api/v1/qualitydefinition/update", Some(sent)).await;
+    assert_eq!(updated.status, StatusCode::ACCEPTED, "{}", updated.body);
+    // The spec has no body here; Lidarr's `UpdateMany` returns them all.
+    assert_eq!(updated.body[0]["title"], "Mystery");
+    assert_eq!(updated.body[1]["title"], definitions.body[1]["title"]);
+    assert_eq!(updated.body[1]["maxSize"], 500.0);
+    let id = definitions.body[2]["id"].clone();
+    let mut one = definitions.body[2].clone();
+    one["minSize"] = json!(10.0);
+    let single = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/qualitydefinition/{id}"),
+        Some(one),
+    )
+    .await;
+    assert_eq!(single.status, StatusCode::ACCEPTED);
+    spec.check(
+        "put",
+        "/api/v1/qualitydefinition/{id}",
+        single.status,
+        &single.body,
+    );
+    assert_eq!(single.body["minSize"], 10.0);
+    let missing = send(
+        &app,
+        "PUT",
+        "/api/v1/qualitydefinition/9999",
+        Some(json!({"title": "x"})),
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    // Quality profiles: Lidarr's validators, then a lossless profile.
+    let schema = send(&app, "GET", "/api/v1/qualityprofile/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v1/qualityprofile/schema",
+        schema.status,
+        &schema.body,
+    );
+    let refused = send(
+        &app,
+        "POST",
+        "/api/v1/qualityprofile",
+        Some(schema.body.clone()),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        messages(&refused.body),
+        [
+            "'Name' must not be empty.",
+            "Must contain at least one allowed quality",
+            "Cutoff must be an allowed quality or group",
+        ]
+    );
+    let mut profile = schema.body.clone();
+    profile["name"] = json!("Lossless");
+    profile["cutoff"] = json!(allow(&mut profile, "FLAC"));
+    let created = send(
+        &app,
+        "POST",
+        "/api/v1/qualityprofile",
+        Some(profile.clone()),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v1/qualityprofile",
+        created.status,
+        &created.body,
+    );
+    let id = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        created.location.as_deref(),
+        Some(format!("/api/v1/qualityprofile/{id}").as_str())
+    );
+    profile["name"] = json!("Lossless Only");
+    profile["upgradeAllowed"] = json!(true);
+    let edited = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/qualityprofile/{id}"),
+        Some(profile),
+    )
+    .await;
+    assert_eq!(edited.status, StatusCode::ACCEPTED, "{}", edited.body);
+    spec.check(
+        "put",
+        "/api/v1/qualityprofile/{id}",
+        edited.status,
+        &edited.body,
+    );
+    assert_eq!(edited.body["name"], "Lossless Only");
+    assert_eq!(edited.body["upgradeAllowed"], true);
+
+    // Metadata profiles.
+    let schema = send(&app, "GET", "/api/v1/metadataprofile/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v1/metadataprofile/schema",
+        schema.status,
+        &schema.body,
+    );
+    assert_eq!(
+        schema.body["primaryAlbumTypes"][0]["albumType"]["name"],
+        "Other"
+    );
+    let mut metadata = schema.body.clone();
+    metadata["name"] = json!("None");
+    let refused = send(
+        &app,
+        "POST",
+        "/api/v1/metadataprofile",
+        Some(metadata.clone()),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        messages(&refused.body),
+        [
+            "'None' is a reserved profile name",
+            "Must have at least one allowed primary type",
+            "Must have at least one allowed secondary type",
+            "Must have at least one allowed release status",
+        ]
+    );
+    metadata["name"] = json!("Albums and EPs");
+    for (list, kind, names) in [
+        ("primaryAlbumTypes", "albumType", &["Album", "EP"][..]),
+        ("secondaryAlbumTypes", "albumType", &["Studio"][..]),
+        ("releaseStatuses", "releaseStatus", &["Official"][..]),
+    ] {
+        for item in metadata[list].as_array_mut().unwrap() {
+            let wanted = names.contains(&item[kind]["name"].as_str().unwrap());
+            item["allowed"] = json!(wanted);
+        }
+    }
+    let created = send(
+        &app,
+        "POST",
+        "/api/v1/metadataprofile",
+        Some(metadata.clone()),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v1/metadataprofile",
+        created.status,
+        &created.body,
+    );
+    let metadata_id = created.body["id"].as_i64().unwrap();
+    let twice = send(
+        &app,
+        "POST",
+        "/api/v1/metadataprofile",
+        Some(metadata.clone()),
+    )
+    .await;
+    assert_eq!(messages(&twice.body), ["'Name' must be unique."]);
+    metadata["name"] = json!("EPs too");
+    let edited = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/metadataprofile/{metadata_id}"),
+        Some(metadata.clone()),
+    )
+    .await;
+    assert_eq!(edited.status, StatusCode::ACCEPTED, "{}", edited.body);
+    spec.check(
+        "put",
+        "/api/v1/metadataprofile/{id}",
+        edited.status,
+        &edited.body,
+    );
+    assert_eq!(edited.body["name"], "EPs too");
+    let all = send(&app, "GET", "/api/v1/metadataprofile", None).await;
+    let none = all
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|profile| profile["name"] == "None")
+        .unwrap()["id"]
+        .clone();
+    let altered = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/metadataprofile/{none}"),
+        Some(metadata),
+    )
+    .await;
+    assert_eq!(altered.status, StatusCode::BAD_REQUEST);
+    let kept = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/metadataprofile/{none}"),
+        None,
+    )
+    .await;
+    assert_eq!(kept.status, StatusCode::BAD_REQUEST);
+    assert_eq!(kept.body["message"], "Metadata profile [None] is in use.");
+
+    // Profiles a root folder uses stay until it goes.
+    let folder = tempfile::tempdir().unwrap();
+    let root = send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": folder.path().to_str().unwrap(),
+                    "defaultMetadataProfileId": metadata_id, "defaultQualityProfileId": id}),
+        ),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
+    let in_use = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/qualityprofile/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(in_use.status, StatusCode::BAD_REQUEST);
+    assert_eq!(in_use.body["message"], "Profile [Lossless Only] is in use.");
+    let in_use = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/metadataprofile/{metadata_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        in_use.body["message"],
+        "Metadata profile [EPs too] is in use."
+    );
+    let root = root.body["id"].clone();
+    send(&app, "DELETE", &format!("/api/v1/rootfolder/{root}"), None).await;
+    for path in [
+        format!("/api/v1/qualityprofile/{id}"),
+        format!("/api/v1/metadataprofile/{metadata_id}"),
+    ] {
+        assert_eq!(
+            send(&app, "DELETE", &path, None).await.status,
+            StatusCode::OK
+        );
+        assert_eq!(
+            send(&app, "GET", &path, None).await.status,
+            StatusCode::NOT_FOUND
+        );
+    }
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

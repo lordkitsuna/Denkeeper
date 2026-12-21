@@ -5,7 +5,7 @@
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
   {% if !errors.is_empty() %}<div class="alert danger" role="alert">{% for error in errors %}<div>{{ error }}</div>{% endfor %}</div>{% endif %}
   {% if sizes %}
-  <p class="help">The names shown for each movie quality, and their sizes in MB per minute (0 to 2000; empty means no limit), as Radarr keeps them.</p>
+  <p class="help">{{ size_help }}</p>
   {% else %}
   <p class="help">The names shown for each quality. In v5, sizes belong to each profile's qualities (Settings &gt; Profiles).</p>
   {% endif %}
@@ -16,9 +16,9 @@
         {% for row in rows %}
         <tr><td>{{ row.quality }}</td><td><input type="text" name="title.{{ row.id }}" value="{{ row.title }}" aria-label="Title for {{ row.quality }}"></td>
         {% if sizes %}
-        <td class="numeric"><input class="small-number" type="number" step="any" min="0" max="2000" name="min.{{ row.id }}" value="{{ row.min_size }}" aria-label="Minimum size for {{ row.quality }}"></td>
-        <td class="numeric"><input class="small-number" type="number" step="any" min="0" max="2000" name="preferred.{{ row.id }}" value="{{ row.preferred_size }}" aria-label="Preferred size for {{ row.quality }}"></td>
-        <td class="numeric"><input class="small-number" type="number" step="any" min="0" max="2000" name="max.{{ row.id }}" value="{{ row.max_size }}" aria-label="Maximum size for {{ row.quality }}"></td>
+        <td class="numeric"><input class="small-number" type="number" step="any" min="0" {% if let Some(max) = size_max %}max="{{ max }}"{% endif %} name="min.{{ row.id }}" value="{{ row.min_size }}" aria-label="Minimum size for {{ row.quality }}"></td>
+        <td class="numeric"><input class="small-number" type="number" step="any" min="0" {% if let Some(max) = size_max %}max="{{ max }}"{% endif %} name="preferred.{{ row.id }}" value="{{ row.preferred_size }}" aria-label="Preferred size for {{ row.quality }}"></td>
+        <td class="numeric"><input class="small-number" type="number" step="any" min="0" {% if let Some(max) = size_max %}max="{{ max }}"{% endif %} name="max.{{ row.id }}" value="{{ row.max_size }}" aria-label="Maximum size for {{ row.quality }}"></td>
         {% endif %}
         </tr>
         {% endfor %}

@@ -54,7 +54,7 @@
       <div class="form-page">
         <div class="field"><label for="minFormatScore">Minimum Custom Format Score</label><input id="minFormatScore" type="number" name="minFormatScore" value="{{ min_format_score }}"></div>
         <div class="field"><label for="cutoffFormatScore">Upgrade Until Custom Format Score</label><input id="cutoffFormatScore" type="number" name="cutoffFormatScore" value="{{ cutoff_format_score }}"></div>
-        <div class="field"><label for="minUpgradeFormatScore">Minimum Custom Format Score Increment</label><input id="minUpgradeFormatScore" type="number" min="1" name="minUpgradeFormatScore" value="{{ min_upgrade_format_score }}"></div>
+        {% if upgrade_score %}<div class="field"><label for="minUpgradeFormatScore">Minimum Custom Format Score Increment</label><input id="minUpgradeFormatScore" type="number" min="1" name="minUpgradeFormatScore" value="{{ min_upgrade_format_score }}"></div>{% endif %}
       </div>
       {% if formats.is_empty() %}
       <p class="muted">No custom formats yet.</p>

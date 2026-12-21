@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span><span class="toolbar-gap"></span><a class="tool-button" href="{{ here }}/new">Add Metadata Profile</a></div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+  <p class="help">Which albums an artist gets: those of an allowed primary type, with an allowed secondary type, and a release of an allowed status. None gets no albums and can't be changed.</p>
+  <div class="table-scroll">
+  <table class="list">
+    <thead><tr><th>Name</th><th>Primary Types</th><th>Secondary Types</th><th>Release Statuses</th><th></th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td class="title">{% if row.none %}{{ row.name }}{% else %}<a href="{{ here }}/{{ row.id }}">{{ row.name }}</a>{% endif %}</td>
+        {% for names in row.allowed %}
+        <td>{% for name in names %}<span class="badge info">{{ name }}</span> {% endfor %}</td>
+        {% endfor %}
+        <td class="narrow">
+          {% if !row.none %}
+          <form action="{{ here }}/{{ row.id }}/delete" method="post">
+            <button class="icon-button" type="submit" title="Remove" aria-label="Remove {{ row.name }}">&#10005;</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}
