@@ -2171,3 +2171,14 @@ upgrade, in `deleted_history`), `createEmptyMovieFolders` (the movie
 disk scan), `trustCgnatIpAddresses` (the UI's local sign-in rule).
 Tests: api_v3 `radarrs_settings_keep_their_own_fields`, the movie file
 delete unmonitors; unit tests for the split and CGNAT addresses.
+
+## 2026-12-21: 17i5b8c, Radarr's parse, movie import, folder and custom filters
+D172. `GET /api/v3/parse` (`movie_parse_routes.rs`): the title parsed,
+the movie found by title, languages by Radarr's aggregation, custom
+formats and their score by the movie's profile. `POST
+/api/v3/movie/import` checks every movie (the add validators, the same
+movie or path twice) before adding any, then adds them as `POST
+/api/v3/movie` does (`prepare_add`, `add_prepared`). `GET
+/api/v3/movie/{id}/folder`: the folder name by the naming settings.
+`/api/v3/customfilter`: the shared filters, v3 Location, 200 on delete.
+Test: api_v3 `radarrs_import_parse_folder_and_filters`.

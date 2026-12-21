@@ -22,13 +22,13 @@ use crate::api::{
     movie_calendar_routes, movie_collection_routes, movie_credit_routes, movie_discover_routes,
     movie_editor_routes, movie_exclusion_routes, movie_extra_file_routes, movie_file_routes,
     movie_history_routes, movie_list_config_routes, movie_manual_import_routes,
-    movie_naming_routes, movie_queue_routes, movie_release_profile_routes, movie_release_push,
-    movie_release_routes, movie_rename_routes, movie_routes, movie_settings_routes,
-    movie_title_routes, naming_routes, parse_routes, provider_routes, quality_routes, queue_routes,
-    radarr_routes, release_profile_routes, release_push, release_routes,
-    remote_path_mapping_routes, rename_routes, root_folder_routes, season_pass_routes, series_add,
-    series_edit, series_editor_routes, series_routes, system_routes, tag_routes,
-    ui_settings_routes, wanted_routes,
+    movie_naming_routes, movie_parse_routes, movie_queue_routes, movie_release_profile_routes,
+    movie_release_push, movie_release_routes, movie_rename_routes, movie_routes,
+    movie_settings_routes, movie_title_routes, naming_routes, parse_routes, provider_routes,
+    quality_routes, queue_routes, radarr_routes, release_profile_routes, release_push,
+    release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
+    season_pass_routes, series_add, series_edit, series_editor_routes, series_routes,
+    system_routes, tag_routes, ui_settings_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -281,6 +281,22 @@ fn radarr_router() -> Router<ApiState> {
         .route(
             "/api/v3/movie/editor",
             routing::put(movie_editor_routes::update).delete(movie_editor_routes::delete),
+        )
+        .route("/api/v3/movie/import", routing::post(movie_routes::import))
+        .route(
+            "/api/v3/movie/{id}/folder",
+            routing::get(movie_routes::folder),
+        )
+        .route("/api/v3/parse", routing::get(movie_parse_routes::parse))
+        .route(
+            "/api/v3/customfilter",
+            routing::get(custom_filter_routes::list).post(custom_filter_routes::create_v3),
+        )
+        .route(
+            "/api/v3/customfilter/{id}",
+            routing::get(custom_filter_routes::get)
+                .put(custom_filter_routes::update)
+                .delete(custom_filter_routes::delete_v3),
         )
         .route("/api/v3/movie/lookup", routing::get(movie_routes::lookup))
         .route(

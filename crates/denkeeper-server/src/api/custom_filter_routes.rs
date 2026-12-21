@@ -61,12 +61,36 @@ pub async fn create(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let request: CustomFilterRequest = read_body(&headers, &body, "custom filter")?;
+    create_at(&api, &headers, &body, "v5").await
+}
+
+/// Radarr's `/api/v3/customfilter`: the same filters (the libraries'
+/// pages tell theirs apart by `type`), its own Location (D172).
+pub async fn create_v3(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    create_at(&api, &headers, &body, "v3").await
+}
+
+/// Radarr answers a delete with 200.
+pub async fn delete_v3(state: State<ApiState>, id: Path<i32>) -> Result<StatusCode, ApiError> {
+    delete(state, id).await.map(|_| StatusCode::OK)
+}
+
+async fn create_at(
+    api: &ApiState,
+    headers: &HeaderMap,
+    body: &Bytes,
+    version: &str,
+) -> Result<Response, ApiError> {
+    let request: CustomFilterRequest = read_body(headers, body, "custom filter")?;
     let new = row(0, request);
     let id =
         custom_filter::insert_custom_filter(&api.pool, &new.kind, &new.label, &new.filters).await?;
     let stored = CustomFilterRow { id, ..new };
-    let location = format!("{}/api/v5/customfilter/{id}", api.url_base);
+    let location = format!("{}/api/{version}/customfilter/{id}", api.url_base);
     Ok((
         StatusCode::CREATED,
         [(header::LOCATION, location)],

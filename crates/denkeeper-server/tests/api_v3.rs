@@ -59,6 +59,14 @@ const ROUTES: &[(&str, &str)] = &[
     ("post", "/api/v3/system/shutdown"),
     ("get", "/api/v3/system/task"),
     ("get", "/api/v3/system/task/{id}"),
+    ("post", "/api/v3/movie/import"),
+    ("get", "/api/v3/movie/{id}/folder"),
+    ("get", "/api/v3/parse"),
+    ("get", "/api/v3/customfilter"),
+    ("post", "/api/v3/customfilter"),
+    ("get", "/api/v3/customfilter/{id}"),
+    ("put", "/api/v3/customfilter/{id}"),
+    ("delete", "/api/v3/customfilter/{id}"),
     ("get", "/api/v3/config/mediamanagement"),
     ("get", "/api/v3/config/mediamanagement/{id}"),
     ("put", "/api/v3/config/mediamanagement/{id}"),
@@ -6710,6 +6718,194 @@ async fn radarrs_shared_settings_routes(pool: PgPool) {
         &app,
         "DELETE",
         &format!("/api/v3/remotepathmapping/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn radarrs_import_parse_folder_and_filters(pool: PgPool) {
+    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 90000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let spec = Spec::load();
+    let fake = FakeTmdb::start().await;
+    fake.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let mut other = movie_details();
+    other["id"] = json!(MOVIE + 1);
+    other["imdb_id"] = json!("tt9100011");
+    other["title"] = json!("Probable Heist");
+    other["original_title"] = json!("Probable Heist");
+    other["release_date"] = json!("2022-07-01");
+    other["belongs_to_collection"] = Value::Null;
+    fake.serve(&format!("/movie/{}", MOVIE + 1), other);
+    let app = app(pool.clone(), Some(tmdb_client(&fake)));
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    let root = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
+
+    // Library import: every movie checked before any is added.
+    let first_path = format!("{movies_path}/Possible Heist");
+    let second_path = format!("{movies_path}/Probable Heist (2022)");
+    let twice = send(
+        &app,
+        "POST",
+        "/api/v3/movie/import",
+        Some(json!([
+            {"tmdbId": MOVIE, "qualityProfileId": 4, "path": first_path},
+            {"tmdbId": MOVIE + 1, "qualityProfileId": 4, "path": first_path},
+        ])),
+    )
+    .await;
+    assert_eq!(twice.status, StatusCode::BAD_REQUEST, "{}", twice.body);
+    let bad = send(
+        &app,
+        "POST",
+        "/api/v3/movie/import",
+        Some(json!([
+            {"tmdbId": MOVIE, "qualityProfileId": 4, "path": first_path},
+            {"tmdbId": MOVIE + 1, "qualityProfileId": 999, "path": second_path},
+        ])),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.body);
+    let none = send(&app, "GET", "/api/v3/movie", None).await;
+    assert_eq!(none.body, json!([]), "nothing added");
+    let imported = send(
+        &app,
+        "POST",
+        "/api/v3/movie/import",
+        Some(json!([
+            {"tmdbId": MOVIE, "qualityProfileId": 4, "path": first_path,
+             "monitored": false, "addOptions": {"searchForMovie": false}},
+            {"tmdbId": MOVIE + 1, "qualityProfileId": 4, "path": second_path,
+             "minimumAvailability": "announced"},
+        ])),
+    )
+    .await;
+    assert_eq!(imported.status, StatusCode::OK, "{}", imported.body);
+    spec.check(
+        "post",
+        "/api/v3/movie/import",
+        imported.status,
+        &imported.body,
+    );
+    let added = imported.body.as_array().unwrap();
+    assert_eq!(added.len(), 2);
+    assert_eq!(added[0]["tmdbId"], MOVIE);
+    assert_eq!(added[0]["path"], first_path.as_str());
+    assert_eq!(added[0]["monitored"], false);
+    assert_eq!(added[1]["title"], "Probable Heist");
+    assert_eq!(added[1]["minimumAvailability"], "announced");
+    let first_id = added[0]["id"].as_i64().unwrap();
+    let again = send(
+        &app,
+        "POST",
+        "/api/v3/movie/import",
+        Some(json!([{"tmdbId": MOVIE, "qualityProfileId": 4, "rootFolderPath": movies_path}])),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST, "already added");
+
+    // The folder the naming settings would give it.
+    let folder = send(
+        &app,
+        "GET",
+        &format!("/api/v3/movie/{first_id}/folder"),
+        None,
+    )
+    .await;
+    assert_eq!(folder.status, StatusCode::OK, "{}", folder.body);
+    spec.check(
+        "get",
+        "/api/v3/movie/{id}/folder",
+        folder.status,
+        &folder.body,
+    );
+    assert_eq!(folder.body["folder"], "Possible Heist (2021)");
+    let missing = send(&app, "GET", "/api/v3/movie/1/folder", None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    // Parse: the movie found by title, its languages and formats.
+    let parsed = send(
+        &app,
+        "GET",
+        "/api/v3/parse?title=Possible.Heist.2021.1080p.BluRay.x264-GRP",
+        None,
+    )
+    .await;
+    assert_eq!(parsed.status, StatusCode::OK, "{}", parsed.body);
+    spec.check("get", "/api/v3/parse", parsed.status, &parsed.body);
+    assert_eq!(parsed.body["movie"]["id"], first_id);
+    assert_eq!(
+        parsed.body["parsedMovieInfo"]["movieTitles"],
+        json!(["Possible Heist"])
+    );
+    assert_eq!(
+        parsed.body["parsedMovieInfo"]["primaryMovieTitle"],
+        "Possible Heist"
+    );
+    assert_eq!(parsed.body["parsedMovieInfo"]["year"], 2021);
+    assert_eq!(parsed.body["parsedMovieInfo"]["releaseGroup"], "GRP");
+    assert_eq!(
+        parsed.body["parsedMovieInfo"]["quality"]["quality"]["name"],
+        "Bluray-1080p"
+    );
+    assert_eq!(
+        parsed.body["languages"],
+        json!([{"id": 1, "name": "English"}])
+    );
+    assert_eq!(parsed.body["customFormatScore"], 0);
+    let unknown = send(
+        &app,
+        "GET",
+        "/api/v3/parse?title=Unknown.Film.1999.720p.WEB-DL-GRP",
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v3/parse", unknown.status, &unknown.body);
+    assert!(unknown.body.get("movie").is_none());
+    assert_eq!(unknown.body["parsedMovieInfo"]["year"], 1999);
+    let garbage = send(&app, "GET", "/api/v3/parse?title=x", None).await;
+    assert_eq!(garbage.body, json!({"id": 0, "title": "x"}));
+
+    // Custom filters, shared with v5, Radarr's statuses.
+    let created = send(
+        &app,
+        "POST",
+        "/api/v3/customfilter",
+        Some(json!({"type": "movieIndex", "label": "Unmonitored",
+                    "filters": [{"key": "monitored", "value": false, "type": "equal"}]})),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v3/customfilter",
+        created.status,
+        &created.body,
+    );
+    let filter_id = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        created.location.as_deref(),
+        Some(format!("/api/v3/customfilter/{filter_id}").as_str())
+    );
+    let listed = send(&app, "GET", "/api/v3/customfilter", None).await;
+    spec.check("get", "/api/v3/customfilter", listed.status, &listed.body);
+    assert_eq!(listed.body[0]["type"], "movieIndex");
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/customfilter/{filter_id}"),
         None,
     )
     .await;

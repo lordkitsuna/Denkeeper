@@ -313,7 +313,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `manual_import_routes.rs` (`/manualimport`; D62),
     `media_cover_routes.rs` (`/mediacover`; D67; Radarr's, D147),
     `backup_routes.rs` (`/system/backup`, restore; D60, D61),
-    `custom_filter_routes.rs` (`/customfilter`; D110),
+    `custom_filter_routes.rs` (`/customfilter`; D110; Radarr's, D172),
     `auto_tagging_routes.rs` (`/autotagging`; D122),
     `tag_routes.rs` (tags and their
     usage),
@@ -338,6 +338,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_naming_routes.rs` (Radarr's `/api/v3/config/naming`; D141),
     `movie_settings_routes.rs` (Radarr's `/api/v3/config/host`, `ui`
     and `mediamanagement` over the shared settings; D171),
+    `movie_parse_routes.rs` (Radarr's `/api/v3/parse`; D172),
     `movie_rename_routes.rs` (Radarr's `/api/v3/rename`; D143),
     `movie_extra_file_routes.rs` (Radarr's `/api/v3/extrafile`; D146),
     `movie_credit_routes.rs` (Radarr's `/api/v3/credit`; D147),

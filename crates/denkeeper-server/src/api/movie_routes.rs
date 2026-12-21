@@ -479,19 +479,111 @@ pub(crate) async fn profile_exists(api: &ApiState, id: i32) -> Result<bool, ApiE
 
 /// 201 with the movie; 400 with upstream's validation failures. The
 /// movie is written with TMDB's details at once.
+/// 201 with the movie added from TMDB by the request's choices.
 pub async fn create(
     State(api): State<ApiState>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let request: MovieRequest = read_body(&headers, &body, "movie")?;
+    let prepared = prepare_add(&api, &request).await?;
+    let id = add_prepared(&api, &prepared).await?;
+    let location = format!("{}/api/v3/movie/{id}", api.url_base);
+    Ok((
+        StatusCode::CREATED,
+        [(header::LOCATION, location)],
+        Json(movie_resource(&api, id).await?),
+    )
+        .into_response())
+}
+
+/// Radarr's `MovieImportController`: 200 with the movies added, in the
+/// order sent. Every movie is checked before any is added, so one that
+/// fails adds none (Radarr validates the list, then inserts it); the
+/// same movie or path twice is refused as already added.
+pub async fn import(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Vec<MovieResource>>, ApiError> {
+    let requests: Vec<MovieRequest> = read_body(&headers, &body, "movies")?;
+    let mut prepared: Vec<PreparedMovie> = Vec::with_capacity(requests.len());
+    for request in &requests {
+        let next = prepare_add(&api, request).await?;
+        if prepared
+            .iter()
+            .any(|earlier| earlier.tmdb_id == next.tmdb_id)
+        {
+            return Err(exists(next.tmdb_id));
+        }
+        if let MovieFolder::Path(path) = &next.choices.folder
+            && prepared.iter().any(|earlier| {
+                matches!(&earlier.choices.folder, MovieFolder::Path(other)
+                    if disk::clean_path(other) == disk::clean_path(path))
+            })
+        {
+            return Err(ApiError::Validation(vec![
+                denkeeper_api::ValidationFailure::rule(
+                    "Path",
+                    "MoviePathValidator",
+                    format!("Path '{path}' is already configured for another movie"),
+                    json!(path),
+                ),
+            ]));
+        }
+        prepared.push(next);
+    }
+    let mut ids = Vec::with_capacity(prepared.len());
+    for movie in &prepared {
+        ids.push(add_prepared(&api, movie).await?);
+    }
+    let mut added = Vec::with_capacity(ids.len());
+    for id in ids {
+        added.push(movie_resource(&api, id).await?);
+    }
+    Ok(Json(added))
+}
+
+/// Radarr's `MovieFolderController`: the folder name the naming settings
+/// give the movie, without its root folder.
+pub async fn folder(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<Value>, ApiError> {
+    let row = movies::movie(&api.pool, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let naming = movies::movie_naming_config(&api.pool).await?;
+    let movie = crate::import::movie_import_download::naming_movie_of(&api.pool, &row).await?;
+    Ok(Json(json!({
+        "folder": denkeeper_organizer::movie_file_name_builder::movie_folder(&naming, &movie)
+    })))
+}
+
+/// A movie to add: its TMDB id and the add choices, checked.
+struct PreparedMovie {
+    tmdb_id: i32,
+    choices: MovieAddChoices,
+}
+
+fn exists(tmdb_id: i32) -> ApiError {
+    ApiError::Validation(vec![denkeeper_api::ValidationFailure::rule(
+        "TmdbId",
+        "MovieExistsValidator",
+        ALREADY_ADDED.to_owned(),
+        json!(tmdb_id),
+    )])
+}
+
+/// Radarr's add validators over a request, and the add choices it makes.
+async fn prepare_add(api: &ApiState, request: &MovieRequest) -> Result<PreparedMovie, ApiError> {
     let minimum = match request.minimum_availability.as_deref() {
         None => "released",
         Some(text) => parse_minimum_availability(text)
             .ok_or_else(|| ApiError::BadRequest(format!("Invalid minimumAvailability: {text}")))?,
     };
-    let (movie_roots, roots) = all_roots(&api).await?;
-    let paths = movie_paths(&api, None).await?;
+    let (movie_roots, roots) = all_roots(api).await?;
+    let paths = movie_paths(api, None).await?;
     let mut failures = Failures::default();
     let tmdb_id = request.tmdb_id.unwrap_or(0);
     if tmdb_id <= 0 {
@@ -534,7 +626,7 @@ pub async fn create(
         }
     }
     let profile = request.quality_profile_id.unwrap_or(0);
-    if !profile_exists(&api, profile).await? {
+    if !profile_exists(api, profile).await? {
         failures.add(
             "QualityProfileId",
             "QualityProfileExistsValidator",
@@ -568,6 +660,13 @@ pub async fn create(
             .as_ref()
             .map(|options| serde_json::to_value(options).unwrap_or(Value::Null)),
     };
+    Ok(PreparedMovie { tmdb_id, choices })
+}
+
+/// Adds a prepared movie and queues its refresh; the movie's id.
+async fn add_prepared(api: &ApiState, prepared: &PreparedMovie) -> Result<i32, ApiError> {
+    let PreparedMovie { tmdb_id, choices } = prepared;
+    let tmdb_id = *tmdb_id;
     // Radarr's `MovieAddedHandler`: refresh the new movie, which scans its
     // folder and then runs the add options (D153).
     let refresh = api
@@ -579,39 +678,16 @@ pub async fn create(
             Trigger::Unspecified,
         )
         .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
-    let id = match movie_adding::add_movie(&api.pool, tmdb(&api)?, tmdb_id, &choices, refresh).await
-    {
-        Ok((id, _)) => id,
-        Err(MovieAddError::Exists) => {
-            return Err(ApiError::Validation(vec![
-                denkeeper_api::ValidationFailure::rule(
-                    "TmdbId",
-                    "MovieExistsValidator",
-                    ALREADY_ADDED.to_owned(),
-                    json!(tmdb_id),
-                ),
-            ]));
-        }
-        Err(error @ MovieAddError::NotFound(_)) => {
-            return Err(ApiError::BadRequest(error.to_string()));
-        }
-        Err(error @ MovieAddError::Tmdb(_)) => {
-            return Err(ApiError::Unavailable(error.to_string()));
-        }
-        Err(MovieAddError::Path(code, message, built)) => {
-            return Err(ApiError::Validation(vec![
-                denkeeper_api::ValidationFailure::rule("Path", code, message, json!(built)),
-            ]));
-        }
-        Err(MovieAddError::Database(error)) => return Err(error.into()),
-    };
-    let location = format!("{}/api/v3/movie/{id}", api.url_base);
-    Ok((
-        StatusCode::CREATED,
-        [(header::LOCATION, location)],
-        Json(movie_resource(&api, id).await?),
-    )
-        .into_response())
+    match movie_adding::add_movie(&api.pool, tmdb(api)?, tmdb_id, choices, refresh).await {
+        Ok((id, _)) => Ok(id),
+        Err(MovieAddError::Exists) => Err(exists(tmdb_id)),
+        Err(error @ MovieAddError::NotFound(_)) => Err(ApiError::BadRequest(error.to_string())),
+        Err(error @ MovieAddError::Tmdb(_)) => Err(ApiError::Unavailable(error.to_string())),
+        Err(MovieAddError::Path(code, message, built)) => Err(ApiError::Validation(vec![
+            denkeeper_api::ValidationFailure::rule("Path", code, message, json!(built)),
+        ])),
+        Err(MovieAddError::Database(error)) => Err(error.into()),
+    }
 }
 
 /// 202 with the movie: the user's settings (monitored, minimum

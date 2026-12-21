@@ -4090,3 +4090,20 @@ serve the same state as Sonarr's, through the same handlers:
   `pathsDefaultStatic`, `movieInfoLanguage`, `movieRuntimeFormat`
   (Radarr's UI reads them). Radarr's RSS `DeletedMovieFileSpecification`
   waits.
+
+## D172. Radarr's parse, movie import, folder and custom filters (2026-12-21)
+17i5b8c, after Radarr's `ParseController`, `MovieImportController`,
+`MovieFolderController` and `CustomFilterController`:
+- Parse maps the title as Radarr's `Map(info, "", 0)`: no ids, no
+  search criteria, the movie by title alone; an ambiguous title has no
+  movie. Formats are scored at size 0; without a movie they're matched
+  against all movie formats and score 0. A blank or unparsable title
+  answers `{id: 0, title}`, as the v5 route does (Radarr returns null).
+- Movie import validates the whole list first (Radarr validates, then
+  inserts), so a bad entry adds nothing; the same TMDB id or path twice
+  in one list is refused. Each movie is then added and refreshed as a
+  single add; a TMDB failure midway leaves the earlier ones added.
+- Custom filters are one table for both libraries: Radarr's pages use
+  their own `type` values (`movieIndex`, ...), so the lists don't mix in
+  practice. v3 creates answer with a v3 Location, deletes with 200.
+- Auto tagging for movies (Radarr's own conditions) moves to 17i5b8d.
