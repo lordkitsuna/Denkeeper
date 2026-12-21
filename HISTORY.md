@@ -2775,3 +2775,14 @@ D177. `ui/music_naming_page.rs` and `settings_music_naming.html`
 Lidarr's examples), linked from Settings > Music. Tests: ui's
 `music_naming_is_shown_with_examples_and_saved` (defaults and examples,
 an empty format refused, a save read back through the API).
+
+## 2026-12-21: 19h6a, renaming track files
+D177. `music_import/track_naming.rs` (a stored or imported file's place,
+now used by the import too), `music_import/track_rename.rs` (previews,
+`rename_track_files`), `api/music_rename_routes.rs`
+(`/api/v1/rename`); `commands.rs`: `RenameFiles` with an `artistId`,
+`RenameArtist`; `denkeeper-db`'s `release_of_track` and
+`set_track_file_path`. Tests: stored media info read for the audio
+tokens; api_v1's import test previews a new format (artist and album,
+an unknown artist), renames one file by `RenameFiles` with its history
+and the rest by `RenameArtist`, nothing left to rename after.

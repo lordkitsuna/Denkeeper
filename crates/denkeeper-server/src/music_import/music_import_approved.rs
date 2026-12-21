@@ -15,10 +15,7 @@ use denkeeper_db::music::{
     TrackFileSelection,
 };
 use denkeeper_db::sqlx::{self, Acquire, PgPool};
-use denkeeper_organizer::NamingFormat;
-use denkeeper_organizer::track_file_name_builder::{
-    MusicNamingConfig, NamingAudio, NamingTrackFile, TrackNameInput, build_track_file_path,
-};
+use denkeeper_organizer::track_file_name_builder::MusicNamingConfig;
 use denkeeper_parser::music_title_parser::ParsedAlbumInfo;
 use denkeeper_profiles::Library;
 use denkeeper_profiles::custom_format::CustomFormat;
@@ -31,7 +28,7 @@ use crate::import::recycle_bin::recycle_file;
 use crate::import::transfer::{self, Mode};
 use crate::music_import::music_import_decision::MusicImportDecision;
 use crate::music_import::track_file_deletion::record_deleted;
-use crate::music_search::music_decision::track_file_formats;
+use crate::music_import::track_naming::{TrackNaming, track_file_path};
 use crate::music_search::music_grab::{music_flag_bits, music_flag_names};
 use crate::music_search::music_release_search::music_profile;
 
@@ -461,69 +458,17 @@ fn destination(
     decision: &MusicImportDecision,
     record: &NewTrackFile,
 ) -> Option<PathBuf> {
-    let tracks: Vec<_> = naming
-        .tracks
-        .iter()
-        .filter(|(id, _)| decision.track_ids.contains(id))
-        .map(|(_, track)| track.clone())
-        .collect();
-    let file = &decision.file;
-    let quality_title = context
-        .definitions
-        .iter()
-        .find(|definition| definition.quality == record.quality_id)
-        .map_or_else(
-            || file.quality.quality.name.to_owned(),
-            |definition| definition.title.clone(),
-        );
-    let media = &file.media_info;
-    let audio = (*media != Default::default()).then(|| NamingAudio {
-        format: media.audio_format.clone().unwrap_or_default(),
-        bitrate: media.audio_bitrate,
-        channels: media.audio_channels,
-        bits: media.audio_bits,
-        sample_rate: media.audio_sample_rate,
-    });
-    let naming_file = NamingTrackFile {
-        path: file.path.clone(),
-        scene_name: file.scene_name.clone(),
-        release_group: file.release_group.clone(),
-        quality_title,
-        revision_version: file.quality.revision.version,
-        revision_is_repack: file.quality.revision.is_repack,
-        audio,
-    };
-    let names: Vec<NamingFormat> = match context.profile {
-        Some(profile) => {
-            let row = as_row(record, file.scene_name.clone());
-            let (matched, _) = track_file_formats(profile, context.formats, &row);
-            matched
-                .iter()
-                .filter_map(|(id, _)| context.formats.iter().find(|format| format.id == *id))
-                .map(|format| NamingFormat {
-                    name: format.name.clone(),
-                    include_when_renaming: format.include_when_renaming,
-                })
-                .collect()
-        }
-        None => Vec::new(),
-    };
-    let extension = Path::new(&file.path)
-        .extension()
-        .map(|extension| format!(".{}", extension.to_string_lossy()))
-        .unwrap_or_default();
-    let input = TrackNameInput {
+    let naming_of = TrackNaming {
         config: context.naming,
-        artist: &naming.artist,
-        album: &naming.album,
-        media: &naming.media,
-        tracks: &tracks,
-        file: &naming_file,
-        formats: &names,
+        definitions: context.definitions,
+        formats: context.formats,
+        profile: context.profile,
     };
-    build_track_file_path(&input, &naming.artist_path, &extension)
-        .ok()
-        .map(PathBuf::from)
+    track_file_path(
+        naming_of,
+        naming,
+        &as_row(record, decision.file.scene_name.clone()),
+    )
 }
 
 /// The record as a stored row, for the formats it matches.

@@ -220,6 +220,13 @@ pub fn registry(
         let pool = rename_movie_pool.clone();
         async move { rename_movie(&pool, &command).await }
     });
+    // Lidarr's `RenameArtistCommand` (D177); its `RenameFilesCommand` is
+    // the shows' `RenameFiles` with an `artistId`.
+    let rename_artist_pool = pool.clone();
+    registry.register("RenameArtist", disk, move |command| {
+        let pool = rename_artist_pool.clone();
+        async move { rename_artist(&pool, &command).await }
+    });
     let rename_series_pool = pool.clone();
     registry.register("RenameSeries", disk, move |command| {
         let pool = rename_series_pool.clone();
@@ -730,6 +737,9 @@ struct RenameFilesArguments {
     /// Radarr's `RenameFilesCommand` names a movie instead (D143).
     #[serde(default)]
     movie_id: i32,
+    /// Lidarr's names an artist (D177).
+    #[serde(default)]
+    artist_id: i32,
     #[serde(default)]
     files: Vec<i32>,
 }
@@ -738,6 +748,22 @@ async fn rename_files(pool: &PgPool, command: &Command) -> HandlerResult {
     let arguments =
         denkeeper_api::case_insensitive::from_value::<RenameFilesArguments>(command.body.clone())
             .map_err(|error| CommandError::new(format!("Invalid RenameFiles arguments: {error}")))?;
+    if arguments.artist_id != 0 && arguments.series_id == 0 && arguments.movie_id == 0 {
+        let result = crate::music_import::track_rename::rename_track_files(
+            pool,
+            arguments.artist_id,
+            Some(&arguments.files),
+        )
+        .await
+        .map_err(|error| CommandError::new(format!("Database error: {error}")))?
+        .ok_or_else(|| {
+            CommandError::new(format!("Artist {} doesn't exist", arguments.artist_id))
+        })?;
+        return Ok(Some(format!(
+            "{} selected track files renamed for {}",
+            result.renamed, result.title
+        )));
+    }
     if arguments.movie_id != 0 && arguments.series_id == 0 {
         let result = crate::import::movie_rename::rename_movie_files(
             pool,
@@ -806,6 +832,37 @@ async fn rename_movie(pool: &PgPool, command: &Command) -> HandlerResult {
         if let Some(result) = result {
             message = Some(format!(
                 "{} movie files renamed for {}",
+                result.renamed, result.title
+            ));
+        }
+    }
+    Ok(message)
+}
+
+/// `RenameArtistCommand`'s arguments.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenameArtistArguments {
+    #[serde(default)]
+    artist_ids: Vec<i32>,
+}
+
+/// Lidarr's `RenameArtistCommand` (D177): every file of each artist; its
+/// message is the last artist's.
+async fn rename_artist(pool: &PgPool, command: &Command) -> HandlerResult {
+    let arguments =
+        denkeeper_api::case_insensitive::from_value::<RenameArtistArguments>(command.body.clone())
+            .map_err(|error| {
+                CommandError::new(format!("Invalid RenameArtist arguments: {error}"))
+            })?;
+    let mut message = None;
+    for id in arguments.artist_ids {
+        let result = crate::music_import::track_rename::rename_track_files(pool, id, None)
+            .await
+            .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
+        if let Some(result) = result {
+            message = Some(format!(
+                "{} track files renamed for {}",
                 result.renamed, result.title
             ));
         }

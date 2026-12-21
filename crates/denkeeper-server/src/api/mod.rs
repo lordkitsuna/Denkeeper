@@ -68,6 +68,7 @@ mod music_profile_routes;
 mod music_queue_routes;
 mod music_release_profile_routes;
 mod music_release_routes;
+mod music_rename_routes;
 mod music_wanted_routes;
 mod naming_routes;
 mod parse_routes;

@@ -4868,4 +4868,17 @@ owner's choices:
 - **Settings > Music > Naming (19h5e4)**: the movies' naming page
   (D152) over `/api/v1/config/naming`, with Lidarr's colon replacement
   numbers and its three formats; an empty example shows as none.
+- **Renaming track files (19h6a)**: Lidarr's `RenameTrackFileService`.
+  A file's place comes from the same builder as an import's
+  (`track_naming.rs`), over the release its first track belongs to;
+  a file of no track is skipped with Lidarr's warning. Previews are
+  absolute paths, by album then first track number, both descending
+  (`/api/v1/rename`, 404 for an unknown artist). `RenameFiles` with an
+  `artistId` and `RenameArtist` move each file as the movies' rename
+  does (D143): moved first, its path and Lidarr's `trackFileRenamed`
+  history per track recorded in one transaction (moved back if that
+  fails), the album's release date as its file date, the artist's
+  empty folders removed after. A taken destination or a missing file
+  is skipped with a warning. Notices for renames wait for the music
+  connections' messages.
 

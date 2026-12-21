@@ -432,3 +432,31 @@ pub async fn track_file_at(
         .fetch_optional(connection)
         .await
 }
+
+/// The release holding `track_id`.
+///
+/// # Errors
+/// The database's.
+pub async fn release_of_track(pool: &PgPool, track_id: i32) -> Result<Option<i32>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT album_release_id FROM tracks WHERE id = $1",
+        track_id
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// A renamed file's new path, in the caller's transaction.
+///
+/// # Errors
+/// The database's (a path another file holds among them).
+pub async fn set_track_file_path(
+    connection: &mut PgConnection,
+    id: i32,
+    path: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!("UPDATE track_files SET path = $2 WHERE id = $1", id, path)
+        .execute(connection)
+        .await?;
+    Ok(())
+}

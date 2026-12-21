@@ -37,7 +37,7 @@ pub use music_blocklist::{
 pub use music_candidates::{
     AlbumImportFacts, LibraryRelease, ReleaseIds, ReleaseNaming, album_import_facts,
     album_release_counts, library_releases, release_by_foreign_id, release_naming,
-    set_monitored_release, track_file_at,
+    release_of_track, set_monitored_release, set_track_file_path, track_file_at,
 };
 pub use music_delay_profile::{
     delete_music_delay_profile, insert_music_delay_profile, music_delay_profile,

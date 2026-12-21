@@ -54,6 +54,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/search"),
     ("get", "/api/v1/release"),
     ("post", "/api/v1/release"),
+    ("get", "/api/v1/rename"),
     ("get", "/api/v1/wanted/missing"),
     ("get", "/api/v1/wanted/missing/{id}"),
     ("get", "/api/v1/wanted/cutoff"),
@@ -4979,5 +4980,126 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
     assert_eq!(
         search().await.as_deref(),
         Some("Completed search for 1 albums. 0 reports downloaded.")
+    );
+
+    // Renaming: a new track format previews each file's new place (by
+    // album and track, newest first), `RenameFiles` moves one file with
+    // its history and `RenameArtist` the rest; the old folders go.
+    let mut naming = send(&app, "GET", "/api/v1/config/naming", None).await.body;
+    naming["standardTrackFormat"] =
+        json!("{Album Title} ({Release Year})/{track:00} {Track Title}");
+    let saved = send(&app, "PUT", "/api/v1/config/naming/1", Some(naming)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let previews = send(
+        &app,
+        "GET",
+        &format!("/api/v1/rename?artistId={artist}"),
+        None,
+    )
+    .await;
+    assert_eq!(previews.status, StatusCode::OK, "{}", previews.body);
+    spec.check("get", "/api/v1/rename", previews.status, &previews.body);
+    let listed: Vec<(String, Value)> = previews
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|preview| {
+            (
+                preview["newPath"]
+                    .as_str()
+                    .unwrap()
+                    .trim_start_matches(artist_path.to_str().unwrap())
+                    .to_owned(),
+                preview["trackNumbers"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("/Second (2005)/02 Two.flac".to_owned(), json!([2])),
+            ("/Second (2005)/01 One.flac".to_owned(), json!([1])),
+            ("/First (2001)/01 One.flac".to_owned(), json!([1])),
+        ]
+    );
+    let first_album = previews.body[2]["albumId"].clone();
+    let one_album = send(
+        &app,
+        "GET",
+        &format!("/api/v1/rename?artistId={artist}&albumId={first_album}"),
+        None,
+    )
+    .await;
+    assert_eq!(one_album.body.as_array().unwrap().len(), 1);
+    let nobody = send(&app, "GET", "/api/v1/rename?artistId=999", None).await;
+    assert_eq!(nobody.status, StatusCode::NOT_FOUND);
+
+    let registry = denkeeper_server::commands::registry(pool.clone(), None, None);
+    let one = previews.body[2]["trackFileId"].clone();
+    let renamed = registry
+        .get("RenameFiles")
+        .unwrap()
+        .start(command(
+            "RenameFiles",
+            json!({"artistId": artist, "files": [one]}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        renamed.as_deref(),
+        Some("1 selected track files renamed for Made Up Band")
+    );
+    assert!(artist_path.join("First (2001)/01 One.flac").is_file());
+    assert!(
+        !artist_path
+            .join("First (2001)/Made Up Band - First - 01 - One.flac")
+            .exists()
+    );
+    let history: Vec<(String, String)> = sqlx::query_as(
+        "SELECT data->>'sourcePath', data->>'path' FROM music_history
+         WHERE event_type = 'trackFileRenamed'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(history.len(), 1);
+    assert!(
+        history[0]
+            .0
+            .ends_with("First (2001)/Made Up Band - First - 01 - One.flac")
+    );
+    assert!(history[0].1.ends_with("First (2001)/01 One.flac"));
+    let all = registry
+        .get("RenameArtist")
+        .unwrap()
+        .start(command("RenameArtist", json!({"artistIds": [artist]})))
+        .await
+        .unwrap();
+    assert_eq!(
+        all.as_deref(),
+        Some("2 track files renamed for Made Up Band")
+    );
+    assert!(artist_path.join("Second (2005)/02 Two.flac").is_file());
+    let left = send(
+        &app,
+        "GET",
+        &format!("/api/v1/rename?artistId={artist}"),
+        None,
+    )
+    .await;
+    assert_eq!(left.body, json!([]), "everything in its place");
+    let paths: Vec<String> = sqlx::query_scalar("SELECT path FROM track_files ORDER BY path")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(
+        paths
+            .iter()
+            .all(|path| path.ends_with(" One.flac") || path.ends_with(" Two.flac"))
+    );
+    assert!(
+        paths.iter().all(|path| !path.contains("Made Up Band - ")),
+        "{paths:?}"
     );
 }

@@ -8,3 +8,5 @@ pub mod music_import_approved;
 pub mod music_import_decision;
 pub mod music_import_download;
 pub mod track_file_deletion;
+pub(crate) mod track_naming;
+pub mod track_rename;
