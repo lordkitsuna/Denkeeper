@@ -103,8 +103,7 @@ impl Library {
 }
 
 /// Lidarr's implementations in its `schema` order (`Order`; D177): four
-/// of the shows' kinds. Their values follow the shows' until music's
-/// formats are built (19d2).
+/// of the shows' kinds, with Lidarr's indexer flags.
 pub const MUSIC_IMPLEMENTATIONS: [(&str, &str); 4] = [
     ("ReleaseTitleSpecification", "Release Title"),
     ("IndexerFlagSpecification", "Indexer Flag"),
@@ -210,6 +209,21 @@ const INDEXER_FLAGS: [(i32, &str); 9] = [
     (128, "Nuked"),
     (256, "Subtitles"),
 ];
+
+/// Lidarr's `IndexerFlags` members, by value: the shows' first seven.
+const MUSIC_INDEXER_FLAGS: [(i32, &str); 7] = [
+    (1, "Freeleech"),
+    (2, "Halfleech"),
+    (4, "DoubleUpload"),
+    (8, "Internal"),
+    (16, "Scene"),
+    (32, "Freeleech75"),
+    (64, "Freeleech25"),
+];
+
+/// Lidarr's one built-in preset (its `GetPresets`); the shows' and
+/// movies' schemas offer all of [`PRESETS`].
+pub const MUSIC_PRESET: &str = "Preferred Words";
 
 const RELEASE_TYPES: [&str; 5] = [
     "Unknown",
@@ -684,10 +698,10 @@ impl StoredSpecification {
                 if value == 0 {
                     return Err("'Value' must not be empty.".to_owned());
                 }
-                let flags: &[(i32, &str)] = if movies {
-                    &MOVIE_INDEXER_FLAGS
-                } else {
-                    &INDEXER_FLAGS
+                let flags: &[(i32, &str)] = match library {
+                    Library::Series => &INDEXER_FLAGS,
+                    Library::Movies => &MOVIE_INDEXER_FLAGS,
+                    Library::Music => &MUSIC_INDEXER_FLAGS,
                 };
                 if !flags.iter().any(|(flag, _)| *flag == value) {
                     return Err(format!("Invalid indexer flag condition value: {value}"));
@@ -795,6 +809,22 @@ pub fn movie_fields_of(implementation: &str) -> Vec<FieldShape> {
         "ReleaseTypeSpecification" => Vec::new(),
         other => fields_of(other),
     }
+}
+
+/// Lidarr's field definitions for an implementation: the shows', with
+/// Lidarr's indexer flags.
+#[must_use]
+pub fn music_fields_of(implementation: &str) -> Vec<FieldShape> {
+    let mut shapes = fields_of(implementation);
+    if implementation == "IndexerFlagSpecification" {
+        for shape in &mut shapes {
+            shape.options = MUSIC_INDEXER_FLAGS
+                .iter()
+                .map(|(value, name)| (*value, (*name).to_owned()))
+                .collect();
+        }
+    }
+    shapes
 }
 
 /// Upstream's field definitions for an implementation (labels as its
@@ -1124,6 +1154,31 @@ mod tests {
             },
             &input
         ));
+    }
+
+    #[test]
+    fn music_flags_are_lidarrs() {
+        let flag = |value: i32| {
+            StoredSpecification {
+                name: "f".to_owned(),
+                implementation: "IndexerFlagSpecification".to_owned(),
+                negate: false,
+                required: false,
+                fields: json!({"value": value}).as_object().unwrap().clone(),
+            }
+            .to_specification_in(Library::Music)
+            .map(|_| ())
+        };
+        assert!(flag(64).is_ok());
+        assert_eq!(
+            flag(128),
+            Err("Invalid indexer flag condition value: 128".to_owned()),
+            "Nuked is Sonarr's, not Lidarr's"
+        );
+        let options = &music_fields_of("IndexerFlagSpecification")[0].options;
+        assert_eq!(options.len(), 7);
+        assert_eq!(options[6], (64, "Freeleech25".to_owned()));
+        assert_eq!(music_fields_of("SizeSpecification").len(), 2);
     }
 
     #[test]

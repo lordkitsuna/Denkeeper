@@ -1221,7 +1221,7 @@ naming, profiles, lists). Each part is its own commit, in this order:
     tracks), with Lidarr's `/api/v1/track`.
 - 19d: music profiles, separate from the others: editing quality
   definitions, quality and metadata profiles (19d1, D177); custom formats
-  with Lidarr's conditions and format scores (19d2); delay and release
+  with Lidarr's conditions and format scores (19d2, D177); delay and release
   profiles (19d3).
 - 19e: the music parser: Lidarr's `Parser` with its fixtures
   (`QualityParserFixture`, `MusicParserFixture`, `ArtistTitleInfoFixture`

@@ -803,6 +803,26 @@ pub fn router(ui: UiState) -> Router {
             "/settings/movies/customformats/{id}/delete",
             routing::post(custom_format_pages::delete_movie),
         )
+        .route(
+            "/settings/music/customformats",
+            routing::get(custom_format_pages::music_list),
+        )
+        .route(
+            "/settings/music/customformats/new",
+            routing::get(custom_format_pages::new_music_format),
+        )
+        .route(
+            "/settings/music/customformats/save",
+            routing::post(custom_format_pages::save_music),
+        )
+        .route(
+            "/settings/music/customformats/{id}",
+            routing::get(custom_format_pages::edit_music_format),
+        )
+        .route(
+            "/settings/music/customformats/{id}/delete",
+            routing::post(custom_format_pages::delete_music),
+        )
         .route("/system/status", routing::get(system_pages::status))
         .route("/system/tasks", routing::get(system_pages::tasks))
         .route("/system/tasks/run", routing::post(system_pages::run))

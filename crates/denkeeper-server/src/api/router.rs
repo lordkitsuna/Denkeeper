@@ -498,6 +498,25 @@ fn radarr_router() -> Router<ApiState> {
                 .delete(movie_release_profile_routes::delete),
         )
         .route(
+            "/api/v1/customformat",
+            routing::get(custom_format_routes::list_music).post(custom_format_routes::create_music),
+        )
+        .route(
+            "/api/v1/customformat/schema",
+            routing::get(custom_format_routes::schema_music),
+        )
+        .route(
+            "/api/v1/customformat/bulk",
+            routing::put(custom_format_routes::bulk_update_music)
+                .delete(custom_format_routes::bulk_delete_music),
+        )
+        .route(
+            "/api/v1/customformat/{id}",
+            routing::get(custom_format_routes::get_music)
+                .put(custom_format_routes::update_music)
+                .delete(custom_format_routes::delete_music),
+        )
+        .route(
             "/api/v3/customformat",
             routing::get(custom_format_routes::list_movie).post(custom_format_routes::create_movie),
         )

@@ -86,6 +86,14 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v1/metadataprofile/{id}"),
     ("delete", "/api/v1/metadataprofile/{id}"),
     ("get", "/api/v1/metadataprofile/schema"),
+    ("get", "/api/v1/customformat"),
+    ("post", "/api/v1/customformat"),
+    ("get", "/api/v1/customformat/{id}"),
+    ("put", "/api/v1/customformat/{id}"),
+    ("delete", "/api/v1/customformat/{id}"),
+    ("get", "/api/v1/customformat/schema"),
+    ("put", "/api/v1/customformat/bulk"),
+    ("delete", "/api/v1/customformat/bulk"),
 ];
 
 struct Spec {
@@ -663,6 +671,177 @@ async fn profiles_and_definitions_are_edited_as_lidarrs(pool: PgPool) {
             StatusCode::NOT_FOUND
         );
     }
+}
+
+fn scene_format(name: &str, flag: i64) -> Value {
+    json!({
+        "name": name, "includeCustomFormatWhenRenaming": false,
+        "specifications": [{"name": "Scene", "implementation": "IndexerFlagSpecification",
+                            "negate": false, "required": false,
+                            "fields": [{"name": "value", "value": flag}]}],
+    })
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_custom_formats_are_lidarrs_and_scored_by_music_profiles(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool);
+    let schema = send(&app, "GET", "/api/v1/customformat/schema", None).await;
+    // The spec has no body here: Lidarr's `GetTemplates` returns `object`.
+    let kinds: Vec<&str> = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|kind| kind["implementationName"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        ["Release Title", "Indexer Flag", "Size", "Release Group"]
+    );
+    assert_eq!(names(&schema.body[0]["presets"]), ["Preferred Words"]);
+    let flags = schema.body[1]["fields"][0]["selectOptions"]
+        .as_array()
+        .unwrap();
+    assert_eq!(flags.len(), 7, "Lidarr's flags");
+
+    let refused = send(
+        &app,
+        "POST",
+        "/api/v1/customformat",
+        Some(scene_format("Nuked", 128)),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        messages(&refused.body),
+        ["Invalid indexer flag condition value: 128"]
+    );
+    let created = send(
+        &app,
+        "POST",
+        "/api/v1/customformat",
+        Some(scene_format("Scene", 16)),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v1/customformat",
+        created.status,
+        &created.body,
+    );
+    let id = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        created.location.as_deref(),
+        Some(format!("/api/v1/customformat/{id}").as_str())
+    );
+    let twice = send(
+        &app,
+        "POST",
+        "/api/v1/customformat",
+        Some(scene_format("Scene", 16)),
+    )
+    .await;
+    assert_eq!(messages(&twice.body), ["Must be unique."]);
+    let shows = send(&app, "GET", "/api/v5/customformat", None).await;
+    assert_eq!(shows.body, json!([]), "the shows' formats are their own");
+    let list = send(&app, "GET", "/api/v1/customformat", None).await;
+    spec.check("get", "/api/v1/customformat", list.status, &list.body);
+    assert_eq!(names(&list.body), ["Scene"]);
+
+    let mut edited = scene_format("Scene Release", 16);
+    edited["id"] = json!(id);
+    let edited = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/customformat/{id}"),
+        Some(edited),
+    )
+    .await;
+    assert_eq!(edited.status, StatusCode::ACCEPTED, "{}", edited.body);
+    spec.check(
+        "put",
+        "/api/v1/customformat/{id}",
+        edited.status,
+        &edited.body,
+    );
+    let got = send(&app, "GET", &format!("/api/v1/customformat/{id}"), None).await;
+    spec.check("get", "/api/v1/customformat/{id}", got.status, &got.body);
+    assert_eq!(got.body["name"], "Scene Release");
+    let bulk = send(
+        &app,
+        "PUT",
+        "/api/v1/customformat/bulk",
+        Some(json!({"ids": [id], "includeCustomFormatWhenRenaming": true})),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::ACCEPTED, "{}", bulk.body);
+    assert_eq!(bulk.body[0]["includeCustomFormatWhenRenaming"], true);
+    let schema = send(&app, "GET", "/api/v1/customformat/schema", None).await;
+    assert_eq!(names(&schema.body[1]["presets"]), ["Scene Release: Scene"]);
+
+    // A music profile scores every music format.
+    let profiles = send(&app, "GET", "/api/v1/qualityprofile", None).await;
+    let mut profile = profiles.body[0].clone();
+    let profile_id = profile["id"].clone();
+    assert_eq!(
+        profile["formatItems"],
+        json!([{"format": id, "name": "Scene Release", "score": 0}])
+    );
+    profile["formatItems"][0]["score"] = json!(25);
+    let scored = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/qualityprofile/{profile_id}"),
+        Some(profile.clone()),
+    )
+    .await;
+    assert_eq!(scored.status, StatusCode::ACCEPTED, "{}", scored.body);
+    assert_eq!(scored.body["formatItems"][0]["score"], 25);
+    profile["formatItems"] = json!([]);
+    let missing = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/qualityprofile/{profile_id}"),
+        Some(profile),
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::BAD_REQUEST);
+
+    let deleted = send(&app, "DELETE", &format!("/api/v1/customformat/{id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    let profile = send(
+        &app,
+        "GET",
+        &format!("/api/v1/qualityprofile/{profile_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        profile.body["formatItems"],
+        json!([]),
+        "its scores went with it"
+    );
+    let other = send(
+        &app,
+        "POST",
+        "/api/v1/customformat",
+        Some(scene_format("Free", 1)),
+    )
+    .await;
+    let other = other.body["id"].clone();
+    let gone = send(
+        &app,
+        "DELETE",
+        "/api/v1/customformat/bulk",
+        Some(json!({"ids": [other]})),
+    )
+    .await;
+    assert_eq!(gone.status, StatusCode::OK);
+    assert_eq!(gone.body, json!({}));
+    let list = send(&app, "GET", "/api/v1/customformat", None).await;
+    assert_eq!(list.body, json!([]));
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

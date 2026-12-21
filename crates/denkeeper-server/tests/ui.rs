@@ -6606,6 +6606,69 @@ async fn music_profiles_and_quality_sizes_save_through_lidarrs_api(pool: PgPool)
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_custom_formats_have_their_own_pages(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let settings = signed_in(&app, "GET", "/settings/music", &cookie, None).await;
+    assert!(
+        settings
+            .body
+            .contains(r#"href="/settings/music/customformats""#)
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/settings/music/customformats/new",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body
+            .contains(r#"<option value="IndexerFlagSpecification">"#)
+    );
+    assert!(
+        !page
+            .body
+            .contains(r#"<option value="LanguageSpecification">"#),
+        "Lidarr's four kinds only"
+    );
+    let saved = signed_in(&app, "POST", "/settings/music/customformats/save", &cookie,
+        Some("id=0&name=Scene&conditionCount=1&spec.0.implementation=IndexerFlagSpecification&spec.0.name=Scene&spec.0.field.value=16&intent=save")).await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/music/customformats?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let formats = api_json(&app, "/api/v1/customformat").await;
+    assert_eq!(formats[0]["specifications"][0]["fields"][0]["value"], 16);
+    assert_eq!(api_json(&app, "/api/v3/customformat").await, json!([]));
+    let list = signed_in(&app, "GET", "/settings/music/customformats", &cookie, None).await;
+    assert!(list.body.contains("Music Custom Formats") && list.body.contains("Scene"));
+    let profile = signed_in(&app, "GET", "/settings/music/profiles/1", &cookie, None).await;
+    assert!(profile.body.contains("Score for Scene"), "{}", profile.body);
+    let profile = signed_in(&app, "GET", "/settings/movies/profiles/1", &cookie, None).await;
+    assert!(!profile.body.contains("Score for Scene"));
+    let id = formats[0]["id"].as_i64().unwrap();
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/music/customformats/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        deleted.location.as_deref(),
+        Some("/settings/music/customformats?notice=deleted")
+    );
+    assert_eq!(api_json(&app, "/api/v1/customformat").await, json!([]));
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_custom_formats_have_their_own_pages(pool: PgPool) {
     setup(&pool).await;
     let app = app(&pool, "");

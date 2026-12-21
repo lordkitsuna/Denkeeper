@@ -1,5 +1,6 @@
 //! `/settings/customformats`: custom formats and their conditions, through
-//! `/api/v5/customformat` (step 8e4). Upstream:
+//! `/api/v5/customformat` (step 8e4); the movies' (D104) and music's (D177)
+//! through Radarr's and Lidarr's. Upstream:
 //! `frontend/src/Settings/CustomFormats`. Conditions are added and removed
 //! by submitting the form (no script): the whole form is its state.
 
@@ -37,6 +38,12 @@ pub const MOVIES: Library = Library {
     api: "/api/v3",
     page: "/settings/movies/customformats",
     title: "Movie Custom Formats",
+};
+
+pub const MUSIC: Library = Library {
+    api: "/api/v1",
+    page: "/settings/music/customformats",
+    title: "Music Custom Formats",
 };
 
 fn notice(key: Option<&str>) -> Option<&'static str> {
@@ -135,6 +142,15 @@ pub async fn movie_list(
     Query(query): Query<NoticeQuery>,
 ) -> Response {
     list_page(&ui, &viewer, &MOVIES, notice(query.notice.as_deref()), None).await
+}
+
+/// `GET /settings/music/customformats`.
+pub async fn music_list(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<NoticeQuery>,
+) -> Response {
+    list_page(&ui, &viewer, &MUSIC, notice(query.notice.as_deref()), None).await
 }
 
 // ---- Form ----
@@ -276,6 +292,14 @@ pub async fn new_movie_format(
     new_format_in(&ui, &viewer, &MOVIES).await
 }
 
+/// `GET /settings/music/customformats/new`.
+pub async fn new_music_format(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+) -> Response {
+    new_format_in(&ui, &viewer, &MUSIC).await
+}
+
 async fn edit_format_in(ui: &UiState, viewer: &Viewer, library: &Library, id: i32) -> Response {
     match ui
         .api()
@@ -302,6 +326,15 @@ pub async fn edit_movie_format(
     Path(id): Path<i32>,
 ) -> Response {
     edit_format_in(&ui, &viewer, &MOVIES, id).await
+}
+
+/// `GET /settings/music/customformats/{id}`.
+pub async fn edit_music_format(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<i32>,
+) -> Response {
+    edit_format_in(&ui, &viewer, &MUSIC, id).await
 }
 
 /// A fresh condition of `implementation`, from the schema.
@@ -385,6 +418,16 @@ pub async fn save_movie(
     save_in(&ui, &viewer, &client, &MOVIES, &body).await
 }
 
+/// `POST /settings/music/customformats/save`.
+pub async fn save_music(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    save_in(&ui, &viewer, &client, &MUSIC, &body).await
+}
+
 async fn save_in(
     ui: &UiState,
     viewer: &Viewer,
@@ -466,6 +509,16 @@ pub async fn delete_movie(
     Path(id): Path<i32>,
 ) -> Response {
     delete_in(&ui, &viewer, &client, &MOVIES, id).await
+}
+
+/// `POST /settings/music/customformats/{id}/delete`.
+pub async fn delete_music(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i32>,
+) -> Response {
+    delete_in(&ui, &viewer, &client, &MUSIC, id).await
 }
 
 #[cfg(test)]

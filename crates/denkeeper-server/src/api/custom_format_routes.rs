@@ -13,8 +13,8 @@ use denkeeper_api::{
 use denkeeper_db::profiles::{self, SaveFormatError};
 use denkeeper_profiles::Library::{self, Movies, Music, Series};
 use denkeeper_profiles::custom_format::{
-    Condition, CustomFormat, PRESETS, Pattern, Specification, StoredSpecification, fields_of,
-    movie_fields_of,
+    Condition, CustomFormat, MUSIC_PRESET, PRESETS, Pattern, Specification, StoredSpecification,
+    fields_of, movie_fields_of, music_fields_of,
 };
 use serde_json::{Map, Value, json};
 
@@ -43,9 +43,10 @@ fn schema_of(stored: &StoredSpecification, library: Library) -> CustomFormatSpec
         .find(|(implementation, _)| *implementation == stored.implementation)
         .map_or("", |(_, name)| name);
     let shapes = match library {
-        // Lidarr's four kinds are the shows' (D177).
-        Series | Music => fields_of(&stored.implementation),
+        Series => fields_of(&stored.implementation),
         Movies => movie_fields_of(&stored.implementation),
+        // Lidarr's four kinds are the shows', with its own flags (D177).
+        Music => music_fields_of(&stored.implementation),
     };
     let fields = shapes
         .into_iter()
@@ -195,6 +196,7 @@ async fn schema_in(
     let formats = profiles::formats_in(&api.pool, library).await?;
     let mut presets: Vec<StoredSpecification> = PRESETS
         .iter()
+        .filter(|(name, _)| library != Music || *name == MUSIC_PRESET)
         .filter_map(|(name, pattern)| {
             Some(StoredSpecification::from(&Specification {
                 name: (*name).to_owned(),
@@ -498,4 +500,75 @@ pub async fn bulk_delete_movie(
     let request: CustomFormatBulkResource = read_body(&headers, &body, "custom formats")?;
     profiles::delete_formats_in(&api.pool, Movies, &request.ids).await?;
     Ok(StatusCode::OK)
+}
+
+// ---- Lidarr's `/api/v1/customformat` (D177) ----
+
+pub async fn list_music(
+    State(api): State<ApiState>,
+) -> Result<Json<Vec<CustomFormatResource>>, ApiError> {
+    list_in(&api, Music).await
+}
+
+pub async fn get_music(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<CustomFormatResource>, ApiError> {
+    get_in(&api, Music, id).await
+}
+
+/// Lidarr's schema: its four kinds, with its one preset and the
+/// conditions of the music formats.
+pub async fn schema_music(
+    State(api): State<ApiState>,
+) -> Result<Json<Vec<CustomFormatSpecificationSchema>>, ApiError> {
+    schema_in(&api, Music).await
+}
+
+pub async fn create_music(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    create_in(&api, Music, &headers, &body).await
+}
+
+pub async fn update_music(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    update_in(&api, Music, id, &headers, &body).await
+}
+
+/// 200 as Lidarr, also for an unknown id; the profiles' scores for it go
+/// with it.
+pub async fn delete_music(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<StatusCode, ApiError> {
+    profiles::delete_formats_in(&api.pool, Music, &[id]).await?;
+    Ok(StatusCode::OK)
+}
+
+/// 202 with the formats, as Lidarr's bulk `Update`.
+pub async fn bulk_update_music(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let Json(formats) = bulk_update_in(&api, Music, &headers, &body).await?;
+    Ok((StatusCode::ACCEPTED, Json(formats)).into_response())
+}
+
+/// 200 with `{}`, as Lidarr's `DeleteFormats`.
+pub async fn bulk_delete_music(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    let request: CustomFormatBulkResource = read_body(&headers, &body, "custom formats")?;
+    profiles::delete_formats_in(&api.pool, Music, &request.ids).await?;
+    Ok(Json(json!({})))
 }

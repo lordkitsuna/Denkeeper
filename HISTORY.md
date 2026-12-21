@@ -2426,3 +2426,12 @@ validators; `api_v1` edits definitions and both kinds of profile, with
 the refusals; `ui` saves a quality profile, sizes and a metadata
 profile through the pages.
 
+## 2026-12-21: 19d2, music custom formats
+D177. `/api/v1/customformat` (list, get, create, update, delete, schema,
+bulk update and delete) over the music library's formats, with Lidarr's
+indexer flags (`music_fields_of`, validation by library) and its one
+preset; Settings > Music > Custom Formats through the shared format
+pages; music profiles score the music formats. Tests: Lidarr's flags;
+`api_v1` adds, edits, scores and deletes music formats, apart from the
+shows'; `ui` adds and deletes one through the pages.
+

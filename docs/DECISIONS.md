@@ -4433,4 +4433,15 @@ owner's choices:
   definitions, no delay or release profiles until 19d3), and Metadata
   Profiles at `/settings/music/profiles/metadata`, None listed but not
   edited.
+- **Music custom formats (19d2)**: `/api/v1/customformat` serves the
+  `custom_formats` rows of the music library, as the shows' and movies'
+  (D104). Lidarr's four kinds (Release Title, Indexer Flag, Size,
+  Release Group) are the shows', but its indexer flags are its own seven
+  (Sonarr's less Nuked and Subtitles), and its schema's only built-in
+  preset is "Preferred Words". As Lidarr, `DELETE /{id}` answers 200,
+  `DELETE /bulk` 200 with `{}` and `PUT /bulk` 202; the spec documents
+  no body for the schema (Lidarr's `GetTemplates` returns `object`).
+  Music profiles score every music format (scores live in
+  `music_quality_profile_format_items`, deleted with the format).
+  Matching music releases against them comes with the music search.
 
