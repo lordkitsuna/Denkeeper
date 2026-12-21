@@ -1102,8 +1102,17 @@ its own PR, in this order:
     Discord, Telegram, Emby / Jellyfin; a movie copy's Webhook test.
   - 17i5b6b (D167): movie notices queued at their events to the movie
     connections (tags by movie, health once per linked pair).
-  - 17i5b7 and on: health for movies, what the two APIs share (logs,
-    backups, system), and the movies on the Calendar and Wanted pages.
+  - 17i5b7 (D168): health for movies: `/api/v3/health` over the
+    movies' folders, clients and indexers with Radarr's checks; both
+    libraries' issues announced together.
+  - 17i5b8a: Radarr's system routes over the shared state (tasks,
+    backups, logs, restart, shutdown, update, routes).
+  - 17i5b8b: filesystem, disk space, the host, UI, media management and
+    download client settings, remote path mappings, languages, indexer
+    flags, localization.
+  - 17i5b8c: custom filters, auto tagging, parse, movie import and
+    folder.
+  - 17i5b9: the movies on the Calendar and Wanted pages.
 - 17j: import from Radarr, like the Sonarr import (owner).
 
 ## Step 18: the Sonarr UI's missing tools (D108)

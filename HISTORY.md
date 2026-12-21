@@ -2129,3 +2129,13 @@ manual override), rename, movie added (with its add method) and
 deleted, and blocked movie downloads (`announce_blocked_movies`).
 Tests: db `movie_events_go_to_the_movie_connections_and_health_once_per_pair`,
 api_v3 `movie_connections_hear_radarrs_messages`.
+
+## 2026-12-21: 17i5b7, health for movies
+D168. `health_report` takes a library: the movies' runs the checks over
+the movies' root folders, clients and indexers, without the empty root
+folder warning, with Radarr's `RemovedMovieCheck` and
+`MovieCollectionRootFolderCheck`, and Radarr's wiki. `GET
+/api/v3/health` serves it as Radarr's resource. `CheckHealth` announces
+both libraries' issues merged by source (`merged`). Tests: unit (the
+movies' checks, collection roots, the merge), api_v3
+`movie_health_is_radarrs`.

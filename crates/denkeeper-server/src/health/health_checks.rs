@@ -3,11 +3,15 @@
 //! checks on events and every six hours; here every check reads stored
 //! state (the last download poll, indexer back-off, the root folders on
 //! disk), so `GET /api/v5/health` runs them all on each request and is
-//! never stale.
+//! never stale. The movies' report (`GET /api/v3/health`) runs them over
+//! the movies' root folders, clients and indexers, with Radarr's own
+//! checks (D168).
 
 use chrono::{DateTime, Duration, Utc};
 use denkeeper_api::HealthResource;
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_profiles::Library;
+use serde_json::{Value, json};
 
 use crate::disk;
 
@@ -25,6 +29,8 @@ pub struct HealthIssue {
     pub message: String,
     /// The fragment of upstream's wiki page (`#missing-root-folder`).
     pub wiki_fragment: &'static str,
+    /// Whose wiki: `sonarr`, or `radarr` in the movies' report.
+    pub wiki_app: &'static str,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +53,30 @@ impl HealthIssue {
             reason,
             message,
             wiki_fragment,
+            wiki_app: "sonarr",
         }
+    }
+
+    fn wiki_url(&self) -> String {
+        format!(
+            "https://wiki.servarr.com/{}/system{}",
+            self.wiki_app, self.wiki_fragment
+        )
+    }
+
+    /// Radarr's v3 `HealthResource` (no reason).
+    #[must_use]
+    pub fn radarr_resource(&self) -> Value {
+        json!({
+            "id": 0,
+            "source": self.source,
+            "type": match self.kind {
+                IssueKind::Warning => "warning",
+                IssueKind::Error => "error",
+            },
+            "message": self.message,
+            "wikiUrl": self.wiki_url(),
+        })
     }
 
     #[must_use]
@@ -62,10 +91,7 @@ impl HealthIssue {
             .to_owned(),
             reason: self.reason.to_owned(),
             message: self.message.clone(),
-            wiki_url: format!(
-                "https://wiki.servarr.com/sonarr/system{}",
-                self.wiki_fragment
-            ),
+            wiki_url: self.wiki_url(),
         }
     }
 }
@@ -125,6 +151,9 @@ impl IndexerState {
 /// Everything the checks read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HealthInput {
+    /// Whose report: the movies' leaves out the shows' empty root folder
+    /// warning (Radarr has none) and adds Radarr's movie checks.
+    pub library: Library,
     pub now: DateTime<Utc>,
     pub api_key_length: usize,
     /// Root folders holding series.
@@ -138,6 +167,11 @@ pub struct HealthInput {
     pub backup_dump_problem: Option<String>,
     /// Why the database dump staged for this start wasn't restored (D61).
     pub backup_restore_problem: Option<String>,
+    /// Movies TMDB no longer has, as `Title (tmdbid N)`.
+    pub removed_movies: Vec<String>,
+    /// Collections' root folders that are missing, unknown or invalid,
+    /// with the collections' titles.
+    pub missing_collection_roots: Vec<(String, Vec<String>)>,
 }
 
 /// Every failing check, in upstream's order.
@@ -150,6 +184,8 @@ pub fn run_checks(input: &HealthInput) -> Vec<HealthIssue> {
         indexer_search_check(input),
         indexer_status_check(input),
         root_folder_check(input),
+        collection_root_folder_check(input),
+        removed_movie_check(input),
         download_client_root_folder_check(input),
         download_folder_shared_check(input),
         incomplete_folder_check(input),
@@ -330,6 +366,9 @@ fn root_folder_check(input: &HealthInput) -> Option<HealthIssue> {
             ));
         }
     }
+    if input.library == Library::Movies {
+        return None;
+    }
     let empty: Vec<&str> = input
         .root_folders
         .iter()
@@ -351,6 +390,53 @@ fn root_folder_check(input: &HealthInput) -> Option<HealthIssue> {
             "rootFolderEmpty",
             format!("Multiple root folders are empty: {}", empty.join(" | ")),
             "#empty-root-folder",
+        )),
+    }
+}
+
+/// Radarr's `MovieCollectionRootFolderCheck`.
+fn collection_root_folder_check(input: &HealthInput) -> Option<HealthIssue> {
+    let format = |(root, titles): &(String, Vec<String>)| format!("{root} ({})", titles.join(", "));
+    match &input.missing_collection_roots[..] {
+        [] => None,
+        [one] => Some(HealthIssue::new(
+            "MovieCollectionRootFolderCheck",
+            IssueKind::Error,
+            "rootFolderMissing",
+            format!("Missing root folder for movie collection: {}", format(one)),
+            "#movie-collection-missing-root-folder",
+        )),
+        many => Some(HealthIssue::new(
+            "MovieCollectionRootFolderCheck",
+            IssueKind::Error,
+            "rootFolderMultipleMissing",
+            format!(
+                "Multiple root folders are missing for movie collections: {}",
+                many.iter().map(format).collect::<Vec<_>>().join(" | ")
+            ),
+            "#movie-collection-missing-root-folder",
+        )),
+    }
+}
+
+/// Radarr's `RemovedMovieCheck`.
+fn removed_movie_check(input: &HealthInput) -> Option<HealthIssue> {
+    let text = input.removed_movies.join(", ");
+    match input.removed_movies.len() {
+        0 => None,
+        1 => Some(HealthIssue::new(
+            "RemovedMovieCheck",
+            IssueKind::Error,
+            "removedMovieSingle",
+            format!("Movie {text} was removed from TMDb"),
+            "#movie-was-removed-from-tmdb",
+        )),
+        _ => Some(HealthIssue::new(
+            "RemovedMovieCheck",
+            IssueKind::Error,
+            "removedMovieMultiple",
+            format!("Movies {text} were removed from TMDb"),
+            "#movie-was-removed-from-tmdb",
         )),
     }
 }
@@ -523,57 +609,86 @@ fn backup_restore_check(input: &HealthInput) -> Option<HealthIssue> {
 }
 
 /// Loads [`HealthInput`] and runs the checks.
+/// The failing checks of `library`'s report.
 pub async fn health_report(
     pool: &PgPool,
     api_key_length: usize,
+    library: Library,
 ) -> Result<Vec<HealthIssue>, denkeeper_db::sqlx::Error> {
-    let roots: Vec<String> = denkeeper_db::library::root_folders(pool)
-        .await?
-        .into_iter()
-        .map(|root| root.path)
-        .collect();
-    let series_paths = denkeeper_db::library::series_paths(pool).await?;
-    let folders = series_root_folders(&roots, &series_paths);
-    let stored = denkeeper_db::downloads::client_folders(pool).await?;
-    let mut clients: Vec<ClientState> =
-        denkeeper_db::downloads::download_clients(pool, denkeeper_profiles::Library::Series)
+    let (roots, paths) = match library {
+        Library::Series => (
+            denkeeper_db::library::root_folders(pool).await?,
+            denkeeper_db::library::series_paths(pool).await?,
+        ),
+        Library::Movies => (
+            denkeeper_db::library::movie_root_folders(pool).await?,
+            denkeeper_db::library::movie_paths(pool).await?,
+        ),
+    };
+    let roots: Vec<String> = roots.into_iter().map(|root| root.path).collect();
+    let folders = series_root_folders(&roots, &paths);
+    let (removed_movies, collections) = if library == Library::Movies {
+        let removed = denkeeper_db::movies::movies(pool)
             .await?
             .into_iter()
-            .map(|client| ClientState {
-                folders: stored
-                    .iter()
-                    .find(|(id, _)| *id == client.id)
-                    .and_then(|(_, folders)| folders.as_ref())
-                    .map(stored_folders),
-                name: client.definition.name,
-                enabled: client.definition.enable,
-                poll_error: client.poll_error,
-            })
+            .filter(|movie| movie.status == "deleted")
+            .map(|movie| format!("{} (tmdbid {})", movie.title, movie.tmdb_id))
             .collect();
-    let (root_folders, clients) = tokio::task::spawn_blocking(move || {
-        let root_folders = folders
-            .into_iter()
-            .map(|path| {
-                let entries = std::fs::read_dir(&path);
-                RootFolderState {
-                    exists: std::path::Path::new(&path).is_dir(),
-                    empty: entries.is_ok_and(|mut entries| entries.next().is_none()),
-                    device: device(&path),
-                    path,
+        let collections: Vec<(String, String)> =
+            denkeeper_db::movies::movie_collections(pool, None)
+                .await?
+                .into_iter()
+                .map(|collection| (collection.root_folder_path, collection.title))
+                .collect();
+        (removed, collections)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let stored = denkeeper_db::downloads::client_folders(pool).await?;
+    let mut clients: Vec<ClientState> = denkeeper_db::downloads::download_clients(pool, library)
+        .await?
+        .into_iter()
+        .map(|client| ClientState {
+            folders: stored
+                .iter()
+                .find(|(id, _)| *id == client.id)
+                .and_then(|(_, folders)| folders.as_ref())
+                .map(stored_folders),
+            name: client.definition.name,
+            enabled: client.definition.enable,
+            poll_error: client.poll_error,
+        })
+        .collect();
+    let known_roots = roots.clone();
+    let (root_folders, clients, missing_collection_roots) =
+        tokio::task::spawn_blocking(move || {
+            let root_folders = folders
+                .into_iter()
+                .map(|path| {
+                    let entries = std::fs::read_dir(&path);
+                    RootFolderState {
+                        exists: std::path::Path::new(&path).is_dir(),
+                        empty: entries.is_ok_and(|mut entries| entries.next().is_none()),
+                        device: device(&path),
+                        path,
+                    }
+                })
+                .collect();
+            for client in &mut clients {
+                if let Some(folders) = &mut client.folders {
+                    folders.completed_device = folders.completed.as_deref().and_then(device);
                 }
-            })
-            .collect();
-        for client in &mut clients {
-            if let Some(folders) = &mut client.folders {
-                folders.completed_device = folders.completed.as_deref().and_then(device);
             }
-        }
-        (root_folders, clients)
-    })
-    .await
-    .unwrap_or_default();
+            (
+                root_folders,
+                clients,
+                missing_collection_roots(&known_roots, collections),
+            )
+        })
+        .await
+        .unwrap_or_default();
     let statuses = denkeeper_db::indexers::indexer_statuses(pool).await?;
-    let indexers = denkeeper_db::indexers::indexers(pool, denkeeper_profiles::Library::Series)
+    let indexers = denkeeper_db::indexers::indexers(pool, library)
         .await?
         .into_iter()
         .map(|indexer| {
@@ -588,7 +703,8 @@ pub async fn health_report(
             }
         })
         .collect();
-    Ok(run_checks(&HealthInput {
+    let mut issues = run_checks(&HealthInput {
+        library,
         now: Utc::now(),
         api_key_length,
         root_folders,
@@ -597,7 +713,63 @@ pub async fn health_report(
         indexers,
         backup_dump_problem: crate::backup::dump_problem().await,
         backup_restore_problem: crate::backup_restore::restore_problem(),
-    }))
+        removed_movies,
+        missing_collection_roots,
+    });
+    if library == Library::Movies {
+        for issue in &mut issues {
+            issue.wiki_app = "radarr";
+        }
+    }
+    Ok(issues)
+}
+
+/// Both libraries' issues as one list, for the announcements (which are
+/// kept per source): a source failing in both is one issue, its messages
+/// joined by ` | ` when they differ, an error if either is.
+#[must_use]
+pub fn merged(shows: Vec<HealthIssue>, movies: Vec<HealthIssue>) -> Vec<HealthIssue> {
+    let mut issues = shows;
+    for movie in movies {
+        match issues.iter_mut().find(|issue| issue.source == movie.source) {
+            Some(issue) => {
+                if issue.message != movie.message {
+                    issue.message = format!("{} | {}", issue.message, movie.message);
+                }
+                if movie.kind == IssueKind::Error {
+                    issue.kind = IssueKind::Error;
+                }
+            }
+            None => issues.push(movie),
+        }
+    }
+    issues
+}
+
+/// Radarr's collection root folder rule: empty, invalid, not one of the
+/// movies' root folders, or not on disk. Blocking (reads the disk).
+fn missing_collection_roots(
+    roots: &[String],
+    collections: Vec<(String, String)>,
+) -> Vec<(String, Vec<String>)> {
+    let mut missing: Vec<(String, Vec<String>)> = Vec::new();
+    for (root, title) in collections {
+        if let Some((_, titles)) = missing.iter_mut().find(|(path, _)| *path == root) {
+            titles.push(title);
+            continue;
+        }
+        let known = roots
+            .iter()
+            .any(|known| disk::clean_path(known) == disk::clean_path(&root));
+        if root.trim().is_empty()
+            || !disk::is_valid_path(&root)
+            || !known
+            || !std::path::Path::new(&root).is_dir()
+        {
+            missing.push((root, vec![title]));
+        }
+    }
+    missing
 }
 
 /// The poll's stored `{"completed", "incomplete", "foreign"}`.
@@ -648,6 +820,7 @@ mod tests {
 
     fn healthy() -> HealthInput {
         HealthInput {
+            library: Library::Series,
             now: Utc::now(),
             api_key_length: 32,
             root_folders: vec![RootFolderState {
@@ -671,6 +844,8 @@ mod tests {
             indexers: vec![indexer("Jackett"), indexer("Nyaa")],
             backup_dump_problem: None,
             backup_restore_problem: None,
+            removed_movies: Vec::new(),
+            missing_collection_roots: Vec::new(),
         }
     }
 
@@ -866,6 +1041,98 @@ mod tests {
         assert_eq!(
             series_root_folders(&roots, &paths),
             ["/mnt/TV", "/mnt", "/elsewhere"]
+        );
+    }
+
+    #[test]
+    fn the_movies_report_has_radarrs_checks() {
+        let mut input = healthy();
+        input.library = Library::Movies;
+        input.root_folders[0].empty = true;
+        assert!(
+            reasons(&input).is_empty(),
+            "Radarr has no empty root folder check"
+        );
+        input.removed_movies = vec!["Gone (tmdbid 5)".to_owned()];
+        input.missing_collection_roots =
+            vec![("/old".to_owned(), vec!["A".to_owned(), "B".to_owned()])];
+        let issues = run_checks(&input);
+        assert_eq!(
+            issues
+                .iter()
+                .map(|issue| issue.message.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "Missing root folder for movie collection: /old (A, B)",
+                "Movie Gone (tmdbid 5) was removed from TMDb",
+            ]
+        );
+        input.removed_movies.push("Lost (tmdbid 6)".to_owned());
+        assert_eq!(
+            run_checks(&input)[1].message,
+            "Movies Gone (tmdbid 5), Lost (tmdbid 6) were removed from TMDb"
+        );
+    }
+
+    #[test]
+    fn collection_roots_must_be_known_and_on_disk() {
+        let here = std::env::temp_dir().display().to_string();
+        let collections = vec![
+            (here.clone(), "Fine".to_owned()),
+            ("/nowhere/at/all".to_owned(), "Lost".to_owned()),
+            (String::new(), "Blank".to_owned()),
+            ("/nowhere/at/all".to_owned(), "Also".to_owned()),
+        ];
+        assert_eq!(
+            missing_collection_roots(&[here, "/nowhere/at/all".to_owned()], collections),
+            [
+                (
+                    "/nowhere/at/all".to_owned(),
+                    vec!["Lost".to_owned(), "Also".to_owned()]
+                ),
+                (String::new(), vec!["Blank".to_owned()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn both_libraries_merge_by_source() {
+        let issue = |source, kind, message: &str| {
+            HealthIssue::new(source, kind, "x", message.to_owned(), "#x")
+        };
+        let merged = merged(
+            vec![
+                issue("ApiKeyValidationCheck", IssueKind::Error, "short"),
+                issue(
+                    "RootFolderCheck",
+                    IssueKind::Warning,
+                    "Empty root folder: /tv",
+                ),
+            ],
+            vec![
+                issue("ApiKeyValidationCheck", IssueKind::Error, "short"),
+                issue(
+                    "RootFolderCheck",
+                    IssueKind::Error,
+                    "Missing root folder: /movies",
+                ),
+                issue("RemovedMovieCheck", IssueKind::Error, "gone"),
+            ],
+        );
+        assert_eq!(
+            merged
+                .iter()
+                .map(|issue| (issue.source, issue.kind, issue.message.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("ApiKeyValidationCheck", IssueKind::Error, "short"),
+                (
+                    "RootFolderCheck",
+                    IssueKind::Error,
+                    "Empty root folder: /tv | Missing root folder: /movies"
+                ),
+                ("RemovedMovieCheck", IssueKind::Error, "gone"),
+            ]
         );
     }
 }

@@ -47,6 +47,7 @@ const KEY: &str = "0123456789abcdef0123456789abcdef";
 /// Radarr's spec.
 const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v3/system/status"),
+    ("get", "/api/v3/health"),
     ("get", "/api/v3/command"),
     ("post", "/api/v3/command"),
     ("get", "/api/v3/command/{id}"),
@@ -6473,6 +6474,82 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
 }
 
 /// A command as the worker hands it to a handler.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_health_is_radarrs(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone(), None);
+    let movies = tempfile::tempdir().unwrap();
+    let root = movies.path().join("Films");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.display().to_string();
+    let created = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": root})),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    sqlx::query(
+        "INSERT INTO movies (tmdb_id, title, sort_title, clean_title, title_slug, path,
+                             quality_profile_id, status)
+         VALUES (603, 'Gone Film', 'gone film', 'gonefilm', 'gone-film-603', $1, 4, 'deleted')",
+    )
+    .bind(format!("{root}/Gone Film (1999)"))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let healthy = send(&app, "GET", "/api/v3/health", None).await;
+    spec.check("get", "/api/v3/health", healthy.status, &healthy.body);
+    let sources: Vec<&str> = healthy
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|issue| issue["source"].as_str().unwrap())
+        .collect();
+    assert!(!sources.contains(&"RootFolderCheck"), "{}", healthy.body);
+    let removed = healthy
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|issue| issue["source"] == "RemovedMovieCheck")
+        .unwrap();
+    assert_eq!(removed["type"], "error");
+    assert_eq!(
+        removed["message"],
+        "Movie Gone Film (tmdbid 603) was removed from TMDb"
+    );
+    assert_eq!(
+        removed["wikiUrl"],
+        "https://wiki.servarr.com/radarr/system#movie-was-removed-from-tmdb"
+    );
+
+    // The root folder goes missing: the movies' report says so, the shows'
+    // doesn't.
+    std::fs::remove_dir(&root).unwrap();
+    let missing = send(&app, "GET", "/api/v3/health", None).await;
+    assert!(
+        missing
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["source"] == "RootFolderCheck"
+                && issue["message"] == format!("Missing root folder: {root}")),
+        "{}",
+        missing.body
+    );
+    let shows = send(&app, "GET", "/api/v5/health", None).await;
+    assert!(
+        !shows.body.to_string().contains("removed from TMDb")
+            && !shows.body.to_string().contains("Missing root folder"),
+        "{}",
+        shows.body
+    );
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn movie_connections_hear_radarrs_messages(pool: PgPool) {
     sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 89000)")

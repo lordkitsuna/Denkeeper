@@ -346,9 +346,23 @@ pub fn register_health_check(registry: &mut Registry, pool: PgPool, api_key_leng
             let database = |error: denkeeper_db::sqlx::Error| {
                 CommandError::new(format!("Database error: {error}"))
             };
-            let issues = crate::health::health_checks::health_report(&pool, api_key_length)
-                .await
-                .map_err(database)?;
+            // One Denkeeper, one announcement: both libraries' issues,
+            // merged by source (D168).
+            let shows = crate::health::health_checks::health_report(
+                &pool,
+                api_key_length,
+                denkeeper_profiles::Library::Series,
+            )
+            .await
+            .map_err(database)?;
+            let movies = crate::health::health_checks::health_report(
+                &pool,
+                api_key_length,
+                denkeeper_profiles::Library::Movies,
+            )
+            .await
+            .map_err(database)?;
+            let issues = crate::health::health_checks::merged(shows, movies);
             let in_grace = chrono::Utc::now() - crate::api::system_routes::started()
                 < chrono::Duration::minutes(crate::notifications::health_announce::GRACE_MINUTES);
             let (started, ended) =

@@ -82,6 +82,7 @@ fn radarr_router() -> Router<ApiState> {
             "/api/v3/downloadclient",
         ))
         .route("/api/v3/system/status", routing::get(radarr_routes::status))
+        .route("/api/v3/health", routing::get(health_routes::list_movies))
         .route(
             "/api/v3/calendar",
             routing::get(movie_calendar_routes::list),

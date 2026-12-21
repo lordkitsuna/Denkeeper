@@ -6482,6 +6482,7 @@ async fn connections_hear_about_grabs_health_and_deletes(pool: PgPool) {
         reason: "rootFolderMissing",
         message: "Missing root folder: /tv".to_owned(),
         wiki_fragment: "#missing-root-folder",
+        wiki_app: "sonarr",
     };
     use denkeeper_server::health::health_checks::IssueKind;
     health_announce::announce(&pool, &[issue(IssueKind::Error)], true)

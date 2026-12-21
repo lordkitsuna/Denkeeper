@@ -4013,3 +4013,22 @@ Telegram, MediaBrowser, `NotificationService.GetMessage`,
 - Radarr's `MovieFileImportedEvent` only fires for a new download: a
   manual import of a file already in the movie folder records it in
   place without a notice.
+
+## D168. Health for movies (2026-12-21)
+17i5b7, after Radarr's `HealthCheck/Checks` at the reference commit:
+- One set of checks, run per library. The movies' report reads the
+  movies' root folders (each movie's best root, as `GetBestRootFolderPath`),
+  the movies' clients and indexers; the system checks (API key, backups)
+  are in both. Radarr's `RootFolderCheck` has no empty folder warning,
+  so the movies' report leaves it out. Its texts are Sonarr's.
+- Radarr's own checks with stored data: `RemovedMovieCheck` (movies
+  whose status is `deleted`) and `MovieCollectionRootFolderCheck` (a
+  collection's root folder empty, invalid, not a movies' root folder or
+  not on disk). The others (mounts, proxies, updates, list and
+  notification status, remote path mappings, ...) wait as Sonarr's do.
+- `GET /api/v3/health`: Radarr's `HealthResource` (`id`, `source`,
+  `type`, `message`, `wikiUrl`), wiki links to Radarr's pages.
+- Announcements (D37) are kept per source, one Denkeeper: `CheckHealth`
+  merges both reports by source, a source failing in both being one
+  issue with its messages joined by ` | ` when they differ, an error if
+  either is. Health notices go once per linked pair (D167).
