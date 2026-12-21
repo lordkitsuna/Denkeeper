@@ -1233,7 +1233,9 @@ naming, profiles, lists). Each part is its own commit, in this order:
   library: a linked copy per library as D129-D131 (the link groups take
   a third copy), Lidarr's fields (music categories, `t=music` searches,
   the music category and priorities), Lidarr's connection events,
-  `/api/v1` provider routes, a third checkbox in the UI.
+  `/api/v1` provider routes, a third checkbox in the UI. In parts:
+  19f1 indexers (D177), 19f2 download clients, 19f3 connections, 19f4
+  the settings pages' third checkbox.
 - 19g: finding albums: Lidarr's decision specifications, interactive
   search, RSS sync, `AlbumSearch`, `ArtistSearch`, the missing and
   cutoff unmet searches, grabs, the queue, tracked downloads, history,

@@ -317,7 +317,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `connection_provider.rs` (D37), `metadata_provider.rs` (D70; Radarr's `/api/v3/metadata`, D148); the
     indexers, download clients and connections also as Radarr's
     `/api/v3/indexer`, `/api/v3/downloadclient` and `/api/v3/notification`
-    (D129, D130, D131), `queue_routes.rs`,
+    (D129, D130, D131); the indexers also as Lidarr's `/api/v1/indexer`
+    (D177), `queue_routes.rs`,
     `release_routes.rs` (search and grab), `release_push.rs` (D76), `history_routes.rs`,
     `quality_routes.rs` (quality definitions and profiles),
     `delay_profile_routes.rs` (D38), `calendar_feed.rs` with `ical.rs`

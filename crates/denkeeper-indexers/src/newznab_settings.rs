@@ -100,6 +100,13 @@ pub struct NewznabSettings {
     pub season_pack_seed_ratio: Option<f64>,
     #[serde(rename = "seedCriteria.seasonPackSeedTime", default)]
     pub season_pack_seed_time: Option<i32>,
+    /// The music's only: days before an album's release date a release
+    /// may be grabbed; `None` for no limit.
+    #[serde(default)]
+    pub early_release_limit: Option<i32>,
+    /// The music's Torznab only: minutes to seed a discography.
+    #[serde(rename = "seedCriteria.discographySeedTime", default)]
+    pub discography_seed_time: Option<i32>,
 }
 
 impl std::fmt::Debug for NewznabSettings {
@@ -151,8 +158,10 @@ impl NewznabSettings {
 
 /// The fields in upstream's order, English labels and help text.
 pub(crate) fn fields(flavor: Flavor, library: Library) -> Vec<FieldDefinition> {
-    if library == Library::Movies {
-        return radarr_fields(flavor);
+    match library {
+        Library::Movies => return radarr_fields(flavor),
+        Library::Music => return lidarr_fields(flavor),
+        Library::Series => {}
     }
     let fail_default = match flavor {
         Flavor::Newznab => json!([]),
@@ -323,6 +332,102 @@ fn radarr_fields(flavor: Flavor) -> Vec<FieldDefinition> {
     fields
 }
 
+/// Lidarr's `NewznabSettings` and `TorznabSettings` fields (D177): no
+/// languages or failing file types, an early download limit, and a
+/// discography seed time. Its minimum seeders and discography seed time
+/// are text boxes, as upstream declares them.
+fn lidarr_fields(flavor: Flavor) -> Vec<FieldDefinition> {
+    let mut fields = vec![
+        FieldDefinition::new(
+            "baseUrl",
+            "URL",
+            FieldType::Textbox,
+            ValueKind::Text,
+            Value::Null,
+        ),
+        FieldDefinition::new(
+            "apiPath",
+            "API Path",
+            FieldType::Textbox,
+            ValueKind::Text,
+            json!("/api"),
+        )
+        .with_help_text("Path to the api, usually /api")
+        .advanced(),
+        FieldDefinition::new(
+            "apiKey",
+            "API Key",
+            FieldType::Textbox,
+            ValueKind::Text,
+            Value::Null,
+        )
+        .with_privacy(Privacy::ApiKey),
+        FieldDefinition::new(
+            "categories",
+            "Categories",
+            FieldType::Select,
+            ValueKind::IntegerList,
+            json!([3000, 3010, 3030, 3040]),
+        )
+        .with_help_text("Drop down list; at least one category must be selected.")
+        .with_options_action("newznabCategories"),
+        FieldDefinition::new(
+            "earlyReleaseLimit",
+            "Early Download Limit",
+            FieldType::Number,
+            ValueKind::OptionalInteger,
+            Value::Null,
+        )
+        .with_unit("days")
+        .with_help_text(
+            "Time before release date Denkeeper will download from this indexer, empty is no limit",
+        )
+        .advanced(),
+        FieldDefinition::new(
+            "additionalParameters",
+            "Additional Parameters",
+            FieldType::Textbox,
+            ValueKind::Text,
+            Value::Null,
+        )
+        .with_help_text("Additional Newznab parameters")
+        .advanced(),
+    ];
+    if flavor == Flavor::Torznab {
+        fields.extend([
+            FieldDefinition::new("minimumSeeders", "Minimum Seeders", FieldType::Textbox, ValueKind::Integer, json!(1))
+                .with_help_text("Minimum number of seeders required.")
+                .advanced(),
+            FieldDefinition::new("seedCriteria.seedRatio", "Seed Ratio", FieldType::Number, ValueKind::OptionalFloat, Value::Null)
+                .with_help_text("The ratio a torrent should reach before stopping, empty uses the download client's default. Ratio should be at least 1.0 and follow the indexers rules"),
+            FieldDefinition::new("seedCriteria.seedTime", "Seed Time", FieldType::Number, ValueKind::OptionalInteger, Value::Null)
+                .with_unit("minutes")
+                .with_help_text("The time a torrent should be seeded before stopping, empty uses the download client's default")
+                .advanced(),
+            FieldDefinition::new(
+                "seedCriteria.discographySeedTime",
+                "Discography Seed Time",
+                FieldType::Textbox,
+                ValueKind::OptionalInteger,
+                Value::Null,
+            )
+            .with_unit("minutes")
+            .with_help_text("The time a torrent should be seeded before stopping, empty is download client's default")
+            .advanced(),
+            FieldDefinition::new(
+                "rejectBlocklistedTorrentHashesWhileGrabbing",
+                "Reject Blocklisted Torrent Hashes While Grabbing",
+                FieldType::Checkbox,
+                ValueKind::Bool,
+                json!(false),
+            )
+            .with_help_text("If a torrent is blocked by hash it may not properly be rejected during RSS/Search for some indexers, enabling this will allow it to be rejected after the torrent is grabbed, but before it is sent to the client.")
+            .advanced(),
+        ]);
+    }
+    fields
+}
+
 /// Radarr's `IndexerFlags`, names with `_` as a space, as its schema lists
 /// an enum without `FieldOption`s.
 const INDEXER_FLAGS: &[(i32, &str)] = &[
@@ -383,7 +488,7 @@ fn language_options() -> Vec<SelectOption> {
 }
 
 /// Upstream's `NewznabSettingsValidator` / `TorznabSettingsValidator` with
-/// FluentValidation's messages; Radarr's for the movies.
+/// FluentValidation's messages; Radarr's for the movies, Lidarr's for the music.
 pub(crate) fn validate(
     flavor: Flavor,
     library: Library,
@@ -397,7 +502,7 @@ pub(crate) fn validate(
             .and_then(Value::as_array)
             .is_none_or(Vec::is_empty)
     };
-    if library == Library::Movies {
+    if library != Library::Series {
         if list_empty("categories") {
             failures.push(SettingsFailure::new(
                 "",
@@ -497,6 +602,10 @@ pub(crate) fn validate(
             (
                 "seedCriteria.seasonPackSeedTime",
                 "SeedCriteria.SeasonPackSeedTime",
+            ),
+            (
+                "seedCriteria.discographySeedTime",
+                "SeedCriteria.DiscographySeedTime",
             ),
         ] {
             if let Some(value) = stored.get(name).and_then(Value::as_f64)

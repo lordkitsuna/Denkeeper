@@ -232,10 +232,9 @@ pub async fn update_indexer(
         .filter(|(key, _)| shared_settings.contains(&key.as_str()))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
-    let keys: Vec<String> = shared_settings
-        .iter()
-        .map(|key| (*key).to_owned())
-        .collect();
+    // Only the settings this copy has: a library without one (the music's
+    // fail downloads) leaves the others' as they are.
+    let keys: Vec<String> = shared.keys().cloned().collect();
     sqlx::query!(
         r#"
         UPDATE indexers o

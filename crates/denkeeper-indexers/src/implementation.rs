@@ -23,7 +23,7 @@ pub struct Implementation {
 
 impl Implementation {
     /// The library's fields: Sonarr's for the shows, Radarr's for the
-    /// movies (D129).
+    /// movies (D129), Lidarr's for the music (D177).
     #[must_use]
     pub fn fields(&self, library: Library) -> Vec<FieldDefinition> {
         newznab_settings::fields(self.flavor, library)
@@ -68,6 +68,25 @@ impl Implementation {
             }
             (name, settings)
         };
+        if library == Library::Music {
+            // Lidarr's `Newznab.DefaultDefinitions`.
+            return vec![
+                preset("DOGnzb", "https://api.dognzb.cr", json!({})),
+                preset("DrunkenSlug", "https://drunkenslug.com", json!({})),
+                preset("Nzb.su", "https://api.nzb.su", json!({})),
+                preset("NZBCat", "https://nzb.cat", json!({})),
+                preset("NZBFinder.ws", "https://nzbfinder.ws", json!({})),
+                preset("NZBgeek", "https://api.nzbgeek.info", json!({})),
+                preset("nzbplanet.net", "https://api.nzbplanet.net", json!({})),
+                preset("SimplyNZBs", "https://simplynzbs.com", json!({})),
+                preset(
+                    "Tabula Rasa",
+                    "https://www.tabula-rasa.pw",
+                    json!({"apiPath": "/api/v1/api"}),
+                ),
+                preset("VeryCouch LazyMuch", "https://api.verycouch.com", json!({})),
+            ];
+        }
         if library == Library::Movies {
             // Radarr's `Newznab.DefaultDefinitions`.
             return vec![

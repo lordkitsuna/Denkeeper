@@ -3,7 +3,8 @@
 //! `DownloadClientSettingsController`; D53). Each is one row; `GET /{id}`
 //! answers with the id asked, as upstream's `GetResourceById`. Radarr's
 //! `/api/v3/config/indexer` adds the movies' own options to the shared
-//! ones (D134).
+//! ones (D134); Lidarr's `/api/v1/config/indexer` is the shared row as
+//! the shows' (D177).
 
 use axum::Json;
 use axum::body::Bytes;

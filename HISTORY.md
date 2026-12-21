@@ -2480,3 +2480,14 @@ forms and `GetCandidates`, and `AlbumYearMatcher`;
 `AlbumServiceYearMatchingFixture`, `AlbumYearMatcherFixture`,
 `GetArtistFixture`, `GetAlbumsFixture` and `GetAlbumsWithYearFixture`.
 
+
+## 2026-12-21: 19f1, music indexers
+D177. Newznab and Torznab for the music library: Lidarr's
+`NewznabSettings` and `TorznabSettings` fields, validators
+(`SeedCriteriaSettingsValidator`'s discography seed time) and
+`Newznab.DefaultDefinitions` presets; `MusicIndexers` serves
+`/api/v1/indexer` with Lidarr's `ProviderControllerBase` (202 on bulk
+`PUT`), linked to the shows' and movies' copies;
+`/api/v1/indexerflag` and `/api/v1/config/indexer`. Linked saves push
+only the shared settings the saved copy has. Tests: `api_v1`'s
+`music_indexers_are_lidarrs_and_linked_to_the_other_copies`.

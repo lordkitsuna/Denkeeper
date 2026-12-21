@@ -17,6 +17,7 @@ use denkeeper_api::{
 };
 use denkeeper_db::SaveProviderError;
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_profiles::Library;
 use denkeeper_provider::{FieldDefinition, SettingsFailure, field_values, read_fields};
 use serde_json::{Map, Value, json};
 
@@ -57,13 +58,15 @@ pub(crate) struct Definition<O> {
     pub options: O,
 }
 
-/// Which API serves a kind: Sonarr's v5 or Radarr's v3, whose controllers
-/// differ in the query options, the answer to `DELETE` and select options'
-/// `dividerAfter`.
+/// Which API serves a kind: Sonarr's v5, Radarr's v3 or Lidarr's v1,
+/// whose controllers differ in the query options, the answer to `DELETE`
+/// and bulk `PUT`, and select options' `dividerAfter` (Radarr's only).
+/// Lidarr's controller is Radarr's but for the bulk `PUT`'s 202 (D177).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProviderApi {
     V5,
     V3,
+    V1,
 }
 
 impl ProviderApi {
@@ -71,7 +74,38 @@ impl ProviderApi {
         match self {
             Self::V5 => "/api/v5",
             Self::V3 => "/api/v3",
+            Self::V1 => "/api/v1",
         }
+    }
+
+    /// Radarr's and Lidarr's options: `forceSave` and `forceTest`, the
+    /// body's id on `PUT`, `{}` for `DELETE`.
+    fn forced(self) -> bool {
+        matches!(self, Self::V3 | Self::V1)
+    }
+}
+
+/// A provider kind's library as a const generic parameter (an enum can't
+/// be one): the shows', the movies' or the music's.
+pub(crate) const LIB_SHOWS: u8 = 0;
+pub(crate) const LIB_MOVIES: u8 = 1;
+pub(crate) const LIB_MUSIC: u8 = 2;
+
+/// The library a `LIB_*` value names.
+pub(crate) const fn library_of(kind: u8) -> Library {
+    match kind {
+        LIB_SHOWS => Library::Series,
+        LIB_MOVIES => Library::Movies,
+        _ => Library::Music,
+    }
+}
+
+/// The API a library's providers are served by.
+pub(crate) const fn api_of(kind: u8) -> ProviderApi {
+    match kind {
+        LIB_SHOWS => ProviderApi::V5,
+        LIB_MOVIES => ProviderApi::V3,
+        _ => ProviderApi::V1,
     }
 }
 
@@ -201,7 +235,7 @@ struct Options {
 /// `forceTest` lets the settings' warnings through.
 fn options(raw: Option<&str>, api: ProviderApi, method: Method) -> Result<Options, ApiError> {
     let query = Query::parse(raw)?;
-    if api == ProviderApi::V3 {
+    if api.forced() {
         let forced = |name: &str| -> Result<Blocking, ApiError> {
             Ok(if query.bool(name, false)? {
                 Blocking::Errors
@@ -338,7 +372,7 @@ pub async fn create<K: ProviderKind>(
 }
 
 /// 202 with the provider. A changed, enabled provider is tested unless
-/// `skipTesting`; an unchanged one isn't saved again. v3 falls back to the
+/// `skipTesting`; an unchanged one isn't saved again. v3 and v1 fall back to the
 /// body's id when the path's is unknown, as Radarr.
 pub async fn update<K: ProviderKind>(
     State(api): State<ApiState>,
@@ -351,7 +385,7 @@ pub async fn update<K: ProviderKind>(
     let (request, body) = request::<K>(&headers, &body)?;
     let (id, existing) = match K::get(&api.pool, id).await? {
         Some(existing) => (id, existing),
-        None if K::API == ProviderApi::V3 && request.id > 0 => (
+        None if K::API.forced() && request.id > 0 => (
             request.id,
             K::get(&api.pool, request.id)
                 .await?
@@ -375,7 +409,7 @@ pub async fn update<K: ProviderKind>(
     Ok((StatusCode::ACCEPTED, Json(resource::<K>(id, &stored))).into_response())
 }
 
-/// 204 whether or not it existed, as upstream; Radarr's v3 answers 200
+/// 204 whether or not it existed, as upstream; Radarr's v3 and Lidarr's v1 answer 200
 /// with `{}`.
 pub async fn delete<K: ProviderKind>(
     State(api): State<ApiState>,
@@ -386,19 +420,21 @@ pub async fn delete<K: ProviderKind>(
 }
 
 fn deleted<K: ProviderKind>() -> Response {
-    match K::API {
-        ProviderApi::V5 => StatusCode::NO_CONTENT.into_response(),
-        ProviderApi::V3 => (StatusCode::OK, Json(json!({}))).into_response(),
+    if K::API.forced() {
+        (StatusCode::OK, Json(json!({}))).into_response()
+    } else {
+        StatusCode::NO_CONTENT.into_response()
     }
 }
 
 /// Bulk edit: tags (add, remove or replace) and the kind's own properties.
-/// No validation or testing, as upstream.
+/// No validation or testing, as upstream. 200 with the providers; 202 on
+/// Lidarr's v1.
 pub async fn bulk_update<K: ProviderKind>(
     State(api): State<ApiState>,
     headers: HeaderMap,
     body: Bytes,
-) -> Result<Json<Vec<ProviderResource>>, ApiError> {
+) -> Result<Response, ApiError> {
     let value: Value = read_body(&headers, &body, K::NOUN)?;
     let request: ProviderBulkRequest =
         denkeeper_api::case_insensitive::from_value(value.clone())
@@ -427,7 +463,12 @@ pub async fn bulk_update<K: ProviderKind>(
             .map_err(|error| save_error(error, &definition.name))?;
         resources.push(resource::<K>(id, &definition));
     }
-    Ok(Json(resources))
+    let status = if K::API == ProviderApi::V1 {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(resources)).into_response())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -742,7 +783,7 @@ fn implementation_resource<K: ProviderKind>(
         let order = i32::try_from(order).unwrap_or(i32::MAX);
         let resource = FieldResource::from_value(order, field);
         fields.push(match K::API {
-            ProviderApi::V5 => resource,
+            ProviderApi::V5 | ProviderApi::V1 => resource,
             ProviderApi::V3 => resource.with_dividers(field),
         });
     }

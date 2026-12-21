@@ -4497,4 +4497,16 @@ owner's choices:
   every step only shifts left or combines bits in place. Upstream mocks
   the services in its parsing service fixtures; the port runs them on
   small libraries holding what the mocks returned.
+- **Music indexers (19f1)**: a music copy of an indexer, linked as
+  D129's; a new copy links to the shows' copy first, then the movies'.
+  Lidarr's fields: music categories (3000, 3010, 3030, 3040), an early
+  download limit in days, a discography seed time; no multi languages,
+  fail downloads or season pack goals, and Lidarr's presets. A save now
+  pushes only the shared settings the saved copy has, so the music's
+  copy, without fail downloads, leaves the others' as they are. The
+  provider kinds take their library as a `u8` const parameter (an enum
+  can't be one). Lidarr's provider controller is Radarr's but for the
+  bulk `PUT`'s 202 (`ProviderApi::V1`). `/api/v1/config/indexer` is the
+  shows' shared row, as Lidarr's resource has the same four settings;
+  `/api/v1/indexerflag` lists Lidarr's seven flags.
 

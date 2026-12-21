@@ -39,6 +39,25 @@ pub async fn get_movie(Path(id): Path<i32>) -> Result<Json<LanguageResource>, Ap
         .ok_or(ApiError::NotFound)
 }
 
+/// Lidarr's `IndexerFlags`, by value (D177).
+pub async fn music_indexer_flags() -> Json<Vec<Value>> {
+    const FLAGS: [(i32, &str); 7] = [
+        (1, "Freeleech"),
+        (2, "Halfleech"),
+        (4, "DoubleUpload"),
+        (8, "Internal"),
+        (16, "Scene"),
+        (32, "Freeleech75"),
+        (64, "Freeleech25"),
+    ];
+    Json(
+        FLAGS
+            .iter()
+            .map(|(id, name)| json!({"id": id, "name": name, "nameLower": name.to_lowercase()}))
+            .collect(),
+    )
+}
+
 /// Radarr's `IndexerFlags` but the obsolete ones (`AHD_Internal`,
 /// `AHD_UserRelease`), by value.
 pub async fn indexer_flags() -> Json<Vec<Value>> {

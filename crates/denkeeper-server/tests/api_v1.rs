@@ -105,6 +105,21 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/releaseprofile/{id}"),
     ("put", "/api/v1/releaseprofile/{id}"),
     ("delete", "/api/v1/releaseprofile/{id}"),
+    ("get", "/api/v1/indexer"),
+    ("post", "/api/v1/indexer"),
+    ("get", "/api/v1/indexer/{id}"),
+    ("put", "/api/v1/indexer/{id}"),
+    ("delete", "/api/v1/indexer/{id}"),
+    ("put", "/api/v1/indexer/bulk"),
+    ("delete", "/api/v1/indexer/bulk"),
+    ("get", "/api/v1/indexer/schema"),
+    ("post", "/api/v1/indexer/test"),
+    ("post", "/api/v1/indexer/testall"),
+    ("post", "/api/v1/indexer/action/{name}"),
+    ("get", "/api/v1/indexerflag"),
+    ("get", "/api/v1/config/indexer"),
+    ("get", "/api/v1/config/indexer/{id}"),
+    ("put", "/api/v1/config/indexer/{id}"),
 ];
 
 struct Spec {
@@ -1799,4 +1814,272 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     assert_eq!(again.status, StatusCode::NOT_FOUND);
     let left = send(&app, "GET", "/api/v1/album", None).await;
     assert_eq!(left.body.as_array().unwrap().len(), 1);
+}
+
+fn field(resource: &Value, name: &str) -> Value {
+    resource["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field| field["name"] == name)
+        .map_or(Value::Null, |field| field["value"].clone())
+}
+
+/// A disabled Torznab indexer (so saving doesn't test it) on a closed port.
+fn torznab(name: &str, categories: Value) -> Value {
+    json!({
+        "name": name, "implementation": "Torznab", "configContract": "TorznabSettings",
+        "enableRss": false, "enableAutomaticSearch": false, "enableInteractiveSearch": false,
+        "priority": 25, "downloadClientId": 0, "tags": [],
+        "fields": [
+            {"name": "baseUrl", "value": "http://127.0.0.1:1/7/"},
+            {"name": "apiPath", "value": "/api"},
+            {"name": "apiKey", "value": "abc123"},
+            {"name": "categories", "value": categories},
+        ]
+    })
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_indexers_are_lidarrs_and_linked_to_the_other_copies(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool);
+
+    // Lidarr's fields, presets and info link.
+    let schema = send(&app, "GET", "/api/v1/indexer/schema", None).await;
+    spec.check("get", "/api/v1/indexer/schema", schema.status, &schema.body);
+    let template = |implementation: &str| {
+        schema
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|template| template["implementation"] == implementation)
+            .unwrap()
+            .clone()
+    };
+    let newznab = template("Newznab");
+    assert_eq!(
+        newznab["infoLink"],
+        "https://wiki.servarr.com/lidarr/supported#newznab"
+    );
+    assert_eq!(
+        field(&newznab, "categories"),
+        json!([3000, 3010, 3030, 3040])
+    );
+    let names: Vec<&str> = newznab["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| field["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "baseUrl",
+            "apiPath",
+            "apiKey",
+            "categories",
+            "earlyReleaseLimit",
+            "additionalParameters"
+        ]
+    );
+    assert_eq!(newznab.get("seasonSearchMaximumSingleEpisodeAge"), None);
+    assert_eq!(newznab["presets"].as_array().unwrap().len(), 10);
+    assert_eq!(newznab["presets"][9]["name"], "VeryCouch LazyMuch");
+    let torznab_template = template("Torznab");
+    assert_eq!(
+        field(&torznab_template, "seedCriteria.discographySeedTime"),
+        Value::Null
+    );
+    assert!(
+        torznab_template["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| field["name"] == "seedCriteria.discographySeedTime")
+    );
+    let flags = send(&app, "GET", "/api/v1/indexerflag", None).await;
+    spec.check("get", "/api/v1/indexerflag", flags.status, &flags.body);
+    assert_eq!(flags.body.as_array().unwrap().len(), 7);
+    assert_eq!(
+        flags.body[3],
+        json!({"id": 8, "name": "Internal", "nameLower": "internal"})
+    );
+
+    // A music indexer is the music's only.
+    let mut body = torznab("Tracker", json!([3000]));
+    body["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "earlyReleaseLimit", "value": 7}));
+    let music = send(&app, "POST", "/api/v1/indexer", Some(body)).await;
+    assert_eq!(music.status, StatusCode::CREATED, "{}", music.body);
+    spec.check("post", "/api/v1/indexer", music.status, &music.body);
+    let music_id = music.body["id"].as_i64().unwrap();
+    assert_eq!(
+        music.location.as_deref(),
+        Some(format!("/api/v1/indexer/{music_id}").as_str())
+    );
+    assert_eq!(field(&music.body, "earlyReleaseLimit"), 7);
+    assert_eq!(
+        send(&app, "GET", "/api/v5/indexer", None).await.body,
+        json!([])
+    );
+    assert_eq!(
+        send(&app, "GET", "/api/v3/indexer", None).await.body,
+        json!([])
+    );
+    let wrong = send(&app, "GET", &format!("/api/v3/indexer/{music_id}"), None).await;
+    assert_eq!(wrong.status, StatusCode::NOT_FOUND);
+
+    // The same indexer added to the shows and the movies links to it.
+    let mut show_body = torznab("Tracker", json!([5030]));
+    show_body["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "failDownloads", "value": [0, 1, 2]}));
+    let show = send(&app, "POST", "/api/v5/indexer", Some(show_body)).await;
+    assert_eq!(show.status, StatusCode::CREATED, "{}", show.body);
+    let show_id = show.body["id"].as_i64().unwrap();
+    let movie = send(
+        &app,
+        "POST",
+        "/api/v3/indexer",
+        Some(torznab("Tracker", json!([2000]))),
+    )
+    .await;
+    assert_eq!(movie.status, StatusCode::CREATED, "{}", movie.body);
+    let movie_id = movie.body["id"].as_i64().unwrap();
+
+    // A change through Lidarr's API reaches both; categories, the early
+    // limit and the shows' fail downloads (the music has none) stay.
+    let mut edited = music.body.clone();
+    edited["name"] = json!("Tracker 2");
+    edited["priority"] = json!(10);
+    for field in edited["fields"].as_array_mut().unwrap() {
+        match field["name"].as_str().unwrap() {
+            "baseUrl" => field["value"] = json!("http://127.0.0.1:1/8/"),
+            "categories" => field["value"] = json!([3000, 3010]),
+            _ => {}
+        }
+    }
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/indexer/{music_id}"),
+        Some(edited),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check("put", "/api/v1/indexer/{id}", saved.status, &saved.body);
+    for path in [
+        format!("/api/v5/indexer/{show_id}"),
+        format!("/api/v3/indexer/{movie_id}"),
+    ] {
+        let other = send(&app, "GET", &path, None).await;
+        assert_eq!(other.body["name"], "Tracker 2", "{path}");
+        assert_eq!(other.body["priority"], 10, "{path}");
+        assert_eq!(field(&other.body, "baseUrl"), "http://127.0.0.1:1/8/");
+    }
+    let show = send(&app, "GET", &format!("/api/v5/indexer/{show_id}"), None).await;
+    assert_eq!(field(&show.body, "categories"), json!([5030]));
+    assert_eq!(field(&show.body, "failDownloads"), json!([0, 1, 2]));
+
+    // A change through Sonarr's API reaches the music's copy.
+    let mut back = show.body.clone();
+    back["priority"] = json!(30);
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v5/indexer/{show_id}"),
+        Some(back),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let music = send(&app, "GET", &format!("/api/v1/indexer/{music_id}"), None).await;
+    spec.check("get", "/api/v1/indexer/{id}", music.status, &music.body);
+    assert_eq!(music.body["priority"], 30);
+    assert_eq!(field(&music.body, "categories"), json!([3000, 3010]));
+    assert_eq!(field(&music.body, "earlyReleaseLimit"), 7);
+
+    // Lidarr's validator: categories required; the discography seed time's
+    // warning, which forceTest lets through.
+    let mut empty = torznab("Other", json!([]));
+    empty["enableRss"] = json!(true);
+    let refused = send(&app, "POST", "/api/v1/indexer/test", Some(empty)).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused.body[0]["errorMessage"],
+        "'Categories' must be provided"
+    );
+    let mut warned = torznab("Other", json!([3000]));
+    warned["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "seedCriteria.discographySeedTime", "value": 0}));
+    let refused = send(&app, "POST", "/api/v1/indexer/test", Some(warned.clone())).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused.body[0]["propertyName"],
+        "SeedCriteria.DiscographySeedTime"
+    );
+    assert_eq!(refused.body[0]["severity"], "warning");
+    let forced = send(
+        &app,
+        "POST",
+        "/api/v1/indexer/test?forceTest=true",
+        Some(warned),
+    )
+    .await;
+    assert_eq!(forced.status, StatusCode::BAD_REQUEST);
+    assert_ne!(
+        forced.body[0]["propertyName"], "SeedCriteria.DiscographySeedTime",
+        "{}",
+        forced.body
+    );
+
+    // Bulk edits answer 202, as Lidarr's controller.
+    let bulk = send(
+        &app,
+        "PUT",
+        "/api/v1/indexer/bulk",
+        Some(json!({"ids": [music_id], "priority": 40})),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::ACCEPTED, "{}", bulk.body);
+    assert_eq!(bulk.body[0]["priority"], 40);
+
+    // The indexer settings are the shared row.
+    let config = send(&app, "GET", "/api/v1/config/indexer", None).await;
+    spec.check("get", "/api/v1/config/indexer", config.status, &config.body);
+    let mut changed = config.body.clone();
+    changed["retention"] = json!(1200);
+    let saved = send(&app, "PUT", "/api/v1/config/indexer/1", Some(changed)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v1/config/indexer/{id}",
+        saved.status,
+        &saved.body,
+    );
+    let shows = send(&app, "GET", "/api/v5/settings/indexer", None).await;
+    assert_eq!(shows.body["retention"], 1200);
+
+    // Deleting a copy leaves the others; v1 answers 200 `{}`.
+    let deleted = send(&app, "DELETE", &format!("/api/v1/indexer/{music_id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert_eq!(deleted.body, json!({}));
+    let none = send(&app, "GET", "/api/v1/indexer", None).await;
+    spec.check("get", "/api/v1/indexer", none.status, &none.body);
+    assert_eq!(none.body, json!([]));
+    assert_eq!(
+        send(&app, "GET", "/api/v5/indexer", None)
+            .await
+            .body
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }

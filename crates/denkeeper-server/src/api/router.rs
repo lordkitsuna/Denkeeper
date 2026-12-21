@@ -8,7 +8,7 @@ use crate::api::api_state::ApiState;
 use crate::api::connection_provider::{Connections, MovieConnections};
 use crate::api::download_client_provider::{DownloadClients, MovieDownloadClients};
 use crate::api::import_list_provider::ImportLists;
-use crate::api::indexer_provider::{Indexers, MovieIndexers};
+use crate::api::indexer_provider::{Indexers, MovieIndexers, MusicIndexers};
 use crate::api::metadata_provider::{MetadataConsumers, MovieMetadataConsumers};
 use crate::api::movie_import_list_provider::MovieImportLists;
 use crate::api::provider_routes::ProviderKind;
@@ -74,6 +74,21 @@ fn provider_router<K: ProviderKind>(base: &str) -> Router<ApiState> {
 fn lidarr_router() -> Router<ApiState> {
     Router::new()
         .route("/api/v1/system/status", routing::get(lidarr_routes::status))
+        .merge(provider_router::<MusicIndexers>("/api/v1/indexer"))
+        .route(
+            "/api/v1/indexerflag",
+            routing::get(language_routes::music_indexer_flags),
+        )
+        // Lidarr's resource is the shows' v5 one (D177).
+        .route(
+            "/api/v1/config/indexer",
+            routing::get(client_settings_routes::get_indexer),
+        )
+        .route(
+            "/api/v1/config/indexer/{id}",
+            routing::get(client_settings_routes::get_indexer_by_id)
+                .put(client_settings_routes::update_indexer),
+        )
         .route(
             "/api/v1/artist",
             routing::get(artist_routes::list).post(artist_routes::create),

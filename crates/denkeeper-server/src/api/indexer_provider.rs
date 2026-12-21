@@ -1,8 +1,9 @@
 //! [`Indexers`]: `/api/v5/indexer` as a provider kind (upstream's
-//! `IndexerController` and `IndexerResource`), and [`MovieIndexers`]:
-//! Radarr's `/api/v3/indexer` (D129). Each library has its own copy of an
-//! indexer; a copy saved through either API brings its linked copy's
-//! shared fields along.
+//! `IndexerController` and `IndexerResource`), [`MovieIndexers`]:
+//! Radarr's `/api/v3/indexer` (D129), and [`MusicIndexers`]: Lidarr's
+//! `/api/v1/indexer` (D177). Each library has its own copy of an indexer;
+//! a copy saved through any API brings its linked copies' shared fields
+//! along.
 
 use denkeeper_db::SaveProviderError;
 use denkeeper_db::downloads;
@@ -16,36 +17,33 @@ use serde_json::{Map, Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::provider_routes::{Definition, ProviderApi, ProviderImplementation, ProviderKind};
+use crate::api::provider_routes::{
+    Definition, LIB_MOVIES, LIB_MUSIC, LIB_SHOWS, ProviderApi, ProviderImplementation,
+    ProviderKind, api_of, library_of,
+};
 use crate::api::series_add::Failures;
 
-/// The indexers of one library: the movies' when `MOVIES`.
-pub(crate) struct IndexerKind<const MOVIES: bool>;
+/// The indexers of one library (a `LIB_*` value).
+pub(crate) struct IndexerKind<const KIND: u8>;
 
 /// The shows' indexers, `/api/v5/indexer`.
-pub(crate) type Indexers = IndexerKind<false>;
+pub(crate) type Indexers = IndexerKind<LIB_SHOWS>;
 /// The movies' indexers, Radarr's `/api/v3/indexer`.
-pub(crate) type MovieIndexers = IndexerKind<true>;
+pub(crate) type MovieIndexers = IndexerKind<LIB_MOVIES>;
+/// The music's indexers, Lidarr's `/api/v1/indexer`.
+pub(crate) type MusicIndexers = IndexerKind<LIB_MUSIC>;
 
-impl<const MOVIES: bool> IndexerKind<MOVIES> {
-    const LIBRARY: Library = if MOVIES {
-        Library::Movies
-    } else {
-        Library::Series
-    };
+impl<const KIND: u8> IndexerKind<KIND> {
+    const LIBRARY: Library = library_of(KIND);
 
-    /// The other library's copy to link a new one to: same implementation,
-    /// name (ignoring case), URL, API path and key, not yet linked to a copy
-    /// here. Prowlarr adds an indexer to each app this way.
+    /// Another library's copy to link a new one to: same implementation,
+    /// name (ignoring case), URL, API path and key, in a link with no copy
+    /// here yet; the shows' first, then the movies', then the music's.
+    /// Prowlarr adds an indexer to each app this way.
     pub(crate) async fn link_for(
         pool: &PgPool,
         definition: &IndexerDefinition,
     ) -> Result<Option<i32>, denkeeper_db::sqlx::Error> {
-        let other = if MOVIES {
-            Library::Series
-        } else {
-            Library::Movies
-        };
         let here: Vec<i32> = indexers::indexers(pool, Self::LIBRARY)
             .await?
             .iter()
@@ -55,20 +53,28 @@ impl<const MOVIES: bool> IndexerKind<MOVIES> {
             row.settings.get(key).unwrap_or(&Value::Null)
                 == definition.settings.get(key).unwrap_or(&Value::Null)
         };
-        Ok(indexers::indexers(pool, other)
-            .await?
-            .into_iter()
-            .find(|row| {
-                row.definition
-                    .implementation
-                    .eq_ignore_ascii_case(&definition.implementation)
-                    && row.definition.name.to_lowercase() == definition.name.to_lowercase()
-                    && ["baseUrl", "apiPath", "apiKey"]
-                        .iter()
-                        .all(|key| same(&row.definition, key))
-                    && !here.contains(&row.link_id)
-            })
-            .map(|row| row.link_id))
+        for other in [Library::Series, Library::Movies, Library::Music] {
+            if other == Self::LIBRARY {
+                continue;
+            }
+            let found = indexers::indexers(pool, other)
+                .await?
+                .into_iter()
+                .find(|row| {
+                    row.definition
+                        .implementation
+                        .eq_ignore_ascii_case(&definition.implementation)
+                        && row.definition.name.to_lowercase() == definition.name.to_lowercase()
+                        && ["baseUrl", "apiPath", "apiKey"]
+                            .iter()
+                            .all(|key| same(&row.definition, key))
+                        && !here.contains(&row.link_id)
+                });
+            if let Some(row) = found {
+                return Ok(Some(row.link_id));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -147,16 +153,12 @@ fn to_row(definition: &Definition<IndexerOptions>) -> IndexerDefinition {
     }
 }
 
-impl<const MOVIES: bool> ProviderKind for IndexerKind<MOVIES> {
+impl<const KIND: u8> ProviderKind for IndexerKind<KIND> {
     type Options = IndexerOptions;
 
     const PATH: &'static str = "indexer";
     const NOUN: &'static str = "indexer";
-    const API: ProviderApi = if MOVIES {
-        ProviderApi::V3
-    } else {
-        ProviderApi::V5
-    };
+    const API: ProviderApi = api_of(KIND);
 
     fn implementations() -> Vec<ProviderImplementation> {
         implementations()
@@ -199,11 +201,11 @@ impl<const MOVIES: bool> ProviderKind for IndexerKind<MOVIES> {
             enable_interactive_search: body.enable_interactive_search,
             protocol: implementation.protocol.to_owned(),
             priority: body.priority,
-            // Radarr has no season searches.
-            season_search_maximum_single_episode_age: if MOVIES {
-                0
-            } else {
+            // Radarr and Lidarr have no season searches.
+            season_search_maximum_single_episode_age: if KIND == LIB_SHOWS {
                 body.season_search_maximum_single_episode_age
+            } else {
+                0
             },
             download_client_id: body.download_client_id,
         })
@@ -252,8 +254,8 @@ impl<const MOVIES: bool> ProviderKind for IndexerKind<MOVIES> {
     }
 
     /// `supportsRss` and `supportsSearch` come from the implementation:
-    /// both Newznab and Torznab have them. Radarr's resource has no
-    /// `seasonSearchMaximumSingleEpisodeAge`.
+    /// both Newznab and Torznab have them. Radarr's and Lidarr's resources
+    /// have no `seasonSearchMaximumSingleEpisodeAge`.
     fn options_json(
         options: &IndexerOptions,
         implementation: Option<&ProviderImplementation>,
@@ -270,7 +272,9 @@ impl<const MOVIES: bool> ProviderKind for IndexerKind<MOVIES> {
             "seasonSearchMaximumSingleEpisodeAge": options.season_search_maximum_single_episode_age,
             "downloadClientId": options.download_client_id,
         });
-        if MOVIES && let Value::Object(map) = &mut value {
+        if KIND != LIB_SHOWS
+            && let Value::Object(map) = &mut value
+        {
             map.remove("seasonSearchMaximumSingleEpisodeAge");
         }
         match value {
@@ -295,7 +299,7 @@ impl<const MOVIES: bool> ProviderKind for IndexerKind<MOVIES> {
             .enable_interactive_search
             .unwrap_or(options.enable_interactive_search);
         options.priority = bulk.priority.unwrap_or(options.priority);
-        if !MOVIES {
+        if KIND == LIB_SHOWS {
             options.season_search_maximum_single_episode_age = bulk
                 .season_search_maximum_single_episode_age
                 .unwrap_or(options.season_search_maximum_single_episode_age);
