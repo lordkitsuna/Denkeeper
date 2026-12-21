@@ -4559,4 +4559,14 @@ owner's choices:
   and `SameTracksGrabSpecification` (not implemented upstream) are left
   out. Lidarr's messages are kept, its oddities too
   (`DeletedTrackFileSpecification` says "Artist is not monitored").
+- **Music decisions (19g2b)**: `music_decision.rs` is Lidarr's
+  `DownloadDecisionMaker` for one release and what mapping found (no
+  artist, an artist without albums, or albums), and its
+  `DownloadDecisionComparer`: quality, score, the year's match, protocol,
+  indexer priority, peers, a discography then fewer albums, age, size.
+  Lidarr's `Round` floors (Sonarr's and Radarr's truncate), so the size
+  steps floor here. Music custom formats read the release title and
+  group, size and Lidarr's seven indexer flags, its four conditions.
+  An unmapped release keeps the searched artist and albums for a forced
+  grab, as Lidarr.
 

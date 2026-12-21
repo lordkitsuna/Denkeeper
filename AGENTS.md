@@ -163,7 +163,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `release_comparer.rs` (upstream's `ReleaseComparer` and
     `Blocklisted`, both libraries; D136).
   - `src/music_search/`: Lidarr's release decisions (D177):
-    `music_specs.rs` (its specifications over an artist and albums).
+    `music_specs.rs` (its specifications over an artist and albums),
+    `music_decision.rs` (a release's decision, `DownloadDecisionComparer`).
   - `src/movie_search/`: Radarr's release decisions (D133):
     `movie_languages.rs` (`AggregateLanguages`), `movie_specs.rs` (the
     specifications without download state), `movie_decision.rs` (a

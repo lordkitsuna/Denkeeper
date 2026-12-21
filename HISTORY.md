@@ -2538,3 +2538,12 @@ ported cases of Lidarr's `UpgradeSpecificationFixture`,
 `AcceptableSize`, `YearMatch`, `Discography`, `EarlyRelease`,
 `MonitoredAlbum`, `History`, `Queue`, `Delay`, the search and the disk
 fixtures.
+
+## 2026-12-21: 19g2b, a music release's decision and ordering
+D177. `music_search/music_decision.rs`: `MusicJudge` (an artist with its
+albums, profile, formats, delay profile, blocklist, pending and queued
+releases), `decide_music` (Lidarr's `DownloadDecisionMaker` for one
+release and its `MusicMatch`), `prioritize_music` (its
+`PrioritizeDecisions` and `DownloadDecisionComparer`). Tests: Lidarr's
+`PrioritizeDownloadDecisionFixture` cases and its decision maker's
+rejections for unparsable and unknown releases.

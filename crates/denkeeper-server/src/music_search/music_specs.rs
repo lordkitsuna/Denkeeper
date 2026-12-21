@@ -1024,7 +1024,7 @@ fn free_space(facts: &MusicJudgeFacts<'_>, subject: &MusicSubject<'_>) -> Option
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use chrono::TimeZone;
     use denkeeper_matching::find_music::MusicReleaseDate;
@@ -1035,7 +1035,7 @@ mod tests {
 
     const MB: i64 = 1024 * 1024;
 
-    fn now() -> DateTime<Utc> {
+    pub(crate) fn now() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 6, 1, 12, 0, 0).unwrap()
     }
 
@@ -1052,7 +1052,7 @@ mod tests {
 
     /// Lidarr's `QualityFixture.GetDefaultQualities()`, MP3-192 sized as
     /// its `AcceptableSizeSpecificationFixture` (150 to 210 kbps).
-    fn profile(upgrade_allowed: bool, cutoff: Q) -> QualityProfile {
+    pub(crate) fn profile(upgrade_allowed: bool, cutoff: Q) -> QualityProfile {
         let qualities = [
             Q::UNKNOWN,
             Q::MP3_192,
@@ -1089,7 +1089,7 @@ mod tests {
         }
     }
 
-    fn album(id: i32) -> MusicAlbumFacts {
+    pub(crate) fn album(id: i32) -> MusicAlbumFacts {
         MusicAlbumFacts {
             identity: MusicAlbumIdentity {
                 id,
@@ -1122,7 +1122,7 @@ mod tests {
         }
     }
 
-    fn delay_profile() -> DelayProfile {
+    pub(crate) fn delay_profile() -> DelayProfile {
         DelayProfile {
             id: 1,
             enable_usenet: true,
