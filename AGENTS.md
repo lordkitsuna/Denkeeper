@@ -125,7 +125,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     registered by `music_artists.rs`), `AlbumSearch`, `MissingAlbumSearch`,
     `CutoffUnmetAlbumSearch` and `ArtistSearch` (D177), `CheckHealth`, `ImportListSync`, `MoveSeries`,
     `RenameFiles` and `ManualImport` (both libraries; D151),
-    `DownloadedMoviesScan` (D151), `DownloadedAlbumsScan` (D177),
+    `DownloadedMoviesScan` (D151), `DownloadedAlbumsScan` and `RescanFolders` (D177),
     `RenameMovie` (D143), `RenameArtist` (D177), `RescanMovie`
     (D144), `MoveMovie` (D145), `RefreshCollections` (D157),
     `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
@@ -180,7 +180,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `ProcessPath` for a folder or file), `track_naming.rs` (a track
     file's place by the naming settings, for imports and renames),
     `track_rename.rs` (Lidarr's `RenameTrackFileService`: previews,
-    `RenameFiles` with an `artistId`, `RenameArtist`).
+    `RenameFiles` with an `artistId`, `RenameArtist`),
+    `music_disk_scan.rs` (Lidarr's `DiskScanService`: `RescanFolders`).
   - `src/music_search/`: Lidarr's release decisions (D177):
     `music_specs.rs` (its specifications over an artist and albums),
     `music_decision.rs` (a release's decision, `DownloadDecisionComparer`),

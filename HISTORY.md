@@ -2786,3 +2786,12 @@ now used by the import too), `music_import/track_rename.rs` (previews,
 tokens; api_v1's import test previews a new format (artist and album,
 an unknown artist), renames one file by `RenameFiles` with its history
 and the rest by `RenameArtist`, nothing left to rename after.
+
+## 2026-12-21: 19h6b1, the music disk scan
+D177. `music_import/music_disk_scan.rs` (Lidarr's `Scan`, `Clean` and
+`FilterUnchangedFiles`; the `RescanFolders` command, a daily task);
+`denkeeper-db`: track files under a path (`TrackFileSelection::UnderPath`),
+`ScannedTrackFile`; `media_settings.rs`: the music's own option,
+`createEmptyArtistFolders`. Tests: the unchanged-file filters; api_v1's
+import test scans the artist's folder with a new file, a deleted one, a
+stray one and a hidden one, then again with nothing new.

@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE track_files SET size = $2, modified = $3, media_info = $4, quality_id = $5,\n                   revision_version = $6, revision_real = $7, revision_is_repack = $8\n            WHERE id = $1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int8",
+        "Timestamptz",
+        "Jsonb",
+        "Int4",
+        "Int2",
+        "Int2",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b078c49e767ecf08aaff66d111d03b6b4629fcdbb0108fedc8747ba5de3f728d"
+}

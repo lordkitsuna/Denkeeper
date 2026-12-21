@@ -220,6 +220,24 @@ pub fn registry(
         let pool = rename_movie_pool.clone();
         async move { rename_movie(&pool, &command).await }
     });
+    // Lidarr's `RescanFoldersCommand` (D177): its defaults are the
+    // scheduled task's, every music root folder for changed files.
+    let rescan_folders_pool = pool.clone();
+    registry.register(
+        "RescanFolders",
+        CommandFlags {
+            is_long_running: true,
+            ..disk
+        },
+        move |command| {
+            let pool = rescan_folders_pool.clone();
+            async move {
+                crate::music_import::music_disk_scan::rescan_folders(&pool, &command)
+                    .await
+                    .map_err(CommandError::new)
+            }
+        },
+    );
     // Lidarr's `RenameArtistCommand` (D177); its `RenameFilesCommand` is
     // the shows' `RenameFiles` with an `artistId`.
     let rename_artist_pool = pool.clone();

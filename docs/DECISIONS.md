@@ -4881,4 +4881,22 @@ owner's choices:
   empty folders removed after. A taken destination or a missing file
   is skipped with a warning. Notices for renames wait for the music
   connections' messages.
+- **The music disk scan (19h6b1)**: Lidarr's `DiskScanService` as
+  `RescanFolders` (folders, `filter`, `artistIds`), daily over every
+  music root folder for changed files (Lidarr's scheduled task). Ported
+  as is: a folder under no root stops the scan; a missing or empty root
+  stops it with a warning and keeps the records; records of files gone
+  from disk go with `trackFileDeleted` history (`MissingFromDisk`);
+  `FilterUnchangedFiles` (size, and the date within a second; `matched`
+  also re-reads files of no track) picks what is read; decisions with
+  the album's existing files, then the import as a download's, without
+  replacing; what was read but not recorded is kept as a file of no
+  track; changed known files get their size, date, media info and
+  quality. `addNewArtists` is not read: adding artists from files waits
+  for a lookup by tags. The album's existing files are recorded again
+  with the release, as Lidarr's; the command's message counts only the
+  others as imported. "Create empty artist folders" is read from the
+  stored media management settings (`createEmptyArtistFolders`), off
+  until Lidarr's settings route serves it. What queues a scan besides
+  the task (a refresh, a new root folder, an album edit) is 19h6b2.
 

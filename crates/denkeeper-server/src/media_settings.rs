@@ -53,6 +53,29 @@ pub async fn movie_media_management(
     })
 }
 
+/// Lidarr's own media management options, stored beside the shared
+/// ones; Lidarr's defaults where unset.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MusicMediaSettings {
+    pub create_empty_artist_folders: bool,
+}
+
+/// The music's own options.
+///
+/// # Errors
+/// The database's.
+pub async fn music_media_management(
+    executor: impl sqlx::PgExecutor<'_>,
+) -> Result<MusicMediaSettings, sqlx::Error> {
+    let stored = client_settings::media_management_settings(executor).await?;
+    Ok(MusicMediaSettings {
+        create_empty_artist_folders: stored
+            .get("createEmptyArtistFolders")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
 /// `downloadPropersAndRepacks` as the decisions read it.
 #[must_use]
 pub fn propers(settings: &MediaManagementSettingsResource) -> ProperDownloadTypes {

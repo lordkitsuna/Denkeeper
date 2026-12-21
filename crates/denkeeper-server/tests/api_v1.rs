@@ -5102,4 +5102,79 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         paths.iter().all(|path| !path.contains("Made Up Band - ")),
         "{paths:?}"
     );
+
+    // `RescanFolders`: a file put in the artist's folder is imported where
+    // it is, one gone from disk forgets its record (with history), one no
+    // track matches is kept unmapped and a hidden folder is left alone; a
+    // second scan finds nothing new.
+    tagged_flac(
+        &artist_path.join("First (2001)/02 Two.flac"),
+        "Made Up Band",
+        "First",
+        "Two",
+        2,
+    );
+    std::fs::remove_file(artist_path.join("Second (2005)/02 Two.flac")).unwrap();
+    std::fs::write(artist_path.join("Stray.mp3"), b"not really audio").unwrap();
+    std::fs::create_dir_all(artist_path.join(".hidden")).unwrap();
+    tagged_flac(
+        &artist_path.join(".hidden/01 One.flac"),
+        "Made Up Band",
+        "First",
+        "One",
+        1,
+    );
+    let rescan = json!({"folders": [artist_path.display().to_string()], "artistIds": [artist]});
+    let scanned = registry
+        .get("RescanFolders")
+        .unwrap()
+        .start(command("RescanFolders", rescan.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        scanned.as_deref(),
+        Some("1 track files imported, 1 unmapped, 0 updated, 1 removed")
+    );
+    let recorded: Vec<(String, bool)> =
+        sqlx::query_as("SELECT f.path, f.album_id IS NOT NULL FROM track_files f ORDER BY f.path")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let recorded: Vec<(String, bool)> = recorded
+        .into_iter()
+        .map(|(path, mapped)| {
+            (
+                path.trim_start_matches(artist_path.to_str().unwrap())
+                    .to_owned(),
+                mapped,
+            )
+        })
+        .collect();
+    assert_eq!(
+        recorded,
+        [
+            ("/First (2001)/01 One.flac".to_owned(), true),
+            ("/First (2001)/02 Two.flac".to_owned(), true),
+            ("/Second (2005)/01 One.flac".to_owned(), true),
+            ("/Stray.mp3".to_owned(), false),
+        ]
+    );
+    let missing: Vec<String> = sqlx::query_scalar(
+        "SELECT data->>'reason' FROM music_history WHERE event_type = 'trackFileDeleted'
+         AND source_title LIKE '%Second (2005)/02 Two.flac'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(missing, ["MissingFromDisk"]);
+    let again = registry
+        .get("RescanFolders")
+        .unwrap()
+        .start(command("RescanFolders", rescan))
+        .await
+        .unwrap();
+    assert_eq!(
+        again.as_deref(),
+        Some("0 track files imported, 0 unmapped, 0 updated, 0 removed")
+    );
 }

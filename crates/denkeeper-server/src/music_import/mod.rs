@@ -4,6 +4,7 @@
 pub mod audio_tag;
 pub mod downloaded_albums_scan;
 pub mod identification;
+pub mod music_disk_scan;
 pub mod music_import_approved;
 pub mod music_import_decision;
 pub mod music_import_download;

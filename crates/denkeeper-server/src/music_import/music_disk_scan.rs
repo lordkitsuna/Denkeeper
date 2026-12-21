@@ -1,0 +1,439 @@
+//! Lidarr's disk scan (`DiskScanService` with
+//! `MediaFileTableCleanupService` and `FilterUnchangedFiles`; D177):
+//! `RescanFolders` reads music root folders (or some of their folders),
+//! forgets track files gone from disk, identifies and records the files
+//! found, keeps those it can't match as unmapped files and brings the
+//! size, date and quality of changed ones up to date.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Datelike, Utc};
+use denkeeper_db::commands::Command;
+use denkeeper_db::music::{self, NewTrackFile, ScannedTrackFile, TrackFileRow, TrackFileSelection};
+use denkeeper_db::sqlx::{self, Connection, PgPool};
+use serde::Deserialize;
+
+use crate::import::transfer::Mode;
+use crate::music_import::identification::IdentificationConfig;
+use crate::music_import::music_import_approved::{ImportOptions, import_approved_tracks};
+use crate::music_import::music_import_decision::{
+    MusicImportDecision, MusicImportRequest, music_import_decisions,
+};
+use crate::music_import::music_import_download::import_settings;
+use crate::music_import::track_file_deletion::record_deleted;
+
+/// Lidarr's `FilterFilesType`: which files already recorded are read
+/// again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FilterFiles {
+    /// Every file.
+    None,
+    /// Files whose size or date changed.
+    #[default]
+    Known,
+    /// Those, and files matched to no track.
+    Matched,
+}
+
+/// `RescanFoldersCommand`'s arguments; its defaults are the scheduled
+/// task's.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RescanFoldersArguments {
+    /// Every music root folder when none.
+    #[serde(default)]
+    pub folders: Option<Vec<String>>,
+    #[serde(default)]
+    pub filter: FilterFiles,
+    /// The artists scanned, for their folders and the log.
+    #[serde(default)]
+    pub artist_ids: Option<Vec<i32>>,
+}
+
+/// What a scan did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScanOutcome {
+    pub imported: usize,
+    /// Files recorded without a track.
+    pub unmapped: usize,
+    pub updated: usize,
+    /// Records of files gone from disk.
+    pub removed: usize,
+}
+
+/// Lidarr's `FilterUnchangedFiles`: the files to read again, of those
+/// on disk (path, size, modified) and those recorded.
+fn changed_files(
+    on_disk: &[(PathBuf, i64, DateTime<Utc>)],
+    known: &[TrackFileRow],
+    filter: FilterFiles,
+) -> Vec<PathBuf> {
+    on_disk
+        .iter()
+        .filter(|(path, size, modified)| {
+            let Some(file) = known.iter().find(|file| Path::new(&file.path) == path) else {
+                return true;
+            };
+            let unchanged =
+                file.size == *size && (file.modified - *modified).num_seconds().abs() <= 1;
+            match filter {
+                FilterFiles::None => true,
+                FilterFiles::Known => !unchanged,
+                FilterFiles::Matched => !unchanged || file.track_ids.is_empty(),
+            }
+        })
+        .map(|(path, _, _)| path.clone())
+        .collect()
+}
+
+/// The audio files under `folder` with their size and date (Lidarr's
+/// excluded folders and files left out). Blocking.
+fn audio_files(folder: &Path) -> Vec<(PathBuf, i64, DateTime<Utc>)> {
+    crate::import::media_files::list_audio_files(folder)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|file| (file.path, file.size, file.modified.unwrap_or_default()))
+        .collect()
+}
+
+/// The longest music root folder holding `folder` (Lidarr's
+/// `GetBestRootFolder`).
+fn best_root<'a>(roots: &'a [music::MusicRootFolder], folder: &Path) -> Option<&'a Path> {
+    roots
+        .iter()
+        .map(|root| Path::new(&root.path))
+        .filter(|root| folder.starts_with(root))
+        .max_by_key(|root| root.as_os_str().len())
+}
+
+/// The records under `folder` whose file isn't in `on_disk` go, with
+/// `trackFileDeleted` history (reason `MissingFromDisk`), each in its own
+/// transaction (Lidarr's `MediaFileTableCleanupService.Clean`).
+async fn clean(
+    pool: &PgPool,
+    folder: &Path,
+    on_disk: &HashSet<PathBuf>,
+) -> Result<usize, sqlx::Error> {
+    let known = music::track_files(pool, &TrackFileSelection::UnderPath(base_path(folder))).await?;
+    let mut removed = 0;
+    for file in known
+        .iter()
+        .filter(|file| !on_disk.contains(Path::new(&file.path)))
+    {
+        let mut connection = pool.acquire().await?;
+        let mut transaction = connection.begin().await?;
+        record_deleted(&mut transaction, file, "MissingFromDisk").await?;
+        transaction.commit().await?;
+        removed += 1;
+    }
+    Ok(removed)
+}
+
+/// `folder` with one trailing separator, so a sibling with a longer name
+/// isn't taken for it (Lidarr's `GetFilesWithBasePath`).
+fn base_path(folder: &Path) -> String {
+    format!(
+        "{}{}",
+        folder
+            .to_string_lossy()
+            .trim_end_matches(std::path::MAIN_SEPARATOR),
+        std::path::MAIN_SEPARATOR
+    )
+}
+
+/// Lidarr's `Scan`. A folder under no music root folder stops the scan
+/// with an error logged; a missing root folder or an empty one stops it
+/// with a warning (its files' records are kept: the disk may just not be
+/// mounted); a missing folder in a root that's there forgets the folder's
+/// files.
+///
+/// # Errors
+/// The database's.
+pub async fn scan(
+    pool: &PgPool,
+    arguments: &RescanFoldersArguments,
+) -> Result<ScanOutcome, sqlx::Error> {
+    let roots = music::music_root_folders(pool).await?;
+    let folders: Vec<PathBuf> = match &arguments.folders {
+        Some(folders) => folders.iter().map(PathBuf::from).collect(),
+        None => roots.iter().map(|root| PathBuf::from(&root.path)).collect(),
+    };
+    let mut outcome = ScanOutcome::default();
+    let mut on_disk = Vec::new();
+    for folder in &folders {
+        let Some(root) = best_root(&roots, folder) else {
+            tracing::error!(folder = %folder.display(), "not scanning, it's not a subdirectory of a defined root folder");
+            return Ok(outcome);
+        };
+        let (folder_exists, root_state) = {
+            let (folder, root) = (folder.clone(), root.to_path_buf());
+            tokio::task::spawn_blocking(move || {
+                let state = if !root.is_dir() {
+                    Some("doesn't exist")
+                } else if std::fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_none())
+                {
+                    Some("is empty")
+                } else {
+                    None
+                };
+                (folder.is_dir(), state)
+            })
+            .await
+            .unwrap_or((false, Some("couldn't be read")))
+        };
+        if !folder_exists {
+            if let Some(state) = root_state {
+                tracing::warn!(root = %root.display(), "artists' root folder {state}; not scanning");
+                return Ok(outcome);
+            }
+            outcome.removed += clean(pool, folder, &HashSet::new()).await?;
+            continue;
+        }
+        tracing::info!(folder = %folder.display(), "scanning");
+        let files = {
+            let folder = folder.clone();
+            tokio::task::spawn_blocking(move || audio_files(&folder))
+                .await
+                .unwrap_or_default()
+        };
+        if files.is_empty() {
+            tracing::warn!(folder = %folder.display(), "scan folder is empty");
+            continue;
+        }
+        let paths: HashSet<PathBuf> = files.iter().map(|(path, _, _)| path.clone()).collect();
+        outcome.removed += clean(pool, folder, &paths).await?;
+        on_disk.extend(files);
+    }
+
+    let mut artists = Vec::new();
+    for id in arguments.artist_ids.iter().flatten() {
+        artists.extend(music::artist_judge_row(pool, *id).await?);
+    }
+    create_missing_artist_folders(pool, &artists).await?;
+
+    let known = known_files(pool, &folders).await?;
+    let to_read = changed_files(&on_disk, &known, arguments.filter);
+    let request = MusicImportRequest {
+        identification: IdentificationConfig {
+            include_existing: true,
+            ..IdentificationConfig::default()
+        },
+        new_download: false,
+        ..MusicImportRequest::default()
+    };
+    let settings = import_settings(pool).await?;
+    let decisions = if to_read.is_empty() {
+        Vec::new()
+    } else {
+        music_import_decisions(
+            pool,
+            to_read,
+            &request,
+            &settings,
+            chrono::Local::now().year(),
+        )
+        .await?
+    };
+    let options = ImportOptions {
+        replace_existing: false,
+        download: None,
+        mode: Mode::Move,
+        folder: None,
+    };
+    let results = import_approved_tracks(pool, decisions.clone(), &options).await?;
+    // The album's files already recorded are recorded again with the
+    // release (as Lidarr's); only the others count as imported.
+    outcome.imported = results
+        .iter()
+        .filter(|result| result.track_file_id.is_some() && !result.decision.file.additional)
+        .count();
+
+    // Anything read but not recorded by the import is kept as a file of
+    // no track; the size, date and quality of changed known files are
+    // brought up to date.
+    let known = known_files(pool, &folders).await?;
+    let mut connection = pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
+    for decision in unique_by_path(&decisions) {
+        let file = &decision.file;
+        match known.iter().find(|known| known.path == file.path) {
+            None => {
+                unmapped_record(decision).insert(&mut transaction).await?;
+                outcome.unmapped += 1;
+            }
+            Some(known)
+                if known.size != file.size
+                    || (known.modified - file.modified).num_seconds().abs() > 1 =>
+            {
+                ScannedTrackFile {
+                    id: known.id,
+                    size: file.size,
+                    modified: file.modified,
+                    media_info: file.media_info.to_json(),
+                    quality_id: file.quality.quality.id,
+                    revision_version: i16::try_from(file.quality.revision.version).unwrap_or(1),
+                    revision_real: i16::try_from(file.quality.revision.real).unwrap_or(0),
+                    revision_is_repack: file.quality.revision.is_repack,
+                }
+                .update(&mut transaction)
+                .await?;
+                outcome.updated += 1;
+            }
+            Some(_) => {}
+        }
+    }
+    transaction.commit().await?;
+    for artist in &artists {
+        tracing::info!(artist = %artist.name, "completed scanning disk");
+    }
+    Ok(outcome)
+}
+
+/// The decisions once per path (an album's existing files count with
+/// each release they were tried against).
+fn unique_by_path(decisions: &[MusicImportDecision]) -> Vec<&MusicImportDecision> {
+    let mut seen = HashSet::new();
+    decisions
+        .iter()
+        .filter(|decision| seen.insert(decision.file.path.as_str()))
+        .collect()
+}
+
+/// The records under any of `folders`.
+async fn known_files(pool: &PgPool, folders: &[PathBuf]) -> Result<Vec<TrackFileRow>, sqlx::Error> {
+    let mut known = Vec::new();
+    for folder in folders {
+        for file in
+            music::track_files(pool, &TrackFileSelection::UnderPath(base_path(folder))).await?
+        {
+            if !known.iter().any(|seen: &TrackFileRow| seen.id == file.id) {
+                known.push(file);
+            }
+        }
+    }
+    Ok(known)
+}
+
+/// A file read but matched to nothing, recorded as Lidarr's scan records
+/// it: path, size, date, quality and media info.
+fn unmapped_record(decision: &MusicImportDecision) -> NewTrackFile {
+    let file = &decision.file;
+    NewTrackFile {
+        album_id: None,
+        path: file.path.clone(),
+        size: file.size,
+        modified: file.modified,
+        original_file_path: None,
+        scene_name: None,
+        release_group: None,
+        quality_id: file.quality.quality.id,
+        revision_version: i16::try_from(file.quality.revision.version).unwrap_or(1),
+        revision_real: i16::try_from(file.quality.revision.real).unwrap_or(0),
+        revision_is_repack: file.quality.revision.is_repack,
+        indexer_flags: 0,
+        media_info: file.media_info.to_json(),
+        track_ids: Vec::new(),
+    }
+}
+
+/// Lidarr's check for missing artist folders when artists are scanned:
+/// made with "Create empty artist folders" unless "Delete empty folders"
+/// would remove them again.
+async fn create_missing_artist_folders(
+    pool: &PgPool,
+    artists: &[music::ArtistJudgeRow],
+) -> Result<(), sqlx::Error> {
+    if artists.is_empty() {
+        return Ok(());
+    }
+    let media = crate::media_settings::media_management(pool).await?;
+    let create = crate::media_settings::music_media_management(pool)
+        .await?
+        .create_empty_artist_folders
+        && !media.delete_empty_folders;
+    let paths: Vec<PathBuf> = artists
+        .iter()
+        .map(|artist| PathBuf::from(&artist.path))
+        .collect();
+    let _ = tokio::task::spawn_blocking(move || {
+        for path in paths.iter().filter(|path| !path.is_dir()) {
+            if create {
+                if let Err(error) = std::fs::create_dir_all(path) {
+                    tracing::warn!(path = %path.display(), %error, "artist folder not created");
+                }
+            } else {
+                tracing::debug!(path = %path.display(), "artist folder doesn't exist");
+            }
+        }
+    })
+    .await;
+    Ok(())
+}
+
+/// The `RescanFolders` command.
+///
+/// # Errors
+/// Its arguments unreadable, or the database's.
+pub async fn rescan_folders(pool: &PgPool, command: &Command) -> Result<Option<String>, String> {
+    let arguments =
+        denkeeper_api::case_insensitive::from_value::<RescanFoldersArguments>(command.body.clone())
+            .map_err(|error| format!("Invalid RescanFolders arguments: {error}"))?;
+    let outcome = scan(pool, &arguments)
+        .await
+        .map_err(|error| format!("Database error: {error}"))?;
+    Ok(Some(format!(
+        "{} track files imported, {} unmapped, {} updated, {} removed",
+        outcome.imported, outcome.unmapped, outcome.updated, outcome.removed
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_files_are_filtered_as_lidarrs() {
+        let now = Utc::now();
+        let row = |path: &str, tracks: Vec<i32>| TrackFileRow {
+            id: 1,
+            artist_id: None,
+            album_id: None,
+            path: path.to_owned(),
+            size: 10,
+            modified: now,
+            date_added: now,
+            original_file_path: None,
+            scene_name: None,
+            release_group: None,
+            quality_id: 0,
+            revision_version: 1,
+            revision_real: 0,
+            revision_is_repack: false,
+            indexer_flags: 0,
+            media_info: serde_json::json!({}),
+            track_ids: tracks,
+        };
+        let known = [
+            row("/m/a.flac", vec![1]),
+            row("/m/b.flac", Vec::new()),
+            row("/m/c.flac", vec![2]),
+        ];
+        let disk = [
+            (PathBuf::from("/m/a.flac"), 10, now),
+            (PathBuf::from("/m/b.flac"), 10, now),
+            (PathBuf::from("/m/c.flac"), 11, now),
+            (PathBuf::from("/m/d.flac"), 10, now),
+        ];
+        let names = |filter| -> Vec<String> {
+            changed_files(&disk, &known, filter)
+                .iter()
+                .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(names(FilterFiles::Known), ["c.flac", "d.flac"]);
+        assert_eq!(names(FilterFiles::Matched), ["b.flac", "c.flac", "d.flac"]);
+        assert_eq!(names(FilterFiles::None).len(), 4);
+    }
+}

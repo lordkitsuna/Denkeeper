@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT f.id, a.id AS \"artist_id?\", f.album_id, f.path, f.size, f.modified, f.date_added,\n               f.original_file_path, f.scene_name, f.release_group, f.quality_id,\n               f.revision_version, f.revision_real, f.revision_is_repack, f.indexer_flags,\n               f.media_info,\n               array(SELECT t.id FROM tracks t WHERE t.track_file_id = f.id ORDER BY t.id)\n                 AS \"track_ids!\"\n        FROM track_files f\n        LEFT JOIN albums al ON al.id = f.album_id\n        LEFT JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id\n        WHERE ($1::int4 IS NULL OR a.id = $1)\n          AND ($2::int4[] IS NULL OR f.album_id = ANY($2))\n          AND ($3::int4[] IS NULL OR f.id = ANY($3))\n          AND (NOT $4 OR f.album_id IS NULL)\n        ORDER BY f.id\n        ",
+  "query": "\n        SELECT f.id, a.id AS \"artist_id?\", f.album_id, f.path, f.size, f.modified, f.date_added,\n               f.original_file_path, f.scene_name, f.release_group, f.quality_id,\n               f.revision_version, f.revision_real, f.revision_is_repack, f.indexer_flags,\n               f.media_info,\n               array(SELECT t.id FROM tracks t WHERE t.track_file_id = f.id ORDER BY t.id)\n                 AS \"track_ids!\"\n        FROM track_files f\n        LEFT JOIN albums al ON al.id = f.album_id\n        LEFT JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id\n        WHERE ($1::int4 IS NULL OR a.id = $1)\n          AND ($2::int4[] IS NULL OR f.album_id = ANY($2))\n          AND ($3::int4[] IS NULL OR f.id = ANY($3))\n          AND (NOT $4 OR f.album_id IS NULL)\n          AND ($5::text IS NULL OR starts_with(f.path, $5))\n        ORDER BY f.id\n        ",
   "describe": {
     "columns": [
       {
@@ -191,7 +191,8 @@
         "Int4",
         "Int4Array",
         "Int4Array",
-        "Bool"
+        "Bool",
+        "Text"
       ]
     },
     "nullable": [
@@ -214,5 +215,5 @@
       null
     ]
   },
-  "hash": "72bf2f801889fe11e61ebb64a775a28ff79971821871498bf7ce2a7911d1882f"
+  "hash": "c332c358951f4e9b7046a45a7353f9b8ede854c6550a4e84ac79a04e8f0f6953"
 }

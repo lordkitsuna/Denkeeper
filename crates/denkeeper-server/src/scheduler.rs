@@ -36,6 +36,9 @@ const TASKS: &[(&str, i32, Priority)] = &[
     // Lidarr's daily `RefreshArtistCommand`, by `ShouldRefreshArtist`
     // (D177).
     ("RefreshArtist", 1440, Priority::Low),
+    // Lidarr's daily `RescanFoldersCommand`: changed files in every music
+    // root folder (D177).
+    ("RescanFolders", 1440, Priority::Low),
     // Radarr's daily `RefreshCollectionsCommand` (D157).
     ("RefreshCollections", 1440, Priority::Low),
     // Upstream's `ImportListSyncCommand` every 5 minutes; each list is

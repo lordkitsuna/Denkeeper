@@ -99,6 +99,9 @@ pub enum TrackFileSelection {
     Albums(Vec<i32>),
     Ids(Vec<i32>),
     Unmapped,
+    /// Files whose path starts with this (Lidarr's
+    /// `GetFilesWithBasePath`; the caller ends it with a separator).
+    UnderPath(String),
 }
 
 /// The selected track files, by id.
@@ -109,11 +112,12 @@ pub async fn track_files(
     pool: &PgPool,
     selection: &TrackFileSelection,
 ) -> Result<Vec<TrackFileRow>, sqlx::Error> {
-    let (artist, albums, ids, unmapped) = match selection {
-        TrackFileSelection::Artist(id) => (Some(*id), None, None, false),
-        TrackFileSelection::Albums(ids) => (None, Some(ids.as_slice()), None, false),
-        TrackFileSelection::Ids(ids) => (None, None, Some(ids.as_slice()), false),
-        TrackFileSelection::Unmapped => (None, None, None, true),
+    let (artist, albums, ids, unmapped, base) = match selection {
+        TrackFileSelection::Artist(id) => (Some(*id), None, None, false, None),
+        TrackFileSelection::Albums(ids) => (None, Some(ids.as_slice()), None, false, None),
+        TrackFileSelection::Ids(ids) => (None, None, Some(ids.as_slice()), false, None),
+        TrackFileSelection::Unmapped => (None, None, None, true, None),
+        TrackFileSelection::UnderPath(base) => (None, None, None, false, Some(base.as_str())),
     };
     sqlx::query_as!(
         TrackFileRow,
@@ -131,15 +135,58 @@ pub async fn track_files(
           AND ($2::int4[] IS NULL OR f.album_id = ANY($2))
           AND ($3::int4[] IS NULL OR f.id = ANY($3))
           AND (NOT $4 OR f.album_id IS NULL)
+          AND ($5::text IS NULL OR starts_with(f.path, $5))
         ORDER BY f.id
         "#,
         artist,
         albums,
         ids,
-        unmapped
+        unmapped,
+        base
     )
     .fetch_all(pool)
     .await
+}
+
+/// What a disk scan brings up to date on a changed file (Lidarr's
+/// `DiskScanService`: size, date, media info and quality).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScannedTrackFile {
+    pub id: i32,
+    pub size: i64,
+    pub modified: DateTime<Utc>,
+    pub media_info: Value,
+    pub quality_id: i32,
+    pub revision_version: i16,
+    pub revision_real: i16,
+    pub revision_is_repack: bool,
+}
+
+impl ScannedTrackFile {
+    /// Writes it, in the caller's transaction.
+    ///
+    /// # Errors
+    /// The database's.
+    pub async fn update(&self, connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+        sqlx::query!(
+            r#"
+            UPDATE track_files SET size = $2, modified = $3, media_info = $4, quality_id = $5,
+                   revision_version = $6, revision_real = $7, revision_is_repack = $8
+            WHERE id = $1
+            "#,
+            self.id,
+            self.size,
+            self.modified,
+            self.media_info,
+            self.quality_id,
+            self.revision_version,
+            self.revision_real,
+            self.revision_is_repack
+        )
+        .execute(connection)
+        .await?;
+        Ok(())
+    }
 }
 
 /// What `PUT /api/v1/trackfile` and its editor change; `None` keeps.
