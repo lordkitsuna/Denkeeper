@@ -1,0 +1,365 @@
+//! What the import reads from a Radarr database (D176), typed. Read by
+//! column name with defaults for missing columns, as the Sonarr reader
+//! (D35), whose helpers it shares: Radarr's encodings are Sonarr's
+//! (`Datastore/Converters`), with Radarr's quality, language and
+//! availability numbers.
+
+use denkeeper_organizer::ColonReplacement;
+use denkeeper_organizer::movie_file_name_builder::MovieNamingConfig;
+use denkeeper_profiles::movie_profiles::MovieProfileItem;
+use serde_json::Value;
+
+use crate::sonarr_import::sonarr_model::{
+    SonarrCustomFormat, SonarrDelayProfile, SonarrQualityDefinition, SonarrTag, flag, float,
+    format_items, ids, int, json, optional_i64, optional_int, rows, specifications, terms, text,
+};
+use crate::sonarr_import::sqlite_reader::{ReadError, SonarrDatabase};
+
+/// Everything the import uses, plus counts of what it doesn't bring over.
+#[derive(Debug, Clone, Default)]
+pub struct RadarrData {
+    /// Upstream's migration number, when known.
+    pub schema_version: Option<i64>,
+    pub tags: Vec<SonarrTag>,
+    pub root_folders: Vec<String>,
+    /// Radarr keeps the sizes on the definitions (MB per minute).
+    pub quality_definitions: Vec<SonarrQualityDefinition>,
+    pub custom_formats: Vec<SonarrCustomFormat>,
+    pub quality_profiles: Vec<RadarrQualityProfile>,
+    /// In Radarr's order (`Order`); its id 1 is the default.
+    pub delay_profiles: Vec<SonarrDelayProfile>,
+    pub release_profiles: Vec<RadarrReleaseProfile>,
+    /// Radarr's naming settings, when it has its row.
+    pub naming: Option<MovieNamingConfig>,
+    /// Tables not imported (yet), with their row counts.
+    pub not_imported: Vec<(&'static str, i64)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RadarrQualityProfile {
+    pub id: i32,
+    pub name: String,
+    pub upgrade_allowed: bool,
+    /// A quality or group id.
+    pub cutoff: i32,
+    /// Radarr's stored items, read as Denkeeper stores them; `Err` when
+    /// they can't be read.
+    pub items: Result<Vec<MovieProfileItem>, String>,
+    /// Radarr's language id (`-1` any, `-2` original).
+    pub language: i32,
+    /// Radarr custom format id and score.
+    pub format_items: Vec<(i32, i32)>,
+    pub min_format_score: i32,
+    pub cutoff_format_score: i32,
+    pub min_upgrade_format_score: i32,
+}
+
+/// Radarr's release profile: one indexer (0 for any), no air date rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RadarrReleaseProfile {
+    pub id: i32,
+    pub name: Option<String>,
+    pub enabled: bool,
+    pub required: Vec<String>,
+    pub ignored: Vec<String>,
+    pub indexer_id: i32,
+    pub tags: Vec<i32>,
+}
+
+/// Tables the import doesn't bring over yet, and which of their rows do
+/// something: named in the report with their counts. Built-in rows that
+/// do nothing (metadata writers that are off, collections nobody
+/// monitors) aren't counted.
+const NOT_IMPORTED: &[(&str, &str)] = &[
+    ("Movies", "true"),
+    ("MovieFiles", "true"),
+    ("Collections", "\"Monitored\" = 1"),
+    ("ImportExclusions", "true"),
+    ("Indexers", "true"),
+    ("DownloadClients", "true"),
+    ("Notifications", "true"),
+    ("ImportLists", "true"),
+    ("Metadata", "\"Enable\" = 1"),
+    ("RemotePathMappings", "true"),
+    ("AutoTagging", "true"),
+    ("History", "true"),
+    ("Blocklist", "true"),
+];
+
+/// Reads everything the import uses.
+pub async fn read_radarr(database: &SonarrDatabase) -> Result<RadarrData, ReadError> {
+    let mut data = RadarrData {
+        schema_version: database.schema_version().await?,
+        ..RadarrData::default()
+    };
+    for row in rows(database, "Tags", &["Id", "Label"]).await? {
+        data.tags.push(SonarrTag {
+            id: int(&row, "Id"),
+            label: text(&row, "Label").unwrap_or_default(),
+        });
+    }
+    for row in rows(database, "RootFolders", &["Id", "Path"]).await? {
+        if let Some(path) = text(&row, "Path").filter(|path| !path.trim().is_empty()) {
+            data.root_folders.push(path);
+        }
+    }
+    for row in rows(
+        database,
+        "QualityDefinitions",
+        &[
+            "Id",
+            "Quality",
+            "Title",
+            "MinSize",
+            "MaxSize",
+            "PreferredSize",
+        ],
+    )
+    .await?
+    {
+        data.quality_definitions.push(SonarrQualityDefinition {
+            quality_id: int(&row, "Quality"),
+            title: text(&row, "Title").unwrap_or_default(),
+            min_size: float(&row, "MinSize"),
+            max_size: float(&row, "MaxSize"),
+            preferred_size: float(&row, "PreferredSize"),
+        });
+    }
+    for row in rows(
+        database,
+        "CustomFormats",
+        &[
+            "Id",
+            "Name",
+            "Specifications",
+            "IncludeCustomFormatWhenRenaming",
+        ],
+    )
+    .await?
+    {
+        data.custom_formats.push(SonarrCustomFormat {
+            id: int(&row, "Id"),
+            name: text(&row, "Name").unwrap_or_default(),
+            include_when_renaming: flag(&row, "IncludeCustomFormatWhenRenaming"),
+            specifications: specifications(&json(&row, "Specifications")),
+        });
+    }
+    for row in rows(
+        database,
+        "QualityProfiles",
+        &[
+            "Id",
+            "Name",
+            "Cutoff",
+            "Items",
+            "Language",
+            "UpgradeAllowed",
+            "FormatItems",
+            "MinFormatScore",
+            "CutoffFormatScore",
+            "MinUpgradeFormatScore",
+        ],
+    )
+    .await?
+    {
+        data.quality_profiles.push(RadarrQualityProfile {
+            id: int(&row, "Id"),
+            name: text(&row, "Name").unwrap_or_default(),
+            upgrade_allowed: row.get("UpgradeAllowed").is_none_or(Value::is_null)
+                || flag(&row, "UpgradeAllowed"),
+            cutoff: int(&row, "Cutoff"),
+            items: profile_items(&json(&row, "Items")),
+            // Radarr's migration 177 default: English.
+            language: optional_int(&row, "Language").unwrap_or(1),
+            format_items: format_items(&json(&row, "FormatItems")),
+            min_format_score: int(&row, "MinFormatScore"),
+            cutoff_format_score: int(&row, "CutoffFormatScore"),
+            // Radarr's migration 239 default.
+            min_upgrade_format_score: optional_int(&row, "MinUpgradeFormatScore").unwrap_or(1),
+        });
+    }
+    let mut delay_rows = rows(
+        database,
+        "DelayProfiles",
+        &[
+            "Id",
+            "EnableUsenet",
+            "EnableTorrent",
+            "PreferredProtocol",
+            "UsenetDelay",
+            "TorrentDelay",
+            "Order",
+            "BypassIfHighestQuality",
+            "BypassIfAboveCustomFormatScore",
+            "MinimumCustomFormatScore",
+            "Tags",
+        ],
+    )
+    .await?;
+    delay_rows.sort_by_key(|row| optional_int(row, "Order").unwrap_or(i32::MAX));
+    for row in delay_rows {
+        data.delay_profiles.push(SonarrDelayProfile {
+            id: int(&row, "Id"),
+            enable_usenet: flag(&row, "EnableUsenet"),
+            enable_torrent: flag(&row, "EnableTorrent"),
+            preferred_protocol: if int(&row, "PreferredProtocol") == 2 {
+                "torrent"
+            } else {
+                "usenet"
+            },
+            usenet_delay: int(&row, "UsenetDelay").max(0),
+            torrent_delay: int(&row, "TorrentDelay").max(0),
+            bypass_if_highest_quality: flag(&row, "BypassIfHighestQuality"),
+            bypass_if_above_custom_format_score: flag(&row, "BypassIfAboveCustomFormatScore"),
+            minimum_custom_format_score: optional_int(&row, "MinimumCustomFormatScore")
+                .unwrap_or(0),
+            tags: ids(&json(&row, "Tags")),
+        });
+    }
+    for row in rows(
+        database,
+        "ReleaseProfiles",
+        &[
+            "Id",
+            "Name",
+            "Enabled",
+            "Required",
+            "Ignored",
+            "IndexerId",
+            "Tags",
+        ],
+    )
+    .await?
+    {
+        data.release_profiles.push(RadarrReleaseProfile {
+            id: int(&row, "Id"),
+            name: text(&row, "Name").filter(|name| !name.trim().is_empty()),
+            enabled: row.get("Enabled").is_none_or(Value::is_null) || flag(&row, "Enabled"),
+            required: terms(&json(&row, "Required")),
+            ignored: terms(&json(&row, "Ignored")),
+            indexer_id: optional_int(&row, "IndexerId").unwrap_or(0).max(0),
+            tags: ids(&json(&row, "Tags")),
+        });
+    }
+    data.naming = rows(
+        database,
+        "NamingConfig",
+        &[
+            "Id",
+            "RenameMovies",
+            "ReplaceIllegalCharacters",
+            "ColonReplacementFormat",
+            "StandardMovieFormat",
+            "MovieFolderFormat",
+        ],
+    )
+    .await?
+    .first()
+    .map(|row| {
+        let defaults = MovieNamingConfig::default();
+        let format = |column: &str, default: &str| {
+            text(row, column)
+                .filter(|format| !format.trim().is_empty())
+                .unwrap_or_else(|| default.to_owned())
+        };
+        MovieNamingConfig {
+            rename_movies: flag(row, "RenameMovies"),
+            replace_illegal_characters: optional_i64(row, "ReplaceIllegalCharacters")
+                .is_none_or(|value| value != 0),
+            colon_replacement: optional_i64(row, "ColonReplacementFormat")
+                .and_then(ColonReplacement::from_number)
+                .unwrap_or(defaults.colon_replacement),
+            standard_movie_format: format("StandardMovieFormat", &defaults.standard_movie_format),
+            movie_folder_format: format("MovieFolderFormat", &defaults.movie_folder_format),
+        }
+    });
+    for (table, counts) in NOT_IMPORTED {
+        if database.columns(table).await?.is_empty() {
+            continue;
+        }
+        let count = database
+            .query(&format!(
+                "SELECT count(*) AS n FROM \"{table}\" WHERE {counts}"
+            ))
+            .await?
+            .first()
+            .and_then(|row| row.get("n"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        if count > 0 {
+            data.not_imported.push((table, count));
+        }
+    }
+    Ok(data)
+}
+
+/// Radarr's stored `Items` (`QualityIntConverter`: a quality is its id;
+/// an object `{"id": n}` is read too): qualities carry no id, groups
+/// theirs from 1000 and a name.
+fn profile_items(stored: &Value) -> Result<Vec<MovieProfileItem>, String> {
+    let items = stored
+        .as_array()
+        .ok_or_else(|| "its qualities aren't a list".to_owned())?;
+    items.iter().map(profile_item).collect()
+}
+
+fn profile_item(stored: &Value) -> Result<MovieProfileItem, String> {
+    let number = |value: &Value| value.as_i64().and_then(|id| i32::try_from(id).ok());
+    let quality = match stored.get("quality") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            number(value)
+                .or_else(|| number(value.get("id")?))
+                .ok_or_else(|| format!("a quality isn't an id: {value}"))?,
+        ),
+    };
+    Ok(MovieProfileItem {
+        id: stored.get("id").and_then(number).unwrap_or(0),
+        name: stored
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned),
+        quality,
+        items: match stored.get("items").and_then(Value::as_array) {
+            Some(items) => items.iter().map(profile_item).collect::<Result<_, _>>()?,
+            None => Vec::new(),
+        },
+        allowed: stored
+            .get("allowed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn radarrs_stored_profile_items_are_read() {
+        let items = profile_items(&json!([
+            {"quality": 0, "items": [], "allowed": false},
+            {"id": 1001, "name": "WEB 1080p", "allowed": true,
+             "items": [{"quality": 3, "items": [], "allowed": true},
+                       {"quality": {"id": 15}, "items": [], "allowed": true}]}
+        ]))
+        .unwrap();
+        assert_eq!(items[0].quality, Some(0));
+        assert_eq!((items[0].id, items[0].allowed), (0, false));
+        assert_eq!(items[1].id, 1001);
+        assert_eq!(items[1].name.as_deref(), Some("WEB 1080p"));
+        assert_eq!(items[1].quality, None);
+        assert_eq!(
+            items[1]
+                .items
+                .iter()
+                .map(|item| item.quality)
+                .collect::<Vec<_>>(),
+            [Some(3), Some(15)]
+        );
+        assert!(profile_items(&json!([{"quality": "x", "allowed": true}])).is_err());
+        assert!(profile_items(&json!({})).is_err());
+    }
+}

@@ -1115,7 +1115,16 @@ its own PR, in this order:
   - 17i5b8d (D173): auto tagging for movies (Radarr's conditions).
   - 17i5b8e (D174): the movies' auto tagging rules on Settings > Tags.
   - 17i5b9 (D175): the movies on the Calendar and Wanted pages.
-- 17j: import from Radarr, like the Sonarr import (owner).
+- 17j: import from Radarr, like the Sonarr import (owner; D176):
+  - 17j1 (D176): reading `radarr.db`, the plan and dry run, the settings
+    (tags, root folders, quality definitions, custom formats, quality
+    profiles, delay and release profiles, naming), `--import-radarr`
+    and the `ImportRadarr` command.
+  - 17j2: movies (added from TMDB with Radarr's settings) and their
+    files, collections' settings, import list exclusions.
+  - 17j3: indexers, download clients, connections, import lists,
+    metadata consumers, remote path mappings, auto tagging.
+  - 17j4: Settings > Import from Radarr.
 
 ## Step 18: the Sonarr UI's missing tools (D108)
 The owner (2026-12-16), after looking at the live instance: the pages

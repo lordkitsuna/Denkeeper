@@ -1,0 +1,409 @@
+//! The Radarr import's plan (D176): what each item from Radarr would
+//! become in the movies' library, worked out before anything is written.
+//! The rules are the Sonarr import's (D35): settings take Radarr's values
+//! (formats and profiles of the same name are replaced), tags are reused,
+//! what is already here by name is left alone, so an import can run
+//! again.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+
+use super::radarr_model::{RadarrData, RadarrReleaseProfile};
+use crate::sonarr_import::import_plan::{Action, PlanItem, release_profile_key};
+use crate::sonarr_import::sonarr_model::SonarrDelayProfile;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RadarrPlan {
+    pub schema_version: Option<i64>,
+    pub tags: Vec<PlanItem>,
+    pub root_folders: Vec<PlanItem>,
+    pub quality_definitions: Vec<PlanItem>,
+    pub custom_formats: Vec<PlanItem>,
+    pub quality_profiles: Vec<PlanItem>,
+    pub delay_profiles: Vec<PlanItem>,
+    pub release_profiles: Vec<PlanItem>,
+    /// Radarr's naming settings replacing the movies' (D141).
+    pub naming: Vec<PlanItem>,
+    /// Radarr tables not imported (yet), and their row counts.
+    pub not_imported: Vec<(String, i64)>,
+}
+
+/// A quality definition's title and its minimum, maximum and preferred
+/// sizes (MB per minute).
+pub type DefinitionValues = (String, Option<f64>, Option<f64>, Option<f64>);
+
+/// What the movies' library already has, as the plan compares it.
+#[derive(Debug, Clone, Default)]
+pub struct MovieExisting {
+    pub tag_labels: BTreeSet<String>,
+    /// The movies' root folders, cleaned.
+    pub root_folders: BTreeSet<String>,
+    /// The shows' root folders, cleaned: a folder holds one library.
+    pub series_root_folders: BTreeSet<String>,
+    /// Each movie quality's title and sizes, by quality id.
+    pub definitions: BTreeMap<i32, DefinitionValues>,
+    pub custom_formats: BTreeSet<String>,
+    pub quality_profiles: BTreeSet<String>,
+    /// Tag labels (lowercase) a movie delay profile already uses.
+    pub delay_profile_tags: BTreeSet<String>,
+    /// Each movie release profile's [`release_profile_key`].
+    pub release_profiles: BTreeSet<String>,
+}
+
+/// The plan for `data` against `existing`.
+#[must_use]
+pub fn plan_radarr_import(data: &RadarrData, existing: &MovieExisting) -> RadarrPlan {
+    let mut plan = RadarrPlan {
+        schema_version: data.schema_version,
+        ..RadarrPlan::default()
+    };
+    let known = |list: &BTreeSet<String>, name: &str| {
+        list.iter()
+            .any(|existing| existing.eq_ignore_ascii_case(name))
+    };
+    for tag in &data.tags {
+        plan.tags.push(if known(&existing.tag_labels, &tag.label) {
+            PlanItem::skip(&tag.label, "a tag with this name is already in Denkeeper")
+        } else {
+            PlanItem::create(&tag.label)
+        });
+    }
+    for path in &data.root_folders {
+        let cleaned = crate::disk::clean_path(path);
+        plan.root_folders
+            .push(if existing.root_folders.contains(&cleaned) {
+                PlanItem::skip(&cleaned, "already a movie root folder")
+            } else if existing.series_root_folders.contains(&cleaned) {
+                PlanItem::skip(&cleaned, "a root folder of the shows' library here")
+            } else if !crate::disk::is_valid_path(&cleaned) {
+                PlanItem::skip(&cleaned, "not a valid path")
+            } else {
+                PlanItem::create(&cleaned)
+            });
+    }
+    for definition in &data.quality_definitions {
+        let theirs = (
+            definition.title.as_str(),
+            definition.min_size,
+            definition.max_size,
+            definition.preferred_size,
+        );
+        match existing.definitions.get(&definition.quality_id) {
+            Some((title, min, max, preferred))
+                if (title.as_str(), *min, *max, *preferred) == theirs => {}
+            Some(_) => plan.quality_definitions.push(PlanItem {
+                name: definition.title.clone(),
+                action: Action::Update,
+                note: None,
+            }),
+            None => plan.quality_definitions.push(PlanItem::skip(
+                &definition.title,
+                "a quality Denkeeper doesn't know",
+            )),
+        }
+    }
+    let replace = |list: &BTreeSet<String>, name: &str| {
+        if known(list, name) {
+            PlanItem {
+                name: name.to_owned(),
+                action: Action::Update,
+                note: Some("replaced with Radarr's".to_owned()),
+            }
+        } else {
+            PlanItem::create(name)
+        }
+    };
+    for format in &data.custom_formats {
+        let invalid = format.specifications.iter().find_map(|specification| {
+            specification
+                .to_specification_in(denkeeper_profiles::Library::Movies)
+                .err()
+        });
+        plan.custom_formats.push(match invalid {
+            Some(reason) => {
+                PlanItem::skip(&format.name, format!("a condition isn't valid: {reason}"))
+            }
+            None if format.specifications.is_empty() => {
+                PlanItem::skip(&format.name, "it has no conditions")
+            }
+            None => replace(&existing.custom_formats, &format.name),
+        });
+    }
+    for profile in &data.quality_profiles {
+        plan.quality_profiles.push(match &profile.items {
+            Err(error) => PlanItem::skip(
+                &profile.name,
+                format!("its qualities can't be read: {error}"),
+            ),
+            Ok(_) if profile.name.trim().is_empty() => {
+                PlanItem::skip(format!("Profile {}", profile.id), "it has no name")
+            }
+            Ok(_) => replace(&existing.quality_profiles, &profile.name),
+        });
+    }
+    for profile in &data.delay_profiles {
+        plan.delay_profiles
+            .push(delay_profile_plan(data, existing, profile));
+    }
+    for profile in &data.release_profiles {
+        plan.release_profiles
+            .push(release_profile_plan(existing, profile));
+    }
+    if let Some(naming) = &data.naming {
+        let failures = crate::api::movie_naming_routes::failures(naming);
+        // Radarr runs with what it stored, even a format its rules refuse
+        // now (they apply only when the settings are saved): it comes as
+        // it is, so files keep their names, with the rule named.
+        plan.naming.push(PlanItem {
+            name: "Naming settings".to_owned(),
+            action: Action::Update,
+            note: failures.first().map(|found| {
+                format!(
+                    "{}: {} (Radarr's rule; saving the settings here asks for a fix)",
+                    found.property_name, found.error_message
+                )
+            }),
+        });
+    }
+    plan.not_imported = data
+        .not_imported
+        .iter()
+        .map(|(table, count)| ((*table).to_owned(), *count))
+        .collect();
+    plan
+}
+
+/// Radarr's default updates the movies'; a tagged one is added unless a
+/// movie delay profile here already has one of its tags.
+fn delay_profile_plan(
+    data: &RadarrData,
+    existing: &MovieExisting,
+    profile: &SonarrDelayProfile,
+) -> PlanItem {
+    if profile.id == 1 {
+        return PlanItem {
+            name: "Default".to_owned(),
+            action: Action::Update,
+            note: None,
+        };
+    }
+    let labels: Vec<String> = profile
+        .tags
+        .iter()
+        .filter_map(|id| data.tags.iter().find(|tag| tag.id == *id))
+        .map(|tag| tag.label.clone())
+        .collect();
+    let name = format!("Tags: {}", labels.join(", "));
+    if labels.is_empty() {
+        return PlanItem::skip(name, "it has no tags");
+    }
+    if labels
+        .iter()
+        .any(|label| existing.delay_profile_tags.contains(&label.to_lowercase()))
+    {
+        return PlanItem::skip(name, "a delay profile here already uses one of its tags");
+    }
+    PlanItem::create(name)
+}
+
+/// Radarr's own validation (a term required or ignored), and no twin
+/// here. One naming an indexer comes with 17j3's indexers; until then it
+/// applies to any.
+fn release_profile_plan(existing: &MovieExisting, profile: &RadarrReleaseProfile) -> PlanItem {
+    let name = profile
+        .name
+        .clone()
+        .unwrap_or_else(|| format!("Release profile {}", profile.id));
+    if profile.required.is_empty() && profile.ignored.is_empty() {
+        return PlanItem::skip(name, "it restricts nothing");
+    }
+    let key = release_profile_key(profile.name.as_deref(), &profile.required, &profile.ignored);
+    if existing.release_profiles.contains(&key) {
+        return PlanItem::skip(name, "Denkeeper already has it");
+    }
+    PlanItem::create(name)
+}
+
+impl RadarrPlan {
+    /// The plan as text: a line per section with its counts, then each
+    /// skipped item and why.
+    #[must_use]
+    pub fn report(&self) -> String {
+        let mut lines = Vec::new();
+        if let Some(version) = self.schema_version {
+            lines.push(format!("Radarr database at migration {version}"));
+        }
+        let sections: [(&str, &[PlanItem]); 8] = [
+            ("Tags", &self.tags),
+            ("Root folders", &self.root_folders),
+            ("Quality definitions", &self.quality_definitions),
+            ("Custom formats", &self.custom_formats),
+            ("Quality profiles", &self.quality_profiles),
+            ("Delay profiles", &self.delay_profiles),
+            ("Release profiles", &self.release_profiles),
+            ("Naming settings", &self.naming),
+        ];
+        for (title, items) in sections {
+            let count = |action| items.iter().filter(|item| item.action == action).count();
+            lines.push(format!(
+                "{title}: {} to create, {} to update, {} skipped",
+                count(Action::Create),
+                count(Action::Update),
+                count(Action::Skip)
+            ));
+            for item in items {
+                match (item.action, &item.note) {
+                    (Action::Skip, note) => lines.push(format!(
+                        "  skipped {}: {}",
+                        item.name,
+                        note.as_deref().unwrap_or("")
+                    )),
+                    (Action::Update, Some(note)) if title == "Naming settings" => {
+                        lines.push(format!("  note: {note}"));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (table, count) in &self.not_imported {
+            lines.push(format!("Not imported: {table} ({count})"));
+        }
+        lines.join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::radarr_import::radarr_model::read_radarr;
+    use crate::sonarr_import::sqlite_reader::SonarrDatabase;
+
+    async fn fixture() -> Option<RadarrData> {
+        let folder = tempfile::tempdir().unwrap();
+        let path = crate::radarr_import::test_fixture::radarr_database(folder.path(), "")?;
+        let database = SonarrDatabase::open(&path, "sqlite3").await.unwrap();
+        Some(read_radarr(&database).await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn radarrs_settings_are_planned_into_the_movies_library() {
+        let Some(data) = fixture().await else {
+            return;
+        };
+        assert_eq!(data.schema_version, Some(236));
+        assert_eq!(
+            data.naming.as_ref().map(|naming| (
+                naming.rename_movies,
+                naming.standard_movie_format.as_str(),
+                naming.colon_replacement
+            )),
+            Some((
+                true,
+                "{Movie CleanTitle}",
+                denkeeper_organizer::ColonReplacement::Dash
+            ))
+        );
+        let existing = MovieExisting {
+            tag_labels: ["Kids".to_owned()].into(),
+            series_root_folders: ["/tv".to_owned()].into(),
+            definitions: [
+                (
+                    0,
+                    ("Unknown".to_owned(), Some(0.0), Some(100.0), Some(95.0)),
+                ),
+                (
+                    7,
+                    (
+                        "Bluray-1080p".to_owned(),
+                        Some(50.4),
+                        Some(400.0),
+                        Some(390.0),
+                    ),
+                ),
+            ]
+            .into(),
+            quality_profiles: ["hd-1080p".to_owned()].into(),
+            ..MovieExisting::default()
+        };
+        let plan = plan_radarr_import(&data, &existing);
+        let actions = |items: &[PlanItem]| items.iter().map(|item| item.action).collect::<Vec<_>>();
+        assert_eq!(actions(&plan.tags), [Action::Skip], "labels any case");
+        assert_eq!(plan.root_folders[0].name, "/movies", "cleaned");
+        assert_eq!(actions(&plan.root_folders), [Action::Create]);
+        assert_eq!(
+            actions(&plan.quality_definitions),
+            [Action::Update],
+            "only the one that differs"
+        );
+        assert_eq!(
+            actions(&plan.custom_formats),
+            [Action::Create, Action::Skip]
+        );
+        assert_eq!(
+            actions(&plan.quality_profiles),
+            [Action::Update, Action::Create]
+        );
+        assert_eq!(
+            actions(&plan.delay_profiles),
+            [Action::Create, Action::Update],
+            "in Radarr's order, the default last"
+        );
+        assert_eq!(actions(&plan.release_profiles), [Action::Create]);
+        assert_eq!(actions(&plan.naming), [Action::Update]);
+        assert!(
+            plan.naming[0]
+                .note
+                .as_deref()
+                .is_some_and(|note| note.starts_with("StandardMovieFormat: Must contain")),
+            "{:?}",
+            plan.naming
+        );
+        assert_eq!(
+            plan.not_imported,
+            [("Movies".to_owned(), 1), ("MovieFiles".to_owned(), 1)],
+            "the writer that's off isn't counted"
+        );
+        let report = plan.report();
+        for line in [
+            "Radarr database at migration 236",
+            "Custom formats: 1 to create, 0 to update, 1 skipped",
+            "  skipped Broken: a condition isn't valid",
+            "Quality profiles: 1 to create, 1 to update, 0 skipped",
+            "  note: StandardMovieFormat: Must contain",
+            "Not imported: Movies (1)",
+        ] {
+            assert!(report.contains(line), "{line}\n{report}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_shows_root_folder_and_an_existing_one_are_left_alone() {
+        let Some(mut data) = fixture().await else {
+            return;
+        };
+        data.root_folders = vec!["/tv/".to_owned(), "/movies".to_owned()];
+        let existing = MovieExisting {
+            root_folders: ["/movies".to_owned()].into(),
+            series_root_folders: ["/tv".to_owned()].into(),
+            ..MovieExisting::default()
+        };
+        let plan = plan_radarr_import(&data, &existing);
+        let notes: Vec<_> = plan
+            .root_folders
+            .iter()
+            .map(|item| (item.action, item.note.as_deref()))
+            .collect();
+        assert_eq!(
+            notes,
+            [
+                (
+                    Action::Skip,
+                    Some("a root folder of the shows' library here")
+                ),
+                (Action::Skip, Some("already a movie root folder")),
+            ]
+        );
+    }
+}

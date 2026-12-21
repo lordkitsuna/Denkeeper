@@ -36,7 +36,7 @@ pub struct PlanItem {
 }
 
 impl PlanItem {
-    fn create(name: impl Into<String>) -> Self {
+    pub(crate) fn create(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             action: Action::Create,
@@ -44,7 +44,7 @@ impl PlanItem {
         }
     }
 
-    fn skip(name: impl Into<String>, note: impl Into<String>) -> Self {
+    pub(crate) fn skip(name: impl Into<String>, note: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             action: Action::Skip,

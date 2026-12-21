@@ -661,7 +661,7 @@ const PROVIDER_COLUMNS: [&str; 15] = [
 /// Never `SELECT *`: Sonarr keeps large values the import doesn't use
 /// (`EpisodeFiles.MediaInfo` runs to hundreds of kB a row), and the
 /// `sqlite3` program's JSON output slows to minutes on them.
-async fn rows(
+pub(crate) async fn rows(
     database: &SonarrDatabase,
     table: &str,
     wanted: &[&str],
@@ -765,7 +765,7 @@ fn episode_file(row: &Row) -> SonarrEpisodeFile {
     }
 }
 
-fn provider(row: &Row) -> SonarrProvider {
+pub(crate) fn provider(row: &Row) -> SonarrProvider {
     let mut settings = Map::new();
     if let Value::Object(stored) = json(row, "Settings") {
         flatten("", stored, &mut settings);
@@ -840,7 +840,7 @@ fn flatten(prefix: &str, object: Map<String, Value>, into: &mut Map<String, Valu
 /// `{type, body}` conditions to Denkeeper's stored shape: the body's
 /// `name`, `negate` and `required` become their own fields, the rest
 /// `fields`.
-fn specifications(stored: &Value) -> Vec<StoredSpecification> {
+pub(crate) fn specifications(stored: &Value) -> Vec<StoredSpecification> {
     stored
         .as_array()
         .into_iter()
@@ -871,7 +871,7 @@ fn specifications(stored: &Value) -> Vec<StoredSpecification> {
         .collect()
 }
 
-fn format_items(stored: &Value) -> Vec<(i32, i32)> {
+pub(crate) fn format_items(stored: &Value) -> Vec<(i32, i32)> {
     stored
         .as_array()
         .into_iter()
@@ -943,7 +943,7 @@ fn release_profile(row: &Row) -> SonarrReleaseProfile {
 }
 
 /// A JSON array of terms, blanks dropped.
-fn terms(stored: &Value) -> Vec<String> {
+pub(crate) fn terms(stored: &Value) -> Vec<String> {
     stored
         .as_array()
         .into_iter()
@@ -954,7 +954,7 @@ fn terms(stored: &Value) -> Vec<String> {
         .collect()
 }
 
-fn ids(stored: &Value) -> Vec<i32> {
+pub(crate) fn ids(stored: &Value) -> Vec<i32> {
     stored
         .as_array()
         .into_iter()
@@ -966,7 +966,7 @@ fn ids(stored: &Value) -> Vec<i32> {
 
 /// An enum column or setting: a number (its index in `names`) or a name,
 /// in any letter case.
-fn enum_text(value: Option<&Value>, names: &[&str]) -> Option<String> {
+pub(crate) fn enum_text(value: Option<&Value>, names: &[&str]) -> Option<String> {
     match value? {
         Value::Number(number) => names
             .get(usize::try_from(number.as_i64()?).ok()?)
@@ -977,7 +977,7 @@ fn enum_text(value: Option<&Value>, names: &[&str]) -> Option<String> {
 }
 
 /// JSON stored as text; `Null` when absent or unreadable.
-fn json(row: &Row, column: &str) -> Value {
+pub(crate) fn json(row: &Row, column: &str) -> Value {
     match row.get(column) {
         Some(Value::String(text)) => serde_json::from_str(text).unwrap_or(Value::Null),
         Some(other) => other.clone(),
@@ -985,7 +985,7 @@ fn json(row: &Row, column: &str) -> Value {
     }
 }
 
-fn text(row: &Row, column: &str) -> Option<String> {
+pub(crate) fn text(row: &Row, column: &str) -> Option<String> {
     match row.get(column)? {
         Value::String(text) => Some(text.clone()),
         Value::Number(number) => Some(number.to_string()),
@@ -993,7 +993,7 @@ fn text(row: &Row, column: &str) -> Option<String> {
     }
 }
 
-fn optional_i64(row: &Row, column: &str) -> Option<i64> {
+pub(crate) fn optional_i64(row: &Row, column: &str) -> Option<i64> {
     match row.get(column)? {
         Value::Number(number) => number
             .as_i64()
@@ -1003,15 +1003,15 @@ fn optional_i64(row: &Row, column: &str) -> Option<i64> {
     }
 }
 
-fn optional_int(row: &Row, column: &str) -> Option<i32> {
+pub(crate) fn optional_int(row: &Row, column: &str) -> Option<i32> {
     optional_i64(row, column).and_then(|value| i32::try_from(value).ok())
 }
 
-fn int(row: &Row, column: &str) -> i32 {
+pub(crate) fn int(row: &Row, column: &str) -> i32 {
     optional_int(row, column).unwrap_or(0)
 }
 
-fn float(row: &Row, column: &str) -> Option<f64> {
+pub(crate) fn float(row: &Row, column: &str) -> Option<f64> {
     match row.get(column)? {
         Value::Number(number) => number.as_f64(),
         Value::String(text) => text.trim().parse().ok(),
@@ -1020,13 +1020,13 @@ fn float(row: &Row, column: &str) -> Option<f64> {
 }
 
 /// SQLite has no booleans: 0 or 1.
-fn flag(row: &Row, column: &str) -> bool {
+pub(crate) fn flag(row: &Row, column: &str) -> bool {
     optional_i64(row, column).is_some_and(|value| value != 0)
 }
 
 /// Sonarr's date-time text: `2024-01-02 03:04:05Z`, with or without
 /// fractions, `T` or the `Z`; always UTC.
-fn date_time(text: &str) -> Option<DateTime<Utc>> {
+pub(crate) fn date_time(text: &str) -> Option<DateTime<Utc>> {
     let text = text.trim();
     if let Ok(parsed) = DateTime::parse_from_rfc3339(text) {
         return Some(parsed.with_timezone(&Utc));

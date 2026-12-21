@@ -4157,3 +4157,41 @@ its own form.
   their own pages (`/wanted/movies/...`) with Radarr's columns and
   searches, reached from Episodes / Movies buttons on each list. The
   sidebar is unchanged.
+
+## D176. Importing a Radarr database (2026-12-21)
+17j, the owner's item: Radarr's library into the movies', as the Sonarr
+import (D35) brings Sonarr's. The owner's database (Radarr migration
+236) is the model; the reference Radarr is at 243, so columns are read
+by name and missing ones take Radarr's defaults.
+- **Same reader, same shape:** `sqlite3 -readonly -json`, named
+  columns, a plan (dry run) before anything is written, one item at a
+  time with failures reported, a re-run picking up where one stopped.
+  The Sonarr import's reader, plan items and log are shared; Radarr's
+  model, plan and apply are their own (`src/radarr_import/`). Two ways
+  in, as Sonarr's: `--import-radarr <radarr.db> [--dry-run]` and the
+  `ImportRadarr` command (`path`, `dryRun`), which a page will queue
+  (17j4).
+- **Into the movies' library:** root folders, quality definitions,
+  custom formats, quality profiles, delay and release profiles and
+  naming are the movies' own (D100, D104, D105, D141). Tags are shared
+  by both libraries and reused by label. A Radarr root folder that is a
+  shows' root folder here is skipped (a folder holds one library).
+- **Radarr's values win:** definitions take Radarr's titles and sizes
+  (Radarr keeps sizes on the definitions); formats and profiles of the
+  same name (Denkeeper's defaults are Radarr's names) are replaced;
+  Radarr's default delay profile updates the movies' default. A
+  profile listing fewer qualities than Radarr has now gets the others,
+  not allowed (as Sonarr's).
+- **Naming as Radarr stored it:** Radarr's rules for the movie format
+  apply only when its settings are saved, so a library can run with a
+  format they refuse now (the owner's `{Movie CleanTitle}`). The import
+  brings it as it is, so files keep their names, and the report names
+  the rule; saving the settings here asks for a fix, as in Radarr.
+  (The Sonarr import skips an invalid naming row; Sonarr's rules were
+  never relaxed the same way.)
+- **A release profile naming an indexer** applies to any until the
+  indexers come (17j3), and the log says so.
+- **Steps:** 17j1 the settings; 17j2 movies (added from TMDB with
+  Radarr's settings) and their files; 17j3 the providers, lists,
+  metadata consumers, path mappings and auto tagging; 17j4 the page.
+  History and blocklist aren't imported, as with Sonarr's (D35).

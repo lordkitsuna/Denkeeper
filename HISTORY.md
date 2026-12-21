@@ -2212,3 +2212,21 @@ and `/wanted/movies/cutoffunmet` over `/api/v3/wanted/*` (sorting,
 paging, unmonitored filter, row search, Search All, Search and
 (Un)monitor Selected), linked from the episodes' lists by Episodes /
 Movies buttons. Test: ui `movies_show_on_the_calendar_and_wanted_pages`.
+
+## 2026-12-21: 17j1, the Radarr import: reading, the plan, the settings
+D176. `src/radarr_import/`: `radarr_model.rs` reads `radarr.db` through
+the Sonarr import's `sqlite3` reader and helpers (now `pub(crate)`):
+tags, root folders, quality definitions with their sizes, custom
+formats, quality profiles (Radarr's stored items, language, scores),
+delay and release profiles, naming; counts of what isn't imported yet.
+`radarr_plan.rs` plans them against the movies' library and reports;
+`radarr_run.rs` applies them (movie root folders, definitions, formats
+and profiles in the movies' library, missing qualities added not
+allowed, the movies' delay and release profiles, Radarr's naming as
+stored). `denkeeper --import-radarr <radarr.db> [--dry-run]` and the
+`ImportRadarr` command run it. `tests/fixtures/radarr-schema.sql` is
+Radarr's schema (migration 236, from the owner's database, no rows).
+Tried on the owner's Radarr: 6 profiles replaced, the root folder, the
+default delay profile and naming; a second run is clean. Tests: unit
+(stored profile items; the plan on the fixture), db `radarr_import`
+(settings applied, a second run, the command).

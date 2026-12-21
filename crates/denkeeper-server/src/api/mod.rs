@@ -48,7 +48,7 @@ pub(crate) mod movie_history_routes;
 pub(crate) mod movie_import_list_provider;
 mod movie_list_config_routes;
 mod movie_manual_import_routes;
-mod movie_naming_routes;
+pub(crate) mod movie_naming_routes;
 mod movie_parse_routes;
 mod movie_queue_routes;
 mod movie_release_profile_routes;

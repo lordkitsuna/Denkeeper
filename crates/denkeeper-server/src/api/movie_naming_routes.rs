@@ -80,7 +80,7 @@ fn model(resource: &MovieNamingConfigResource) -> Result<MovieNamingConfig, ApiE
 
 /// Radarr's `ValidMovieFormat` and `ValidMovieFolderFormat` rules, in its
 /// order; every rule of a property runs.
-fn failures(config: &MovieNamingConfig) -> Vec<ValidationFailure> {
+pub(crate) fn failures(config: &MovieNamingConfig) -> Vec<ValidationFailure> {
     let mut failures = Vec::new();
     let mut common = |property: &str, label: &str, value: &str| {
         if value.trim().is_empty() {

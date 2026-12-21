@@ -51,6 +51,7 @@ DATABASE_URL=postgres://... cargo test -p denkeeper-db --features db-tests --loc
 DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test api_v5 --locked
 DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test ui --locked
 DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test sonarr_import --locked
+DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test radarr_import --locked
 DATABASE_URL=postgres://... cargo test -p denkeeper-metadata --features db-tests --test refresh --locked
 ```
 Each `#[sqlx::test]` creates and drops its own database, so the role needs
@@ -73,7 +74,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
 ## Codebase map
 - `crates/denkeeper-server/`: the `denkeeper` binary and its library.
   - `src/main.rs`: arguments (`--print-api-key`, `--reset-password`,
-    `--import-sonarr`), logging, runtime, SIGINT/SIGTERM.
+    `--import-sonarr`, `--import-radarr`), logging, runtime, SIGINT/SIGTERM.
   - `src/config.rs`: TOML file plus `DENKEEPER_*` environment overrides.
   - `src/config_file.rs`: the config file in use and rewriting it for
     `/settings/general` (D56).
@@ -117,7 +118,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `RefreshMonitoredDownloads`, `RssSync` (both libraries, D140), the
     search commands (the movies' too),
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
-    `ImportSonarr`, `CheckHealth`, `ImportListSync`, `MoveSeries`,
+    `ImportSonarr`, `ImportRadarr` (D176), `CheckHealth`, `ImportListSync`, `MoveSeries`,
     `RenameFiles` and `ManualImport` (both libraries; D151),
     `DownloadedMoviesScan` (D151), `RenameMovie` (D143), `RescanMovie`
     (D144), `MoveMovie` (D145), `RefreshCollections` (D157),
@@ -281,6 +282,13 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     clients and connections, validated as the API saves them), `import_run.rs` (a whole
     import and its report; `--import-sonarr`), `test_fixture.rs` (the owner's v4 schema,
     `tests/fixtures/sonarr-v4-schema.sql`, with sample rows).
+  - `src/radarr_import/`: importing a Radarr database into the movies'
+    library (D176), on the Sonarr import's reader and plan items:
+    `radarr_model.rs` (Radarr's tables typed), `radarr_plan.rs` (the
+    plan and its report), `radarr_run.rs` (a whole import:
+    `--import-radarr`, `ImportRadarr`; the settings applied),
+    `test_fixture.rs` (Radarr's schema at migration 236,
+    `tests/fixtures/radarr-schema.sql`, with made-up rows).
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).
   - `src/api/`: `/api` routes: `router.rs` (route table, key check),
     `api_key.rs`, `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
@@ -360,7 +368,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     deleted through the pages with the fake TMDB; wanted and settings
     pages.
   - `tests/sonarr_import.rs`: the Sonarr import against PostgreSQL and
-    the fake TMDB (`db-tests`; needs `sqlite3`).
+    the fake TMDB (`db-tests`; needs `sqlite3`); `tests/radarr_import.rs`
+    the same for the Radarr import (D176).
   - `tests/db_bench.rs`: query budgets on a seeded database (`db-bench`
     feature, opt-in; `tools/db-perf/run.sh`, `docs/db-performance.md`).
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
