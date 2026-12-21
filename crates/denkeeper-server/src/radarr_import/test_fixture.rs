@@ -17,8 +17,10 @@ const SCHEMA: &str = include_str!("../../tests/fixtures/radarr-schema.sql");
 /// without a TMDB id; a Torznab indexer (the one the release profile
 /// names, using the client) and a PassThePopcorn one; Transmission with
 /// Radarr's setting names; Discord with Radarr's events; a path mapping
-/// whose local folder isn't here; and a metadata writer that's off (not
-/// counted).
+/// whose local folder isn't here; Kodi's metadata on and a consumer
+/// Denkeeper lacks; a StevenLu list and one in a root folder not here;
+/// an auto tagging rule naming Radarr's tag and profile, and an empty
+/// one.
 pub const ROWS: &str = r#"
 INSERT INTO VersionInfo (Version, AppliedOn, Description) VALUES (236, '2025-05-01 00:00:00', 'x');
 INSERT INTO Tags (Id, Label) VALUES (1, 'kids');
@@ -65,7 +67,16 @@ VALUES (1, 'Discord', 1, 1,
   'Discord', 'DiscordSettings', 1, '[]', 0, 1, 0, 0, 0, 0, 0, 1, 0, 0);
 INSERT INTO RemotePathMappings (Id, Host, RemotePath, LocalPath) VALUES (1, 'seedbox', '/downloads/', '/nowhere-here/downloads/');
 INSERT INTO Metadata (Id, Enable, Name, Implementation, Settings, ConfigContract)
-VALUES (1, 0, 'Kodi (XBMC) / Emby', 'XbmcMetadata', '{}', 'XbmcMetadataSettings');
+VALUES (1, 1, 'Kodi (XBMC) / Emby', 'XbmcMetadata', '{"movieMetadata":true,"useMovieNfo":true,"movieMetadataURL":false,"movieImages":false}', 'XbmcMetadataSettings'),
+ (2, 0, 'Old Consumer', 'OldMetadata', '{}', 'OldMetadataSettings');
+INSERT INTO ImportLists (Id, Enabled, Name, Implementation, ConfigContract, Settings, EnableAuto, RootFolderPath, QualityProfileId, MinimumAvailability, Tags, SearchOnAdd, Monitor)
+VALUES (1, 1, 'StevenLu', 'StevenLuImport', 'StevenLuSettings', '{"link":"https://lists.invalid/movies.json"}', 1, '/movies/', 1, 2, '[1]', 1, 1),
+ (2, 1, 'Elsewhere', 'StevenLuImport', 'StevenLuSettings', '{"link":"https://lists.invalid/other.json"}', 0, '/elsewhere/', 1, 3, '[]', 0, 0);
+INSERT INTO AutoTagging (Id, Name, Specifications, RemoveTagsAutomatically, Tags)
+VALUES (1, 'Kids heists',
+  '[{"type":"TagSpecification","body":{"name":"Kids","value":1,"negate":false,"required":true}},{"type":"GenreSpecification","body":{"name":"Crime","value":["Crime"],"negate":false,"required":false}},{"type":"QualityProfileSpecification","body":{"name":"HD","value":1,"negate":true,"required":false}}]',
+  0, '[1]'),
+ (2, 'Empty', '[]', 0, '[]');
 "#;
 
 /// A fresh `radarr.db` in `folder` with `ROWS` and `extra` SQL.

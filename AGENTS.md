@@ -289,7 +289,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `--import-radarr`, `ImportRadarr`; the settings applied),
     `radarr_library.rs` (movies from TMDB with their files and dates,
     collections, exclusions), `radarr_providers.rs` (indexers, download
-    clients, connections, path mappings; linked as the API links),
+    clients, connections, path mappings, linked as the API links;
+    import lists, metadata consumers, auto tagging rules),
     `test_fixture.rs` (Radarr's schema at migration 236,
     `tests/fixtures/radarr-schema.sql`, with made-up rows).
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).

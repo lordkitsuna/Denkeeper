@@ -519,6 +519,100 @@ async fn providers_come_into_the_movies_library_linked_with_the_shows(pool: PgPo
         events,
         ["Download", "Grab", "HealthIssue", "MovieAdded", "Upgrade"]
     );
+    for line in [
+        "Import list StevenLu added",
+        "Metadata Kodi (XBMC) / Emby: Radarr's settings applied",
+        "Auto tagging rule Kids heists added",
+    ] {
+        assert!(log.lines.iter().any(|done| done == line), "{line}\n{log:?}");
+    }
+    for line in [
+        "  skipped Elsewhere: its root folder /elsewhere/ isn't one here",
+        "  skipped Old Consumer: Denkeeper has no OldMetadata consumer",
+        "  skipped Empty: it has no conditions",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    let kids = denkeeper_db::library::tags(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|tag| tag.label == "kids")
+        .unwrap()
+        .id;
+    let profile = movies::movie_quality_profiles(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.name == "HD-1080p")
+        .unwrap()
+        .id;
+    let lists = movies::movie_import_lists(&pool).await.unwrap();
+    assert_eq!(lists.len(), 1);
+    let list = &lists[0].definition;
+    assert_eq!(
+        (
+            list.monitor.as_str(),
+            list.minimum_availability.as_str(),
+            list.quality_profile_id,
+            list.tags.as_slice(),
+            list.settings["link"].as_str(),
+        ),
+        (
+            "movieAndCollection",
+            "inCinemas",
+            profile,
+            [kids].as_slice(),
+            Some("https://lists.invalid/movies.json"),
+        )
+    );
+    let kodi = denkeeper_db::metadata::metadata_consumers(&pool, Library::Movies)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.definition.implementation == "XbmcMetadata")
+        .unwrap();
+    assert!(kodi.definition.enable);
+    assert_eq!(
+        (
+            kodi.definition.settings["useMovieNfo"].as_bool(),
+            kodi.definition.settings["movieImages"].as_bool(),
+        ),
+        (Some(true), Some(false))
+    );
+    let rule = denkeeper_db::library::auto_tags_in(&pool, Library::Movies)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.name == "Kids heists")
+        .unwrap();
+    assert_eq!(rule.tags, [kids]);
+    let values: Vec<(String, serde_json::Value)> = rule
+        .specifications
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|condition| {
+            (
+                condition["implementation"].as_str().unwrap().to_owned(),
+                condition["fields"]["value"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        values,
+        [
+            ("TagSpecification".to_owned(), serde_json::json!(kids)),
+            (
+                "GenreSpecification".to_owned(),
+                serde_json::json!(["Crime"])
+            ),
+            (
+                "QualityProfileSpecification".to_owned(),
+                serde_json::json!(profile)
+            ),
+        ]
+    );
     let shows: (i64,) =
         sqlx::query_as("SELECT count(*) FROM download_clients WHERE library = 'series'")
             .fetch_one(&pool)

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use super::radarr_model::{RadarrData, RadarrMovie, RadarrReleaseProfile};
+use super::radarr_model::{RadarrAutoTag, RadarrData, RadarrMovie, RadarrReleaseProfile};
 use crate::sonarr_import::import_plan::{
     Action, CONNECTIONS, DOWNLOAD_CLIENTS, INDEXERS, PlanItem, provider_plan, release_profile_key,
     remote_path_key,
@@ -37,6 +37,10 @@ pub struct RadarrPlan {
     pub download_clients: Vec<PlanItem>,
     pub connections: Vec<PlanItem>,
     pub remote_path_mappings: Vec<PlanItem>,
+    pub import_lists: Vec<PlanItem>,
+    /// Each of Radarr's consumers replaces the movies' of its kind.
+    pub metadata: Vec<PlanItem>,
+    pub auto_tags: Vec<PlanItem>,
     /// Radarr tables not imported (yet), and their row counts.
     pub not_imported: Vec<(String, i64)>,
 }
@@ -85,6 +89,11 @@ pub struct MovieExisting {
     pub remote_path_mappings: BTreeSet<(String, String)>,
     /// The Radarr mappings' local paths that exist here.
     pub mapped_local_folders: BTreeSet<String>,
+    pub import_lists: BTreeSet<String>,
+    /// The movies' metadata consumers' implementations.
+    pub metadata: BTreeSet<String>,
+    /// The movies' auto tagging rules' names.
+    pub auto_tags: BTreeSet<String>,
 }
 
 /// The plan for `data` against `existing`.
@@ -269,6 +278,64 @@ pub fn plan_radarr_import(data: &RadarrData, existing: &MovieExisting) -> Radarr
         plan.remote_path_mappings
             .push(remote_path_plan(existing, mapping));
     }
+    let list_kinds: Vec<&str> = denkeeper_importlists::movie_implementations()
+        .iter()
+        .map(|implementation| implementation.implementation)
+        .collect();
+    for list in &data.import_lists {
+        let mut item = provider_plan(
+            &list.provider,
+            &list_kinds,
+            &existing.import_lists,
+            "import list",
+        );
+        let root = crate::disk::clean_path(&list.root_folder_path);
+        let root_known = data
+            .root_folders
+            .iter()
+            .map(|folder| crate::disk::clean_path(folder))
+            .chain(existing.root_folders.iter().cloned())
+            .any(|folder| folder == root);
+        if item.action == Action::Create && !root_known {
+            item = PlanItem::skip(
+                &list.provider.name,
+                format!("its root folder {} isn't one here", list.root_folder_path),
+            );
+        }
+        plan.import_lists.push(item);
+    }
+    let consumers: Vec<String> = crate::api::metadata_provider::movie_implementations()
+        .into_iter()
+        .map(|(implementation, ..)| implementation.to_owned())
+        .collect();
+    for consumer in &data.metadata {
+        plan.metadata.push(
+            if !consumers
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(&consumer.implementation))
+            {
+                PlanItem::skip(
+                    &consumer.name,
+                    format!("Denkeeper has no {} consumer", consumer.implementation),
+                )
+            } else if existing
+                .metadata
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(&consumer.implementation))
+            {
+                PlanItem {
+                    name: consumer.name.clone(),
+                    action: Action::Update,
+                    note: Some("Radarr's settings".to_owned()),
+                }
+            } else {
+                PlanItem::create(&consumer.name)
+            },
+        );
+    }
+    for rule in &data.auto_tags {
+        plan.auto_tags.push(auto_tag_plan(existing, rule));
+    }
     plan.not_imported = data
         .not_imported
         .iter()
@@ -313,6 +380,44 @@ fn movie_plan(
             .movie_files
             .iter()
             .any(|file| file.movie_id == movie.id),
+    }
+}
+
+/// Radarr's validators (a name, conditions, each valid) and no rule of
+/// that name here.
+fn auto_tag_plan(existing: &MovieExisting, rule: &RadarrAutoTag) -> PlanItem {
+    let name = rule.name.trim();
+    if name.is_empty() {
+        return PlanItem::skip("Auto tagging rule", "it has no name");
+    }
+    if existing
+        .auto_tags
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(name))
+    {
+        return PlanItem::skip(name, "a rule with this name is already in Denkeeper");
+    }
+    if rule.conditions.is_empty() {
+        return PlanItem::skip(name, "it has no conditions");
+    }
+    let failure = rule.conditions.iter().find_map(|condition| {
+        crate::auto_tagging::rules::StoredCondition {
+            name: condition.name.clone(),
+            implementation: condition.implementation.clone(),
+            negate: condition.negate,
+            required: condition.required,
+            fields: condition.fields.clone(),
+        }
+        .failures(denkeeper_profiles::Library::Movies)
+        .into_iter()
+        .next()
+    });
+    match failure {
+        Some((property, message)) => PlanItem::skip(
+            name,
+            format!("a condition isn't valid: {property}: {message}"),
+        ),
+        None => PlanItem::create(name),
     }
 }
 
@@ -399,7 +504,7 @@ impl RadarrPlan {
             lines.push(format!("Radarr database at migration {version}"));
         }
         let movies: Vec<PlanItem> = self.movies.iter().map(|movie| movie.item.clone()).collect();
-        let sections: [(&str, &[PlanItem]); 15] = [
+        let sections: [(&str, &[PlanItem]); 18] = [
             ("Tags", &self.tags),
             ("Root folders", &self.root_folders),
             ("Quality definitions", &self.quality_definitions),
@@ -415,6 +520,9 @@ impl RadarrPlan {
             ("Download clients", &self.download_clients),
             ("Connections", &self.connections),
             ("Remote path mappings", &self.remote_path_mappings),
+            ("Import lists", &self.import_lists),
+            ("Metadata", &self.metadata),
+            ("Auto tagging", &self.auto_tags),
         ];
         for (title, items) in sections {
             let count = |action| items.iter().filter(|item| item.action == action).count();
@@ -539,7 +647,18 @@ mod tests {
             "{:?}",
             plan.naming
         );
-        assert_eq!(plan.not_imported, [], "the writer that's off isn't counted");
+        assert_eq!(plan.not_imported, []);
+        assert_eq!(actions(&plan.import_lists), [Action::Create, Action::Skip]);
+        assert_eq!(
+            plan.import_lists[1].note.as_deref(),
+            Some("its root folder /elsewhere/ isn't one here")
+        );
+        assert_eq!(actions(&plan.metadata), [Action::Create, Action::Skip]);
+        assert_eq!(actions(&plan.auto_tags), [Action::Create, Action::Skip]);
+        assert_eq!(
+            plan.auto_tags[1].note.as_deref(),
+            Some("it has no conditions")
+        );
         assert_eq!(
             (
                 plan.movies[0].item.name.as_str(),

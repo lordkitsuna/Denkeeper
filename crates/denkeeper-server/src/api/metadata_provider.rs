@@ -26,7 +26,7 @@ pub(crate) type MetadataConsumers = MetadataKind<false>;
 pub(crate) type MovieMetadataConsumers = MetadataKind<true>;
 
 /// A consumer: its class, name, settings contract and fields.
-type Consumer = (
+pub(crate) type Consumer = (
     &'static str,
     &'static str,
     &'static str,
@@ -238,7 +238,7 @@ fn movie_player_fields() -> Vec<FieldDefinition> {
 }
 
 /// Radarr's consumers, by name as Radarr's schema lists them.
-fn movie_implementations() -> Vec<Consumer> {
+pub(crate) fn movie_implementations() -> Vec<Consumer> {
     vec![
         (
             MEDIA_BROWSER,

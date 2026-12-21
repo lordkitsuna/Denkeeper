@@ -4202,6 +4202,16 @@ by name and missing ones take Radarr's defaults.
 - **A release profile naming an indexer** gets the movies' copy of it;
   when that indexer didn't come it is added disabled, as the Sonarr
   import does, rather than applying to every indexer.
+- **Lists, metadata, auto tagging (17j3b)**: import lists come with
+  the movies' fields and validators and the API's own rules (a root
+  folder here, a profile that came). Each of Radarr's metadata
+  consumers replaces the movies' consumer of its kind, as Radarr has
+  one of each, so its on/off and settings win. Auto tagging rules get
+  Radarr's tag and quality profile ids mapped to the movies' and pass
+  the movies' validators; one naming an id that didn't come fails
+  rather than testing the wrong tag or profile. Rules apply as soon as
+  they are saved, so a rule that removes its tags automatically takes
+  them off imported movies that don't match, as in Radarr.
 - **Movies (17j2)** are added as the API adds them, from TMDB's
   details, with Radarr's folder (as it is, not built from the naming),
   monitoring, minimum availability, profile and tags, and their

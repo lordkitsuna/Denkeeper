@@ -1124,7 +1124,7 @@ its own PR, in this order:
     files, collections' settings, import list exclusions.
   - 17j3a (D176): indexers, download clients, connections, remote path
     mappings; release profiles get their indexer.
-  - 17j3b: import lists, metadata consumers, auto tagging.
+  - 17j3b (D176): import lists, metadata consumers, auto tagging.
   - 17j4: Settings > Import from Radarr.
 
 ## Step 18: the Sonarr UI's missing tools (D108)

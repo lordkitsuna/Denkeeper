@@ -2260,3 +2260,17 @@ Radarr: Transmission and its 2 Torznab indexers come, PassThePopcorn
 and the torrent RSS indexer are skipped. Tests: the plan (providers),
 db `radarr_import` (the movies' copies, events, the client's indexer,
 linking with the shows' copy).
+
+## 2026-12-21: 17j3b, the Radarr import: lists, metadata, auto tagging
+D176. `radarr_model.rs` reads Radarr's import lists (monitor and
+minimum availability as the API names them), metadata consumers and
+auto tagging rules; nothing but history and the blocklist is left
+uncounted-as-imported. `radarr_plan.rs` plans lists (a movie list
+implementation, a name and root folder here), consumers (each updates
+the movies' of its kind, or is added; one Denkeeper lacks is skipped)
+and rules (Radarr's validators). `radarr_providers.rs` adds the lists
+with their profile mapped, applies the consumers' settings and adds
+the rules with Radarr's tag and quality profile ids made the movies'.
+On the owner's Radarr: its four consumers (all off) are updated;
+there are no lists or rules. Tests: the plan, db `radarr_import`
+(the list, Kodi's settings, the rule's mapped conditions).

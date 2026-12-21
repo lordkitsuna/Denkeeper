@@ -20,7 +20,7 @@ use denkeeper_profiles::movie_profiles::{MovieProfileItem, validate_movie_profil
 use super::radarr_library::apply_movie_library;
 use super::radarr_model::{RadarrData, RadarrQualityProfile, read_radarr};
 use super::radarr_plan::{MovieExisting, RadarrPlan, plan_radarr_import};
-use super::radarr_providers::apply_movie_providers;
+use super::radarr_providers::{apply_movie_lists_and_rules, apply_movie_providers};
 use crate::sonarr_import::apply_settings::ImportLog;
 use crate::sonarr_import::dry_run::ImportError;
 use crate::sonarr_import::import_plan::{Action, release_profile_key, remote_path_key};
@@ -105,6 +105,7 @@ pub async fn run_radarr_import(
     let ids = apply_movie_settings(pool, &data, &plan, &mut log).await?;
     let indexer_ids = apply_movie_providers(pool, &data, &plan, &ids, &mut log).await?;
     apply_release_profiles(pool, &data, &plan, &ids, &indexer_ids, &mut log).await;
+    apply_movie_lists_and_rules(pool, &data, &plan, &ids, &mut log).await?;
     apply_movie_library(pool, tmdb, &data, &plan, &ids, &mut log).await?;
     tracing::info!(failures = log.failures, "Radarr import finished");
     Ok(RadarrReport {
@@ -206,6 +207,21 @@ pub async fn movie_existing(pool: &PgPool) -> Result<MovieExisting, denkeeper_db
             .map(|row| remote_path_key(&row.host, &row.remote_path))
             .collect(),
         mapped_local_folders: std::collections::BTreeSet::new(),
+        import_lists: movies::movie_import_lists(pool)
+            .await?
+            .into_iter()
+            .map(|row| row.definition.name)
+            .collect(),
+        metadata: denkeeper_db::metadata::metadata_consumers(pool, Library::Movies)
+            .await?
+            .into_iter()
+            .map(|row| row.definition.implementation)
+            .collect(),
+        auto_tags: library::auto_tags_in(pool, Library::Movies)
+            .await?
+            .into_iter()
+            .map(|row| row.name)
+            .collect(),
     })
 }
 

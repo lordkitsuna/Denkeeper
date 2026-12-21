@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use denkeeper_notifications::Event;
 use denkeeper_organizer::ColonReplacement;
 use denkeeper_organizer::movie_file_name_builder::MovieNamingConfig;
+use denkeeper_profiles::custom_format::StoredSpecification;
 use denkeeper_profiles::movie_profiles::MovieProfileItem;
 use serde_json::Value;
 
@@ -43,6 +44,10 @@ pub struct RadarrData {
     /// Connections (Radarr's `Notifications`), with Radarr's events.
     pub connections: Vec<SonarrProvider>,
     pub remote_path_mappings: Vec<SonarrRemotePathMapping>,
+    pub import_lists: Vec<RadarrImportList>,
+    /// Metadata consumers: the provider part (its `enable` too).
+    pub metadata: Vec<SonarrProvider>,
+    pub auto_tags: Vec<RadarrAutoTag>,
     /// Tables not imported (yet), with their row counts.
     pub not_imported: Vec<(&'static str, i64)>,
 }
@@ -119,6 +124,32 @@ pub struct RadarrCollection {
     pub tags: Vec<i32>,
 }
 
+/// An import list: the provider part and its movie options, as the API
+/// names them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RadarrImportList {
+    pub provider: SonarrProvider,
+    pub enabled: bool,
+    pub enable_auto: bool,
+    /// `movieOnly`, `movieAndCollection` or `none`.
+    pub monitor: &'static str,
+    /// Radarr's id.
+    pub quality_profile_id: i32,
+    pub root_folder_path: String,
+    pub search_on_add: bool,
+    pub minimum_availability: &'static str,
+}
+
+/// An auto tagging rule; conditions in the stored `{type, body}` form
+/// read as custom format conditions are, ids still Radarr's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RadarrAutoTag {
+    pub name: String,
+    pub remove_tags_automatically: bool,
+    pub tags: Vec<i32>,
+    pub conditions: Vec<StoredSpecification>,
+}
+
 /// An import list exclusion, by TMDB id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RadarrExclusion {
@@ -163,13 +194,7 @@ pub struct RadarrReleaseProfile {
 /// something: named in the report with their counts. Built-in rows that
 /// do nothing (metadata writers that are off, collections nobody
 /// monitors) aren't counted.
-const NOT_IMPORTED: &[(&str, &str)] = &[
-    ("ImportLists", "true"),
-    ("Metadata", "\"Enable\" = 1"),
-    ("AutoTagging", "true"),
-    ("History", "true"),
-    ("Blocklist", "true"),
-];
+const NOT_IMPORTED: &[(&str, &str)] = &[("History", "true"), ("Blocklist", "true")];
 
 /// Radarr's provider columns: indexers have no season search age.
 const PROVIDER_COLUMNS: [&str; 14] = [
@@ -483,6 +508,80 @@ pub async fn read_radarr(database: &SonarrDatabase) -> Result<RadarrData, ReadEr
             host: text(&row, "Host").unwrap_or_default(),
             remote_path: text(&row, "RemotePath").unwrap_or_default(),
             local_path: text(&row, "LocalPath").unwrap_or_default(),
+        });
+    }
+    for row in rows(
+        database,
+        "ImportLists",
+        &[
+            "Id",
+            "Name",
+            "Implementation",
+            "ConfigContract",
+            "Settings",
+            "Tags",
+            "Enabled",
+            "EnableAuto",
+            "Monitor",
+            "QualityProfileId",
+            "RootFolderPath",
+            "SearchOnAdd",
+            "MinimumAvailability",
+        ],
+    )
+    .await?
+    {
+        let monitor = ["movieOnly", "movieAndCollection", "none"];
+        data.import_lists.push(RadarrImportList {
+            provider: provider(&row),
+            enabled: flag(&row, "Enabled"),
+            enable_auto: flag(&row, "EnableAuto"),
+            monitor: usize::try_from(optional_i64(&row, "Monitor").unwrap_or(0))
+                .ok()
+                .and_then(|index| monitor.get(index).copied())
+                .unwrap_or("movieOnly"),
+            quality_profile_id: int(&row, "QualityProfileId"),
+            root_folder_path: text(&row, "RootFolderPath").unwrap_or_default(),
+            search_on_add: flag(&row, "SearchOnAdd"),
+            minimum_availability: minimum_availability(row.get("MinimumAvailability")),
+        });
+    }
+    for row in rows(
+        database,
+        "Metadata",
+        &[
+            "Id",
+            "Enable",
+            "Name",
+            "Implementation",
+            "Settings",
+            "ConfigContract",
+        ],
+    )
+    .await?
+    {
+        let mut consumer = provider(&row);
+        consumer.enable = flag(&row, "Enable");
+        data.metadata.push(consumer);
+    }
+    for row in rows(
+        database,
+        "AutoTagging",
+        &[
+            "Id",
+            "Name",
+            "Specifications",
+            "RemoveTagsAutomatically",
+            "Tags",
+        ],
+    )
+    .await?
+    {
+        data.auto_tags.push(RadarrAutoTag {
+            name: text(&row, "Name").unwrap_or_default(),
+            remove_tags_automatically: flag(&row, "RemoveTagsAutomatically"),
+            tags: ids(&json(&row, "Tags")),
+            conditions: specifications(&json(&row, "Specifications")),
         });
     }
     for (table, counts) in NOT_IMPORTED {
