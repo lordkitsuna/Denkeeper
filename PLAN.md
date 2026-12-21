@@ -1107,9 +1107,10 @@ its own PR, in this order:
     libraries' issues announced together.
   - 17i5b8a (D169): Radarr's system routes over the shared state
     (tasks, backups, logs, restart, shutdown).
-  - 17i5b8b: filesystem, disk space, the host, UI, media management and
-    download client settings, remote path mappings, languages, indexer
-    flags, localization.
+  - 17i5b8b1 (D170): filesystem, disk space, the download client
+    settings, remote path mappings, languages, indexer flags.
+  - 17i5b8b2: the host, UI and media management settings (Radarr's own
+    fields beside the shared ones).
   - 17i5b8c: custom filters, auto tagging, parse, movie import and
     folder.
   - 17i5b9: the movies on the Calendar and Wanted pages.

@@ -94,7 +94,7 @@ fn radarr_router() -> Router<ApiState> {
         .route("/api/v3/system/backup", routing::get(backup_routes::list))
         .route(
             "/api/v3/system/backup/{id}",
-            routing::delete(backup_routes::delete),
+            routing::delete(backup_routes::delete_v3),
         )
         .route(
             "/api/v3/system/backup/restore/{id}",
@@ -112,6 +112,54 @@ fn radarr_router() -> Router<ApiState> {
         .route(
             "/api/v3/system/shutdown",
             routing::post(system_routes::shutdown),
+        )
+        .route(
+            "/api/v3/language",
+            routing::get(language_routes::list_movies),
+        )
+        .route(
+            "/api/v3/language/{id}",
+            routing::get(language_routes::get_movie),
+        )
+        .route(
+            "/api/v3/indexerflag",
+            routing::get(language_routes::indexer_flags),
+        )
+        .route(
+            "/api/v3/diskspace",
+            routing::get(filesystem_routes::disk_space),
+        )
+        .route(
+            "/api/v3/filesystem",
+            routing::get(filesystem_routes::contents),
+        )
+        .route(
+            "/api/v3/filesystem/type",
+            routing::get(filesystem_routes::entity_type),
+        )
+        .route(
+            "/api/v3/filesystem/mediafiles",
+            routing::get(filesystem_routes::media_files),
+        )
+        .route(
+            "/api/v3/config/downloadclient",
+            routing::get(client_settings_routes::get_movie_download_client),
+        )
+        .route(
+            "/api/v3/config/downloadclient/{id}",
+            routing::get(client_settings_routes::get_movie_download_client_by_id)
+                .put(client_settings_routes::update_movie_download_client),
+        )
+        .route(
+            "/api/v3/remotepathmapping",
+            routing::get(remote_path_mapping_routes::list)
+                .post(remote_path_mapping_routes::create_v3),
+        )
+        .route(
+            "/api/v3/remotepathmapping/{id}",
+            routing::get(remote_path_mapping_routes::get)
+                .put(remote_path_mapping_routes::update)
+                .delete(remote_path_mapping_routes::delete_v3),
         )
         .route("/api/v3/system/task", routing::get(system_routes::tasks_v3))
         .route(

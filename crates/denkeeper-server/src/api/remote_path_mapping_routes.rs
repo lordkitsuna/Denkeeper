@@ -154,7 +154,26 @@ pub async fn create(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let request: RemotePathMappingResource = read_body(&headers, &body, "remote path mapping")?;
+    create_at(&api, &headers, &body, "v5").await
+}
+
+/// Radarr's `POST /api/v3/remotepathmapping`: the same mappings, which
+/// both libraries' clients use (D170).
+pub async fn create_v3(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    create_at(&api, &headers, &body, "v3").await
+}
+
+async fn create_at(
+    api: &ApiState,
+    headers: &HeaderMap,
+    body: &Bytes,
+    version: &str,
+) -> Result<Response, ApiError> {
+    let request: RemotePathMappingResource = read_body(headers, body, "remote path mapping")?;
     let row = validate(0, request).await?;
     let id = downloads::insert_remote_path_mapping(
         &api.pool,
@@ -164,11 +183,11 @@ pub async fn create(
     )
     .await
     .map_err(save_error)?;
-    let location = format!("{}/api/v5/remotepathmapping/{id}", api.url_base);
+    let location = format!("{}/api/{version}/remotepathmapping/{id}", api.url_base);
     Ok((
         StatusCode::CREATED,
         [(header::LOCATION, location)],
-        Json(stored(&api, id).await?),
+        Json(stored(api, id).await?),
     )
         .into_response())
 }
@@ -198,4 +217,9 @@ pub async fn delete(
 ) -> Result<StatusCode, ApiError> {
     downloads::delete_remote_path_mapping(&api.pool, id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Radarr's delete answers 200.
+pub async fn delete_v3(state: State<ApiState>, id: Path<i32>) -> Result<StatusCode, ApiError> {
+    delete(state, id).await.map(|_| StatusCode::OK)
 }

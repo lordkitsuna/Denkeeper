@@ -15,6 +15,8 @@ const TICK: Duration = Duration::from_secs(30);
 /// Upstream's default tasks that exist here: name, interval in minutes and
 /// the priority the command is pushed with.
 const TASKS: &[(&str, i32, Priority)] = &[
+    // Radarr's `CheckForFinishedDownloadInterval` (default 1) sets it;
+    // a set interval is kept (D170).
     ("RefreshMonitoredDownloads", 1, Priority::High),
     ("MessagingCleanup", 5, Priority::Low),
     ("RssSync", 15, Priority::Low),
@@ -56,6 +58,8 @@ pub async fn run(pool: PgPool, registry: &Registry, stopped: impl Future<Output 
                 Ok(settings) => apply_backup_interval(&pool, settings.backup_interval).await,
                 Err(error) => Err(error),
             }
+        } else if *name == "RefreshMonitoredDownloads" {
+            commands::register_scheduled_task(&pool, name, *interval).await
         } else {
             commands::ensure_scheduled_task(&pool, name, *interval).await
         };

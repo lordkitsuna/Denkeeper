@@ -45,6 +45,11 @@ pub async fn list(State(api): State<ApiState>) -> Result<Json<Vec<BackupResource
     ))
 }
 
+/// Radarr's delete answers 200 (D169).
+pub async fn delete_v3(state: State<ApiState>, id: Path<i32>) -> Result<StatusCode, ApiError> {
+    delete(state, id).await.map(|_| StatusCode::OK)
+}
+
 /// 404 for an id no backup has, or a file already gone.
 pub async fn delete(
     State(api): State<ApiState>,

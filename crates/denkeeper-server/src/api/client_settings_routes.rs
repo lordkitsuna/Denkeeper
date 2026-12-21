@@ -17,7 +17,7 @@ use denkeeper_api::{
 use denkeeper_db::client_settings::{
     self, DownloadClientSettings, IndexerSettings, MovieIndexerSettings,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
@@ -195,6 +195,82 @@ pub async fn get_download_client_by_id(
 ) -> Result<Json<DownloadClientSettingsResource>, ApiError> {
     let settings = client_settings::download_client_settings(&api.pool).await?;
     Ok(Json(client_resource(id, settings)))
+}
+
+/// The download poll's interval in minutes: the scheduled task's.
+async fn poll_interval(api: &ApiState) -> Result<i32, ApiError> {
+    Ok(denkeeper_db::commands::scheduled_tasks(&api.pool)
+        .await?
+        .into_iter()
+        .find(|task| task.name == "RefreshMonitoredDownloads")
+        .map_or(1, |task| task.interval_minutes))
+}
+
+/// Radarr's `DownloadClientConfigResource`: the shared settings and its
+/// `checkForFinishedDownloadInterval`, the one download poll's (D170).
+fn movie_client_resource(id: i32, settings: DownloadClientSettings, interval: i32) -> Value {
+    let mut resource = serde_json::to_value(client_resource(id, settings)).unwrap_or_default();
+    resource["checkForFinishedDownloadInterval"] = json!(interval);
+    resource
+}
+
+/// Radarr's `GET /api/v3/config/downloadclient`.
+pub async fn get_movie_download_client(
+    State(api): State<ApiState>,
+) -> Result<Json<Value>, ApiError> {
+    get_movie_download_client_by_id(State(api), Path(1)).await
+}
+
+pub async fn get_movie_download_client_by_id(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<Value>, ApiError> {
+    let settings = client_settings::download_client_settings(&api.pool).await?;
+    Ok(Json(movie_client_resource(
+        id,
+        settings,
+        poll_interval(&api).await?,
+    )))
+}
+
+/// 202 with the settings saved: the shows' too, and the poll's interval
+/// (at least a minute, as Radarr schedules it; a missing one is kept).
+pub async fn update_movie_download_client(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    // The shared settings, as the shows' route saves them.
+    update_download_client(State(api.clone()), Path(id), headers.clone(), body.clone()).await?;
+    let request: Value = read_body(&headers, &body, "download client settings")?;
+    let sent = request
+        .as_object()
+        .and_then(|fields| {
+            fields
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case("checkForFinishedDownloadInterval"))
+        })
+        .and_then(|(_, value)| value.as_i64());
+    if let Some(minutes) = sent {
+        let minutes = i32::try_from(minutes.max(1)).unwrap_or(i32::MAX);
+        denkeeper_db::commands::ensure_scheduled_task(
+            &api.pool,
+            "RefreshMonitoredDownloads",
+            minutes,
+        )
+        .await?;
+    }
+    let settings = client_settings::download_client_settings(&api.pool).await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(movie_client_resource(
+            id,
+            settings,
+            poll_interval(&api).await?,
+        )),
+    )
+        .into_response())
 }
 
 /// 202 with the settings saved. Upstream has no rules here; a missing

@@ -4048,3 +4048,21 @@ serve the same state as Sonarr's, through the same handlers:
   a task's start time before it runs).
 - `/api/v3/update` and `/api/v3/system/routes` wait, as v5's do (no
   updater, no route listing).
+
+## D170. Radarr's shared settings routes (2026-12-21)
+17i5b8b1, after Radarr's `Radarr.Api.V3` controllers and contract:
+- Languages are Radarr's own (`MovieLanguage`), ordered as v5's;
+  `/api/v3/indexerflag` lists Radarr's `IndexerFlags` but the two
+  marked obsolete.
+- Filesystem and disk space: v5's handlers.
+- Download client settings are shared with the shows. Radarr's
+  `checkForFinishedDownloadInterval` is the one download poll's
+  interval (`RefreshMonitoredDownloads`, both libraries'): saving it
+  changes the scheduled task, at least a minute (Radarr clamps when
+  scheduling; this stores the clamped value), and a set interval
+  survives restarts (`register_scheduled_task` doesn't overwrite it).
+  Sonarr's v5 doesn't have the setting, so its route leaves it alone.
+- Remote path mappings are both libraries' (the clients of either use
+  them, D41); created ones are located under v3.
+- Radarr's deletes answer 200 where Sonarr's v5 answers 204: the
+  mappings' and, correcting D169, the backups'.

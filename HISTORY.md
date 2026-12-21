@@ -2148,3 +2148,14 @@ restore, `/api/v3/system/restart`, `/api/v3/system/shutdown` and
 through the shows' handlers. Tests: api_v3
 `radarrs_system_routes_read_the_shared_state`, ui's log file test reads
 Radarr's list too.
+
+## 2026-12-21: 17i5b8b1, Radarr's shared settings routes
+D170. `/api/v3/language` (Radarr's languages), `/api/v3/indexerflag`,
+`/api/v3/diskspace`, `/api/v3/filesystem` (and `type`, `mediafiles`),
+`/api/v3/config/downloadclient` (the shared settings with
+`checkForFinishedDownloadInterval`, the download poll's interval, kept
+across restarts by `register_scheduled_task`), `/api/v3/remotepathmapping`
+(the shared mappings; Location under v3, delete 200). Radarr's backup
+delete answers 200 too (D169 had v5's 204). Tests: api_v3
+`radarrs_shared_settings_routes`, the system routes test deletes a
+backup.

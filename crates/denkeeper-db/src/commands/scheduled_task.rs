@@ -37,6 +37,23 @@ pub async fn ensure_scheduled_task(
     Ok(())
 }
 
+/// Registers a task at `interval_minutes` unless it's registered; a
+/// stored interval (one the user set) is kept.
+pub async fn register_scheduled_task(
+    pool: &PgPool,
+    name: &str,
+    interval_minutes: i32,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO scheduled_tasks (name, interval_minutes) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING",
+        name,
+        interval_minutes
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Unregisters a task (a schedule turned off, as an RSS sync interval of
 /// 0); its command can still be run by hand.
 pub async fn remove_scheduled_task(pool: &PgPool, name: &str) -> Result<(), sqlx::Error> {

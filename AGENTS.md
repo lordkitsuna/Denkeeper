@@ -308,7 +308,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `ui_settings_routes.rs` (`/settings/ui`; D55),
     `general_settings_routes.rs` (`/settings/general`; D56),
     `filesystem_routes.rs` (`/diskspace`, `/filesystem`; D57),
-    `language_routes.rs` (`/language`; D58),
+    `language_routes.rs` (`/language`; D58; Radarr's languages and
+    indexer flags, D170),
     `manual_import_routes.rs` (`/manualimport`; D62),
     `media_cover_routes.rs` (`/mediacover`; D67; Radarr's, D147),
     `backup_routes.rs` (`/system/backup`, restore; D60, D61),

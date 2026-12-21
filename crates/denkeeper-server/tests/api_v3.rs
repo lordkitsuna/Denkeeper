@@ -59,6 +59,21 @@ const ROUTES: &[(&str, &str)] = &[
     ("post", "/api/v3/system/shutdown"),
     ("get", "/api/v3/system/task"),
     ("get", "/api/v3/system/task/{id}"),
+    ("get", "/api/v3/language"),
+    ("get", "/api/v3/language/{id}"),
+    ("get", "/api/v3/indexerflag"),
+    ("get", "/api/v3/diskspace"),
+    ("get", "/api/v3/filesystem"),
+    ("get", "/api/v3/filesystem/type"),
+    ("get", "/api/v3/filesystem/mediafiles"),
+    ("get", "/api/v3/config/downloadclient"),
+    ("get", "/api/v3/config/downloadclient/{id}"),
+    ("put", "/api/v3/config/downloadclient/{id}"),
+    ("get", "/api/v3/remotepathmapping"),
+    ("post", "/api/v3/remotepathmapping"),
+    ("get", "/api/v3/remotepathmapping/{id}"),
+    ("put", "/api/v3/remotepathmapping/{id}"),
+    ("delete", "/api/v3/remotepathmapping/{id}"),
     ("get", "/api/v3/command"),
     ("post", "/api/v3/command"),
     ("get", "/api/v3/command/{id}"),
@@ -6488,6 +6503,17 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn radarrs_system_routes_read_the_shared_state(pool: PgPool) {
     let spec = Spec::load();
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    denkeeper_db::client_settings::save_general_settings(
+        &pool,
+        &json!({"backupFolder": root, "backupInterval": 7, "backupRetention": 28}),
+    )
+    .await
+    .unwrap();
+    std::fs::create_dir_all(format!("{root}/manual")).unwrap();
+    let manual = "sonarr_backup_v5.0.0.0_2026.12.14_02.30.00.zip";
+    std::fs::write(format!("{root}/manual/{manual}"), b"zip!").unwrap();
     let app = app(pool.clone(), None);
     sqlx::query(
         "INSERT INTO logs.events (time, level, logger, message)
@@ -6508,6 +6534,11 @@ async fn radarrs_system_routes_read_the_shared_state(pool: PgPool) {
         backups.status,
         &backups.body,
     );
+    assert_eq!(backups.body[0]["name"], manual);
+    let id = backups.body[0]["id"].as_i64().unwrap();
+    let deleted = send(&app, "DELETE", &format!("/api/v3/system/backup/{id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK, "Radarr's 200");
+    assert!(!std::path::Path::new(&format!("{root}/manual/{manual}")).exists());
     let missing = send(&app, "POST", "/api/v3/system/backup/restore/12345", None).await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
 
@@ -6541,6 +6572,129 @@ async fn radarrs_system_routes_read_the_shared_state(pool: PgPool) {
     assert_eq!(restart.body, json!({"restarting": true}));
     let shut = send(&app, "POST", "/api/v3/system/shutdown", None).await;
     spec.check("post", "/api/v3/system/shutdown", shut.status, &shut.body);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn radarrs_shared_settings_routes(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone(), None);
+
+    // Radarr's languages and flags.
+    let languages = send(&app, "GET", "/api/v3/language", None).await;
+    spec.check("get", "/api/v3/language", languages.status, &languages.body);
+    let names: Vec<&str> = languages.body.as_array().unwrap()[..3]
+        .iter()
+        .map(|language| language["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Any", "Original", "Unknown"]);
+    let english = send(&app, "GET", "/api/v3/language/1", None).await;
+    spec.check(
+        "get",
+        "/api/v3/language/{id}",
+        english.status,
+        &english.body,
+    );
+    assert_eq!(
+        english.body,
+        json!({"id": 1, "name": "English", "nameLower": "english"})
+    );
+    let flags = send(&app, "GET", "/api/v3/indexerflag", None).await;
+    spec.check("get", "/api/v3/indexerflag", flags.status, &flags.body);
+    assert_eq!(
+        flags.body.as_array().unwrap().len(),
+        10,
+        "obsolete flags left out"
+    );
+    assert_eq!(
+        flags.body[6],
+        json!({"id": 128, "name": "G_Scene", "nameLower": "g_scene"})
+    );
+
+    // The filesystem as v5's.
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().display().to_string();
+    let kind = send(
+        &app,
+        "GET",
+        &format!("/api/v3/filesystem/type?path={path}"),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v3/filesystem/type", kind.status, &kind.body);
+    let space = send(&app, "GET", "/api/v3/diskspace", None).await;
+    spec.check("get", "/api/v3/diskspace", space.status, &space.body);
+
+    // The download client settings: the shows' and the poll's interval.
+    let config = send(&app, "GET", "/api/v3/config/downloadclient", None).await;
+    spec.check(
+        "get",
+        "/api/v3/config/downloadclient",
+        config.status,
+        &config.body,
+    );
+    assert_eq!(config.body["checkForFinishedDownloadInterval"], 1);
+    let mut changed = config.body.clone();
+    changed["checkForFinishedDownloadInterval"] = json!(3);
+    changed["autoRedownloadFailed"] = json!(false);
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v3/config/downloadclient/1",
+        Some(changed),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check(
+        "put",
+        "/api/v3/config/downloadclient/{id}",
+        saved.status,
+        &saved.body,
+    );
+    assert_eq!(saved.body["checkForFinishedDownloadInterval"], 3);
+    let shows = send(&app, "GET", "/api/v5/settings/downloadclient", None).await;
+    assert_eq!(shows.body["autoRedownloadFailed"], false, "shared");
+    let tasks = send(&app, "GET", "/api/v3/system/task", None).await;
+    assert!(
+        tasks
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|task| task["taskName"] == "RefreshMonitoredDownloads" && task["interval"] == 3),
+        "{}",
+        tasks.body
+    );
+
+    // Remote path mappings are both libraries'.
+    let created = send(
+        &app,
+        "POST",
+        "/api/v3/remotepathmapping",
+        Some(json!({"host": "seedbox", "remotePath": "/downloads", "localPath": path})),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    spec.check(
+        "post",
+        "/api/v3/remotepathmapping",
+        created.status,
+        &created.body,
+    );
+    let id = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        created.location.as_deref(),
+        Some(format!("/api/v3/remotepathmapping/{id}").as_str())
+    );
+    let shows = send(&app, "GET", "/api/v5/remotepathmapping", None).await;
+    assert_eq!(shows.body[0]["id"], id);
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v3/remotepathmapping/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK);
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
