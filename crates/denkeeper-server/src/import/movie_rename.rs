@@ -18,6 +18,7 @@ use crate::import::rename::{RenameResult, move_file, remove_empty_subfolders};
 use crate::movie_search::movie_decision::file_formats;
 use crate::movie_search::movie_release_search::{LoadedMovie, load_movie};
 use crate::movie_search::movie_specs::flag_names;
+use crate::notifications::notice_builder;
 
 /// A file whose name would change (Radarr's `RenameMovieFilePreview`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,6 +147,7 @@ pub async fn rename_movie_files(
     let media = crate::media_settings::media_management(pool).await?;
     let root = PathBuf::from(&loaded.row.path);
     let mut renamed = 0;
+    let mut renamed_files = Vec::new();
     for file in movies::movie_files(pool, Some(&[movie_id]), None).await? {
         if only.is_some_and(|ids| !ids.contains(&file.id)) {
             continue;
@@ -198,10 +200,32 @@ pub async fn rename_movie_files(
         )
         .await?;
         renamed += 1;
+        let mut notice_file = notice_builder::movie_notice_file(
+            &loaded.row.path,
+            &MovieFileRow {
+                relative_path: new_path.clone(),
+                ..file.clone()
+            },
+        );
+        notice_file.previous_path = Some(from.to_string_lossy().into_owned());
+        notice_file.previous_relative_path = Some(file.relative_path.clone());
+        renamed_files.push(notice_file);
     }
     if renamed > 0 {
         let folder = root.clone();
         let _ = tokio::task::spawn_blocking(move || remove_empty_subfolders(&folder)).await;
+        // Radarr's `MovieRenamedEvent` (D166).
+        let mut connection = pool.acquire().await?;
+        let mut transaction = connection.begin().await?;
+        let mut notice = notice_builder::movie_notice(
+            &mut transaction,
+            denkeeper_notifications::Event::Rename,
+            movie_id,
+        )
+        .await?;
+        notice.files = renamed_files;
+        notice_builder::queue(&mut transaction, &notice).await?;
+        transaction.commit().await?;
     }
     Ok(Some(RenameResult {
         title: loaded.row.title.clone(),

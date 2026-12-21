@@ -99,6 +99,12 @@ pub(crate) async fn poll_movie_client(
     {
         crate::import::movie_import_download::process_movie_imports(pool, client.id).await?;
     }
+    crate::notifications::manual_interaction::announce_blocked_movies(
+        pool,
+        client.id,
+        &client.definition.implementation,
+    )
+    .await?;
     if client.definition.remove_completed_downloads {
         remove_imported(pool, client.id, &connection).await?;
     }

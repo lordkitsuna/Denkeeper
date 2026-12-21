@@ -1,0 +1,215 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT m.id, m.title, m.title_slug, m.path, m.year, m.tmdb_id, m.imdb_id, m.overview,\n               m.genres AS \"genres!\", m.images, m.ratings, m.original_language,\n               m.in_cinemas, m.physical_release, m.youtube_trailer_id, m.website,\n               coalesce((SELECT array_agg(t.label ORDER BY t.label)\n                         FROM movie_tags mt JOIN tags t ON t.id = mt.tag_id\n                         WHERE mt.movie_id = m.id), '{}') AS \"tags!\"\n        FROM movies m WHERE m.id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title_slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "title_slug"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "year",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "year"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "tmdb_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "tmdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "imdb_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "imdb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "overview",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "overview"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "genres!",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "genres"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "images",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "images"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "ratings",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "ratings"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "original_language",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "original_language"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "in_cinemas",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "in_cinemas"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "physical_release",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "physical_release"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "youtube_trailer_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "youtube_trailer_id"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "website",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "website"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "tags!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "1093f1f094eb2c8f22795b1db3c703535a62b6c89d0fc4698a87cc13c72d3652"
+}

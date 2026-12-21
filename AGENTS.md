@@ -173,10 +173,11 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `cleanup.rs` (the download folder cleanup list, D15), `path_mappings.rs`
     (the stored remote path mappings for the clients; D41).
   - `src/notifications/`: `notice_builder.rs` (a `Notice` from the
-    library, queued with upstream's rules), `delivery.rs` (the outbox
+    library, queued with upstream's rules; movies' too, to the movies'
+    connections, D167), `delivery.rs` (the outbox
     loop: send, retry, trim), `health_announce.rs` (health issues that
     start or end), `manual_interaction.rs` (blocked downloads, announced
-    once); D37.
+    once; the movie clients' too); D37.
   - `src/health/health_checks.rs`: upstream's health checks over stored
     state, run on each `GET /api/v5/health` (D36).
   - `src/import/`: `media_files.rs` (video files of a folder, samples),

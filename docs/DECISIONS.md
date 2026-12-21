@@ -3987,3 +3987,29 @@ Telegram, MediaBrowser, `NotificationService.GetMessage`,
   TMDb or IMDb id, else title.
 - A movie copy's Test: the Webhook posts Radarr's test payload; the
   other kinds' tests are the same for both libraries.
+
+## D167. Movie notices queued (2026-12-21)
+17i5b6b, after Radarr's `NotificationService` (its handlers,
+`ShouldHandleMovie`):
+- `enqueue_notification` takes the library whose connections hear it
+  and a movie id. A movie's notice goes to the movies' copies, tags
+  matched against the movie's; the shows' notices to the shows'
+  copies, as before.
+- Health notices go to both libraries' connections, once per linked
+  pair (`DISTINCT ON (link_id)`, the shows' copy first when both want
+  it): one Denkeeper, one message, as upstream sends one per instance.
+- Notices are queued in the transaction that records the event, as the
+  shows' (D37): grab, import (an upgrade needs Download and Upgrade),
+  each file delete through `deleted_history` with Radarr's reason
+  (`Upgrade` → MovieFileDeleteForUpgrade, which needs both delete
+  events), rename (one notice per movie, its renamed files), movie
+  added (`addMethod` from the add options, `manual` by default) and
+  movie deleted (queued before the row goes, so its tags still match;
+  `movieFolderSize` is the movie file's size, as Radarr's).
+- A movie client's blocked download is announced once as the shows'
+  are, to the movies' connections even when its movie is unknown
+  (`queue_for_movies`); the release comes from the grab's history,
+  else from the title.
+- Radarr's `MovieFileImportedEvent` only fires for a new download: a
+  manual import of a file already in the movie folder records it in
+  place without a notice.

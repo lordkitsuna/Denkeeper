@@ -56,6 +56,51 @@ pub async fn series_for_notice(
     .await
 }
 
+/// A movie as a notification shows it (D166).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MovieForNotice {
+    pub id: i32,
+    pub title: String,
+    pub title_slug: String,
+    pub path: String,
+    pub year: i32,
+    pub tmdb_id: i32,
+    pub imdb_id: Option<String>,
+    pub overview: Option<String>,
+    pub genres: Vec<String>,
+    /// `[{coverType, remoteUrl}]`.
+    pub images: Value,
+    /// Radarr's `{tmdb: {value, votes}, ...}`.
+    pub ratings: Value,
+    pub original_language: Option<String>,
+    pub in_cinemas: Option<DateTime<Utc>>,
+    pub physical_release: Option<DateTime<Utc>>,
+    pub youtube_trailer_id: Option<String>,
+    pub website: Option<String>,
+    pub tags: Vec<String>,
+}
+
+pub async fn movie_for_notice(
+    connection: &mut PgConnection,
+    movie_id: i32,
+) -> Result<Option<MovieForNotice>, sqlx::Error> {
+    sqlx::query_as!(
+        MovieForNotice,
+        r#"
+        SELECT m.id, m.title, m.title_slug, m.path, m.year, m.tmdb_id, m.imdb_id, m.overview,
+               m.genres AS "genres!", m.images, m.ratings, m.original_language,
+               m.in_cinemas, m.physical_release, m.youtube_trailer_id, m.website,
+               coalesce((SELECT array_agg(t.label ORDER BY t.label)
+                         FROM movie_tags mt JOIN tags t ON t.id = mt.tag_id
+                         WHERE mt.movie_id = m.id), '{}') AS "tags!"
+        FROM movies m WHERE m.id = $1
+        "#,
+        movie_id
+    )
+    .fetch_optional(connection)
+    .await
+}
+
 /// An episode as a notification shows it, numbered by the display ordering.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EpisodeForNotice {

@@ -1,13 +1,18 @@
 //! Filling a [`Notice`] from the library, and queuing it with upstream's
 //! rules for which connections hear about it.
 
-use denkeeper_db::connections::{self, EpisodeForNotice, NewNotification, SeriesForNotice};
+use denkeeper_db::connections::{
+    self, EpisodeForNotice, MovieForNotice, NewNotification, SeriesForNotice,
+};
 use denkeeper_db::history::HistoryEntry;
 use denkeeper_db::library::StoredFile;
+use denkeeper_db::movies::MovieFileRow;
 use denkeeper_db::sqlx::{self, PgConnection};
 use denkeeper_notifications::{
-    Event, Notice, NoticeEpisode, NoticeFile, NoticeRelease, NoticeSeries,
+    Event, Notice, NoticeEpisode, NoticeFile, NoticeMovie, NoticeRelease, NoticeSeries,
 };
+use denkeeper_parser::movie_language::{MovieIsoLanguage, MovieLanguage};
+use denkeeper_parser::movie_quality::MovieQuality;
 use denkeeper_parser::title_parser::parse_title;
 use serde_json::Value;
 use std::path::Path;
@@ -154,6 +159,95 @@ pub fn common_folder(paths: &[String]) -> Option<String> {
     (!joined.is_empty()).then_some(joined)
 }
 
+fn movie(row: MovieForNotice) -> NoticeMovie {
+    // Radarr's `PhysicalReleaseDate()`: the physical release, else 90
+    // days after the cinema one, else `DateTime.MaxValue`.
+    let release_date = row
+        .physical_release
+        .or_else(|| row.in_cinemas.map(|date| date + chrono::Duration::days(90)))
+        .map_or_else(
+            || "9999-12-31".to_owned(),
+            |date| date.format("%Y-%m-%d").to_string(),
+        );
+    let language = row
+        .original_language
+        .as_deref()
+        .and_then(MovieIsoLanguage::find)
+        .map_or(MovieLanguage::UNKNOWN, |iso| iso.language);
+    NoticeMovie {
+        id: row.id,
+        title: row.title,
+        title_slug: row.title_slug,
+        year: row.year,
+        path: row.path,
+        release_date,
+        tmdb_id: row.tmdb_id,
+        imdb_id: row.imdb_id,
+        overview: row.overview,
+        genres: row.genres,
+        tmdb_rating: row.ratings["tmdb"]["value"].as_f64(),
+        youtube_trailer_id: row.youtube_trailer_id,
+        website: row.website,
+        images: row.images.as_array().cloned().unwrap_or_default(),
+        tags: row.tags,
+        original_language: Some(serde_json::json!({"id": language.id, "name": language.name})),
+    }
+}
+
+/// Radarr's `IndexerFlags` names set in `bits`.
+fn flag_names(bits: i32) -> Vec<String> {
+    if bits == 0 {
+        return Vec::new();
+    }
+    crate::movie_search::movie_specs::flag_names(bits)
+        .split(", ")
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A movie file as a notification describes it (Radarr's
+/// `WebhookMovieFile`).
+pub fn movie_notice_file(movie_path: &str, file: &MovieFileRow) -> NoticeFile {
+    NoticeFile {
+        id: file.id,
+        relative_path: file.relative_path.clone(),
+        path: Path::new(movie_path)
+            .join(&file.relative_path)
+            .to_string_lossy()
+            .into_owned(),
+        quality: MovieQuality::find_by_id(file.quality_id)
+            .unwrap_or(MovieQuality::UNKNOWN)
+            .name
+            .to_owned(),
+        quality_version: i32::from(file.revision_version),
+        release_group: file.release_group.clone(),
+        scene_name: file.scene_name.clone(),
+        size: file.size,
+        date_added: Some(file.date_added),
+        languages: file
+            .languages
+            .iter()
+            .filter_map(|id| MovieLanguage::by_id(*id))
+            .map(|language| serde_json::json!({"id": language.id, "name": language.name}))
+            .collect(),
+        indexer_flags: flag_names(file.indexer_flags),
+        ..NoticeFile::default()
+    }
+}
+
+/// A notice of `event` about a movie, as it is now (D166).
+pub async fn movie_notice(
+    connection: &mut PgConnection,
+    event: Event,
+    movie_id: i32,
+) -> Result<Notice, sqlx::Error> {
+    let mut notice = Notice::new(event);
+    notice.movie = connections::movie_for_notice(connection, movie_id)
+        .await?
+        .map(movie);
+    Ok(notice)
+}
+
 /// A notice of `event` about a series and some of its episodes, as they
 /// are now.
 pub async fn series_notice(
@@ -179,9 +273,37 @@ pub async fn series_notice(
 /// tags must match the series, health ignores tags and sends warnings only
 /// where asked).
 pub async fn queue(connection: &mut PgConnection, notice: &Notice) -> Result<(), sqlx::Error> {
+    let health = matches!(notice.event, Event::HealthIssue | Event::HealthRestored);
+    // A movie's notice goes to the movies' connections, health and updates
+    // to both once per linked pair, the rest to the shows' (D166).
+    let library = if notice.movie.is_some() {
+        Some("movies")
+    } else if health || notice.event == Event::ApplicationUpdate {
+        None
+    } else {
+        Some("series")
+    };
+    enqueue(connection, notice, library).await
+}
+
+/// [`queue`] for the movies' connections, whether or not the movie is
+/// known (a movie download's manual interaction).
+pub async fn queue_for_movies(
+    connection: &mut PgConnection,
+    notice: &Notice,
+) -> Result<(), sqlx::Error> {
+    enqueue(connection, notice, Some("movies")).await
+}
+
+async fn enqueue(
+    connection: &mut PgConnection,
+    notice: &Notice,
+    library: Option<&str>,
+) -> Result<(), sqlx::Error> {
     let required: &[&str] = match notice.event {
         Event::Download if notice.is_upgrade() => &["Download", "Upgrade"],
         Event::EpisodeFileDeleteForUpgrade => &["EpisodeFileDelete", "EpisodeFileDeleteForUpgrade"],
+        Event::MovieFileDeleteForUpgrade => &["MovieFileDelete", "MovieFileDeleteForUpgrade"],
         other => std::slice::from_ref(match other {
             Event::Grab => &"Grab",
             Event::Download => &"Download",
@@ -210,6 +332,8 @@ pub async fn queue(connection: &mut PgConnection, notice: &Notice) -> Result<(),
             event: notice.event.name(),
             required,
             series_id: notice.series.as_ref().map(|series| series.id),
+            movie_id: notice.movie.as_ref().map(|movie| movie.id),
+            library,
             ignore_tags: health,
             warning: health
                 && notice

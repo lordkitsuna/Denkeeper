@@ -1,7 +1,8 @@
 //! Grabbing a movie release (Radarr's `DownloadService.DownloadReport`;
 //! D135): one of the movies' clients chosen as for the shows, the release
 //! handed over, then the tracked download and a `grabbed` history row in
-//! one transaction. Seed goals come from the movie indexer.
+//! one transaction, with the grab's notice (D166). Seed goals come from
+//! the movie indexer.
 
 use chrono::{DateTime, Duration, Utc};
 use denkeeper_db::downloads::{self, DownloadClientRow, MovieGrab};
@@ -11,12 +12,15 @@ use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{AddRequest, SeedGoal};
 use denkeeper_indexers::DownloadProtocol;
 use denkeeper_matching::find_movie::MovieMatchType;
+use denkeeper_notifications::{Event, NoticeDownload, NoticeRelease};
+use denkeeper_parser::movie_language::MovieLanguage;
 use denkeeper_profiles::Library;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::client_cache;
 use crate::movie_search::movie_decision::MovieDecision;
 use crate::movie_search::movie_specs::flag_names;
+use crate::notifications::notice_builder;
 use crate::search::grab::{GrabError, ReleaseSource, choose_clients, release_source, send_release};
 
 /// What to grab, for which movie.
@@ -148,6 +152,46 @@ async fn record(
     }
     .insert(&mut transaction)
     .await?;
+    // Radarr's `MovieGrabbedEvent` message.
+    let mut notice =
+        notice_builder::movie_notice(&mut transaction, Event::Grab, request.movie_id).await?;
+    let flags = flag_names(release.indexer_flags.radarr_bits());
+    notice.release = Some(NoticeRelease {
+        title: release.title.clone(),
+        indexer: Some(decision.source.name.clone()),
+        size: release.size,
+        quality: quality
+            .map(|quality| quality.quality.name.to_owned())
+            .unwrap_or_default(),
+        quality_version: quality.map_or(1, |quality| quality.revision.version),
+        release_group: decision
+            .parsed
+            .as_ref()
+            .and_then(|parsed| parsed.release_group.clone()),
+        custom_formats: decision
+            .custom_formats
+            .iter()
+            .map(|(_, name)| name.clone())
+            .collect(),
+        custom_format_score: decision.custom_format_score,
+        languages: decision
+            .languages
+            .iter()
+            .filter_map(|id| MovieLanguage::by_id(*id))
+            .map(|language| json!({"id": language.id, "name": language.name}))
+            .collect(),
+        indexer_flags: if flags == "0" {
+            Vec::new()
+        } else {
+            flags.split(", ").map(str::to_owned).collect()
+        },
+    });
+    notice.download = Some(NoticeDownload {
+        client: Some(client.definition.name.clone()),
+        client_type: Some(client.definition.implementation.clone()),
+        download_id: tracked.then(|| download_id.to_owned()),
+    });
+    notice_builder::queue(&mut transaction, &notice).await?;
     transaction.commit().await?;
     Ok(())
 }

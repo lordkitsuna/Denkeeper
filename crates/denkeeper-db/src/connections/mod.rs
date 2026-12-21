@@ -10,7 +10,10 @@ pub use connection::{
     insert_connection, update_connection,
 };
 pub use health_state::{AnnouncedIssue, announced_issues, set_announced_issues};
-pub use notice_data::{EpisodeForNotice, SeriesForNotice, episodes_for_notice, series_for_notice};
+pub use notice_data::{
+    EpisodeForNotice, MovieForNotice, SeriesForNotice, episodes_for_notice, movie_for_notice,
+    series_for_notice,
+};
 pub use outbox::{
     DueDelivery, NewNotification, claim_due_deliveries, delivery_failed, delivery_sent,
     enqueue_notification, trim_notifications,

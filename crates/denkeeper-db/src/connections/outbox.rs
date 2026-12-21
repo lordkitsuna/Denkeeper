@@ -17,6 +17,11 @@ pub struct NewNotification<'a> {
     /// For upstream's tag rule: a connection with tags only hears about
     /// series sharing one, and nothing about events without a series.
     pub series_id: Option<i32>,
+    /// The same for a movie's notice (D166): the movie's tags.
+    pub movie_id: Option<i32>,
+    /// The library whose connections hear it (`series`, `movies`); `None`
+    /// for both, once per linked pair, the shows' copy first (health).
+    pub library: Option<&'a str>,
     /// Health events ignore tags, as upstream.
     pub ignore_tags: bool,
     /// A health warning: only connections with `includeHealthWarnings`.
@@ -37,17 +42,23 @@ pub async fn enqueue_notification(
         .collect();
     let id = sqlx::query_scalar!(
         r#"
-        WITH targets AS (
-            SELECT c.id FROM connections c
-            -- The shows' notices; the movies' copies wait for movie ones (D131).
-            WHERE c.library = 'series'
+        WITH candidates AS (
+            SELECT c.id, c.link_id, c.library FROM connections c
+            WHERE ($7::text IS NULL OR c.library = $7)
               AND $1::text[] <@ c.events
               AND (NOT $2 OR c.include_health_warnings)
               AND ($3
                    OR NOT EXISTS (SELECT 1 FROM connection_tags ct WHERE ct.connection_id = c.id)
                    OR EXISTS (SELECT 1 FROM connection_tags ct
                               JOIN series_tags st ON st.tag_id = ct.tag_id
-                              WHERE ct.connection_id = c.id AND st.series_id = $4))
+                              WHERE ct.connection_id = c.id AND st.series_id = $4)
+                   OR EXISTS (SELECT 1 FROM connection_tags ct
+                              JOIN movie_tags mt ON mt.tag_id = ct.tag_id
+                              WHERE ct.connection_id = c.id AND mt.movie_id = $8))
+        ), targets AS (
+            -- A linked pair hears an event for both libraries once (D166).
+            SELECT DISTINCT ON (link_id) id FROM candidates
+            ORDER BY link_id, library <> 'series'
         ), event AS (
             INSERT INTO notification_events (event, notice)
             SELECT $5, $6 WHERE EXISTS (SELECT 1 FROM targets)
@@ -64,6 +75,8 @@ pub async fn enqueue_notification(
         notification.series_id,
         notification.event,
         notification.notice,
+        notification.library,
+        notification.movie_id,
     )
     .fetch_optional(connection)
     .await?;

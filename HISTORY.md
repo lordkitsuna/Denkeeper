@@ -2116,3 +2116,16 @@ Emby / Jellyfin notifications and library updates by TMDb or IMDb id,
 the lines in `upstream_message.rs`; a movie copy's Webhook test sends
 Radarr's test payload (`Connection::test_movies`). Nothing queues a
 movie notice yet. Tests: each kind's movie messages (unit).
+
+## 2026-12-21: 17i5b6b, movie notices queued
+D167. The outbox query takes a library and a movie: a movie's notice
+goes to the movies' connections, tags matched by `movie_tags`; health
+goes to both libraries, once per linked pair. `notice_builder` builds
+movie notices (`movie_notice`, `movie_notice_file`) and queues them at
+Radarr's events: grab (`movie_grab.rs`), import with upgrade
+(`movie_import_download.rs`, manual import too), file deletes with
+their reason (`deleted_history`: manual, upgrade, missing from disk,
+manual override), rename, movie added (with its add method) and
+deleted, and blocked movie downloads (`announce_blocked_movies`).
+Tests: db `movie_events_go_to_the_movie_connections_and_health_once_per_pair`,
+api_v3 `movie_connections_hear_radarrs_messages`.

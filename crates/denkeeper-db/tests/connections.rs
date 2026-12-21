@@ -15,9 +15,30 @@ async fn connection(
     warnings: bool,
     tags: &[i32],
 ) -> i32 {
-    connections::insert_connection(
+    library_connection(
         pool,
         denkeeper_profiles::Library::Series,
+        name,
+        events,
+        warnings,
+        tags,
+        None,
+    )
+    .await
+}
+
+async fn library_connection(
+    pool: &PgPool,
+    library: denkeeper_profiles::Library,
+    name: &str,
+    events: &[&str],
+    warnings: bool,
+    tags: &[i32],
+    link_id: Option<i32>,
+) -> i32 {
+    connections::insert_connection(
+        pool,
+        library,
         &ConnectionDefinition {
             name: name.to_owned(),
             implementation: "Discord".to_owned(),
@@ -27,7 +48,7 @@ async fn connection(
             include_health_warnings: warnings,
             tags: tags.to_vec(),
         },
-        None,
+        link_id,
     )
     .await
     .unwrap()
@@ -104,6 +125,8 @@ async fn events_go_to_the_connections_that_want_them(pool: PgPool) {
         event: "Grab",
         required: &["Grab"],
         series_id: Some(series_id),
+        movie_id: None,
+        library: Some("series"),
         ignore_tags: false,
         warning: false,
         notice: &notice,
@@ -128,6 +151,8 @@ async fn events_go_to_the_connections_that_want_them(pool: PgPool) {
         event: "HealthIssue",
         required: &["HealthIssue"],
         series_id: None,
+        movie_id: None,
+        library: None,
         ignore_tags: true,
         warning,
         notice: &notice,
@@ -154,6 +179,101 @@ async fn events_go_to_the_connections_that_want_them(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_events_go_to_the_movie_connections_and_health_once_per_pair(pool: PgPool) {
+    use denkeeper_profiles::Library::{Movies, Series};
+    let mut db = pool.acquire().await.unwrap();
+    let kids = library::ensure_tag(&mut db, "kids").await.unwrap();
+    drop(db);
+    let shows = library_connection(
+        &pool,
+        Series,
+        "Shows",
+        &["Grab", "HealthIssue"],
+        false,
+        &[],
+        None,
+    )
+    .await;
+    let link: i32 = sqlx::query_scalar("SELECT link_id FROM connections WHERE id = $1")
+        .bind(shows)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let linked = library_connection(
+        &pool,
+        Movies,
+        "Shows",
+        &["Grab", "HealthIssue"],
+        false,
+        &[],
+        Some(link),
+    )
+    .await;
+    let kids_movies = library_connection(
+        &pool,
+        Movies,
+        "Kids",
+        &["Grab", "HealthIssue"],
+        false,
+        &[kids],
+        None,
+    )
+    .await;
+    let movie: i32 = sqlx::query_scalar(
+        "INSERT INTO movies (tmdb_id, title, sort_title, clean_title, title_slug, path,
+                             quality_profile_id)
+         VALUES (603, 'The Movie', 'movie', 'movie', 'the-movie-603', '/movies/The Movie', 1)
+         RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let notice = json!({"event": "Grab"});
+    let grab = NewNotification {
+        event: "Grab",
+        required: &["Grab"],
+        series_id: None,
+        movie_id: Some(movie),
+        library: Some("movies"),
+        ignore_tags: false,
+        warning: false,
+        notice: &notice,
+    };
+    assert_eq!(
+        targets(&pool, grab.clone()).await,
+        [linked],
+        "the movies' copies only"
+    );
+    sqlx::query("INSERT INTO movie_tags (movie_id, tag_id) VALUES ($1, $2)")
+        .bind(movie)
+        .bind(kids)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        targets(&pool, grab).await,
+        [linked, kids_movies],
+        "tags by movie"
+    );
+
+    let health = NewNotification {
+        event: "HealthIssue",
+        required: &["HealthIssue"],
+        series_id: None,
+        movie_id: None,
+        library: None,
+        ignore_tags: true,
+        warning: false,
+        notice: &notice,
+    };
+    assert_eq!(
+        targets(&pool, health).await,
+        [shows, kids_movies],
+        "a linked pair hears health once, through the shows' copy"
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn deliveries_are_leased_retried_and_trimmed(pool: PgPool) {
     let id = connection(&pool, "All", &["Grab"], false, &[]).await;
     let show = series(&pool, "Fargo", &[]).await;
@@ -165,6 +285,8 @@ async fn deliveries_are_leased_retried_and_trimmed(pool: PgPool) {
             event: "Grab",
             required: &["Grab"],
             series_id: Some(show),
+            movie_id: None,
+            library: Some("series"),
             ignore_tags: false,
             warning: false,
             notice: &notice,
@@ -226,6 +348,8 @@ async fn deliveries_are_leased_retried_and_trimmed(pool: PgPool) {
             event: "Grab",
             required: &["Grab"],
             series_id: Some(show),
+            movie_id: None,
+            library: Some("series"),
             ignore_tags: false,
             warning: false,
             notice: &notice,

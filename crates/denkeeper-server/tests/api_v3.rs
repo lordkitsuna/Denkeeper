@@ -13,6 +13,13 @@ mod support;
 // The fake Newznab/Torznab lives with the indexer crate's tests.
 #[path = "../../denkeeper-indexers/tests/support/mod.rs"]
 mod indexer_support;
+// The fake webhook receiver lives with the notification crate's tests.
+#[path = "../../denkeeper-notifications/tests/support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "shared with denkeeper-notifications' tests, which use more of it"
+)]
+mod receiver_support;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -6466,6 +6473,97 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
 }
 
 /// A command as the worker hands it to a handler.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn movie_connections_hear_radarrs_messages(pool: PgPool) {
+    sqlx::query("SELECT setval(pg_get_serial_sequence('movies', 'id'), 89000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let fake = FakeTmdb::start().await;
+    fake.serve(&format!("/movie/{MOVIE}"), movie_details());
+    let app = app(pool.clone(), Some(tmdb_client(&fake)));
+    let movies = tempfile::tempdir().unwrap();
+    let movies_path = movies.path().display().to_string();
+    let root = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movies_path})),
+    )
+    .await;
+    assert_eq!(root.status, StatusCode::CREATED, "{}", root.body);
+
+    // Saving tests it with Radarr's test payload.
+    let receiver = receiver_support::FakeReceiver::start().await;
+    let created = send(
+        &app,
+        "POST",
+        "/api/v3/notification",
+        Some(json!({
+            "name": "Hook",
+            "implementation": "Webhook",
+            "configContract": "WebhookSettings",
+            "onMovieAdded": true,
+            "onMovieDelete": true,
+            "onHealthIssue": true,
+            "tags": [],
+            "fields": [
+                {"name": "url", "value": receiver.url("/hook")},
+                {"name": "method", "value": 1}
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let test = &receiver.received()[0].body;
+    assert_eq!(test["eventType"], "Test");
+    assert_eq!(test["movie"]["title"], "Test Title");
+    assert!(test.get("series").is_none(), "{test}");
+
+    // Adding and deleting a movie: Radarr's payloads, to the movies' copy.
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/movie",
+        Some(
+            json!({"tmdbId": MOVIE, "title": "Possible Heist", "qualityProfileId": 4,
+                    "rootFolderPath": movies_path, "monitored": true,
+                    "addOptions": {"searchForMovie": false}}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let id = added.body["id"].as_i64().unwrap();
+    let deleted = send(&app, "DELETE", &format!("/api/v3/movie/{id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
+    assert_eq!(
+        denkeeper_server::notifications::delivery::deliver_due(&pool)
+            .await
+            .unwrap(),
+        2
+    );
+    let received = receiver.received();
+    let mut bodies: Vec<&Value> = received[1..]
+        .iter()
+        .map(|received| &received.body)
+        .collect();
+    bodies.sort_by_key(|body| body["eventType"].as_str().unwrap_or_default().to_owned());
+    assert_eq!(bodies[0]["eventType"], "MovieAdded", "{}", bodies[0]);
+    assert_eq!(bodies[0]["addMethod"], "manual");
+    assert_eq!(bodies[0]["movie"]["tmdbId"], MOVIE);
+    assert_eq!(bodies[0]["movie"]["title"], "Possible Heist");
+    assert_eq!(bodies[1]["eventType"], "MovieDelete", "{}", bodies[1]);
+    assert_eq!(bodies[1]["deletedFiles"], false);
+    let shows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM notification_deliveries d
+         JOIN connections c ON c.id = d.connection_id WHERE c.library = 'series'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(shows, 0, "the shows' copy hears nothing of movies");
+}
+
 fn command(name: &str, body: Value) -> denkeeper_db::commands::Command {
     use denkeeper_db::commands::{Command, CommandResult, Priority, Status, Trigger};
     Command {

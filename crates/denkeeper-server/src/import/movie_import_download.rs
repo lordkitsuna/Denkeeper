@@ -31,6 +31,8 @@ use crate::import::movie_import_decision::{
 use crate::import::transfer;
 use crate::movie_search::movie_release_search::{LoadedMovie, load_movie};
 use crate::movie_search::movie_specs::flag_names;
+use crate::notifications::notice_builder;
+use denkeeper_notifications::{Event, NoticeDownload, NoticeRelease};
 
 /// Each `importPending` movie download of the client, imported (Radarr's
 /// `CompletedDownloadService.Import` on every poll).
@@ -578,7 +580,9 @@ impl Placement<'_> {
 
     /// One transaction: the replaced file's record goes (history `Upgrade`),
     /// the new file's is added with Radarr's `downloadFolderImported`
-    /// history and the download's file row.
+    /// history and the download's file row, and the import's notices are
+    /// queued (Radarr's `MovieFileImportedEvent`; the replaced file's
+    /// `MovieFileDeletedEvent` goes with its history; D166).
     async fn record(
         &self,
         pool: &PgPool,
@@ -597,6 +601,7 @@ impl Placement<'_> {
         let revision = decision.quality.revision;
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
+        let mut replaced = None;
         if let Some(old) = old
             && movies::delete_movie_files(&mut *transaction, &[old.id]).await? > 0
         {
@@ -607,6 +612,7 @@ impl Placement<'_> {
                 "Upgrade",
             )
             .await?;
+            replaced = Some(old);
         }
         let file_id = NewMovieFile {
             movie_id: movie.id,
@@ -686,6 +692,58 @@ impl Placement<'_> {
             )
             .await?;
         }
+        let mut notice =
+            notice_builder::movie_notice(&mut transaction, Event::Download, movie.id).await?;
+        let mut file = notice_builder::movie_notice_file(
+            &movie.path,
+            &MovieFileRow {
+                id: file_id,
+                movie_id: movie.id,
+                relative_path: relative_path.to_owned(),
+                size: decision.file.size,
+                date_added: chrono::Utc::now(),
+                scene_name: decision.scene_name.clone(),
+                release_group: decision.release_group.clone(),
+                edition: decision.edition.clone(),
+                original_file_path: None,
+                indexer_flags: decision.indexer_flags,
+                quality_id: decision.quality.quality.id,
+                revision_version: i16::try_from(revision.version).unwrap_or(1),
+                revision_real: i16::try_from(revision.real).unwrap_or(0),
+                revision_is_repack: revision.is_repack,
+                languages: decision.languages.clone(),
+                media_info: None,
+            },
+        );
+        file.source_path = Some(decision.file.path.to_string_lossy().into_owned());
+        file.custom_formats = decision
+            .custom_formats
+            .iter()
+            .map(|(_, name)| name.clone())
+            .collect();
+        file.custom_format_score = decision.format_score;
+        notice.file = Some(file);
+        notice.replaced_files = replaced
+            .iter()
+            .map(|old| notice_builder::movie_notice_file(&movie.path, old))
+            .collect();
+        if let Some(tracked) = self.tracked {
+            notice.release = Some(NoticeRelease {
+                title: tracked.view.title.clone(),
+                indexer: tracked.indexer.clone(),
+                size: tracked.view.total_size,
+                ..NoticeRelease::default()
+            });
+            notice.download = Some(NoticeDownload {
+                client: Some(tracked.download_client_name.clone()),
+                client_type: self
+                    .client
+                    .as_ref()
+                    .map(|(implementation, _)| implementation.clone()),
+                download_id: Some(tracked.view.download_id.clone()),
+            });
+        }
+        notice_builder::queue(&mut transaction, &notice).await?;
         transaction.commit().await?;
         Ok(file_id)
     }

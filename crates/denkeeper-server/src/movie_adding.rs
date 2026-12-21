@@ -130,6 +130,21 @@ pub async fn add_movie(
         Err(error) => return Err(error.into()),
     };
     movies::update_movie_metadata(&mut transaction, id, &new.metadata).await?;
+    // Radarr's `MovieAddedEvent` (D166), with `AddMovieOptions.AddMethod`.
+    let mut notice = crate::notifications::notice_builder::movie_notice(
+        &mut transaction,
+        denkeeper_notifications::Event::MovieAdded,
+        id,
+    )
+    .await?;
+    notice.add_method = Some(
+        new.add_options
+            .as_ref()
+            .and_then(|options| options["addMethod"].as_str())
+            .unwrap_or("manual")
+            .to_owned(),
+    );
+    crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
     refresh.body = json!({"movieIds": [id], "isNewMovie": true});
     commands::push_in(&mut transaction, &refresh).await?;
     transaction.commit().await?;

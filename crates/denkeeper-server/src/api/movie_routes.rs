@@ -738,8 +738,9 @@ pub async fn delete(
 
 /// Deletes a movie, its covers, and with `delete_files` its folder (in
 /// the background); with `exclude`, Radarr's `MoviesDeletedEvent`
-/// handler excludes it, in the same transaction (D159). `false` when
-/// there is no such movie.
+/// handler excludes it, in the same transaction (D159), as its notice is
+/// queued (D166; before the row goes, for its tags). `false` when there
+/// is no such movie.
 pub(crate) async fn remove_movie(
     pool: &PgPool,
     id: i32,
@@ -757,6 +758,20 @@ pub(crate) async fn remove_movie(
         )
         .await?;
     }
+    let mut notice = crate::notifications::notice_builder::movie_notice(
+        &mut transaction,
+        denkeeper_notifications::Event::MovieDelete,
+        id,
+    )
+    .await?;
+    notice.deleted_files = delete_files;
+    if delete_files {
+        notice.movie_folder_size = movies::movie_files(&mut *transaction, Some(&[id]), None)
+            .await?
+            .first()
+            .map(|file| file.size);
+    }
+    crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
     if !movies::delete_movie_in(&mut transaction, id).await? {
         return Ok(false);
     }
