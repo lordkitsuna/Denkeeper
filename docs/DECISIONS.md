@@ -4481,4 +4481,20 @@ owner's choices:
   group, so upstream's sub group and release hash steps never fire and
   are left out. `ParsedTrackInfo` holds only what the name parser
   fills; the tag fields come with the import.
+- **Music release matching (19e3)**: `denkeeper-matching::find_music`
+  is Lidarr's `ParsingService` over identities the caller loads, as
+  movies' (D128): the searched artist when the names clean alike, then
+  the one artist with the clean name (several is an error, upstream's
+  `MultipleArtistsFoundException`), then its fuzzy scoring functions;
+  albums by a discography's years, the searched album named exactly
+  (its year deciding between namesakes), the one album with the clean
+  title whose year fits, then fuzzy title scores with the year's bonus
+  or penalty. Upstream's own quirks are kept where they decide results
+  (the year-scored list's gap compares against the unfiltered entry
+  before it). `fuzzy` holds `LevenshteinDistance`, `FuzzyMatch` and
+  Bitap's `FuzzyContains` over UTF-16 code units, as .NET's strings;
+  Bitap's `BigInteger`s are bit sets of the pattern's width, since
+  every step only shifts left or combines bits in place. Upstream mocks
+  the services in its parsing service fixtures; the port runs them on
+  small libraries holding what the mocks returned.
 

@@ -2466,3 +2466,17 @@ Lidarr's `ParserFixture`, `YearParsingFixture`,
 methods by hand; unit tests for the year confidence, acronyms and the
 escaping.
 
+## 2026-12-21: 19e3, matching a music release
+D177. `denkeeper-matching::find_music`: Lidarr's `ParsingService`
+(`GetArtist`, `Map`, `GetAlbums`, `FindAlbumInSearchCriteria`), the
+artist service's `FindByName`, `FindByNameInexact` and `GetCandidates`,
+the album service's `FindByTitle`, `FindByTitleAndYear`, their inexact
+forms and `GetCandidates`, and `AlbumYearMatcher`;
+`denkeeper-matching::fuzzy`: `LevenshteinDistance`,
+`LevenshteinDistanceClean`, `FuzzyMatch`, `FuzzyFind` and
+`FuzzyContains`. Tests (`tests/music_matching.rs`): Lidarr's
+`LevenshteinDistanceFixture`, `FuzzyContainsFixture`,
+`FindByNameInexactFixture`, `AlbumServiceFixture`,
+`AlbumServiceYearMatchingFixture`, `AlbumYearMatcherFixture`,
+`GetArtistFixture`, `GetAlbumsFixture` and `GetAlbumsWithYearFixture`.
+

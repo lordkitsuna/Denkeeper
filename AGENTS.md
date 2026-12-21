@@ -478,6 +478,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `FindByTitle`; D128).
   - `tests/matching.rs`: scenarios on small fictional libraries;
     `tests/movie_matching.rs`: Radarr's movie matching fixtures.
+  - `src/find_music.rs`: Lidarr's parsing service (`GetArtist`, `Map`,
+    `GetAlbums`), its artist and album finders and `AlbumYearMatcher`
+    (D177); `src/fuzzy.rs`: Levenshtein, `FuzzyMatch` and Bitap's
+    `FuzzyContains`; `tests/music_matching.rs`: their fixtures.
 - `crates/denkeeper-profiles/`: quality definitions and profiles (D24):
   `src/quality_definition.rs` (upstream's defaults), `src/quality_profile.rs`
   (model, index, comparer, default profiles; jsonb shape),
