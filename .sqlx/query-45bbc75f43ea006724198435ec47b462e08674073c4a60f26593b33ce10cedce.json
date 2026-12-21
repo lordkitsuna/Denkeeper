@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE artist_metadata SET foreign_artist_id = $2, name = $3, sort_name = $4,\n            disambiguation = $5, artist_type = $6, status = $7, aliases = $8, genres = $9,\n            links = $10, rating = $11, rating_votes = $12\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "Jsonb",
+        "Float4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "45bbc75f43ea006724198435ec47b462e08674073c4a60f26593b33ce10cedce"
+}

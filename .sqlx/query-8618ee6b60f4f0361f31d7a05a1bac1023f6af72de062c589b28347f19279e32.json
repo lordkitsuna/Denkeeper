@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE album_releases SET monitored = false WHERE album_id = $1 AND monitored",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8618ee6b60f4f0361f31d7a05a1bac1023f6af72de062c589b28347f19279e32"
+}

@@ -104,7 +104,8 @@ impl MusicBrainzClient {
         .await
     }
 
-    /// One page of the release groups an artist is credited on.
+    /// One page of the release groups an artist is credited on, with
+    /// their credits.
     pub async fn release_groups(
         &self,
         artist_mbid: &str,
@@ -115,7 +116,12 @@ impl MusicBrainzClient {
         let offset = offset.to_string();
         self.get(
             "/release-group",
-            &[("artist", &artist), ("limit", &limit), ("offset", &offset)],
+            &[
+                ("artist", &artist),
+                ("inc", "artist-credits"),
+                ("limit", &limit),
+                ("offset", &offset),
+            ],
         )
         .await
     }

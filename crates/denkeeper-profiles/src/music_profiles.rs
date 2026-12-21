@@ -504,6 +504,17 @@ pub struct MetadataDefaultProfile {
     pub release_statuses: Vec<MetadataItem>,
 }
 
+/// The names of the kinds `items` allows, in `kinds`' order; ids
+/// `kinds` doesn't know are left out.
+#[must_use]
+pub fn allowed_names(items: &[MetadataItem], kinds: &[AlbumKind]) -> Vec<String> {
+    kinds
+        .iter()
+        .filter(|kind| items.iter().any(|item| item.id == kind.id && item.allowed))
+        .map(|kind| kind.name.to_owned())
+        .collect()
+}
+
 /// The name of the profile that gets no albums (upstream's
 /// `NONE_PROFILE_NAME`), reserved.
 pub const NONE_PROFILE_NAME: &str = "None";
@@ -624,5 +635,10 @@ mod tests {
         let none = &profiles[1];
         assert_eq!(none.name, "None");
         assert!(none.primary_album_types.iter().all(|item| !item.allowed));
+        assert_eq!(
+            allowed_names(&standard.secondary_album_types, &SECONDARY_ALBUM_TYPES),
+            ["Studio"]
+        );
+        assert!(allowed_names(&none.release_statuses, &RELEASE_STATUSES).is_empty());
     }
 }

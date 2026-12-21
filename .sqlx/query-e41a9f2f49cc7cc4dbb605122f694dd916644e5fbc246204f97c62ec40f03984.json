@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM albums WHERE artist_metadata_id = $1 AND NOT (foreign_album_id = ANY($2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e41a9f2f49cc7cc4dbb605122f694dd916644e5fbc246204f97c62ec40f03984"
+}

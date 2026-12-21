@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tracks SET artist_metadata_id = $1 WHERE artist_metadata_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c350a3b1bca0a838ffeba012cfb4147d64d24503a370f1f836980ea4d723c207"
+}

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH added AS (\n            INSERT INTO artist_metadata (foreign_artist_id, name, sort_name, disambiguation)\n            VALUES ($1, $2, $3, $4)\n            ON CONFLICT (foreign_artist_id) DO NOTHING\n            RETURNING id\n        )\n        SELECT id AS \"id!\" FROM added\n        UNION ALL\n        SELECT id FROM artist_metadata WHERE foreign_artist_id = $1\n        LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "377fc83a168764862701cf5ef7eb5ece28fed7dbadb0f18c624ffba218c76912"
+}

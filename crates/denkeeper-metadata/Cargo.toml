@@ -24,6 +24,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 denkeeper-db = { version = "0.1.0", path = "../denkeeper-db" }
 denkeeper-parser = { version = "0.1.0", path = "../denkeeper-parser" }
+denkeeper-profiles = { version = "0.1.0", path = "../denkeeper-profiles" }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["time", "sync"] }
 tracing = "0.1.44"

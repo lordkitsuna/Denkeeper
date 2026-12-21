@@ -1197,8 +1197,9 @@ naming, profiles, lists). Each part is its own commit, in this order:
     artist with its wanted albums, releases and tracks, and artist
     search, as Lidarr's `SkyHookProxy` maps them (release groups to
     albums, releases to tracks).
-  - 19b3b: the music tables (artists and their metadata, albums, album
-    releases with media, tracks); artist refresh into them and lookup.
+  - 19b3b (D177): the music tables (artists and their metadata, albums,
+    album releases with media, tracks); artist refresh into them
+    (Lidarr's refresh services; lookup comes with the API in 19b4).
   - 19b4: the first `/api/v1` routes: `system/status` (`appName`
     "Lidarr"), `artist` (list, get, lookup, add, edit, delete), `album`
     (list, get, monitor), `search`, `rootfolder`, `tag`,

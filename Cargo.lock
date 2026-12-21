@@ -580,6 +580,7 @@ dependencies = [
  "denkeeper-db",
  "denkeeper-http",
  "denkeeper-parser",
+ "denkeeper-profiles",
  "reqwest",
  "rustls",
  "serde",

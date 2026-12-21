@@ -1,0 +1,521 @@
+//! Artists, their metadata, albums, releases and tracks (D177), as
+//! Lidarr keeps them: metadata is its own row, shared by the library's
+//! artist and every track crediting it; albums and tracks point at
+//! metadata. A refresh writes through these in one transaction.
+
+use chrono::{DateTime, NaiveDate, Utc};
+use sqlx::{PgConnection, PgPool};
+
+/// What MusicBrainz says of an artist (Lidarr's `ArtistMetadata`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArtistMetadataInput {
+    pub foreign_artist_id: String,
+    pub name: String,
+    pub sort_name: String,
+    pub disambiguation: String,
+    pub artist_type: Option<String>,
+    /// `continuing` or `ended`.
+    pub status: String,
+    pub aliases: Vec<String>,
+    pub genres: Vec<String>,
+    /// API v1's `Links`: `[{url, name}]`.
+    pub links: serde_json::Value,
+    pub rating: Option<f32>,
+    pub rating_votes: i32,
+}
+
+/// An artist to add: its metadata and the user's choices.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewArtist {
+    pub metadata: ArtistMetadataInput,
+    pub clean_name: String,
+    pub sort_name: String,
+    pub path: String,
+    pub monitored: bool,
+    /// `all`, `none` or `new`.
+    pub monitor_new_items: String,
+    pub quality_profile_id: i32,
+    pub metadata_profile_id: i32,
+    pub tags: Vec<i32>,
+    /// Lidarr's `AddArtistOptions`, kept until the first search.
+    pub add_options: Option<serde_json::Value>,
+}
+
+/// What a refresh needs of a library artist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtistForRefresh {
+    pub id: i32,
+    pub artist_metadata_id: i32,
+    pub foreign_artist_id: String,
+    pub name: String,
+    pub monitor_new_items: String,
+    pub metadata_profile_id: i32,
+}
+
+/// An album as stored, as a refresh compares it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredAlbum {
+    pub id: i32,
+    pub foreign_album_id: String,
+    pub monitored: bool,
+    pub release_date: Option<NaiveDate>,
+}
+
+/// An album (a release group) from MusicBrainz with its releases.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlbumInput {
+    pub foreign_album_id: String,
+    pub title: String,
+    pub clean_title: String,
+    pub disambiguation: String,
+    pub release_date: Option<NaiveDate>,
+    pub album_type: String,
+    pub secondary_types: Vec<String>,
+    pub releases: Vec<ReleaseInput>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReleaseInput {
+    pub foreign_release_id: String,
+    pub title: String,
+    pub status: String,
+    /// Milliseconds.
+    pub duration: i64,
+    pub labels: Vec<String>,
+    pub countries: Vec<String>,
+    pub disambiguation: String,
+    pub release_date: Option<NaiveDate>,
+    /// API v1's `MediumResource`s: `[{mediumNumber, mediumName, mediumFormat}]`.
+    pub media: serde_json::Value,
+    /// MusicBrainz's choice for a new release (the most tracks); a stored
+    /// release keeps its own.
+    pub monitored: bool,
+    pub tracks: Vec<TrackInput>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackInput {
+    pub foreign_track_id: String,
+    pub foreign_recording_id: String,
+    pub artist_metadata_id: i32,
+    pub track_number: String,
+    pub absolute_track_number: i32,
+    pub title: String,
+    /// Milliseconds.
+    pub duration: i64,
+    pub medium_number: i32,
+}
+
+/// Adds or updates the metadata row for `metadata.foreign_artist_id`.
+pub async fn upsert_artist_metadata(
+    connection: &mut PgConnection,
+    metadata: &ArtistMetadataInput,
+) -> Result<i32, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        INSERT INTO artist_metadata (foreign_artist_id, name, sort_name, disambiguation,
+            artist_type, status, aliases, genres, links, rating, rating_votes)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        ON CONFLICT (foreign_artist_id) DO UPDATE SET
+            name = EXCLUDED.name, sort_name = EXCLUDED.sort_name,
+            disambiguation = EXCLUDED.disambiguation, artist_type = EXCLUDED.artist_type,
+            status = EXCLUDED.status, aliases = EXCLUDED.aliases, genres = EXCLUDED.genres,
+            links = EXCLUDED.links, rating = EXCLUDED.rating,
+            rating_votes = EXCLUDED.rating_votes
+        RETURNING id
+        "#,
+        metadata.foreign_artist_id,
+        metadata.name,
+        metadata.sort_name,
+        metadata.disambiguation,
+        metadata.artist_type,
+        metadata.status,
+        &metadata.aliases,
+        &metadata.genres,
+        metadata.links,
+        metadata.rating,
+        metadata.rating_votes,
+    )
+    .fetch_one(connection)
+    .await
+}
+
+/// A track artist's metadata: added when unknown, left alone otherwise
+/// (a credit tells less than the artist's own refresh).
+pub async fn note_credited_artist(
+    connection: &mut PgConnection,
+    metadata: &ArtistMetadataInput,
+) -> Result<i32, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        WITH added AS (
+            INSERT INTO artist_metadata (foreign_artist_id, name, sort_name, disambiguation)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (foreign_artist_id) DO NOTHING
+            RETURNING id
+        )
+        SELECT id AS "id!" FROM added
+        UNION ALL
+        SELECT id FROM artist_metadata WHERE foreign_artist_id = $1
+        LIMIT 1
+        "#,
+        metadata.foreign_artist_id,
+        metadata.name,
+        metadata.sort_name,
+        metadata.disambiguation,
+    )
+    .fetch_one(connection)
+    .await
+}
+
+/// The artist's metadata row brought up to date. When MusicBrainz
+/// answered with another id (it merged the artist into another), the
+/// row takes the new id; a metadata row already holding it (a track
+/// artist's) gives its albums and tracks to this one and goes. When
+/// that row is another library artist's, the delete fails: two library
+/// artists MusicBrainz merged are for the user to resolve.
+pub async fn update_artist_metadata(
+    connection: &mut PgConnection,
+    metadata_id: i32,
+    metadata: &ArtistMetadataInput,
+) -> Result<(), sqlx::Error> {
+    let other = sqlx::query_scalar!(
+        "SELECT id FROM artist_metadata WHERE foreign_artist_id = $1 AND id <> $2",
+        metadata.foreign_artist_id,
+        metadata_id
+    )
+    .fetch_optional(&mut *connection)
+    .await?;
+    if let Some(other) = other {
+        sqlx::query!(
+            "UPDATE albums SET artist_metadata_id = $1 WHERE artist_metadata_id = $2",
+            metadata_id,
+            other
+        )
+        .execute(&mut *connection)
+        .await?;
+        sqlx::query!(
+            "UPDATE tracks SET artist_metadata_id = $1 WHERE artist_metadata_id = $2",
+            metadata_id,
+            other
+        )
+        .execute(&mut *connection)
+        .await?;
+        sqlx::query!("DELETE FROM artist_metadata WHERE id = $1", other)
+            .execute(&mut *connection)
+            .await?;
+    }
+    sqlx::query!(
+        r#"
+        UPDATE artist_metadata SET foreign_artist_id = $2, name = $3, sort_name = $4,
+            disambiguation = $5, artist_type = $6, status = $7, aliases = $8, genres = $9,
+            links = $10, rating = $11, rating_votes = $12
+        WHERE id = $1
+        "#,
+        metadata_id,
+        metadata.foreign_artist_id,
+        metadata.name,
+        metadata.sort_name,
+        metadata.disambiguation,
+        metadata.artist_type,
+        metadata.status,
+        &metadata.aliases,
+        &metadata.genres,
+        metadata.links,
+        metadata.rating,
+        metadata.rating_votes,
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// Adds an artist with its metadata and tags; its albums come with the
+/// first refresh.
+///
+/// # Errors
+/// A path or metadata already in the library breaks a unique rule.
+pub async fn add_artist(pool: &PgPool, artist: &NewArtist) -> Result<i32, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let metadata_id = upsert_artist_metadata(&mut transaction, &artist.metadata).await?;
+    let id = sqlx::query_scalar!(
+        r#"
+        INSERT INTO artists (artist_metadata_id, clean_name, sort_name, path, monitored,
+            monitor_new_items, quality_profile_id, metadata_profile_id, add_options)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        RETURNING id
+        "#,
+        metadata_id,
+        artist.clean_name,
+        artist.sort_name,
+        artist.path,
+        artist.monitored,
+        artist.monitor_new_items,
+        artist.quality_profile_id,
+        artist.metadata_profile_id,
+        artist.add_options,
+    )
+    .fetch_one(&mut *transaction)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO artist_tags (artist_id, tag_id) SELECT $1, tag FROM unnest($2::int4[]) AS tag
+         ON CONFLICT DO NOTHING",
+        id,
+        &artist.tags
+    )
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(id)
+}
+
+pub async fn artist_for_refresh(
+    pool: &PgPool,
+    artist_id: i32,
+) -> Result<Option<ArtistForRefresh>, sqlx::Error> {
+    sqlx::query_as!(
+        ArtistForRefresh,
+        r#"
+        SELECT a.id, a.artist_metadata_id, m.foreign_artist_id, m.name, a.monitor_new_items,
+               a.metadata_profile_id
+        FROM artists a JOIN artist_metadata m ON m.id = a.artist_metadata_id
+        WHERE a.id = $1
+        "#,
+        artist_id
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// The albums credited to an artist's metadata.
+pub async fn stored_albums(
+    connection: &mut PgConnection,
+    artist_metadata_id: i32,
+) -> Result<Vec<StoredAlbum>, sqlx::Error> {
+    sqlx::query_as!(
+        StoredAlbum,
+        "SELECT id, foreign_album_id, monitored, release_date FROM albums
+         WHERE artist_metadata_id = $1 ORDER BY id",
+        artist_metadata_id
+    )
+    .fetch_all(connection)
+    .await
+}
+
+/// Removes an artist's albums MusicBrainz no longer lists for it (with
+/// their releases and tracks; Lidarr keeps only those with files or
+/// added by hand, which come later).
+pub async fn delete_albums_except(
+    connection: &mut PgConnection,
+    artist_metadata_id: i32,
+    keep: &[String],
+) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query!(
+        "DELETE FROM albums WHERE artist_metadata_id = $1 AND NOT (foreign_album_id = ANY($2))",
+        artist_metadata_id,
+        keep
+    )
+    .execute(connection)
+    .await?
+    .rows_affected())
+}
+
+/// Adds or updates an album, then its releases and their tracks.
+/// `monitored_if_new` applies only to a new album; a stored one keeps
+/// its flag. One release ends up monitored (Lidarr's
+/// `MonitorSingleRelease`): of the monitored ones (the stored ones'
+/// flags, MusicBrainz's choice for new ones; all when none is) the one
+/// with most tracks, the first of equals.
+pub async fn write_album(
+    connection: &mut PgConnection,
+    artist_metadata_id: i32,
+    album: &AlbumInput,
+    monitored_if_new: bool,
+    now: DateTime<Utc>,
+) -> Result<i32, sqlx::Error> {
+    let album_id = sqlx::query_scalar!(
+        r#"
+        INSERT INTO albums (artist_metadata_id, foreign_album_id, title, clean_title,
+            disambiguation, release_date, album_type, secondary_types, monitored, added,
+            last_info_sync)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+        ON CONFLICT (foreign_album_id) DO UPDATE SET
+            artist_metadata_id = EXCLUDED.artist_metadata_id, title = EXCLUDED.title,
+            clean_title = EXCLUDED.clean_title, disambiguation = EXCLUDED.disambiguation,
+            release_date = EXCLUDED.release_date, album_type = EXCLUDED.album_type,
+            secondary_types = EXCLUDED.secondary_types, last_info_sync = EXCLUDED.last_info_sync
+        RETURNING id
+        "#,
+        artist_metadata_id,
+        album.foreign_album_id,
+        album.title,
+        album.clean_title,
+        album.disambiguation,
+        album.release_date,
+        album.album_type,
+        &album.secondary_types,
+        monitored_if_new,
+        now,
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+
+    let keep: Vec<String> = album
+        .releases
+        .iter()
+        .map(|release| release.foreign_release_id.clone())
+        .collect();
+    sqlx::query!(
+        "DELETE FROM album_releases WHERE album_id = $1 AND NOT (foreign_release_id = ANY($2))",
+        album_id,
+        &keep
+    )
+    .execute(&mut *connection)
+    .await?;
+    let stored: Vec<(String, bool)> = sqlx::query!(
+        "SELECT foreign_release_id, monitored FROM album_releases WHERE album_id = $1",
+        album_id
+    )
+    .fetch_all(&mut *connection)
+    .await?
+    .into_iter()
+    .map(|row| (row.foreign_release_id, row.monitored))
+    .collect();
+    // Upstream's order: monitored ones first considered, most tracks wins.
+    let flags: Vec<bool> = album
+        .releases
+        .iter()
+        .map(|release| {
+            stored
+                .iter()
+                .find(|(id, _)| *id == release.foreign_release_id)
+                .map_or(release.monitored, |(_, monitored)| *monitored)
+        })
+        .collect();
+    let any_monitored = flags.iter().any(|flag| *flag);
+    let chosen = album
+        .releases
+        .iter()
+        .zip(&flags)
+        .enumerate()
+        .filter(|(_, (_, flag))| **flag || !any_monitored)
+        .fold(
+            None,
+            |best: Option<(usize, usize)>, (at, (release, _))| match best {
+                Some((_, count)) if count >= release.tracks.len() => best,
+                _ => Some((at, release.tracks.len())),
+            },
+        )
+        .map(|(at, _)| at);
+    sqlx::query!(
+        "UPDATE album_releases SET monitored = false WHERE album_id = $1 AND monitored",
+        album_id
+    )
+    .execute(&mut *connection)
+    .await?;
+    for (at, release) in album.releases.iter().enumerate() {
+        write_release(connection, album_id, release, chosen == Some(at)).await?;
+    }
+    Ok(album_id)
+}
+
+async fn write_release(
+    connection: &mut PgConnection,
+    album_id: i32,
+    release: &ReleaseInput,
+    monitored: bool,
+) -> Result<(), sqlx::Error> {
+    let track_count = i32::try_from(release.tracks.len()).unwrap_or(i32::MAX);
+    let release_id = sqlx::query_scalar!(
+        r#"
+        INSERT INTO album_releases (album_id, foreign_release_id, title, status, duration,
+            labels, countries, disambiguation, release_date, media, track_count, monitored)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        ON CONFLICT (foreign_release_id) DO UPDATE SET
+            album_id = EXCLUDED.album_id, title = EXCLUDED.title, status = EXCLUDED.status,
+            duration = EXCLUDED.duration, labels = EXCLUDED.labels,
+            countries = EXCLUDED.countries, disambiguation = EXCLUDED.disambiguation,
+            release_date = EXCLUDED.release_date, media = EXCLUDED.media,
+            track_count = EXCLUDED.track_count, monitored = EXCLUDED.monitored
+        RETURNING id
+        "#,
+        album_id,
+        release.foreign_release_id,
+        release.title,
+        release.status,
+        release.duration,
+        &release.labels,
+        &release.countries,
+        release.disambiguation,
+        release.release_date,
+        release.media,
+        track_count,
+        monitored,
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+
+    let tracks = &release.tracks;
+    let ids: Vec<String> = tracks.iter().map(|t| t.foreign_track_id.clone()).collect();
+    sqlx::query!(
+        "DELETE FROM tracks WHERE album_release_id = $1 AND NOT (foreign_track_id = ANY($2))",
+        release_id,
+        &ids
+    )
+    .execute(&mut *connection)
+    .await?;
+    let recordings: Vec<String> = tracks
+        .iter()
+        .map(|t| t.foreign_recording_id.clone())
+        .collect();
+    let artists: Vec<i32> = tracks.iter().map(|t| t.artist_metadata_id).collect();
+    let numbers: Vec<String> = tracks.iter().map(|t| t.track_number.clone()).collect();
+    let absolute: Vec<i32> = tracks.iter().map(|t| t.absolute_track_number).collect();
+    let titles: Vec<String> = tracks.iter().map(|t| t.title.clone()).collect();
+    let durations: Vec<i64> = tracks.iter().map(|t| t.duration).collect();
+    let media: Vec<i32> = tracks.iter().map(|t| t.medium_number).collect();
+    sqlx::query!(
+        r#"
+        INSERT INTO tracks (album_release_id, foreign_track_id, foreign_recording_id,
+            artist_metadata_id, track_number, absolute_track_number, title, duration,
+            medium_number)
+        SELECT $1, * FROM unnest($2::text[], $3::text[], $4::int4[], $5::text[], $6::int4[],
+                                 $7::text[], $8::int8[], $9::int4[])
+        ON CONFLICT (foreign_track_id) DO UPDATE SET
+            album_release_id = EXCLUDED.album_release_id,
+            foreign_recording_id = EXCLUDED.foreign_recording_id,
+            artist_metadata_id = EXCLUDED.artist_metadata_id,
+            track_number = EXCLUDED.track_number,
+            absolute_track_number = EXCLUDED.absolute_track_number, title = EXCLUDED.title,
+            duration = EXCLUDED.duration, medium_number = EXCLUDED.medium_number
+        "#,
+        release_id,
+        &ids,
+        &recordings,
+        &artists,
+        &numbers,
+        &absolute,
+        &titles,
+        &durations,
+        &media,
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// Marks the artist refreshed.
+pub async fn finish_artist_refresh(
+    connection: &mut PgConnection,
+    artist_id: i32,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE artists SET last_info_sync = $2 WHERE id = $1",
+        artist_id,
+        now
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}

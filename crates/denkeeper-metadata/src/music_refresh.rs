@@ -1,0 +1,277 @@
+//! Refreshing a library artist from MusicBrainz (D177), as upstream
+//! Lidarr's `RefreshArtistService`, `RefreshAlbumService` and
+//! `RefreshAlbumReleaseService` do it: everything is fetched first, then
+//! written in one transaction. Albums MusicBrainz no longer lists for
+//! the artist go; new ones are monitored by the artist's "monitor new
+//! items" rule (`MonitorNewAlbumService`); stored albums and releases
+//! keep their monitoring. Ported from Lidarr (GPLv3, Copyright Team
+//! Lidarr).
+
+use chrono::{NaiveDate, Utc};
+use denkeeper_db::music::{
+    self, AlbumInput, ArtistMetadataInput, ReleaseInput, StoredAlbum, TrackInput,
+};
+use denkeeper_db::sqlx::{self, PgPool};
+use denkeeper_parser::music_title::clean_artist_name;
+use denkeeper_profiles::music_profiles::{
+    PRIMARY_ALBUM_TYPES, RELEASE_STATUSES, SECONDARY_ALBUM_TYPES, allowed_names,
+};
+use serde_json::json;
+
+use crate::music_metadata::{AlbumFilter, MusicAlbum, MusicArtist, artist_details};
+use crate::musicbrainz::mb_client::{MusicBrainzClient, MusicBrainzError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ArtistRefreshError {
+    #[error("no artist {0}")]
+    MissingArtist(i32),
+    #[error("artist {0}'s metadata profile is missing")]
+    MissingProfile(i32),
+    #[error(transparent)]
+    MusicBrainz(#[from] MusicBrainzError),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// What a refresh changed, for the log and the command's message.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ArtistRefreshReport {
+    pub albums_added: usize,
+    pub albums_updated: usize,
+    pub albums_removed: u64,
+}
+
+/// The metadata row's fields from MusicBrainz's artist.
+#[must_use]
+pub fn metadata_input(artist: &MusicArtist) -> ArtistMetadataInput {
+    ArtistMetadataInput {
+        foreign_artist_id: artist.foreign_artist_id.clone(),
+        name: artist.name.clone(),
+        sort_name: artist.sort_name.clone(),
+        disambiguation: artist.disambiguation.clone(),
+        artist_type: artist.artist_type.clone(),
+        status: if artist.ended { "ended" } else { "continuing" }.to_owned(),
+        aliases: artist.aliases.clone(),
+        genres: artist.genres.clone(),
+        links: artist
+            .links
+            .iter()
+            .map(|(name, url)| json!({"url": url, "name": name}))
+            .collect(),
+        rating: artist.rating.map(average_as_real),
+        rating_votes: artist.rating_votes,
+    }
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "a 0 to 5 average fits a real"
+)]
+fn average_as_real(average: f64) -> f32 {
+    average as f32
+}
+
+/// Upstream's `MonitorNewAlbumService.ShouldMonitorNewAlbum`: `all`
+/// monitors every new album, `none` none, `new` those released on or
+/// after the newest dated album already there (undated ones only when
+/// none is dated).
+#[must_use]
+pub fn should_monitor_new_album(
+    release_date: Option<NaiveDate>,
+    existing: &[StoredAlbum],
+    monitor_new_items: &str,
+) -> bool {
+    match monitor_new_items {
+        "all" => true,
+        "new" => {
+            let newest = existing.iter().filter_map(|album| album.release_date).max();
+            match (release_date, newest) {
+                (_, None) => true,
+                (None, Some(_)) => false,
+                (Some(date), Some(newest)) => date >= newest,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Refreshes one library artist: its metadata, then its albums with their
+/// releases and tracks, filtered by its metadata profile.
+///
+/// # Errors
+/// A missing artist or profile, MusicBrainz's failure (nothing is
+/// written then) or the database's.
+pub async fn refresh_artist(
+    pool: &PgPool,
+    client: &MusicBrainzClient,
+    artist_id: i32,
+) -> Result<ArtistRefreshReport, ArtistRefreshError> {
+    let artist = music::artist_for_refresh(pool, artist_id)
+        .await?
+        .ok_or(ArtistRefreshError::MissingArtist(artist_id))?;
+    let profile = music::music_metadata_profiles(pool)
+        .await?
+        .into_iter()
+        .find(|profile| profile.id == artist.metadata_profile_id)
+        .ok_or(ArtistRefreshError::MissingProfile(artist_id))?;
+    let filter = AlbumFilter {
+        primary_types: allowed_names(&profile.primary_album_types, &PRIMARY_ALBUM_TYPES),
+        secondary_types: allowed_names(&profile.secondary_album_types, &SECONDARY_ALBUM_TYPES),
+        release_statuses: allowed_names(&profile.release_statuses, &RELEASE_STATUSES),
+    };
+    let details = artist_details(client, &artist.foreign_artist_id, &filter).await?;
+
+    let now = Utc::now();
+    let mut transaction = pool.begin().await?;
+    music::update_artist_metadata(
+        &mut transaction,
+        artist.artist_metadata_id,
+        &metadata_input(&details.artist),
+    )
+    .await?;
+    let mut metadata_ids = vec![(
+        details.artist.foreign_artist_id.clone(),
+        artist.artist_metadata_id,
+    )];
+    for credited in &details.credited {
+        let id = music::note_credited_artist(&mut transaction, &metadata_input(credited)).await?;
+        metadata_ids.push((credited.foreign_artist_id.clone(), id));
+    }
+    let keep: Vec<String> = details
+        .albums
+        .iter()
+        .map(|album| album.foreign_album_id.clone())
+        .collect();
+    let albums_removed =
+        music::delete_albums_except(&mut transaction, artist.artist_metadata_id, &keep).await?;
+    // Upstream counts every stored album still listed as "existing".
+    let existing = music::stored_albums(&mut transaction, artist.artist_metadata_id).await?;
+    let mut report = ArtistRefreshReport {
+        albums_removed,
+        ..ArtistRefreshReport::default()
+    };
+    for album in &details.albums {
+        let is_new = !existing
+            .iter()
+            .any(|stored| stored.foreign_album_id == album.foreign_album_id);
+        let monitored = is_new
+            && should_monitor_new_album(album.release_date, &existing, &artist.monitor_new_items);
+        let input = album_input(album, &metadata_ids, artist.artist_metadata_id);
+        music::write_album(
+            &mut transaction,
+            artist.artist_metadata_id,
+            &input,
+            monitored,
+            now,
+        )
+        .await?;
+        if is_new {
+            report.albums_added += 1;
+        } else {
+            report.albums_updated += 1;
+        }
+    }
+    music::finish_artist_refresh(&mut transaction, artist_id, now).await?;
+    transaction.commit().await?;
+    tracing::info!(
+        artist_id,
+        name = %details.artist.name,
+        added = report.albums_added,
+        updated = report.albums_updated,
+        removed = report.albums_removed,
+        "artist refreshed"
+    );
+    Ok(report)
+}
+
+/// An album with its releases and tracks, track artists as metadata ids
+/// (the artist's own when a credit is unknown).
+fn album_input(album: &MusicAlbum, metadata_ids: &[(String, i32)], artist: i32) -> AlbumInput {
+    let metadata_id = |foreign: &str| {
+        metadata_ids
+            .iter()
+            .find(|(id, _)| id == foreign)
+            .map_or(artist, |(_, id)| *id)
+    };
+    AlbumInput {
+        foreign_album_id: album.foreign_album_id.clone(),
+        title: album.title.clone(),
+        clean_title: clean_artist_name(&album.title),
+        disambiguation: album.disambiguation.clone(),
+        release_date: album.release_date,
+        album_type: album.album_type.clone(),
+        secondary_types: album.secondary_types.clone(),
+        releases: album
+            .releases
+            .iter()
+            .map(|release| ReleaseInput {
+                foreign_release_id: release.foreign_release_id.clone(),
+                title: release.title.clone(),
+                status: release.status.clone(),
+                duration: release.duration_ms,
+                labels: release.labels.clone(),
+                countries: release.countries.clone(),
+                disambiguation: release.disambiguation.clone(),
+                release_date: release.release_date,
+                media: release
+                    .media
+                    .iter()
+                    .map(|medium| {
+                        json!({"mediumNumber": medium.number, "mediumName": medium.name,
+                               "mediumFormat": medium.format})
+                    })
+                    .collect(),
+                monitored: release.monitored,
+                tracks: release
+                    .tracks
+                    .iter()
+                    .map(|track| TrackInput {
+                        foreign_track_id: track.foreign_track_id.clone(),
+                        foreign_recording_id: track.foreign_recording_id.clone(),
+                        artist_metadata_id: metadata_id(&track.artist_id),
+                        track_number: track.track_number.clone(),
+                        absolute_track_number: track.absolute_track_number,
+                        title: track.title.clone(),
+                        duration: track.duration_ms,
+                        medium_number: track.medium_number,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stored(date: Option<NaiveDate>) -> StoredAlbum {
+        StoredAlbum {
+            id: 1,
+            foreign_album_id: String::new(),
+            monitored: true,
+            release_date: date,
+        }
+    }
+
+    #[test]
+    fn new_albums_are_monitored_by_the_artists_rule() {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d);
+        let existing = [
+            stored(day(2010, 1, 1)),
+            stored(None),
+            stored(day(2015, 6, 1)),
+        ];
+        assert!(should_monitor_new_album(None, &existing, "all"));
+        assert!(!should_monitor_new_album(
+            day(2030, 1, 1),
+            &existing,
+            "none"
+        ));
+        assert!(should_monitor_new_album(day(2015, 6, 1), &existing, "new"));
+        assert!(!should_monitor_new_album(day(2012, 1, 1), &existing, "new"));
+        assert!(!should_monitor_new_album(None, &existing, "new"));
+        assert!(should_monitor_new_album(None, &[stored(None)], "new"));
+        assert!(should_monitor_new_album(day(1990, 1, 1), &[], "new"));
+    }
+}

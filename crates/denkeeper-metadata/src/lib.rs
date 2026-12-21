@@ -6,6 +6,7 @@ mod lookup;
 mod movie_collection;
 mod movie_metadata;
 mod music_metadata;
+mod music_refresh;
 pub mod musicbrainz;
 mod refresh;
 pub mod tmdb;
@@ -22,5 +23,9 @@ pub use music_metadata::{
     AlbumFilter, ArtistDetails, ArtistTerm, MusicAlbum, MusicArtist, MusicMedium, MusicRelease,
     MusicTrack, artist_details, map_album, map_artist, map_release, parse_artist_term,
     partial_date, search_artists,
+};
+pub use music_refresh::{
+    ArtistRefreshError, ArtistRefreshReport, metadata_input, refresh_artist,
+    should_monitor_new_album,
 };
 pub use refresh::{RefreshError, RefreshReport, metadata_from_details, refresh_series};

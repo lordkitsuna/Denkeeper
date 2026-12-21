@@ -88,6 +88,7 @@ pub struct MbReleaseGroup {
     pub secondary_types: Vec<String>,
     /// `YYYY`, `YYYY-MM` or `YYYY-MM-DD`; empty when unknown.
     pub first_release_date: String,
+    pub artist_credit: Vec<MbArtistCredit>,
 }
 
 /// `GET /release?release-group=`: one page.

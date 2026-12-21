@@ -4301,4 +4301,22 @@ owner's choices:
   has no overview text; artists have none. A release without a status
   counts as Official, a group without a primary type as Other. The
   User-Agent is `Denkeeper/<version> ( <Cargo.toml repository> )`.
+- **The music tables and refresh (19b3b)**: as Lidarr, an artist's
+  metadata (`artist_metadata`) is its own row, so the artists tracks
+  credit have one without being in the library; `artists` holds the
+  user's choices, `albums` and `tracks` point at metadata,
+  `album_releases` hold their media as API v1's JSON. An album belongs
+  to one artist: a release group is listed only under its first
+  credited artist (MusicBrainz's browse lists every credited one), so
+  `foreign_album_id` stays unique. A partial unique index keeps one
+  monitored release per album. A refresh fetches everything, then
+  writes in one transaction: the metadata (a merged MBID moves the row
+  to the new id, taking over a track artist's row holding it), track
+  artists added when unknown, albums no longer listed removed (Lidarr
+  keeps those with files or added by hand; neither exists yet), new
+  albums monitored by the artist's `monitorNewItems`
+  (`MonitorNewAlbumService`, against the albums already there), stored
+  albums and releases keeping their flags, one release monitored per
+  album as `MonitorSingleRelease` picks (files counted once there are
+  any). Clean names are Lidarr's `CleanArtistName`.
 

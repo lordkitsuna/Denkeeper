@@ -2333,3 +2333,18 @@ then each wanted group's releases page by page, cut at 500 tracks),
 mapping (units), `tests/musicbrainz.rs` against a fake MusicBrainz
 (paging, the filter, a retried 503, the User-Agent, search).
 
+## 2026-12-21: 19b3b, the music tables and artist refresh
+D177. Migration 79: `artist_metadata`, `artists` (with `artist_tags`),
+`albums`, `album_releases` (one monitored per album, a partial unique
+index) and `tracks`. `denkeeper-db`'s `music_artist.rs` adds artists
+and writes what a refresh brings; `denkeeper-metadata`'s
+`refresh_artist` follows Lidarr's refresh services: fetched first,
+written in one transaction, albums gone removed, new ones monitored by
+`MonitorNewAlbumService`'s rule, stored flags kept, one release per
+album monitored as `MonitorSingleRelease` picks. Release groups are
+listed only under their first credited artist. `denkeeper-parser`'s
+`clean_artist_name` (Lidarr's `CleanArtistName`);
+`denkeeper-profiles`' `allowed_names`. Tests: units for the rules and
+names, `tests/music_refresh.rs` (two refreshes against the fake
+MusicBrainz and PostgreSQL; a failed fetch writes nothing).
+

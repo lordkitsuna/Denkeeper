@@ -408,13 +408,15 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `mb_client.rs` (one request a second, the User-Agent, retries),
     `mb_models.rs` (its JSON); `src/music_metadata.rs`: artists with
     their wanted albums, releases and tracks, and artist search, as
-    Lidarr's `SkyHookProxy` maps them.
+    Lidarr's `SkyHookProxy` maps them; `src/music_refresh.rs`:
+    `refresh_artist` (Lidarr's refresh services, one transaction).
   - `src/xem/`: TheXEM client, `scene_entries` (upstream's mapping and
     extrapolation, pure) and `update_scene_numbering` (the scene ordering,
     run after each refresh; D77).
   - `tests/support/`: fake TMDB server (also serves as a fake XEM) and
-    `music_brainz.rs`, a fake MusicBrainz; `tests/refresh.rs` and
-    `tests/movies.rs` (`db-tests`); `tests/musicbrainz.rs`.
+    `music_brainz.rs`, a fake MusicBrainz; `tests/refresh.rs`,
+    `tests/movies.rs` and `tests/music_refresh.rs` (`db-tests`);
+    `tests/musicbrainz.rs`.
 - `crates/denkeeper-parser/`: release and file name parsing, ported from
   upstream (D20). Pure functions, no I/O.
   - `src/upstream_regex.rs`: upstream's .NET patterns on fancy-regex, with
@@ -425,6 +427,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `src/quality_parser.rs`, `src/language_parser.rs`: the parsers;
     `src/movie_language_parser.rs`: Radarr's language parser (D126);
     `src/music_quality.rs`: Lidarr's qualities (D177);
+    `src/music_title.rs`: Lidarr's `CleanArtistName`;
     `src/movie_quality_parser.rs`: Radarr's quality parser (D106);
     `src/movie_title_parser.rs`: Radarr's title parser, clean titles,
     slugs, scene names; `src/movie_release_group_parser.rs`;
@@ -555,7 +558,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     movies' TMDB details, D162),
     `movie_credit.rs` (cast and crew; D147).
   - `src/music/`: the music library (D177): `music_profile.rs` (Lidarr's
-    quality definitions, quality and metadata profiles).
+    quality definitions, quality and metadata profiles),
+    `music_artist.rs` (artists, their metadata, albums, releases and
+    tracks; what a refresh writes).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

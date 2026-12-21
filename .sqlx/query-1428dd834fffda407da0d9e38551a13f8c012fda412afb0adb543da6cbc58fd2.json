@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT foreign_release_id FROM album_releases WHERE monitored ORDER BY foreign_release_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "foreign_release_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "foreign_release_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1428dd834fffda407da0d9e38551a13f8c012fda412afb0adb543da6cbc58fd2"
+}

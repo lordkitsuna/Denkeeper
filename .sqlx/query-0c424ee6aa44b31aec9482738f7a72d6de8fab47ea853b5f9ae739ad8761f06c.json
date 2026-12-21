@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.foreign_artist_id FROM tracks t JOIN artist_metadata m\n           ON m.id = t.artist_metadata_id WHERE t.foreign_track_id = 'c3'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "foreign_artist_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "foreign_artist_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0c424ee6aa44b31aec9482738f7a72d6de8fab47ea853b5f9ae739ad8761f06c"
+}

@@ -1,0 +1,39 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO album_releases (album_id, foreign_release_id, title, status, duration,\n            labels, countries, disambiguation, release_date, media, track_count, monitored)\n        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)\n        ON CONFLICT (foreign_release_id) DO UPDATE SET\n            album_id = EXCLUDED.album_id, title = EXCLUDED.title, status = EXCLUDED.status,\n            duration = EXCLUDED.duration, labels = EXCLUDED.labels,\n            countries = EXCLUDED.countries, disambiguation = EXCLUDED.disambiguation,\n            release_date = EXCLUDED.release_date, media = EXCLUDED.media,\n            track_count = EXCLUDED.track_count, monitored = EXCLUDED.monitored\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "TextArray",
+        "TextArray",
+        "Text",
+        "Date",
+        "Jsonb",
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "defd38627979f7256ed6363805210db8db9a6ed3801914936d8a21c98b948829"
+}

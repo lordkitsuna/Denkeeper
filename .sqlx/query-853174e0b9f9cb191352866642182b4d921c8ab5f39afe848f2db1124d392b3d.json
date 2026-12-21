@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT foreign_album_id, monitored FROM albums ORDER BY foreign_album_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "foreign_album_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "foreign_album_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "monitored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "monitored"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "853174e0b9f9cb191352866642182b4d921c8ab5f39afe848f2db1124d392b3d"
+}

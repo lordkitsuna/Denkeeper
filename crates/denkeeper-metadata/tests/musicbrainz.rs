@@ -47,17 +47,19 @@ async fn an_artist_comes_with_the_albums_its_profile_wants() {
     );
     // Two pages of release groups: the count says there's more.
     fake.serve(
-        &format!("/release-group?artist={ARTIST}&limit=100&offset=0"),
-        json!({"release-group-count": 3, "release-group-offset": 0, "release-groups": [
+        &format!("/release-group?artist={ARTIST}&inc=artist-credits&limit=100&offset=0"),
+        json!({"release-group-count": 4, "release-group-offset": 0, "release-groups": [
             {"id": "a1", "title": "First Album", "primary-type": "Album", "secondary-types": [],
              "first-release-date": "2001-05-01"},
             {"id": "a2", "title": "A Single", "primary-type": "Single", "secondary-types": []}
         ]}),
     );
     fake.serve(
-        &format!("/release-group?artist={ARTIST}&limit=100&offset=2"),
-        json!({"release-group-count": 3, "release-group-offset": 2, "release-groups": [
-            {"id": "a3", "title": "Bootlegs Only", "primary-type": "Album", "secondary-types": []}
+        &format!("/release-group?artist={ARTIST}&inc=artist-credits&limit=100&offset=2"),
+        json!({"release-group-count": 4, "release-group-offset": 2, "release-groups": [
+            {"id": "a3", "title": "Bootlegs Only", "primary-type": "Album", "secondary-types": []},
+            {"id": "a4", "title": "Their Album, Featuring Us", "primary-type": "Album",
+             "artist-credit": [{"artist": {"id": "guest-id"}}, {"artist": {"id": ARTIST}}]}
         ]}),
     );
     // g1's releases over two pages (a page ends at 500 tracks).
@@ -108,7 +110,11 @@ async fn an_artist_comes_with_the_albums_its_profile_wants() {
         )]
     );
     let titles: Vec<&str> = details.albums.iter().map(|a| a.title.as_str()).collect();
-    assert_eq!(titles, ["First Album"], "no single, no bootleg-only album");
+    assert_eq!(
+        titles,
+        ["First Album"],
+        "no single, no bootleg-only album, no album another artist leads"
+    );
     let album = &details.albums[0];
     assert_eq!(
         album

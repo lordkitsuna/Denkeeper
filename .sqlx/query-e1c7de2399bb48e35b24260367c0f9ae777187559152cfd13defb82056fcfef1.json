@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT last_info_sync FROM artists WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "last_info_sync",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "last_info_sync"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "e1c7de2399bb48e35b24260367c0f9ae777187559152cfd13defb82056fcfef1"
+}

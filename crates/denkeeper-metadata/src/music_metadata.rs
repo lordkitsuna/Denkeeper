@@ -313,7 +313,7 @@ pub fn map_album(group: &MbReleaseGroup, releases: Vec<MusicRelease>) -> MusicAl
 }
 
 /// An artist with the albums `filter` wants: the artist, its release
-/// groups page by page, then each wanted group's releases page by page
+/// groups page by page (those it's credited first on), then each wanted group's releases page by page
 /// (a page ends at 500 tracks). At one request a second, a large
 /// discography takes minutes; only wanted albums' releases are fetched.
 ///
@@ -342,6 +342,9 @@ pub async fn artist_details(
     let mut albums = Vec::new();
     let mut credited: Vec<MusicArtist> = Vec::new();
     for group in &groups {
+        if !credited_first(group, &artist.foreign_artist_id) {
+            continue;
+        }
         let album_type = group.primary_type.as_deref().unwrap_or("Other");
         if !filter.wants_types(album_type, &group.secondary_types) {
             continue;
@@ -369,6 +372,16 @@ pub async fn artist_details(
         albums,
         credited,
     })
+}
+
+/// Whether the artist is a group's first credited artist (or the group
+/// has no credits): an album belongs to one artist, its first credited
+/// one, so a collaboration is listed once, under that artist.
+fn credited_first(group: &MbReleaseGroup, artist_id: &str) -> bool {
+    group
+        .artist_credit
+        .first()
+        .is_none_or(|credit| credit.artist.id == artist_id)
 }
 
 /// Track artists other than the artist, each once.
