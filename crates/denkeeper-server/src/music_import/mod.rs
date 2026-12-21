@@ -2,6 +2,7 @@
 //! as library releases, judging them for import, importing them, deleting track files.
 
 pub mod audio_tag;
+pub mod downloaded_albums_scan;
 pub mod identification;
 pub mod music_import_approved;
 pub mod music_import_decision;

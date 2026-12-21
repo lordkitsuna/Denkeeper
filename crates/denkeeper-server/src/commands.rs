@@ -186,6 +186,15 @@ pub fn registry(
             crate::import::movie_manual_import::run_downloaded_movies_scan(&pool, &command).await
         }
     });
+    // Lidarr's `DownloadedAlbumsScanCommand` (D177), as scripts send it.
+    let album_scan_pool = pool.clone();
+    registry.register("DownloadedAlbumsScan", scan_flags, move |command| {
+        let pool = album_scan_pool.clone();
+        async move {
+            crate::music_import::downloaded_albums_scan::run_downloaded_albums_scan(&pool, &command)
+                .await
+        }
+    });
     // Upstream's `CleanUpRecycleBinCommand`, daily (D54).
     let recycle_pool = pool.clone();
     registry.register("CleanUpRecycleBin", disk, move |_| {

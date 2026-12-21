@@ -125,7 +125,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     registered by `music_artists.rs`), `AlbumSearch`, `MissingAlbumSearch`
     and `ArtistSearch` (D177), `CheckHealth`, `ImportListSync`, `MoveSeries`,
     `RenameFiles` and `ManualImport` (both libraries; D151),
-    `DownloadedMoviesScan` (D151), `RenameMovie` (D143), `RescanMovie`
+    `DownloadedMoviesScan` (D151), `DownloadedAlbumsScan` (D177),
+    `RenameMovie` (D143), `RescanMovie`
     (D144), `MoveMovie` (D145), `RefreshCollections` (D157),
     `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
     `ClearLog`).
@@ -174,7 +175,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_import_approved.rs` (Lidarr's `ImportApprovedTracks`:
     placing, upgrades, track files and their history),
     `music_import_download.rs` (finished music downloads imported:
-    Lidarr's `CompletedDownloadService.Import` and `VerifyImport`).
+    Lidarr's `CompletedDownloadService.Import` and `VerifyImport`),
+    `downloaded_albums_scan.rs` (`DownloadedAlbumsScan`: Lidarr's
+    `ProcessPath` for a folder or file).
   - `src/music_search/`: Lidarr's release decisions (D177):
     `music_specs.rs` (its specifications over an artist and albums),
     `music_decision.rs` (a release's decision, `DownloadDecisionComparer`),
@@ -239,7 +242,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (renaming movie files; D143), `movie_disk_scan.rs` (`RescanMovie`;
     D144), `movie_extras.rs` (a movie file's subtitles and other
     extras, and the consumers' files found by a scan; D146, D150), `source_folder.rs` (deleting a
-    download folder once only samples are left; D89), `disk_scan.rs`
+    download folder once only samples are left, D89; a music one once no
+    audio is, D177), `disk_scan.rs`
     (`RescanSeries`: files added and removed).
   - `src/ui/`: the web UI (D29): `ui_router.rs` (routes and which need a
     viewer), `ui_access.rs` (sessions, local addresses, external sign-in,

@@ -293,7 +293,7 @@ async fn record_files(
 /// albums' monitored releases hold, or the history saying each album was
 /// imported from this download. Then the download is `imported`, with a
 /// `downloadImported` row per album.
-async fn verify_import(
+pub(crate) async fn verify_import(
     pool: &PgPool,
     tracked: &TrackedDownload,
     results: &[MusicImportResult],

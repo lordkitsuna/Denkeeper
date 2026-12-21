@@ -4793,4 +4793,57 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
             folder.display()
         )])
     );
+
+    // `DownloadedAlbumsScan`: a folder of the artist's imported, the folder
+    // gone once only other files are left; an unknown artist's and a
+    // missing path say why.
+    use denkeeper_server::music_import::downloaded_albums_scan::run_downloaded_albums_scan;
+    let outside = tempfile::tempdir().unwrap();
+    let scanned = outside.path().join("Made Up Band - Second (2005) [FLAC]");
+    std::fs::create_dir_all(&scanned).unwrap();
+    std::fs::write(scanned.join("info.txt"), b"notes").unwrap();
+    for (title, number) in [("One", 1), ("Two", 2)] {
+        tagged_flac(
+            &scanned.join(format!("0{number} {title}.flac")),
+            "Made Up Band",
+            "Second",
+            title,
+            number,
+        );
+    }
+    let scan = |body: Value| {
+        let pool = pool.clone();
+        async move { run_downloaded_albums_scan(&pool, &command("DownloadedAlbumsScan", body)).await }
+    };
+    let done = scan(json!({"path": scanned.display().to_string()})).await;
+    assert_eq!(done.unwrap().as_deref(), Some("Imported 2 track file(s)"));
+    assert!(
+        artist_path
+            .join("Second (2005)/Made Up Band - Second - 02 - Two.flac")
+            .is_file()
+    );
+    assert!(!scanned.exists(), "moved, the folder deleted");
+    let nobody = outside.path().join("Nobody Here - Nothing (2010) [FLAC]");
+    std::fs::create_dir_all(&nobody).unwrap();
+    tagged_flac(
+        &nobody.join("01 One.flac"),
+        "Nobody Here",
+        "Nothing",
+        "One",
+        1,
+    );
+    let unknown = scan(json!({"Path": nobody.display().to_string(), "importMode": "Copy"})).await;
+    assert_eq!(
+        unknown.unwrap_err().message,
+        "Failed to import: Unknown Artist"
+    );
+    let missing = scan(json!({"path": "/nowhere/at/all"})).await;
+    assert_eq!(
+        missing.unwrap_err().message,
+        "Folder/File specified for import scan [/nowhere/at/all] doesn't exist"
+    );
+    assert_eq!(
+        scan(json!({})).await.unwrap_err().message,
+        "A path must be provided"
+    );
 }

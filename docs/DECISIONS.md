@@ -4839,4 +4839,17 @@ owner's choices:
   none runs. The download's folder stays (as the shows' and movies'
   automatic imports, D89). Notices for music imports wait for the
   music connections' messages.
+- **`DownloadedAlbumsScan` (19h5e2)**: Lidarr's command as scripts send
+  it: a known music download's path is processed for its artist and
+  then verified as the poll verifies it; any other path is a folder or
+  file whose name gives the artist (Lidarr's `GetArtist`), its audio
+  decided and imported replacing the albums' files. `Copy` honours
+  hardlinks, `Auto` moves unless the download's client can't let go.
+  A folder imported by moving is deleted once no audio and no large
+  `.rar` is left (Lidarr's `ShouldDeleteFolder`), never a music root
+  or artist folder; one that gave nothing says why (Lidarr's
+  executable and archive check). Lidarr's locked-file check is left
+  out (Linux doesn't lock files). Nothing imported fails the command
+  with the reasons, as `DownloadedMoviesScan` does (Lidarr reports it
+  unsuccessful).
 

@@ -2747,3 +2747,13 @@ downloads; `media_files.rs`'s `list_audio_files`; migration 89 adds
 moved in under its names with its history, half an album failed with
 its messages and history and shown by the queue, a download without
 audio left pending with the warning).
+
+## 2026-12-21: 19h5e2, DownloadedAlbumsScan
+D177. `music_import/downloaded_albums_scan.rs` (`DownloadedAlbumsScan`:
+Lidarr's `ProcessPath`, `ProcessFolder`, `ProcessFile`, import modes,
+`CheckEmptyResultForIssue`), registered in `commands.rs`;
+`source_folder.rs`'s `should_delete_music_folder` and
+`delete_music_folder_if_done` (sharing the deletion with the shows').
+Tests: import modes, empty folders' reasons, the music folder rule;
+api_v1's import test scans a folder of the artist (imported, the
+folder deleted), an unknown artist's, a missing path and no path.

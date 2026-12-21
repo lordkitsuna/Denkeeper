@@ -1,16 +1,17 @@
 //! Deleting a download's folder once its episodes are imported (upstream's
 //! `DownloadedEpisodesImportService.ShouldDeleteFolder` and the deletes
-//! after `ManualImport` and `DownloadedEpisodesScan`; D89).
+//! after `ManualImport` and `DownloadedEpisodesScan`; D89), and Lidarr's
+//! after `DownloadedAlbumsScan` (D177).
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use denkeeper_db::library;
 use denkeeper_db::sqlx::{self, PgPool};
+use denkeeper_db::{library, music};
 use denkeeper_parser::title_parser::parse_title;
 
-use crate::import::media_files::{is_sample, is_video};
+use crate::import::media_files::{is_audio, is_sample, is_video};
 
 /// Upstream keeps a folder holding a `.rar` larger than this.
 const LARGEST_LEFT_RAR: u64 = 10 * 1024 * 1024;
@@ -66,6 +67,11 @@ pub fn should_delete_folder(folder: &Path) -> bool {
             return false;
         }
     }
+    !has_large_rar(folder, &files)
+}
+
+/// A `.rar` over 10 MB is among `files`, which needs a manual cleanup.
+fn has_large_rar(folder: &Path, files: &[(PathBuf, String, u64)]) -> bool {
     let large_rar = files.iter().any(|(path, _, size)| {
         *size > LARGEST_LEFT_RAR
             && path
@@ -74,9 +80,8 @@ pub fn should_delete_folder(folder: &Path) -> bool {
     });
     if large_rar {
         tracing::warn!(folder = %folder.display(), "RAR file detected, will require manual cleanup");
-        return false;
     }
-    true
+    large_rar
 }
 
 /// A folder that is, holds or sits inside a root or series folder is never
@@ -104,9 +109,60 @@ pub async fn delete_if_done(pool: &PgPool, folder: &Path) -> Result<bool, sqlx::
             .chain(library::movie_root_folders(pool).await?)
             .map(|root| root.path),
     );
+    Ok(delete_folder(folder, library_folders, should_delete_folder).await)
+}
+
+/// Lidarr's `ShouldDeleteFolder`: no audio file is left and no `.rar`
+/// over 10 MB. `false` when the folder can't be read.
+#[must_use]
+pub fn should_delete_music_folder(folder: &Path) -> bool {
+    let files = match all_files(folder) {
+        Ok(files) => files,
+        Err(error) => {
+            tracing::debug!(folder = %folder.display(), %error, "unable to tell whether the folder should be removed");
+            return false;
+        }
+    };
+    if let Some((path, _, _)) = files.iter().find(|(path, _, _)| is_audio(path)) {
+        tracing::warn!(file = %path.display(), "audio file detected");
+        return false;
+    }
+    !has_large_rar(folder, &files)
+}
+
+/// [`delete_if_done`] after a music import: by
+/// [`should_delete_music_folder`], never a music root or artist folder.
+///
+/// # Errors
+/// The database's.
+pub async fn delete_music_folder_if_done(
+    pool: &PgPool,
+    folder: &Path,
+) -> Result<bool, sqlx::Error> {
+    let mut library_folders: Vec<String> = music::music_root_folders(pool)
+        .await?
+        .into_iter()
+        .map(|root| root.path)
+        .collect();
+    library_folders.extend(
+        music::artist_views(pool, None)
+            .await?
+            .into_iter()
+            .map(|artist| artist.path),
+    );
+    Ok(delete_folder(folder, library_folders, should_delete_music_folder).await)
+}
+
+/// Deletes `folder` and everything in it when `should` allows and it
+/// isn't one of `library_folders`. Whether it was deleted.
+async fn delete_folder(
+    folder: &Path,
+    library_folders: Vec<String>,
+    should: fn(&Path) -> bool,
+) -> bool {
     let folder = folder.to_path_buf();
-    let deleted = tokio::task::spawn_blocking(move || {
-        if !folder.is_dir() || guarded(&folder, &library_folders) || !should_delete_folder(&folder) {
+    tokio::task::spawn_blocking(move || {
+        if !folder.is_dir() || guarded(&folder, &library_folders) || !should(&folder) {
             return false;
         }
         match fs::remove_dir_all(&folder) {
@@ -121,13 +177,28 @@ pub async fn delete_if_done(pool: &PgPool, folder: &Path) -> Result<bool, sqlx::
         }
     })
     .await
-    .unwrap_or(false);
-    Ok(deleted)
+    .unwrap_or(false)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_music_folder_goes_without_audio_left() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        fs::write(root.join("cover.jpg"), "x").unwrap();
+        fs::write(root.join("album.rar"), "x").unwrap();
+        assert!(
+            should_delete_music_folder(root),
+            "only a small rar and a cover"
+        );
+        fs::create_dir_all(root.join("CD2")).unwrap();
+        fs::write(root.join("CD2/01 Track.flac"), "x").unwrap();
+        assert!(!should_delete_music_folder(root), "a track is left");
+        assert!(!should_delete_music_folder(&root.join("gone")));
+    }
 
     #[test]
     fn only_samples_and_small_rars_may_be_left() {
