@@ -1,0 +1,134 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, artist_id, album_ids, indexer_id, title, publish_date, added, reason,\n                release_source, release\n         FROM music_pending_releases ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_pending_releases",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "artist_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_pending_releases",
+            "name": "artist_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "album_ids",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "music_pending_releases",
+            "name": "album_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "indexer_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_pending_releases",
+            "name": "indexer_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_pending_releases",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "publish_date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "music_pending_releases",
+            "name": "publish_date"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "added",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "music_pending_releases",
+            "name": "added"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_pending_releases",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "release_source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_pending_releases",
+            "name": "release_source"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "release",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "music_pending_releases",
+            "name": "release"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2c1530dc7812ef7952f7bbca8e9c64bd165461a1603fb6cdd6d949b0a05fc1ff"
+}

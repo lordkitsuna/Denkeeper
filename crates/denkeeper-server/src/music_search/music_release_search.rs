@@ -35,8 +35,8 @@ use tokio::task::JoinSet;
 
 use crate::client_cache;
 use crate::music_search::music_decision::{
-    BlockedRelease, MusicContext, MusicDecision, MusicJudge, MusicMatch, MusicSource, decide_music,
-    prioritize_music, recorded_formats, unexpected,
+    BlockedRelease, MusicContext, MusicDecision, MusicJudge, MusicMatch, MusicSource,
+    PendingAlbums, decide_music, prioritize_music, recorded_formats, unexpected,
 };
 use crate::music_search::music_grab::music_flag_bits;
 use crate::music_search::music_specs::{
@@ -105,9 +105,9 @@ pub fn music_profile(
 }
 
 /// Loads `artist_id`'s judge; `None` when there is no such artist. Its
-/// queue is the music clients' downloads of the artist (19g4c); track
-/// files and pending releases come with the steps that keep them (19h,
-/// 19g5); until then the judge has none.
+/// queue is the music clients' downloads of the artist (19g4c), its
+/// pending releases the held ones (19g5a); track files come with their
+/// import (19h), until then the judge has none.
 ///
 /// # Errors
 /// The database's; an artist whose profile is gone is `RowNotFound`.
@@ -228,7 +228,14 @@ pub async fn load_artist(
         free_space,
         blocklist,
         delay,
-        pending: Vec::new(),
+        pending: music::music_pending_of(pool, artist_id)
+            .await?
+            .into_iter()
+            .map(|release| PendingAlbums {
+                album_ids: release.album_ids,
+                publish_date: release.publish_date,
+            })
+            .collect(),
         queued,
     };
     let events: Vec<(usize, Option<LastAlbumEvent>, Option<ImportedAlbumGrab>)> = judge
@@ -739,6 +746,22 @@ async fn music_search_indexers(
         })
         .collect();
     Ok(crate::search::indexer_health::available(pool, rows).await)
+}
+
+/// A music indexer's row as the source of its releases; only its name
+/// when the indexer can't be built.
+pub(crate) fn music_source(row: &IndexerRow) -> MusicSource {
+    let definition = &row.definition;
+    match client_cache::music_indexer(row.id, &definition.implementation, &definition.settings) {
+        Ok(indexer) => source_of(row.id, definition, &indexer),
+        Err(_) => MusicSource {
+            id: row.id,
+            name: definition.name.clone(),
+            priority: definition.priority,
+            tags: definition.tags.clone(),
+            ..MusicSource::default()
+        },
+    }
 }
 
 fn source_of(

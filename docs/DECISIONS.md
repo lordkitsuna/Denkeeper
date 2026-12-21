@@ -4665,4 +4665,24 @@ owner's choices:
   `downloadIgnored` row per album, unless its artist or albums are
   unknown. The queue's grab routes answer 404: no music release is held
   yet (19g5). History data keys are camelCase, as the grabs'.
+- **Music pending releases (19g5a)**: `music_pending_releases`
+  (migration 86) holds what Lidarr's `PendingReleaseService` holds: a
+  release a delay keeps back (`delay`, later ones of the same albums
+  `fallback`) or no client took (`downloadClientUnavailable`), with its
+  release source. Unlike Lidarr, the albums a release maps to are kept
+  with it rather than mapped again on each read. A held release of the
+  same title, publish date and indexer for any of its albums takes the
+  new reason (not over `downloadClientUnavailable`) and is not added
+  twice. After a grab, the artist's held releases of those albums at
+  its quality or lower go (`RemoveGrabbed`). The judge's pending
+  releases are the artist's held ones (Lidarr's
+  `OldestPendingRelease` for the delay). The queue lists them as
+  Lidarr's `GetPendingQueue`: not fallbacks, an item per album, the best
+  per album (quality in the artist's profile, then the delay profile's
+  preferred protocol), due at publish date plus the delay (at least the
+  minimum age), at the next RSS sync at the earliest; they count as
+  known in `/status`. Removing one blocklists it when asked ("Pending
+  release manually blocklisted") and drops the artist's held releases
+  of the same album title; `POST /api/v1/queue/grab/{id}` and `/bulk`
+  send one now with its stored release source.
 

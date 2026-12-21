@@ -1,6 +1,7 @@
 //! The music library (D177): Lidarr's quality definitions, quality
 //! profiles, metadata profiles, delay and release profiles; artists,
-//! albums, releases and tracks; what matching and decisions read of them.
+//! albums, releases and tracks; what matching and decisions read of them;
+//! downloads' history, blocklist and pending releases.
 
 mod music_album;
 mod music_artist;
@@ -8,6 +9,7 @@ mod music_blocklist;
 mod music_delay_profile;
 mod music_history;
 mod music_match_data;
+mod music_pending;
 mod music_profile;
 mod music_release_profile;
 mod music_root_folder;
@@ -41,6 +43,10 @@ pub use music_history::{
 pub use music_match_data::{
     AlbumMatchRow, ArtistJudgeRow, album_artist, artist_album_matches, artist_judge_row,
     music_artist_identities,
+};
+pub use music_pending::{
+    MusicPendingRelease, NewMusicPendingRelease, delete_music_pending_releases, hold_music_release,
+    music_pending_of, music_pending_releases,
 };
 pub use music_profile::{
     DeleteMusicProfileError, MusicMetadataProfileInput, MusicMetadataProfileRow,

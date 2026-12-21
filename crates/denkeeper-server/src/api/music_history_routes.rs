@@ -115,13 +115,20 @@ impl RecordedArtists {
         self.artists.contains_key(&artist_id)
     }
 
+    /// The artist's tags; none for an artist that is gone.
+    pub(crate) fn tags(&self, artist_id: i32) -> &[i32] {
+        self.artists
+            .get(&artist_id)
+            .map_or(&[], |(artist, _)| artist.tags.as_slice())
+    }
+
     pub(crate) fn sort_name(&self, artist_id: i32) -> Option<&str> {
         self.artists
             .get(&artist_id)
             .map(|(artist, _)| artist.sort_name.as_str())
     }
 
-    fn profile(&self, artist_id: i32) -> Option<&QualityProfile> {
+    pub(crate) fn profile(&self, artist_id: i32) -> Option<&QualityProfile> {
         self.artists
             .get(&artist_id)
             .and_then(|(_, profile)| profile.as_ref())

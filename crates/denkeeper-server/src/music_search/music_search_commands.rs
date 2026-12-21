@@ -64,7 +64,7 @@ async fn search_and_grab(
     let decisions = search_music(pool, artist, target, mode)
         .await
         .map_err(database)?;
-    let processed = process_music_decisions(pool, decisions, source)
+    let processed = process_music_decisions(pool, decisions, source, None)
         .await
         .map_err(database)?;
     Ok(processed.grabbed)

@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO music_pending_releases (artist_id, album_ids, indexer_id, title,\n                                                 publish_date, reason, release_source, release)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array",
+        "Int4",
+        "Text",
+        "Timestamptz",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "00172df8ad2c195dd62249e4d3baa6d6d27e34993daa977ca0ad3f7e2dbbeb04"
+}

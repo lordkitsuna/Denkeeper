@@ -2615,3 +2615,13 @@ nothing held), `POST /api/v1/history/failed/{id}`. Tests: Lidarr's
 blocklist and history rows; the api_v1 release test marks First's grab
 failed (blocklist, history, AlbumSearch pushed), ignores Second's
 download and removes the unknown one from the blackhole.
+
+## 2026-12-21: 19g5a, music pending releases
+D177. Migration 86 (`music_pending_releases`), `music/music_pending.rs`
+(Lidarr's `PendingReleaseRepository`, `AddMany`'s matching).
+`music_process.rs` holds releases and removes grabbed ones,
+`grab_pending_music`; the judge reads the artist's held releases; the
+queue lists them, removes them (with a blocklist) and grabs them.
+Tests: the api_v1 release test holds Second behind a delay in an
+automatic search, sees it in the queue and its status, holds it once
+only, grabs it from the queue, holds it again and blocklists it.

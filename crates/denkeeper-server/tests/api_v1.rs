@@ -3371,6 +3371,121 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     .await;
     assert_eq!(none.body, json!({}));
 
+    // Pending releases: a long usenet delay (the release is months old)
+    // holds Second's release back in an automatic search (a user's passes
+    // it), as Lidarr's PendingReleaseService; shown in the queue as
+    // `delay`.
+    let automatic = || {
+        let mut automatic = command("AlbumSearch", json!({"albumIds": [second]}));
+        automatic.trigger = denkeeper_db::commands::Trigger::Unspecified;
+        automatic
+    };
+    sqlx::query(
+        "UPDATE music_delay_profiles SET usenet_delay = 1000000, bypass_if_highest_quality = false",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let held =
+        denkeeper_server::music_search::music_search_commands::album_search(&pool, &automatic())
+            .await
+            .unwrap();
+    assert_eq!(
+        held.as_deref(),
+        Some("Album search completed. 0 reports downloaded.")
+    );
+    let pending: Vec<(String, Vec<i32>, String)> =
+        sqlx::query_as("SELECT reason, album_ids, release_source FROM music_pending_releases")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        pending,
+        [(
+            "delay".to_owned(),
+            vec![i32::try_from(second).unwrap()],
+            "Search".to_owned()
+        )]
+    );
+    let queue = send(&app, "GET", "/api/v1/queue", None).await;
+    spec.check("get", "/api/v1/queue", queue.status, &queue.body);
+    assert_eq!(queue.body["totalRecords"], 1, "{}", queue.body);
+    let item = &queue.body["records"][0];
+    assert_eq!(item["status"], "delay");
+    assert_eq!(item["albumId"], second);
+    assert_eq!(item["title"], "Made Up Band - Second (2005) [FLAC]");
+    assert!(item.get("trackedDownloadState").is_none(), "{item}");
+    assert!(item.get("downloadId").is_none(), "{item}");
+    assert!(item["estimatedCompletionTime"].is_string());
+    let status = send(&app, "GET", "/api/v1/queue/status", None).await;
+    assert_eq!(
+        (&status.body["totalCount"], &status.body["count"]),
+        (&json!(1), &json!(1))
+    );
+    // Holding it again keeps one row.
+    denkeeper_server::music_search::music_search_commands::album_search(&pool, &automatic())
+        .await
+        .unwrap();
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM music_pending_releases")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
+    // Grabbed from the queue: sent to the client, no longer held.
+    let pending_id = item["id"].as_i64().unwrap();
+    let grabbed = send(
+        &app,
+        "POST",
+        &format!("/api/v1/queue/grab/{pending_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM music_pending_releases")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+    let sources: Vec<String> = sqlx::query_scalar(
+        "SELECT data->>'releaseSource' FROM music_history
+         WHERE source_title LIKE 'Made Up Band - Second%' AND event_type = 'grabbed'
+         ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(sources.last().map(String::as_str), Some("Search"));
+    // Held again and removed with a blocklist.
+    denkeeper_server::music_search::music_search_commands::album_search(&pool, &automatic())
+        .await
+        .unwrap();
+    let queue = send(&app, "GET", "/api/v1/queue", None).await;
+    let pending_id = queue.body["records"][0]["id"].as_i64().unwrap();
+    let removed = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/queue/{pending_id}?blocklist=true"),
+        None,
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    let message: String = sqlx::query_scalar(
+        "SELECT message FROM music_blocklist WHERE source_title LIKE 'Made Up Band - Second%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(message, "Pending release manually blocklisted");
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM music_pending_releases")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+    sqlx::query("UPDATE music_delay_profiles SET usenet_delay = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+
     // Without a search: the RSS feed's decisions, unparsable ones left out.
     let rss = send(&app, "GET", "/api/v1/release", None).await;
     assert_eq!(rss.status, StatusCode::OK, "{}", rss.body);

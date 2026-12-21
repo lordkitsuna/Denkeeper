@@ -169,7 +169,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_release_search.rs` (an artist's judge from the library, the
     album and artist searches, the RSS feed's decisions),
     `music_grab.rs` (grabbing a music release, its history rows),
-    `music_process.rs` (Lidarr's `ProcessDecisions`),
+    `music_process.rs` (Lidarr's `ProcessDecisions`, pending releases),
     `music_search_commands.rs` (`AlbumSearch`, `ArtistSearch`).
   - `src/movie_search/`: Radarr's release decisions (D133):
     `movie_languages.rs` (`AggregateLanguages`), `movie_specs.rs` (the
@@ -369,7 +369,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (Lidarr's `/api/v1/artist`; D177), `music_release_routes.rs` (its
     `/api/v1/release`: search and grab; D177), `music_history_routes.rs`
     (its `/api/v1/history` and `/api/v1/blocklist`; D177),
-    `music_queue_routes.rs` (its `/api/v1/queue`: reads, removal; D177), `album_routes.rs` (its
+    `music_queue_routes.rs` (its `/api/v1/queue`: reads, removal, held
+    releases' grabs; D177), `album_routes.rs` (its
     `/api/v1/album`, `/api/v1/track` and `/api/v1/search`; D177),
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and
     grab; D134, D135), `movie_release_push.rs` (Radarr's push; D137),
@@ -617,7 +618,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_release_profile.rs` (Lidarr's delay and release profiles),
     `music_match_data.rs` (what music matching and decisions read),
     `music_history.rs` and `music_blocklist.rs` (Lidarr's history and
-    blocklist).
+    blocklist), `music_pending.rs` (its pending releases).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.
