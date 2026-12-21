@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE tracks SET track_file_id = NULL\n         WHERE track_file_id IS NOT NULL\n           AND album_release_id IN (SELECT id FROM album_releases WHERE album_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cfb7cab398d97051526b49f25720de36e1bc412af3e1f8b1c84e73463c0396e6"
+}

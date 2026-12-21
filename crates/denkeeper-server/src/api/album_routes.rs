@@ -381,6 +381,18 @@ pub async fn update(
     if !music::update_album(&api.pool, id, &edit).await? {
         return Err(ApiError::NotFound);
     }
+    let old_release = current
+        .releases
+        .iter()
+        .find(|release| release.monitored)
+        .map(|release| release.id);
+    let new_release = edit
+        .monitored_release
+        .filter(|release| current.releases.iter().any(|known| known.id == *release))
+        .or(old_release);
+    if new_release != old_release || (!current.any_release_ok && edit.any_release_ok) {
+        crate::music_import::music_disk_scan::rescan_album_files(&api.pool, id).await?;
+    }
     Ok((
         StatusCode::ACCEPTED,
         Json(album_with_artist(&api, id).await?),

@@ -2795,3 +2795,14 @@ D177. `music_import/music_disk_scan.rs` (Lidarr's `Scan`, `Clean` and
 `createEmptyArtistFolders`. Tests: the unchanged-file filters; api_v1's
 import test scans the artist's folder with a new file, a deleted one, a
 stray one and a hidden one, then again with nothing new.
+
+## 2026-12-21: 19h6b2, what queues a music scan
+D177. `music_artists.rs`: Lidarr's `RescanArtists` after `RefreshArtist`
+(`isNewArtist` read); `api/lidarr_routes.rs`: a new music root folder
+queues a whole scan; `api/album_routes.rs`: a changed monitored release
+or "any release ok" turned on unlinks the album's files and queues a
+scan of the artist's folder (`music_disk_scan::rescan_album_files`,
+`queue_rescan`); `denkeeper-db`'s `unlink_album_track_files`. Tests:
+the rescan rule; api_v1 checks the scans queued by a root folder and a
+new artist, and an album's files unlinked by an edit and matched again
+by the queued scan.

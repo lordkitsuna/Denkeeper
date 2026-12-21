@@ -12,7 +12,8 @@ use chrono::{DateTime, Datelike, Utc};
 use denkeeper_db::commands::Command;
 use denkeeper_db::music::{self, NewTrackFile, ScannedTrackFile, TrackFileRow, TrackFileSelection};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use crate::import::transfer::Mode;
 use crate::music_import::identification::IdentificationConfig;
@@ -25,15 +26,18 @@ use crate::music_import::track_file_deletion::record_deleted;
 
 /// Lidarr's `FilterFilesType`: which files already recorded are read
 /// again.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FilterFiles {
     /// Every file.
+    #[serde(alias = "None")]
     None,
     /// Files whose size or date changed.
     #[default]
+    #[serde(alias = "Known")]
     Known,
     /// Those, and files matched to no track.
+    #[serde(alias = "Matched")]
     Matched,
 }
 
@@ -370,6 +374,54 @@ async fn create_missing_artist_folders(
     })
     .await;
     Ok(())
+}
+
+/// Queues `RescanFolders` (Lidarr's `RescanFoldersCommand` as its
+/// services push it): `folders` (every music root folder when none), the
+/// filter, whether new artists may be added and the artists scanned.
+///
+/// # Errors
+/// The database's.
+pub async fn queue_rescan(
+    connection: &mut sqlx::PgConnection,
+    folders: Option<&[String]>,
+    filter: FilterFiles,
+    add_new_artists: bool,
+    artist_ids: Option<&[i32]>,
+) -> Result<(), sqlx::Error> {
+    let body = json!({
+        "folders": folders,
+        "filter": filter,
+        "addNewArtists": add_new_artists,
+        "artistIds": artist_ids,
+    });
+    let mut command = crate::movie_collections::queued("RescanFolders", body);
+    command.flags.requires_disk_access = true;
+    denkeeper_db::commands::push_in(connection, &command).await?;
+    Ok(())
+}
+
+/// Lidarr's `AlbumEditedService`: once an album's monitored release
+/// changes (or any release becomes acceptable), its files lose their
+/// tracks and the artist's folder is scanned for them again, in one
+/// transaction.
+///
+/// # Errors
+/// The database's.
+pub async fn rescan_album_files(pool: &PgPool, album_id: i32) -> Result<(), sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
+    if let Some(path) = music::unlink_album_track_files(&mut transaction, album_id).await? {
+        queue_rescan(
+            &mut transaction,
+            Some(&[path]),
+            FilterFiles::Matched,
+            false,
+            None,
+        )
+        .await?;
+    }
+    transaction.commit().await
 }
 
 /// The `RescanFolders` command.

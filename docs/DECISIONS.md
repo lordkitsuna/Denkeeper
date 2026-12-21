@@ -4899,4 +4899,18 @@ owner's choices:
   stored media management settings (`createEmptyArtistFolders`), off
   until Lidarr's settings route serves it. What queues a scan besides
   the task (a refresh, a new root folder, an album edit) is 19h6b2.
+- **What queues a music scan (19h6b2)**: Lidarr's `RescanArtists` after
+  `RefreshArtist`: a new artist's folder always (`matched`); otherwise
+  by "Rescan after refresh" (the shared media management setting):
+  never, only after a user's refresh, or always, and an automatic
+  refresh only when it changed something, every music root folder,
+  `matched` when it did and `known` when not. The refresh can't tell a
+  changed album from an unchanged one, so "changed" is albums added or
+  removed. A new music root folder is scanned whole (`none`, as
+  `RootFolderService.Add`). An album whose monitored release changes,
+  or whose "any release ok" is turned on, has its files unlinked from
+  every track of the album and the artist's folder queued for a
+  `matched` scan, in one transaction (`AlbumEditedService`; Lidarr
+  reads a file's tracks from the monitored release only, so its files
+  lose them by the change itself).
 

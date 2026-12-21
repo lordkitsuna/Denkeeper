@@ -272,3 +272,32 @@ pub async fn albums_missing_tracks(pool: &PgPool, artist_id: i32) -> Result<Vec<
     .fetch_all(pool)
     .await
 }
+
+/// Every track of the album loses its file (Lidarr's `AlbumEditedService`
+/// after the monitored release changes: the files are matched again by
+/// the next scan), in the caller's transaction; the artist's path, `None`
+/// when there is no such album.
+///
+/// # Errors
+/// The database's.
+pub async fn unlink_album_track_files(
+    connection: &mut PgConnection,
+    album_id: i32,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query!(
+        "UPDATE tracks SET track_file_id = NULL
+         WHERE track_file_id IS NOT NULL
+           AND album_release_id IN (SELECT id FROM album_releases WHERE album_id = $1)",
+        album_id
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query_scalar!(
+        "SELECT a.path FROM albums al
+         JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
+         WHERE al.id = $1",
+        album_id
+    )
+    .fetch_optional(&mut *connection)
+    .await
+}

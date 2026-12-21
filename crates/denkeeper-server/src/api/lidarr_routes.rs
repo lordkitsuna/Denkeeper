@@ -364,6 +364,18 @@ pub async fn create_root_folder(
         Err(AddRootFolderError::Exists(path)) => return Err(already_root_folder(&path)),
         Err(AddRootFolderError::Database(error)) => return Err(error.into()),
     };
+    // Lidarr's `RootFolderService.Add`: the new folder scanned whole,
+    // artists of its files added.
+    let mut connection = api.pool.acquire().await?;
+    crate::music_import::music_disk_scan::queue_rescan(
+        &mut connection,
+        Some(std::slice::from_ref(&folder.path)),
+        crate::music_import::music_disk_scan::FilterFiles::None,
+        true,
+        None,
+    )
+    .await?;
+    drop(connection);
     let details = details_of(&api, &folder.path, Some(DETAILS_TIMEOUT)).await;
     let location = format!("{}/api/v1/rootfolder/{}", api.url_base, folder.id);
     Ok((

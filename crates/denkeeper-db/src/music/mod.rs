@@ -76,5 +76,6 @@ pub use music_root_folder::{
 };
 pub use track_file::{
     NewTrackFile, ScannedTrackFile, TrackFileEdit, TrackFileRow, TrackFileSelection,
-    albums_missing_tracks, delete_track_files, track_files, update_track_files,
+    albums_missing_tracks, delete_track_files, track_files, unlink_album_track_files,
+    update_track_files,
 };

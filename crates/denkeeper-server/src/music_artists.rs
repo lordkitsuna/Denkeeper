@@ -18,6 +18,7 @@ use denkeeper_parser::music_title::{clean_artist_name, normalize_artist_title};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::music_import::music_disk_scan::{FilterFiles, queue_rescan};
 use crate::{disk, music_covers, naming};
 
 /// Where a new artist's folder goes.
@@ -375,6 +376,59 @@ struct RefreshArtistArguments {
     /// Lidarr's older single `artistId`.
     #[serde(default)]
     artist_id: Option<i32>,
+    /// The artist was just added: its folder is scanned whatever the
+    /// settings.
+    #[serde(default)]
+    is_new_artist: bool,
+}
+
+/// Lidarr's `RescanArtists`: the filter of the scan that follows a
+/// refresh, `None` for no scan. `setting` is "Rescan Artist Folder after
+/// Refresh"; `updated` whether the refresh changed anything.
+fn rescan_after_refresh(
+    setting: &str,
+    is_new: bool,
+    manual: bool,
+    updated: bool,
+) -> Option<FilterFiles> {
+    if is_new {
+        Some(FilterFiles::Matched)
+    } else if setting == "never" || (setting == "afterManual" && !manual) || (!updated && !manual) {
+        None
+    } else if updated {
+        Some(FilterFiles::Matched)
+    } else {
+        Some(FilterFiles::Known)
+    }
+}
+
+/// Queues the scan after a refresh of `artists`: a new artist's folder,
+/// else every music root folder.
+async fn queue_refresh_rescan(
+    pool: &PgPool,
+    artists: &[&ArtistView],
+    is_new: bool,
+    manual: bool,
+    updated: bool,
+) -> Result<(), sqlx::Error> {
+    let setting = crate::media_settings::media_management(pool)
+        .await?
+        .rescan_after_refresh;
+    let Some(filter) = rescan_after_refresh(&setting, is_new, manual, updated) else {
+        tracing::debug!(is_new, manual, updated, "no rescan after the refresh");
+        return Ok(());
+    };
+    let folders: Vec<String> = artists.iter().map(|artist| artist.path.clone()).collect();
+    let ids: Vec<i32> = artists.iter().map(|artist| artist.id).collect();
+    let mut connection = pool.acquire().await?;
+    queue_rescan(
+        &mut connection,
+        is_new.then_some(folders.as_slice()),
+        filter,
+        false,
+        Some(&ids),
+    )
+    .await
 }
 
 const NO_MUSICBRAINZ: &str = "MusicBrainz client not set up; artists can't be refreshed";
@@ -399,6 +453,7 @@ async fn refresh_artists(
             })?;
     let mut ids = arguments.artist_ids;
     ids.extend(arguments.artist_id.filter(|id| *id > 0));
+    let selected = !ids.is_empty();
     let artists = music::artist_views(pool, None)
         .await
         .map_err(|error| CommandError::new(format!("Could not list artists: {error}")))?;
@@ -413,11 +468,17 @@ async fn refresh_artists(
             .collect();
     }
     let mut failures = Vec::new();
+    // Lidarr's `infoUpdated`; here albums added or removed (the refresh
+    // doesn't tell a changed album from an unchanged one).
+    let mut updated = false;
     for id in &ids {
-        if let Err(error) = denkeeper_metadata::refresh_artist(pool, client, *id).await {
-            tracing::warn!(artist_id = id, %error, "artist refresh failed");
-            failures.push(format!("artist {id}: {error}"));
-            continue;
+        match denkeeper_metadata::refresh_artist(pool, client, *id).await {
+            Ok(report) => updated |= report.albums_added > 0 || report.albums_removed > 0,
+            Err(error) => {
+                tracing::warn!(artist_id = id, %error, "artist refresh failed");
+                failures.push(format!("artist {id}: {error}"));
+                continue;
+            }
         }
         let refreshed = music::artist_views(pool, Some(*id)).await;
         if let Ok(Some(artist)) = refreshed.map(|mut found| found.pop()) {
@@ -432,6 +493,18 @@ async fn refresh_artists(
     }
     if !ids.is_empty() {
         music_covers::remove_gone_covers(pool, &crate::media_cover::root_folder()).await;
+    }
+    // Every artist named, refreshed or not; all of them for a refresh
+    // of all.
+    let scanned: Vec<&ArtistView> = artists
+        .iter()
+        .filter(|artist| !selected || ids.contains(&artist.id))
+        .collect();
+    let manual = command.trigger == commands::Trigger::Manual;
+    if let Err(error) =
+        queue_refresh_rescan(pool, &scanned, arguments.is_new_artist, manual, updated).await
+    {
+        tracing::warn!(%error, "rescan after the refresh not queued");
     }
     if failures.is_empty() {
         Ok(Some(format!("Refreshed {} artists", ids.len())))
@@ -468,6 +541,30 @@ pub fn register(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refresh_is_followed_by_lidarrs_rescan() {
+        let new = rescan_after_refresh("never", true, false, false);
+        assert_eq!(new, Some(FilterFiles::Matched), "a new artist always");
+        assert_eq!(rescan_after_refresh("never", false, true, true), None);
+        assert_eq!(
+            rescan_after_refresh("afterManual", false, false, true),
+            None
+        );
+        assert_eq!(rescan_after_refresh("always", false, false, false), None);
+        assert_eq!(
+            rescan_after_refresh("always", false, true, false),
+            Some(FilterFiles::Known)
+        );
+        assert_eq!(
+            rescan_after_refresh("afterManual", false, true, true),
+            Some(FilterFiles::Matched)
+        );
+        assert_eq!(
+            rescan_after_refresh("always", false, false, true),
+            Some(FilterFiles::Matched)
+        );
+    }
 
     fn album(id: i32, date: Option<&str>) -> StoredAlbum {
         StoredAlbum {

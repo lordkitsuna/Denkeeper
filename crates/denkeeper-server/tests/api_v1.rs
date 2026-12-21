@@ -1480,6 +1480,22 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
     assert_eq!(refreshed.as_deref(), Some("Refreshed 1 artists"));
     let got = send(&app, "GET", &format!("/api/v1/artist/{id}"), None).await;
     spec.check("get", "/api/v1/artist/{id}", got.status, &got.body);
+    // The new root folder is scanned whole, the new artist's folder for
+    // matches (Lidarr's `RootFolderService.Add` and `RescanArtists`).
+    let rescans: Vec<Value> =
+        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'RescanFolders' ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        rescans,
+        [
+            json!({"folders": [root], "filter": "none", "addNewArtists": true,
+                   "artistIds": null}),
+            json!({"folders": [got.body["path"]], "filter": "matched",
+                   "addNewArtists": false, "artistIds": [id]}),
+        ]
+    );
     assert_eq!(
         got.body["statistics"]["albumCount"], 2,
         "the single isn't wanted"
@@ -5177,4 +5193,59 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         again.as_deref(),
         Some("0 track files imported, 0 unmapped, 0 updated, 0 removed")
     );
+
+    // An album whose releases all become acceptable again loses its
+    // files' tracks until the scan queued for the artist's folder
+    // matches them again (Lidarr's `AlbumEditedService`).
+    let first_album: i32 = sqlx::query_scalar("SELECT id FROM albums WHERE title = 'First'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for ok in [false, true] {
+        let put = send(
+            &app,
+            "PUT",
+            &format!("/api/v1/album/{first_album}"),
+            Some(json!({"anyReleaseOk": ok})),
+        )
+        .await;
+        assert_eq!(put.status, StatusCode::ACCEPTED, "{}", put.body);
+    }
+    let linked = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM tracks t
+                 JOIN album_releases r ON r.id = t.album_release_id
+                 WHERE r.album_id = $1 AND t.track_file_id IS NOT NULL",
+            )
+            .bind(first_album)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(linked().await, 0);
+    let queued: Value = sqlx::query_scalar(
+        "SELECT body FROM commands WHERE name = 'RescanFolders' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        queued,
+        json!({"folders": [artist_path.display().to_string()], "filter": "matched",
+               "addNewArtists": false, "artistIds": null})
+    );
+    let rematched = registry
+        .get("RescanFolders")
+        .unwrap()
+        .start(command("RescanFolders", queued))
+        .await
+        .unwrap();
+    assert_eq!(
+        rematched.as_deref(),
+        Some("2 track files imported, 0 unmapped, 0 updated, 0 removed")
+    );
+    assert_eq!(linked().await, 2);
 }
