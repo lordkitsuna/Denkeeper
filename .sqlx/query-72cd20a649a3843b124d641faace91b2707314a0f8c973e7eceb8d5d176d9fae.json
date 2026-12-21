@@ -1,0 +1,112 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT t.id, t.album_release_id, t.title, t.duration, t.absolute_track_number,\n               t.medium_number, t.foreign_recording_id, m.name AS artist_name\n        FROM tracks t JOIN artist_metadata m ON m.id = t.artist_metadata_id\n        WHERE t.album_release_id = ANY($1)\n        ORDER BY t.album_release_id, t.medium_number, t.absolute_track_number, t.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "album_release_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "album_release_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "duration",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "duration"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "absolute_track_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "absolute_track_number"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "medium_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "medium_number"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "foreign_recording_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "foreign_recording_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "artist_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "72cd20a649a3843b124d641faace91b2707314a0f8c973e7eceb8d5d176d9fae"
+}

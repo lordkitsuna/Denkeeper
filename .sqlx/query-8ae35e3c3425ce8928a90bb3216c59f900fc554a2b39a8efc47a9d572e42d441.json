@@ -1,0 +1,184 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT r.id, r.album_id, a.id AS artist_id, r.foreign_release_id, r.title,\n               r.disambiguation, r.release_date, r.media, r.countries, r.labels,\n               al.title AS album_title, al.release_date AS album_release_date,\n               m.foreign_artist_id, m.name AS artist_name\n        FROM album_releases r\n        JOIN albums al ON al.id = r.album_id\n        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id\n        JOIN artist_metadata m ON m.id = al.artist_metadata_id\n        WHERE r.id = ANY($1)\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "album_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "album_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "artist_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "foreign_release_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "foreign_release_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "disambiguation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "disambiguation"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "release_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "release_date"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "media",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "media"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "countries",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "countries"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "labels",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "labels"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "album_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "album_release_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "release_date"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "foreign_artist_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "foreign_artist_id"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "artist_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "8ae35e3c3425ce8928a90bb3216c59f900fc554a2b39a8efc47a9d572e42d441"
+}

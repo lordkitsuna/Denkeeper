@@ -6,6 +6,7 @@
 mod music_album;
 mod music_artist;
 mod music_blocklist;
+mod music_candidates;
 mod music_delay_profile;
 mod music_history;
 mod music_match_data;
@@ -31,6 +32,9 @@ pub use music_artist::{
 pub use music_blocklist::{
     MusicBlocklistRow, MusicBlocklistSort, NewMusicBlocklist, delete_music_blocklist,
     music_blocklist_count, music_blocklist_of, music_blocklist_page,
+};
+pub use music_candidates::{
+    LibraryRelease, ReleaseIds, album_release_counts, library_releases, release_by_foreign_id,
 };
 pub use music_delay_profile::{
     delete_music_delay_profile, insert_music_delay_profile, music_delay_profile,

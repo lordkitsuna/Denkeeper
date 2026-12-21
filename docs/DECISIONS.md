@@ -4760,4 +4760,15 @@ owner's choices:
   from an empty one, as upstream's `null` and `""` (only `""` is a
   various artists title). The fixture's random various artists' names
   come from a seeded generator, 100 seeds for upstream's 100 repeats.
+- **Identification (19h4b)**: Lidarr's `IdentificationService` with its
+  `CandidateService` over the library only: the release the tags name,
+  else the overrides' release, album or artist, else the artists and
+  albums the most common tags fit (various artists first when the files
+  look like it). Releases not in the library (Lidarr's `AddNewArtists`,
+  a MusicBrainz search) and fingerprinting (19k) are not tried, so a
+  group without candidates keeps the overrides as given, as upstream's
+  does after both fail. `GetBestRelease` is pure in
+  `denkeeper-matching`; candidates are loaded with their countries by
+  name. Releases redirected in MusicBrainz aren't followed: their old
+  ids aren't stored.
 

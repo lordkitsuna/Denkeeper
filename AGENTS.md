@@ -167,7 +167,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (Lidarr's `AudioTag` read with `lofty`, TagLib's codec
     descriptions, the identification's track info),
     `track_file_deletion.rs` (deleting track files and a deleted
-    album's, folders left empty).
+    album's, folders left empty), `identification.rs` (files grouped and
+    matched to a library release: Lidarr's `IdentificationService` and
+    `CandidateService`).
   - `src/music_search/`: Lidarr's release decisions (D177):
     `music_specs.rs` (its specifications over an artist and albums),
     `music_decision.rs` (a release's decision, `DownloadDecisionComparer`),
@@ -511,7 +513,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/iso_countries.rs`: Lidarr's `IsoCountries` and `Find`.
   - `src/munkres.rs`: the Munkres assignment (Lidarr's, MIT notice
     kept); `src/music_distance.rs`: Lidarr's identification distances
-    and `MapReleaseTracks` (D177); `tests/music_identification.rs`:
+    and `MapReleaseTracks`, `GetBestRelease` (D177);
+    `tests/music_identification.rs`:
     their fixtures; `src/music_grouping.rs`: Lidarr's
     `TrackGroupingService`, with `tests/music_grouping.rs`.
 - `crates/denkeeper-profiles/`: quality definitions and profiles (D24):
@@ -633,7 +636,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_match_data.rs` (what music matching and decisions read),
     `music_history.rs` and `music_blocklist.rs` (Lidarr's history and
     blocklist), `music_pending.rs` (its pending releases),
-    `track_file.rs` (track files and the tracks they hold).
+    `track_file.rs` (track files and the tracks they hold),
+    `music_candidates.rs` (library releases as identification reads
+    them).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.

@@ -1868,6 +1868,126 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     assert_eq!(searched.body[1]["id"], 2);
     assert_eq!(searched.body[1]["album"]["title"], "Made Up Band Covers");
 
+    // Identification (19h4b): files tagged as First's tracks, as the
+    // release their tags name, with no fitting artist, and under
+    // overrides.
+    use denkeeper_matching::music_distance::{FileTrackInfo, LocalTrack};
+    use denkeeper_server::music_import::identification::{
+        IdentificationConfig, IdentificationOverrides, identify,
+    };
+    let tagged = |artist: &str, album: &str, release: Option<&str>| -> Vec<LocalTrack> {
+        ["One", "Two"]
+            .iter()
+            .zip(1..)
+            .map(|(title, number)| LocalTrack {
+                path: format!("/incoming/{album}/{number:02} {title}.flac"),
+                info: FileTrackInfo {
+                    clean_title: Some((*title).to_owned()),
+                    artist_title: Some(artist.to_owned()),
+                    album_title: Some(album.to_owned()),
+                    track_numbers: vec![number],
+                    disc_number: 1,
+                    disc_count: 1,
+                    year: 2001,
+                    release_mb_id: release.map(str::to_owned),
+                    duration: 1.0,
+                    ..FileTrackInfo::default()
+                },
+                ..LocalTrack::default()
+            })
+            .collect()
+    };
+    let none = IdentificationOverrides::default();
+    let config = IdentificationConfig::default();
+    let found = identify(
+        &pool,
+        tagged("Made Up Band", "First", None),
+        none,
+        config,
+        2026,
+    )
+    .await
+    .unwrap();
+    assert_eq!(found.len(), 1);
+    let release = found[0].release.as_ref().unwrap();
+    assert_eq!(release.release.foreign_release_id, "b1");
+    assert_eq!(i64::from(release.album_id), first_id);
+    assert!(
+        found[0].distance.normalized_distance() < 0.15,
+        "{:?}",
+        found[0].distance
+    );
+    let mapped: Vec<i32> = found[0]
+        .files
+        .iter()
+        .map(|file| file.mapped.as_ref().unwrap().0)
+        .collect();
+    assert_eq!(mapped, release.track_ids, "One to One, Two to Two");
+    let by_tag = identify(
+        &pool,
+        tagged("Made Up Band", "First", Some("b3")),
+        none,
+        config,
+        2026,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        by_tag[0]
+            .release
+            .as_ref()
+            .unwrap()
+            .release
+            .foreign_release_id,
+        "b3",
+        "the release the tags name"
+    );
+    let nobody = identify(&pool, tagged("Nobody", "Nothing", None), none, config, 2026)
+        .await
+        .unwrap();
+    assert!(nobody[0].release.is_none());
+    let second_album = IdentificationOverrides {
+        album_id: Some(i32::try_from(second_id).unwrap()),
+        ..IdentificationOverrides::default()
+    };
+    let chosen = identify(
+        &pool,
+        tagged("Made Up Band", "First", None),
+        second_album,
+        config,
+        2026,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        chosen[0]
+            .release
+            .as_ref()
+            .unwrap()
+            .release
+            .foreign_release_id,
+        "b3",
+        "the album chosen"
+    );
+    let artist_only = IdentificationOverrides {
+        artist_id: Some(i32::try_from(artist).unwrap()),
+        ..IdentificationOverrides::default()
+    };
+    let unknown_album = identify(
+        &pool,
+        tagged("Made Up Band", "Nothing", None),
+        artist_only,
+        config,
+        2026,
+    )
+    .await
+    .unwrap();
+    assert!(unknown_album[0].release.is_none());
+    assert_eq!(
+        unknown_album[0].overrides, artist_only,
+        "the overrides as given"
+    );
+
     // Track files (19h3): First's two tracks, each in a file under the
     // artist's folder, and an unmapped file.
     let artist_path = send(&app, "GET", &format!("/api/v1/artist/{artist}"), None)
@@ -1922,6 +2042,27 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
+
+    // With the library's files of First counting, one new file is
+    // identified with the two already there.
+    let with_existing = identify(
+        &pool,
+        tagged("Made Up Band", "First", None)[..1].to_vec(),
+        none,
+        IdentificationConfig {
+            include_existing: true,
+            ..IdentificationConfig::default()
+        },
+        2026,
+    )
+    .await
+    .unwrap();
+    let existing: Vec<bool> = with_existing[0]
+        .files
+        .iter()
+        .map(|file| file.existing)
+        .collect();
+    assert_eq!(existing, [false, true, true]);
 
     let none = send(&app, "GET", "/api/v1/trackfile", None).await;
     assert_eq!(none.status, StatusCode::BAD_REQUEST);

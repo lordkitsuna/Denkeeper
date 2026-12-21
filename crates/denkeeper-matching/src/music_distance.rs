@@ -428,7 +428,7 @@ pub fn track_distance(
 
 /// Upstream's `MostCommon`: the value most files share, the first seen
 /// among equals; `None` without files.
-fn most_common<T: PartialEq + Clone>(values: impl Iterator<Item = T>) -> Option<T> {
+pub fn most_common<T: PartialEq + Clone>(values: impl Iterator<Item = T>) -> Option<T> {
     let mut counts: Vec<(T, usize)> = Vec::new();
     for value in values {
         match counts.iter_mut().find(|(known, _)| *known == value) {
@@ -586,4 +586,65 @@ pub fn map_release_tracks(files: &[LocalTrack], tracks: &[CandidateTrack]) -> Tr
         local_extra,
         mb_extra,
     }
+}
+
+/// A candidate release with the library's files of its album that count
+/// with the files being identified (Lidarr's `CandidateAlbumRelease`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Candidate {
+    pub release: CandidateRelease,
+    pub existing: Vec<LocalTrack>,
+}
+
+/// The best of the candidates for some files (Lidarr's
+/// `LocalAlbumRelease` after `GetBestRelease`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReleaseMatch {
+    /// Which candidate.
+    pub candidate: usize,
+    /// The files, then the candidate's existing files not among them (by
+    /// path); the mapping's rows index these.
+    pub files: Vec<LocalTrack>,
+    /// How many of `files` are existing ones, at the end.
+    pub existing: usize,
+    pub distance: Distance,
+    pub mapping: TrackMapping,
+}
+
+/// Lidarr's `GetBestRelease`: each candidate's tracks mapped to the files
+/// and its existing ones, the release distance normalized; the lowest
+/// under 1, the first among equals, stopping at a perfect match.
+#[must_use]
+pub fn best_release(
+    files: &[LocalTrack],
+    candidates: &[Candidate],
+    current_year: i32,
+) -> Option<ReleaseMatch> {
+    let mut best: Option<ReleaseMatch> = None;
+    let mut best_distance = 1.0;
+    for (index, candidate) in candidates.iter().enumerate() {
+        let mut all = files.to_vec();
+        for extra in &candidate.existing {
+            if !all.iter().any(|file| file.path == extra.path) {
+                all.push(extra.clone());
+            }
+        }
+        let mapping = map_release_tracks(&all, &candidate.release.tracks);
+        let distance = album_release_distance(&all, &candidate.release, &mapping, current_year);
+        let normalized = distance.normalized_distance();
+        if normalized < best_distance {
+            best_distance = normalized;
+            best = Some(ReleaseMatch {
+                candidate: index,
+                existing: all.len() - files.len(),
+                files: all,
+                distance,
+                mapping,
+            });
+            if normalized == 0.0 {
+                break;
+            }
+        }
+    }
+    best
 }

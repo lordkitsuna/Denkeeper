@@ -11,8 +11,9 @@
 use chrono::{Datelike, NaiveDate};
 use denkeeper_matching::munkres::munkres_cost;
 use denkeeper_matching::music_distance::{
-    CandidateRelease, CandidateTrack, Distance, FileTrackInfo, LocalTrack, Penalty, TrackMapping,
-    album_release_distance, map_release_tracks, total_track_number, track_distance,
+    Candidate, CandidateRelease, CandidateTrack, Distance, FileTrackInfo, LocalTrack, Penalty,
+    TrackMapping, album_release_distance, best_release, map_release_tracks, total_track_number,
+    track_distance,
 };
 use denkeeper_parser::music_title_parser::clean_track_title;
 
@@ -541,4 +542,40 @@ fn files_map_to_tracks_as_lidarrs() {
     assert_eq!(pairs(&mapping), [(0, 0), (2, 1)]);
     assert_eq!(mapping.local_extra, [1]);
     assert!(mapping.mb_extra.is_empty());
+}
+
+/// Not upstream's: `GetBestRelease` picks the closest candidate, takes a
+/// candidate's existing files with the files, and finds nothing without
+/// candidates.
+#[test]
+fn the_closest_candidate_is_the_best_release() {
+    let tracks = given_tracks(3);
+    let right = given_release("album", &tracks, 1, &["United States"]);
+    let files: Vec<LocalTrack> = tracks
+        .iter()
+        .enumerate()
+        .map(|(index, track)| LocalTrack {
+            path: format!("/in/{index}.flac"),
+            ..given_local(track, &right)
+        })
+        .collect();
+    let wrong = given_release("other", &given_tracks(9), 2, &["Japan"]);
+    let candidates = [
+        Candidate {
+            release: wrong,
+            existing: Vec::new(),
+        },
+        Candidate {
+            release: right,
+            existing: vec![files[2].clone()],
+        },
+    ];
+    let found = best_release(&files[..2], &candidates, today().year()).unwrap();
+    assert_eq!(found.candidate, 1);
+    assert_eq!(found.files.len(), 3, "the existing file with the two");
+    assert_eq!(found.existing, 1);
+    assert_eq!(found.mapping.mapping.len(), 3);
+    assert!(found.distance.normalized_distance() < 0.1);
+
+    assert!(best_release(&files, &[], today().year()).is_none());
 }

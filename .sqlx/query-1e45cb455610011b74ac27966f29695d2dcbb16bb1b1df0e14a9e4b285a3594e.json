@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT r.id, r.album_id, a.id AS artist_id\n        FROM album_releases r\n        JOIN albums al ON al.id = r.album_id\n        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id\n        WHERE r.foreign_release_id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "album_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "album_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "artist_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1e45cb455610011b74ac27966f29695d2dcbb16bb1b1df0e14a9e4b285a3594e"
+}

@@ -2681,3 +2681,14 @@ D177. `denkeeper-matching`'s `music_grouping.rs` (`group_tracks`,
 its path and `FileTrackInfo` the album's MusicBrainz id. Tests: Lidarr's
 `TrackGroupingServiceFixture` (20 cases, the random ones over 100
 seeds), plus `CD_1`-style folders found as a multi-disc set.
+
+## 2026-12-21: 19h4b, identification
+D177. `denkeeper-db`'s `music/music_candidates.rs` (a release by its
+MusicBrainz id, an album's releases, releases as candidates);
+`denkeeper-matching`'s `best_release`; `music_import/identification.rs`
+(`identify`: grouping, candidates by tags and overrides, existing
+files, the match populated). Tests: api_v1's album test identifies
+tagged files as First, a release named by its id, no artist, an album
+and an artist override, and one new file with First's two existing
+files; `best_release` picks the closest candidate with its existing
+files.
