@@ -172,7 +172,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `CandidateService`), `music_import_decision.rs` (Lidarr's
     `ImportDecisionMaker` and its import specifications),
     `music_import_approved.rs` (Lidarr's `ImportApprovedTracks`:
-    placing, upgrades, track files and their history).
+    placing, upgrades, track files and their history),
+    `music_import_download.rs` (finished music downloads imported:
+    Lidarr's `CompletedDownloadService.Import` and `VerifyImport`).
   - `src/music_search/`: Lidarr's release decisions (D177):
     `music_specs.rs` (its specifications over an artist and albums),
     `music_decision.rs` (a release's decision, `DownloadDecisionComparer`),
@@ -196,7 +198,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (RSS sync for movies; D140).
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
     `movie_poll.rs` (a movie client's poll; D138; its imports, D142),
-    `music_poll.rs` (a music client's poll; D177), `music_failed.rs`
+    `music_poll.rs` (a music client's poll and its imports; D177), `music_failed.rs`
     (failing a music download; D177), `movie_failed.rs`
     (failing a movie download; D139),
     `failed.rs` (failing a download: blocklist, history, redownload; D26),
@@ -213,7 +215,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/health/health_checks.rs`: upstream's health checks over stored
     state, run on each `GET /api/v5/health` (D36); per library, with
     Radarr's own for `GET /api/v3/health` (D168).
-  - `src/import/`: `media_files.rs` (video files of a folder, samples),
+  - `src/import/`: `media_files.rs` (video and audio files of a folder, samples),
     `scene_name.rs` (upstream's scene name; D43), `series_folder.rs`
     (`MoveSeries` and `MoveMovie`, D49, D145; deleting a deleted series' folder), `recycle_bin.rs` (the recycle bin and
     `CleanUpRecycleBin`; D54), `rename.rs` (rename

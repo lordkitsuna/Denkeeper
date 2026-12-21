@@ -271,6 +271,30 @@ pub async fn music_grabs_of_download(
     .await
 }
 
+/// A download's history, newest first (Lidarr's `FindByDownloadId`).
+///
+/// # Errors
+/// The database's.
+pub async fn music_history_of_download(
+    pool: &PgPool,
+    download_id: &str,
+) -> Result<Vec<MusicHistoryRow>, sqlx::Error> {
+    sqlx::query_as!(
+        MusicHistoryRow,
+        r#"
+        SELECT id, artist_id, album_id, track_id, event_type::text AS "event_type!", date,
+               quality_id, revision_version, revision_real, revision_is_repack, source_title,
+               download_id, data
+        FROM music_history
+        WHERE download_id = $1
+        ORDER BY date DESC, id DESC
+        "#,
+        download_id,
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// One history row by id.
 pub async fn music_history_entry(
     pool: &PgPool,

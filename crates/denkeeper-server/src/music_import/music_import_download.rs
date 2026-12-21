@@ -1,0 +1,460 @@
+//! Importing a finished music download (Lidarr's
+//! `CompletedDownloadService.Import` and `VerifyImport` with
+//! `DownloadedTracksImportService.ProcessPath`; D177): the download's
+//! audio files judged and the approved ones imported, every file's
+//! outcome kept in `download_files` (D8), the download then imported,
+//! blocked or failed with Lidarr's history.
+
+use std::path::{Path, PathBuf};
+
+use chrono::Datelike;
+use denkeeper_db::downloads::{self, DownloadFile, StatusMessage, TrackedDownload};
+use denkeeper_db::music::{self, MusicHistoryRow, NewMusicHistory};
+use denkeeper_db::sqlx::{self, Connection, PgPool};
+use denkeeper_parser::music_title_parser::{ParsedAlbumInfo, parse_album_title};
+use serde_json::{Map, Value};
+
+use crate::import::import_download::{block, download_mode};
+use crate::import::media_files::{FoundFile, list_audio_files};
+use crate::music_import::identification::IdentificationOverrides;
+use crate::music_import::music_import_approved::{
+    ImportOptions, ImportedDownload, MusicImportResult, MusicImportResultType,
+    import_approved_tracks,
+};
+use crate::music_import::music_import_decision::{
+    DownloadSource, MusicImportRequest, MusicImportSettings, music_import_decisions,
+};
+
+/// Lidarr's header over a download's file messages.
+const NOT_ALL_IMPORTED: &str =
+    "One or more tracks expected in this release were not imported or missing from the release";
+
+/// Each `importPending` music download of the client, imported (Lidarr's
+/// `CompletedDownloadService.Import` on every poll). How many were.
+///
+/// # Errors
+/// A database error; the download stays pending and is tried next poll.
+pub async fn process_music_imports(pool: &PgPool, client_id: i32) -> Result<usize, sqlx::Error> {
+    let mut imported = 0;
+    for tracked in downloads::tracked_downloads_of_client(pool, client_id).await? {
+        if tracked.state != "importPending" || tracked.gone_at.is_some() {
+            continue;
+        }
+        if import_music_download(pool, &tracked).await? {
+            imported += 1;
+        }
+    }
+    Ok(imported)
+}
+
+fn message(tracked: &TrackedDownload, text: String) -> Vec<StatusMessage> {
+    vec![StatusMessage {
+        title: tracked.view.title.clone(),
+        messages: vec![text],
+    }]
+}
+
+/// The settings Lidarr's import specifications read.
+pub(crate) async fn import_settings(pool: &PgPool) -> Result<MusicImportSettings, sqlx::Error> {
+    let media = crate::media_settings::media_management(pool).await?;
+    let working_folders = denkeeper_db::client_settings::download_client_settings(pool)
+        .await?
+        .download_client_working_folders
+        .split('|')
+        .map(str::to_owned)
+        .collect();
+    Ok(MusicImportSettings {
+        propers: crate::media_settings::propers(&media),
+        minimum_free_space: (!media.skip_free_space_check_when_importing)
+            .then(|| i64::from(media.minimum_free_space_when_importing) * 1024 * 1024),
+        working_folders,
+    })
+}
+
+/// Lidarr's `GetCleanedUpFolderName`.
+fn cleaned_folder_name(name: &str) -> String {
+    name.replace("_UNPACK_", "").replace("_FAILED_", "")
+}
+
+/// Imports one music download. True when it is done (`imported`).
+///
+/// # Errors
+/// A database error.
+pub async fn import_music_download(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+) -> Result<bool, sqlx::Error> {
+    let unparsed = || {
+        message(
+            tracked,
+            "Unable to parse download, automatic import is not possible.".to_owned(),
+        )
+    };
+    let Some(artist_id) = tracked.artist_id else {
+        return block(pool, tracked, unparsed()).await;
+    };
+    let Some(artist) = music::artist_judge_row(pool, artist_id).await? else {
+        return block(pool, tracked, unparsed()).await;
+    };
+    let root = PathBuf::from(&tracked.view.output_path);
+    if root == Path::new(&artist.path) {
+        let text = "Import path is mapped to an artist folder".to_owned();
+        return block(pool, tracked, message(tracked, text)).await;
+    }
+    let listed = {
+        let root = root.clone();
+        tokio::task::spawn_blocking(move || {
+            let is_folder = root.is_dir();
+            list_audio_files(&root).map(|found| (found, is_folder))
+        })
+        .await
+        .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+    };
+    let (found, is_folder) = match listed {
+        Ok(listed) => listed,
+        Err(error) => {
+            let text = format!(
+                "Import failed, path does not exist or is not accessible by Denkeeper: {} ({error})",
+                root.display()
+            );
+            return block(pool, tracked, message(tracked, text)).await;
+        }
+    };
+
+    // Files already settled from this download stay settled (D8).
+    let known = downloads::download_files(pool, tracked.id).await?;
+    let pending: Vec<&FoundFile> = found
+        .iter()
+        .filter(|file| {
+            !known.iter().any(|row| {
+                row.relative_path == file.relative_path
+                    && row.size == file.size
+                    && row.state != "rejected"
+            })
+        })
+        .collect();
+    let folder: Option<ParsedAlbumInfo> = is_folder
+        .then(|| root.file_name())
+        .flatten()
+        .and_then(|name| parse_album_title(&cleaned_folder_name(&name.to_string_lossy())));
+    let results = if pending.is_empty() {
+        Vec::new()
+    } else {
+        let request = MusicImportRequest {
+            download: Some(DownloadSource {
+                title: tracked.view.title.clone(),
+                download_id: tracked.view.download_id.clone(),
+            }),
+            folder: folder.clone(),
+            overrides: IdentificationOverrides {
+                artist_id: Some(artist_id),
+                ..IdentificationOverrides::default()
+            },
+            new_download: true,
+            ..MusicImportRequest::default()
+        };
+        let settings = import_settings(pool).await?;
+        let paths = pending.iter().map(|file| file.path.clone()).collect();
+        let decisions = music_import_decisions(
+            pool,
+            paths,
+            &request,
+            &settings,
+            chrono::Local::now().year(),
+        )
+        .await?;
+        let media = crate::media_settings::media_management(pool).await?;
+        let client = downloads::download_client(pool, tracked.download_client_id)
+            .await?
+            .map(|client| client.definition.name);
+        let options = ImportOptions {
+            replace_existing: true,
+            download: Some(ImportedDownload {
+                download_id: &tracked.view.download_id,
+                client_name: client.as_deref(),
+                output_path: Some(&root),
+            }),
+            mode: download_mode(tracked, media.copy_using_hardlinks),
+            folder: folder.as_ref(),
+        };
+        import_approved_tracks(pool, decisions, &options).await?
+    };
+    record_files(pool, tracked, &found, &results).await?;
+
+    if verify_import(pool, tracked, &results).await? {
+        return Ok(true);
+    }
+    if results.is_empty() {
+        // Lidarr keeps it pending, with the warning, to try again.
+        let text = format!(
+            "No files found are eligible for import in {}",
+            root.display()
+        );
+        downloads::set_import_outcome(
+            pool,
+            tracked.id,
+            "importPending",
+            "warning",
+            &message(tracked, text),
+        )
+        .await?;
+        return Ok(false);
+    }
+    let mut messages = vec![StatusMessage {
+        title: NOT_ALL_IMPORTED.to_owned(),
+        messages: Vec::new(),
+    }];
+    let mut not_imported: Vec<&MusicImportResult> = results
+        .iter()
+        .filter(|result| result.result_type() != MusicImportResultType::Imported)
+        .collect();
+    if not_imported.is_empty() {
+        return block(pool, tracked, messages).await;
+    }
+    // Lidarr marks it failed so it isn't tried again, and says so in the
+    // albums' history.
+    not_imported.sort_by(|left, right| left.decision.file.path.cmp(&right.decision.file.path));
+    messages.extend(not_imported.iter().map(|result| StatusMessage {
+        title: file_name(&result.decision.file.path),
+        messages: result.errors.clone(),
+    }));
+    let mut connection = pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
+    downloads::set_import_outcome(
+        &mut *transaction,
+        tracked.id,
+        "importFailed",
+        "warning",
+        &messages,
+    )
+    .await?;
+    let status = serde_json::to_string(&messages).unwrap_or_default();
+    for history in download_history(pool, tracked, "albumImportIncomplete", Some(status)).await? {
+        history.insert(&mut transaction).await?;
+    }
+    transaction.commit().await?;
+    tracing::warn!(title = %tracked.view.title, "music download not imported completely");
+    Ok(false)
+}
+
+fn file_name(path: &str) -> String {
+    Path::new(path).file_name().map_or_else(
+        || path.to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// Each result's outcome in `download_files`: imported; a track another
+/// file brought skipped; else rejected with its reasons.
+async fn record_files(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+    found: &[FoundFile],
+    results: &[MusicImportResult],
+) -> Result<(), sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
+    for result in results {
+        let Some(file) = found
+            .iter()
+            .find(|file| file.path == Path::new(&result.decision.file.path))
+        else {
+            continue;
+        };
+        let (state, reasons) = match result.result_type() {
+            MusicImportResultType::Imported => ("imported", Vec::new()),
+            MusicImportResultType::Skipped
+                if result.errors == ["Track has already been imported"] =>
+            {
+                ("skipped", result.errors.clone())
+            }
+            _ if result.errors.is_empty() => ("rejected", vec!["Not imported".to_owned()]),
+            _ => ("rejected", result.errors.clone()),
+        };
+        downloads::set_download_file(
+            &mut transaction,
+            &DownloadFile {
+                tracked_download_id: tracked.id,
+                relative_path: file.relative_path.clone(),
+                size: file.size,
+                modified: file.modified,
+                state: state.to_owned(),
+                episode_file_id: None,
+                movie_file_id: None,
+                reasons,
+            },
+        )
+        .await?;
+    }
+    transaction.commit().await
+}
+
+/// Lidarr's `VerifyImport`: every file imported, or as many tracks as the
+/// albums' monitored releases hold, or the history saying each album was
+/// imported from this download. Then the download is `imported`, with a
+/// `downloadImported` row per album.
+async fn verify_import(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+    results: &[MusicImportResult],
+) -> Result<bool, sqlx::Error> {
+    let imported: Vec<&MusicImportResult> = results
+        .iter()
+        .filter(|result| result.result_type() == MusicImportResultType::Imported)
+        .collect();
+    let mut expected = 0;
+    for album_id in &tracked.album_ids {
+        if let Some(facts) = music::album_import_facts(pool, *album_id).await? {
+            expected += facts
+                .tracks
+                .iter()
+                .filter(|(_, release, _)| {
+                    facts
+                        .releases
+                        .iter()
+                        .any(|(id, monitored)| id == release && *monitored)
+                })
+                .count();
+        }
+    }
+    let imported_tracks: usize = imported
+        .iter()
+        .map(|result| result.decision.track_ids.len())
+        .sum();
+    let all_imported = (!results.is_empty() && imported.len() == results.len())
+        || imported_tracks >= expected.max(1);
+    let done = all_imported || {
+        let history = music::music_history_of_download(pool, &tracked.view.download_id).await?;
+        imported_in_history(&tracked.album_ids, &history)
+    };
+    if !done {
+        return Ok(false);
+    }
+    let mut connection = pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
+    downloads::set_import_outcome(&mut *transaction, tracked.id, "imported", "ok", &[]).await?;
+    for history in download_history(pool, tracked, "downloadImported", None).await? {
+        history.insert(&mut transaction).await?;
+    }
+    transaction.commit().await?;
+    tracing::info!(title = %tracked.view.title, "music download imported");
+    Ok(true)
+}
+
+/// Lidarr's `TrackedDownloadAlreadyImported.IsImported` over the
+/// download's history, newest first: each album's latest row is an
+/// import. No history is not imported; no albums is.
+fn imported_in_history(album_ids: &[i32], history: &[MusicHistoryRow]) -> bool {
+    if history.is_empty() {
+        return false;
+    }
+    album_ids.iter().all(|album_id| {
+        history
+            .iter()
+            .find(|row| row.album_id == Some(*album_id))
+            .is_some_and(|row| {
+                matches!(
+                    row.event_type.as_str(),
+                    "downloadImported" | "trackFileImported"
+                )
+            })
+    })
+}
+
+/// Lidarr's `downloadImported` or `albumImportIncomplete` rows, one per
+/// album of the download: its title's quality and release group, the
+/// grab's indexer flags, and for an incomplete import the status
+/// messages as JSON.
+async fn download_history(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+    event_type: &'static str,
+    status_messages: Option<String>,
+) -> Result<Vec<NewMusicHistory>, sqlx::Error> {
+    let parsed = parse_album_title(&tracked.view.title);
+    let grabs = music::music_grabs_of_download(pool, &tracked.view.download_id).await?;
+    let mut data = Map::new();
+    if let Some(messages) = status_messages {
+        data.insert("statusMessages".to_owned(), Value::from(messages));
+    }
+    if let Some(group) = parsed
+        .as_ref()
+        .and_then(|parsed| parsed.release_group.clone())
+    {
+        data.insert("releaseGroup".to_owned(), Value::from(group));
+    }
+    if event_type == "albumImportIncomplete"
+        && let Some(flags) = grabs
+            .first()
+            .and_then(|grab| grab.data.get("indexerFlags"))
+            .and_then(Value::as_str)
+    {
+        data.insert("indexerFlags".to_owned(), Value::from(flags));
+    }
+    let quality = parsed.map(|parsed| parsed.quality).unwrap_or_default();
+    let mut rows = Vec::new();
+    for album_id in &tracked.album_ids {
+        let Some(facts) = music::album_import_facts(pool, *album_id).await? else {
+            continue;
+        };
+        rows.push(NewMusicHistory {
+            artist_id: facts.artist_id,
+            album_id: Some(*album_id),
+            track_id: None,
+            event_type,
+            quality_id: quality.quality.id,
+            revision_version: i16::try_from(quality.revision.version).unwrap_or(1),
+            revision_real: i16::try_from(quality.revision.real).unwrap_or(0),
+            revision_is_repack: quality.revision.is_repack,
+            source_title: tracked.view.title.clone(),
+            download_id: Some(tracked.view.download_id.clone()),
+            data: Value::Object(data.clone()),
+        });
+    }
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+
+    fn row(album_id: i32, event_type: &str) -> MusicHistoryRow {
+        MusicHistoryRow {
+            id: 0,
+            artist_id: 1,
+            album_id: Some(album_id),
+            track_id: None,
+            event_type: event_type.to_owned(),
+            date: Utc::now(),
+            quality_id: 0,
+            revision_version: 1,
+            revision_real: 0,
+            revision_is_repack: false,
+            source_title: String::new(),
+            download_id: Some("hash".to_owned()),
+            data: Value::Null,
+        }
+    }
+
+    #[test]
+    fn history_says_imported_when_each_albums_latest_row_is_an_import() {
+        assert!(!imported_in_history(&[1], &[]), "no history");
+        assert!(imported_in_history(&[], &[row(1, "grabbed")]), "no albums");
+        let history = [
+            row(1, "trackFileImported"),
+            row(2, "downloadImported"),
+            row(1, "grabbed"),
+        ];
+        assert!(imported_in_history(&[1, 2], &history));
+        let history = [row(1, "albumImportIncomplete"), row(1, "trackFileImported")];
+        assert!(
+            !imported_in_history(&[1], &history),
+            "the latest row counts"
+        );
+        assert!(!imported_in_history(
+            &[1, 3],
+            &[row(1, "trackFileImported")]
+        ));
+    }
+}

@@ -2733,3 +2733,17 @@ recording, recycling the replaced files, file dates and permissions);
 download copied under the default names with their history, imported
 again as upgrades with the old records' history, a file already in its
 place recorded without history).
+
+## 2026-12-21: 19h5e1, music downloads imported
+D177. `music_import/music_import_download.rs` (`process_music_imports`,
+`import_music_download`: files listed, decided and imported, their
+outcomes in `download_files`, Lidarr's `VerifyImport`, the
+`downloadImported` and `albumImportIncomplete` history); the music poll
+runs it under completed download handling and removes imported
+downloads; `media_files.rs`'s `list_audio_files`; migration 89 adds
+`importFailed`; `denkeeper-db`'s `music_history_of_download`. Tests:
+`TrackedDownloadAlreadyImported`'s rule; api_v1's
+`finished_music_downloads_are_imported_as_lidarrs` (a whole album
+moved in under its names with its history, half an album failed with
+its messages and history and shown by the queue, a download without
+audio left pending with the warning).

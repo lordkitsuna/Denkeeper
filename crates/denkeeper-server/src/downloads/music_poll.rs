@@ -2,8 +2,8 @@
 //! `TrackedDownloadService.TrackDownload`; D177): what the client holds,
 //! matched to an artist and its albums and checked as Lidarr checks it,
 //! written to `tracked_downloads`. Failed downloads Denkeeper grabbed are
-//! then failed (`music_failed.rs`); finished ones are imported by a later
-//! step (19h) and until then wait as `importPending`.
+//! then failed (`music_failed.rs`) and finished ones imported
+//! (`music_import_download.rs`).
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -15,7 +15,7 @@ use denkeeper_matching::find_music::{MusicAlbumIdentity, MusicArtistIdentity, ma
 use denkeeper_parser::music_title_parser::parse_album_title;
 use denkeeper_profiles::Library;
 
-use crate::downloads::monitor::{PollError, client_view, record_folders};
+use crate::downloads::monitor::{PollError, client_view, record_folders, remove_imported};
 use crate::downloads::tracked_state::{Known, evaluate_music};
 use crate::search::grab::connect;
 
@@ -107,6 +107,17 @@ pub(crate) async fn poll_music_client(
     }
     downloads::apply_poll(pool, client.id, &client.definition.protocol, &updates).await?;
     crate::downloads::music_failed::process_failed_music(pool, client.id).await?;
+    // Lidarr's completed download handling: off leaves finished downloads
+    // for a manual import (D53).
+    if denkeeper_db::client_settings::download_client_settings(pool)
+        .await?
+        .enable_completed_download_handling
+    {
+        crate::music_import::music_import_download::process_music_imports(pool, client.id).await?;
+    }
+    if client.definition.remove_completed_downloads {
+        remove_imported(pool, client.id, &connection).await?;
+    }
     record_folders(pool, client.id, &connection).await?;
     Ok(())
 }

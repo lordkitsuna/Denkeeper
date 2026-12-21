@@ -5,4 +5,5 @@ pub mod audio_tag;
 pub mod identification;
 pub mod music_import_approved;
 pub mod music_import_decision;
+pub mod music_import_download;
 pub mod track_file_deletion;

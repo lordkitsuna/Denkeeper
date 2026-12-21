@@ -90,9 +90,33 @@ fn found(path: PathBuf, relative_path: String, metadata: &fs::Metadata) -> Found
 /// # Errors
 /// `root` can't be read.
 pub fn list_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
+    list_files_where(root, is_video)
+}
+
+/// Lidarr's audio files at `root` (a file or a folder walked to any
+/// depth, its `FilterPaths` folders and files left out), sorted by path.
+/// Blocking.
+///
+/// # Errors
+/// `root` can't be read.
+pub fn list_audio_files(root: &Path) -> io::Result<Vec<FoundFile>> {
+    list_files_where(root, is_audio)
+}
+
+/// Whether Lidarr treats the file as audio, by its extension.
+#[must_use]
+pub fn is_audio(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            denkeeper_parser::music_quality_parser::is_music_extension(&format!(".{extension}"))
+        })
+}
+
+fn list_files_where(root: &Path, keep: fn(&Path) -> bool) -> io::Result<Vec<FoundFile>> {
     let metadata = fs::metadata(root)?;
     if metadata.is_file() {
-        return Ok(if is_video(root) {
+        return Ok(if keep(root) {
             vec![found(root.to_path_buf(), String::new(), &metadata)]
         } else {
             Vec::new()
@@ -114,7 +138,7 @@ pub fn list_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
                 if !excluded_folder(&name) {
                     folders.push((entry.path(), relative));
                 }
-            } else if !excluded_file(&name) && is_video(&entry.path()) {
+            } else if !excluded_file(&name) && keep(&entry.path()) {
                 let metadata = fs::metadata(entry.path())?;
                 if metadata.is_file() {
                     files.push(found(entry.path(), relative, &metadata));

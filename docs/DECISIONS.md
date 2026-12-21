@@ -4819,5 +4819,24 @@ owner's choices:
   indexer flags come from the download's latest grab. A file already in
   the library replaces the record at its path without history
   (`ManualOverride`). The album's `downloadImported` waits for the
-  download's import (19h5e).
+  download's import (19h5e1).
+- **Music downloads imported (19h5e1)**: the music poll imports its
+  `importPending` downloads as Lidarr's `CompletedDownloadService.Import`
+  with `ProcessPath` (artist overridden, the folder's title parsed,
+  replacing the albums' existing files) and removes imported ones when
+  the client says so. Each file's outcome is kept in `download_files`
+  as the shows' (D8), so files settled stay settled; a track another
+  file brought is `skipped`, anything else not imported `rejected`.
+  Lidarr's `VerifyImport` decides `imported` (with `downloadImported`
+  per album): every file imported, as many tracks as the albums'
+  monitored releases, or each album's latest history row of the
+  download an import. No eligible files keeps the download pending
+  with Lidarr's warning (tried again each poll). Files left behind
+  make it `importFailed` (migration 89 adds the state; Lidarr's, shown
+  by the queue as is), with `albumImportIncomplete` per album carrying
+  the status messages, and it isn't tried again; otherwise it is
+  blocked. Lidarr has no rejected-files check (Fail Downloads), so
+  none runs. The download's folder stays (as the shows' and movies'
+  automatic imports, D89). Notices for music imports wait for the
+  music connections' messages.
 

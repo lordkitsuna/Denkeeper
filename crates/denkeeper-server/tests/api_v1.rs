@@ -4561,3 +4561,236 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
         .unwrap();
     assert_eq!(history_rows, 6, "four imports and two upgrades");
 }
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
+    use denkeeper_server::music_import::music_import_download::process_music_imports;
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
+    let app = app_with(pool.clone(), Some(client));
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+            "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    let artist = added.body["id"].as_i64().unwrap();
+    let artist_path = std::path::PathBuf::from(added.body["path"].as_str().unwrap());
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command(
+            "RefreshArtist",
+            json!({"artistIds": [artist], "isNewArtist": true}),
+        ))
+        .await
+        .unwrap();
+    let mut naming = send(&app, "GET", "/api/v1/config/naming", None).await.body;
+    naming["renameTracks"] = json!(true);
+    send(&app, "PUT", "/api/v1/config/naming/1", Some(naming)).await;
+    let nzb_folder = tempfile::tempdir().unwrap();
+    let watch_folder = tempfile::tempdir().unwrap();
+    let blackhole = json!({"nzbFolder": nzb_folder.path().display().to_string(),
+                           "watchFolder": watch_folder.path().display().to_string()});
+    let client_id = denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Music,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Music drop".to_owned(),
+            implementation: "UsenetBlackhole".to_owned(),
+            config_contract: "UsenetBlackholeSettings".to_owned(),
+            settings: blackhole.as_object().unwrap().clone(),
+            enable: true,
+            protocol: "usenet".to_owned(),
+            priority: 1,
+            remove_completed_downloads: false,
+            remove_failed_downloads: false,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    // A download in the watch folder with its files, tracked by the poll,
+    // then finished.
+    let finish = |title: &'static str, files: &'static [(&'static str, &'static str, u32)]| {
+        let pool = pool.clone();
+        let folder = watch_folder.path().join(title);
+        async move {
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("info.txt"), b"notes").unwrap();
+            for (album, title, number) in files {
+                let path = folder.join(format!("0{number} {title}.flac"));
+                tagged_flac(&path, "Made Up Band", album, title, *number);
+            }
+            denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+                .await
+                .unwrap();
+            let tracked_id: i32 = sqlx::query_scalar(
+                "UPDATE tracked_downloads SET state = 'importPending' WHERE title = $1
+                 RETURNING id",
+            )
+            .bind(title)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            (tracked_id, folder)
+        }
+    };
+    let outcome = |tracked_id: i32| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, String, Value)>(
+                "SELECT state, status, status_messages FROM tracked_downloads WHERE id = $1",
+            )
+            .bind(tracked_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let events = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, Option<i32>)>(
+                "SELECT event_type::text, track_id FROM music_history ORDER BY id",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+
+    // The whole album: imported, its files moved under their names.
+    let (whole, folder) = finish(
+        "Made Up Band - First (2001) [FLAC]",
+        &[("First", "One", 1), ("First", "Two", 2)],
+    )
+    .await;
+    assert_eq!(process_music_imports(&pool, client_id).await.unwrap(), 1);
+    assert_eq!(outcome(whole).await.0, "imported");
+    let album_folder = artist_path.join("First (2001)");
+    for (title, number) in [("One", 1), ("Two", 2)] {
+        assert!(
+            album_folder
+                .join(format!("Made Up Band - First - 0{number} - {title}.flac"))
+                .is_file(),
+            "{title} in the library"
+        );
+        assert!(
+            !folder.join(format!("0{number} {title}.flac")).exists(),
+            "a usenet download's file is moved"
+        );
+    }
+    let kinds: Vec<String> = events().await.into_iter().map(|(kind, _)| kind).collect();
+    assert_eq!(
+        kinds,
+        ["trackFileImported", "trackFileImported", "downloadImported"]
+    );
+    let settled: Vec<(String, String)> = sqlx::query_as(
+        "SELECT relative_path, state FROM download_files WHERE tracked_download_id = $1
+         ORDER BY relative_path",
+    )
+    .bind(whole)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        settled,
+        [
+            ("01 One.flac".to_owned(), "imported".to_owned()),
+            ("02 Two.flac".to_owned(), "imported".to_owned())
+        ]
+    );
+
+    // Half an album: the file is rejected, the download failed with the
+    // albums' history saying so; the queue shows Lidarr's state.
+    let (half, _) = finish(
+        "Made Up Band - Second (2005) [FLAC]",
+        &[("Second", "One", 1)],
+    )
+    .await;
+    assert_eq!(process_music_imports(&pool, client_id).await.unwrap(), 0);
+    let (state, status, messages) = outcome(half).await;
+    assert_eq!(
+        (state.as_str(), status.as_str()),
+        ("importFailed", "warning")
+    );
+    assert_eq!(
+        messages[0]["title"],
+        "One or more tracks expected in this release were not imported or missing from the release"
+    );
+    assert_eq!(messages[1]["title"], "01 One.flac");
+    assert_eq!(messages[1]["messages"], json!(["Has missing tracks"]));
+    let incomplete: Vec<(String, String)> = sqlx::query_as(
+        "SELECT source_title, data->>'statusMessages' FROM music_history
+         WHERE event_type = 'albumImportIncomplete'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(incomplete.len(), 1);
+    assert_eq!(incomplete[0].0, "Made Up Band - Second (2005) [FLAC]");
+    assert!(
+        incomplete[0].1.contains("Has missing tracks"),
+        "{}",
+        incomplete[0].1
+    );
+    let queue = send(&app, "GET", "/api/v1/queue", None).await;
+    let failed = queue.body["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|record| record["title"] == "Made Up Band - Second (2005) [FLAC]")
+        .unwrap()
+        .clone();
+    assert_eq!(failed["trackedDownloadState"], "importFailed");
+    Spec::load().check("get", "/api/v1/queue", queue.status, &queue.body);
+
+    // No audio files: still pending, with Lidarr's warning.
+    let (empty, folder) = finish("Made Up Band - First (2001) [MP3]", &[]).await;
+    assert_eq!(process_music_imports(&pool, client_id).await.unwrap(), 0);
+    let (state, status, messages) = outcome(empty).await;
+    assert_eq!(
+        (state.as_str(), status.as_str()),
+        ("importPending", "warning")
+    );
+    assert_eq!(
+        messages[0]["messages"],
+        json!([format!(
+            "No files found are eligible for import in {}",
+            folder.display()
+        )])
+    );
+}
