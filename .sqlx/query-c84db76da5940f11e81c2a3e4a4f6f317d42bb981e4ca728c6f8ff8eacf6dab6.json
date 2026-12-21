@@ -1,0 +1,140 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT al.id, al.title, al.clean_title, al.disambiguation, al.release_date,\n               al.monitored, al.any_release_ok, al.secondary_types,\n               array(SELECT r.release_date FROM album_releases r\n                     WHERE r.album_id = al.id ORDER BY r.id)\n                   AS \"release_dates!: Vec<Option<NaiveDate>>\",\n               array(SELECT r.monitored FROM album_releases r\n                     WHERE r.album_id = al.id ORDER BY r.id) AS \"release_monitored!\",\n               COALESCE((SELECT min(r.duration) FROM album_releases r\n                         WHERE r.album_id = al.id AND (r.monitored OR al.any_release_ok)), 0)\n                   AS \"shortest!\",\n               COALESCE((SELECT max(r.duration) FROM album_releases r\n                         WHERE r.album_id = al.id AND (r.monitored OR al.any_release_ok)), 0)\n                   AS \"longest!\"\n        FROM albums al\n        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id\n        WHERE a.id = $1\n        ORDER BY al.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "clean_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "clean_title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "disambiguation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "disambiguation"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "release_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "release_date"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "monitored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "monitored"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "any_release_ok",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "any_release_ok"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "secondary_types",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "secondary_types"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "release_dates!: Vec<Option<NaiveDate>>",
+        "type_info": "DateArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "release_monitored!",
+        "type_info": "BoolArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "shortest!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "longest!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "c84db76da5940f11e81c2a3e4a4f6f317d42bb981e4ca728c6f8ff8eacf6dab6"
+}

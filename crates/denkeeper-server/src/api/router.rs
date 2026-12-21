@@ -27,11 +27,11 @@ use crate::api::{
     movie_naming_routes, movie_parse_routes, movie_queue_routes, movie_release_profile_routes,
     movie_release_push, movie_release_routes, movie_rename_routes, movie_routes,
     movie_settings_routes, movie_title_routes, music_profile_routes, music_release_profile_routes,
-    naming_routes, parse_routes, provider_routes, quality_routes, queue_routes, radarr_routes,
-    release_profile_routes, release_push, release_routes, remote_path_mapping_routes,
-    rename_routes, root_folder_routes, season_pass_routes, series_add, series_edit,
-    series_editor_routes, series_routes, system_routes, tag_routes, ui_settings_routes,
-    wanted_routes,
+    music_release_routes, naming_routes, parse_routes, provider_routes, quality_routes,
+    queue_routes, radarr_routes, release_profile_routes, release_push, release_routes,
+    remote_path_mapping_routes, rename_routes, root_folder_routes, season_pass_routes, series_add,
+    series_edit, series_editor_routes, series_routes, system_routes, tag_routes,
+    ui_settings_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -123,6 +123,10 @@ fn lidarr_router() -> Router<ApiState> {
         .route("/api/v1/artist/lookup", routing::get(artist_routes::lookup))
         .route("/api/v1/album", routing::get(album_routes::list))
         .route("/api/v1/album/lookup", routing::get(album_routes::lookup))
+        .route(
+            "/api/v1/release",
+            routing::get(music_release_routes::search),
+        )
         .route("/api/v1/album/monitor", routing::put(album_routes::monitor))
         .route(
             "/api/v1/album/{id}",

@@ -2547,3 +2547,14 @@ release and its `MusicMatch`), `prioritize_music` (its
 `PrioritizeDecisions` and `DownloadDecisionComparer`). Tests: Lidarr's
 `PrioritizeDownloadDecisionFixture` cases and its decision maker's
 rejections for unparsable and unknown releases.
+
+## 2026-12-21: 19g2c, the music searches and `/api/v1/release`
+D177. `denkeeper-db`: `music/music_match_data.rs` (artist identities,
+an artist's albums with their release dates and lengths, the judge's
+artist row, an album's artist). `denkeeper-server`:
+`music_search/music_release_search.rs` (`load_artist`,
+`interactive_music_search`, `search_music`, `music_rss_decisions`),
+`client_cache::music_indexer`, the release cache's music slot,
+`api/music_release_routes.rs` (`GET /api/v1/release`). Tests: an api_v1
+test against the fake MusicBrainz and the fake indexer (an album's
+search, an artist's, the RSS feed, a missing album), the quality weight.

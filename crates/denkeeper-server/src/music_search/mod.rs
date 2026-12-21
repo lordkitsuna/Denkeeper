@@ -2,4 +2,5 @@
 //! ordering.
 
 pub mod music_decision;
+pub mod music_release_search;
 pub mod music_specs;

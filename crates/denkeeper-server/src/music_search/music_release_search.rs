@@ -1,0 +1,676 @@
+//! Lidarr's album and artist searches (`ReleaseSearchService`; D177): the
+//! artist's [`MusicJudge`] loaded from the library, its music indexers
+//! searched with Lidarr's requests, every release parsed, mapped
+//! (`ParsingService.Map`), decided, deduplicated and ordered; and the
+//! decisions on the RSS feeds that `/api/v1/release` shows without a
+//! search.
+
+use std::collections::HashMap;
+
+use chrono::Utc;
+use denkeeper_db::client_settings::{self, IndexerSettings};
+use denkeeper_db::indexers::{self, IndexerRow};
+use denkeeper_db::music::{
+    self, AlbumMatchRow, ArtistJudgeRow, MusicQualityDefinitionRow, MusicQualityProfileRow,
+};
+use denkeeper_db::profiles::{self, DelayProfile};
+use denkeeper_db::sqlx::{self, PgPool};
+use denkeeper_indexers::{AlbumQuery, Flavor, MusicSearchCriteria, ReleaseInfo};
+use denkeeper_matching::find_music::{
+    self, MusicAlbumIdentity, MusicArtistIdentity, MusicSearchCriteria as MatchCriteria,
+};
+use denkeeper_parser::music_title_parser::{
+    ParsedAlbumInfo, parse_album_title, parse_album_title_with_search_criteria,
+};
+use denkeeper_profiles::Library;
+use denkeeper_profiles::music_profiles::music_as_quality_profile;
+use denkeeper_profiles::quality_profile::QualityProfile;
+use denkeeper_profiles::release_profile::ReleaseProfile;
+use tokio::task::JoinSet;
+
+use crate::client_cache;
+use crate::music_search::music_decision::{
+    MusicContext, MusicDecision, MusicJudge, MusicMatch, MusicSource, decide_music,
+    prioritize_music, unexpected,
+};
+use crate::music_search::music_specs::{
+    MusicAlbumFacts, MusicArtistFacts, MusicDecisionSettings, SearchedMusic,
+};
+use crate::search::release_search::{SearchMemos, memos_for};
+use crate::search::release_specs::{FreeSpace, Mode};
+
+#[derive(Debug, thiserror::Error)]
+pub enum MusicSearchError {
+    /// A missing artist or album.
+    #[error("{0}")]
+    Failed(String),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// An artist with what deciding on its releases reads.
+pub struct LoadedArtist {
+    pub row: ArtistJudgeRow,
+    pub identity: MusicArtistIdentity,
+    pub albums: Vec<AlbumMatchRow>,
+    pub judge: MusicJudge,
+}
+
+/// What a search is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MusicTarget {
+    /// Lidarr's `AlbumSearch`: one album.
+    Album(i32),
+    /// Lidarr's `ArtistSearch`: the artist's monitored albums.
+    Artist(i32),
+}
+
+/// A music profile in the shared shape, with its definitions' sizes.
+#[must_use]
+pub fn music_profile(
+    row: &MusicQualityProfileRow,
+    definitions: &[MusicQualityDefinitionRow],
+) -> QualityProfile {
+    // `MusicSizes` is `'static`.
+    let definitions = definitions.to_vec();
+    let sizes = move |quality: i32| {
+        definitions
+            .iter()
+            .find(|definition| definition.quality == quality)
+            .map_or((None, None, None), |definition| {
+                (
+                    definition.min_size,
+                    definition.max_size,
+                    definition.preferred_size,
+                )
+            })
+    };
+    music_as_quality_profile(
+        row.id,
+        &row.name,
+        row.upgrade_allowed,
+        row.cutoff,
+        &row.items,
+        (row.min_format_score, row.cutoff_format_score, 0),
+        &row.format_items,
+        &sizes,
+    )
+}
+
+/// Loads `artist_id`'s judge; `None` when there is no such artist. Track
+/// files, history, the blocklist, pending and queued releases come with
+/// the steps that keep them (19g3 on, 19h); until then the judge has
+/// none.
+///
+/// # Errors
+/// The database's; an artist whose profile is gone is `RowNotFound`.
+pub async fn load_artist(
+    pool: &PgPool,
+    artist_id: i32,
+) -> Result<Option<LoadedArtist>, sqlx::Error> {
+    let Some(row) = music::artist_judge_row(pool, artist_id).await? else {
+        return Ok(None);
+    };
+    let identity = music::music_artist_identities(pool)
+        .await?
+        .into_iter()
+        .find(|identity| identity.id == artist_id)
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let profile_row = music::music_quality_profiles(pool)
+        .await?
+        .into_iter()
+        .find(|profile| profile.id == row.quality_profile_id)
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let definitions = music::music_quality_definitions(pool).await?;
+    let profile = music_profile(&profile_row, &definitions);
+    let formats = profiles::formats_in(pool, Library::Music).await?;
+    let delay_profiles = music::music_delay_profiles(pool).await?;
+    // Profile 1 always applies when no other does.
+    let delay = DelayProfile::best_for(&delay_profiles, &row.tags)
+        .cloned()
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let release_profiles = music::music_release_profiles(pool)
+        .await?
+        .into_iter()
+        .map(|profile| ReleaseProfile {
+            id: profile.id,
+            enabled: profile.enabled,
+            required: profile.required,
+            ignored: profile.ignored,
+            indexer_ids: if profile.indexer_id == 0 {
+                Vec::new()
+            } else {
+                vec![profile.indexer_id]
+            },
+            tags: profile.tags,
+            ..ReleaseProfile::default()
+        })
+        .collect();
+    let media = crate::media_settings::media_management(pool).await?;
+    let free_space = if media.skip_free_space_check_when_grabbing {
+        None
+    } else {
+        let path = row.path.clone();
+        let available =
+            tokio::task::spawn_blocking(move || crate::import::import_download::free_space(&path))
+                .await
+                .ok()
+                .flatten();
+        available.map(|available| FreeSpace {
+            available,
+            minimum: i64::from(media.minimum_free_space_when_importing) * 1024 * 1024,
+        })
+    };
+    let albums = music::artist_album_matches(pool, artist_id).await?;
+    let judge = MusicJudge {
+        artist: MusicArtistFacts {
+            id: row.id,
+            name: row.name.clone(),
+            monitored: row.monitored,
+            tags: row.tags.clone(),
+        },
+        profile,
+        formats,
+        albums: albums
+            .iter()
+            .map(|album| MusicAlbumFacts {
+                identity: album.identity.clone(),
+                durations: album.durations,
+                files: Vec::new(),
+                tracks_missing: true,
+                file_format_score: 0,
+                last_event: None,
+                imported_grab: None,
+            })
+            .collect(),
+        release_profiles,
+        free_space,
+        blocklist: Vec::new(),
+        delay,
+        pending: Vec::new(),
+        queued: Vec::new(),
+    };
+    Ok(Some(LoadedArtist {
+        row,
+        identity,
+        albums,
+        judge,
+    }))
+}
+
+/// Lidarr's decision settings: the shared indexer options, completed
+/// download handling, the propers setting (D54's) and its own
+/// `autoUnmonitorPreviouslyDownloadedTracks` (stored beside the shared
+/// media management options; off until set).
+///
+/// # Errors
+/// The database's.
+pub async fn music_decision_settings(pool: &PgPool) -> Result<MusicDecisionSettings, sqlx::Error> {
+    let indexer = match client_settings::indexer_settings(pool).await {
+        Ok(settings) => settings,
+        Err(error) => {
+            tracing::warn!(%error, "indexer settings unreadable; upstream's defaults used");
+            IndexerSettings::default()
+        }
+    };
+    let clients = client_settings::download_client_settings(pool).await?;
+    let media = crate::media_settings::media_management(pool).await?;
+    let stored = client_settings::media_management_settings(pool).await?;
+    Ok(MusicDecisionSettings {
+        indexer,
+        propers: crate::media_settings::propers(&media),
+        completed_download_handling: clients.enable_completed_download_handling,
+        auto_unmonitor_deleted: stored
+            .get("autoUnmonitorPreviouslyDownloadedTracks")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
+/// Lidarr's interactive search for an album or an artist, best first.
+///
+/// # Errors
+/// [`MusicSearchError::Failed`] for an album or artist that doesn't
+/// exist.
+pub async fn interactive_music_search(
+    pool: &PgPool,
+    target: MusicTarget,
+) -> Result<Vec<MusicDecision>, MusicSearchError> {
+    let artist_id = match target {
+        MusicTarget::Artist(id) => id,
+        MusicTarget::Album(album_id) => {
+            music::album_artist(pool, album_id).await?.ok_or_else(|| {
+                MusicSearchError::Failed(format!("Album with ID {album_id} does not exist"))
+            })?
+        }
+    };
+    let Some(artist) = load_artist(pool, artist_id).await? else {
+        return Err(MusicSearchError::Failed(format!(
+            "Artist with ID {artist_id} does not exist"
+        )));
+    };
+    let mut decisions = search_music(pool, artist, target, Mode::Interactive).await?;
+    prioritize_music(&mut decisions, Utc::now());
+    Ok(decisions)
+}
+
+/// Lidarr's `AlbumSearch` or `ArtistSearch`: the artist's music indexers
+/// (interactive ones for [`Mode::Interactive`], automatic ones otherwise)
+/// searched and their releases decided, deduplicated.
+///
+/// # Errors
+/// The database's.
+pub async fn search_music(
+    pool: &PgPool,
+    artist: LoadedArtist,
+    target: MusicTarget,
+    mode: Mode,
+) -> Result<Vec<MusicDecision>, sqlx::Error> {
+    let interactive = mode == Mode::Interactive;
+    let indexers = music_search_indexers(pool, &artist.row.tags, interactive).await?;
+    let searched_albums: Vec<&AlbumMatchRow> = match target {
+        MusicTarget::Album(album_id) => artist
+            .albums
+            .iter()
+            .filter(|album| album.identity.id == album_id)
+            .collect(),
+        MusicTarget::Artist(_) => artist
+            .albums
+            .iter()
+            .filter(|album| album.identity.monitored)
+            .collect(),
+    };
+    let criteria = MusicSearchCriteria {
+        artist_name: artist.row.name.clone(),
+        album: match (target, searched_albums.first()) {
+            (MusicTarget::Album(_), Some(album)) => Some(AlbumQuery {
+                title: album.identity.title.clone(),
+                disambiguation: album.disambiguation.clone(),
+                year: album
+                    .identity
+                    .release_date
+                    .map_or(0, |date| chrono::Datelike::year(&date)),
+            }),
+            _ => None,
+        },
+    };
+    tracing::info!(artist = %artist.row.name, indexers = indexers.len(), "searching indexers");
+    let memos = memos_for(&indexers);
+    let releases = dispatch(pool, &indexers, &criteria, &memos).await;
+    let searched = SearchedMusic {
+        artist_id: artist.row.id,
+        album_ids: searched_albums
+            .iter()
+            .map(|album| album.identity.id)
+            .collect(),
+        album_title: match target {
+            MusicTarget::Album(_) => searched_albums
+                .first()
+                .map(|album| album.identity.title.clone()),
+            MusicTarget::Artist(_) => None,
+        },
+    };
+    let context = MusicContext {
+        mode,
+        searched: Some(searched),
+        settings: music_decision_settings(pool).await?,
+        now: Utc::now(),
+    };
+    let decisions = decide_music_releases(pool, releases, &context, Some(artist)).await?;
+    Ok(dedupe(decisions))
+}
+
+/// The RSS feeds of the music indexers with RSS on, decided as Lidarr's
+/// `GetRss` does for `/api/v1/release`, best first.
+///
+/// # Errors
+/// The database's.
+pub async fn music_rss_decisions(pool: &PgPool) -> Result<Vec<MusicDecision>, sqlx::Error> {
+    let rows: Vec<IndexerRow> = indexers::indexers(pool, Library::Music)
+        .await?
+        .into_iter()
+        .filter(|row| row.definition.enable_rss)
+        .collect();
+    let rows = crate::search::indexer_health::available(pool, rows).await;
+    let mut tasks = JoinSet::new();
+    for row in rows {
+        let pool = pool.clone();
+        tasks.spawn(async move {
+            let definition = &row.definition;
+            let indexer = match client_cache::music_indexer(
+                row.id,
+                &definition.implementation,
+                &definition.settings,
+            ) {
+                Ok(indexer) => indexer,
+                Err(error) => {
+                    tracing::warn!(indexer = %definition.name, %error, "indexer can't be built");
+                    return Vec::new();
+                }
+            };
+            let source = source_of(row.id, definition, &indexer);
+            let outcome = indexer.fetch_recent_music().await;
+            crate::search::indexer_health::record(&pool, row.id, &definition.name, &outcome).await;
+            match outcome {
+                Ok(releases) => releases
+                    .into_iter()
+                    .map(|release| (source.clone(), release))
+                    .collect(),
+                Err(error) => {
+                    tracing::warn!(indexer = %definition.name, %error, "indexer feed failed");
+                    Vec::new()
+                }
+            }
+        });
+    }
+    let mut releases = Vec::new();
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok(found) => releases.extend(found),
+            Err(error) => tracing::error!(%error, "indexer feed task failed"),
+        }
+    }
+    let context = MusicContext {
+        mode: Mode::Rss,
+        searched: None,
+        settings: music_decision_settings(pool).await?,
+        now: Utc::now(),
+    };
+    let mut decisions = decide_music_releases(pool, releases, &context, None).await?;
+    prioritize_music(&mut decisions, Utc::now());
+    Ok(decisions)
+}
+
+/// How a release's title was read and mapped.
+enum Mapped {
+    /// Nothing an artist could be read from.
+    Unparsed,
+    /// Several artists have the name: Lidarr's decision maker fails on
+    /// the release.
+    Ambiguous,
+    NoArtist(ParsedAlbumInfo),
+    Artist(ParsedAlbumInfo, i32, Vec<i32>),
+}
+
+/// Lidarr's `GetAlbumDecisions`: each release parsed (with the search's
+/// artist and albums when the title alone doesn't read), mapped to a
+/// library artist and its albums (the searched artist first), parsed
+/// again with the search's names when that found nothing, and judged as
+/// that artist, in order. `searched` is the loaded artist a search was
+/// for; any other artist a release maps to is loaded.
+///
+/// # Errors
+/// The database's, loading an artist.
+pub async fn decide_music_releases(
+    pool: &PgPool,
+    releases: Vec<(MusicSource, ReleaseInfo)>,
+    context: &MusicContext,
+    searched: Option<LoadedArtist>,
+) -> Result<Vec<MusicDecision>, sqlx::Error> {
+    let identities = music::music_artist_identities(pool).await?;
+    let mut loaded: HashMap<i32, LoadedArtist> = HashMap::new();
+    if let Some(artist) = searched {
+        loaded.insert(artist.row.id, artist);
+    }
+    let searched_id = context.searched.as_ref().map(|searched| searched.artist_id);
+    // Which artists the releases name, so their albums can be loaded.
+    for (_, release) in &releases {
+        let Some(parsed) = parse_album_title(&release.title) else {
+            continue;
+        };
+        if let Ok(Some(artist)) = find_music::find_artist_by_name(&identities, &parsed.artist_name)
+            .map(|found| {
+                found.or_else(|| {
+                    find_music::find_artist_by_name_inexact(&identities, &parsed.artist_name)
+                })
+            })
+            && !loaded.contains_key(&artist.id)
+            && let Some(other) = load_artist(pool, artist.id).await?
+        {
+            loaded.insert(artist.id, other);
+        }
+    }
+    let mut decisions = Vec::new();
+    for (source, release) in releases {
+        let target = searched_id.and_then(|id| loaded.get(&id));
+        let mapped = map(&identities, &loaded, target, context, &release.title);
+        let decision = match mapped {
+            Mapped::Unparsed => decide_music(release, source, None, MusicMatch::NoArtist, context),
+            Mapped::Ambiguous => Some(unexpected(release, source)),
+            Mapped::NoArtist(parsed) => {
+                decide_music(release, source, Some(parsed), MusicMatch::NoArtist, context)
+            }
+            Mapped::Artist(parsed, artist_id, album_ids) => {
+                match loaded.get(&artist_id) {
+                    Some(artist) => decide_music(
+                        release,
+                        source,
+                        Some(parsed),
+                        MusicMatch::Artist(&artist.judge, &album_ids),
+                        context,
+                    ),
+                    // Gone since it was read: as no artist.
+                    None => {
+                        decide_music(release, source, Some(parsed), MusicMatch::NoArtist, context)
+                    }
+                }
+            }
+        };
+        decisions.extend(decision);
+    }
+    Ok(decisions)
+}
+
+/// The search's albums as matching reads them.
+fn criteria_albums<'a>(
+    target: &'a LoadedArtist,
+    context: &MusicContext,
+) -> Vec<&'a MusicAlbumIdentity> {
+    let ids = context
+        .searched
+        .as_ref()
+        .map(|searched| searched.album_ids.as_slice())
+        .unwrap_or_default();
+    target
+        .albums
+        .iter()
+        .map(|album| &album.identity)
+        .filter(|album| ids.contains(&album.id))
+        .collect()
+}
+
+/// Lidarr's parse and `Map` for one title, with its second try by the
+/// search's names.
+fn map(
+    identities: &[MusicArtistIdentity],
+    loaded: &HashMap<i32, LoadedArtist>,
+    target: Option<&LoadedArtist>,
+    context: &MusicContext,
+    title: &str,
+) -> Mapped {
+    let searched_albums: Vec<MusicAlbumIdentity> = target
+        .map(|target| {
+            criteria_albums(target, context)
+                .into_iter()
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let criteria = target.map(|target| MatchCriteria {
+        artist: &target.identity,
+        albums: &searched_albums,
+    });
+    let by_criteria = || {
+        let target = target?;
+        let titles: Vec<&str> = searched_albums
+            .iter()
+            .map(|album| album.title.as_str())
+            .collect();
+        parse_album_title_with_search_criteria(title, &target.identity.name, &titles)
+    };
+    let parsed = parse_album_title(title)
+        .or_else(by_criteria)
+        .filter(|parsed| !parsed.artist_name.trim().is_empty());
+    let Some(parsed) = parsed else {
+        return Mapped::Unparsed;
+    };
+    let albums_of = |artist: &MusicArtistIdentity| {
+        loaded
+            .get(&artist.id)
+            .map(|loaded| {
+                loaded
+                    .albums
+                    .iter()
+                    .map(|album| album.identity.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mapping = match find_music::map_release(&parsed, identities, criteria, albums_of) {
+        Ok(mapping) => mapping,
+        Err(_) => return Mapped::Ambiguous,
+    };
+    let found =
+        |mapping: &find_music::MusicMapping| mapping.artist.is_some() && !mapping.albums.is_empty();
+    // Lidarr parses again by the search's names when the title parsed
+    // but mapped to nothing.
+    let (parsed, mapping) = match by_criteria() {
+        Some(again) if !found(&mapping) && !again.artist_name.trim().is_empty() => {
+            match find_music::map_release(&again, identities, criteria, albums_of) {
+                Ok(remapped) => (again, remapped),
+                Err(_) => return Mapped::Ambiguous,
+            }
+        }
+        _ => (parsed, mapping),
+    };
+    match mapping.artist {
+        None => Mapped::NoArtist(parsed),
+        Some(artist) => {
+            let ids = mapping.albums.iter().map(|album| album.id).collect();
+            Mapped::Artist(parsed, artist.id, ids)
+        }
+    }
+}
+
+/// Lidarr's `DeDupeDecisions`: one decision per guid, the one with the
+/// fewest rejections, then the indexer of the highest priority.
+fn dedupe(decisions: Vec<MusicDecision>) -> Vec<MusicDecision> {
+    let mut kept: Vec<MusicDecision> = Vec::new();
+    for decision in decisions {
+        match kept
+            .iter_mut()
+            .find(|known| known.release.guid == decision.release.guid)
+        {
+            Some(known) => {
+                let better = (decision.rejections.len(), decision.source.priority)
+                    < (known.rejections.len(), known.source.priority);
+                if better {
+                    *known = decision;
+                }
+            }
+            None => kept.push(decision),
+        }
+    }
+    kept
+}
+
+/// Music indexers enabled for the search kind that share a tag with the
+/// artist, or have none, and aren't backing off.
+async fn music_search_indexers(
+    pool: &PgPool,
+    artist_tags: &[i32],
+    interactive: bool,
+) -> Result<Vec<IndexerRow>, sqlx::Error> {
+    let rows: Vec<IndexerRow> = indexers::indexers(pool, Library::Music)
+        .await?
+        .into_iter()
+        .filter(|row| {
+            if interactive {
+                row.definition.enable_interactive_search
+            } else {
+                row.definition.enable_automatic_search
+            }
+        })
+        .filter(|row| {
+            row.definition.tags.is_empty()
+                || row
+                    .definition
+                    .tags
+                    .iter()
+                    .any(|tag| artist_tags.contains(tag))
+        })
+        .collect();
+    Ok(crate::search::indexer_health::available(pool, rows).await)
+}
+
+fn source_of(
+    id: i32,
+    definition: &denkeeper_db::indexers::IndexerDefinition,
+    indexer: &denkeeper_indexers::Indexer,
+) -> MusicSource {
+    let torznab = indexer.flavor() == Flavor::Torznab;
+    let settings = indexer.settings();
+    MusicSource {
+        id,
+        name: definition.name.clone(),
+        priority: definition.priority,
+        tags: definition.tags.clone(),
+        minimum_seeders: torznab.then_some(settings.minimum_seeders),
+        early_release_limit: settings.early_release_limit,
+        blocked_till: None,
+    }
+}
+
+/// Every indexer at once; one failing is logged and contributes nothing.
+async fn dispatch(
+    pool: &PgPool,
+    indexers: &[IndexerRow],
+    criteria: &MusicSearchCriteria,
+    memos: &SearchMemos,
+) -> Vec<(MusicSource, ReleaseInfo)> {
+    let mut tasks = JoinSet::new();
+    for row in indexers {
+        let definition = row.definition.clone();
+        let indexer_id = row.id;
+        let criteria = criteria.clone();
+        let memos = std::sync::Arc::clone(memos);
+        let pool = pool.clone();
+        tasks.spawn(async move {
+            let indexer = match client_cache::music_indexer(
+                indexer_id,
+                &definition.implementation,
+                &definition.settings,
+            ) {
+                Ok(indexer) => indexer,
+                Err(error) => {
+                    tracing::warn!(indexer = %definition.name, %error, "indexer can't be built");
+                    return Vec::new();
+                }
+            };
+            let source = source_of(indexer_id, &definition, &indexer);
+            let outcome = indexer
+                .search_music(&criteria, memos.get(&indexer_id))
+                .await;
+            crate::search::indexer_health::record(&pool, indexer_id, &definition.name, &outcome)
+                .await;
+            match outcome {
+                Ok(releases) => releases
+                    .into_iter()
+                    .map(|release| (source.clone(), release))
+                    .collect(),
+                Err(error) => {
+                    tracing::warn!(indexer = %definition.name, %error, "indexer search failed");
+                    Vec::new()
+                }
+            }
+        });
+    }
+    let mut releases = Vec::new();
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok(found) => releases.extend(found),
+            Err(error) => tracing::error!(%error, "indexer search task failed"),
+        }
+    }
+    releases
+}

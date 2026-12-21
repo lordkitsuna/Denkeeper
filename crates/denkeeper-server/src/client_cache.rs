@@ -105,6 +105,21 @@ pub fn movie_indexer(
     })
 }
 
+/// The music copy of an indexer (D177), built with the music's defaults.
+///
+/// # Errors
+/// [`Indexer::new_for`]'s.
+pub fn music_indexer(
+    id: i32,
+    implementation: &str,
+    settings: &Map<String, Value>,
+) -> Result<Arc<Indexer>, IndexerError> {
+    let fingerprint = serde_json::json!(["music", implementation, settings]);
+    INDEXERS.get_or_build(id, fingerprint, || {
+        Indexer::new_for(denkeeper_profiles::Library::Music, implementation, settings).map(Arc::new)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

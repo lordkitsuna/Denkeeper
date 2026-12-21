@@ -1,10 +1,11 @@
 //! The music library (D177): Lidarr's quality definitions, quality
 //! profiles, metadata profiles, delay and release profiles; artists,
-//! albums, releases and tracks.
+//! albums, releases and tracks; what matching and decisions read of them.
 
 mod music_album;
 mod music_artist;
 mod music_delay_profile;
+mod music_match_data;
 mod music_profile;
 mod music_release_profile;
 mod music_root_folder;
@@ -25,6 +26,10 @@ pub use music_artist::{
 pub use music_delay_profile::{
     delete_music_delay_profile, insert_music_delay_profile, music_delay_profile,
     music_delay_profiles, reorder_music_delay_profiles, update_music_delay_profile,
+};
+pub use music_match_data::{
+    AlbumMatchRow, ArtistJudgeRow, album_artist, artist_album_matches, artist_judge_row,
+    music_artist_identities,
 };
 pub use music_profile::{
     DeleteMusicProfileError, MusicMetadataProfileInput, MusicMetadataProfileRow,

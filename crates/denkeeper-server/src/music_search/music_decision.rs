@@ -199,6 +199,29 @@ fn rejection(reason: &'static str, message: &str, temporary: bool) -> Rejection 
     }
 }
 
+/// Lidarr's catch around a release it couldn't process (several artists
+/// with the parsed name): rejected, with no artist or albums.
+#[must_use]
+pub fn unexpected(release: ReleaseInfo, source: MusicSource) -> MusicDecision {
+    MusicDecision {
+        quality: parse_music_quality(&release.title, None, 0, 0),
+        release,
+        source,
+        parsed: None,
+        artist_id: None,
+        album_ids: Vec::new(),
+        custom_formats: Vec::new(),
+        custom_format_score: 0,
+        rejections: vec![rejection(
+            "unexpectedError",
+            "Unexpected error processing release",
+            false,
+        )],
+        download_allowed: false,
+        ranking: MusicRanking::default(),
+    }
+}
+
 /// Lidarr's decision for `release`: `parsed` is what its title parsed to
 /// (`None`, or without an artist, when it didn't), `found` what mapping
 /// made of it. `None` where Lidarr makes no decision: an unparsable

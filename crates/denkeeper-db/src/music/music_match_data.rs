@@ -1,0 +1,159 @@
+//! Loads what music matching and release decisions read (D177): every
+//! artist's identity, an artist's albums with their releases' dates and
+//! lengths, and the artist's own row.
+
+use chrono::NaiveDate;
+use denkeeper_matching::find_music::{MusicAlbumIdentity, MusicArtistIdentity, MusicReleaseDate};
+use sqlx::PgPool;
+
+/// An album with the lengths Lidarr's size checks read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlbumMatchRow {
+    pub identity: MusicAlbumIdentity,
+    pub disambiguation: String,
+    /// The shortest and longest of its releases that count (monitored
+    /// ones, or any when any release will do), in milliseconds; 0 when
+    /// none does.
+    pub durations: (i64, i64),
+}
+
+/// What judging an artist's releases reads of its row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtistJudgeRow {
+    pub id: i32,
+    pub name: String,
+    pub path: String,
+    pub monitored: bool,
+    pub quality_profile_id: i32,
+    /// Sorted.
+    pub tags: Vec<i32>,
+}
+
+/// Every artist as matching recognizes it, in one query.
+///
+/// # Errors
+/// The database's.
+pub async fn music_artist_identities(
+    pool: &PgPool,
+) -> Result<Vec<MusicArtistIdentity>, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT a.id, m.name, a.clean_name, m.aliases, a.monitored
+        FROM artists a JOIN artist_metadata m ON m.id = a.artist_metadata_id
+        ORDER BY a.id
+        "#
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| MusicArtistIdentity {
+            id: row.id,
+            name: row.name,
+            clean_name: row.clean_name,
+            aliases: row.aliases,
+            monitored: row.monitored,
+        })
+        .collect())
+}
+
+/// `artist_id`'s row; `None` when there is no such artist.
+///
+/// # Errors
+/// The database's.
+pub async fn artist_judge_row(
+    pool: &PgPool,
+    artist_id: i32,
+) -> Result<Option<ArtistJudgeRow>, sqlx::Error> {
+    sqlx::query_as!(
+        ArtistJudgeRow,
+        r#"
+        SELECT a.id, m.name, a.path, a.monitored, a.quality_profile_id,
+               array(SELECT t.tag_id FROM artist_tags t
+                     WHERE t.artist_id = a.id ORDER BY t.tag_id) AS "tags!"
+        FROM artists a JOIN artist_metadata m ON m.id = a.artist_metadata_id
+        WHERE a.id = $1
+        "#,
+        artist_id
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// `artist_id`'s albums (by id) as matching and the size checks read
+/// them.
+///
+/// # Errors
+/// The database's.
+pub async fn artist_album_matches(
+    pool: &PgPool,
+    artist_id: i32,
+) -> Result<Vec<AlbumMatchRow>, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT al.id, al.title, al.clean_title, al.disambiguation, al.release_date,
+               al.monitored, al.any_release_ok, al.secondary_types,
+               array(SELECT r.release_date FROM album_releases r
+                     WHERE r.album_id = al.id ORDER BY r.id)
+                   AS "release_dates!: Vec<Option<NaiveDate>>",
+               array(SELECT r.monitored FROM album_releases r
+                     WHERE r.album_id = al.id ORDER BY r.id) AS "release_monitored!",
+               COALESCE((SELECT min(r.duration) FROM album_releases r
+                         WHERE r.album_id = al.id AND (r.monitored OR al.any_release_ok)), 0)
+                   AS "shortest!",
+               COALESCE((SELECT max(r.duration) FROM album_releases r
+                         WHERE r.album_id = al.id AND (r.monitored OR al.any_release_ok)), 0)
+                   AS "longest!"
+        FROM albums al
+        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
+        WHERE a.id = $1
+        ORDER BY al.id
+        "#,
+        artist_id
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| AlbumMatchRow {
+            identity: MusicAlbumIdentity {
+                id: row.id,
+                title: row.title,
+                clean_title: row.clean_title,
+                release_date: row.release_date,
+                monitored: row.monitored,
+                any_release_ok: row.any_release_ok,
+                secondary_types: row.secondary_types,
+                releases: row
+                    .release_dates
+                    .into_iter()
+                    .zip(row.release_monitored)
+                    .map(|(release_date, monitored)| MusicReleaseDate {
+                        release_date,
+                        monitored,
+                    })
+                    .collect(),
+            },
+            disambiguation: row.disambiguation,
+            durations: (row.shortest, row.longest),
+        })
+        .collect())
+}
+
+/// The library artist `album_id` belongs to; `None` when there is no such
+/// album.
+///
+/// # Errors
+/// The database's.
+pub async fn album_artist(pool: &PgPool, album_id: i32) -> Result<Option<i32>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        SELECT a.id FROM albums al
+        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
+        WHERE al.id = $1
+        "#,
+        album_id
+    )
+    .fetch_optional(pool)
+    .await
+}

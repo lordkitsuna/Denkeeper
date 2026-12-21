@@ -8,6 +8,8 @@
 #![allow(clippy::unwrap_used)]
 
 // The fake MusicBrainz lives with the metadata crate's tests.
+#[path = "../../denkeeper-indexers/tests/support/mod.rs"]
+mod indexer_support;
 #[path = "../../denkeeper-metadata/tests/support/music_brainz.rs"]
 mod music_brainz;
 
@@ -50,6 +52,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v1/album/{id}"),
     ("delete", "/api/v1/album/{id}"),
     ("get", "/api/v1/search"),
+    ("get", "/api/v1/release"),
     ("get", "/api/v1/track"),
     ("get", "/api/v1/track/{id}"),
     ("get", "/api/v1/mediacover/artist/{artistId}/{filename}"),
@@ -2525,4 +2528,237 @@ async fn music_connections_have_lidarrs_events_and_link_to_the_other_copies(pool
     assert_eq!(none.body, json!([]));
     let shows = send(&app, "GET", "/api/v5/connection", None).await;
     assert_eq!(shows.body.as_array().unwrap().len(), 1);
+}
+
+const MUSIC_CAPS: &str = r#"<caps><limits max="100" default="100"/><searching>
+<search available="yes" supportedParams="q"/>
+<audio-search available="yes" supportedParams="q,artist,album"/>
+</searching><categories><category id="3000" name="Audio"/></categories></caps>"#;
+
+const MUSIC_FEED: &str = r#"<rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel>
+<item><title>Made Up Band - First (2001) [MP3 320]</title><guid>first</guid>
+<pubDate>Sat, 14 Mar 2026 17:10:42 -0400</pubDate>
+<enclosure url="http://example.invalid/first.nzb" length="60000" type="application/x-nzb"/>
+<newznab:attr name="size" value="60000"/></item>
+<item><title>Made Up Band - Second (2005) [FLAC]</title><guid>second</guid>
+<pubDate>Sat, 14 Mar 2026 17:10:42 -0400</pubDate>
+<enclosure url="http://example.invalid/second.nzb" length="400000" type="application/x-nzb"/>
+<newznab:attr name="size" value="400000"/></item>
+<item><title>Other Band - Thing (2010) [FLAC]</title><guid>other</guid>
+<pubDate>Sat, 14 Mar 2026 17:10:42 -0400</pubDate>
+<enclosure url="http://example.invalid/other.nzb" length="400000" type="application/x-nzb"/></item>
+<item><title>random-garbage</title><guid>garbage</guid>
+<pubDate>Sat, 14 Mar 2026 17:10:42 -0400</pubDate>
+<enclosure url="http://example.invalid/garbage.nzb" length="1000" type="application/x-nzb"/></item>
+</channel></rss>"#;
+
+/// An album's and an artist's interactive searches and the RSS feed's
+/// decisions, as Lidarr's `/api/v1/release` shows them.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgPool) {
+    let spec = Spec::load();
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
+    let app = app_with(pool.clone(), Some(client));
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+            "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    let artist = added.body["id"].as_i64().unwrap();
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command(
+            "RefreshArtist",
+            json!({"artistIds": [artist], "isNewArtist": true}),
+        ))
+        .await
+        .unwrap();
+    let albums = send(
+        &app,
+        "GET",
+        &format!("/api/v1/album?artistId={artist}"),
+        None,
+    )
+    .await;
+    let second = albums.body[1]["id"].as_i64().unwrap();
+
+    let indexer = indexer_support::FakeIndexer::start().await;
+    indexer.with(|state| {
+        state.caps = MUSIC_CAPS.to_owned();
+        state.feed = MUSIC_FEED.to_owned();
+    });
+    let settings = json!({"baseUrl": indexer.base_url(), "apiPath": "/api", "apiKey": "music-key",
+                          "categories": [3000]});
+    denkeeper_db::indexers::insert_indexer(
+        &pool,
+        denkeeper_profiles::Library::Music,
+        &denkeeper_db::indexers::IndexerDefinition {
+            name: "Usenet music".to_owned(),
+            implementation: "Newznab".to_owned(),
+            config_contract: "NewznabSettings".to_owned(),
+            settings: settings.as_object().unwrap().clone(),
+            enable_rss: true,
+            enable_automatic_search: true,
+            enable_interactive_search: true,
+            protocol: "usenet".to_owned(),
+            priority: 25,
+            season_search_maximum_single_episode_age: 0,
+            download_client_id: None,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    // The test folder's disk may be nearly full; that check has its own tests.
+    let mut media = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    media["skipFreeSpaceCheckWhenGrabbing"] = json!(true);
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(media),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+
+    let found = send(
+        &app,
+        "GET",
+        &format!("/api/v1/release?albumId={second}"),
+        None,
+    )
+    .await;
+    assert_eq!(found.status, StatusCode::OK, "{}", found.body);
+    spec.check("get", "/api/v1/release", found.status, &found.body);
+    let searches: Vec<String> = indexer
+        .requests()
+        .into_iter()
+        .filter(|query| !query.contains("t=caps"))
+        .collect();
+    assert!(
+        searches[0].starts_with("t=music&cat=3000&extended=1&apikey=music-key&offset=0&limit=100")
+            && searches[0].ends_with("&q=&artist=Made%20Up%20Band&album=Second"),
+        "{searches:?}"
+    );
+    let releases = found.body.as_array().unwrap();
+    let titles: Vec<&str> = releases
+        .iter()
+        .map(|r| r["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Made Up Band - Second (2005) [FLAC]",
+            "Made Up Band - First (2001) [MP3 320]",
+            "Other Band - Thing (2010) [FLAC]",
+            "random-garbage",
+        ],
+        "the artist's releases best first, then the others in order"
+    );
+    let best = &releases[0];
+    assert_eq!(best["approved"], true, "{best}");
+    assert_eq!(best["downloadAllowed"], true);
+    assert_eq!(best["quality"]["quality"]["name"], "FLAC");
+    assert_eq!(best["artistName"], "Made Up Band");
+    assert_eq!(best["albumTitle"], "Second");
+    assert_eq!(best["releaseWeight"], 0);
+    assert_eq!(best["indexer"], "Usenet music");
+    assert_eq!(best["protocol"], "usenet");
+    assert!(best.get("artistId").is_none(), "only sent with a push");
+    assert_eq!(releases[1]["rejected"], true);
+    assert_eq!(
+        releases[1]["rejections"],
+        json!(["Album wasn't requested", "Wrong album"])
+    );
+    assert_eq!(releases[2]["rejections"], json!(["Unknown Artist"]));
+    assert_eq!(releases[2]["downloadAllowed"], false);
+    assert_eq!(
+        releases[3]["rejections"],
+        json!(["Unable to parse release"])
+    );
+    assert_eq!(releases[3]["quality"]["quality"]["name"], "Unknown");
+
+    // The artist's search: by name alone, both monitored albums wanted.
+    let by_artist = send(
+        &app,
+        "GET",
+        &format!("/api/v1/release?artistId={artist}"),
+        None,
+    )
+    .await;
+    assert_eq!(by_artist.status, StatusCode::OK, "{}", by_artist.body);
+    let last = indexer
+        .requests()
+        .into_iter()
+        .rfind(|query| !query.contains("t=caps"))
+        .unwrap();
+    assert!(last.ends_with("&q=&artist=Made%20Up%20Band"), "{last}");
+    let approved: Vec<&str> = by_artist
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["approved"] == true)
+        .map(|r| r["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        approved,
+        [
+            "Made Up Band - Second (2005) [FLAC]",
+            "Made Up Band - First (2001) [MP3 320]"
+        ]
+    );
+
+    // Without a search: the RSS feed's decisions, unparsable ones left out.
+    let rss = send(&app, "GET", "/api/v1/release", None).await;
+    assert_eq!(rss.status, StatusCode::OK, "{}", rss.body);
+    spec.check("get", "/api/v1/release", rss.status, &rss.body);
+    let last = indexer
+        .requests()
+        .into_iter()
+        .rfind(|query| !query.contains("t=caps"))
+        .unwrap();
+    assert!(last.starts_with("t=music&cat=3000"), "{last}");
+    assert_eq!(rss.body.as_array().unwrap().len(), 3, "{}", rss.body);
+
+    let unknown = send(&app, "GET", "/api/v1/release?albumId=999", None).await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
+    assert_eq!(unknown.body["message"], "Album with ID 999 does not exist");
 }

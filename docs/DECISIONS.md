@@ -4569,4 +4569,21 @@ owner's choices:
   group, size and Lidarr's seven indexer flags, its four conditions.
   An unmapped release keeps the searched artist and albums for a forced
   grab, as Lidarr.
+- **Music searches (19g2c)**: `music_release_search.rs` loads an
+  artist's judge (its profile with the definitions' sizes, music custom
+  formats, the albums with their releases' shortest and longest
+  lengths, release and delay profiles) and runs Lidarr's `AlbumSearch`
+  and `ArtistSearch`: the artist's music indexers by tag and kind, each
+  release parsed (by the search's names when the title alone doesn't
+  read or maps to nothing), mapped by `find_music::map_release`, decided
+  and deduplicated by guid. Track files, history, the blocklist,
+  pending and queued releases join the judge with the steps that keep
+  them. `/api/v1/release` answers as Lidarr's controller, with two
+  differences kept from the movies': a missing album or artist is a 400
+  with Lidarr's message (Lidarr answers 500 with it), and `protocol` is
+  the spec's `usenet`/`torrent` (Lidarr writes its class names), as the
+  music indexers already do. `qualityWeight` is the place in Lidarr's
+  default profile, whatever the artist's, as Lidarr's. Several artists
+  with one name fail the release as Lidarr's catch does ("Unexpected
+  error processing release").
 
