@@ -9,9 +9,12 @@
 //! Lidarr).
 
 use denkeeper_parser::music_quality::MusicQuality;
+use denkeeper_parser::music_quality_parser::MusicQualityModel;
+use denkeeper_parser::quality::{Quality, QualityModel, QualitySource};
 use serde::{Deserialize, Serialize};
 
 use crate::movie_profiles::MovieProfileItem;
+use crate::quality_profile::{FormatItem, ProfileItem, QualityProfile};
 
 /// One row of Lidarr's defaults. Sizes in kilobits a second (upstream's
 /// `AcceptableSizeSpecification` multiplies them by an album's length).
@@ -302,6 +305,84 @@ pub fn music_default_definitions() -> &'static [MusicDefinition] {
 /// Lidarr's `QualityProfileQualityItem` is Radarr's: a quality (its id)
 /// or a group of them (`id` from 1000, `name`).
 pub type MusicProfileItem = MovieProfileItem;
+
+/// A music quality as the shared rules read it: its id and name, no
+/// source or resolution.
+#[must_use]
+pub fn music_as_quality(quality: MusicQuality) -> Quality {
+    Quality {
+        id: quality.id,
+        name: quality.name,
+        source: QualitySource::Unknown,
+        resolution: 0,
+    }
+}
+
+/// A parsed music quality as the shared rules read it.
+#[must_use]
+pub fn music_quality_model(model: &MusicQualityModel) -> QualityModel {
+    QualityModel {
+        quality: music_as_quality(model.quality),
+        revision: model.revision,
+        ..QualityModel::default()
+    }
+}
+
+/// Sizes in kilobits per second by Lidarr quality id: (min, max,
+/// preferred).
+pub type MusicSizes = dyn Fn(i32) -> (Option<f64>, Option<f64>, Option<f64>);
+
+/// A music profile as a [`QualityProfile`]: its items with Lidarr's
+/// qualities, each item's sizes from its quality's definition (`sizes`,
+/// kilobits per second), and the profile's format scores.
+#[must_use]
+#[expect(clippy::too_many_arguments, reason = "a profile row's columns")]
+pub fn music_as_quality_profile(
+    id: i32,
+    name: &str,
+    upgrade_allowed: bool,
+    cutoff: i32,
+    items: &[MusicProfileItem],
+    scores: (i32, i32, i32),
+    format_items: &[(i32, i32)],
+    sizes: &MusicSizes,
+) -> QualityProfile {
+    fn item(music: &MusicProfileItem, sizes: &MusicSizes) -> ProfileItem {
+        let quality = music
+            .quality
+            .and_then(MusicQuality::find_by_id)
+            .map(music_as_quality);
+        let (min_size, max_size, preferred_size) = music.quality.map_or((None, None, None), sizes);
+        ProfileItem {
+            id: music.id,
+            name: music.name.clone(),
+            quality,
+            items: music.items.iter().map(|inner| item(inner, sizes)).collect(),
+            allowed: music.allowed,
+            min_size,
+            max_size,
+            preferred_size,
+        }
+    }
+    let (min_format_score, cutoff_format_score, min_upgrade_format_score) = scores;
+    QualityProfile {
+        id,
+        name: name.to_owned(),
+        upgrade_allowed,
+        cutoff,
+        items: items.iter().map(|music| item(music, sizes)).collect(),
+        min_format_score,
+        cutoff_format_score,
+        min_upgrade_format_score,
+        format_items: format_items
+            .iter()
+            .map(|(format_id, score)| FormatItem {
+                format_id: *format_id,
+                score: *score,
+            })
+            .collect(),
+    }
+}
 
 /// A default profile as Lidarr installs it.
 #[derive(Debug, Clone, PartialEq, Eq)]

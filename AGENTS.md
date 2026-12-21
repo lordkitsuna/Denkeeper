@@ -162,6 +162,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     D27), `pending.rs` (the delay and pending releases; D38),
     `release_comparer.rs` (upstream's `ReleaseComparer` and
     `Blocklisted`, both libraries; D136).
+  - `src/music_search/`: Lidarr's release decisions (D177):
+    `music_specs.rs` (its specifications over an artist and albums).
   - `src/movie_search/`: Radarr's release decisions (D133):
     `movie_languages.rs` (`AggregateLanguages`), `movie_specs.rs` (the
     specifications without download state), `movie_decision.rs` (a
@@ -490,7 +492,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   (model, index, comparer, default profiles; jsonb shape),
   `src/movie_profiles.rs` (Radarr's definitions and default profiles;
   D100), `src/music_profiles.rs` (Lidarr's definitions, default quality
-  and metadata profiles, album types and release statuses; D177), `src/profile_validation.rs`, `src/upgradable.rs`
+  and metadata profiles, album types and release statuses; D177; the
+  shared quality shape of its qualities and profiles),
+  `src/music_upgradable.rs` (Lidarr's `UpgradableSpecification` over
+  several files' qualities), `src/profile_validation.rs`, `src/upgradable.rs`
   (`UpgradableSpecification`), `src/custom_format.rs` (conditions,
   matching, stored shape, presets; D27), `src/release_profile.rs` (term
   matching and the release profile rules; D40).

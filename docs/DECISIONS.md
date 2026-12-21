@@ -4546,4 +4546,17 @@ owner's choices:
   are used to it. Caps read `audio-search`, defaulting to Lidarr's
   `q,artist,album`. Queries are Lidarr's `GetQueryTitle` ("Various
   Artists" as `VA`, apostrophes kept), not the shows' clean titles.
+- **Music specifications (19g2a)**: Lidarr's decision specifications as
+  pure functions (`music_search/music_specs.rs`), in its order, the disk
+  ones (`FreeSpace`, `DeletedTrackFile`) only when nothing else rejects.
+  An album has many track files, so Lidarr's own
+  `UpgradableSpecification` is ported beside Sonarr v5's
+  (`music_upgradable.rs`): every file's quality counts, a proper under
+  "do not prefer" is equal, and upgrades off block propers too. Music
+  qualities run through the shared `QualityProfile` with their ids and
+  names (no source or resolution) and sizes in kilobits a second.
+  `RawDiskSpecification` (a container only Gazelle and Redacted give)
+  and `SameTracksGrabSpecification` (not implemented upstream) are left
+  out. Lidarr's messages are kept, its oddities too
+  (`DeletedTrackFileSpecification` says "Artist is not monitored").
 

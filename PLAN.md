@@ -1240,7 +1240,9 @@ naming, profiles, lists). Each part is its own commit, in this order:
   search, RSS sync, `AlbumSearch`, `ArtistSearch`, the missing and
   cutoff unmet searches, grabs, the queue, tracked downloads, history,
   blocklist, failed downloads; in parts like 17g. 19g1 Lidarr's search
-  requests and capabilities (D177).
+  requests and capabilities (D177), 19g2a its specifications (D177),
+  19g2b its decision and ordering, 19g2c the judge loaded and
+  interactive search.
 - 19h: importing tracks: reading audio tags (`lofty`, pure Rust);
   Lidarr's identification (candidate releases, `DistanceCalculator`,
   the Munkres track mapping, its `IdentificationService` test cases)

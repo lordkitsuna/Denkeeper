@@ -2527,3 +2527,14 @@ D177. `denkeeper-indexers`: `MusicSearchCriteria` and `AlbumQuery`
 in the caps, `Indexer::fetch_recent_music` and `search_music`.
 Tests: `tests/music_requests.rs` with Lidarr's
 `AlbumSearchDefinitionFixture` and `NewznabRequestGeneratorFixture`.
+
+## 2026-12-21: 19g2a, Lidarr's decision specifications
+D177. `denkeeper-profiles`: `music_upgradable.rs` (Lidarr's
+`UpgradableSpecification` over several qualities), and in
+`music_profiles.rs` the shared shape of music qualities, models and
+profiles. `denkeeper-server`: `music_search/music_specs.rs`, Lidarr's
+specifications over `MusicJudgeFacts` and a `MusicSubject`. Tests:
+ported cases of Lidarr's `UpgradeSpecificationFixture`,
+`AcceptableSize`, `YearMatch`, `Discography`, `EarlyRelease`,
+`MonitoredAlbum`, `History`, `Queue`, `Delay`, the search and the disk
+fixtures.
