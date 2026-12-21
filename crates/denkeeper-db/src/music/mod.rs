@@ -41,8 +41,8 @@ pub use music_history::{
     music_history_page, music_history_since,
 };
 pub use music_match_data::{
-    AlbumMatchRow, ArtistJudgeRow, album_artist, artist_album_matches, artist_judge_row,
-    music_artist_identities,
+    AlbumMatchRow, ArtistJudgeRow, MissingAlbum, album_artist, artist_album_matches,
+    artist_judge_row, missing_albums, music_artist_identities,
 };
 pub use music_pending::{
     MusicPendingRelease, NewMusicPendingRelease, delete_music_pending_releases, hold_music_release,

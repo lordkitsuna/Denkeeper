@@ -1484,6 +1484,12 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
             .await
             .unwrap();
     assert_eq!(monitored, ["a3"], "addOptions.monitor = latest");
+    let searches: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM commands WHERE name = 'MissingAlbumSearch'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(searches, 0, "searchForMissingAlbums = false");
 
     let listed = send(&app, "GET", &format!("/api/v1/artist?mbId={ARTIST}"), None).await;
     spec.check("get", "/api/v1/artist", listed.status, &listed.body);
@@ -2608,7 +2614,7 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         Some(json!({
             "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
             "qualityProfileId": quality, "metadataProfileId": metadata,
-            "addOptions": {"monitor": "all"},
+            "addOptions": {"monitor": "all", "searchForMissingAlbums": true},
         })),
     )
     .await;
@@ -2630,6 +2636,13 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     )
     .await;
     let second = albums.body[1]["id"].as_i64().unwrap();
+    // Lidarr's ArtistScannedHandler: the add asked for a missing search.
+    let searches: Vec<Value> =
+        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'MissingAlbumSearch'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(searches, [json!({"artistId": artist})]);
 
     let indexer = indexer_support::FakeIndexer::start().await;
     let downloads = format!("{}/download", indexer.base_url());
@@ -3565,4 +3578,69 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     let unknown = send(&app, "GET", "/api/v1/release?albumId=999", None).await;
     assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
     assert_eq!(unknown.body["message"], "Album with ID 999 does not exist");
+
+    // Lidarr's MissingAlbumSearch: with the queue cleared, every missing
+    // album of the artist is searched, least recently searched first;
+    // what it grabs is queued, so a second run searches none.
+    sqlx::query("DELETE FROM tracked_downloads")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let wanted: Vec<i32> = sqlx::query_scalar(
+        "SELECT al.id FROM albums al WHERE al.monitored AND al.release_date <= current_date ORDER BY al.id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let before = chrono::Utc::now();
+    let searched = denkeeper_server::music_search::music_search_commands::missing_album_search(
+        &pool,
+        &command("MissingAlbumSearch", json!({"artistId": artist})),
+    )
+    .await
+    .unwrap();
+    let message = searched.unwrap();
+    assert!(
+        message.starts_with(&format!("Completed search for {} albums. ", wanted.len())),
+        "{message}"
+    );
+    let stale: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM albums WHERE id = ANY($1) AND last_search_time < $2",
+    )
+    .bind(&wanted)
+    .bind(before)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stale, 0);
+    assert_eq!(
+        message,
+        format!(
+            "Completed search for {n} albums. {n} reports downloaded.",
+            n = wanted.len()
+        )
+    );
+    // The blackhole's grabs reach the queue once its watch folder is
+    // polled; queued albums aren't searched again.
+    for name in [
+        "Made Up Band - First (2001) [MP3 320]",
+        "Made Up Band - Second (2005) [FLAC]",
+    ] {
+        let folder = watch_folder.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("01 - One.flac"), b"audio").unwrap();
+    }
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let again = denkeeper_server::music_search::music_search_commands::missing_album_search(
+        &pool,
+        &command("MissingAlbumSearch", json!({})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        again.as_deref(),
+        Some("Completed search for 0 albums. 0 reports downloaded.")
+    );
 }

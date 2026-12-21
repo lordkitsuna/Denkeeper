@@ -122,8 +122,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     search commands (the movies' too),
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
     `ImportSonarr`, `ImportRadarr` (D176), `RefreshArtist` (D177,
-    registered by `music_artists.rs`), `AlbumSearch` and `ArtistSearch`
-    (D177), `CheckHealth`, `ImportListSync`, `MoveSeries`,
+    registered by `music_artists.rs`), `AlbumSearch`, `MissingAlbumSearch`
+    and `ArtistSearch` (D177), `CheckHealth`, `ImportListSync`, `MoveSeries`,
     `RenameFiles` and `ManualImport` (both libraries; D151),
     `DownloadedMoviesScan` (D151), `RenameMovie` (D143), `RescanMovie`
     (D144), `MoveMovie` (D145), `RefreshCollections` (D157),
@@ -170,7 +170,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     album and artist searches, the RSS feed's decisions),
     `music_grab.rs` (grabbing a music release, its history rows),
     `music_process.rs` (Lidarr's `ProcessDecisions`, pending releases),
-    `music_search_commands.rs` (`AlbumSearch`, `ArtistSearch`),
+    `music_search_commands.rs` (`AlbumSearch`, `MissingAlbumSearch`,
+    `ArtistSearch`),
     `music_rss_sync.rs` (RSS sync for music).
   - `src/movie_search/`: Radarr's release decisions (D133):
     `movie_languages.rs` (`AggregateLanguages`), `movie_specs.rs` (the

@@ -279,6 +279,8 @@ pub fn should_refresh_artist(artist: &ArtistView, now: chrono::DateTime<Utc>) ->
 struct MonitoringOptions {
     monitor: Option<String>,
     albums_to_monitor: Vec<String>,
+    /// `AddArtistOptions.SearchForMissingAlbums`.
+    search_for_missing_albums: bool,
 }
 
 /// Lidarr's `SetAlbumMonitoredStatus` over the albums a new artist's
@@ -337,8 +339,8 @@ fn monitoring_changes(
 }
 
 /// The add options of an artist whose first refresh is done, then
-/// cleared (Lidarr's `ArtistScannedHandler`). The search they may ask
-/// for comes with the music searches.
+/// cleared (Lidarr's `ArtistScannedHandler`): the albums monitored as
+/// chosen and, when asked, a `MissingAlbumSearch` for the artist.
 async fn finish_artist_add(pool: &PgPool, artist: &ArtistView) -> Result<(), sqlx::Error> {
     let Some(stored) = &artist.add_options else {
         return Ok(());
@@ -350,6 +352,16 @@ async fn finish_artist_add(pool: &PgPool, artist: &ArtistView) -> Result<(), sql
     {
         music::set_albums_monitored(pool, &monitor, true).await?;
         music::set_albums_monitored(pool, &unmonitor, false).await?;
+    }
+    if options.search_for_missing_albums {
+        commands::push(
+            pool,
+            &crate::movie_collections::queued(
+                "MissingAlbumSearch",
+                serde_json::json!({"artistId": artist.id}),
+            ),
+        )
+        .await?;
     }
     music::clear_artist_add_options(pool, artist.id).await
 }
@@ -477,7 +489,7 @@ mod tests {
         ];
         let with = |monitor: &str| MonitoringOptions {
             monitor: Some(monitor.to_owned()),
-            albums_to_monitor: Vec::new(),
+            ..MonitoringOptions::default()
         };
         let changes = |options: &MonitoringOptions| monitoring_changes(options, &albums, today);
         assert_eq!(changes(&with("all")), Some((vec![1, 2, 3, 4], vec![])));
@@ -493,6 +505,7 @@ mod tests {
         let named = MonitoringOptions {
             monitor: Some("none".to_owned()),
             albums_to_monitor: vec!["a4".to_owned()],
+            search_for_missing_albums: true,
         };
         assert_eq!(changes(&named), Some((vec![4], vec![1, 2, 3])));
     }

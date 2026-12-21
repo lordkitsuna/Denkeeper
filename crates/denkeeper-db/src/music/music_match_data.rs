@@ -2,7 +2,7 @@
 //! artist's identity, an artist's albums with their releases' dates and
 //! lengths, and the artist's own row.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use denkeeper_matching::find_music::{MusicAlbumIdentity, MusicArtistIdentity, MusicReleaseDate};
 use sqlx::PgPool;
 
@@ -155,5 +155,49 @@ pub async fn album_artist(pool: &PgPool, album_id: i32) -> Result<Option<i32>, s
         album_id
     )
     .fetch_optional(pool)
+    .await
+}
+
+/// An album Lidarr's `MissingAlbumSearchCommand` searches for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingAlbum {
+    pub id: i32,
+    pub artist_id: i32,
+    pub last_search_time: Option<DateTime<Utc>>,
+}
+
+/// Lidarr's `AlbumsWithoutFiles` as its missing search filters it: the
+/// monitored albums of monitored artists (one artist's, when given),
+/// released by `today`, whose monitored release has a track without a
+/// file; by id. Track files come with their import (19h): until then
+/// every track is without one.
+///
+/// # Errors
+/// The database's.
+pub async fn missing_albums(
+    pool: &PgPool,
+    artist_id: Option<i32>,
+    today: NaiveDate,
+) -> Result<Vec<MissingAlbum>, sqlx::Error> {
+    sqlx::query_as!(
+        MissingAlbum,
+        r#"
+        SELECT al.id, a.id AS "artist_id!", al.last_search_time
+        FROM albums al
+        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
+        WHERE al.monitored AND a.monitored
+          AND al.release_date <= $1
+          AND ($2::integer IS NULL OR a.id = $2)
+          AND EXISTS (
+              SELECT 1 FROM album_releases r
+              JOIN tracks t ON t.album_release_id = r.id
+              WHERE r.album_id = al.id AND r.monitored
+          )
+        ORDER BY al.id
+        "#,
+        today,
+        artist_id
+    )
+    .fetch_all(pool)
     .await
 }

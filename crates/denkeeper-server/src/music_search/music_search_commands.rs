@@ -1,11 +1,16 @@
 //! Lidarr's automatic album and artist searches (`AlbumSearchService`
-//! and `ArtistSearchService`'s `AlbumSearchCommand` and
-//! `ArtistSearchCommand`; D177): search the indexers, decide, and grab.
+//! and `ArtistSearchService`'s `AlbumSearchCommand`,
+//! `MissingAlbumSearchCommand` and `ArtistSearchCommand`; D177): search
+//! the indexers, decide, and grab.
 //! Ported from Lidarr (GPLv3, Copyright Team Lidarr).
 
 use denkeeper_db::commands::{Command, CommandError, HandlerResult, Trigger};
-use denkeeper_db::music;
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_db::{downloads, music};
+use std::collections::HashSet;
+
+use chrono::Utc;
+use denkeeper_db::music::MissingAlbum;
 use serde::Deserialize;
 
 use crate::music_search::music_process::process_music_decisions;
@@ -29,6 +34,13 @@ struct AlbumSearchArguments {
 #[serde(rename_all = "camelCase", default)]
 struct ArtistSearchArguments {
     artist_id: i32,
+}
+
+/// `MissingAlbumSearchCommand`'s arguments, in any letter case.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct MissingAlbumSearchArguments {
+    artist_id: Option<i32>,
 }
 
 /// Lidarr's search criteria for a command: every album the search names,
@@ -108,5 +120,58 @@ pub async fn artist_search(pool: &PgPool, command: &Command) -> HandlerResult {
     let grabbed = search_and_grab(pool, artist_id, MusicTarget::Artist(artist_id), command).await?;
     Ok(Some(format!(
         "Artist search completed. {grabbed} reports downloaded."
+    )))
+}
+
+/// `MissingAlbumSearchCommand` (Lidarr's `AlbumSearchService`): the
+/// missing albums (of one artist, when given) not in the queue, least
+/// recently searched first, each searched and its decisions processed.
+/// An album whose search fails is logged and skipped, as Lidarr's.
+///
+/// # Errors
+/// Invalid arguments or a database error.
+pub async fn missing_album_search(pool: &PgPool, command: &Command) -> HandlerResult {
+    let arguments: MissingAlbumSearchArguments =
+        denkeeper_api::case_insensitive::from_value(command.body.clone()).map_err(|error| {
+            CommandError::new(format!("Invalid MissingAlbumSearch arguments: {error}"))
+        })?;
+    let albums = music::missing_albums(pool, arguments.artist_id, Utc::now().date_naive())
+        .await
+        .map_err(database)?;
+    let queued: HashSet<i32> = downloads::music_queue_downloads(pool)
+        .await
+        .map_err(database)?
+        .into_iter()
+        .flat_map(|row| row.album_ids)
+        .collect();
+    let mut missing: Vec<MissingAlbum> = albums
+        .into_iter()
+        .filter(|album| !queued.contains(&album.id))
+        .collect();
+    // Lidarr's `OrderBy(LastSearchTime ?? DateTime.MinValue)`, stable.
+    missing.sort_by_key(|album| album.last_search_time);
+    tracing::info!(albums = missing.len(), "performing missing search");
+    let (mode, source) = search_mode(command);
+    let mut downloaded = 0;
+    for album in &missing {
+        let decisions = match load_artist(pool, album.artist_id).await.map_err(database)? {
+            Some(artist) => search_music(pool, artist, MusicTarget::Album(album.id), mode).await,
+            None => continue,
+        };
+        let decisions = match decisions {
+            Ok(decisions) => decisions,
+            Err(error) => {
+                tracing::error!(album_id = album.id, %error, "unable to search for album");
+                continue;
+            }
+        };
+        downloaded += process_music_decisions(pool, decisions, source, None)
+            .await
+            .map_err(database)?
+            .grabbed;
+    }
+    Ok(Some(format!(
+        "Completed search for {} albums. {downloaded} reports downloaded.",
+        missing.len()
     )))
 }

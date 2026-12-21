@@ -4693,4 +4693,16 @@ owner's choices:
   and processed; held releases now rejected for good, or no longer
   available from their indexer, go (`RemoveRejected`, matching title,
   publish date and indexer).
+- **Missing album search (19g6)**: `MissingAlbumSearch` (optional
+  `artistId`) is Lidarr's: the monitored albums of monitored artists,
+  released by today, whose monitored release has a track without a
+  file (`AlbumsWithoutFiles`), less those in the queue (its tracked
+  downloads, not held releases, as Lidarr's `QueueService`), least
+  recently searched first; an album whose search fails is logged and
+  skipped. Message: "Completed search for N albums. M reports
+  downloaded." Until track files exist (19h) every track counts as
+  without one. An add with `searchForMissingAlbums` pushes one for the
+  artist after its first refresh (`ArtistScannedHandler`).
+  `CutoffUnmetAlbumSearch` waits for 19h: it reads the track files'
+  qualities, and with none it would never search anything.
 

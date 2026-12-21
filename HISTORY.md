@@ -2633,3 +2633,12 @@ read, `RemoveRejected` in `process_music_decisions` after RSS; `RssSync`
 runs it after the movies'. Tests: the api_v1 release test syncs with a
 long delay (First held, Second's recent grab rejected by the history),
 then unmonitors First's album and sees the held release dropped.
+
+## 2026-12-21: 19g6, the missing album search
+D177. `missing_albums` (Lidarr's `AlbumsWithoutFiles` as its missing
+search filters it), `missing_album_search` registered as
+`MissingAlbumSearch`, the add options' `searchForMissingAlbums` pushing
+it after the first refresh. Tests: the api_v1 add test sees no search
+pushed when not asked; the release test sees one pushed when asked,
+then searches both missing albums (each searched again, each grabbed),
+polls the grabs into the queue and searches none the second time.

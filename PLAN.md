@@ -1247,7 +1247,8 @@ naming, profiles, lists). Each part is its own commit, in this order:
   (D177), 19g4b Lidarr's queue reads (D177), 19g4c the album and
   artist search commands (D177), 19g4d failed music downloads and queue
   removal (D177), 19g5a music pending releases (D177), 19g5b RSS sync for music
-  (D177).
+  (D177), 19g6 the missing album search and the add's search (D177);
+  the cutoff unmet search moves to 19h, with the track files it reads.
 - 19h: importing tracks: reading audio tags (`lofty`, pure Rust);
   Lidarr's identification (candidate releases, `DistanceCalculator`,
   the Munkres track mapping, its `IdentificationService` test cases)
