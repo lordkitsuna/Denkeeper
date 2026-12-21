@@ -2274,3 +2274,12 @@ the rules with Radarr's tag and quality profile ids made the movies'.
 On the owner's Radarr: its four consumers (all off) are updated;
 there are no lists or rules. Tests: the plan, db `radarr_import`
 (the list, Kodi's settings, the rule's mapped conditions).
+
+## 2026-12-21: 17j4, Settings > Import from Radarr
+D176. `ui/import_page.rs` serves both imports from one template: a
+`Source` gives the app, command, path, file name and wording.
+`/settings/movies/import` (under Settings > Movies in the sidebar,
+listed on the Settings index) queues `ImportRadarr` with the path and
+dry run, then shows that command's report, live while it runs; each
+page shows only its own command. Tests: ui
+`the_radarr_import_page_queues_its_own_command`. Step 17j is done.

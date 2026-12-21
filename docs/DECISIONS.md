@@ -4212,6 +4212,10 @@ by name and missing ones take Radarr's defaults.
   rather than testing the wrong tag or profile. Rules apply as soon as
   they are saved, so a rule that removes its tags automatically takes
   them off imported movies that don't match, as in Radarr.
+- **The page (17j4)**: Settings > Import from Radarr is
+  `/settings/movies/import`, beside the movies' other settings, and
+  the same page as the Sonarr import's with Radarr's wording; it queues
+  `ImportRadarr` through the API as that page queues `ImportSonarr`.
 - **Movies (17j2)** are added as the API adds them, from TMDB's
   details, with Radarr's folder (as it is, not built from the naming),
   monitoring, minimum availability, profile and tags, and their

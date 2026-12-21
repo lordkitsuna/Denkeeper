@@ -755,6 +755,10 @@ pub fn router(ui: UiState) -> Router {
             routing::get(import_page::page).post(import_page::start),
         )
         .route(
+            "/settings/movies/import",
+            routing::get(import_page::radarr_page).post(import_page::start_radarr),
+        )
+        .route(
             "/settings/general/security",
             routing::post(settings_pages::save_security),
         )

@@ -111,6 +111,11 @@ pub async fn index(State(ui): State<UiState>, Extension(viewer): Extension<Viewe
             "/settings/import",
             "Series and settings from a Sonarr database",
         ),
+        (
+            "Import from Radarr",
+            "/settings/movies/import",
+            "Movies and settings from a Radarr database",
+        ),
     ]
     .into_iter()
     .map(|(title, path, about)| (title, format!("{}{path}", ui.url_base), about))

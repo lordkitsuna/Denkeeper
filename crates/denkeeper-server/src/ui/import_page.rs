@@ -1,6 +1,7 @@
-//! `/settings/import`: importing a Sonarr database (D35). The form queues
-//! an `ImportSonarr` command through the API (D30); the page then shows
-//! that command's report, refreshed live while it runs.
+//! `/settings/import`: importing a Sonarr database (D35), and
+//! `/settings/movies/import` a Radarr one (D176). The form queues an
+//! `ImportSonarr` or `ImportRadarr` command through the API (D30); the
+//! page then shows that command's report, refreshed live while it runs.
 
 use askama::Template;
 use axum::Extension;
@@ -20,13 +21,52 @@ use crate::ui::ui_state::UiState;
 #[template(path = "settings_import.html")]
 struct ImportPage {
     frame: PageFrame,
+    source: &'static Source,
     here: String,
     path: String,
     error: Option<String>,
     report: Option<ImportReportView>,
 }
 
-/// One `ImportSonarr` command as the page shows it.
+/// What the page imports from.
+struct Source {
+    /// `Sonarr` or `Radarr`.
+    app: &'static str,
+    command: &'static str,
+    /// The page's path below the URL base.
+    path: &'static str,
+    /// The sidebar entry it sits under.
+    section: &'static str,
+    file: &'static str,
+    placeholder: &'static str,
+    brings: &'static str,
+    /// What adding the series or movies needs.
+    adds: &'static str,
+}
+
+const SONARR: Source = Source {
+    app: "Sonarr",
+    command: "ImportSonarr",
+    path: "/settings/import",
+    section: "/settings/import",
+    file: "sonarr.db",
+    placeholder: "/var/lib/sonarr/sonarr.db",
+    brings: "your series (with their monitoring and files), quality profiles, custom formats, tags, root folders, indexers and download clients",
+    adds: "series",
+};
+
+const RADARR: Source = Source {
+    app: "Radarr",
+    command: "ImportRadarr",
+    path: "/settings/movies/import",
+    section: "/settings/movies",
+    file: "radarr.db",
+    placeholder: "/var/lib/radarr/radarr.db",
+    brings: "your movies (with their files and dates), collections, quality profiles, custom formats, naming, tags, root folders, indexers, download clients, connections, import lists, metadata and auto tagging into the movies' library",
+    adds: "movies and collections",
+};
+
+/// One import command as the page shows it.
 struct ImportReportView {
     dry_run: bool,
     /// `queued`, `started`, `completed`, `failed`...
@@ -47,6 +87,24 @@ pub async fn page(
     Extension(viewer): Extension<Viewer>,
     Query(query): Query<ImportQuery>,
 ) -> Response {
+    show(&ui, &viewer, query, &SONARR).await
+}
+
+/// `GET /settings/movies/import`: the same for Radarr.
+pub async fn radarr_page(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<ImportQuery>,
+) -> Response {
+    show(&ui, &viewer, query, &RADARR).await
+}
+
+async fn show(
+    ui: &UiState,
+    viewer: &Viewer,
+    query: ImportQuery,
+    source: &'static Source,
+) -> Response {
     let mut report = None;
     let mut path = String::new();
     if let Some(id) = query.command {
@@ -55,7 +113,7 @@ pub async fn page(
             .get::<Value>(&format!("/api/v5/command/{id}"))
             .await
         {
-            Ok(command) if command["name"] == "ImportSonarr" => {
+            Ok(command) if command["name"] == source.command => {
                 path = command["body"]["path"]
                     .as_str()
                     .unwrap_or_default()
@@ -75,20 +133,23 @@ pub async fn page(
             Ok(_) | Err(_) => {}
         }
     }
-    render(&ui, &viewer, path, None, report, StatusCode::OK)
+    render(ui, viewer, source, path, None, report, StatusCode::OK)
 }
 
 fn render(
     ui: &UiState,
     viewer: &Viewer,
+    source: &'static Source,
     path: String,
     error: Option<String>,
     report: Option<ImportReportView>,
     status: StatusCode,
 ) -> Response {
+    let title = format!("Import from {}", source.app);
     let page = ImportPage {
-        frame: PageFrame::new(ui, viewer, "Import from Sonarr", "/settings/import"),
-        here: format!("{}/settings/import", ui.url_base),
+        frame: PageFrame::new(ui, viewer, &title, source.section),
+        source,
+        here: format!("{}{}", ui.url_base, source.path),
         path,
         error,
         report,
@@ -110,35 +171,60 @@ pub async fn start(
     Extension(client): Extension<ClientInfo>,
     Form(form): Form<ImportForm>,
 ) -> Response {
+    queue(&ui, &viewer, &client, form, &SONARR).await
+}
+
+/// `POST /settings/movies/import`: the same for Radarr.
+pub async fn start_radarr(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Form(form): Form<ImportForm>,
+) -> Response {
+    queue(&ui, &viewer, &client, form, &RADARR).await
+}
+
+async fn queue(
+    ui: &UiState,
+    viewer: &Viewer,
+    client: &ClientInfo,
+    form: ImportForm,
+    source: &'static Source,
+) -> Response {
     let path = form.path.trim().to_owned();
     if !path.starts_with('/') {
         return render(
-            &ui,
-            &viewer,
+            ui,
+            viewer,
+            source,
             path,
-            Some("Give the full path to sonarr.db on this server, starting with /.".to_owned()),
+            Some(format!(
+                "Give the full path to {} on this server, starting with /.",
+                source.file
+            )),
             None,
             StatusCode::BAD_REQUEST,
         );
     }
     let body = json!({
-        "name": "ImportSonarr",
+        "name": source.command,
         "path": path,
         "dryRun": form.action != "import",
     });
     match ui
         .api()
-        .send(Method::POST, "/api/v5/command", Some(&body), Some(&client))
+        .send(Method::POST, "/api/v5/command", Some(&body), Some(client))
         .await
     {
         Ok(command) => match command["id"].as_i64() {
-            Some(id) => Redirect::to(&format!("{}/settings/import?command={id}", ui.url_base))
+            Some(id) => Redirect::to(&format!("{}{}?command={id}", ui.url_base, source.path))
                 .into_response(),
             None => page_frame::server_error(&"the command API answered without an id"),
         },
         Err(error) => render(
-            &ui,
-            &viewer,
+            ui,
+            viewer,
+            source,
             path,
             Some(error.summary()),
             None,

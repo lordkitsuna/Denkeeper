@@ -86,6 +86,7 @@ fn app_with_ui(
         "CutoffUnmetEpisodeSearch",
         "RssSync",
         "ImportSonarr",
+        "ImportRadarr",
         "RenameFiles",
         "RenameSeries",
         "RefreshMonitoredDownloads",
@@ -3661,6 +3662,78 @@ async fn the_import_page_queues_an_import_and_shows_its_report(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(dry_run, false);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_radarr_import_page_queues_its_own_command(pool: PgPool) {
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+
+    let page = signed_in(&app, "GET", "/settings/movies/import", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains("Import from Radarr") && page.body.contains("/var/lib/radarr/radarr.db"),
+        "{}",
+        page.body
+    );
+    let index = signed_in(&app, "GET", "/settings", &cookie, None).await;
+    assert!(
+        index.body.contains("/settings/movies/import"),
+        "listed in Settings"
+    );
+
+    let relative = signed_in(
+        &app,
+        "POST",
+        "/settings/movies/import",
+        &cookie,
+        Some("path=radarr.db&action=dryRun"),
+    )
+    .await;
+    assert_eq!(relative.status, StatusCode::BAD_REQUEST);
+    assert!(
+        relative.body.contains("full path to radarr.db"),
+        "{}",
+        relative.body
+    );
+
+    let queued = signed_in(
+        &app,
+        "POST",
+        "/settings/movies/import",
+        &cookie,
+        Some("path=%2Fsrv%2Fradarr%2Fradarr.db&action=dryRun"),
+    )
+    .await;
+    assert_eq!(queued.status, StatusCode::SEE_OTHER, "{}", queued.body);
+    let location = queued.location.clone().unwrap();
+    let id: i32 = location
+        .strip_prefix("/settings/movies/import?command=")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let body: Value =
+        sqlx::query_scalar("SELECT body FROM commands WHERE id = $1 AND name = 'ImportRadarr'")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(body["path"], "/srv/radarr/radarr.db");
+    assert_eq!(body["dryRun"], true);
+    let waiting = signed_in(&app, "GET", &location, &cookie, None).await;
+    assert!(waiting.body.contains("Dry run: queued"), "{}", waiting.body);
+
+    // The Sonarr page doesn't show a Radarr import.
+    let other = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/import?command={id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(!other.body.contains("Dry run: queued"), "{}", other.body);
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

@@ -253,7 +253,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     D44),
     `custom_format_pages.rs` (formats and their conditions; the shows'
     or the movies' by `Library`, D104),
-    `import_page.rs` (Settings > Import from Sonarr, D35),
+    `import_page.rs` (Settings > Import from Sonarr, D35; from
+    Radarr at `/settings/movies/import`, D176),
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
     `field_form.rs` (controls from API field lists and reading them back,
     shared by provider and condition forms), `system_pages.rs` (status,
