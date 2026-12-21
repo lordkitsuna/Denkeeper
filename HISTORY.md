@@ -2558,3 +2558,15 @@ artist row, an album's artist). `denkeeper-server`:
 `api/music_release_routes.rs` (`GET /api/v1/release`). Tests: an api_v1
 test against the fake MusicBrainz and the fake indexer (an album's
 search, an artist's, the RSS feed, a missing album), the quality weight.
+
+## 2026-12-21: 19g3a, grabbing a music release
+D177. Migration 84 (`tracked_downloads.artist_id`,
+`tracked_download_albums`, `music_history`, `music_blocklist`).
+`denkeeper-db`: `music/music_history.rs`, `music/music_blocklist.rs`,
+`downloads::record_music_grab`. `denkeeper-server`:
+`music_search/music_grab.rs` (`grab_music`, `is_recent_album`, Lidarr's
+flag names), the judge's blocklist and album events,
+`POST /api/v1/release`. Tests: the api_v1 release test grabs through
+the music's usenet blackhole (history rows, forced and unknown
+releases, validation) and records a tracked grab's albums; Lidarr's
+recent albums and flags.

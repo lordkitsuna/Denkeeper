@@ -566,6 +566,75 @@ pub async fn record_movie_grab(
     Ok(id)
 }
 
+/// What a music grab records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MusicGrab {
+    pub download_client_id: i32,
+    pub download_id: String,
+    pub protocol: String,
+    pub title: String,
+    pub indexer: String,
+    pub artist_id: i32,
+    /// In the release's order.
+    pub album_ids: Vec<i32>,
+}
+
+/// [`record_grab`] for music: the row takes the artist and its albums,
+/// and no series, episodes or movie. Returns the row id.
+pub async fn record_music_grab(
+    connection: &mut sqlx::PgConnection,
+    grab: &MusicGrab,
+) -> Result<i32, sqlx::Error> {
+    let id = sqlx::query_scalar!(
+        r#"
+        INSERT INTO tracked_downloads (download_client_id, download_id, protocol, title, output_path,
+                                       total_size, remaining_size, client_status, artist_id,
+                                       matched_title, match_ambiguous, added, indexer)
+        VALUES ($1, $2, $3, $4, '', 0, 0, 'queued', $5, $4, false, now(), $6)
+        ON CONFLICT (download_client_id, download_id) DO UPDATE SET
+            artist_id = excluded.artist_id, series_id = NULL, movie_id = NULL,
+            matched_title = excluded.matched_title, match_ambiguous = false,
+            added = excluded.added, indexer = excluded.indexer,
+            state = CASE WHEN tracked_downloads.gone_at IS NULL THEN tracked_downloads.state
+                         ELSE 'downloading' END,
+            gone_at = NULL
+        RETURNING id
+        "#,
+        grab.download_client_id,
+        grab.download_id,
+        grab.protocol,
+        grab.title,
+        grab.artist_id,
+        grab.indexer,
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM tracked_download_episodes WHERE tracked_download_id = $1",
+        id
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM tracked_download_albums WHERE tracked_download_id = $1",
+        id
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        r#"
+        INSERT INTO tracked_download_albums (tracked_download_id, album_id, position)
+        SELECT $1, album, position::integer
+        FROM unnest($2::int4[]) WITH ORDINALITY AS a (album, position)
+        "#,
+        id,
+        &grab.album_ids,
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(id)
+}
+
 /// Marks the download's manual-interaction notice as sent. False when it
 /// already was: upstream announces a blocked download once.
 ///

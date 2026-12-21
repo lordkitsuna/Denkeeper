@@ -125,7 +125,7 @@ fn lidarr_router() -> Router<ApiState> {
         .route("/api/v1/album/lookup", routing::get(album_routes::lookup))
         .route(
             "/api/v1/release",
-            routing::get(music_release_routes::search),
+            routing::get(music_release_routes::search).post(music_release_routes::grab),
         )
         .route("/api/v1/album/monitor", routing::put(album_routes::monitor))
         .route(

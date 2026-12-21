@@ -4,7 +4,9 @@
 
 mod music_album;
 mod music_artist;
+mod music_blocklist;
 mod music_delay_profile;
+mod music_history;
 mod music_match_data;
 mod music_profile;
 mod music_release_profile;
@@ -23,10 +25,12 @@ pub use music_artist::{
     set_albums_monitored, set_artist_images, stored_albums, update_artist, update_artist_metadata,
     upsert_artist_metadata, write_album,
 };
+pub use music_blocklist::{MusicBlocklistRow, NewMusicBlocklist, music_blocklist_of};
 pub use music_delay_profile::{
     delete_music_delay_profile, insert_music_delay_profile, music_delay_profile,
     music_delay_profiles, reorder_music_delay_profiles, update_music_delay_profile,
 };
+pub use music_history::{MusicHistoryRow, NewMusicHistory, music_history_of};
 pub use music_match_data::{
     AlbumMatchRow, ArtistJudgeRow, album_artist, artist_album_matches, artist_judge_row,
     music_artist_identities,

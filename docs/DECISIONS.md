@@ -4586,4 +4586,19 @@ owner's choices:
   default profile, whatever the artist's, as Lidarr's. Several artists
   with one name fail the release as Lidarr's catch does ("Unexpected
   error processing release").
+- **Music grabs (19g3a)**: migration 84 gives tracked downloads an
+  artist (at most one of series, movie and artist) and their albums in
+  `tracked_download_albums`, in the release's order, and adds
+  `music_history` (Lidarr's `EntityHistory`: an artist, an album or
+  none, a track or none) and `music_blocklist` (its album ids an array,
+  as Lidarr's list). A grab writes one `grabbed` row per album, with
+  Lidarr's data in camelCase; `protocol` there is Lidarr's class name
+  (`UsenetDownloadProtocol`) and `indexerFlags` its `[Flags]` text, as
+  Lidarr stores them, so later readers parse them as Lidarr does.
+  `POST /api/v1/release` resolves the artist and albums as Lidarr's
+  controller; a missing album or artist is a 404 there, as the movies'.
+  An unknown artist's release found by a search carries the searched
+  artist and albums, so it can be forced, as Lidarr's. The grab's
+  notification comes with the music's notices; the judge now reads the
+  artist's blocklist and each album's last event and imported grab.
 

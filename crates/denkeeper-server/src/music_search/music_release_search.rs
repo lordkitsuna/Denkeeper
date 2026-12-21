@@ -11,7 +11,8 @@ use chrono::Utc;
 use denkeeper_db::client_settings::{self, IndexerSettings};
 use denkeeper_db::indexers::{self, IndexerRow};
 use denkeeper_db::music::{
-    self, AlbumMatchRow, ArtistJudgeRow, MusicQualityDefinitionRow, MusicQualityProfileRow,
+    self, AlbumMatchRow, ArtistJudgeRow, MusicHistoryRow, MusicQualityDefinitionRow,
+    MusicQualityProfileRow,
 };
 use denkeeper_db::profiles::{self, DelayProfile};
 use denkeeper_db::sqlx::{self, PgPool};
@@ -19,22 +20,27 @@ use denkeeper_indexers::{AlbumQuery, Flavor, MusicSearchCriteria, ReleaseInfo};
 use denkeeper_matching::find_music::{
     self, MusicAlbumIdentity, MusicArtistIdentity, MusicSearchCriteria as MatchCriteria,
 };
+use denkeeper_parser::music_quality::MusicQuality;
+use denkeeper_parser::music_quality_parser::MusicQualityModel;
 use denkeeper_parser::music_title_parser::{
     ParsedAlbumInfo, parse_album_title, parse_album_title_with_search_criteria,
 };
+use denkeeper_parser::quality::Revision;
 use denkeeper_profiles::Library;
-use denkeeper_profiles::music_profiles::music_as_quality_profile;
+use denkeeper_profiles::music_profiles::{music_as_quality_profile, music_quality_model};
 use denkeeper_profiles::quality_profile::QualityProfile;
 use denkeeper_profiles::release_profile::ReleaseProfile;
 use tokio::task::JoinSet;
 
 use crate::client_cache;
 use crate::music_search::music_decision::{
-    MusicContext, MusicDecision, MusicJudge, MusicMatch, MusicSource, decide_music,
+    BlockedRelease, MusicContext, MusicDecision, MusicJudge, MusicMatch, MusicSource, decide_music,
     prioritize_music, unexpected,
 };
+use crate::music_search::music_grab::music_flag_bits;
 use crate::music_search::music_specs::{
-    MusicAlbumFacts, MusicArtistFacts, MusicDecisionSettings, SearchedMusic,
+    ImportedAlbumGrab, LastAlbumEvent, MusicAlbumFacts, MusicArtistFacts, MusicDecisionSettings,
+    SearchedMusic,
 };
 use crate::search::release_search::{SearchMemos, memos_for};
 use crate::search::release_specs::{FreeSpace, Mode};
@@ -98,9 +104,8 @@ pub fn music_profile(
 }
 
 /// Loads `artist_id`'s judge; `None` when there is no such artist. Track
-/// files, history, the blocklist, pending and queued releases come with
-/// the steps that keep them (19g3 on, 19h); until then the judge has
-/// none.
+/// files, pending and queued releases come with the steps that keep them
+/// (19g3 on, 19h); until then the judge has none.
 ///
 /// # Errors
 /// The database's; an artist whose profile is gone is `RowNotFound`.
@@ -162,7 +167,20 @@ pub async fn load_artist(
         })
     };
     let albums = music::artist_album_matches(pool, artist_id).await?;
-    let judge = MusicJudge {
+    let blocklist = music::music_blocklist_of(pool, artist_id)
+        .await?
+        .into_iter()
+        .map(|row| BlockedRelease {
+            title: row.source_title,
+            protocol: row.protocol,
+            indexer: row.indexer,
+            published_date: row.published_date,
+            size: row.size.unwrap_or(0),
+            info_hash: row.torrent_info_hash,
+        })
+        .collect();
+    let history = music::music_history_of(pool, artist_id, None).await?;
+    let mut judge = MusicJudge {
         artist: MusicArtistFacts {
             id: row.id,
             name: row.name.clone(),
@@ -185,17 +203,106 @@ pub async fn load_artist(
             .collect(),
         release_profiles,
         free_space,
-        blocklist: Vec::new(),
+        blocklist,
         delay,
         pending: Vec::new(),
         queued: Vec::new(),
     };
+    let events: Vec<(usize, Option<LastAlbumEvent>, Option<ImportedAlbumGrab>)> = judge
+        .albums
+        .iter()
+        .enumerate()
+        .map(|(index, album)| {
+            let of_album: Vec<&MusicHistoryRow> = history
+                .iter()
+                .filter(|event| event.album_id == Some(album.identity.id))
+                .collect();
+            let last = of_album.first().map(|event| last_event(&judge, event));
+            (index, last, imported_grab(&of_album))
+        })
+        .collect();
+    for (index, last, imported) in events {
+        judge.albums[index].last_event = last;
+        judge.albums[index].imported_grab = imported;
+    }
     Ok(Some(LoadedArtist {
         row,
         identity,
         albums,
         judge,
     }))
+}
+
+/// A stored music quality; an id Lidarr doesn't have reads as unknown.
+#[must_use]
+pub fn stored_music_quality(
+    quality_id: i32,
+    version: i16,
+    real: i16,
+    is_repack: bool,
+) -> MusicQualityModel {
+    MusicQualityModel {
+        quality: MusicQuality::find_by_id(quality_id).unwrap_or(MusicQuality::UNKNOWN),
+        revision: Revision {
+            version: i32::from(version),
+            real: i32::from(real),
+            is_repack,
+        },
+        ..MusicQualityModel::default()
+    }
+}
+
+fn history_quality(event: &MusicHistoryRow) -> MusicQualityModel {
+    stored_music_quality(
+        event.quality_id,
+        event.revision_version,
+        event.revision_real,
+        event.revision_is_repack,
+    )
+}
+
+/// An album's most recent event, scored as Lidarr's
+/// `ParseCustomFormat(EntityHistory)`: the title's release group, the
+/// data's size and flags.
+fn last_event(judge: &MusicJudge, event: &MusicHistoryRow) -> LastAlbumEvent {
+    let parsed = parse_album_title(&event.source_title);
+    let size = event.data["size"]
+        .as_str()
+        .and_then(|size| size.parse().ok())
+        .unwrap_or(0);
+    let flags = event.data["indexerFlags"]
+        .as_str()
+        .map_or(0, music_flag_bits);
+    let title = parsed
+        .as_ref()
+        .map_or(event.source_title.as_str(), |parsed| {
+            parsed.release_title.as_str()
+        });
+    let group = parsed
+        .as_ref()
+        .and_then(|parsed| parsed.release_group.as_deref());
+    let (_, format_score) = judge.formats_for(title, group, size, flags);
+    LastAlbumEvent {
+        grabbed: event.event_type == "grabbed",
+        date: event.date,
+        quality: music_quality_model(&history_quality(event)),
+        format_score,
+    }
+}
+
+/// Lidarr's `AlreadyImportedSpecification` reading: the album's last grab
+/// when its download was imported at another quality.
+fn imported_grab(of_album: &[&MusicHistoryRow]) -> Option<ImportedAlbumGrab> {
+    let grabbed = of_album
+        .iter()
+        .find(|event| event.event_type == "grabbed")?;
+    let imported = of_album.iter().find(|event| {
+        event.event_type == "downloadImported" && event.download_id == grabbed.download_id
+    })?;
+    (history_quality(grabbed) != history_quality(imported)).then(|| ImportedAlbumGrab {
+        title: grabbed.source_title.clone(),
+        download_id: grabbed.download_id.clone(),
+    })
 }
 
 /// Lidarr's decision settings: the shared indexer options, completed

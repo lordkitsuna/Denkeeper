@@ -53,6 +53,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("delete", "/api/v1/album/{id}"),
     ("get", "/api/v1/search"),
     ("get", "/api/v1/release"),
+    ("post", "/api/v1/release"),
     ("get", "/api/v1/track"),
     ("get", "/api/v1/track/{id}"),
     ("get", "/api/v1/mediacover/artist/{artistId}/{filename}"),
@@ -2617,9 +2618,15 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     let second = albums.body[1]["id"].as_i64().unwrap();
 
     let indexer = indexer_support::FakeIndexer::start().await;
+    let downloads = format!("{}/download", indexer.base_url());
     indexer.with(|state| {
         state.caps = MUSIC_CAPS.to_owned();
-        state.feed = MUSIC_FEED.to_owned();
+        state.feed = MUSIC_FEED.replace("http://example.invalid", &downloads);
+        state.files.push((
+            "second.nzb".to_owned(),
+            br#"<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file subject="a"/></nzb>"#
+                .to_vec(),
+        ));
     });
     let settings = json!({"baseUrl": indexer.base_url(), "apiPath": "/api", "apiKey": "music-key",
                           "categories": [3000]});
@@ -2714,6 +2721,128 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         json!(["Unable to parse release"])
     );
     assert_eq!(releases[3]["quality"]["quality"]["name"], "Unknown");
+
+    // Grabbing: the music's usenet blackhole takes the NZB; a history row
+    // per album.
+    let nzb_folder = tempfile::tempdir().unwrap();
+    let watch_folder = tempfile::tempdir().unwrap();
+    let blackhole = json!({"nzbFolder": nzb_folder.path().display().to_string(),
+                           "watchFolder": watch_folder.path().display().to_string()});
+    denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Music,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Music drop".to_owned(),
+            implementation: "UsenetBlackhole".to_owned(),
+            config_contract: "UsenetBlackholeSettings".to_owned(),
+            settings: blackhole.as_object().unwrap().clone(),
+            enable: true,
+            protocol: "usenet".to_owned(),
+            priority: 1,
+            remove_completed_downloads: true,
+            remove_failed_downloads: true,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let posted = json!({"guid": "second", "indexerId": best["indexerId"], "title": best["title"]});
+    let grabbed = send(&app, "POST", "/api/v1/release", Some(posted.clone())).await;
+    assert_eq!(grabbed.status, StatusCode::OK, "{}", grabbed.body);
+    assert_eq!(grabbed.body, posted, "the request, echoed");
+    assert!(
+        nzb_folder
+            .path()
+            .join("Made Up Band - Second (2005) [FLAC].nzb")
+            .exists()
+    );
+    let (event, album, quality, data): (String, Option<i32>, i32, Value) = sqlx::query_as(
+        "SELECT event_type::text, album_id, quality_id, data FROM music_history WHERE artist_id = $1",
+    )
+    .bind(i32::try_from(artist).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (event.as_str(), album, quality),
+        ("grabbed", Some(i32::try_from(second).unwrap()), 6)
+    );
+    assert_eq!(data["downloadClient"], "UsenetBlackhole");
+    assert_eq!(data["releaseSource"], "InteractiveSearch");
+    assert_eq!(data["protocol"], "UsenetDownloadProtocol");
+    assert_eq!(data["downloadForced"], "False");
+    assert_eq!(data["indexerFlags"], "0");
+    assert_eq!(data["size"], "400000");
+    // An unparsable release has no artist; an unknown artist's has the
+    // searched one, as Lidarr's, for a forced grab (here, of a file the
+    // indexer doesn't serve).
+    let forced = send(
+        &app,
+        "POST",
+        "/api/v1/release",
+        Some(json!({"guid": "other", "indexerId": best["indexerId"]})),
+    )
+    .await;
+    assert_eq!(forced.status, StatusCode::CONFLICT, "{}", forced.body);
+    let unknown = send(
+        &app,
+        "POST",
+        "/api/v1/release",
+        Some(json!({"guid": "garbage", "indexerId": best["indexerId"]})),
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        unknown.body["message"],
+        "Unable to find matching artist and albums"
+    );
+    let expired = send(
+        &app,
+        "POST",
+        "/api/v1/release",
+        Some(json!({"guid": "nothing", "indexerId": 1})),
+    )
+    .await;
+    assert_eq!(expired.status, StatusCode::NOT_FOUND);
+    let invalid = send(&app, "POST", "/api/v1/release", Some(json!({"guid": ""}))).await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    assert_eq!(invalid.body[0]["propertyName"], "IndexerId");
+    assert_eq!(invalid.body[1]["errorCode"], "NotEmptyValidator");
+
+    // A tracked grab keeps its albums in order (a blackhole gives none).
+    let client: i32 = sqlx::query_scalar("SELECT id FROM download_clients LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    let first = albums.body[0]["id"].as_i64().unwrap();
+    let tracked = denkeeper_db::downloads::record_music_grab(
+        &mut connection,
+        &denkeeper_db::downloads::MusicGrab {
+            download_client_id: client,
+            download_id: "SABnzbd_nzo_1".to_owned(),
+            protocol: "usenet".to_owned(),
+            title: "Made Up Band - Discography".to_owned(),
+            indexer: "Usenet music".to_owned(),
+            artist_id: i32::try_from(artist).unwrap(),
+            album_ids: vec![
+                i32::try_from(second).unwrap(),
+                i32::try_from(first).unwrap(),
+            ],
+        },
+    )
+    .await
+    .unwrap();
+    let held: Vec<i32> = sqlx::query_scalar(
+        "SELECT album_id FROM tracked_download_albums WHERE tracked_download_id = $1 ORDER BY position",
+    )
+    .bind(tracked)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(held, [second, first].map(|id| i32::try_from(id).unwrap()));
+    drop(connection);
 
     // The artist's search: by name alone, both monitored albums wanted.
     let by_artist = send(

@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO music_history (artist_id, album_id, track_id, event_type, quality_id,\n                                       revision_version, revision_real, revision_is_repack,\n                                       source_title, download_id, data)\n            VALUES ($1, $2, $3, $4::text::music_history_event, $5, $6, $7, $8, $9, $10, $11)\n            RETURNING id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_history",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int4",
+        "Text",
+        "Int4",
+        "Int2",
+        "Int2",
+        "Bool",
+        "Text",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "399e795ab4d3575e5e30240e2c9f805a5e352aa1f9f6bcccc676ee82faf2d87d"
+}
