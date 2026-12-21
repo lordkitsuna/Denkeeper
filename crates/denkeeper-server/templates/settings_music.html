@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Music</h1></div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+  <section class="settings-section">
+    <h2>Music Root Folders</h2>
+    {% if folders.is_empty() %}
+    <p class="muted">No music root folders yet. Artists are added into one; a folder holds music, movies or series, not more than one.</p>
+    {% else %}
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>Name</th><th>Path</th><th class="hide-small">Quality Profile</th><th class="hide-small">Metadata Profile</th><th class="hide-small">Monitor</th><th class="numeric">Free Space</th><th></th></tr></thead>
+      <tbody>
+        {% for folder in folders %}
+        <tr>
+          <td>{{ folder.name }}</td>
+          <td>{{ folder.path }}{% if !folder.accessible %} <span class="badge danger">Not accessible</span>{% endif %}</td>
+          <td class="hide-small">{{ folder.quality_profile }}</td>
+          <td class="hide-small">{{ folder.metadata_profile }}</td>
+          <td class="hide-small">{{ folder.monitor }}</td>
+          <td class="numeric">{{ folder.free_space }}</td>
+          <td class="narrow">
+            <form action="{{ action }}/{{ folder.id }}/delete" method="post">
+              <button class="icon-button" type="submit" title="Remove root folder" aria-label="Remove {{ folder.path }}">&#10005;</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% endif %}
+    <form class="add-form" action="{{ action }}" method="post">
+      <h3>Add Music Root Folder</h3>
+      <div class="field">
+        <label for="name">Name</label>
+        <input id="name" type="text" name="name" value="{{ form.name }}" placeholder="Music" required>
+      </div>
+      <div class="field">
+        <label for="path">Path</label>
+        <input id="path" type="text" name="path" value="{{ form.path }}" placeholder="/data/music" required>
+      </div>
+      <div class="field">
+        <label for="defaultMonitorOption">Monitor</label>
+        <select id="defaultMonitorOption" name="defaultMonitorOption">
+          {% for choice in monitor %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="defaultNewItemMonitorOption">Monitor New Albums</label>
+        <select id="defaultNewItemMonitorOption" name="defaultNewItemMonitorOption">
+          {% for choice in monitor_new %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="defaultQualityProfileId">Quality Profile</label>
+        <select id="defaultQualityProfileId" name="defaultQualityProfileId">
+          {% for choice in qualities %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="defaultMetadataProfileId">Metadata Profile</label>
+        <select id="defaultMetadataProfileId" name="defaultMetadataProfileId">
+          {% for choice in metadatas %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+        </select>
+      </div>
+      <button class="button primary" type="submit">Add</button>
+      <p class="help">The add options are where a new artist in this folder starts. Removing a root folder leaves its artists and files alone.</p>
+    </form>
+  </section>
+  <section class="settings-section">
+    <h2>Music Profiles</h2>
+    <p class="muted">Separate from the series' and the movies'. Quality: {{ quality_names.join(", ") }}. Metadata: {{ metadata_names.join(", ") }}.</p>
+  </section>
+</div>
+{% endblock %}

@@ -1214,6 +1214,11 @@ naming, profiles, lists). Each part is its own commit, in this order:
 - 19c: the Music pages: artist index, artist details (albums by type,
   monitoring), album details (releases, tracks), add from MusicBrainz,
   edit, delete; Music in the sidebar under Movies.
+  - 19c1 (D177): Music in the sidebar, the artist index, Add New, the
+    artist's page (albums by type, monitoring, refresh), edit, delete;
+    Settings > Music (music root folders with their add defaults).
+  - 19c2: the album's page (releases, the monitored one chosen, tracks),
+    with Lidarr's `/api/v1/track`.
 - 19d: music profiles, separate from the others: editing quality
   definitions, quality and metadata profiles (19d1); custom formats
   with Lidarr's conditions and format scores (19d2); delay and release

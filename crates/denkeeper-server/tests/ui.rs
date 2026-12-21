@@ -9,6 +9,10 @@
 #[path = "../../denkeeper-metadata/tests/support/mod.rs"]
 mod support;
 
+// The fake MusicBrainz too.
+#[path = "../../denkeeper-metadata/tests/support/music_brainz.rs"]
+mod music_brainz;
+
 // The fake Transmission lives with the download crate's tests.
 #[path = "../../denkeeper-download/tests/support/mod.rs"]
 #[allow(
@@ -44,6 +48,7 @@ use axum::http::{Request, StatusCode, header};
 use denkeeper_db::Secret;
 use denkeeper_db::commands::{CommandFlags, Registry};
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_server::api::ApiState;
 use denkeeper_server::app_state::AppState;
@@ -76,6 +81,28 @@ fn app_with_ui(
     ui: UiState,
     log_files: Option<LogFiles>,
 ) -> Router {
+    app_with_all(pool, url_base, tmdb, ui, log_files, None)
+}
+
+fn app_with_musicbrainz(pool: &PgPool, musicbrainz: Arc<MusicBrainzClient>) -> Router {
+    app_with_all(
+        pool,
+        "",
+        None,
+        UiState::new(pool.clone()),
+        None,
+        Some(musicbrainz),
+    )
+}
+
+fn app_with_all(
+    pool: &PgPool,
+    url_base: &str,
+    tmdb: Option<Arc<TmdbClient>>,
+    ui: UiState,
+    log_files: Option<LogFiles>,
+    musicbrainz: Option<Arc<MusicBrainzClient>>,
+) -> Router {
     let mut registry = Registry::new();
     for name in [
         "RefreshSeries",
@@ -101,6 +128,7 @@ fn app_with_ui(
         "CutoffUnmetMoviesSearch",
         "RenameMovie",
         "RefreshCollections",
+        "RefreshArtist",
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
     }
@@ -122,7 +150,7 @@ fn app_with_ui(
                 registry: Arc::new(registry),
                 url_base: url_base.into(),
                 tmdb,
-                musicbrainz: None,
+                musicbrainz,
                 releases: Arc::default(),
                 log_files,
                 lifecycle: Default::default(),
@@ -6527,4 +6555,290 @@ async fn movie_delay_and_release_profiles_have_their_own_forms(pool: PgPool) {
         Some("/settings/movies/profiles?notice=deleted")
     );
     assert_eq!(api_json(&app, "/api/v3/releaseprofile").await, json!([]));
+}
+
+/// A made-up artist; nothing here is real MusicBrainz data.
+const ARTIST: &str = "11111111-2222-3333-4444-555555555555";
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) {
+    setup(&pool).await;
+    let fake = music_brainz::FakeMusicBrainz::start().await;
+    fake.serve(
+        "/artist?limit=25&query=made up band",
+        json!({"artists": [{"id": ARTIST, "name": "Made Up Band", "disambiguation": "UK",
+                            "type": "Group", "genres": [{"name": "rock", "count": 1}]}]}),
+    );
+    fake.serve(
+        &format!("/artist/{ARTIST}?inc=aliases+genres+ratings+url-rels"),
+        json!({"id": ARTIST, "name": "Made Up Band", "sort-name": "Band, Made Up"}),
+    );
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let app = app_with_musicbrainz(&pool, client);
+    let cookie = sign_in(&app, false).await;
+
+    // Music sits under Movies in the sidebar.
+    let index = signed_in(&app, "GET", "/music", &cookie, None).await;
+    assert_eq!(index.status, StatusCode::OK, "{}", index.body);
+    assert!(index.body.contains("No artists yet"), "{}", index.body);
+    let movies_at = index.body.find(r#"href="/movies""#).unwrap();
+    let music_at = index.body.find(r#"href="/music""#).unwrap();
+    let calendar_at = index.body.find(r#"href="/calendar""#).unwrap();
+    assert!(movies_at < music_at && music_at < calendar_at);
+
+    // Settings > Music holds the music root folders and their defaults.
+    let settings = signed_in(&app, "GET", "/settings", &cookie, None).await;
+    assert!(settings.body.contains(r#"href="/settings/music""#));
+    let quality = api_json(&app, "/api/v1/qualityprofile").await[0]["id"].clone();
+    let metadata = api_json(&app, "/api/v1/metadataprofile").await[0]["id"].clone();
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().to_str().unwrap().to_owned();
+    let encoded = root.replace('/', "%2F");
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/music/rootfolder",
+        &cookie,
+        Some(&format!(
+            "name=&path={encoded}&defaultQualityProfileId={quality}&defaultMetadataProfileId={metadata}&defaultMonitorOption=latest&defaultNewItemMonitorOption=new"
+        )),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused.body.contains(&root),
+        "the form keeps what was typed"
+    );
+    let added_root = signed_in(
+        &app,
+        "POST",
+        "/settings/music/rootfolder",
+        &cookie,
+        Some(&format!(
+            "name=Music&path={encoded}&defaultQualityProfileId={quality}&defaultMetadataProfileId={metadata}&defaultMonitorOption=latest&defaultNewItemMonitorOption=new"
+        )),
+    )
+    .await;
+    assert_eq!(
+        added_root.location.as_deref(),
+        Some("/settings/music?notice=added")
+    );
+    let settings = signed_in(&app, "GET", "/settings/music", &cookie, None).await;
+    assert!(settings.body.contains(&root), "{}", settings.body);
+    assert!(settings.body.contains("Latest Album"), "{}", settings.body);
+    let movies = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
+    assert!(!movies.body.contains(&root), "not a movie root folder");
+
+    // Look up: the form starts on the root folder's defaults; then add.
+    let page = signed_in(&app, "GET", "/music/add?term=made+up+band", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("Made Up Band"), "{}", page.body);
+    assert!(
+        page.body.contains(r#"<option value="latest" selected>"#),
+        "{}",
+        page.body
+    );
+    assert!(
+        page.body.contains(r#"<option value="new" selected>"#),
+        "{}",
+        page.body
+    );
+    let form = format!(
+        "term=made+up+band&foreignArtistId={ARTIST}&artistName=Made+Up+Band&rootFolderPath={encoded}&monitor=latest&monitorNewItems=new&qualityProfileId={quality}&metadataProfileId={metadata}"
+    );
+    let added = signed_in(&app, "POST", "/music/add", &cookie, Some(&form)).await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    assert_eq!(
+        added.location,
+        Some(format!("/music/{ARTIST}?notice=added"))
+    );
+    let twice = signed_in(&app, "POST", "/music/add", &cookie, Some(&form)).await;
+    assert_eq!(twice.status, StatusCode::BAD_REQUEST);
+    assert!(
+        twice.body.contains("This artist has already been added."),
+        "{}",
+        twice.body
+    );
+    let stored = api_json(&app, "/api/v1/artist").await;
+    assert_eq!(stored[0]["monitorNewItems"], "new");
+    assert_eq!(stored[0]["addOptions"]["monitor"], "latest");
+
+    let index = signed_in(&app, "GET", "/music", &cookie, None).await;
+    assert!(index.body.contains("Made Up Band"), "{}", index.body);
+    assert!(index.body.contains(&format!(r#"href="/music/{ARTIST}""#)));
+    let again = signed_in(&app, "GET", "/music/add?term=made+up+band", &cookie, None).await;
+    assert!(
+        again.body.contains("Already in your library"),
+        "{}",
+        again.body
+    );
+
+    // The artist's page: no albums until a refresh brings them; one
+    // stored here stands in for it.
+    let page = signed_in(
+        &app,
+        "GET",
+        &format!("/music/{ARTIST}?notice=added"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("Artist added"), "{}", page.body);
+    assert!(page.body.contains("No albums yet"), "{}", page.body);
+    let album: i32 = denkeeper_db::sqlx::query_scalar(
+        "INSERT INTO albums (artist_metadata_id, foreign_album_id, title, clean_title, album_type,
+                             release_date, monitored)
+         SELECT artist_metadata_id, 'a1', 'Made Up Album', 'madeupalbum', 'EP', '2004-05-06', false
+         FROM artists RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let page = signed_in(&app, "GET", &format!("/music/{ARTIST}"), &cookie, None).await;
+    assert!(page.body.contains("<h2>EP"), "{}", page.body);
+    assert!(page.body.contains("Made Up Album"), "{}", page.body);
+    assert!(page.body.contains("2004-05-06"), "{}", page.body);
+    let monitored = signed_in(
+        &app,
+        "POST",
+        &format!("/music/{ARTIST}/album/{album}/monitor"),
+        &cookie,
+        Some("monitored=true"),
+    )
+    .await;
+    assert_eq!(
+        monitored.location,
+        Some(format!("/music/{ARTIST}?notice=monitor"))
+    );
+    let albums = api_json(&app, "/api/v1/album").await;
+    assert_eq!(albums[0]["monitored"], true);
+    let other = signed_in(
+        &app,
+        "POST",
+        &format!("/music/{ARTIST}/album/9999/monitor"),
+        &cookie,
+        Some("monitored=true"),
+    )
+    .await;
+    assert_eq!(other.status, StatusCode::NOT_FOUND);
+    let flipped = signed_in(
+        &app,
+        "POST",
+        &format!("/music/{ARTIST}/monitor"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        flipped.location,
+        Some(format!("/music/{ARTIST}?notice=monitor"))
+    );
+    assert_eq!(
+        api_json(&app, "/api/v1/artist").await[0]["monitored"],
+        false
+    );
+    let refreshed = signed_in(
+        &app,
+        "POST",
+        &format!("/music/{ARTIST}/refresh"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        refreshed.location,
+        Some(format!("/music/{ARTIST}?notice=RefreshArtist"))
+    );
+    let queued: i64 = denkeeper_db::sqlx::query_scalar(
+        "SELECT count(*) FROM commands WHERE name = 'RefreshArtist'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(queued, 2, "the add's and this one");
+
+    // Edit, with the API's validation on the form.
+    let edit = signed_in(&app, "GET", &format!("/music/{ARTIST}/edit"), &cookie, None).await;
+    assert!(
+        edit.body.contains(r#"<option value="new" selected>"#),
+        "{}",
+        edit.body
+    );
+    let bad = signed_in(
+        &app,
+        "POST",
+        &format!("/music/{ARTIST}/edit"),
+        &cookie,
+        Some(&format!(
+            "monitored=on&monitorNewItems=none&qualityProfileId=9999&metadataProfileId={metadata}&path={encoded}%2FMade+Up+Band"
+        )),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert!(
+        bad.body.contains("Quality Profile does not exist"),
+        "{}",
+        bad.body
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        &format!("/music/{ARTIST}/edit"),
+        &cookie,
+        Some(&format!(
+            "monitored=on&monitorNewItems=none&qualityProfileId={quality}&metadataProfileId={metadata}&path={encoded}%2FElsewhere"
+        )),
+    )
+    .await;
+    assert_eq!(
+        saved.location,
+        Some(format!("/music/{ARTIST}?notice=saved"))
+    );
+    let stored = api_json(&app, "/api/v1/artist").await;
+    assert_eq!(stored[0]["monitorNewItems"], "none");
+    assert_eq!(stored[0]["monitored"], true);
+    assert_eq!(stored[0]["path"], format!("{root}/Elsewhere"));
+
+    // Delete.
+    let confirm = signed_in(
+        &app,
+        "GET",
+        &format!("/music/{ARTIST}/delete"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        confirm.body.contains("Delete Artist Folder"),
+        "{}",
+        confirm.body
+    );
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("/music/{ARTIST}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(deleted.location.as_deref(), Some("/music"));
+    assert_eq!(api_json(&app, "/api/v1/artist").await, json!([]));
+    let gone = signed_in(&app, "GET", &format!("/music/{ARTIST}"), &cookie, None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+
+    let folder = api_json(&app, "/api/v1/rootfolder").await[0]["id"].clone();
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/music/rootfolder/{folder}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some("/settings/music?notice=deleted")
+    );
 }

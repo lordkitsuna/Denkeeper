@@ -1,0 +1,1134 @@
+//! The Music pages (D177): the artist index, Add New from MusicBrainz
+//! and Settings > Music (music root folders with Lidarr's add defaults,
+//! the music profiles). Every change goes through Lidarr's `/api/v1` in
+//! process (D30).
+
+use askama::Template;
+use axum::Extension;
+use axum::Form;
+use axum::extract::{Path, Query, State};
+use axum::http::{Method, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::client_info::ClientInfo;
+use crate::ui::api_client::ApiCallError;
+use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::series_edit_page::{self, Choice};
+use crate::ui::series_summary::NamedItem;
+use crate::ui::ui_access::{self, Viewer};
+use crate::ui::ui_state::UiState;
+
+/// Lidarr's `MonitorTypes` as its add form offers them.
+pub(crate) const MONITOR: &[(&str, &str)] = &[
+    ("all", "All Albums"),
+    ("future", "Future Albums"),
+    ("missing", "Missing Albums"),
+    ("existing", "Existing Albums"),
+    ("first", "First Album"),
+    ("latest", "Latest Album"),
+    ("none", "None"),
+];
+
+/// Lidarr's `NewItemMonitorTypes`.
+pub(crate) const MONITOR_NEW: &[(&str, &str)] = &[
+    ("all", "All Albums"),
+    ("none", "No New Albums"),
+    ("new", "New Albums"),
+];
+
+/// The fields of `ArtistResource` the pages read.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ArtistSummary {
+    pub(crate) id: i32,
+    pub(crate) artist_name: String,
+    pub(crate) foreign_artist_id: String,
+    #[serde(default)]
+    sort_name: String,
+    #[serde(default)]
+    disambiguation: String,
+    #[serde(default)]
+    artist_type: Option<String>,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    genres: Vec<String>,
+    #[serde(default)]
+    monitored: bool,
+    #[serde(default)]
+    quality_profile_id: i32,
+    #[serde(default)]
+    metadata_profile_id: i32,
+    #[serde(default)]
+    next_album: Option<Value>,
+    #[serde(default)]
+    last_album: Option<Value>,
+    #[serde(default)]
+    statistics: Option<Value>,
+}
+
+pub(crate) async fn quality_profiles(ui: &UiState) -> Result<Vec<NamedItem>, ApiCallError> {
+    ui.api().get("/api/v1/qualityprofile").await
+}
+
+pub(crate) async fn metadata_profiles(ui: &UiState) -> Result<Vec<NamedItem>, ApiCallError> {
+    ui.api().get("/api/v1/metadataprofile").await
+}
+
+pub(crate) fn profile_name(profiles: &[NamedItem], id: i32) -> String {
+    profiles
+        .iter()
+        .find(|profile| profile.id == id)
+        .map(|profile| profile.name.clone())
+        .unwrap_or_default()
+}
+
+/// An album's title and date, as the index shows next and last albums.
+fn album_label(album: Option<&Value>) -> String {
+    let Some(album) = album else {
+        return String::new();
+    };
+    let title = album["title"].as_str().unwrap_or_default();
+    match album["releaseDate"]
+        .as_str()
+        .and_then(|date| date.get(..10))
+    {
+        Some(date) => format!("{title} ({date})"),
+        None => title.to_owned(),
+    }
+}
+
+// ---- Index ----
+
+#[derive(Template)]
+#[template(path = "music_index.html")]
+struct MusicIndexPage {
+    frame: PageFrame,
+    total: usize,
+    rows: Vec<ArtistRowView>,
+}
+
+struct ArtistRowView {
+    name: String,
+    link: String,
+    search_text: String,
+    artist_type: String,
+    quality_profile: String,
+    metadata_profile: String,
+    last_album: String,
+    next_album: String,
+    tracks: String,
+    ended: bool,
+    monitored: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IndexQuery {
+    q: Option<String>,
+}
+
+/// `GET /music`, by sort name; `?q=` keeps names containing it.
+pub async fn index(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<IndexQuery>,
+) -> Response {
+    let artists: Vec<ArtistSummary> = match ui.api().get("/api/v1/artist").await {
+        Ok(artists) => artists,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let (qualities, metadatas) = match (quality_profiles(&ui).await, metadata_profiles(&ui).await) {
+        (Ok(qualities), Ok(metadatas)) => (qualities, metadatas),
+        (Err(error), _) | (_, Err(error)) => return page_frame::server_error(&error),
+    };
+    let search = query.q.unwrap_or_default().trim().to_owned();
+    let needle = search.to_lowercase();
+    let total = artists.len();
+    let mut artists: Vec<ArtistSummary> = artists
+        .into_iter()
+        .filter(|artist| needle.is_empty() || artist.artist_name.to_lowercase().contains(&needle))
+        .collect();
+    artists.sort_by(|a, b| a.sort_name.cmp(&b.sort_name));
+    let rows = artists
+        .iter()
+        .map(|artist| {
+            let statistics = artist.statistics.as_ref();
+            let count = |field: &str| {
+                statistics
+                    .and_then(|statistics| statistics[field].as_i64())
+                    .unwrap_or(0)
+            };
+            ArtistRowView {
+                name: artist.artist_name.clone(),
+                link: format!("{}/music/{}", ui.url_base, artist.foreign_artist_id),
+                search_text: artist.artist_name.to_lowercase(),
+                artist_type: artist.artist_type.clone().unwrap_or_default(),
+                quality_profile: profile_name(&qualities, artist.quality_profile_id),
+                metadata_profile: profile_name(&metadatas, artist.metadata_profile_id),
+                last_album: album_label(artist.last_album.as_ref()),
+                next_album: album_label(artist.next_album.as_ref()),
+                tracks: format!("{} / {}", count("trackFileCount"), count("trackCount")),
+                ended: artist.status == "ended",
+                monitored: artist.monitored,
+            }
+        })
+        .collect();
+    let mut frame = PageFrame::new(&ui, &viewer, "Music", "/music");
+    frame.search = search;
+    page_frame::render(&MusicIndexPage { frame, total, rows }, StatusCode::OK)
+}
+
+/// The artist with this MusicBrainz id, with its raw resource for a
+/// `PUT`.
+pub(crate) async fn artist_by_mbid(
+    ui: &UiState,
+    mbid: &str,
+) -> Result<Option<(ArtistSummary, Value)>, ApiCallError> {
+    let path = format!("/api/v1/artist?mbId={}", ui_access::percent_encode(mbid));
+    let mut found: Vec<Value> = ui.api().get(&path).await?;
+    let Some(raw) = found.pop() else {
+        return Ok(None);
+    };
+    let summary: ArtistSummary = serde_json::from_value(raw.clone())
+        .map_err(|error| ApiCallError::Unreadable(error.to_string()))?;
+    Ok(Some((summary, raw)))
+}
+
+// ---- Details ----
+
+/// Lidarr's primary album types, in the order its artist page groups
+/// them.
+const ALBUM_TYPES: &[&str] = &["Album", "EP", "Single", "Broadcast", "Other"];
+
+#[derive(Template)]
+#[template(path = "music_artist.html")]
+struct ArtistDetailsPage {
+    frame: PageFrame,
+    name: String,
+    disambiguation: String,
+    here: String,
+    poster: Option<String>,
+    artist_type: String,
+    status: &'static str,
+    monitored: bool,
+    monitor_new: &'static str,
+    path: String,
+    genres: String,
+    quality_profile: String,
+    metadata_profile: String,
+    musicbrainz_link: String,
+    notice: Option<&'static str>,
+    groups: Vec<AlbumGroup>,
+}
+
+struct AlbumGroup {
+    album_type: String,
+    albums: Vec<AlbumRow>,
+}
+
+struct AlbumRow {
+    id: i64,
+    title: String,
+    release_date: String,
+    secondary_types: String,
+    tracks: String,
+    monitored: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DetailsQuery {
+    notice: Option<String>,
+}
+
+fn notice(key: Option<&str>) -> Option<&'static str> {
+    match key? {
+        "added" => Some("Artist added; its albums arrive with the refresh."),
+        "saved" => Some("Artist saved."),
+        "RefreshArtist" => Some("Refresh queued."),
+        "monitor" => Some("Monitoring changed."),
+        _ => None,
+    }
+}
+
+fn album_row(album: &Value) -> AlbumRow {
+    let statistics = &album["statistics"];
+    AlbumRow {
+        id: album["id"].as_i64().unwrap_or(0),
+        title: album["title"].as_str().unwrap_or_default().to_owned(),
+        release_date: album["releaseDate"]
+            .as_str()
+            .and_then(|date| date.get(..10))
+            .unwrap_or_default()
+            .to_owned(),
+        secondary_types: album["secondaryTypes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", "),
+        tracks: format!(
+            "{} / {}",
+            statistics["trackFileCount"].as_i64().unwrap_or(0),
+            statistics["totalTrackCount"].as_i64().unwrap_or(0)
+        ),
+        monitored: album["monitored"].as_bool().unwrap_or(false),
+    }
+}
+
+/// Albums by Lidarr's primary types, newest first within each.
+fn album_groups(albums: &[Value]) -> Vec<AlbumGroup> {
+    let type_of = |album: &Value| {
+        let kind = album["albumType"].as_str().unwrap_or("Other");
+        if ALBUM_TYPES.contains(&kind) {
+            kind.to_owned()
+        } else {
+            "Other".to_owned()
+        }
+    };
+    ALBUM_TYPES
+        .iter()
+        .filter_map(|kind| {
+            let mut rows: Vec<AlbumRow> = albums
+                .iter()
+                .filter(|album| type_of(album) == *kind)
+                .map(album_row)
+                .collect();
+            rows.sort_by(|a, b| b.release_date.cmp(&a.release_date));
+            (!rows.is_empty()).then(|| AlbumGroup {
+                album_type: (*kind).to_owned(),
+                albums: rows,
+            })
+        })
+        .collect()
+}
+
+/// `GET /music/{mbid}`.
+pub async fn details(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(mbid): Path<String>,
+    Query(query): Query<DetailsQuery>,
+) -> Response {
+    let (artist, raw) = match artist_by_mbid(&ui, &mbid).await {
+        Ok(Some(found)) => found,
+        Ok(None) => {
+            return crate::ui::other_pages::not_found_page(&ui, &viewer, &format!("/music/{mbid}"));
+        }
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let (qualities, metadatas) = match (quality_profiles(&ui).await, metadata_profiles(&ui).await) {
+        (Ok(qualities), Ok(metadatas)) => (qualities, metadatas),
+        (Err(error), _) | (_, Err(error)) => return page_frame::server_error(&error),
+    };
+    let albums: Vec<Value> = match ui
+        .api()
+        .get(&format!("/api/v1/album?artistId={}", artist.id))
+        .await
+    {
+        Ok(albums) => albums,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let page = ArtistDetailsPage {
+        frame: PageFrame::new(&ui, &viewer, &artist.artist_name, "/music"),
+        here: format!("{}/music/{mbid}", ui.url_base),
+        poster: raw["images"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|image| image["coverType"] == "poster")
+            .and_then(|image| image["url"].as_str())
+            .map(str::to_owned),
+        artist_type: artist.artist_type.clone().unwrap_or_default(),
+        status: if artist.status == "ended" {
+            "Ended"
+        } else {
+            "Continuing"
+        },
+        monitored: artist.monitored,
+        monitor_new: label(
+            MONITOR_NEW,
+            raw["monitorNewItems"].as_str().unwrap_or("all"),
+        ),
+        path: raw["path"].as_str().unwrap_or_default().to_owned(),
+        genres: artist.genres.join(", "),
+        quality_profile: profile_name(&qualities, artist.quality_profile_id),
+        metadata_profile: profile_name(&metadatas, artist.metadata_profile_id),
+        musicbrainz_link: format!(
+            "https://musicbrainz.org/artist/{}",
+            artist.foreign_artist_id
+        ),
+        notice: notice(query.notice.as_deref()),
+        groups: album_groups(&albums),
+        disambiguation: artist.disambiguation,
+        name: artist.artist_name,
+    };
+    page_frame::render(&page, StatusCode::OK)
+}
+
+fn back(ui: &UiState, mbid: &str, sent: Result<Value, ApiCallError>, notice: &str) -> Response {
+    match sent {
+        Ok(_) => {
+            Redirect::to(&format!("{}/music/{mbid}?notice={notice}", ui.url_base)).into_response()
+        }
+        Err(ApiCallError::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
+    }
+}
+
+/// `POST /music/{mbid}/monitor`: flips the artist's monitoring.
+pub async fn monitor(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(mbid): Path<String>,
+) -> Response {
+    let (artist, mut raw) = match artist_by_mbid(&ui, &mbid).await {
+        Ok(Some(found)) => found,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    raw["monitored"] = json!(!artist.monitored);
+    let sent = ui
+        .api()
+        .send(
+            Method::PUT,
+            &format!("/api/v1/artist/{}", artist.id),
+            Some(&raw),
+            Some(&client),
+        )
+        .await;
+    back(&ui, &mbid, sent, "monitor")
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AlbumMonitorForm {
+    monitored: String,
+}
+
+/// `POST /music/{mbid}/album/{id}/monitor`: sets one of the artist's
+/// albums' monitoring.
+pub async fn monitor_album(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path((mbid, album_id)): Path<(String, i32)>,
+    Form(form): Form<AlbumMonitorForm>,
+) -> Response {
+    let artist = match artist_by_mbid(&ui, &mbid).await {
+        Ok(Some((artist, _))) => artist,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    // Only the artist's own album.
+    let album: Value = match ui.api().get(&format!("/api/v1/album/{album_id}")).await {
+        Ok(album) => album,
+        Err(ApiCallError::NotFound) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    if album["artistId"].as_i64() != Some(i64::from(artist.id)) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let body = json!({"albumIds": [album_id], "monitored": form.monitored == "true"});
+    let sent = ui
+        .api()
+        .send(
+            Method::PUT,
+            "/api/v1/album/monitor",
+            Some(&body),
+            Some(&client),
+        )
+        .await;
+    back(&ui, &mbid, sent, "monitor")
+}
+
+/// `POST /music/{mbid}/refresh`: `RefreshArtist` for this artist.
+pub async fn refresh(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(mbid): Path<String>,
+) -> Response {
+    let artist = match artist_by_mbid(&ui, &mbid).await {
+        Ok(Some((artist, _))) => artist,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let body = json!({"name": "RefreshArtist", "artistId": artist.id});
+    let sent = ui
+        .api()
+        .send(Method::POST, "/api/v1/command", Some(&body), Some(&client))
+        .await;
+    back(&ui, &mbid, sent, "RefreshArtist")
+}
+
+// ---- Edit and delete ----
+
+#[derive(Template)]
+#[template(path = "music_artist_edit.html")]
+struct ArtistEditPage {
+    frame: PageFrame,
+    name: String,
+    action: String,
+    cancel: String,
+    error: Option<String>,
+    monitored: bool,
+    path: String,
+    monitor_new: Vec<Choice>,
+    qualities: Vec<Choice>,
+    metadatas: Vec<Choice>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditForm {
+    monitored: Option<String>,
+    monitor_new_items: String,
+    quality_profile_id: i32,
+    metadata_profile_id: i32,
+    path: String,
+}
+
+async fn edit_page(
+    ui: &UiState,
+    viewer: &Viewer,
+    mbid: &str,
+    raw: &Value,
+    error: Option<String>,
+) -> Response {
+    let (qualities, metadatas) = match (quality_profiles(ui).await, metadata_profiles(ui).await) {
+        (Ok(qualities), Ok(metadatas)) => (qualities, metadatas),
+        (Err(error), _) | (_, Err(error)) => return page_frame::server_error(&error),
+    };
+    let status = if error.is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    };
+    let name = raw["artistName"].as_str().unwrap_or_default().to_owned();
+    let id = |field: &str| {
+        raw[field]
+            .as_i64()
+            .and_then(|id| i32::try_from(id).ok())
+            .unwrap_or(0)
+    };
+    let page = ArtistEditPage {
+        frame: PageFrame::new(ui, viewer, &format!("Edit {name}"), "/music"),
+        action: format!("{}/music/{mbid}/edit", ui.url_base),
+        cancel: format!("{}/music/{mbid}", ui.url_base),
+        error,
+        monitored: raw["monitored"].as_bool().unwrap_or(false),
+        path: raw["path"].as_str().unwrap_or_default().to_owned(),
+        monitor_new: series_edit_page::choices(
+            MONITOR_NEW,
+            raw["monitorNewItems"].as_str().unwrap_or("all"),
+        ),
+        qualities: series_edit_page::profile_choices(qualities, id("qualityProfileId")),
+        metadatas: series_edit_page::profile_choices(metadatas, id("metadataProfileId")),
+        name,
+    };
+    page_frame::render(&page, status)
+}
+
+pub async fn show_edit(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(mbid): Path<String>,
+) -> Response {
+    match artist_by_mbid(&ui, &mbid).await {
+        Ok(Some((_, raw))) => edit_page(&ui, &viewer, &mbid, &raw, None).await,
+        Ok(None) => crate::ui::other_pages::not_found_page(&ui, &viewer, &format!("/music/{mbid}")),
+        Err(error) => page_frame::server_error(&error),
+    }
+}
+
+/// `POST /music/{mbid}/edit`: `PUT /api/v1/artist/{id}`, its validation
+/// shown on the form.
+pub async fn save_edit(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Path(mbid): Path<String>,
+    Form(form): Form<EditForm>,
+) -> Response {
+    let (artist, mut raw) = match artist_by_mbid(&ui, &mbid).await {
+        Ok(Some(found)) => found,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    raw["monitored"] = json!(form.monitored.is_some());
+    raw["monitorNewItems"] = json!(form.monitor_new_items);
+    raw["qualityProfileId"] = json!(form.quality_profile_id);
+    raw["metadataProfileId"] = json!(form.metadata_profile_id);
+    raw["path"] = json!(form.path.trim());
+    let sent = ui
+        .api()
+        .send(
+            Method::PUT,
+            &format!("/api/v1/artist/{}", artist.id),
+            Some(&raw),
+            Some(&client),
+        )
+        .await;
+    match sent {
+        Ok(_) => {
+            Redirect::to(&format!("{}/music/{mbid}?notice=saved", ui.url_base)).into_response()
+        }
+        Err(error @ (ApiCallError::Validation(_) | ApiCallError::Refused { .. })) => {
+            edit_page(&ui, &viewer, &mbid, &raw, Some(error.summary())).await
+        }
+        Err(error) => page_frame::server_error(&error),
+    }
+}
+
+#[derive(Template)]
+#[template(path = "music_artist_delete.html")]
+struct ArtistDeletePage {
+    frame: PageFrame,
+    name: String,
+    path: String,
+    action: String,
+    cancel: String,
+}
+
+pub async fn show_delete(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(mbid): Path<String>,
+) -> Response {
+    let (artist, raw) = match artist_by_mbid(&ui, &mbid).await {
+        Ok(Some(found)) => found,
+        Ok(None) => {
+            return crate::ui::other_pages::not_found_page(&ui, &viewer, &format!("/music/{mbid}"));
+        }
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let page = ArtistDeletePage {
+        frame: PageFrame::new(
+            &ui,
+            &viewer,
+            &format!("Delete {}", artist.artist_name),
+            "/music",
+        ),
+        action: format!("{}/music/{mbid}/delete", ui.url_base),
+        cancel: format!("{}/music/{mbid}", ui.url_base),
+        path: raw["path"].as_str().unwrap_or_default().to_owned(),
+        name: artist.artist_name,
+    };
+    page_frame::render(&page, StatusCode::OK)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteForm {
+    delete_files: Option<String>,
+}
+
+/// `POST /music/{mbid}/delete`: `DELETE /api/v1/artist/{id}`, then the
+/// index.
+pub async fn delete(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(mbid): Path<String>,
+    Form(form): Form<DeleteForm>,
+) -> Response {
+    let artist = match artist_by_mbid(&ui, &mbid).await {
+        Ok(Some((artist, _))) => artist,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let path = format!(
+        "/api/v1/artist/{}?deleteFiles={}",
+        artist.id,
+        form.delete_files.is_some()
+    );
+    match ui
+        .api()
+        .send(Method::DELETE, &path, None, Some(&client))
+        .await
+    {
+        Ok(_) | Err(ApiCallError::NotFound) => {
+            Redirect::to(&format!("{}/music", ui.url_base)).into_response()
+        }
+        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
+    }
+}
+
+// ---- Add New ----
+
+#[derive(Template)]
+#[template(path = "add_artist.html")]
+struct AddArtistPage {
+    frame: PageFrame,
+    action: String,
+    settings: String,
+    term: String,
+    message: Option<String>,
+    results: Vec<LookupRow>,
+    root_folders: Vec<Choice>,
+    monitor: Vec<Choice>,
+    monitor_new: Vec<Choice>,
+    qualities: Vec<Choice>,
+    metadatas: Vec<Choice>,
+}
+
+struct LookupRow {
+    foreign_artist_id: String,
+    name: String,
+    disambiguation: String,
+    artist_type: String,
+    genres: String,
+    existing: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MusicRootFolder {
+    id: i32,
+    name: String,
+    path: String,
+    #[serde(default)]
+    default_metadata_profile_id: i32,
+    #[serde(default)]
+    default_quality_profile_id: i32,
+    #[serde(default)]
+    default_monitor_option: String,
+    #[serde(default)]
+    default_new_item_monitor_option: String,
+    #[serde(default)]
+    accessible: bool,
+    #[serde(default)]
+    free_space: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AddQuery {
+    term: Option<String>,
+}
+
+pub async fn show_add(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<AddQuery>,
+) -> Response {
+    let term = query.term.unwrap_or_default().trim().to_owned();
+    add_page(&ui, &viewer, &term, None).await
+}
+
+async fn add_page(
+    ui: &UiState,
+    viewer: &Viewer,
+    term: &str,
+    failed: Option<(String, String)>,
+) -> Response {
+    let api = ui.api();
+    let mut message = None;
+    let mut results = Vec::new();
+    if !term.is_empty() {
+        let path = format!(
+            "/api/v1/artist/lookup?term={}",
+            ui_access::percent_encode(term)
+        );
+        match api.get::<Vec<ArtistSummary>>(&path).await {
+            Ok(found) if found.is_empty() => {
+                message = Some(format!("No results for \u{201c}{term}\u{201d}."));
+            }
+            Ok(found) => {
+                for result in found {
+                    let error = failed
+                        .as_ref()
+                        .filter(|(id, _)| *id == result.foreign_artist_id)
+                        .map(|(_, error)| error.clone());
+                    results.push(LookupRow {
+                        existing: (result.id > 0)
+                            .then(|| format!("{}/music/{}", ui.url_base, result.foreign_artist_id)),
+                        genres: result
+                            .genres
+                            .iter()
+                            .take(5)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        artist_type: result.artist_type.unwrap_or_default(),
+                        disambiguation: result.disambiguation,
+                        foreign_artist_id: result.foreign_artist_id,
+                        name: result.artist_name,
+                        error,
+                    });
+                }
+            }
+            Err(error) => message = Some(error.summary()),
+        }
+    }
+    // An error for an artist shown as already added (it was, meanwhile)
+    // goes above the results.
+    if let Some((_, error)) = &failed
+        && !results
+            .iter()
+            .any(|row| row.error.is_some() && row.existing.is_none())
+    {
+        message = Some(error.clone());
+    }
+    let roots: Vec<MusicRootFolder> = match api.get("/api/v1/rootfolder").await {
+        Ok(roots) => roots,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let (qualities, metadatas) = match (quality_profiles(ui).await, metadata_profiles(ui).await) {
+        (Ok(qualities), Ok(metadatas)) => (qualities, metadatas),
+        (Err(error), _) | (_, Err(error)) => return page_frame::server_error(&error),
+    };
+    // The form starts on the first root folder's add defaults, as
+    // Lidarr's add form does.
+    let first = roots.first();
+    let page = AddArtistPage {
+        frame: PageFrame::new(ui, viewer, "Add New Artist", "/music/add"),
+        action: format!("{}/music/add", ui.url_base),
+        settings: format!("{}/settings/music", ui.url_base),
+        term: term.to_owned(),
+        message,
+        results,
+        monitor: series_edit_page::choices(
+            MONITOR,
+            first.map_or("all", |root| root.default_monitor_option.as_str()),
+        ),
+        monitor_new: series_edit_page::choices(
+            MONITOR_NEW,
+            first.map_or("all", |root| root.default_new_item_monitor_option.as_str()),
+        ),
+        qualities: series_edit_page::profile_choices(
+            qualities,
+            first.map_or(0, |root| root.default_quality_profile_id),
+        ),
+        metadatas: series_edit_page::profile_choices(
+            metadatas,
+            first.map_or(0, |root| root.default_metadata_profile_id),
+        ),
+        root_folders: roots
+            .into_iter()
+            .enumerate()
+            .map(|(index, root)| Choice {
+                selected: index == 0,
+                label: format!("{} ({})", root.name, root.path),
+                value: root.path,
+            })
+            .collect(),
+    };
+    let status = if failed.is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    };
+    page_frame::render(&page, status)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddForm {
+    term: String,
+    foreign_artist_id: String,
+    artist_name: String,
+    #[serde(default)]
+    root_folder_path: String,
+    monitor: String,
+    monitor_new_items: String,
+    quality_profile_id: i32,
+    metadata_profile_id: i32,
+    /// Lidarr's "Start search for missing albums".
+    search: Option<String>,
+}
+
+/// `POST /music/add`: `POST /api/v1/artist`, then the artist's page.
+pub async fn add(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Form(form): Form<AddForm>,
+) -> Response {
+    let body = json!({
+        "artistName": form.artist_name,
+        "foreignArtistId": form.foreign_artist_id,
+        "rootFolderPath": form.root_folder_path,
+        "qualityProfileId": form.quality_profile_id,
+        "metadataProfileId": form.metadata_profile_id,
+        "monitored": form.monitor != "none",
+        "monitorNewItems": form.monitor_new_items,
+        "addOptions": {
+            "monitor": form.monitor,
+            "searchForMissingAlbums": form.search.is_some(),
+        },
+    });
+    let sent = ui
+        .api()
+        .send(Method::POST, "/api/v1/artist", Some(&body), Some(&client))
+        .await;
+    match sent {
+        Ok(created) => {
+            let mbid = created["foreignArtistId"].as_str().unwrap_or_default();
+            Redirect::to(&format!("{}/music/{mbid}?notice=added", ui.url_base)).into_response()
+        }
+        Err(error @ (ApiCallError::Validation(_) | ApiCallError::Refused { .. })) => {
+            add_page(
+                &ui,
+                &viewer,
+                &form.term,
+                Some((form.foreign_artist_id, error.summary())),
+            )
+            .await
+        }
+        Err(error) => page_frame::server_error(&error),
+    }
+}
+
+// ---- Settings > Music ----
+
+#[derive(Template)]
+#[template(path = "settings_music.html")]
+struct MusicSettingsPage {
+    frame: PageFrame,
+    action: String,
+    notice: Option<&'static str>,
+    error: Option<String>,
+    form: FolderForm,
+    folders: Vec<FolderRow>,
+    monitor: Vec<Choice>,
+    monitor_new: Vec<Choice>,
+    qualities: Vec<Choice>,
+    metadatas: Vec<Choice>,
+    quality_names: Vec<String>,
+    metadata_names: Vec<String>,
+}
+
+struct FolderRow {
+    id: i32,
+    name: String,
+    path: String,
+    accessible: bool,
+    free_space: String,
+    quality_profile: String,
+    metadata_profile: String,
+    monitor: &'static str,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderForm {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    default_quality_profile_id: i32,
+    #[serde(default)]
+    default_metadata_profile_id: i32,
+    #[serde(default)]
+    default_monitor_option: String,
+    #[serde(default)]
+    default_new_item_monitor_option: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SettingsQuery {
+    notice: Option<String>,
+}
+
+fn label(options: &[(&str, &'static str)], value: &str) -> &'static str {
+    options
+        .iter()
+        .find(|(key, _)| *key == value)
+        .map_or("", |(_, label)| label)
+}
+
+pub async fn settings(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<SettingsQuery>,
+) -> Response {
+    let notice = match query.notice.as_deref() {
+        Some("added") => Some("Root folder added."),
+        Some("deleted") => Some("Root folder removed."),
+        _ => None,
+    };
+    settings_page(&ui, &viewer, notice, None, FolderForm::default()).await
+}
+
+async fn settings_page(
+    ui: &UiState,
+    viewer: &Viewer,
+    notice: Option<&'static str>,
+    error: Option<String>,
+    form: FolderForm,
+) -> Response {
+    let folders: Vec<MusicRootFolder> = match ui.api().get("/api/v1/rootfolder").await {
+        Ok(folders) => folders,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let (qualities, metadatas) = match (quality_profiles(ui).await, metadata_profiles(ui).await) {
+        (Ok(qualities), Ok(metadatas)) => (qualities, metadatas),
+        (Err(error), _) | (_, Err(error)) => return page_frame::server_error(&error),
+    };
+    let status = if error.is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    };
+    let rows = folders
+        .into_iter()
+        .map(|folder| FolderRow {
+            id: folder.id,
+            accessible: folder.accessible,
+            free_space: folder
+                .free_space
+                .map(crate::ui::series_index_page::format_bytes)
+                .unwrap_or_default(),
+            quality_profile: profile_name(&qualities, folder.default_quality_profile_id),
+            metadata_profile: profile_name(&metadatas, folder.default_metadata_profile_id),
+            monitor: label(MONITOR, &folder.default_monitor_option),
+            name: folder.name,
+            path: folder.path,
+        })
+        .collect();
+    let page = MusicSettingsPage {
+        frame: PageFrame::new(ui, viewer, "Music", "/settings/music"),
+        action: format!("{}/settings/music/rootfolder", ui.url_base),
+        notice,
+        error,
+        folders: rows,
+        monitor: series_edit_page::choices(
+            MONITOR,
+            if form.default_monitor_option.is_empty() {
+                "all"
+            } else {
+                &form.default_monitor_option
+            },
+        ),
+        monitor_new: series_edit_page::choices(
+            MONITOR_NEW,
+            if form.default_new_item_monitor_option.is_empty() {
+                "all"
+            } else {
+                &form.default_new_item_monitor_option
+            },
+        ),
+        quality_names: qualities
+            .iter()
+            .map(|profile| profile.name.clone())
+            .collect(),
+        metadata_names: metadatas
+            .iter()
+            .map(|profile| profile.name.clone())
+            .collect(),
+        qualities: series_edit_page::profile_choices(qualities, form.default_quality_profile_id),
+        metadatas: series_edit_page::profile_choices(metadatas, form.default_metadata_profile_id),
+        form,
+    };
+    page_frame::render(&page, status)
+}
+
+/// `POST /settings/music/rootfolder`: `POST /api/v1/rootfolder`.
+pub async fn add_root_folder(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Form(form): Form<FolderForm>,
+) -> Response {
+    let body = json!({
+        "name": form.name.trim(),
+        "path": form.path.trim(),
+        "defaultQualityProfileId": form.default_quality_profile_id,
+        "defaultMetadataProfileId": form.default_metadata_profile_id,
+        "defaultMonitorOption": form.default_monitor_option,
+        "defaultNewItemMonitorOption": form.default_new_item_monitor_option,
+        "defaultTags": [],
+    });
+    match ui
+        .api()
+        .send(
+            Method::POST,
+            "/api/v1/rootfolder",
+            Some(&body),
+            Some(&client),
+        )
+        .await
+    {
+        Ok(_) => {
+            Redirect::to(&format!("{}/settings/music?notice=added", ui.url_base)).into_response()
+        }
+        Err(error @ (ApiCallError::Validation(_) | ApiCallError::Refused { .. })) => {
+            settings_page(&ui, &viewer, None, Some(error.summary()), form).await
+        }
+        Err(error) => page_frame::server_error(&error),
+    }
+}
+
+/// `POST /settings/music/rootfolder/{id}/delete`.
+pub async fn delete_root_folder(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i32>,
+) -> Response {
+    let path = format!("/api/v1/rootfolder/{id}");
+    match ui
+        .api()
+        .send(Method::DELETE, &path, None, Some(&client))
+        .await
+    {
+        Ok(_) => {
+            Redirect::to(&format!("{}/settings/music?notice=deleted", ui.url_base)).into_response()
+        }
+        Err(error) => {
+            settings_page(
+                &ui,
+                &viewer,
+                None,
+                Some(error.summary()),
+                FolderForm::default(),
+            )
+            .await
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn albums_show_their_date() {
+        assert_eq!(
+            album_label(Some(
+                &json!({"title": "Second", "releaseDate": "2005-06-01T00:00:00Z"})
+            )),
+            "Second (2005-06-01)"
+        );
+        assert_eq!(album_label(Some(&json!({"title": "Undated"}))), "Undated");
+        assert_eq!(album_label(None), "");
+        assert_eq!(label(MONITOR, "latest"), "Latest Album");
+    }
+
+    #[test]
+    fn albums_group_by_lidarrs_types_newest_first() {
+        let albums = [
+            json!({"id": 1, "title": "First", "albumType": "Album", "releaseDate": "2001-01-01T00:00:00Z"}),
+            json!({"id": 2, "title": "Live", "albumType": "Album", "secondaryTypes": ["Live"],
+                   "releaseDate": "2009-01-01T00:00:00Z", "statistics": {"totalTrackCount": 12}}),
+            json!({"id": 3, "title": "Odd", "albumType": "Mixtape"}),
+            json!({"id": 4, "title": "Lead", "albumType": "Single", "monitored": true}),
+        ];
+        let groups = album_groups(&albums);
+        let kinds: Vec<&str> = groups
+            .iter()
+            .map(|group| group.album_type.as_str())
+            .collect();
+        assert_eq!(kinds, ["Album", "Single", "Other"]);
+        let titles: Vec<&str> = groups[0]
+            .albums
+            .iter()
+            .map(|album| album.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Live", "First"]);
+        assert_eq!(groups[0].albums[0].secondary_types, "Live");
+        assert_eq!(groups[0].albums[0].tracks, "0 / 12");
+        assert!(groups[1].albums[0].monitored);
+    }
+}

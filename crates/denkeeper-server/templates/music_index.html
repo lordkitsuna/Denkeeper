@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <h1>Music</h1>
+  <span class="count">{{ rows.len() }}</span>
+  <span class="toolbar-gap"></span>
+  <a class="tool-button" href="{{ frame.base }}/music/add">Add New</a>
+</div>
+<div class="content">
+  {% if total == 0 %}
+  <div class="empty">
+    <h2>No artists yet</h2>
+    <p><a class="button primary" href="{{ frame.base }}/music/add">Add New Artist</a></p>
+  </div>
+  {% else %}
+  {% if rows.is_empty() %}
+  <div class="empty"><p>No artists match &ldquo;{{ frame.search }}&rdquo;.</p></div>
+  {% endif %}
+  <div class="table-scroll">
+  <table class="list" id="artist-table">
+    <thead>
+      <tr>
+        <th>Artist Name</th>
+        <th class="hide-small">Type</th>
+        <th class="hide-small">Quality Profile</th>
+        <th class="hide-small">Metadata Profile</th>
+        <th>Last Album</th>
+        <th class="hide-small">Next Album</th>
+        <th class="numeric">Tracks</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr data-title="{{ row.search_text }}"{% if !row.monitored %} class="unmonitored"{% endif %}>
+        <td class="title"><span class="status-dot status-{% if row.ended %}ended{% else %}continuing{% endif %}" title="{% if row.ended %}Ended{% else %}Continuing{% endif %}"></span><a href="{{ row.link }}">{{ row.name }}</a></td>
+        <td class="hide-small">{{ row.artist_type }}</td>
+        <td class="hide-small">{{ row.quality_profile }}</td>
+        <td class="hide-small">{{ row.metadata_profile }}</td>
+        <td>{{ row.last_album }}</td>
+        <td class="hide-small">{{ row.next_album }}</td>
+        <td class="numeric">{{ row.tracks }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

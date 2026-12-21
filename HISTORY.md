@@ -2393,3 +2393,14 @@ images. `denkeeper-metadata`: `cover_art.rs`; `denkeeper-server`:
 mapping; the key from config; `api_v1`'s album test with the fake
 archive and fanart.tv.
 
+## 2026-12-21: 19c1, the Music pages
+D177. Music in the sidebar under Movies: the artist index (type,
+profiles, last and next album, tracks), Add New from MusicBrainz with
+Lidarr's add options (the root folder's defaults first), the artist's
+page at `/music/{mbid}` (albums by primary type with monitoring
+toggles, Refresh), Edit, Delete; Settings > Music with the music root
+folders and their add defaults. `ui/music_pages.rs` and its templates.
+Tests: album grouping and labels; `ui`'s music test adds, views,
+monitors, refreshes, edits and deletes an artist with the fake
+MusicBrainz.
+

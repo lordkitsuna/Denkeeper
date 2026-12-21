@@ -63,6 +63,11 @@ pub async fn index(State(ui): State<UiState>, Extension(viewer): Extension<Viewe
             "/settings/movies",
             "Movie root folders and quality profiles",
         ),
+        (
+            "Music",
+            "/settings/music",
+            "Music root folders and their add defaults",
+        ),
         ("Profiles", "/settings/profiles", "Quality profiles"),
         ("Quality", "/settings/quality", "Quality sizes"),
         (

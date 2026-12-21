@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Add New Artist</h1></div>
+<div class="content">
+  <form class="lookup-form" action="{{ action }}" method="get" role="search">
+    <input type="search" name="term" value="{{ term }}" placeholder="eg. an artist's name, or mbid:" aria-label="Artist to look up" autofocus>
+    <button class="button primary" type="submit">Search</button>
+  </form>
+  {% if let Some(message) = message %}
+  <div class="alert info" role="status">{{ message }}</div>
+  {% endif %}
+  {% if term.is_empty() %}
+  <div class="empty">
+    <p>Search MusicBrainz by name, or by id with <code>mbid:</code> or <code>lidarr:</code>.</p>
+  </div>
+  {% endif %}
+  {% for result in results %}
+  <article class="lookup-result">
+    <div class="poster placeholder"></div>
+    <div class="lookup-body">
+      <h2>{{ result.name }}{% if !result.disambiguation.is_empty() %} <span class="muted">({{ result.disambiguation }})</span>{% endif %}</h2>
+      {% if !result.artist_type.is_empty() %}<div class="muted">{{ result.artist_type }}</div>{% endif %}
+      {% if !result.genres.is_empty() %}<p class="overview">{{ result.genres }}</p>{% endif %}
+      {% if let Some(link) = result.existing %}
+      <a class="button" href="{{ link }}">Already in your library</a>
+      {% else %}
+      <details{% if result.error.is_some() %} open{% endif %}>
+        <summary class="button primary">Add</summary>
+        <form class="add-form" action="{{ action }}" method="post">
+          {% if let Some(error) = result.error %}
+          <div class="alert danger" role="alert">{{ error }}</div>
+          {% endif %}
+          <input type="hidden" name="term" value="{{ term }}">
+          <input type="hidden" name="foreignArtistId" value="{{ result.foreign_artist_id }}">
+          <input type="hidden" name="artistName" value="{{ result.name }}">
+          <div class="field">
+            <label>Root Folder</label>
+            <select name="rootFolderPath">
+              {% for choice in root_folders %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+            {% if root_folders.is_empty() %}<span class="help">No music root folders yet: add one in <a href="{{ settings }}">Settings &gt; Music</a>.</span>{% endif %}
+          </div>
+          <div class="field">
+            <label>Monitor</label>
+            <select name="monitor">
+              {% for choice in monitor %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label>Monitor New Albums</label>
+            <select name="monitorNewItems">
+              {% for choice in monitor_new %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label>Quality Profile</label>
+            <select name="qualityProfileId">
+              {% for choice in qualities %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label>Metadata Profile</label>
+            <select name="metadataProfileId">
+              {% for choice in metadatas %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <label class="checkbox"><input type="checkbox" name="search" value="on"> Start search for missing albums</label>
+          <button class="button primary" type="submit">Add {{ result.name }}</button>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% endblock %}

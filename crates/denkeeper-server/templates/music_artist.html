@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <form action="{{ here }}/refresh" method="post">
+    <button class="tool-button" type="submit">Refresh</button>
+  </form>
+  <span class="toolbar-gap"></span>
+  <a class="tool-button" href="{{ here }}/edit">Edit</a>
+  <a class="tool-button" href="{{ here }}/delete">Delete</a>
+</div>
+<div class="content">
+  {% if let Some(notice) = notice %}
+  <div class="alert info" role="status">{{ notice }}</div>
+  {% endif %}
+  <section class="series-header">
+    {% if let Some(poster) = poster %}
+    <img class="poster" src="{{ poster }}" alt="" width="140" height="140">
+    {% endif %}
+    <div class="series-info">
+      <div class="series-title-line">
+        <form action="{{ here }}/monitor" method="post">
+          <button class="monitor-toggle{% if monitored %} on{% endif %}" type="submit" title="{% if monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if monitored %}Unmonitor artist{% else %}Monitor artist{% endif %}"></button>
+        </form>
+        <h1>{{ name }}{% if !disambiguation.is_empty() %} <span class="muted">({{ disambiguation }})</span>{% endif %}</h1>
+      </div>
+      <ul class="facts">
+        {% if !artist_type.is_empty() %}<li>{{ artist_type }}</li>{% endif %}
+        <li>{{ status }}</li>
+        {% if !genres.is_empty() %}<li>{{ genres }}</li>{% endif %}
+      </ul>
+      <dl class="labels">
+        <div><dt>Path</dt><dd>{{ path }}</dd></div>
+        <div><dt>Quality Profile</dt><dd>{{ quality_profile }}</dd></div>
+        <div><dt>Metadata Profile</dt><dd>{{ metadata_profile }}</dd></div>
+        <div><dt>Monitor New Albums</dt><dd>{{ monitor_new }}</dd></div>
+        <div><dt>Links</dt><dd><a href="{{ musicbrainz_link }}" rel="noreferrer">MusicBrainz</a></dd></div>
+      </dl>
+    </div>
+  </section>
+  {% if groups.is_empty() %}
+  <p class="muted">No albums yet: they arrive with the artist's refresh, those its metadata profile wants.</p>
+  {% endif %}
+  {% for group in groups %}
+  <section class="settings-section">
+    <h2>{{ group.album_type }} <span class="count">{{ group.albums.len() }}</span></h2>
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th class="narrow"></th><th>Title</th><th>Release Date</th><th class="hide-small">Secondary Types</th><th class="numeric">Tracks</th></tr></thead>
+      <tbody>
+        {% for album in group.albums %}
+        <tr{% if !album.monitored %} class="unmonitored"{% endif %}>
+          <td class="narrow">
+            <form action="{{ here }}/album/{{ album.id }}/monitor" method="post">
+              <input type="hidden" name="monitored" value="{% if album.monitored %}false{% else %}true{% endif %}">
+              <button class="monitor-toggle{% if album.monitored %} on{% endif %}" type="submit" title="{% if album.monitored %}Monitored: click to stop{% else %}Unmonitored: click to monitor{% endif %}" aria-label="{% if album.monitored %}Unmonitor {{ album.title }}{% else %}Monitor {{ album.title }}{% endif %}"></button>
+            </form>
+          </td>
+          <td>{{ album.title }}</td>
+          <td class="nowrap">{{ album.release_date }}</td>
+          <td class="hide-small">{{ album.secondary_types }}</td>
+          <td class="numeric">{{ album.tracks }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

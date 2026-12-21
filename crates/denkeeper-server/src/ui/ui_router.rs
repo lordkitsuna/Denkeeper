@@ -31,6 +31,7 @@ use crate::ui::movie_list_pages;
 use crate::ui::movie_naming_page;
 use crate::ui::movie_pages;
 use crate::ui::movie_wanted_pages;
+use crate::ui::music_pages;
 use crate::ui::naming_form;
 use crate::ui::options_pages;
 use crate::ui::other_pages;
@@ -62,6 +63,9 @@ const BUILT: &[&str] = &[
     "/movies/collections",
     "/movies/discover",
     "/settings/movies",
+    "/music",
+    "/music/add",
+    "/settings/music",
     "/add/new",
     "/add/import",
     "/activity/queue",
@@ -129,6 +133,35 @@ pub fn router(ui: UiState) -> Router {
             routing::post(series_filter_pages::delete_filter),
         )
         .route("/movies", routing::get(movie_pages::index))
+        .route("/music", routing::get(music_pages::index))
+        .route(
+            "/music/add",
+            routing::get(music_pages::show_add).post(music_pages::add),
+        )
+        .route("/music/{mbid}", routing::get(music_pages::details))
+        .route("/music/{mbid}/monitor", routing::post(music_pages::monitor))
+        .route("/music/{mbid}/refresh", routing::post(music_pages::refresh))
+        .route(
+            "/music/{mbid}/album/{id}/monitor",
+            routing::post(music_pages::monitor_album),
+        )
+        .route(
+            "/music/{mbid}/edit",
+            routing::get(music_pages::show_edit).post(music_pages::save_edit),
+        )
+        .route(
+            "/music/{mbid}/delete",
+            routing::get(music_pages::show_delete).post(music_pages::delete),
+        )
+        .route("/settings/music", routing::get(music_pages::settings))
+        .route(
+            "/settings/music/rootfolder",
+            routing::post(music_pages::add_root_folder),
+        )
+        .route(
+            "/settings/music/rootfolder/{id}/delete",
+            routing::post(music_pages::delete_root_folder),
+        )
         .route(
             "/movies/collections",
             routing::get(movie_collection_page::page),

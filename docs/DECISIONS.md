@@ -4390,4 +4390,17 @@ owner's choices:
   the full size, as Lidarr's controller falls back. A refresh removes
   the folders of artists and albums that are gone. Search results show
   no images (Lidarr proxies remote ones; Denkeeper has no proxy).
+- **Music pages (19c1)**: Music sits under Movies in the sidebar, with
+  Add New; Settings > Music holds the music root folders with Lidarr's
+  name and add defaults (the add form starts on the first one's). An
+  artist's page is `/music/{MusicBrainz id}`, as Lidarr's frontend
+  addresses artists by `foreignArtistId`; it groups albums by Lidarr's
+  primary types (Album, EP, Single, Broadcast, Other; newest first),
+  with monitoring toggles and Refresh. The add form's Monitor is
+  Lidarr's `MonitorTypes` (`none` adds the artist unmonitored), its
+  search option is passed on for the music searches. Edit changes
+  monitoring, new album monitoring, the profiles and the path (not
+  moving files); delete can take the folder. Every change goes through
+  `/api/v1` in process (D30). Only local images are shown: remote ones'
+  hosts don't expect the pages to load them.
 

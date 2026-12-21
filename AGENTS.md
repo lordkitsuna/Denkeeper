@@ -230,7 +230,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     history; D113), `interactive_search_page.rs` (interactive search and
     grabbing; D114), `series_edit_page.rs` (edit,
     delete), `add_series_page.rs` (lookup and add), `add_import_page.rs` (Library
-    Import; D66), `movie_pages.rs` (Movies: index, details, add, edit,
+    Import; D66), `music_pages.rs` (Music: index, Add New, the artist's
+    page, edit, delete, Settings > Music; D177), `movie_pages.rs` (Movies: index, details, add, edit,
     delete, Settings > Movies; D102; the movie's file and commands,
     D152), `movie_import_page.rs` (Movies > Manual Import; D152),
     `movie_naming_page.rs` (Settings > Movies > Naming; D152),
