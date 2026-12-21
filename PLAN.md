@@ -1226,7 +1226,7 @@ naming, profiles, lists). Each part is its own commit, in this order:
 - 19e: the music parser: Lidarr's `Parser` with its fixtures
   (`QualityParserFixture`, `MusicParserFixture`, `ArtistTitleInfoFixture`
   and the rest) beside the others: the quality parser (codecs,
-  bitrates, bit depth; 19e1), the title parser (artist, album, year,
+  bitrates, bit depth; 19e1, D177), the title parser (artist, album, year,
   discographies, release group; 19e2), matching a release to an artist
   and albums (`ParsingService`; 19e3).
 - 19f: indexers, download clients and connections for the third

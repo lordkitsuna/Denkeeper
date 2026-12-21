@@ -4461,4 +4461,12 @@ owner's choices:
   Lidarr's tag details) and stay while used. Settings > Music > Profiles
   lists them through the shared pages; the release form has no name
   and offers any indexer until music has its own (19f).
+- **Music quality parser (19e1)**: `denkeeper-parser::music_quality_parser`
+  is Lidarr's `QualityParser` and `MediaFileExtensions`: a file's audio
+  description with its bitrate and sample size wins when it names a
+  quality (detection `MediaInfo`, upstream's `TagLib`), then the name's
+  codec, bitrate (or Vorbis q level) and 24-bit marks, then the
+  extension. Lidarr's detection source has no unknown, so a model starts
+  at `Name`, as upstream's. Its fixture runs from `corpus/lidarr/`;
+  the one method upstream ignores is skipped by name.
 

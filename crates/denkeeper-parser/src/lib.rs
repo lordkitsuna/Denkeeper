@@ -11,6 +11,7 @@ pub mod movie_quality_parser;
 pub mod movie_release_group_parser;
 pub mod movie_title_parser;
 pub mod music_quality;
+pub mod music_quality_parser;
 pub mod music_title;
 pub mod parsed_episode_info;
 pub mod parsed_movie_info;

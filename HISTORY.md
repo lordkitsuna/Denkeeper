@@ -2446,3 +2446,11 @@ no name for music. Tests: `api_v1` adds, edits, reorders and deletes
 both kinds with the refusals and tag usage; `ui` saves a delay and a
 release profile through the music pages.
 
+## 2026-12-21: 19e1, the music quality parser
+D177. `denkeeper-parser::music_quality_parser`: Lidarr's
+`QualityParser` (codec, bitrate and sample size patterns, `FindQuality`
+for a file's audio description, revisions) and its audio extensions.
+Tests: Lidarr's `QualityParserFixture` from `corpus/lidarr/` (120 cases;
+the ignored VBR-V2 method skipped), its own-name and null-description
+cases by hand, and unit tests for the extensions and Opus bitrate ranges.
+

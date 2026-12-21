@@ -449,6 +449,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `src/quality_parser.rs`, `src/language_parser.rs`: the parsers;
     `src/movie_language_parser.rs`: Radarr's language parser (D126);
     `src/music_quality.rs`: Lidarr's qualities (D177);
+    `src/music_quality_parser.rs`: Lidarr's quality parser and audio
+    extensions;
     `src/music_title.rs`: Lidarr's `CleanArtistName` and `NormalizeTitle`;
     `src/movie_quality_parser.rs`: Radarr's quality parser (D106);
     `src/movie_title_parser.rs`: Radarr's title parser, clean titles,
@@ -461,7 +463,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     string behaviours (UTF-16 indices, Unicode digits, diacritics).
   - `examples/smoke.rs`: prints what the parser reads from its arguments.
   - `corpus/`: upstream's test cases as JSON (`convert.py` re-converts them;
-    Radarr's under `corpus/radarr/`),
+    Radarr's under `corpus/radarr/`, Lidarr's under `corpus/lidarr/`),
     `DIFFERENCES.md` lists any case that doesn't run and why.
   - `tests/`: one file per upstream fixture; `tests/corpus/mod.rs` runs a
     fixture and lists every failing case.

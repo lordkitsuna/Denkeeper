@@ -4,7 +4,8 @@ The JSON files here are upstream's parser test cases, converted by
 `convert.py` from Sonarr's `NzbDrone.Core.Test/ParserTests` at the reference
 commit in `AGENTS.md` (GPLv3, Copyright Team Sonarr). `radarr/` holds
 Radarr's, converted the same way from its reference commit (GPLv3,
-Copyright Team Radarr; D106, D107). Re-convert with:
+Copyright Team Radarr; D106, D107), and `lidarr/` Lidarr's (GPLv3,
+Copyright Team Lidarr; D177). Re-convert with:
 
 ```
 python3 corpus/convert.py <sonarr>/src/NzbDrone.Core.Test/ParserTests corpus <Fixture>...
@@ -13,8 +14,10 @@ python3 corpus/convert.py <sonarr>/src/NzbDrone.Core.Test/ParserTests corpus <Fi
 `[TestCase]` rows and `TestCaseSource` lists (`object[]` fields) are both
 converted; commented-out cases are left out, as upstream doesn't run them.
 Every converted case runs in `tests/` unless it is listed below with the
-reason. Cases upstream marks `Ignore` are skipped as upstream skips them
-(none so far). Tests upstream writes without cases (`[Test]` methods) are
+reason. Cases upstream marks `Ignore` are skipped as upstream skips them;
+a method marked `Ignore` as a whole is passed to `run` as skipped (so
+far Lidarr's `QualityParserFixture.should_parse_mp3_vbr_v2_quality`,
+waiting upstream for VBR levels by bitrate range). Tests upstream writes without cases (`[Test]` methods) are
 ported by hand in the matching file under `tests/`.
 
 ## Ported elsewhere

@@ -1,0 +1,1103 @@
+{
+ "source": "NzbDrone.Core.Test/ParserTests/QualityParserFixture.cs",
+ "methods": {
+  "should_parse_mp3_96_quality": [
+   {
+    "args": [
+     "",
+     "MPEG Version 1 Audio, Layer 3",
+     96
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_mp3_128_quality": [
+   {
+    "args": [
+     "",
+     "MPEG Version 1 Audio, Layer 3",
+     128
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_mp3_160_quality": [
+   {
+    "args": [
+     "",
+     "MPEG Version 1 Audio, Layer 3",
+     160
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_mp3_192_quality": [
+   {
+    "args": [
+     "VA - The Best 101 Love Ballads (2017) MP3 [192 kbps]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "ATCQ - The Love Movement 1998 2CD 192kbps  RIP",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "A Tribe Called Quest - The Love Movement 1998 2CD [192kbps] RIP",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Maula - Jism 2 [2012] Mp3 - 192Kbps [Extended]- TK",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "VA - Complete Clubland - The Ultimate Ride Of Your Lfe [2014][MP3][192 kbps]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Complete Clubland - The Ultimate Ride Of Your Lfe [2014][MP3](192kbps)",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "The Ultimate Ride Of Your Lfe [192 KBPS][2014][MP3]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Gary Clark Jr - Live North America 2016 (2017) MP3 192kbps",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Some Song [192][2014][MP3]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Other Song (192)[2014][MP3]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "MPEG Version 1 Audio, Layer 3",
+     192
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_mp3_256_quality": [
+   {
+    "args": [
+     "Caetano Veloso Discografia Completa MP3 @256",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Ricky Martin - A Quien Quiera Escuchar (2015) 256 kbps [GloDLS]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Jake Bugg - Jake Bugg (Album) [2012] {MP3 256 kbps}",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Clean Bandit - New Eyes [2014] [Mp3-256]-V3nom [GLT]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Armin van Buuren - A State Of Trance 810 (20.04.2017) 256 kbps",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "PJ Harvey - Let England Shake [mp3-256-2011][trfkad]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "MPEG Version 1 Audio, Layer 3",
+     256
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_mp3_320_quality": [
+   {
+    "args": [
+     "Beyoncé Lemonade [320] 2016 Beyonce Lemonade [320] 2016",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Childish Gambino - Awaken, My Love Album 2016 mp3 320 Kbps",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Maluma – Felices Los 4 MP3 320 Kbps 2017 Download",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Ricardo Arjona - APNEA (Single 2014) (320 kbps)",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Kehlani - SweetSexySavage (Deluxe Edition) (2017) 320",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Anderson Paak - Malibu (320)(2016)",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Zeynep_Erbay-Flashlights_On_Love-WEB-2022-BABAS",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "MPEG Version 1 Audio, Layer 3",
+     320
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_mp3_vbr_v0_quality": [
+   {
+    "args": [
+     "Sia - This Is Acting (Standard Edition) [2016-Web-MP3-V0(VBR)]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Mount Eerie - A Crow Looked at Me (2017) [MP3 V0 VBR)]",
+     null,
+     0
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_mp3_vbr_v2_quality": [
+   {
+    "args": [
+     "",
+     "MPEG Version 1 Audio, Layer 3 VBR",
+     298
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_flac_quality": [
+   {
+    "args": [
+     "Kendrick Lamar - DAMN (2017) FLAC",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Kid_Cudi-Entergalactic-WEBFLAC-2022-NACHOS",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Alicia Keys - Vault Playlist Vol. 1 (2017) [FLAC CD]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Gorillaz - Humanz (Deluxe) - lossless FLAC Tracks - 2017 - CDrip",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "David Bowie - Blackstar (2016) [FLAC]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "The Cure - Greatest Hits (2001) FLAC Soup",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Slowdive- Souvlaki (FLAC)",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "John Coltrane - Kulu Se Mama (1965) [EAC-FLAC]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "The Rolling Stones - The Very Best Of '75-'94 (1995) {FLAC}",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Migos-No_Label_II-CD-FLAC-2014-FORSAKEN",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "ADELE 25 CD FLAC 2015 PERFECT",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "Flac Audio",
+     1057
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_flac_24bit_quality": [
+   {
+    "args": [
+     "Beck.-.Guero.2005.[2016.Remastered].24bit.96kHz.LOSSLESS.FLAC",
+     null,
+     0,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "[R.E.M - Lifes Rich Pageant(1986) [24bit192kHz 2016 Remaster]LOSSLESS FLAC]",
+     null,
+     0,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Kid_Cudi-Entergalactic-24BIT-WEBFLAC-2022-NACHOS",
+     null,
+     0,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Foghat-Foghat_Live-24-192-WEB-FLAC-REMASTERED-2016-OBZEN",
+     null,
+     0,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "John Mellencamp-Plain Spoken From The Chicago Theatre-24-48-WEB-FLAC-2018-OBZEN",
+     null,
+     0,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Nazareth-Close Enough For Rock N Roll-24-96-WEB-FLAC-REMASTERED-2021-OBZEN",
+     null,
+     0,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Green_Day-Father_Of_All-24-44-WEB-FLAC-2020-OBZEN",
+     null,
+     0,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "Flac Audio",
+     5057,
+     24
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "[TR24][OF] Good Charlotte - Generation Rx - 2018 (Pop-Punk | Alternative Rock)",
+     null,
+     0,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Green Day - Father Of All [FLAC (M4A) 24-bit Lossless]",
+     null,
+     0,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Green_Day-Father_Of_All_FLAC_M4A_24_bit_Lossless",
+     null,
+     0,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Green.Day-Father.Of.All.FLAC.M4A.24.bit.Lossless",
+     null,
+     0,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Linkin Park - Studio Collection 2000-2012 (2013) [WEB FLAC24-44.1]",
+     null,
+     0,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Linkin Park - Studio Collection 2000-2012 (2013) [WEB FLAC24bit]",
+     null,
+     0,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Linkin Park - Studio Collection 2000-2012 (2013) [WEB FLAC24-bit]",
+     null,
+     0,
+     0
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_wma_quality": [
+   {
+    "args": [
+     "",
+     "Microsoft WMA2 Audio",
+     218
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_wav_quality": [
+   {
+    "args": [
+     "",
+     "PCM Audio",
+     1411
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_alac_quality": [
+   {
+    "args": [
+     "Chuck Berry Discography ALAC",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "A$AP Rocky - LONG LIVE A$AP Deluxe asap[ALAC]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "MPEG-4 Audio (alac)",
+     0
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_ape_quality": [
+   {
+    "args": [
+     "Stevie Ray Vaughan Discography (1981-1987) [APE]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Brain Ape - Rig it [2014][ape]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "Monkey's Audio",
+     0
+    ],
+    "named": {}
+   }
+  ],
+  "should_not_parse_ape_quality": [
+   {
+    "args": [
+     "Arctic Monkeys - AM {2013-Album}",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Audio Adrinaline - Audio Adrinaline",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Audio Adrinaline - Audio Adrinaline [Mixtape FLAC]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Brain Ape - Rig it [2014][flac]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Coil - The Ape Of Naples(2005) (FLAC)",
+     null,
+     0
+    ],
+    "named": {}
+   }
+  ],
+  "should_not_parse_opus_quality": [
+   {
+    "args": [
+     "Opus - Drums Unlimited (1966) [Flac]",
+     null,
+     0
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_wavpack_quality": [
+   {
+    "args": [
+     "Max Roach - Drums Unlimited (1966) [WavPack]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Roxette - Charm School(2011) (2CD) [WV]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "WavPack",
+     0
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_aac_256_quality": [
+   {
+    "args": [
+     "Milky Chance - Sadnecessary [256 Kbps] [M4A]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Little Mix - Salute [Deluxe Edition] [2013] [M4A-256]-V3nom [GLT",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "X-Men Soundtracks (2006-2014) AAC, 256 kbps",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "The Weeknd - The Hills - Single[iTunes Plus AAC M4A]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Walk the Line Soundtrack (2005) [AAC, 256 kbps]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Firefly Soundtrack(2007 (2002-2003)) [AAC, 256 kbps VBR]",
+     null,
+     0
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_aac_320_quality": [
+   {
+    "args": [
+     "",
+     "MPEG-4 Audio (mp4a)",
+     320
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "MPEG-4 Audio (drms)",
+     320
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_aac_vbr_quality": [
+   {
+    "args": [
+     "",
+     "MPEG-4 Audio (mp4a)",
+     321
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "MPEG-4 Audio (drms)",
+     321
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_vorbis_q10_quality": [
+   {
+    "args": [
+     "Kirlian Camera - The Ice Curtain - Album 1998 - Ogg-Vorbis Q10",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "Vorbis Version 0 Audio",
+     500
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "Opus Version 1 Audio",
+     501
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_vorbis_q9_quality": [
+   {
+    "args": [
+     "",
+     "Vorbis Version 0 Audio",
+     320
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "Opus Version 1 Audio",
+     321
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_vorbis_q8_quality": [
+   {
+    "args": [
+     "Various Artists - No New York [1978/Ogg/q8]",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "Vorbis Version 0 Audio",
+     256
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "Opus Version 1 Audio",
+     257
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_vorbis_q7_quality": [
+   {
+    "args": [
+     "Masters_At_Work-Nuyorican_Soul-.Talkin_Loud.-1997-OGG.Q7",
+     null,
+     0
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "Vorbis Version 0 Audio",
+     224
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "Opus Version 1 Audio",
+     225
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_vorbis_q6_quality": [
+   {
+    "args": [
+     "",
+     "Vorbis Version 0 Audio",
+     192
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "Opus Version 1 Audio",
+     193
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_vorbis_q5_quality": [
+   {
+    "args": [
+     "",
+     "Vorbis Version 0 Audio",
+     160
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "",
+     "Opus Version 1 Audio",
+     161
+    ],
+    "named": {}
+   }
+  ],
+  "should_not_parse_flac_quality": [
+   {
+    "args": [
+     "Roberta Flack 2006 - The Very Best of"
+    ],
+    "named": {}
+   }
+  ],
+  "quality_parse": [
+   {
+    "args": [
+     "The Chainsmokers & Coldplay - Something Just Like This"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Frank Ocean Blonde 2016"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Queen - The Ultimate Best Of Queen(2011)[mp3]"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Maroon 5 Ft Kendrick Lamar -Dont Wanna Know MP3 2016"
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_quality_from_name": [
+   {
+    "args": [
+     "Little Mix - Salute [Deluxe Edition] [2013] [M4A-256]-V3nom [GLT"
+    ],
+    "named": {}
+   }
+  ],
+  "should_parse_quality_from_extension": [
+   {
+    "args": [
+     "01. Kanye West - Ultralight Beam.mp3"
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "01. Kanye West - Ultralight Beam.ogg"
+    ],
+    "named": {}
+   }
+  ],
+  "should_be_able_to_parse_repack": [
+   {
+    "args": [
+     "Artist Title - Album Title 2017 REPACK FLAC aAF",
+     true,
+     2
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Artist.Title-Album.Title.2017.REPACK.FLAC-aAF",
+     true,
+     2
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Artist.Title-Album.Title.2017.REPACK2.FLAC-aAF",
+     true,
+     3
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Artist.Title-Album.Title.2017.PROPER.FLAC-aAF",
+     false,
+     2
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Artist.Title-Album.Title.2017.RERIP.FLAC-DEMAND",
+     true,
+     2
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Artist.Title-Album.Title.2017.RERIP2.FLAC-DEMAND",
+     true,
+     3
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Artist Title - Album Title 2017 MP3 V2 (VBR) aAF",
+     false,
+     1
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Artist.Title-Album.Title.2017.MP3.V2.VBR-aAF",
+     false,
+     1
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Artist.Title-Album.Title.2017.MP3.V2.VBR-aAF",
+     false,
+     1
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Artist.Title-Album.Title.2017.MP3.V2.VBR-aAF",
+     false,
+     1
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Artist.Title-Album.Title.2017.MP3.V2.VBR-DEMAND",
+     false,
+     1
+    ],
+    "named": {}
+   },
+   {
+    "args": [
+     "Artist.Title-Album.Title.2017.MP3.V2.VBR-DEMAND",
+     false,
+     1
+    ],
+    "named": {}
+   }
+  ]
+ },
+ "sources": {
+  "SelfQualityParserCases": [
+   [
+    {
+     "ref": "Quality.MP3_192"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.MP3_VBR"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.MP3_256"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.MP3_320"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.MP3_VBR_V2"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.WAV"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.WMA"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.AAC_192"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.AAC_256"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.AAC_320"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.AAC_VBR"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.ALAC"
+    }
+   ],
+   [
+    {
+     "ref": "Quality.FLAC"
+    }
+   ]
+  ]
+ }
+}
