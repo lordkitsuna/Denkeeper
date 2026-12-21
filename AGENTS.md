@@ -512,7 +512,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/munkres.rs`: the Munkres assignment (Lidarr's, MIT notice
     kept); `src/music_distance.rs`: Lidarr's identification distances
     and `MapReleaseTracks` (D177); `tests/music_identification.rs`:
-    their fixtures.
+    their fixtures; `src/music_grouping.rs`: Lidarr's
+    `TrackGroupingService`, with `tests/music_grouping.rs`.
 - `crates/denkeeper-profiles/`: quality definitions and profiles (D24):
   `src/quality_definition.rs` (upstream's defaults), `src/quality_profile.rs`
   (model, index, comparer, default profiles; jsonb shape),

@@ -2674,3 +2674,10 @@ lists, reads, edits and deletes files (history, tracks, statistics,
 disk, the album's files deleted with it); the release test's FLAC is
 rejected once Second's tracks have FLAC files; media info and quality
 weight units; empty folder clean-up units.
+
+## 2026-12-21: 19h4a, grouping files
+D177. `denkeeper-matching`'s `music_grouping.rs` (`group_tracks`,
+`looks_like_single_release`, `is_various_artists`); `LocalTrack` gains
+its path and `FileTrackInfo` the album's MusicBrainz id. Tests: Lidarr's
+`TrackGroupingServiceFixture` (20 cases, the random ones over 100
+seeds), plus `CD_1`-style folders found as a multi-disc set.

@@ -286,6 +286,8 @@ pub struct FileTrackInfo {
     pub year: u32,
     pub label: Option<String>,
     pub disambiguation: Option<String>,
+    /// The release group's id (Lidarr's `AlbumMBId`).
+    pub album_mb_id: Option<String>,
     pub release_mb_id: Option<String>,
     pub recording_mb_id: Option<String>,
     /// Seconds.
@@ -295,6 +297,7 @@ pub struct FileTrackInfo {
 /// A file to identify (Lidarr's `LocalTrack`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LocalTrack {
+    pub path: String,
     pub info: FileTrackInfo,
     /// Recording ids AcoustID gave for the file's fingerprint (19k).
     pub acoust_id_results: Option<Vec<String>>,

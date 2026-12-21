@@ -482,6 +482,7 @@ pub fn file_track_info(tag: &AudioTag, country: impl Fn(&str) -> Option<String>)
         year: tag.year,
         label: tag.publisher.clone(),
         disambiguation: tag.musicbrainz_album_comment.clone(),
+        album_mb_id: tag.musicbrainz_release_group_id.clone(),
         release_mb_id: tag.musicbrainz_release_id.clone(),
         recording_mb_id: tag.musicbrainz_recording_id.clone(),
         duration: tag.duration,

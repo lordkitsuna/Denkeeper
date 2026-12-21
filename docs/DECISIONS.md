@@ -4752,4 +4752,12 @@ owner's choices:
   left without files) with `trackFileDeleted` history per track. The
   judge reads an artist's files, which tracks lack one and whether each
   file is still on disk.
+- **Grouping files (19h4a)**: Lidarr's `TrackGroupingService` is ported
+  into `denkeeper-matching` without a regex: its multi-disc patterns
+  (`^(?<root>.*dis[ck][\W_]*)\d`, the same with `cd`, then
+  `^root\d+$`) are matched by hand, case ignored. Folders are taken in
+  ordinal order where .NET sorts by culture. A missing tag stays apart
+  from an empty one, as upstream's `null` and `""` (only `""` is a
+  various artists title). The fixture's random various artists' names
+  come from a seeded generator, 100 seeds for upstream's 100 repeats.
 

@@ -320,10 +320,12 @@ fn given_local(track: &CandidateTrack, release: &CandidateRelease) -> LocalTrack
             year: u32::try_from(release.album_release_date.map_or(0, |date| date.year())).unwrap(),
             label: release.labels.first().cloned(),
             disambiguation: Some(release.disambiguation.clone()),
+            album_mb_id: None,
             release_mb_id: Some(release.foreign_release_id.clone()),
             recording_mb_id: Some(track.foreign_recording_id.clone()),
             duration: 0.0,
         },
+        path: String::new(),
         acoust_id_results: None,
     }
 }
