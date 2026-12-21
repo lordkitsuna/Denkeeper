@@ -1188,7 +1188,7 @@ naming, profiles, lists). Each part is its own commit, in this order:
   - 19b1 (D177): `Library::Music` everywhere a library is chosen (parts
     not built yet give music nothing, or the shows' behaviour where no
     route reaches it); the per-library tables take `music`.
-  - 19b2: Lidarr's qualities (its own ids), default definitions and
+  - 19b2 (D177): Lidarr's qualities (its own ids), default definitions and
     profiles, and metadata profiles (primary and secondary album types,
     release statuses), which decide the albums an artist gets; seeded.
   - 19b3: the music tables (artists and their metadata, albums, album

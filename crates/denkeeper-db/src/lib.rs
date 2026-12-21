@@ -17,6 +17,7 @@ pub mod library;
 pub mod log_events;
 pub mod metadata;
 pub mod movies;
+pub mod music;
 pub mod naming_settings;
 pub mod profiles;
 mod save_provider_error;

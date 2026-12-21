@@ -1,0 +1,74 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, name, primary_album_types, secondary_album_types, release_statuses\n        FROM music_metadata_profiles ORDER BY id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_metadata_profiles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_metadata_profiles",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "primary_album_types",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "music_metadata_profiles",
+            "name": "primary_album_types"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "secondary_album_types",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "music_metadata_profiles",
+            "name": "secondary_album_types"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "release_statuses",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "music_metadata_profiles",
+            "name": "release_statuses"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "21bdd96e66adc6670727820275bf616d5f740cadf9a279bd9745e68942526c92"
+}

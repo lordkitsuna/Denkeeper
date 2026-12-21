@@ -2305,3 +2305,17 @@ parts so profiles come before the artists that name them. Tests:
 db `downloads` (one copy per library in a link group), the music
 format kinds.
 
+## 2026-12-21: 19b2, music qualities and profiles
+D177. `denkeeper-parser`'s `music_quality.rs` has Lidarr's 38
+qualities (ids 0 to 37, `Quality.All`'s order); `denkeeper-profiles`'
+`music_profiles.rs` its default definitions (weights, group weights,
+sizes in kilobits a second), `GetDefaultProfile` (grouping by group
+weight) and the three default profiles (Any, Lossless, Standard), its
+album types and release statuses and the two default metadata
+profiles (Standard, None). Migration 78: `music_quality_definitions`,
+`music_quality_profiles` (no language, no upgrade score) with their
+format scores, `music_metadata_profiles` (unique names), seeded; a
+music format's deletion resets music profiles' scores when none is
+left. `denkeeper-db`'s `music` module reads them. Tests: the defaults
+(units), db `music_profiles` (the seed equals the Rust defaults).
+

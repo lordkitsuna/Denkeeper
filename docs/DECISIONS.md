@@ -4280,4 +4280,13 @@ owner's choices:
   Lidarr's custom formats have four of Sonarr's kinds (release title,
   indexer flag, size, release group) and its Newznab API key hosts are
   Radarr's.
+- **Qualities and profiles (19b2)**: Lidarr's 38 qualities with its own
+  ids, its definitions (sizes in kilobits a second, as its size check
+  multiplies them by an album's length) and its default quality
+  profiles, grouped by group weight as Lidarr does (Radarr groups by
+  weight). Lidarr's profile item is Radarr's, so the type is shared.
+  Metadata profiles store `{id, allowed}` lists in Lidarr's order (by
+  name descending in .NET's culture order, so letters before case),
+  with Lidarr's Standard and None; names are unique. Editing them comes
+  with the API (19b4, 19d1).
 

@@ -418,6 +418,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `src/movie_language.rs`: Radarr's languages and ISO table (D126);
     `src/quality_parser.rs`, `src/language_parser.rs`: the parsers;
     `src/movie_language_parser.rs`: Radarr's language parser (D126);
+    `src/music_quality.rs`: Lidarr's qualities (D177);
     `src/movie_quality_parser.rs`: Radarr's quality parser (D106);
     `src/movie_title_parser.rs`: Radarr's title parser, clean titles,
     slugs, scene names; `src/movie_release_group_parser.rs`;
@@ -447,7 +448,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   `src/quality_definition.rs` (upstream's defaults), `src/quality_profile.rs`
   (model, index, comparer, default profiles; jsonb shape),
   `src/movie_profiles.rs` (Radarr's definitions and default profiles;
-  D100), `src/profile_validation.rs`, `src/upgradable.rs`
+  D100), `src/music_profiles.rs` (Lidarr's definitions, default quality
+  and metadata profiles, album types and release statuses; D177), `src/profile_validation.rs`, `src/upgradable.rs`
   (`UpgradableSpecification`), `src/custom_format.rs` (conditions,
   matching, stored shape, presets; D27), `src/release_profile.rs` (term
   matching and the release profile rules; D40).
@@ -546,6 +548,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_list_sync.rs` (their items and statuses, D161; the listed
     movies' TMDB details, D162),
     `movie_credit.rs` (cast and crew; D147).
+  - `src/music/`: the music library (D177): `music_profile.rs` (Lidarr's
+    quality definitions, quality and metadata profiles).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.
@@ -570,7 +574,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).
   - `migrations/`: embedded SQL migrations.
   - `tests/commands.rs`, `tests/library.rs`, `tests/downloads.rs`,
-    `tests/profiles.rs`, `tests/import_lists.rs`, `tests/movie_qualities.rs`: database suites
+    `tests/profiles.rs`, `tests/import_lists.rs`, `tests/movie_qualities.rs`,
+    `tests/music_profiles.rs`: database suites
     (`db-tests` feature).
 - `tools/db-perf/`: synthetic library seed and the bench runner (D34).
 - `tools/compare/`: timing and memory scripts against upstream Sonarr

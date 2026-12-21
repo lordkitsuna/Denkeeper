@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE music_quality_profiles\n                SET min_format_score = 0, cutoff_format_score = 0\n                WHERE NOT EXISTS (SELECT 1 FROM custom_formats WHERE library = 'music')\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "8d0ceca92ba6da5637bc3aff504a7d652fa2f269f61bfc659982abc22115a66c"
+}

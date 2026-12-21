@@ -220,8 +220,17 @@ pub async fn delete_formats_in(
             .execute(&mut *transaction)
             .await?;
         }
-        // Music's profiles and their scores come with 19b2 and 19d2.
-        Library::Music => {}
+        Library::Music => {
+            sqlx::query!(
+                r#"
+                UPDATE music_quality_profiles
+                SET min_format_score = 0, cutoff_format_score = 0
+                WHERE NOT EXISTS (SELECT 1 FROM custom_formats WHERE library = 'music')
+                "#
+            )
+            .execute(&mut *transaction)
+            .await?;
+        }
     }
     transaction.commit().await
 }

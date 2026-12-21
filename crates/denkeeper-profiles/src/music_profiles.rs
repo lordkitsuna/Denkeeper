@@ -1,0 +1,628 @@
+//! Music quality definitions and default profiles (D177): upstream
+//! Lidarr's `Quality.DefaultQualityDefinitions`,
+//! `QualityProfileService` (`GetDefaultProfile` and its three defaults)
+//! and `MetadataProfileService`'s two defaults, with Lidarr's album types
+//! and release statuses (`NzbDrone.Core/Music/Model`). Separate from the
+//! shows' and movies' (D98): Lidarr's qualities, weights and sizes
+//! (kilobits a second) differ, and it groups qualities by their group
+//! weight, not their weight. Ported from Lidarr (GPLv3, Copyright Team
+//! Lidarr).
+
+use denkeeper_parser::music_quality::MusicQuality;
+use serde::{Deserialize, Serialize};
+
+use crate::movie_profiles::MovieProfileItem;
+
+/// One row of Lidarr's defaults. Sizes in kilobits a second (upstream's
+/// `AcceptableSizeSpecification` multiplies them by an album's length).
+/// Qualities sharing `group_weight` form the group `group_name` in a
+/// default profile.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MusicDefinition {
+    pub quality: MusicQuality,
+    pub weight: i32,
+    pub group_name: Option<&'static str>,
+    pub group_weight: i32,
+    pub min_size: Option<f64>,
+    pub max_size: Option<f64>,
+    pub preferred_size: Option<f64>,
+}
+
+const fn def(
+    quality: MusicQuality,
+    weight: i32,
+    group_name: Option<&'static str>,
+    group_weight: i32,
+    max_size: Option<f64>,
+    preferred_size: f64,
+) -> MusicDefinition {
+    MusicDefinition {
+        quality,
+        weight,
+        group_name,
+        group_weight,
+        min_size: Some(0.0),
+        max_size,
+        preferred_size: Some(preferred_size),
+    }
+}
+
+type Q = MusicQuality;
+
+const DEFAULTS: [MusicDefinition; 38] = [
+    def(Q::UNKNOWN, 1, None, 1, Some(350.0), 195.0),
+    def(
+        Q::MP3_008,
+        2,
+        Some("Trash Quality Lossy"),
+        2,
+        Some(10.0),
+        5.0,
+    ),
+    def(
+        Q::MP3_016,
+        3,
+        Some("Trash Quality Lossy"),
+        2,
+        Some(20.0),
+        15.0,
+    ),
+    def(
+        Q::MP3_024,
+        4,
+        Some("Trash Quality Lossy"),
+        2,
+        Some(30.0),
+        25.0,
+    ),
+    def(
+        Q::MP3_032,
+        5,
+        Some("Trash Quality Lossy"),
+        2,
+        Some(40.0),
+        35.0,
+    ),
+    def(
+        Q::MP3_040,
+        6,
+        Some("Trash Quality Lossy"),
+        2,
+        Some(45.0),
+        40.0,
+    ),
+    def(
+        Q::MP3_048,
+        7,
+        Some("Trash Quality Lossy"),
+        2,
+        Some(55.0),
+        50.0,
+    ),
+    def(
+        Q::MP3_056,
+        8,
+        Some("Trash Quality Lossy"),
+        2,
+        Some(65.0),
+        60.0,
+    ),
+    def(
+        Q::MP3_064,
+        9,
+        Some("Trash Quality Lossy"),
+        2,
+        Some(75.0),
+        70.0,
+    ),
+    def(
+        Q::MP3_080,
+        10,
+        Some("Trash Quality Lossy"),
+        2,
+        Some(95.0),
+        90.0,
+    ),
+    def(
+        Q::MP3_096,
+        11,
+        Some("Poor Quality Lossy"),
+        3,
+        Some(110.0),
+        95.0,
+    ),
+    def(
+        Q::MP3_112,
+        12,
+        Some("Poor Quality Lossy"),
+        3,
+        Some(125.0),
+        95.0,
+    ),
+    def(
+        Q::MP3_128,
+        13,
+        Some("Poor Quality Lossy"),
+        3,
+        Some(140.0),
+        95.0,
+    ),
+    def(
+        Q::VORBIS_Q5,
+        14,
+        Some("Poor Quality Lossy"),
+        3,
+        Some(175.0),
+        95.0,
+    ),
+    def(
+        Q::MP3_160,
+        14,
+        Some("Poor Quality Lossy"),
+        3,
+        Some(175.0),
+        95.0,
+    ),
+    def(
+        Q::MP3_192,
+        15,
+        Some("Low Quality Lossy"),
+        4,
+        Some(210.0),
+        95.0,
+    ),
+    def(
+        Q::VORBIS_Q6,
+        15,
+        Some("Low Quality Lossy"),
+        4,
+        Some(210.0),
+        95.0,
+    ),
+    def(
+        Q::AAC_192,
+        15,
+        Some("Low Quality Lossy"),
+        4,
+        Some(210.0),
+        95.0,
+    ),
+    def(Q::WMA, 15, Some("Low Quality Lossy"), 4, Some(350.0), 195.0),
+    def(
+        Q::MP3_224,
+        16,
+        Some("Low Quality Lossy"),
+        4,
+        Some(245.0),
+        95.0,
+    ),
+    def(
+        Q::VORBIS_Q7,
+        17,
+        Some("Mid Quality Lossy"),
+        5,
+        Some(245.0),
+        95.0,
+    ),
+    def(
+        Q::MP3_VBR_V2,
+        18,
+        Some("Mid Quality Lossy"),
+        5,
+        Some(280.0),
+        95.0,
+    ),
+    def(
+        Q::MP3_256,
+        18,
+        Some("Mid Quality Lossy"),
+        5,
+        Some(280.0),
+        95.0,
+    ),
+    def(
+        Q::VORBIS_Q8,
+        18,
+        Some("Mid Quality Lossy"),
+        5,
+        Some(280.0),
+        95.0,
+    ),
+    def(
+        Q::AAC_256,
+        18,
+        Some("Mid Quality Lossy"),
+        5,
+        Some(280.0),
+        95.0,
+    ),
+    def(
+        Q::MP3_VBR,
+        19,
+        Some("High Quality Lossy"),
+        6,
+        Some(350.0),
+        195.0,
+    ),
+    def(
+        Q::AAC_VBR,
+        19,
+        Some("High Quality Lossy"),
+        6,
+        Some(350.0),
+        195.0,
+    ),
+    def(
+        Q::MP3_320,
+        20,
+        Some("High Quality Lossy"),
+        6,
+        Some(350.0),
+        195.0,
+    ),
+    def(
+        Q::VORBIS_Q9,
+        20,
+        Some("High Quality Lossy"),
+        6,
+        Some(350.0),
+        195.0,
+    ),
+    def(
+        Q::AAC_320,
+        20,
+        Some("High Quality Lossy"),
+        6,
+        Some(350.0),
+        195.0,
+    ),
+    def(
+        Q::VORBIS_Q10,
+        21,
+        Some("High Quality Lossy"),
+        6,
+        Some(550.0),
+        295.0,
+    ),
+    def(Q::FLAC, 22, Some("Lossless"), 7, None, 895.0),
+    def(Q::ALAC, 22, Some("Lossless"), 7, None, 895.0),
+    def(Q::APE, 22, Some("Lossless"), 7, None, 895.0),
+    def(Q::WAVPACK, 22, Some("Lossless"), 7, None, 895.0),
+    def(Q::FLAC_24, 23, Some("Lossless"), 7, None, 895.0),
+    def(Q::ALAC_24, 23, Some("Lossless"), 7, None, 895.0),
+    def(Q::WAV, 24, None, 8, None, 895.0),
+];
+
+/// Lidarr's default definitions, in its order.
+#[must_use]
+pub fn music_default_definitions() -> &'static [MusicDefinition] {
+    &DEFAULTS
+}
+
+/// Lidarr's `QualityProfileQualityItem` is Radarr's: a quality (its id)
+/// or a group of them (`id` from 1000, `name`).
+pub type MusicProfileItem = MovieProfileItem;
+
+/// A default profile as Lidarr installs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MusicDefaultProfile {
+    pub name: &'static str,
+    /// A quality id, or the id of the group holding the cutoff quality.
+    pub cutoff: i32,
+    pub items: Vec<MusicProfileItem>,
+}
+
+/// Lidarr's `GetDefaultProfile`: the definitions grouped by group weight,
+/// a group allowed (with every member) when any member is, the cutoff
+/// moved to its group.
+#[must_use]
+pub fn music_default_profile(
+    name: &'static str,
+    cutoff: MusicQuality,
+    allowed: &[MusicQuality],
+) -> MusicDefaultProfile {
+    let mut items = Vec::new();
+    let mut group_id = 1000;
+    let mut profile_cutoff = cutoff.id;
+    let mut weights: Vec<i32> = Vec::new();
+    for definition in &DEFAULTS {
+        if !weights.contains(&definition.group_weight) {
+            weights.push(definition.group_weight);
+        }
+    }
+    for weight in weights {
+        let group: Vec<&MusicDefinition> = DEFAULTS
+            .iter()
+            .filter(|definition| definition.group_weight == weight)
+            .collect();
+        if let [single] = group.as_slice() {
+            items.push(MusicProfileItem {
+                id: 0,
+                name: None,
+                quality: Some(single.quality.id),
+                items: Vec::new(),
+                allowed: allowed.contains(&single.quality),
+            });
+            continue;
+        }
+        let group_allowed = group
+            .iter()
+            .any(|definition| allowed.contains(&definition.quality));
+        items.push(MusicProfileItem {
+            id: group_id,
+            name: group[0].group_name.map(str::to_owned),
+            quality: None,
+            items: group
+                .iter()
+                .map(|definition| MusicProfileItem {
+                    id: 0,
+                    name: None,
+                    quality: Some(definition.quality.id),
+                    items: Vec::new(),
+                    allowed: group_allowed,
+                })
+                .collect(),
+            allowed: group_allowed,
+        });
+        if group
+            .iter()
+            .any(|definition| definition.quality.id == profile_cutoff)
+        {
+            profile_cutoff = group_id;
+        }
+        group_id += 1;
+    }
+    MusicDefaultProfile {
+        name,
+        cutoff: profile_cutoff,
+        items,
+    }
+}
+
+/// Lidarr's three default profiles, in its order.
+#[must_use]
+pub fn music_default_profiles() -> Vec<MusicDefaultProfile> {
+    vec![
+        music_default_profile(
+            "Any",
+            Q::UNKNOWN,
+            &[
+                Q::UNKNOWN,
+                Q::MP3_008,
+                Q::MP3_016,
+                Q::MP3_024,
+                Q::MP3_032,
+                Q::MP3_040,
+                Q::MP3_048,
+                Q::MP3_056,
+                Q::MP3_064,
+                Q::MP3_080,
+                Q::MP3_096,
+                Q::MP3_112,
+                Q::MP3_128,
+                Q::MP3_160,
+                Q::MP3_192,
+                Q::MP3_224,
+                Q::MP3_256,
+                Q::MP3_320,
+                Q::MP3_VBR,
+                Q::MP3_VBR_V2,
+                Q::AAC_192,
+                Q::AAC_256,
+                Q::AAC_320,
+                Q::AAC_VBR,
+                Q::VORBIS_Q5,
+                Q::VORBIS_Q6,
+                Q::VORBIS_Q7,
+                Q::VORBIS_Q8,
+                Q::VORBIS_Q9,
+                Q::VORBIS_Q10,
+                Q::WMA,
+                Q::FLAC,
+                Q::ALAC,
+                Q::FLAC_24,
+                Q::ALAC_24,
+            ],
+        ),
+        music_default_profile(
+            "Lossless",
+            Q::FLAC,
+            &[Q::FLAC, Q::ALAC, Q::FLAC_24, Q::ALAC_24],
+        ),
+        music_default_profile(
+            "Standard",
+            Q::MP3_192,
+            &[Q::MP3_192, Q::MP3_256, Q::MP3_320],
+        ),
+    ]
+}
+
+/// One of Lidarr's primary album types, secondary album types or
+/// release statuses: an id and its MusicBrainz name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub struct AlbumKind {
+    pub id: i32,
+    pub name: &'static str,
+}
+
+const fn kind(id: i32, name: &'static str) -> AlbumKind {
+    AlbumKind { id, name }
+}
+
+/// `PrimaryAlbumType.All`.
+pub const PRIMARY_ALBUM_TYPES: [AlbumKind; 5] = [
+    kind(0, "Album"),
+    kind(1, "EP"),
+    kind(2, "Single"),
+    kind(3, "Broadcast"),
+    kind(4, "Other"),
+];
+
+/// `SecondaryAlbumType.All`: Audiobook (5) is a type MusicBrainz gives
+/// but a profile doesn't list, as upstream.
+pub const SECONDARY_ALBUM_TYPES: [AlbumKind; 11] = [
+    kind(0, "Studio"),
+    kind(1, "Compilation"),
+    kind(2, "Soundtrack"),
+    kind(3, "Spokenword"),
+    kind(4, "Interview"),
+    kind(6, "Live"),
+    kind(7, "Remix"),
+    kind(8, "DJ-mix"),
+    kind(9, "Mixtape/Street"),
+    kind(10, "Demo"),
+    kind(11, "Audio drama"),
+];
+
+/// `SecondaryAlbumType.Audiobook`.
+pub const AUDIOBOOK: AlbumKind = kind(5, "Audiobook");
+
+/// `ReleaseStatus.All`.
+pub const RELEASE_STATUSES: [AlbumKind; 4] = [
+    kind(0, "Official"),
+    kind(1, "Promotion"),
+    kind(2, "Bootleg"),
+    kind(3, "Pseudo-Release"),
+];
+
+/// One entry of a metadata profile list, as stored: the type's or
+/// status's id and whether albums of it are wanted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MetadataItem {
+    pub id: i32,
+    pub allowed: bool,
+}
+
+/// A metadata profile: which albums (by primary and secondary type and
+/// release status) an artist gets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetadataDefaultProfile {
+    pub name: &'static str,
+    pub primary_album_types: Vec<MetadataItem>,
+    pub secondary_album_types: Vec<MetadataItem>,
+    pub release_statuses: Vec<MetadataItem>,
+}
+
+/// The name of the profile that gets no albums (upstream's
+/// `NONE_PROFILE_NAME`), reserved.
+pub const NONE_PROFILE_NAME: &str = "None";
+
+/// Upstream's `AddDefaultProfile`: every kind, by name descending (.NET's
+/// culture order: letters before case, so "DJ-mix" follows "Demo" going
+/// up), allowed when listed.
+fn metadata_items(all: &[AlbumKind], allowed: &[i32]) -> Vec<MetadataItem> {
+    let mut kinds = all.to_vec();
+    kinds.sort_by(|a, b| {
+        let key = |kind: &AlbumKind| kind.name.to_lowercase();
+        key(b).cmp(&key(a))
+    });
+    kinds
+        .iter()
+        .map(|kind| MetadataItem {
+            id: kind.id,
+            allowed: allowed.contains(&kind.id),
+        })
+        .collect()
+}
+
+/// Lidarr's two default metadata profiles: Standard (studio albums,
+/// official releases) and None.
+#[must_use]
+pub fn metadata_default_profiles() -> Vec<MetadataDefaultProfile> {
+    vec![
+        MetadataDefaultProfile {
+            name: "Standard",
+            primary_album_types: metadata_items(&PRIMARY_ALBUM_TYPES, &[0]),
+            secondary_album_types: metadata_items(&SECONDARY_ALBUM_TYPES, &[0]),
+            release_statuses: metadata_items(&RELEASE_STATUSES, &[0]),
+        },
+        MetadataDefaultProfile {
+            name: NONE_PROFILE_NAME,
+            primary_album_types: metadata_items(&PRIMARY_ALBUM_TYPES, &[]),
+            secondary_album_types: metadata_items(&SECONDARY_ALBUM_TYPES, &[]),
+            release_statuses: metadata_items(&RELEASE_STATUSES, &[]),
+        },
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_quality_has_one_definition() {
+        let mut ids: Vec<i32> = DEFAULTS.iter().map(|d| d.quality.id).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (0..=37).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn default_profiles_group_by_group_weight() {
+        let profiles = music_default_profiles();
+        let names: Vec<&str> = profiles.iter().map(|profile| profile.name).collect();
+        assert_eq!(names, ["Any", "Lossless", "Standard"]);
+        let any = &profiles[0];
+        // Unknown, five groups, Lossless's group, WAV.
+        assert_eq!(any.items.len(), 8);
+        assert_eq!(any.cutoff, 0, "Unknown stands alone");
+        let lossless = &any.items[6];
+        assert_eq!(
+            (lossless.id, lossless.name.as_deref(), lossless.allowed),
+            (1005, Some("Lossless"), true)
+        );
+        assert_eq!(
+            lossless
+                .items
+                .iter()
+                .map(|item| item.quality)
+                .collect::<Vec<_>>(),
+            [Some(6), Some(7), Some(35), Some(36), Some(21), Some(37)]
+        );
+        assert!(
+            lossless.items.iter().all(|item| item.allowed),
+            "APE and WavPack too"
+        );
+        assert!(!any.items[7].allowed, "WAV isn't in Any");
+        assert_eq!(profiles[1].cutoff, 1005);
+        let standard = &profiles[2];
+        assert_eq!(standard.cutoff, 1002, "MP3-192 is in the low lossy group");
+        let allowed: Vec<i32> = standard
+            .items
+            .iter()
+            .filter(|item| item.allowed)
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(
+            allowed,
+            [1002, 1003, 1004],
+            "the low, mid and high lossy groups"
+        );
+    }
+
+    #[test]
+    fn metadata_profiles_list_kinds_by_name_descending() {
+        let profiles = metadata_default_profiles();
+        let standard = &profiles[0];
+        let ids = |items: &[MetadataItem]| items.iter().map(|item| item.id).collect::<Vec<_>>();
+        assert_eq!(ids(&standard.primary_album_types), [2, 4, 1, 3, 0]);
+        assert_eq!(
+            ids(&standard.secondary_album_types),
+            [0, 3, 2, 7, 9, 6, 4, 8, 10, 1, 11]
+        );
+        assert_eq!(ids(&standard.release_statuses), [3, 1, 0, 2]);
+        let allowed = |items: &[MetadataItem]| {
+            items
+                .iter()
+                .filter(|item| item.allowed)
+                .map(|item| item.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(allowed(&standard.primary_album_types), [0]);
+        assert_eq!(allowed(&standard.secondary_album_types), [0]);
+        assert_eq!(allowed(&standard.release_statuses), [0]);
+        let none = &profiles[1];
+        assert_eq!(none.name, "None");
+        assert!(none.primary_album_types.iter().all(|item| !item.allowed));
+    }
+}

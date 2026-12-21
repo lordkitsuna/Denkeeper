@@ -5,6 +5,7 @@
 
 pub mod custom_format;
 pub mod movie_profiles;
+pub mod music_profiles;
 pub mod profile_validation;
 pub mod quality_definition;
 pub mod quality_profile;
