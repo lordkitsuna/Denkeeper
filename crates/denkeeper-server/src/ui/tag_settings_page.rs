@@ -66,6 +66,8 @@ struct TagsPage {
     frame: PageFrame,
     cards: Vec<TagCard>,
     rules: Vec<AutoTagCard>,
+    /// The movies' rules (D174).
+    movie_rules: Vec<AutoTagCard>,
     notice: Option<&'static str>,
 }
 
@@ -124,6 +126,25 @@ fn named_links(ids: &[i32], names: &HashMap<i64, String>, href: &str) -> Vec<Tag
     links
 }
 
+/// The rules using a tag, by name, each to its library's form.
+fn rule_tag_links(ids: &[i32], rules: &HashMap<i32, (String, String)>) -> Vec<TagLink> {
+    let mut links: Vec<TagLink> = ids
+        .iter()
+        .map(|id| match rules.get(id) {
+            Some((name, href)) => TagLink {
+                text: name.clone(),
+                href: href.clone(),
+            },
+            None => TagLink {
+                text: format!("#{id}"),
+                href: String::new(),
+            },
+        })
+        .collect();
+    links.sort_by_key(|link| link.text.to_lowercase());
+    links
+}
+
 /// Upstream's `TagDetailsDelayProfile`: the protocol and both delays.
 fn delay_links(ids: &[i32], rows: &[DelayRow], library: &Library) -> Vec<TagLink> {
     rows.iter()
@@ -166,7 +187,10 @@ fn merged(a: &[i32], b: &[i32]) -> Vec<i32> {
 }
 
 /// Every tag's card, by label, and every auto tagging rule's.
-async fn cards(ui: &UiState) -> Result<(Vec<TagCard>, Vec<AutoTagCard>), LoadError> {
+/// The tags' cards and both libraries' rules: the shows', the movies'.
+type Cards = (Vec<TagCard>, Vec<AutoTagCard>, Vec<AutoTagCard>);
+
+async fn cards(ui: &UiState) -> Result<Cards, LoadError> {
     let mut usages: Vec<TagUsage> = library::tag_usage(&ui.pool).await?;
     usages.sort_by(|a, b| a.label.cmp(&b.label));
     let base = &ui.url_base;
@@ -228,10 +252,18 @@ async fn cards(ui: &UiState) -> Result<(Vec<TagCard>, Vec<AutoTagCard>), LoadErr
         .iter()
         .map(|usage| (i64::from(usage.id), usage.label.clone()))
         .collect();
-    let rules = auto_tag_pages::auto_tag_cards(ui, &labels).await?;
-    let rule_names: HashMap<i64, String> = rules
+    let rules = auto_tag_pages::auto_tag_cards(ui, &labels, &auto_tag_pages::SHOWS).await?;
+    let movie_rules = auto_tag_pages::auto_tag_cards(ui, &labels, &auto_tag_pages::MOVIES).await?;
+    // A rule's name and form, whichever library it's in.
+    let rule_links: HashMap<i32, (String, String)> = rules
         .iter()
-        .map(|rule| (rule.id, rule.name.clone()))
+        .chain(&movie_rules)
+        .filter_map(|rule| {
+            Some((
+                i32::try_from(rule.id).ok()?,
+                (rule.name.clone(), format!("{base}{}", rule.href)),
+            ))
+        })
         .collect();
 
     let mut cards = Vec::with_capacity(usages.len());
@@ -348,11 +380,7 @@ async fn cards(ui: &UiState) -> Result<(Vec<TagCard>, Vec<AutoTagCard>), LoadErr
             ),
             (
                 "Auto Tagging",
-                named_links(
-                    &usage.auto_tag_ids,
-                    &rule_names,
-                    &format!("{base}/settings/tags/autotagging"),
-                ),
+                rule_tag_links(&usage.auto_tag_ids, &rule_links),
             ),
         ]
         .into_iter()
@@ -366,7 +394,7 @@ async fn cards(ui: &UiState) -> Result<(Vec<TagCard>, Vec<AutoTagCard>), LoadErr
             sections,
         });
     }
-    Ok((cards, rules))
+    Ok((cards, rules, movie_rules))
 }
 
 /// `GET /settings/tags`.
@@ -376,11 +404,12 @@ pub async fn page(
     Query(query): Query<TagsQuery>,
 ) -> Response {
     match cards(&ui).await {
-        Ok((cards, rules)) => page_frame::render(
+        Ok((cards, rules, movie_rules)) => page_frame::render(
             &TagsPage {
                 frame: PageFrame::new(&ui, &viewer, "Tags", "/settings/tags"),
                 cards,
                 rules,
+                movie_rules,
                 notice: notice(query.notice.as_deref()),
             },
             StatusCode::OK,

@@ -2192,3 +2192,12 @@ movie is added, edited (alone or in bulk) and refreshed (not a new
 movie's first refresh). `/api/v3/autotagging` (+ `/schema`, `/{id}`)
 over the movies' rules; v5 serves the shows' only. Tests: unit
 `movie_conditions_are_radarrs`, api_v3 `movie_auto_tagging_has_radarrs_rules`.
+
+## 2026-12-21: 17i5b8e, the movies' auto tagging rules on Settings > Tags
+D174. `auto_tag_pages.rs` takes a `RuleLibrary` (`SHOWS`, `MOVIES`):
+the movies' rules have their own forms under
+`/settings/tags/movieautotagging` over `/api/v3/autotagging`, with
+Radarr's conditions and `movieTag` fields as selects. The Tags page
+lists them in a Movie Auto Tagging section; a tag's card links each rule
+to its library's form. Test: ui `auto_tags_are_built_and_listed_on_the_tags_page`
+extended.

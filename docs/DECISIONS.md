@@ -4129,3 +4129,12 @@ serve the same state as Sonarr's, through the same handlers:
   except a new movie's first (its add did), plus the movies a
   scheduled refresh skips.
 - Settings > Tags shows the shows' rules only until 17i5b8e.
+
+## D174. The movies' auto tagging rules on Settings > Tags (2026-12-21)
+17i5b8e. One Tags page for both libraries, as the tags are shared: the
+shows' rules in Auto Tagging, the movies' in Movie Auto Tagging below,
+each with its own forms (`/settings/tags/autotagging`,
+`/settings/tags/movieautotagging`) over its API, so each form offers
+only its library's conditions, quality profiles and root folders. A
+tag's card lists the rules of both libraries using it, each linked to
+its own form.

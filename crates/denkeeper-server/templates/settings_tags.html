@@ -40,7 +40,25 @@
     {% else %}
     <div class="tag-cards">
       {% for rule in rules %}
-      <a class="tag-card auto-tag-card" href="{{ frame.base }}/settings/tags/autotagging/{{ rule.id }}">
+      <a class="tag-card auto-tag-card" href="{{ frame.base }}{{ rule.href }}">
+        <strong>{{ rule.name }}</strong>
+        <span class="muted">{{ rule.conditions.len() }} condition{% if rule.conditions.len() != 1 %}s{% endif %}</span>
+        <span class="tag-uses">{% for tag in rule.tags %}<span class="badge info">{{ tag }}</span> {% endfor %}</span>
+        <span class="tag-uses">{% for condition in rule.conditions %}<span class="badge {{ condition.kind }}">{{ condition.name }}</span> {% endfor %}</span>
+      </a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+  <section class="settings-section">
+    <div class="toolbar"><h2>Movie Auto Tagging</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ frame.base }}/settings/tags/movieautotagging/new">Add Auto Tag</a></div>
+    <p class="help">Rules that apply tags to movies automatically based on conditions like genre, keyword, studio, runtime or year. They run when a movie is added, refreshed or edited.</p>
+    {% if movie_rules.is_empty() %}
+    <p class="muted">No movie auto tags yet.</p>
+    {% else %}
+    <div class="tag-cards">
+      {% for rule in movie_rules %}
+      <a class="tag-card auto-tag-card" href="{{ frame.base }}{{ rule.href }}">
         <strong>{{ rule.name }}</strong>
         <span class="muted">{{ rule.conditions.len() }} condition{% if rule.conditions.len() != 1 %}s{% endif %}</span>
         <span class="tag-uses">{% for tag in rule.tags %}<span class="badge info">{{ tag }}</span> {% endfor %}</span>

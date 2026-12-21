@@ -485,6 +485,22 @@ pub fn router(ui: UiState) -> Router {
             "/settings/tags/autotagging/{id}/delete",
             routing::post(auto_tag_pages::delete),
         )
+        .route(
+            "/settings/tags/movieautotagging/new",
+            routing::get(auto_tag_pages::new_movie_rule),
+        )
+        .route(
+            "/settings/tags/movieautotagging/save",
+            routing::post(auto_tag_pages::save_movie_rule),
+        )
+        .route(
+            "/settings/tags/movieautotagging/{id}",
+            routing::get(auto_tag_pages::edit_movie_rule),
+        )
+        .route(
+            "/settings/tags/movieautotagging/{id}/delete",
+            routing::post(auto_tag_pages::delete_movie_rule),
+        )
         .route("/settings/metadata", routing::get(provider_pages::metadata))
         .route(
             "/settings/metadata/save",

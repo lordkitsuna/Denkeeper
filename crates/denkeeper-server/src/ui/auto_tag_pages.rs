@@ -2,7 +2,8 @@
 //! `/api/v5/autotagging`. Upstream: `frontend/src/Settings/Tags/AutoTagging`.
 //! Conditions are added and removed by submitting the form, as the custom
 //! formats' are; the quality profile, root folder and tag fields become
-//! selects filled here, as upstream's inputs fill them.
+//! selects filled here, as upstream's inputs fill them. The movies' rules
+//! (D173) have their own forms over `/api/v3/autotagging` (D174).
 
 use std::collections::HashMap;
 
@@ -24,7 +25,29 @@ use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
 const PAGE: &str = "/settings/tags";
-const FORM: &str = "/settings/tags/autotagging";
+
+/// Whose rules a page shows: the API, the forms' path, the tag field's
+/// type and what the rules tag.
+pub struct RuleLibrary {
+    api: &'static str,
+    form: &'static str,
+    tag_kind: &'static str,
+    thing: &'static str,
+}
+
+pub const SHOWS: RuleLibrary = RuleLibrary {
+    api: "/api/v5",
+    form: "/settings/tags/autotagging",
+    tag_kind: "seriesTag",
+    thing: "series",
+};
+
+pub const MOVIES: RuleLibrary = RuleLibrary {
+    api: "/api/v3",
+    form: "/settings/tags/movieautotagging",
+    tag_kind: "movieTag",
+    thing: "movie",
+};
 
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
@@ -40,24 +63,35 @@ pub struct ConditionLabel {
 /// One rule's card on the Tags page.
 pub struct AutoTagCard {
     pub id: i64,
+    /// The rule's form, without the URL base.
+    pub href: String,
     pub name: String,
     pub tags: Vec<String>,
     pub conditions: Vec<ConditionLabel>,
 }
 
-/// Every rule's card, by id, with tag labels from `labels`.
+/// A library's rules' cards, by id, with tag labels from `labels`.
 ///
 /// # Errors
 /// The API's answer.
 pub async fn auto_tag_cards(
     ui: &UiState,
     labels: &HashMap<i64, String>,
+    library: &RuleLibrary,
 ) -> Result<Vec<AutoTagCard>, ApiCallError> {
-    let rules: Vec<Value> = ui.api().get("/api/v5/autotagging").await?;
+    let rules: Vec<Value> = ui
+        .api()
+        .get(&format!("{}/autotagging", library.api))
+        .await?;
     Ok(rules
         .iter()
         .map(|rule| AutoTagCard {
             id: rule["id"].as_i64().unwrap_or_default(),
+            href: format!(
+                "{}/{}",
+                library.form,
+                rule["id"].as_i64().unwrap_or_default()
+            ),
             name: text(&rule["name"]),
             tags: rule["tags"]
                 .as_array()
@@ -93,6 +127,10 @@ struct AutoTagFormPage {
     frame: PageFrame,
     back: String,
     action: String,
+    /// The rule's delete action, URL base included.
+    delete_action: String,
+    /// What the rules tag: `series` or `movie`.
+    thing: &'static str,
     id: i64,
     name: String,
     remove_tags_automatically: bool,
@@ -120,15 +158,18 @@ struct Choices {
     tags: Vec<Value>,
 }
 
-async fn choices(ui: &UiState) -> Result<Choices, ApiCallError> {
+async fn choices(ui: &UiState, library: &RuleLibrary) -> Result<Choices, ApiCallError> {
     let named = |items: Vec<Value>, value: &str, name: &str| -> Vec<Value> {
         items
             .iter()
             .map(|item| json!({"value": item[value], "name": item[name]}))
             .collect()
     };
-    let profiles: Vec<Value> = ui.api().get("/api/v5/qualityprofile").await?;
-    let root_folders: Vec<Value> = ui.api().get("/api/v5/rootfolder").await?;
+    let profiles: Vec<Value> = ui
+        .api()
+        .get(&format!("{}/qualityprofile", library.api))
+        .await?;
+    let root_folders: Vec<Value> = ui.api().get(&format!("{}/rootfolder", library.api)).await?;
     let tags: Vec<Value> = ui.api().get("/api/v5/tag").await?;
     Ok(Choices {
         profiles: named(profiles, "id", "name"),
@@ -138,15 +179,18 @@ async fn choices(ui: &UiState) -> Result<Choices, ApiCallError> {
 }
 
 /// The schema with the page's own inputs: those field types as selects.
-async fn schema(ui: &UiState) -> Result<Vec<Value>, ApiCallError> {
-    let mut templates: Vec<Value> = ui.api().get("/api/v5/autotagging/schema").await?;
-    let choices = choices(ui).await?;
+async fn schema(ui: &UiState, library: &RuleLibrary) -> Result<Vec<Value>, ApiCallError> {
+    let mut templates: Vec<Value> = ui
+        .api()
+        .get(&format!("{}/autotagging/schema", library.api))
+        .await?;
+    let choices = choices(ui, library).await?;
     for template in &mut templates {
         for field in template["fields"].as_array_mut().into_iter().flatten() {
             let options = match field["type"].as_str() {
                 Some("qualityProfile") => &choices.profiles,
                 Some("rootFolder") => &choices.root_folders,
-                Some("seriesTag") => &choices.tags,
+                Some(kind) if kind == library.tag_kind => &choices.tags,
                 _ => continue,
             };
             field["selectOptions"] = Value::from(options.clone());
@@ -184,6 +228,7 @@ fn with_schema_fields(rule: &mut Value, templates: &[Value]) {
 fn form_page(
     ui: &UiState,
     viewer: &Viewer,
+    library: &RuleLibrary,
     templates: &[Value],
     rule: &Value,
     tags: String,
@@ -218,10 +263,11 @@ fn form_page(
             }
         })
         .collect();
+    let form = library.form;
     let path = if id > 0 {
-        format!("{FORM}/{id}")
+        format!("{form}/{id}")
     } else {
-        format!("{FORM}/new")
+        format!("{form}/new")
     };
     let status = if errors.is_empty() {
         StatusCode::OK
@@ -240,7 +286,9 @@ fn form_page(
             &path,
         ),
         back: format!("{}{PAGE}", ui.url_base),
-        action: format!("{}{FORM}/save", ui.url_base),
+        action: format!("{}{form}/save", ui.url_base),
+        delete_action: format!("{}{form}/{id}/delete", ui.url_base),
+        thing: library.thing,
         id,
         name: text(&rule["name"]),
         remove_tags_automatically: rule["removeTagsAutomatically"] == true,
@@ -262,12 +310,32 @@ fn form_page(
 
 /// `GET /settings/tags/autotagging/new`.
 pub async fn new_rule(State(ui): State<UiState>, Extension(viewer): Extension<Viewer>) -> Response {
-    let templates = match schema(&ui).await {
+    new_in(&ui, &viewer, &SHOWS).await
+}
+
+/// `GET /settings/tags/movieautotagging/new`.
+pub async fn new_movie_rule(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+) -> Response {
+    new_in(&ui, &viewer, &MOVIES).await
+}
+
+async fn new_in(ui: &UiState, viewer: &Viewer, library: &RuleLibrary) -> Response {
+    let templates = match schema(ui, library).await {
         Ok(templates) => templates,
         Err(error) => return page_frame::server_error(&error),
     };
     let empty = json!({"id": 0, "name": "", "removeTagsAutomatically": false, "tags": [], "specifications": []});
-    form_page(&ui, &viewer, &templates, &empty, String::new(), Vec::new())
+    form_page(
+        ui,
+        viewer,
+        library,
+        &templates,
+        &empty,
+        String::new(),
+        Vec::new(),
+    )
 }
 
 /// `GET /settings/tags/autotagging/{id}`.
@@ -276,16 +344,29 @@ pub async fn edit_rule(
     Extension(viewer): Extension<Viewer>,
     Path(id): Path<i32>,
 ) -> Response {
+    edit_in(&ui, &viewer, &SHOWS, id).await
+}
+
+/// `GET /settings/tags/movieautotagging/{id}`.
+pub async fn edit_movie_rule(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<i32>,
+) -> Response {
+    edit_in(&ui, &viewer, &MOVIES, id).await
+}
+
+async fn edit_in(ui: &UiState, viewer: &Viewer, library: &RuleLibrary, id: i32) -> Response {
     let mut rule = match ui
         .api()
-        .get::<Value>(&format!("/api/v5/autotagging/{id}"))
+        .get::<Value>(&format!("{}/autotagging/{id}", library.api))
         .await
     {
         Ok(rule) => rule,
-        Err(ApiCallError::NotFound) => return other_pages::not_found_page(&ui, &viewer, PAGE),
+        Err(ApiCallError::NotFound) => return other_pages::not_found_page(ui, viewer, PAGE),
         Err(error) => return page_frame::server_error(&error),
     };
-    let (templates, labels) = match (schema(&ui).await, tag_labels(&ui).await) {
+    let (templates, labels) = match (schema(ui, library).await, tag_labels(ui).await) {
         (Ok(templates), Ok(labels)) => (templates, labels),
         (Err(error), _) | (_, Err(error)) => return page_frame::server_error(&error),
     };
@@ -298,7 +379,7 @@ pub async fn edit_rule(
         .filter_map(|id| labels.get(&id).cloned())
         .collect::<Vec<_>>()
         .join(", ");
-    form_page(&ui, &viewer, &templates, &rule, tags, Vec::new())
+    form_page(ui, viewer, library, &templates, &rule, tags, Vec::new())
 }
 
 /// A fresh condition of `implementation`, from the schema.
@@ -370,8 +451,28 @@ pub async fn save(
     Extension(client): Extension<ClientInfo>,
     body: Bytes,
 ) -> Response {
-    let posted = Posted(form_urlencoded::parse(&body).into_owned().collect());
-    let templates = match schema(&ui).await {
+    save_in(&ui, &viewer, &client, &SHOWS, &body).await
+}
+
+/// `POST /settings/tags/movieautotagging/save`.
+pub async fn save_movie_rule(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    save_in(&ui, &viewer, &client, &MOVIES, &body).await
+}
+
+async fn save_in(
+    ui: &UiState,
+    viewer: &Viewer,
+    client: &ClientInfo,
+    library: &RuleLibrary,
+    body: &Bytes,
+) -> Response {
+    let posted = Posted(form_urlencoded::parse(body).into_owned().collect());
+    let templates = match schema(ui, library).await {
         Ok(templates) => templates,
         Err(error) => return page_frame::server_error(&error),
     };
@@ -383,29 +484,38 @@ pub async fn save(
         adding.then(|| posted.first("addImplementation").unwrap_or_default()),
     );
     if adding {
-        return form_page(&ui, &viewer, &templates, &rule, tags, Vec::new());
+        return form_page(ui, viewer, library, &templates, &rule, tags, Vec::new());
     }
-    match tag_ids_for(&ui, &client, &tags).await {
+    match tag_ids_for(ui, client, &tags).await {
         Ok(ids) => rule["tags"] = Value::from(ids),
-        Err(errors) => return form_page(&ui, &viewer, &templates, &rule, tags, errors),
+        Err(errors) => return form_page(ui, viewer, library, &templates, &rule, tags, errors),
     }
     let id = rule["id"].as_i64().unwrap_or_default();
+    let api = library.api;
     let (method, path) = if id > 0 {
-        (Method::PUT, format!("/api/v5/autotagging/{id}"))
+        (Method::PUT, format!("{api}/autotagging/{id}"))
     } else {
-        (Method::POST, "/api/v5/autotagging".to_owned())
+        (Method::POST, format!("{api}/autotagging"))
     };
     match ui
         .api()
-        .send(method, &path, Some(&rule), Some(&client))
+        .send(method, &path, Some(&rule), Some(client))
         .await
     {
         Ok(_) => Redirect::to(&format!("{}{PAGE}?notice=ruleSaved", ui.url_base)).into_response(),
         Err(ApiCallError::Validation(errors)) => {
             let messages = errors.into_iter().map(|error| error.message).collect();
-            form_page(&ui, &viewer, &templates, &rule, tags, messages)
+            form_page(ui, viewer, library, &templates, &rule, tags, messages)
         }
-        Err(error) => form_page(&ui, &viewer, &templates, &rule, tags, vec![error.summary()]),
+        Err(error) => form_page(
+            ui,
+            viewer,
+            library,
+            &templates,
+            &rule,
+            tags,
+            vec![error.summary()],
+        ),
     }
 }
 
@@ -415,13 +525,26 @@ pub async fn delete(
     Extension(client): Extension<ClientInfo>,
     Path(id): Path<i32>,
 ) -> Response {
+    delete_in(&ui, &client, &SHOWS, id).await
+}
+
+/// `POST /settings/tags/movieautotagging/{id}/delete`.
+pub async fn delete_movie_rule(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i32>,
+) -> Response {
+    delete_in(&ui, &client, &MOVIES, id).await
+}
+
+async fn delete_in(ui: &UiState, client: &ClientInfo, library: &RuleLibrary, id: i32) -> Response {
     match ui
         .api()
         .send(
             Method::DELETE,
-            &format!("/api/v5/autotagging/{id}"),
+            &format!("{}/autotagging/{id}", library.api),
             None,
-            Some(&client),
+            Some(client),
         )
         .await
     {

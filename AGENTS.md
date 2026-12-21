@@ -257,7 +257,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     shared by provider and condition forms), `system_pages.rs` (status,
     tasks, log files), `calendar_page.rs` (the calendar's views; D117), `events_page.rs` (System > Events; D124),
     `tag_settings_page.rs` (Settings > Tags; D121), `auto_tag_pages.rs`
-    (its Auto Tagging rules and their form; D123), `backup_page.rs` (System > Backup; D60),
+    (its Auto Tagging rules and their form; D123; the movies', D174), `backup_page.rs` (System > Backup; D60),
     `appearance.rs` (the UI settings' theme, header colour and
     colour-impaired mode on every page; D125),
     `other_pages.rs`

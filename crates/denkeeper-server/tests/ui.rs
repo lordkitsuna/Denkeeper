@@ -1435,6 +1435,106 @@ async fn auto_tags_are_built_and_listed_on_the_tags_page(pool: PgPool) {
         page.body
     );
 
+    // The movies' rules have their own forms with Radarr's conditions
+    // (D174) and share the tags.
+    let page = signed_in(
+        &app,
+        "GET",
+        "/settings/tags/movieautotagging/new",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body
+            .contains(r#"<option value="KeywordSpecification">Keyword</option>"#)
+            && !page.body.contains("NetworkSpecification")
+            && page.body.contains("A movie matches when"),
+        "{}",
+        page.body
+    );
+    let form = "id=0&name=Long&tags=drama&conditionCount=1&spec.0.implementation=RuntimeSpecification&spec.0.name=Runtime&spec.0.field.min=150&spec.0.field.max=400&intent=save";
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/tags/movieautotagging/save",
+        &cookie,
+        Some(form),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/tags?notice=ruleSaved"),
+        "{}",
+        saved.body
+    );
+    let movie_rules = api_json(&app, "/api/v3/autotagging").await;
+    let movie_rule = movie_rules[0]["id"].as_i64().unwrap();
+    assert_eq!(
+        movie_rules[0]["specifications"][0]["fields"][1]["value"],
+        400
+    );
+    assert_eq!(
+        api_json(&app, "/api/v5/autotagging")
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let page = signed_in(&app, "GET", "/settings/tags", &cookie, None).await;
+    assert!(
+        page.body.contains("Movie Auto Tagging")
+            && page.body.contains(&format!(
+                r#"href="/settings/tags/movieautotagging/{movie_rule}""#
+            ))
+            && page.body.contains("2 auto tagging")
+            && page.body.contains(&format!(
+                r#"<a href="/settings/tags/movieautotagging/{movie_rule}">Long</a>"#
+            )),
+        "{}",
+        page.body
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/tags/movieautotagging/{movie_rule}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body.contains(r#"name="spec.0.field.max""#)
+            && page.body.contains(&format!(
+                r#"action="/settings/tags/movieautotagging/{movie_rule}/delete""#
+            )),
+        "{}",
+        page.body
+    );
+    let missing = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/tags/movieautotagging/{id}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND, "a shows' rule");
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/tags/movieautotagging/{movie_rule}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        deleted.location.as_deref(),
+        Some("/settings/tags?notice=ruleDeleted")
+    );
+    assert_eq!(api_json(&app, "/api/v3/autotagging").await, json!([]));
+
     let deleted = signed_in(
         &app,
         "POST",
