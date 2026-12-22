@@ -577,7 +577,7 @@ pub async fn music_rss_decisions(pool: &PgPool) -> Result<Vec<MusicDecision>, sq
 }
 
 /// How a release's title was read and mapped.
-enum Mapped {
+pub(crate) enum Mapped {
     /// Nothing an artist could be read from.
     Unparsed,
     /// Several artists have the name: Lidarr's decision maker fails on
@@ -676,7 +676,7 @@ fn criteria_albums<'a>(
 
 /// Lidarr's parse and `Map` for one title, with its second try by the
 /// search's names.
-fn map(
+pub(crate) fn map(
     identities: &[MusicArtistIdentity],
     loaded: &HashMap<i32, LoadedArtist>,
     target: Option<&LoadedArtist>,

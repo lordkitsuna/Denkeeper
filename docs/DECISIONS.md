@@ -5070,4 +5070,13 @@ owner's choices:
   shutdown and the file system listing; its controllers send one, and
   so does Denkeeper. `/api/v1/update`, `/system/routes` and
   `/localization` wait, as v5's and v3's do.
+- **Lidarr's parse (19i5)**: `/api/v1/parse` parses and maps a title
+  as release decisions do (`music_release_search::map`, no search's
+  names), the artist and albums it maps to, the custom formats at size
+  0 scored by the artist's profile (0 without one; then the formats
+  the title matches among all the music's). A blank title answers
+  `null`, as Lidarr's `return null`; one that doesn't parse the title
+  alone. Several artists of the name, where Lidarr's `Map` fails, map
+  to none. `artistTitleInfo` holds the name and year 0, as Lidarr's
+  `GetArtistTitleInfo`.
 

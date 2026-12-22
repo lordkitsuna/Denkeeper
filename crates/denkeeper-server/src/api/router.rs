@@ -30,12 +30,13 @@ use crate::api::{
     movie_queue_routes, movie_release_profile_routes, movie_release_push, movie_release_routes,
     movie_rename_routes, movie_routes, movie_settings_routes, movie_title_routes,
     music_calendar_routes, music_history_routes, music_manual_import_routes, music_naming_routes,
-    music_profile_routes, music_queue_routes, music_release_profile_routes, music_release_routes,
-    music_rename_routes, music_settings_routes, music_wanted_routes, naming_routes, parse_routes,
-    provider_routes, quality_routes, queue_routes, radarr_routes, release_profile_routes,
-    release_push, release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
-    season_pass_routes, series_add, series_edit, series_editor_routes, series_routes,
-    system_routes, tag_routes, track_file_routes, ui_settings_routes, wanted_routes,
+    music_parse_routes, music_profile_routes, music_queue_routes, music_release_profile_routes,
+    music_release_routes, music_rename_routes, music_settings_routes, music_wanted_routes,
+    naming_routes, parse_routes, provider_routes, quality_routes, queue_routes, radarr_routes,
+    release_profile_routes, release_push, release_routes, remote_path_mapping_routes,
+    rename_routes, root_folder_routes, season_pass_routes, series_add, series_edit,
+    series_editor_routes, series_routes, system_routes, tag_routes, track_file_routes,
+    ui_settings_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -198,6 +199,7 @@ fn lidarr_router() -> Router<ApiState> {
             "/api/v1/language/{id}",
             routing::get(language_routes::get_music),
         )
+        .route("/api/v1/parse", routing::get(music_parse_routes::parse))
         .route(
             "/api/v1/calendar",
             routing::get(music_calendar_routes::list),

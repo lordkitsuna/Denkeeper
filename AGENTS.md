@@ -402,6 +402,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_profile_routes.rs` (editing them; D177),
     `music_calendar_routes.rs` (Lidarr's `/api/v1/calendar` and
     `/feed/v1/calendar/lidarr.ics`; D177),
+    `music_parse_routes.rs` (Lidarr's `/api/v1/parse`; D177),
     `music_settings_routes.rs` (Lidarr's `/api/v1/config/host`, `ui`,
     `mediamanagement` and `metadataprovider`; D177),
     `music_release_profile_routes.rs` (Lidarr's `/api/v1/releaseprofile`;

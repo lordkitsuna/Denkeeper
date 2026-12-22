@@ -2926,3 +2926,9 @@ D177. `/api/v1/log`, `/log/file`, `/system/backup` and restore,
 `/filesystem` (with `filesystem_routes::audio_files`), `/customfilter`
 (`create_v1`), `/language` (`language_routes::list_music`,
 `get_music`). Test: api_v1 `lidarrs_system_routes_read_the_shared_state`.
+
+## 2026-12-22: 19i5, Lidarr's parse
+D177. `api/music_parse_routes.rs`: `GET /api/v1/parse` over
+`music_release_search::map` (now `pub(crate)` with `Mapped`), the
+artist's judge for formats. Test: api_v1
+`release_titles_are_parsed_as_lidarrs`.

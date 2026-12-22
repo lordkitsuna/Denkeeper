@@ -117,6 +117,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("delete", "/api/v1/customfilter/{id}"),
     ("get", "/api/v1/language"),
     ("get", "/api/v1/language/{id}"),
+    ("get", "/api/v1/parse"),
     ("get", "/api/v1/config/naming"),
     ("get", "/api/v1/config/naming/{id}"),
     ("put", "/api/v1/config/naming/{id}"),
@@ -4706,6 +4707,143 @@ async fn album_studio_monitors_artists_and_albums(pool: PgPool) {
         monitored().await,
         owned([("First", false), ("Second", false)])
     );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn release_titles_are_parsed_as_lidarrs(pool: PgPool) {
+    let spec = Spec::load();
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
+    let app = app_with(pool.clone(), Some(client));
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+            "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    let artist = added.body["id"].as_i64().unwrap();
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command(
+            "RefreshArtist",
+            json!({"artistIds": [artist], "isNewArtist": true}),
+        ))
+        .await
+        .unwrap();
+    // A format the title matches, scored 25 by the artist's profile.
+    let format = send(
+        &app,
+        "POST",
+        "/api/v1/customformat",
+        Some(json!({"name": "Lossless", "includeCustomFormatWhenRenaming": false,
+                    "specifications": [{"name": "flac", "implementation": "ReleaseTitleSpecification",
+                                        "negate": false, "required": true,
+                                        "fields": [{"name": "value", "value": "FLAC"}]}]})),
+    )
+    .await;
+    assert_eq!(format.status, StatusCode::CREATED, "{}", format.body);
+    let mut profile = send(
+        &app,
+        "GET",
+        &format!("/api/v1/qualityprofile/{quality}"),
+        None,
+    )
+    .await
+    .body;
+    for item in profile["formatItems"].as_array_mut().unwrap() {
+        if item["format"] == format.body["id"] {
+            item["score"] = json!(25);
+        }
+    }
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/qualityprofile/{quality}"),
+        Some(profile),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+
+    let parsed = send(
+        &app,
+        "GET",
+        "/api/v1/parse?title=Made%20Up%20Band%20-%20Second%20(2005)%20%5BFLAC%5D",
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v1/parse", parsed.status, &parsed.body);
+    assert_eq!(parsed.body["title"], "Made Up Band - Second (2005) [FLAC]");
+    let info = &parsed.body["parsedAlbumInfo"];
+    assert_eq!(info["artistName"], "Made Up Band");
+    assert_eq!(info["albumTitle"], "Second");
+    assert_eq!(info["releaseDate"], "2005");
+    assert_eq!(info["quality"]["quality"]["name"], "FLAC");
+    assert_eq!(parsed.body["artist"]["id"], artist);
+    let albums: Vec<&str> = parsed.body["albums"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|album| album["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(albums, ["Second"]);
+    assert_eq!(
+        parsed.body["customFormats"],
+        json!([{"id": format.body["id"], "name": "Lossless"}])
+    );
+    assert_eq!(parsed.body["customFormatScore"], 25);
+
+    // An artist not in the library: the parse and formats, nothing mapped.
+    let other = send(
+        &app,
+        "GET",
+        "/api/v1/parse?title=Someone%20Else%20-%20Album%20(2001)%20%5BFLAC%5D",
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v1/parse", other.status, &other.body);
+    assert!(other.body.get("artist").is_none());
+    assert_eq!(other.body["albums"], json!([]));
+    assert_eq!(other.body["parsedAlbumInfo"]["artistName"], "Someone Else");
+    assert_eq!(other.body["customFormatScore"], 0);
+    assert_eq!(other.body["customFormats"][0]["name"], "Lossless");
+
+    let unparsed = send(&app, "GET", "/api/v1/parse?title=nothing", None).await;
+    assert_eq!(unparsed.body, json!({"id": 0, "title": "nothing"}));
+    let blank = send(&app, "GET", "/api/v1/parse?title=%20", None).await;
+    assert_eq!(blank.status, StatusCode::OK);
+    assert_eq!(blank.body, Value::Null);
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
