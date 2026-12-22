@@ -35,6 +35,11 @@ const EXCLUDED_FOLDERS: [&str; 13] = [
     "sample",
 ];
 
+/// Folders Lidarr's disk scan skips (its `ExcludedSubFoldersRegex`, case
+/// ignored); names starting with a dot too. Fewer than upstream's video
+/// list: a music library's "Other" or "Interviews" folder holds tracks.
+const MUSIC_EXCLUDED_FOLDERS: [&str; 4] = ["extras", "@eadir", "extrafanart", "plex versions"];
+
 /// A video file found under a root.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundFile {
@@ -64,9 +69,9 @@ fn excluded_file(name: &str) -> bool {
         || name.ends_with(".partial~")
 }
 
-fn excluded_folder(name: &str) -> bool {
+fn excluded_folder(name: &str, excluded: &[&str]) -> bool {
     name.starts_with('.')
-        || EXCLUDED_FOLDERS
+        || excluded
             .iter()
             .any(|excluded| excluded.eq_ignore_ascii_case(name))
 }
@@ -90,7 +95,7 @@ fn found(path: PathBuf, relative_path: String, metadata: &fs::Metadata) -> Found
 /// # Errors
 /// `root` can't be read.
 pub fn list_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
-    list_files_where(root, is_video, Links::Follow)
+    list_files_where(root, is_video, &EXCLUDED_FOLDERS, Links::Follow)
 }
 
 /// [`list_video_files`] in a download client's folder, symbolic links
@@ -101,7 +106,7 @@ pub fn list_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
 /// # Errors
 /// `root` can't be read.
 pub fn list_downloaded_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
-    list_files_where(root, is_video, Links::Skip)
+    list_files_where(root, is_video, &EXCLUDED_FOLDERS, Links::Skip)
 }
 
 /// [`list_audio_files`] in a download client's folder, links left out as
@@ -110,7 +115,7 @@ pub fn list_downloaded_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
 /// # Errors
 /// `root` can't be read.
 pub fn list_downloaded_audio_files(root: &Path) -> io::Result<Vec<FoundFile>> {
-    list_files_where(root, is_audio, Links::Skip)
+    list_files_where(root, is_audio, &MUSIC_EXCLUDED_FOLDERS, Links::Skip)
 }
 
 /// Whether a listing follows symbolic links to files.
@@ -127,7 +132,7 @@ enum Links {
 /// # Errors
 /// `root` can't be read.
 pub fn list_audio_files(root: &Path) -> io::Result<Vec<FoundFile>> {
-    list_files_where(root, is_audio, Links::Follow)
+    list_files_where(root, is_audio, &MUSIC_EXCLUDED_FOLDERS, Links::Follow)
 }
 
 /// Whether Lidarr treats the file as audio, by its extension.
@@ -143,6 +148,7 @@ pub fn is_audio(path: &Path) -> bool {
 fn list_files_where(
     root: &Path,
     keep: fn(&Path) -> bool,
+    excluded: &[&str],
     links: Links,
 ) -> io::Result<Vec<FoundFile>> {
     let metadata = fs::metadata(root)?;
@@ -166,7 +172,7 @@ fn list_files_where(
             };
             let kind = entry.file_type()?;
             if kind.is_dir() {
-                if !excluded_folder(&name) {
+                if !excluded_folder(&name, excluded) {
                     folders.push((entry.path(), relative));
                 }
             } else if !(links == Links::Skip && kind.is_symlink())
@@ -192,7 +198,7 @@ fn list_files_where(
 /// # Errors
 /// `root` can't be read.
 pub fn list_other_files(root: &Path) -> io::Result<Vec<String>> {
-    list_relative_files_except(root, is_video)
+    list_relative_files_except(root, is_video, &EXCLUDED_FOLDERS)
 }
 
 /// The files under the artist folder that aren't audio, as
@@ -202,10 +208,14 @@ pub fn list_other_files(root: &Path) -> io::Result<Vec<String>> {
 /// # Errors
 /// `root` can't be read.
 pub fn list_non_audio_files(root: &Path) -> io::Result<Vec<String>> {
-    list_relative_files_except(root, is_audio)
+    list_relative_files_except(root, is_audio, &MUSIC_EXCLUDED_FOLDERS)
 }
 
-fn list_relative_files_except(root: &Path, skip: fn(&Path) -> bool) -> io::Result<Vec<String>> {
+fn list_relative_files_except(
+    root: &Path,
+    skip: fn(&Path) -> bool,
+    excluded: &[&str],
+) -> io::Result<Vec<String>> {
     let mut files = Vec::new();
     let mut folders = vec![(root.to_path_buf(), String::new())];
     while let Some((folder, prefix)) = folders.pop() {
@@ -219,7 +229,7 @@ fn list_relative_files_except(root: &Path, skip: fn(&Path) -> bool) -> io::Resul
             };
             let kind = entry.file_type()?;
             if kind.is_dir() {
-                if !excluded_folder(&name) {
+                if !excluded_folder(&name, excluded) {
                     folders.push((entry.path(), relative));
                 }
             } else if kind.is_file() && !excluded_file(&name) && !skip(&entry.path()) {
@@ -267,6 +277,19 @@ mod tests {
             list_downloaded_audio_files(folder.path())
                 .unwrap()
                 .is_empty()
+        );
+        // Lidarr's folders, not the videos' (D181).
+        fs::create_dir_all(folder.path().join("Other")).unwrap();
+        fs::write(folder.path().join("Other/01 One.flac"), b"audio").unwrap();
+        fs::write(folder.path().join("Other/Show.S01E03.mkv"), b"video").unwrap();
+        assert_eq!(
+            names(list_audio_files(folder.path()).unwrap()),
+            ["02 Two.flac", "Other/01 One.flac"],
+            "the library's link followed, \"Other\" read"
+        );
+        assert!(
+            !names(list_video_files(folder.path()).unwrap())
+                .contains(&"Other/Show.S01E03.mkv".to_owned())
         );
         assert_eq!(
             names(list_video_files(folder.path()).unwrap()),

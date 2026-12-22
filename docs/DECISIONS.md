@@ -5694,3 +5694,9 @@ by performance, after D179 and D180. What it found and what changed:
   (across filesystems, or with hardlinks off) is flushed and its size
   checked against the source before a move deletes the source, as
   upstream verifies its transfers.
+- **Music listings skip Lidarr's folders, not the videos'.** The music
+  scans used upstream's video exclusions ("other", "interviews",
+  "scenes", "sample"…), so tracks in an "Other" folder were invisible and
+  `RescanFolders` dropped their records as missing. They skip Lidarr's
+  `ExcludedSubFoldersRegex` folders (extras, @eadir, extrafanart, plex
+  versions, dot folders) now.
