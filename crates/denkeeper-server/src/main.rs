@@ -399,6 +399,18 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
                 None
             }
         };
+        // AcoustID with the user's key (D177, 19k); without one files are
+        // identified by their tags and names only.
+        if let Some(key) = config.metadata.acoustid_api_key.as_ref() {
+            match denkeeper_metadata::acoustid::AcoustIdClient::new(key.expose()) {
+                Ok(client) => denkeeper_server::music_import::fingerprint::set_acoustid_client(
+                    Arc::new(client),
+                ),
+                Err(error) => {
+                    tracing::warn!(%error, "AcoustID: client not set up; no fingerprinting");
+                }
+            }
+        }
         let covers = match denkeeper_metadata::cover_art::CoverArtClient::new(
             config.metadata.fanart_api_key.clone(),
         ) {

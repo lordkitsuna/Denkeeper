@@ -10,6 +10,9 @@
 
 use std::fs::File;
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
+
+use denkeeper_metadata::acoustid::AcoustIdClient;
 
 use rusty_chromaprint::{Configuration, FingerprintCompressor, Fingerprinter};
 use symphonia::core::codecs::audio::AudioDecoderOptions;
@@ -21,6 +24,70 @@ use symphonia::core::meta::MetadataOptions;
 
 /// `fpcalc`'s default `-length`: seconds of audio fingerprinted.
 const MAX_SECONDS: u64 = 120;
+
+/// Lidarr's `AllowFingerprinting` (`/api/v1/config/mediamanagement`'s
+/// `allowFingerprinting`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AllowFingerprinting {
+    Never,
+    /// Lidarr's default: downloads and manual imports, not disk scans.
+    #[default]
+    NewFiles,
+    AllFiles,
+}
+
+impl AllowFingerprinting {
+    /// The stored setting's value; anything else is Lidarr's default.
+    #[must_use]
+    pub fn from_stored(value: Option<&str>) -> Self {
+        match value {
+            Some("never") => Self::Never,
+            Some("allFiles") => Self::AllFiles,
+            _ => Self::NewFiles,
+        }
+    }
+
+    /// Lidarr's `FingerprintingAllowed`.
+    #[must_use]
+    pub fn allows(self, new_download: bool) -> bool {
+        match self {
+            Self::Never => false,
+            Self::NewFiles => new_download,
+            Self::AllFiles => true,
+        }
+    }
+}
+
+/// Fingerprinting as an import uses it: AcoustID with the user's key and
+/// the setting.
+#[derive(Debug, Clone)]
+pub struct Fingerprinting {
+    pub client: Arc<AcoustIdClient>,
+    pub allow: AllowFingerprinting,
+}
+
+impl PartialEq for Fingerprinting {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.client, &other.client) && self.allow == other.allow
+    }
+}
+
+impl Eq for Fingerprinting {}
+
+/// The AcoustID client with the user's key, set once at startup when
+/// there is a key (Lidarr's `IsSetup`, there `fpcalc`'s presence).
+static ACOUSTID: OnceLock<Arc<AcoustIdClient>> = OnceLock::new();
+
+/// Puts the AcoustID client in use; later calls are ignored.
+pub fn set_acoustid_client(client: Arc<AcoustIdClient>) {
+    let _ = ACOUSTID.set(client);
+}
+
+/// The AcoustID client in use, if the user gave a key.
+#[must_use]
+pub fn acoustid_client() -> Option<Arc<AcoustIdClient>> {
+    ACOUSTID.get().cloned()
+}
 
 /// Lidarr's `AcoustId`: the file's length and its fingerprint.
 #[derive(Debug, Clone, PartialEq)]
@@ -220,6 +287,18 @@ mod tests {
             bytes.extend((left / 2).to_le_bytes());
         }
         std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn the_setting_allows_by_lidarrs_rule() {
+        let stored = |value| AllowFingerprinting::from_stored(value);
+        assert_eq!(stored(None), AllowFingerprinting::NewFiles);
+        assert_eq!(stored(Some("never")), AllowFingerprinting::Never);
+        assert_eq!(stored(Some("allFiles")), AllowFingerprinting::AllFiles);
+        assert!(stored(Some("newFiles")).allows(true));
+        assert!(!stored(Some("newFiles")).allows(false));
+        assert!(!stored(Some("never")).allows(true));
+        assert!(stored(Some("allFiles")).allows(false));
     }
 
     #[test]

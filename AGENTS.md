@@ -185,7 +185,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `track_file_deletion.rs` (deleting track files and a deleted
     album's, folders left empty), `identification.rs` (files grouped and
     matched to a library release: Lidarr's `IdentificationService` and
-    `CandidateService`), `music_import_decision.rs` (Lidarr's
+    `CandidateService`, by AcoustID's recordings too), `music_import_decision.rs` (Lidarr's
     `ImportDecisionMaker` and its import specifications),
     `music_import_approved.rs` (Lidarr's `ImportApprovedTracks`:
     placing, upgrades, track files and their history),

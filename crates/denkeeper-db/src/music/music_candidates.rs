@@ -79,6 +79,45 @@ pub async fn album_release_counts(
         .collect())
 }
 
+/// A release with tracks of some recordings (Lidarr's
+/// `FindByRecordingId`): its ids, track count and every track's
+/// recording.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordingRelease {
+    pub id: i32,
+    pub album_id: i32,
+    pub artist_id: i32,
+    pub track_count: i32,
+    pub recording_ids: Vec<String>,
+}
+
+/// The library releases with a track of one of `recording_ids`, by id.
+///
+/// # Errors
+/// The database's.
+pub async fn releases_by_recording_ids(
+    pool: &PgPool,
+    recording_ids: &[String],
+) -> Result<Vec<RecordingRelease>, sqlx::Error> {
+    sqlx::query_as!(
+        RecordingRelease,
+        r#"
+        SELECT r.id, r.album_id, a.id AS artist_id, r.track_count,
+               ARRAY(SELECT t.foreign_recording_id FROM tracks t
+                     WHERE t.album_release_id = r.id ORDER BY t.id) AS "recording_ids!"
+        FROM album_releases r
+        JOIN albums al ON al.id = r.album_id
+        JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
+        WHERE r.id IN (SELECT album_release_id FROM tracks
+                       WHERE foreign_recording_id = ANY($1))
+        ORDER BY r.id
+        "#,
+        recording_ids
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// The releases with ids `ids`, in that order (unknown ids skipped):
 /// their album and artist, their media's formats, countries by name as
 /// Lidarr's metadata has them, and their tracks by medium and number

@@ -3125,3 +3125,14 @@ key. Server config `[metadata] acoustid_api_key` /
 `docs/config.example.toml`. Tests: the request body, a fake service
 (scores, distinct ids, retries on code 14, refusals, empty batches),
 the config key.
+
+## 2026-12-22: 19k3, identification by fingerprints
+D177. `identification.rs`: `identify_with` (an AcoustID client when
+allowed), `Fingerprints` (print once, look up together, results by
+path), `should_fingerprint`, `candidates_from_fingerprints`; db
+`releases_by_recording_ids` with the index of migration 99.
+`fingerprint.rs`: `AllowFingerprinting`, `Fingerprinting`, the client
+set at startup from `acoustid_api_key`; `MusicImportSettings` carries
+it. The AcoustID client now tells no results (`None`) from none over
+the threshold. Tests: the setting, `should_fingerprint`, api_v1 untagged
+WAVs found by a fake AcoustID's recordings (none without it).

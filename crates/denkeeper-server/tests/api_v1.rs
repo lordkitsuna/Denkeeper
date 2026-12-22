@@ -1860,6 +1860,65 @@ async fn delivered(pool: &PgPool, receiver: &receiver_support::FakeReceiver) -> 
 
 /// A FLAC file of one second (44.1 kHz, 16 bits, stereo: the marker and
 /// a STREAMINFO block, no frames) with Vorbis comments.
+/// A WAV of three seconds' tone without tags: 16-bit mono, its pitch by
+/// `track`.
+fn untagged_wav(path: &std::path::Path, track: u32) {
+    let rate = 44_100u32;
+    let frames = rate * 3;
+    let mut bytes = b"RIFF".to_vec();
+    bytes.extend((36 + frames * 2).to_le_bytes());
+    bytes.extend(b"WAVEfmt ");
+    bytes.extend(16u32.to_le_bytes());
+    bytes.extend(1u16.to_le_bytes());
+    bytes.extend(1u16.to_le_bytes());
+    bytes.extend(rate.to_le_bytes());
+    bytes.extend((rate * 2).to_le_bytes());
+    bytes.extend(2u16.to_le_bytes());
+    bytes.extend(16u16.to_le_bytes());
+    bytes.extend(b"data");
+    bytes.extend((frames * 2).to_le_bytes());
+    for frame in 0..frames {
+        let time = f64::from(frame) / f64::from(rate);
+        let pitch = 220.0 * f64::from(track) * (1.0 + (time * 2.0).floor() / 8.0);
+        let value = (8000.0 * (std::f64::consts::TAU * pitch * time).sin()) as i16;
+        bytes.extend(value.to_le_bytes());
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// A fake AcoustID answering every lookup with `answer`; the bodies it
+/// was sent.
+async fn fake_acoustid(
+    answer: Value,
+) -> (
+    denkeeper_metadata::acoustid::AcoustIdClient,
+    Arc<std::sync::Mutex<Vec<String>>>,
+) {
+    let bodies = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&bodies);
+    let app = Router::new().route(
+        "/v2/lookup",
+        axum::routing::post(move |body: String| {
+            let answer = answer.clone();
+            let seen = Arc::clone(&seen);
+            async move {
+                seen.lock().unwrap().push(body);
+                axum::Json(answer)
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let client = denkeeper_metadata::acoustid::AcoustIdClient::with_base_url(
+        format!("http://127.0.0.1:{port}/v2"),
+        "test-key",
+        std::time::Duration::ZERO,
+    )
+    .unwrap();
+    (client, bodies)
+}
+
 fn tagged_flac(path: &std::path::Path, artist: &str, album: &str, title: &str, track: u32) {
     use lofty::config::WriteOptions;
     use lofty::prelude::{Accessor, ItemKey, TagExt};
@@ -2462,6 +2521,51 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
         .map(|file| file.mapped.as_ref().unwrap().0)
         .collect();
     assert_eq!(mapped, release.track_ids, "One to One, Two to Two");
+
+    // Fingerprints (19k3): files without tags are found by the
+    // recordings AcoustID gives for them, when fingerprinting is allowed.
+    use denkeeper_server::music_import::identification::identify_with;
+    let (acoustid, bodies) = fake_acoustid(json!({"status": "ok", "fingerprints": [
+        {"index": 0, "results": [{"id": "x", "score": 0.9, "recordings": [{"id": "b1-r1"}]}]},
+        {"index": 1, "results": [{"id": "y", "score": 0.8, "recordings": [{"id": "b1-r2"}]}]}
+    ]}))
+    .await;
+    let untagged_folder = tempfile::tempdir().unwrap();
+    let untagged: Vec<LocalTrack> = (1..=2)
+        .map(|track| {
+            let path = untagged_folder.path().join(format!("{track}.wav"));
+            untagged_wav(&path, track);
+            LocalTrack {
+                path: path.to_string_lossy().into_owned(),
+                ..LocalTrack::default()
+            }
+        })
+        .collect();
+    let by_tags = identify(&pool, untagged.clone(), none, config, 2026)
+        .await
+        .unwrap();
+    assert!(by_tags[0].release.is_none(), "no tags, no candidate");
+    assert!(bodies.lock().unwrap().is_empty());
+    let by_prints = identify_with(&pool, untagged, none, config, 2026, Some(&acoustid))
+        .await
+        .unwrap();
+    let printed = by_prints[0].release.as_ref().unwrap();
+    assert_eq!(printed.release.foreign_release_id, "b1");
+    let mapped: Vec<i32> = by_prints[0]
+        .files
+        .iter()
+        .map(|file| file.mapped.as_ref().unwrap().0)
+        .collect();
+    assert_eq!(mapped, printed.track_ids, "each file to its recording");
+    let sent = bodies.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "one lookup for both files: {sent:?}");
+    assert!(
+        sent[0].starts_with(
+            "client=test-key&format=json&meta=recordingids&batch=1&duration.0=3&fingerprint.0=AQAA"
+        ),
+        "{}",
+        sent[0]
+    );
     let by_tag = identify(
         &pool,
         tagged("Made Up Band", "First", Some("b3")),
@@ -2557,6 +2661,7 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
         propers: ProperDownloadTypes::PreferAndUpgrade,
         minimum_free_space: None,
         working_folders: Vec::new(),
+        fingerprinting: None,
     };
     let decisions = music_import_decisions(&pool, paths.clone(), &request, &settings, 2026)
         .await
@@ -6971,6 +7076,7 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
         propers: ProperDownloadTypes::PreferAndUpgrade,
         minimum_free_space: None,
         working_folders: Vec::new(),
+        fingerprinting: None,
     };
     let request = MusicImportRequest {
         download: Some(DownloadSource {

@@ -168,8 +168,9 @@ impl AcoustIdClient {
     }
 
     /// Lidarr's `Lookup`: for each of `prints`, in order, the distinct
-    /// recording ids of the results scoring over `threshold`; empty where
-    /// AcoustID has none.
+    /// recording ids of the results scoring over `threshold`: `None`
+    /// where AcoustID has no results at all, empty where none scores
+    /// enough (which counts against every track in a match).
     ///
     /// # Errors
     /// AcoustID couldn't be reached, refused the request (a wrong key
@@ -178,8 +179,8 @@ impl AcoustIdClient {
         &self,
         prints: &[FingerprintQuery],
         threshold: f64,
-    ) -> Result<Vec<Vec<String>>, AcoustIdError> {
-        let mut found = vec![Vec::new(); prints.len()];
+    ) -> Result<Vec<Option<Vec<String>>>, AcoustIdError> {
+        let mut found = vec![None; prints.len()];
         if prints.is_empty() {
             return Ok(found);
         }
@@ -232,6 +233,10 @@ impl AcoustIdClient {
             let Some(slot) = found.get_mut(file.index) else {
                 continue;
             };
+            if file.results.is_empty() {
+                continue;
+            }
+            let slot = slot.insert(Vec::new());
             for result in file
                 .results
                 .iter()

@@ -5315,3 +5315,21 @@ owner's choices:
   application key; without one there are no lookups. The form is sent
   plain, not gzipped as Lidarr's (no compression crate; AcoustID
   accepts both). The User-Agent is MusicBrainz's fixed one.
+- **Identification by fingerprints (19k3):** Lidarr's `IdentifyRelease`:
+  without tag candidates, or with a match not close (release distance
+  over 0.15, files or tracks left over, a file over 0.40 from its
+  track), the files are fingerprinted and looked up (score over 0.5),
+  library releases sharing their recordings become candidates (not
+  under an album or release override), the candidates' existing files
+  are looked up too, and the best release is picked again; the
+  recordings count in each track's distance. Lidarr's
+  `allowFingerprinting` decides (never, new files: downloads and manual
+  imports, all files: disk scans too), and only with the user's key.
+  Divergences: Lidarr's candidate share (`CommonProportion`) divides
+  whole numbers, so only releases sharing as many recordings as there
+  are files passed; here it is the fraction it was meant to be (over
+  0.6). Fingerprints are kept for one identification, not Lidarr's 30
+  minutes; a file is looked up once in it. Releases not in the library
+  (Lidarr's `AddNewArtists`) still aren't tried. There is no `fpcalc`
+  health check, as nothing external is needed. A new index on
+  `tracks.foreign_recording_id` (migration 99).

@@ -77,7 +77,13 @@ async fn recordings_over_the_threshold_come_back_per_file() {
     })])
     .await;
     let found = client.lookup(&prints(), 0.5).await.unwrap();
-    assert_eq!(found, [vec![], vec!["r1", "r2", "r3"]]);
+    assert_eq!(
+        found,
+        [
+            None,
+            Some(vec!["r1".to_owned(), "r2".to_owned(), "r3".to_owned()])
+        ]
+    );
     let bodies = &fake.lock().unwrap().bodies;
     assert_eq!(
         bodies[0],
@@ -89,11 +95,14 @@ async fn recordings_over_the_threshold_come_back_per_file() {
 #[tokio::test]
 async fn too_many_requests_is_retried_and_other_errors_are_refusals() {
     let busy = json!({"status": "error", "error": {"code": 14, "message": "rate limit"}});
-    let ok = json!({"status": "ok", "fingerprints": []});
+    let ok = json!({"status": "ok", "fingerprints": [
+        {"index": 0, "results": [{"id": "a", "score": 0.3, "recordings": [{"id": "low"}]}]}
+    ]});
     let (client, fake) = start(vec![busy, ok]).await;
     assert_eq!(
         client.lookup(&prints(), 0.5).await.unwrap(),
-        [Vec::<String>::new(), vec![]]
+        [Some(Vec::new()), None],
+        "results under the threshold leave none, no results nothing"
     );
     assert_eq!(fake.lock().unwrap().bodies.len(), 2);
 

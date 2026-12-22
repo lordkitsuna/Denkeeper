@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 
 use crate::import::import_download::{block, download_mode};
 use crate::import::media_files::{FoundFile, list_audio_files};
+use crate::music_import::fingerprint::{AllowFingerprinting, Fingerprinting, acoustid_client};
 use crate::music_import::identification::IdentificationOverrides;
 use crate::music_import::music_import_approved::{
     ImportOptions, ImportedDownload, MusicImportResult, MusicImportResultType,
@@ -63,7 +64,14 @@ pub(crate) async fn import_settings(pool: &PgPool) -> Result<MusicImportSettings
         .split('|')
         .map(str::to_owned)
         .collect();
+    let stored = denkeeper_db::client_settings::media_management_settings(pool).await?;
+    let allow = AllowFingerprinting::from_stored(
+        stored
+            .get("allowFingerprinting")
+            .and_then(serde_json::Value::as_str),
+    );
     Ok(MusicImportSettings {
+        fingerprinting: acoustid_client().map(|client| Fingerprinting { client, allow }),
         propers: crate::media_settings::propers(&media),
         minimum_free_space: (!media.skip_free_space_check_when_importing)
             .then(|| i64::from(media.minimum_free_space_when_importing) * 1024 * 1024),

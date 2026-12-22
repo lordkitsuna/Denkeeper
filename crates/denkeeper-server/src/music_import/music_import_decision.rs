@@ -24,8 +24,9 @@ use denkeeper_profiles::upgradable::ProperDownloadTypes;
 use crate::import::import_decision::unpacking;
 use crate::import::import_download::free_space;
 use crate::music_import::audio_tag::{MediaInfo, file_track_info, read_audio_tag};
+use crate::music_import::fingerprint::Fingerprinting;
 use crate::music_import::identification::{
-    IdentificationConfig, IdentificationOverrides, IdentifiedRelease, country_name, identify,
+    IdentificationConfig, IdentificationOverrides, IdentifiedRelease, country_name, identify_with,
 };
 use crate::music_search::music_release_search::music_profile;
 
@@ -65,6 +66,8 @@ pub struct MusicImportSettings {
     pub minimum_free_space: Option<i64>,
     /// Folder name prefixes a client is still writing in.
     pub working_folders: Vec<String>,
+    /// AcoustID with the user's key, when there is one (19k).
+    pub fingerprinting: Option<Fingerprinting>,
 }
 
 /// A file decided on (Lidarr's `LocalTrack`).
@@ -514,12 +517,18 @@ pub async fn music_import_decisions(
             ..LocalTrack::default()
         })
         .collect();
-    let releases = identify(
+    let acoustid = settings
+        .fingerprinting
+        .as_ref()
+        .filter(|fingerprinting| fingerprinting.allow.allows(request.new_download))
+        .map(|fingerprinting| &*fingerprinting.client);
+    let releases = identify_with(
         pool,
         tracks,
         request.overrides,
         request.identification,
         current_year,
+        acoustid,
     )
     .await?;
     let roots = music::music_root_folders(pool).await?;
@@ -908,6 +917,7 @@ mod tests {
             propers: ProperDownloadTypes::PreferAndUpgrade,
             minimum_free_space: Some(50),
             working_folders: vec!["_UNPACK_".to_owned()],
+            fingerprinting: None,
         }
     }
 
