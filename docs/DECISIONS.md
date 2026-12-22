@@ -5457,3 +5457,11 @@ can be checked before anything happens to it.
 - **System > Dry Run** (`/system/dryrun`) lists the plans, newest
   first, 50 a page, with Clear; every page carries a banner while the
   mode is on. No API: Sonarr, Radarr and Lidarr have nothing like it.
+
+## D179. The code audit's fixes (2026-12-22)
+After dry run mode the owner asked for a code audit: performance, bugs,
+security. Each fix is its own commit; what each settles:
+- **Scheduled tasks:** a command updates its scheduled task's last run
+  only when run for the whole library, as upstream's
+  `UpdateScheduledTask` overrides say (refreshes with ids, a single
+  import list's sync and manual backups don't).

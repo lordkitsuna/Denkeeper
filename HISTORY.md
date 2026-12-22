@@ -3208,3 +3208,9 @@ rename, deletions, the file helpers, the banner and page),
 `tests/ui.rs`'s `dry_run_mode_is_chosen_with_a_restart_and_its_plans_listed`,
 `write_sandbox`'s unit test (a restricted thread, where the kernel has
 Landlock).
+
+## 2026-12-22: The code audit
+D179. Read-only reviews (security, correctness, performance), each
+finding checked against the code before it was fixed.
+- `NewCommand::updates_scheduled_task`, stored by `push`: refreshes of
+  a few items no longer put off the library's refresh.

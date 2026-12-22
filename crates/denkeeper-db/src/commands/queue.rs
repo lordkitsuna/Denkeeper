@@ -68,7 +68,7 @@ pub async fn push_in(
             new.flags.is_exclusive,
             new.flags.is_long_running,
             new.send_updates_to_client,
-            new.update_scheduled_task,
+            new.updates_scheduled_task(),
             new.client_user_agent,
             new.max_attempts,
             new.suppress_messages,

@@ -162,6 +162,48 @@ pub struct NewCommand {
     pub suppress_messages: bool,
 }
 
+impl NewCommand {
+    /// Whether finishing it should update its scheduled task: not when
+    /// it was asked for a few items only, so refreshing one series
+    /// doesn't put off the library's refresh. Upstream's
+    /// `UpdateScheduledTask` overrides (Sonarr's `RefreshSeriesCommand`,
+    /// Radarr's `RefreshMovieCommand` and `RefreshCollectionsCommand`,
+    /// Lidarr's `RefreshArtistCommand` and `RefreshAlbumCommand`, the
+    /// three's `ImportListSyncCommand` and `BackupCommand`).
+    #[must_use]
+    pub fn updates_scheduled_task(&self) -> bool {
+        if !self.update_scheduled_task {
+            return false;
+        }
+        let names = |keys: &[&str]| keys.iter().any(|key| names_items(&self.body, key));
+        match self.name.as_str() {
+            "RefreshSeries" => !names(&["seriesIds", "seriesId"]),
+            "RefreshMovie" => !names(&["movieIds", "movieId"]),
+            "RefreshArtist" => !names(&["artistIds", "artistId"]),
+            "RefreshAlbum" => !names(&["albumId", "albumIds"]),
+            "RefreshCollections" => !names(&["collectionIds"]),
+            "ImportListSync" => !names(&["definitionId"]),
+            "Backup" => self.trigger == Trigger::Scheduled,
+            _ => true,
+        }
+    }
+}
+
+/// Whether `body` has `key` (any case) naming something: a non-empty
+/// list or any value but null.
+fn names_items(body: &Value, key: &str) -> bool {
+    body.as_object().is_some_and(|fields| {
+        fields
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(key))
+            .any(|(_, value)| match value {
+                Value::Null => false,
+                Value::Array(items) => !items.is_empty(),
+                _ => true,
+            })
+    })
+}
+
 /// Result of [`push`](crate::commands::push).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pushed {
@@ -196,6 +238,82 @@ pub enum Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_whole_library_runs_update_their_scheduled_task() {
+        let new = |name: &str, body: Value, trigger: Trigger| NewCommand {
+            name: name.to_owned(),
+            body,
+            priority: Priority::Normal,
+            trigger,
+            flags: CommandFlags::default(),
+            send_updates_to_client: false,
+            update_scheduled_task: true,
+            client_user_agent: None,
+            max_attempts: 3,
+            suppress_messages: false,
+        };
+        let manual = Trigger::Manual;
+        assert!(new("RefreshSeries", serde_json::json!({}), manual).updates_scheduled_task());
+        assert!(
+            new(
+                "RefreshSeries",
+                serde_json::json!({"seriesIds": []}),
+                manual
+            )
+            .updates_scheduled_task()
+        );
+        assert!(
+            !new(
+                "RefreshSeries",
+                serde_json::json!({"seriesIds": [3], "isNewSeries": true}),
+                manual
+            )
+            .updates_scheduled_task()
+        );
+        assert!(
+            !new("RefreshSeries", serde_json::json!({"SeriesId": 3}), manual)
+                .updates_scheduled_task()
+        );
+        assert!(
+            !new("RefreshMovie", serde_json::json!({"movieIds": [1]}), manual)
+                .updates_scheduled_task()
+        );
+        assert!(
+            !new(
+                "RefreshArtist",
+                serde_json::json!({"artistIds": [1]}),
+                manual
+            )
+            .updates_scheduled_task()
+        );
+        assert!(
+            !new("RefreshAlbum", serde_json::json!({"albumId": 1}), manual)
+                .updates_scheduled_task()
+        );
+        assert!(
+            !new(
+                "RefreshCollections",
+                serde_json::json!({"collectionIds": [1]}),
+                manual
+            )
+            .updates_scheduled_task()
+        );
+        assert!(
+            !new(
+                "ImportListSync",
+                serde_json::json!({"definitionId": 2}),
+                manual
+            )
+            .updates_scheduled_task()
+        );
+        assert!(!new("Backup", serde_json::json!({}), manual).updates_scheduled_task());
+        assert!(new("Backup", serde_json::json!({}), Trigger::Scheduled).updates_scheduled_task());
+        assert!(new("RssSync", serde_json::json!({}), manual).updates_scheduled_task());
+        let mut off = new("RssSync", serde_json::json!({}), manual);
+        off.update_scheduled_task = false;
+        assert!(!off.updates_scheduled_task());
+    }
 
     #[test]
     fn enums_serialize_as_api_v5_strings() {
