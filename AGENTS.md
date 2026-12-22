@@ -250,14 +250,17 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     state, run on each `GET /api/v5/health` (D36); per library, with
     Radarr's own for `GET /api/v3/health` (D168) and Lidarr's for
     `GET /api/v1/health` (D177).
-  - `src/import/`: `media_files.rs` (video and audio files of a folder, samples),
+  - `src/import/`: `media_files.rs` (video and audio files of a folder, samples;
+    a download's without its links, D181),
     `scene_name.rs` (upstream's scene name; D43), `series_folder.rs`
     (`MoveSeries`, `MoveMovie` and `MoveArtist`, D49, D145, D177;
-    deleting a deleted series', movie's or artist's folder), `recycle_bin.rs` (the recycle bin and
+    deleting a deleted series', movie's or artist's folder; `move_refused`
+    keeps moves out of other folders, D181), `recycle_bin.rs` (the recycle bin and
     `CleanUpRecycleBin`; D54), `rename.rs` (rename
     previews and the rename commands; D44), `import_decision.rs` (upstream's import
     specifications per file), `transfer.rs` (hardlink or copy, move, via a
-    `.partial~` name, named before the import's record commits; D180), `import_download.rs` (importing `importPending`
+    `.partial~` name, named before the import's record commits; D180;
+    a replaced file `SetAside` and recycled after the commit, D181), `import_download.rs` (importing `importPending`
     downloads with `download_files` outcomes, named by the naming
     settings; D8, D28, D43), `manual_import.rs` (manual import's listing,
     reprocessing, the `ManualImport` and `DownloadedEpisodesScan`
@@ -750,7 +753,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
   - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.
-  - `src/commands/worker.rs`: the `Worker` loop.
+  - `src/commands/worker.rs`: the `Worker` loop; `DISK_ACCESS`, held by
+    disk commands, the poll's imports and the rescans (D181).
   - `src/commands/scheduled_task.rs`: scheduled task rows and claiming due ones.
   - `src/downloads/`: download client rows (one copy per library, linked;
     D130) and tracked downloads (one poll per
@@ -778,6 +782,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
 - `tools/compare/`: timing and memory scripts against upstream Sonarr
   (`docs/upstream-comparison.md`).
 - `.sqlx/`: offline query data for the sqlx macros; regenerate, never hand-edit.
+- `docs/install.md` (installing, upgrading, backups) and `docs/usage.md`
+  (using it: libraries, imports, dry run mode, sign-in, other programs).
 - `docs/config.example.toml`, `docs/nginx.example.conf`,
   `docs/denkeeper.example.service`: deployment examples.
 - `docs/DECISIONS.md`: architecture decisions and lasting gotchas.

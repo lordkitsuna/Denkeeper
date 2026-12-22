@@ -1,0 +1,162 @@
+# Using Denkeeper
+
+Denkeeper keeps three libraries side by side: **Series** (as Sonarr),
+**Movies** (as Radarr) and **Music** (as Lidarr). Each has its own root
+folders, quality and metadata profiles, custom formats, naming and import
+lists; indexers, download clients and connections are shared, with a
+checkbox per library. Installing it: [install.md](install.md).
+
+## First steps
+
+1. **Root folders.** Settings > Media Management (series),
+   Settings > Movies, Settings > Music: the folders the library lives in.
+   Denkeeper's user must be able to write them. Each library's folders
+   are its own: a series, movie or artist can't be moved into another
+   library's folders, and the recycle bin (Settings > Media Management)
+   can't be a library folder or hold one.
+2. **Quality.** Settings > Profiles (and the Movies and Music pages'
+   Profiles) hold the quality profiles; the defaults are upstream's.
+   Custom formats and scores, delay profiles and release profiles are next
+   to them.
+3. **Indexers.** Settings > Indexers: Newznab and Torznab. Tick the
+   libraries each one serves.
+4. **Download clients.** Settings > Download Clients: qBittorrent,
+   Transmission, Deluge, rTorrent, SABnzbd, NZBGet and the torrent and
+   usenet blackholes. Tick the libraries each serves; give each library its
+   own category so finished downloads are imported into the right one. If
+   the client sees the files under another path than Denkeeper (a
+   container, another machine), add a remote path mapping.
+5. **Add something.** Series > Add New, Movies > Add New, Music > Add New
+   search TMDB (series, movies) and MusicBrainz (artists, albums). Existing
+   folders: Series > Library Import, or the Manual Import pages.
+
+From then on Denkeeper refreshes metadata, watches the indexers' RSS
+feeds (every 15 minutes), searches for what's missing when asked, sends
+releases to the download clients, polls them every minute and imports
+finished downloads, renaming them by the naming settings.
+
+## Importing from Sonarr, Radarr and Lidarr
+
+Settings > Import from Sonarr (`/settings/import`), Settings > Movies >
+Import from Radarr, Settings > Music > Import from Lidarr read the old
+program's database (`sonarr.db`, `radarr.db`, `lidarr.db`) and bring over
+the library, its files, tags, root folders, profiles, custom formats,
+indexers, download clients, connections, import lists and more. The old
+database is only read, never changed. Each page can first report what
+would be created, updated or skipped without changing anything (its dry
+run, unrelated to dry run mode below); import once that looks right.
+
+The same from a shell, for a large library:
+
+```sh
+denkeeper --config /etc/denkeeper/config.toml --import-sonarr /path/to/sonarr.db --dry-run
+denkeeper --config /etc/denkeeper/config.toml --import-sonarr /path/to/sonarr.db
+```
+
+(`--import-radarr`, `--import-lidarr` likewise.) The imports need the
+`sqlite3` program; series and movies need a TMDB key, since every item is
+fetched again from TMDB (and artists from MusicBrainz). Stop the old
+program first, or copy its database, so it isn't written while read.
+
+Turn on [dry run mode](#dry-run-mode) before the first import to see what
+Denkeeper would then do with your files before it does any of it.
+
+## Dry run mode
+
+Settings > General > Dry Run. Turning it on restarts Denkeeper so that it
+**can't change anything on disk**, and records instead what it would have
+done: imports, renames, moves, deletions, grabs sent to download clients,
+removals from them, tag and metadata writes, backups. System > Dry Run
+lists the plans; every page shows a banner while it's on. Its own
+database (the library, settings) still changes normally, so you can add
+libraries and edit settings and see what follows.
+
+Nothing is lost by it: downloads stay in the client and pending, held
+releases stay held, and turning the mode off (the same switch; another
+restart) lets everything go ahead.
+
+How it holds: a supervisor process starts the real server as a child
+restricted by **Landlock**, the kernel's sandbox, which then refuses
+making, changing or deleting files anywhere but the log folder. Denkeeper
+also checks every write itself, so the mode holds without Landlock too;
+System > Dry Run says which applies:
+
+- **Full:** Linux 6.2 or newer with Landlock enabled (most distribution
+  kernels; check `cat /sys/kernel/security/lsm` lists `landlock`).
+- **Partial:** Linux 5.13 to 6.1: Landlock without some rules (truncating
+  files), Denkeeper's own checks cover the rest.
+- **Unavailable:** no Landlock; only Denkeeper's own checks.
+
+## The web UI
+
+- **Series, Movies, Music:** the libraries, each with its index, details
+  pages, editing, Add New and Manual Import; Movies also has Collections
+  and Discover.
+- **Calendar:** episodes, movies and albums by date; an iCal feed per
+  library for calendar programs (`/feed/v5/calendar/sonarr.ics`,
+  `/feed/v3/calendar/radarr.ics`, `/feed/v1/calendar/lidarr.ics`, with
+  `?apikey=`).
+- **Activity:** the queue (with removal, blocklisting, manual import of
+  blocked downloads), history, the blocklist, and Cleanup, which lists
+  every library's finished downloads Denkeeper is done with (superseded,
+  removed from the library, never imported, not grabbed by Denkeeper)
+  and leftovers in the download folders, for you to pick and remove.
+  Anything with a file hardlinked into the library stays off it.
+- **Wanted:** missing and cutoff-unmet items, searched from there.
+- **Settings:** as above; Settings > General holds sign-in, the account,
+  the API key, the proxy, backups and dry run mode; Settings > UI the
+  theme.
+- **System:** status and health, scheduled tasks, backups, events, dry
+  run's plans, log files.
+
+## Signing in
+
+Settings > General > Security:
+
+- **Forms** (the default): the sign-in page. Five failed attempts from
+  one address (an IPv6 /64) lock it out for five minutes.
+- **Disabled for local addresses:** private-network addresses skip the
+  form, but only when they ask for Denkeeper by an IP address, by
+  `localhost` or by a name listed in `allowed_hosts` in the config (this
+  stops DNS rebinding). Add the LAN names you use, such as
+  `allowed_hosts = ["denkeeper.lan"]`.
+- **External:** a proxy in front (Authelia, Authentik, oauth2-proxy) does
+  the signing in. Requests through the Unix socket are let in this way.
+  So are requests from loopback or `trusted_networks` over TCP, but only
+  when every host name they carry (`Host`, `X-Forwarded-Host`) is an IP
+  address, `localhost` or listed in `allowed_hosts`: add the name the
+  proxy serves Denkeeper under. Anything else, and anything reaching
+  Denkeeper's port directly, gets the form.
+
+## Other programs
+
+Programs that talk to Sonarr, Radarr or Lidarr can talk to Denkeeper with
+its API key (`X-Api-Key` header or `?apikey=`):
+
+- Sonarr's **API v5** at `/api/v5` (Denkeeper doesn't serve Sonarr's v3,
+  so a program that only speaks Sonarr v3 won't work);
+- Radarr's **API v3** at `/api/v3`;
+- Lidarr's **API v1** at `/api/v1`.
+
+All three share one API key and one library database. With `url_base`
+set, the paths start with it.
+
+## Logs and troubleshooting
+
+- Log files: the `[log] directory`, one file a day, older days packed into
+  `archive.log.zst` (`zstdcat` reads it); also System > Log Files and
+  System > Events. `level = "debug"` or `RUST_LOG` for more.
+- System > Status shows health problems: unreachable clients and
+  indexers, missing root folders, failed backups or restores.
+- `GET /ping` answers without the API key: for monitoring.
+- Forgot the password: `denkeeper --reset-password`.
+- A download that won't import: the queue says why. Symbolic links inside
+  a download are left out of its import (one could point anywhere);
+  Manual Import and library scans still follow them. A download whose
+  import hit a database error shows "Import failed" and is tried again
+  at the next poll.
+- Writing tags into music files (Settings > Music) writes a copy and puts
+  it in place of the file: a track hardlinked to a download stops sharing
+  it, so the copy the client seeds is never changed.
+- "Database not reachable" at start: Denkeeper keeps retrying; check
+  `DENKEEPER_DATABASE_URL` and that the server is PostgreSQL 19 or newer.

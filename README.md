@@ -6,7 +6,14 @@ its look. Formerly called sonarr-rs. It uses PostgreSQL 19, keeps download and j
 survives restarts, renders its web UI on the server, and is meant to run behind
 nginx on a Unix socket.
 
-Early development: nothing usable yet. See `PLAN.md` and `PROGRESS.md`.
+Besides Sonarr's API v5 it serves Radarr's API v3 (movies) and Lidarr's
+API v1 (music), each library with its own pages.
+
+- Installing: [docs/install.md](docs/install.md)
+- Using it: [docs/usage.md](docs/usage.md)
+- Configuration: [docs/config.example.toml](docs/config.example.toml)
+
+Progress and plans: `PROGRESS.md`, `PLAN.md`.
 
 Not affiliated with the Sonarr project.
 

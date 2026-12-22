@@ -5816,3 +5816,11 @@ by performance, after D179 and D180. What it found and what changed:
   "Write Metadata to Audio Files" section now (Tag Audio Files with
   Metadata, Embed Cover Art, Scrub Existing Tags), saved through that
   route with the metadata source left as it is.
+- **The guides.** `docs/install.md` (requirements, building, the
+  database, the service, nginx, first start, upgrading, backups) and
+  `docs/usage.md` (the three libraries, importing from Sonarr, Radarr
+  and Lidarr, dry run mode, the pages, sign-in, the other programs'
+  APIs, troubleshooting) are for people running Denkeeper, linked from
+  the README; the developer documents stay as they are. They say only
+  what the code does now: a behaviour change updates them in the same
+  commit.
