@@ -3261,3 +3261,5 @@ D180. The findings D179 left, fixed one commit each.
 - `server.allowed_hosts`, `UiState::allowed_hosts`,
   `ui_access::host_allowed`; `ui`'s local-address test checks a
   rebound name.
+- `ui_access::same_authority` and `port_of`; the nginx example's
+  `X-Forwarded-Host $http_host`. The audit's leftovers are done.

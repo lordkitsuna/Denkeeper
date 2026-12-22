@@ -5592,3 +5592,12 @@ to be fixed too. Each is its own commit; what each settles:
   IP address, `localhost` or a name in `server.allowed_hosts`
   (`DENKEEPER_ALLOWED_HOSTS`); others get the form. A LAN name needs
   listing once.
+- **The cross-site check compares ports when it can.** It compared host
+  names only, because nginx's `$host` drops the port, so a page of
+  another app on the same name and a different port could submit the
+  UI's forms with the session (`SameSite=Lax` sends the cookie across
+  ports). When the host Denkeeper sees carries a port (a direct
+  connection's `Host`, or `X-Forwarded-Host $http_host`, now in the
+  nginx example) the `Origin`'s port, explicit or its scheme's default,
+  must match; without one, names alone are compared as before, so an
+  existing nginx setup keeps working.

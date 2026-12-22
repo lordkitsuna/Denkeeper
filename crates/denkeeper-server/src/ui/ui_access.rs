@@ -221,15 +221,44 @@ pub async fn same_origin(request: Request, next: Next) -> Response {
         .or_else(|| headers.get(header::REFERER))
         .and_then(|value| value.to_str().ok());
     let allowed = match (source, host) {
-        // Host names only: nginx's `$host` drops the port the browser used.
-        (Some(source), Some(host)) => authority(source)
-            .is_some_and(|authority| host_name(authority).eq_ignore_ascii_case(host_name(&host))),
+        (Some(source), Some(host)) => same_authority(source, &host),
         _ => false,
     };
     if !allowed {
         return (StatusCode::FORBIDDEN, "Cross-site request refused").into_response();
     }
     next.run(request).await
+}
+
+/// Whether the `Origin` or `Referer` URL `source` names `host`: the same
+/// name, and the same port when `host` says which. Behind nginx `$host`
+/// drops the port, so then names alone are compared; a `Host` (or
+/// `X-Forwarded-Host $http_host`) with the port refuses another port's
+/// pages on the same name.
+fn same_authority(source: &str, host: &str) -> bool {
+    let Some(authority) = authority(source) else {
+        return false;
+    };
+    if !host_name(authority).eq_ignore_ascii_case(host_name(host)) {
+        return false;
+    }
+    match port_of(host) {
+        None => true,
+        Some(port) => {
+            let default = match source.split_once("://").map(|(scheme, _)| scheme) {
+                Some(scheme) if scheme.eq_ignore_ascii_case("https") => Some(443),
+                Some(scheme) if scheme.eq_ignore_ascii_case("http") => Some(80),
+                _ => None,
+            };
+            port_of(authority).or(default) == Some(port)
+        }
+    }
+}
+
+/// The port of `host[:port]`, if it has one.
+fn port_of(authority: &str) -> Option<u16> {
+    let rest = &authority[host_name(authority).len()..];
+    rest.strip_prefix(':')?.parse().ok()
 }
 
 /// `host[:port]` of an absolute URL.
@@ -414,6 +443,31 @@ mod tests {
         assert_eq!(authority("null"), None);
         assert_eq!(host_name("sonarr.example:8443"), "sonarr.example");
         assert_eq!(host_name("[::1]:8989"), "[::1]");
+        assert!(same_authority(
+            "http://sonarr.example:8443/x",
+            "sonarr.example"
+        ));
+        assert!(same_authority(
+            "http://sonarr.example:8989/x",
+            "Sonarr.Example:8989"
+        ));
+        assert!(same_authority(
+            "https://sonarr.example/x",
+            "sonarr.example:443"
+        ));
+        assert!(same_authority("http://[::1]:8989/", "[::1]:8989"));
+        assert!(
+            !same_authority("http://sonarr.example:8080/x", "sonarr.example:8989"),
+            "another port's page"
+        );
+        assert!(!same_authority(
+            "http://sonarr.example/x",
+            "sonarr.example:8989"
+        ));
+        assert!(!same_authority(
+            "http://other.example:8989/",
+            "sonarr.example:8989"
+        ));
         assert_eq!(percent_encode("/series?a=b c"), "/series%3Fa%3Db%20c");
     }
 }
