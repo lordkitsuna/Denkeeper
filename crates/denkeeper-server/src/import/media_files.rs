@@ -158,6 +158,20 @@ fn list_files_where(root: &Path, keep: fn(&Path) -> bool) -> io::Result<Vec<Foun
 /// # Errors
 /// `root` can't be read.
 pub fn list_other_files(root: &Path) -> io::Result<Vec<String>> {
+    list_relative_files_except(root, is_video)
+}
+
+/// The files under the artist folder that aren't audio, as
+/// [`list_other_files`] (Lidarr's `GetNonAudioFiles` with `FilterPaths`).
+/// Blocking.
+///
+/// # Errors
+/// `root` can't be read.
+pub fn list_non_audio_files(root: &Path) -> io::Result<Vec<String>> {
+    list_relative_files_except(root, is_audio)
+}
+
+fn list_relative_files_except(root: &Path, skip: fn(&Path) -> bool) -> io::Result<Vec<String>> {
     let mut files = Vec::new();
     let mut folders = vec![(root.to_path_buf(), String::new())];
     while let Some((folder, prefix)) = folders.pop() {
@@ -174,7 +188,7 @@ pub fn list_other_files(root: &Path) -> io::Result<Vec<String>> {
                 if !excluded_folder(&name) {
                     folders.push((entry.path(), relative));
                 }
-            } else if kind.is_file() && !excluded_file(&name) && !is_video(&entry.path()) {
+            } else if kind.is_file() && !excluded_file(&name) && !skip(&entry.path()) {
                 files.push(relative);
             }
         }

@@ -4954,4 +4954,22 @@ owner's choices:
   with the album's files kept (`replaceExistingFiles` off): a new file
   replaces only the files holding its own tracks. The album's library
   files aren't listed.
+- **Music extras (19h8a)**: Lidarr's lyric and other extra files in
+  one table, `music_extra_files` (paths relative to the artist's
+  folder; the record goes with its track file, album or artist). With
+  the shared "import extra files" setting, a track's extras come from
+  its source folder as Lidarr's `ImportExtraFiles` picks them (name
+  starting with the audio's, a wanted extension, one `.nfo`), named
+  after the track file; lyrics are `.lrc`, `.txt`, `.utf`, `.utf8`,
+  `.utf-8`. Deleted, replaced or vanished track files take their extras
+  to the recycle bin (`record_deleted` returns them for after the
+  commit); an album deleted with its files too. A rename moves every
+  extra of the artist after its file (`.1`, `.2` for lyrics sharing an
+  extension), before the empty folders go rather than after as in
+  Lidarr, so the folders extras leave go too; a taken name is left,
+  logged. A scan forgets the extras no longer on disk; it finds no new
+  ones, as Lidarr's lyric and other importers never do (`Augment`
+  leaves their tracks empty). Unlike Lidarr, a file already in the
+  library recorded again (its release changed) keeps its extras: Lidarr
+  recycles them with the old record (`ManualOverride`).
 

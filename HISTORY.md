@@ -2840,3 +2840,15 @@ queuing `ManualImport`); the Music sidebar's Manual Import. Tests: rows
 read back by index; the ui suite's music test lists a folder's files
 matched to the album's tracks, refuses an unchecked album change and
 queues the import.
+
+## 2026-12-22: 19h8a, music extra files
+D177. Migration 90 `music_extra_files`; `denkeeper-db`'s
+`music/music_extra_file.rs`; `music_import/music_extras.rs` (Lidarr's
+`ExtraService.ImportExtraFiles`, `LyricService`, `OtherExtraService`,
+the existing importers' clean step). Hooks: imports (new extras, the
+replaced files' recycled, a re-recorded file's kept), track file
+deletion and the scan's missing files (`record_deleted` returns the
+extras), album deletion with files, renames, the disk scan. Tests: the
+pick and the rename plan; the api_v1 music import test brings extras in
+with `DownloadedAlbumsScan`, moves them with `RenameArtist`, and a scan
+recycles a vanished track's extra and forgets one removed by hand.

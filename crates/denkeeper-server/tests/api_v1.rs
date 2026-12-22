@@ -4825,6 +4825,22 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
     let scanned = outside.path().join("Made Up Band - Second (2005) [FLAC]");
     std::fs::create_dir_all(&scanned).unwrap();
     std::fs::write(scanned.join("info.txt"), b"notes").unwrap();
+    // Extras named after a track come with it when the settings ask.
+    let mut settings = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    settings["importExtraFiles"] = json!(true);
+    settings["extraFileExtensions"] = json!("lrc, .srt");
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v5/settings/mediamanagement/1",
+        Some(settings),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    std::fs::write(scanned.join("01 One.lrc"), b"[00:01.00]la").unwrap();
+    std::fs::write(scanned.join("02 Two.srt"), b"1").unwrap();
     for (title, number) in [("One", 1), ("Two", 2)] {
         tagged_flac(
             &scanned.join(format!("0{number} {title}.flac")),
@@ -4846,6 +4862,38 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
             .is_file()
     );
     assert!(!scanned.exists(), "moved, the folder deleted");
+    let extras = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, String, bool)>(
+                "SELECT kind, relative_path, track_file_id IS NOT NULL FROM music_extra_files
+                 ORDER BY relative_path",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(
+        extras().await,
+        [
+            (
+                "lyric".to_owned(),
+                "Second (2005)/Made Up Band - Second - 01 - One.lrc".to_owned(),
+                true
+            ),
+            (
+                "other".to_owned(),
+                "Second (2005)/Made Up Band - Second - 02 - Two.srt".to_owned(),
+                true
+            ),
+        ]
+    );
+    assert!(
+        artist_path
+            .join("Second (2005)/Made Up Band - Second - 01 - One.lrc")
+            .is_file()
+    );
     let nobody = outside.path().join("Nobody Here - Nothing (2010) [FLAC]");
     std::fs::create_dir_all(&nobody).unwrap();
     tagged_flac(
@@ -5099,6 +5147,17 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         Some("2 track files renamed for Made Up Band")
     );
     assert!(artist_path.join("Second (2005)/02 Two.flac").is_file());
+    // The extras follow their files' new names.
+    assert!(artist_path.join("Second (2005)/01 One.lrc").is_file());
+    assert!(artist_path.join("Second (2005)/02 Two.srt").is_file());
+    assert_eq!(
+        extras()
+            .await
+            .into_iter()
+            .map(|(_, path, _)| path)
+            .collect::<Vec<_>>(),
+        ["Second (2005)/01 One.lrc", "Second (2005)/02 Two.srt"]
+    );
     let left = send(
         &app,
         "GET",
@@ -5133,6 +5192,7 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         2,
     );
     std::fs::remove_file(artist_path.join("Second (2005)/02 Two.flac")).unwrap();
+    std::fs::remove_file(artist_path.join("Second (2005)/01 One.lrc")).unwrap();
     std::fs::write(artist_path.join("Stray.mp3"), b"not really audio").unwrap();
     std::fs::create_dir_all(artist_path.join(".hidden")).unwrap();
     tagged_flac(
@@ -5185,6 +5245,10 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(missing, ["MissingFromDisk"]);
+    // The missing file's extra goes with it (no recycle bin: deleted);
+    // the extra gone from disk is forgotten.
+    assert!(!artist_path.join("Second (2005)/02 Two.srt").exists());
+    assert_eq!(extras().await, []);
     let again = registry
         .get("RescanFolders")
         .unwrap()

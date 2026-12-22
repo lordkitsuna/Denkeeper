@@ -183,7 +183,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `RenameFiles` with an `artistId`, `RenameArtist`),
     `music_disk_scan.rs` (Lidarr's `DiskScanService`: `RescanFolders`),
     `music_manual_import.rs` (Lidarr's manual import: listing,
-    reprocessing, `ManualImport` with an artist).
+    reprocessing, `ManualImport` with an artist), `music_extras.rs`
+    (Lidarr's lyric and other extra files: imported with a track,
+    moved on renames, recycled with it, forgotten by scans).
   - `src/music_search/`: Lidarr's release decisions (D177):
     `music_specs.rs` (its specifications over an artist and albums),
     `music_decision.rs` (a release's decision, `DownloadDecisionComparer`),
@@ -666,6 +668,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `track_file.rs` (track files and the tracks they hold),
     `music_candidates.rs` (library releases as identification reads
     them, an album's import facts, a release's naming inputs),
+    `music_extra_file.rs` (track files' lyric and other extra files),
     `music_naming.rs` (Lidarr's naming
     settings row).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.

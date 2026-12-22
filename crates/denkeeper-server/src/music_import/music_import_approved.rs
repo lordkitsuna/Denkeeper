@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use chrono::{NaiveTime, Utc};
 use denkeeper_api::MediaManagementSettingsResource;
 use denkeeper_db::music::{
-    self, AlbumImportFacts, NewMusicHistory, NewTrackFile, ReleaseNaming, TrackFileRow,
-    TrackFileSelection,
+    self, AlbumImportFacts, MusicExtraFile, NewMusicHistory, NewTrackFile, ReleaseNaming,
+    TrackFileRow, TrackFileSelection,
 };
 use denkeeper_db::sqlx::{self, Acquire, PgPool};
 use denkeeper_organizer::track_file_name_builder::MusicNamingConfig;
@@ -26,6 +26,9 @@ use serde_json::{Map, Value};
 use crate::import::file_attributes::{after_placing, missing_folders};
 use crate::import::recycle_bin::recycle_file;
 use crate::import::transfer::{self, Mode};
+use crate::music_import::music_extras::{
+    TrackExtrasSource, import_track_extras, recycle_extras_of_deleted, recycle_music_extras,
+};
 use crate::music_import::music_import_decision::MusicImportDecision;
 use crate::music_import::track_file_deletion::record_deleted;
 use crate::music_import::track_naming::{TrackNaming, track_file_path};
@@ -305,8 +308,15 @@ async fn import_one(
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
         let previous = music::track_file_at(&mut transaction, &file.path).await?;
+        // The file stays where it is, so its extras stay with it (Lidarr
+        // recycles them with the old record).
+        let extras = match previous {
+            Some(previous) => music::detach_music_extra_files(&mut transaction, previous).await?,
+            None => Vec::new(),
+        };
         music::delete_track_files(&mut transaction, &Vec::from_iter(previous)).await?;
         let id = record.insert(&mut transaction).await?;
+        music::attach_music_extra_files(&mut transaction, &extras, id).await?;
         transaction.commit().await?;
         return Ok(Ok(id));
     }
@@ -396,8 +406,8 @@ async fn import_one(
         &file.path,
     ));
     let recorded = record_import(pool, context, decision, &record, &old_files).await;
-    let file_id = match recorded {
-        Ok(id) => id,
+    let (file_id, old_extras) = match recorded {
+        Ok(recorded) => recorded,
         Err(error) => {
             transfer::abandon(&temporary);
             return Err(error);
@@ -411,13 +421,14 @@ async fn import_one(
         .collect();
     let mode = context.options.mode;
     let finished = {
-        let destination = destination.clone();
+        let (destination, source) = (destination.clone(), source.clone());
         tokio::task::spawn_blocking(move || {
             transfer::finish(&temporary, &destination, &source, mode).map_err(|error| {
                 format!("{} -> {}: {error}", temporary.display(), destination.display())
             })?;
             // Replaced files go to the recycle bin when there is one,
-            // under their folder relative to the root.
+            // under their folder relative to the root, with their extras.
+            recycle_music_extras(&bin, &old_extras);
             for old in old_paths.into_iter().filter(|old| old.is_file()) {
                 let folder = old.parent().unwrap_or(Path::new(""));
                 let subfolder = folder
@@ -442,10 +453,25 @@ async fn import_one(
             .release_date
             .map(|date| date.and_time(NaiveTime::MIN).and_utc());
         let settings = context.settings.clone();
+        let placed = destination.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            after_placing(&settings, &destination, release_date, &made_folders);
+            after_placing(&settings, &placed, release_date, &made_folders);
         })
         .await;
+        if let Some(artist_id) = decision.artist_id {
+            let extras = TrackExtrasSource {
+                artist_id,
+                artist_path: artist_path.clone(),
+                album_id: record.album_id,
+                track_file_id: file_id,
+                track_file_path: destination,
+                source,
+                read_only: mode != Mode::Move,
+            };
+            if let Err(error) = import_track_extras(pool, context.settings, extras).await {
+                tracing::warn!(%error, "extra files of an imported track not recorded");
+            }
+        }
     }
     Ok(Ok(file_id))
 }
@@ -496,18 +522,20 @@ fn as_row(record: &NewTrackFile, scene_name: Option<String>) -> TrackFileRow {
 
 /// In one transaction: the replaced files' records go with Lidarr's
 /// `trackFileDeleted` history (reason `Upgrade`), the new one is recorded
-/// with its `trackFileImported` history per track.
+/// with its `trackFileImported` history per track. The new record's id
+/// and the replaced files' extras, to recycle.
 async fn record_import(
     pool: &PgPool,
     context: &Context<'_>,
     decision: &MusicImportDecision,
     record: &NewTrackFile,
     old_files: &[TrackFileRow],
-) -> Result<i32, sqlx::Error> {
+) -> Result<(i32, Vec<MusicExtraFile>), sqlx::Error> {
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
+    let mut old_extras = Vec::new();
     for old in old_files {
-        record_deleted(&mut transaction, old, "Upgrade").await?;
+        old_extras.extend(record_deleted(&mut transaction, old, "Upgrade").await?);
     }
     let file_id = record.insert(&mut transaction).await?;
     if let Some(artist_id) = decision.artist_id {
@@ -560,7 +588,7 @@ async fn record_import(
         }
     }
     transaction.commit().await?;
-    Ok(file_id)
+    Ok((file_id, old_extras))
 }
 
 /// The indexer flags the download's latest grab recorded.
@@ -612,8 +640,9 @@ async fn remove_existing_files(
         .await;
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
-        record_deleted(&mut transaction, &file, "Upgrade").await?;
+        let extras = record_deleted(&mut transaction, &file, "Upgrade").await?;
         transaction.commit().await?;
+        recycle_extras_of_deleted(&settings.recycle_bin, extras).await;
     }
     Ok(())
 }

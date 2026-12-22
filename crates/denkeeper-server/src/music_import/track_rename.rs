@@ -228,6 +228,10 @@ pub async fn rename_track_files(
         renamed += 1;
     }
     if renamed > 0 {
+        // Lidarr's `ArtistRenamedEvent`: the extras follow their files
+        // (before the empty folders go, so those they leave go too).
+        crate::music_import::music_extras::move_extras_after_rename(pool, artist_id, &artist_path)
+            .await?;
         let folder = artist_path.clone();
         let _ = tokio::task::spawn_blocking(move || remove_empty_subfolders(&folder)).await;
     }

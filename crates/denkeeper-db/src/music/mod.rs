@@ -1,13 +1,15 @@
 //! The music library (D177): Lidarr's quality definitions, quality
 //! profiles, metadata profiles, delay and release profiles; artists,
 //! albums, releases and tracks; what matching and decisions read of them;
-//! downloads' history, blocklist and pending releases.
+//! downloads' history, blocklist and pending releases; track files and
+//! their extra files.
 
 mod music_album;
 mod music_artist;
 mod music_blocklist;
 mod music_candidates;
 mod music_delay_profile;
+mod music_extra_file;
 mod music_history;
 mod music_match_data;
 mod music_naming;
@@ -42,6 +44,10 @@ pub use music_candidates::{
 pub use music_delay_profile::{
     delete_music_delay_profile, insert_music_delay_profile, music_delay_profile,
     music_delay_profiles, reorder_music_delay_profiles, update_music_delay_profile,
+};
+pub use music_extra_file::{
+    MusicExtraFile, NewMusicExtraFile, attach_music_extra_files, delete_music_extra_files,
+    detach_music_extra_files, move_music_extra_file, music_extra_files,
 };
 pub use music_history::{
     MusicHistoryFilter, MusicHistoryRow, MusicHistorySort, NewMusicHistory, album_history_of,

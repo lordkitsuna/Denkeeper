@@ -454,6 +454,19 @@ pub async fn delete(
             .map(|artist| artist.path),
         None => None,
     };
+    // With the files, their extras go to the recycle bin too (Lidarr's
+    // `TrackFileDeletedEvent` per file).
+    let extras = if delete_files {
+        let files: Vec<i32> =
+            music::track_files(&api.pool, &music::TrackFileSelection::Albums(vec![id]))
+                .await?
+                .into_iter()
+                .map(|file| file.id)
+                .collect();
+        music::music_extra_files(&api.pool, None, &files).await?
+    } else {
+        Vec::new()
+    };
     let Some(paths) = music::delete_album(&api.pool, id, delete_files).await? else {
         return Err(ApiError::NotFound);
     };
@@ -461,6 +474,7 @@ pub async fn delete(
     if let Some(artist_path) = artist_path.filter(|_| !paths.is_empty()) {
         let media = crate::media_settings::media_management(&api.pool).await?;
         let _ = tokio::task::spawn_blocking(move || {
+            crate::music_import::music_extras::recycle_music_extras(&media.recycle_bin, &extras);
             recycle_album_files(
                 &media.recycle_bin,
                 &paths,

@@ -17,6 +17,7 @@ use serde_json::json;
 
 use crate::import::transfer::Mode;
 use crate::music_import::identification::IdentificationConfig;
+use crate::music_import::music_extras::{forget_missing_extras, recycle_extras_of_deleted};
 use crate::music_import::music_import_approved::{ImportOptions, import_approved_tracks};
 use crate::music_import::music_import_decision::{
     MusicImportDecision, MusicImportRequest, music_import_decisions,
@@ -122,14 +123,25 @@ async fn clean(
 ) -> Result<usize, sqlx::Error> {
     let known = music::track_files(pool, &TrackFileSelection::UnderPath(base_path(folder))).await?;
     let mut removed = 0;
+    let mut bin = None;
     for file in known
         .iter()
         .filter(|file| !on_disk.contains(Path::new(&file.path)))
     {
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
-        record_deleted(&mut transaction, file, "MissingFromDisk").await?;
+        let extras = record_deleted(&mut transaction, file, "MissingFromDisk").await?;
         transaction.commit().await?;
+        if !extras.is_empty() {
+            if bin.is_none() {
+                bin = Some(
+                    crate::media_settings::media_management(pool)
+                        .await?
+                        .recycle_bin,
+                );
+            }
+            recycle_extras_of_deleted(bin.as_deref().unwrap_or_default(), extras).await;
+        }
         removed += 1;
     }
     Ok(removed)
@@ -291,6 +303,7 @@ pub async fn scan(
     transaction.commit().await?;
     for artist in &artists {
         tracing::info!(artist = %artist.name, "completed scanning disk");
+        forget_missing_extras(pool, artist.id, Path::new(&artist.path)).await?;
     }
     Ok(outcome)
 }

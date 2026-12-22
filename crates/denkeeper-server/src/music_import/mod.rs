@@ -1,10 +1,12 @@
 //! Importing tracks (19h; D177): reading audio tags, identifying files
-//! as library releases, judging them for import, importing them, deleting track files.
+//! as library releases, judging them for import, importing them with their extra files,
+//! deleting track files.
 
 pub mod audio_tag;
 pub mod downloaded_albums_scan;
 pub mod identification;
 pub mod music_disk_scan;
+pub(crate) mod music_extras;
 pub mod music_import_approved;
 pub mod music_import_decision;
 pub mod music_import_download;

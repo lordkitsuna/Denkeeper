@@ -5,12 +5,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use denkeeper_db::music::{self, ArtistView, NewMusicHistory, TrackFileRow};
+use denkeeper_db::music::{self, ArtistView, MusicExtraFile, NewMusicHistory, TrackFileRow};
 use denkeeper_db::sqlx::{self, Connection, PgConnection, PgPool};
 use serde_json::{Map, Value};
 
 use crate::import::file_attributes::remove_empty_subfolders;
 use crate::import::recycle_bin::recycle_file;
+use crate::music_import::music_extras::recycle_extras_of_deleted;
 use crate::music_search::music_grab::music_flag_names;
 
 /// Why files weren't deleted.
@@ -57,7 +58,8 @@ pub async fn delete_track_files(
                 Some(subfolder) => subfolder,
                 None => {
                     // The artist's folder is gone: only the record goes.
-                    forget(pool, file, "Manual").await?;
+                    let extras = forget(pool, file, "Manual").await?;
+                    recycle_extras_of_deleted(&media.recycle_bin, extras).await;
                     continue;
                 }
             },
@@ -82,7 +84,8 @@ pub async fn delete_track_files(
                 return Err(DeleteTrackFileError::Disk);
             }
         }
-        forget(pool, file, "Manual").await?;
+        let extras = forget(pool, file, "Manual").await?;
+        recycle_extras_of_deleted(&media.recycle_bin, extras).await;
         if let Some(artist) = artist.filter(|_| media.delete_empty_folders) {
             let artist_path = PathBuf::from(&artist.path);
             let album_folder = path.parent().map(Path::to_path_buf);
@@ -147,23 +150,25 @@ fn root_folder_problem(root: &Path) -> Option<&'static str> {
 
 /// The file's record goes, its tracks left without a file, with Lidarr's
 /// `trackFileDeleted` history for each of them, in one transaction;
-/// `reason` is its `DeleteMediaFileReason`.
+/// `reason` is its `DeleteMediaFileReason`. Its extras, to recycle.
 async fn forget(
     pool: &PgPool,
     file: &TrackFileRow,
     reason: &str,
-) -> Result<(), DeleteTrackFileError> {
+) -> Result<Vec<MusicExtraFile>, DeleteTrackFileError> {
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
-    record_deleted(&mut transaction, file, reason).await?;
+    let extras = record_deleted(&mut transaction, file, reason).await?;
     transaction.commit().await?;
-    Ok(())
+    Ok(extras)
 }
 
 /// The file's record goes, its tracks left without a file, with Lidarr's
 /// `trackFileDeleted` history for each of them, in the caller's
 /// transaction; `reason` is its `DeleteMediaFileReason`. Nothing when
-/// the record is already gone.
+/// the record is already gone. Its extras' records go with it; they are
+/// returned for the caller to recycle once committed (Lidarr's
+/// `ExtraFileService` on `TrackFileDeletedEvent`).
 ///
 /// # Errors
 /// The database's.
@@ -171,9 +176,10 @@ pub(crate) async fn record_deleted(
     connection: &mut PgConnection,
     file: &TrackFileRow,
     reason: &str,
-) -> Result<(), sqlx::Error> {
+) -> Result<Vec<MusicExtraFile>, sqlx::Error> {
+    let extras = music::music_extra_files(&mut *connection, None, &[file.id]).await?;
     if music::delete_track_files(&mut *connection, &[file.id]).await? == 0 {
-        return Ok(());
+        return Ok(Vec::new());
     }
     if let Some(artist_id) = file.artist_id {
         let mut data = Map::new();
@@ -205,7 +211,7 @@ pub(crate) async fn record_deleted(
             .await?;
         }
     }
-    Ok(())
+    Ok(extras)
 }
 
 /// Lidarr's "Delete Empty Folders" after files are deleted: an artist

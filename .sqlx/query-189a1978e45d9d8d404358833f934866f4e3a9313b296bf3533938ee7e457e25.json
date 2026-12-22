@@ -1,0 +1,113 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT e.id, e.artist_id, a.path AS artist_path, e.album_id, e.track_file_id, e.kind,\n                e.relative_path, e.extension\n         FROM music_extra_files e JOIN artists a ON a.id = e.artist_id\n         WHERE ($1::int4 IS NULL OR e.artist_id = $1)\n           AND ($1::int4 IS NOT NULL OR e.track_file_id = ANY($2))\n         ORDER BY e.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_extra_files",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "artist_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_extra_files",
+            "name": "artist_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "artist_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artists",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "album_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_extra_files",
+            "name": "album_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "track_file_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_extra_files",
+            "name": "track_file_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_extra_files",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "relative_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_extra_files",
+            "name": "relative_path"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "extension",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_extra_files",
+            "name": "extension"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "189a1978e45d9d8d404358833f934866f4e3a9313b296bf3533938ee7e457e25"
+}
