@@ -5135,11 +5135,13 @@ owner's choices:
   artists by name, through MusicBrainz), exclusions, the existing
   album's and artist's monitoring with their searches, new artists
   added with its add options (a list monitoring specific albums
-  monitors only the listed ones). Differences: an album listed for an
-  artist already in the library but left out by its metadata profile
-  isn't added (Lidarr adds it; Denkeeper keeps an artist's albums to
-  its profile), and a new artist's listed albums come with its first
-  refresh, so "Albums added" counts them. A MusicBrainz series is read
+  monitors only the listed ones). Listed albums are added as Lidarr's
+  `AddAlbums` adds them (19i10c): by hand, whatever the artist's
+  metadata profile, with `anyReleaseOk`, searched after the refresh
+  when the list searches and the artist was in the library, those
+  artists refreshed with `isNewArtist` (the new ones have their own
+  refresh); before 19i10c a library artist's album outside its profile
+  was skipped. A MusicBrainz series is read
   from MusicBrainz's `series` with its release groups, each album's
   artist then looked up (Lidarr's metadata server answers with both). A
   lookup that fails skips its item, where Lidarr's sync would stop.

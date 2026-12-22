@@ -14,7 +14,7 @@ use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_metadata::cover_art::CoverArtClient;
 use denkeeper_metadata::musicbrainz::mb_client::{MusicBrainzClient, MusicBrainzError};
 use denkeeper_metadata::{
-    AddedAlbum, AlbumRefreshOutcome, MusicArtist, map_artist, metadata_input,
+    AddedAlbum, AlbumDetails, AlbumRefreshOutcome, MusicArtist, map_artist, metadata_input,
 };
 use denkeeper_organizer::track_file_name_builder::{self, MusicNamingConfig, NamingArtist};
 use denkeeper_parser::music_title::{clean_artist_name, normalize_artist_title};
@@ -296,6 +296,69 @@ pub enum AlbumAddError {
     Database(#[from] sqlx::Error),
 }
 
+/// Lidarr's `AddSkyhookData`: the album from MusicBrainz.
+///
+/// # Errors
+/// Unknown to MusicBrainz, or MusicBrainz failing.
+pub async fn lookup_album(
+    client: &MusicBrainzClient,
+    foreign_album_id: &str,
+) -> Result<AlbumDetails, AlbumAddError> {
+    match denkeeper_metadata::album_details(client, foreign_album_id).await {
+        Ok(found) => Ok(found),
+        Err(MusicBrainzError::NotFound(_)) => {
+            tracing::error!(
+                mbid = foreign_album_id,
+                "Album with MusicBrainz Id {foreign_album_id} was not found, it may have been removed from Musicbrainz."
+            );
+            Err(AlbumAddError::NotFound)
+        }
+        Err(error) => Err(AlbumAddError::MusicBrainz(error)),
+    }
+}
+
+/// The rest of Lidarr's `AddAlbum` once the artist is in the library:
+/// exclusions of the album and its artist removed, the album stored
+/// under `artist` with its releases, as added by hand. Its id.
+///
+/// # Errors
+/// The database's.
+pub async fn store_added_album(
+    pool: &PgPool,
+    found: &AlbumDetails,
+    artist: &ArtistView,
+    monitored: bool,
+    any_release_ok: bool,
+    search_for_new_album: bool,
+) -> Result<i32, sqlx::Error> {
+    music::unexclude_music(
+        pool,
+        &[
+            found.album.foreign_album_id.clone(),
+            found.artist.foreign_artist_id.clone(),
+        ],
+    )
+    .await?;
+    let album_id = denkeeper_metadata::write_album_details(
+        pool,
+        found,
+        artist.artist_metadata_id,
+        &artist.foreign_artist_id,
+        monitored,
+    )
+    .await?;
+    music::mark_album_added(
+        pool,
+        album_id,
+        monitored,
+        any_release_ok,
+        search_for_new_album,
+    )
+    .await?;
+    tracing::info!(album_id, title = %found.album.title, artist_id = artist.id, "album added");
+    Ok(album_id)
+}
+
 /// Lidarr's `AddAlbumService.AddAlbum`: the album from MusicBrainz,
 /// exclusions of it and its artist removed, its artist added when new
 /// (`refresh_artist` queued for it, as [`add_artist`]), the album stored with
@@ -321,23 +384,8 @@ pub async fn add_album(
     {
         return Err(AlbumAddError::Exists);
     }
-    let found = match denkeeper_metadata::album_details(client, foreign_album_id).await {
-        Ok(found) => found,
-        Err(MusicBrainzError::NotFound(_)) => {
-            tracing::error!(
-                mbid = foreign_album_id,
-                "Album with MusicBrainz Id {foreign_album_id} was not found, it may have been removed from Musicbrainz."
-            );
-            return Err(AlbumAddError::NotFound);
-        }
-        Err(error) => return Err(AlbumAddError::MusicBrainz(error)),
-    };
+    let found = lookup_album(client, foreign_album_id).await?;
     let artist_foreign = found.artist.foreign_artist_id.clone();
-    music::unexclude_music(
-        pool,
-        &[found.album.foreign_album_id.clone(), artist_foreign.clone()],
-    )
-    .await?;
     let mut search = choices.search_for_new_album;
     let (artist_id, new_artist) = match music::artist_id_by_foreign(pool, &artist_foreign).await? {
         Some(id) => (id, false),
@@ -368,23 +416,15 @@ pub async fn add_album(
         .await?
         .pop()
         .ok_or(AlbumAddError::Database(sqlx::Error::RowNotFound))?;
-    let album_id = denkeeper_metadata::write_album_details(
+    let album_id = store_added_album(
         pool,
         &found,
-        artist.artist_metadata_id,
-        &artist.foreign_artist_id,
-        choices.monitored,
-    )
-    .await?;
-    music::mark_album_added(
-        pool,
-        album_id,
+        &artist,
         choices.monitored,
         choices.any_release_ok,
         search,
     )
     .await?;
-    tracing::info!(album_id, title = %found.album.title, artist_id, "album added");
     if !new_artist {
         let queued = if should_refresh_artist(&artist, Utc::now()) {
             let mut queued = refresh_artist;

@@ -19,15 +19,13 @@ use serde_json::{Value, json};
 
 use crate::import_lists::list_fetch;
 use crate::movie_collections::queued;
-use crate::music_artists::{self, ArtistAddChoices, ArtistAddError, ArtistFolder};
+use crate::music_artists::{self, AlbumAddError, ArtistAddChoices, ArtistAddError, ArtistFolder};
 
 /// What a sync found and added, for the command's message.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MusicSyncOutcome {
     pub found: usize,
     pub artists_added: usize,
-    /// Albums listed for an artist the sync added: they come with the
-    /// artist's first refresh (Lidarr adds them at once).
     pub albums_added: usize,
 }
 
@@ -141,11 +139,19 @@ struct NewArtist {
     list: MusicImportListRow,
     foreign_artist_id: String,
     name: String,
-    /// The release groups listed for the artist.
-    albums: Vec<String>,
     /// Lidarr's `AlbumsToMonitor`: the listed ones when the list
     /// monitors specific albums.
     albums_to_monitor: Vec<String>,
+}
+
+/// An album a list names, to be added (Lidarr's `albumsToAdd`).
+struct ListedAlbum {
+    list: MusicImportListRow,
+    foreign_album_id: String,
+    foreign_artist_id: String,
+    /// Lidarr's `SearchForNewAlbum`: the list searches and the artist
+    /// was in the library already.
+    search: bool,
 }
 
 /// Where a processed item's artist is.
@@ -165,6 +171,7 @@ struct Sync<'a> {
     client: &'a MusicBrainzClient,
     excluded: HashSet<String>,
     artists: Vec<NewArtist>,
+    albums: Vec<ListedAlbum>,
 }
 
 impl Sync<'_> {
@@ -236,32 +243,32 @@ impl Sync<'_> {
             return self.existing_album(&listed.list, album).await;
         }
         if self
-            .artists
+            .albums
             .iter()
-            .any(|artist| artist.albums.iter().any(|known| known == album_id))
+            .any(|album| album.foreign_album_id == album_id)
         {
             return Ok(());
         }
         let list = &listed.list.definition;
-        match self.artist_report(listed).await? {
+        let search = match self.artist_report(listed).await? {
             Some(ArtistFound::New(index)) => {
-                let artist = &mut self.artists[index];
                 if list.should_monitor == "specificAlbum" {
-                    artist.albums_to_monitor.push(album_id.to_owned());
+                    self.artists[index]
+                        .albums_to_monitor
+                        .push(album_id.to_owned());
                 }
-                artist.albums.push(album_id.to_owned());
+                false
             }
-            Some(ArtistFound::Library) => {
-                // Lidarr adds the album to the artist whatever its
-                // metadata profile; Denkeeper keeps an artist's albums to
-                // its profile (D177).
-                tracing::info!(
-                    album = album_id,
-                    "import list album skipped: its artist's metadata profile leaves it out"
-                );
-            }
-            None => {}
-        }
+            Some(ArtistFound::Library) => list.should_search,
+            // Lidarr's add of an album without an artist fails.
+            None => return Ok(()),
+        };
+        self.albums.push(ListedAlbum {
+            list: listed.list.clone(),
+            foreign_album_id: album_id.to_owned(),
+            foreign_artist_id: artist_id.to_owned(),
+            search,
+        });
         Ok(())
     }
 
@@ -349,7 +356,6 @@ impl Sync<'_> {
             list: listed.list.clone(),
             foreign_artist_id: foreign.to_owned(),
             name: listed.item.artist.clone().unwrap_or_default(),
-            albums: Vec::new(),
             albums_to_monitor: Vec::new(),
         });
         Ok(Some(ArtistFound::New(self.artists.len() - 1)))
@@ -390,9 +396,10 @@ impl Sync<'_> {
     }
 
     /// Lidarr's `AddArtists(artists, false, true)`: errors are logged and
-    /// the artist left out. The artists added and their listed albums.
-    async fn add_artists(&self) -> Result<(usize, usize), sqlx::Error> {
-        let mut added = (0, 0);
+    /// the artist left out. The number added (each has its refresh
+    /// queued).
+    async fn add_artists(&self) -> Result<usize, sqlx::Error> {
+        let mut added = 0;
         for artist in &self.artists {
             let list = &artist.list.definition;
             let monitored = list.should_monitor != "none";
@@ -420,10 +427,7 @@ impl Sync<'_> {
             )
             .await
             {
-                Ok(_) => {
-                    added.0 += 1;
-                    added.1 += artist.albums.len();
-                }
+                Ok(_) => added += 1,
                 Err(ArtistAddError::Database(error)) => return Err(error),
                 Err(ArtistAddError::Exists) => {}
                 Err(error) => tracing::warn!(
@@ -433,6 +437,76 @@ impl Sync<'_> {
                     "import list artist not added"
                 ),
             }
+        }
+        Ok(added)
+    }
+}
+
+impl Sync<'_> {
+    /// Lidarr's `AddAlbums(albums, false, true)`: each album stored as
+    /// added by hand under its artist, whatever the artist's metadata
+    /// profile (an album whose artist couldn't be added is left out);
+    /// errors are logged. The number added, and Lidarr's refresh after
+    /// the adds queued for the artists that were in the library (those
+    /// added have theirs).
+    async fn add_albums(&self) -> Result<usize, sqlx::Error> {
+        let mut added = 0;
+        let mut refresh = Vec::new();
+        for album in &self.albums {
+            let Some(artist_id) =
+                music::artist_id_by_foreign(self.pool, &album.foreign_artist_id).await?
+            else {
+                continue;
+            };
+            let Some(artist) = music::artist_views(self.pool, Some(artist_id)).await?.pop() else {
+                continue;
+            };
+            if music::album_id_by_foreign(self.pool, &album.foreign_album_id)
+                .await?
+                .is_some()
+            {
+                continue;
+            }
+            let found = match music_artists::lookup_album(self.client, &album.foreign_album_id)
+                .await
+            {
+                Ok(found) => found,
+                Err(AlbumAddError::Database(error)) => return Err(error),
+                Err(error) => {
+                    tracing::warn!(%error, album = %album.foreign_album_id, "import list album not added");
+                    continue;
+                }
+            };
+            let monitored = album.list.definition.should_monitor != "none";
+            music_artists::store_added_album(
+                self.pool,
+                &found,
+                &artist,
+                monitored,
+                true,
+                album.search,
+            )
+            .await?;
+            added += 1;
+            if !self
+                .artists
+                .iter()
+                .any(|new| new.foreign_artist_id == album.foreign_artist_id)
+            {
+                refresh.push(artist.id);
+            }
+        }
+        refresh.sort_unstable();
+        refresh.dedup();
+        if !refresh.is_empty() {
+            commands::push(
+                self.pool,
+                &queued(
+                    "RefreshArtist",
+                    json!({"artistIds": refresh, "isNewArtist": true}),
+                ),
+            )
+            .await?;
         }
         Ok(added)
     }
@@ -508,6 +582,7 @@ pub async fn sync_music_lists(
             .map(|exclusion| exclusion.foreign_id)
             .collect(),
         artists: Vec::new(),
+        albums: Vec::new(),
     };
     for mut listed in listed {
         let item = &mut listed.item;
@@ -527,7 +602,8 @@ pub async fn sync_music_lists(
             sync.artist_report(&listed).await.map_err(database)?;
         }
     }
-    let (artists_added, albums_added) = sync.add_artists().await.map_err(database)?;
+    let artists_added = sync.add_artists().await.map_err(database)?;
+    let albums_added = sync.add_albums().await.map_err(database)?;
     Ok(Some(MusicSyncOutcome {
         found,
         artists_added,

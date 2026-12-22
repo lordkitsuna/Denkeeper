@@ -3013,3 +3013,10 @@ with the artist's rules shared from `artist_routes.rs` (`album_artist_failures`,
 `write_album_details` in the metadata crate (also `refresh_album`'s write);
 db `album_id_by_foreign`, `mark_album_added`, `unexclude_music`. Test:
 api_v1 `albums_are_added_as_lidarrs`.
+
+## 2026-12-22: 19i10c, the music list sync's album adds
+D177. `music_import_lists.rs`: listed albums gathered (`ListedAlbum`) and
+added after the artists (`add_albums`, Lidarr's `AddAlbums`), a refresh
+for the library artists given albums; `music_artists::lookup_album` and
+`store_added_album` split out of `add_album`. Test: api_v1
+`music_lists_sync_as_lidarrs` (a listed single for the library artist).

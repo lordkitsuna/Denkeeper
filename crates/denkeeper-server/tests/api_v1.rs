@@ -5470,6 +5470,57 @@ async fn music_lists_sync_as_lidarrs(pool: PgPool) {
     .unwrap();
     assert_eq!(searches, [json!({"artistId": artist_id})]);
 
+    // A single the metadata profile leaves out, listed for the library's
+    // artist: added by hand, to be searched as the list searches, the
+    // artist refreshed (Lidarr's `BulkRefreshArtistCommand`).
+    const SINGLE: &str = "aaaaaaaa-0000-0000-0000-000000000004";
+    fake.serve(
+        &format!("/series/{SERIES}?inc=release-group-rels"),
+        json!({"id": SERIES, "relations": [
+            {"type": "part of", "release_group": {"id": LISTED, "title": "Second"}},
+            {"type": "part of", "release_group": {"id": EXCLUDED, "title": "Third"}},
+            {"type": "part of", "release_group": {"id": SINGLE, "title": "A Single"}}
+        ]}),
+    );
+    fake.serve(
+        &format!("/release-group/{SINGLE}?inc=artist-credits"),
+        json!({"id": SINGLE, "title": "A Single", "primary-type": "Single",
+               "artist-credit": [{"artist": {"id": ARTIST, "name": "Made Up Band"}}]}),
+    );
+    fake.serve(
+        &format!("/release?inc=media+recordings+artist-credits+labels&limit=100&offset=0&release-group={SINGLE}"),
+        json!({"release-count": 1, "releases": [{"id": "b4", "title": "Release",
+               "status": "Official", "media": [{"position": 1, "format": "CD", "tracks": [
+                   {"id": "b4-t1", "number": "1", "title": "One", "position": 1,
+                    "length": 1000, "recording": {"id": "b4-r1"}}]}]}]}),
+    );
+    sqlx::query("DELETE FROM commands")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        sync(json!({"musicDefinitionId": id})).await,
+        "Import List Sync Completed. Items found: 3, Artists added: 0, Albums added: 1"
+    );
+    let single: (String, bool, bool, bool) = sqlx::query_as(
+        "SELECT add_type, monitored, any_release_ok, search_on_add FROM albums
+         WHERE foreign_album_id = $1",
+    )
+    .bind(SINGLE)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(single, ("manual".to_owned(), true, true, true));
+    let refreshes: Vec<Value> =
+        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'RefreshArtist'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        refreshes,
+        [json!({"artistIds": [artist_id], "isNewArtist": true})]
+    );
+
     // Every library at once: without TMDB only the music lists sync.
     assert_eq!(
         sync(json!({})).await,
