@@ -11,8 +11,9 @@ pub use connection::{
 };
 pub use health_state::{AnnouncedIssue, announced_issues, set_announced_issues};
 pub use notice_data::{
-    EpisodeForNotice, MovieForNotice, SeriesForNotice, episodes_for_notice, movie_for_notice,
-    series_for_notice,
+    AlbumForNotice, ArtistForNotice, EpisodeForNotice, MovieForNotice, SeriesForNotice,
+    TrackForNotice, albums_for_notice, artist_for_notice, episodes_for_notice, movie_for_notice,
+    series_for_notice, tracks_for_notice,
 };
 pub use outbox::{
     DueDelivery, NewNotification, claim_due_deliveries, delivery_failed, delivery_sent,

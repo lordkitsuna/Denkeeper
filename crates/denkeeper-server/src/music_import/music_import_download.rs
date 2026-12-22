@@ -166,12 +166,13 @@ pub async fn import_music_download(
         let media = crate::media_settings::media_management(pool).await?;
         let client = downloads::download_client(pool, tracked.download_client_id)
             .await?
-            .map(|client| client.definition.name);
+            .map(|client| (client.definition.name, client.definition.implementation));
         let options = ImportOptions {
             replace_existing: true,
             download: Some(ImportedDownload {
                 download_id: &tracked.view.download_id,
-                client_name: client.as_deref(),
+                client_name: client.as_ref().map(|client| client.0.as_str()),
+                client_type: client.as_ref().map(|client| client.1.as_str()),
                 output_path: Some(&root),
             }),
             mode: download_mode(tracked, media.copy_using_hardlinks),
@@ -231,6 +232,19 @@ pub async fn import_music_download(
     let status = serde_json::to_string(&messages).unwrap_or_default();
     for history in download_history(pool, tracked, "albumImportIncomplete", Some(status)).await? {
         history.insert(&mut transaction).await?;
+    }
+    // Lidarr's `AlbumImportIncompleteEvent`: the download's title only;
+    // the artist decides which connections hear it.
+    if let Some(artist_id) = tracked.artist_id {
+        let mut notice = crate::notifications::notice_builder::artist_notice(
+            &mut transaction,
+            denkeeper_notifications::Event::ImportFailure,
+            artist_id,
+            &[],
+        )
+        .await?;
+        notice.download_title = Some(tracked.view.title.clone());
+        crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
     }
     transaction.commit().await?;
     tracing::warn!(title = %tracked.view.title, "music download not imported completely");

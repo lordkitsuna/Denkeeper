@@ -139,3 +139,99 @@ pub async fn episodes_for_notice(
     .fetch_all(connection)
     .await
 }
+
+/// An artist as a notification shows it (D177).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArtistForNotice {
+    pub id: i32,
+    pub name: String,
+    pub disambiguation: String,
+    pub path: String,
+    pub foreign_artist_id: String,
+    pub artist_type: Option<String>,
+    pub genres: Vec<String>,
+    /// `[{coverType, remoteUrl}]`.
+    pub images: Value,
+    pub tags: Vec<String>,
+}
+
+pub async fn artist_for_notice(
+    connection: &mut PgConnection,
+    artist_id: i32,
+) -> Result<Option<ArtistForNotice>, sqlx::Error> {
+    sqlx::query_as!(
+        ArtistForNotice,
+        r#"
+        SELECT a.id, m.name, m.disambiguation, a.path, m.foreign_artist_id, m.artist_type,
+               m.genres AS "genres!", m.images,
+               coalesce((SELECT array_agg(t.label ORDER BY t.label)
+                         FROM artist_tags at JOIN tags t ON t.id = at.tag_id
+                         WHERE at.artist_id = a.id), '{}') AS "tags!"
+        FROM artists a JOIN artist_metadata m ON m.id = a.artist_metadata_id
+        WHERE a.id = $1
+        "#,
+        artist_id
+    )
+    .fetch_optional(connection)
+    .await
+}
+
+/// An album as a notification shows it (D177).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlbumForNotice {
+    pub id: i32,
+    pub foreign_album_id: String,
+    pub title: String,
+    pub disambiguation: String,
+    pub album_type: String,
+    pub secondary_types: Vec<String>,
+    pub release_date: Option<NaiveDate>,
+    /// `[{coverType, remoteUrl}]`.
+    pub images: Value,
+}
+
+/// `ids`' albums, in `ids`' order.
+pub async fn albums_for_notice(
+    connection: &mut PgConnection,
+    ids: &[i32],
+) -> Result<Vec<AlbumForNotice>, sqlx::Error> {
+    sqlx::query_as!(
+        AlbumForNotice,
+        r#"
+        SELECT id, foreign_album_id, title, disambiguation, album_type,
+               secondary_types AS "secondary_types!", release_date, images
+        FROM albums WHERE id = ANY($1)
+        ORDER BY array_position($1, id)
+        "#,
+        ids
+    )
+    .fetch_all(connection)
+    .await
+}
+
+/// A track of a music import, as Lidarr's `WebhookTrack` shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackForNotice {
+    pub id: i32,
+    pub title: String,
+    pub track_number: String,
+}
+
+/// The tracks `track_file_ids` hold, file by file in `track_file_ids`'
+/// order, each file's by medium and number.
+pub async fn tracks_for_notice(
+    connection: &mut PgConnection,
+    track_file_ids: &[i32],
+) -> Result<Vec<TrackForNotice>, sqlx::Error> {
+    sqlx::query_as!(
+        TrackForNotice,
+        r#"
+        SELECT id, title, track_number FROM tracks
+        WHERE track_file_id = ANY($1)
+        ORDER BY array_position($1, track_file_id), medium_number, absolute_track_number, id
+        "#,
+        track_file_ids
+    )
+    .fetch_all(connection)
+    .await
+}

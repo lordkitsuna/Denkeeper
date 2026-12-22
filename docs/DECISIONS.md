@@ -5273,3 +5273,18 @@ owner's choices:
   means to filter on it); Denkeeper sends the music folders' paths, or
   refreshes the library when there are none. Webhook images keep the
   remote URL only, as the movies'.
+- **Music notices queued (19i12b):** a notice about an artist goes to
+  the music's connections only, and a connection with tags hears only
+  about artists sharing one. Queued where Lidarr raises its events: a
+  grab (with the release and client), each album an import brought
+  files to when Lidarr's "new download" holds (its `ImportApprovedTracks`
+  passes "replace existing" as that: downloads and `DownloadedAlbumsScan`
+  yes, manual import by the choice, scans no), an incomplete download
+  import (the download's title only, as Lidarr's message), a failed
+  download that was in a client (Lidarr's handler reads the tracked
+  download's artist, so one marked failed from history sends nothing),
+  renames, an artist's first refresh after its add, artist and album
+  deletes (read before they go), and each retag. Lidarr also notifies an
+  album delete when a refresh drops an album MusicBrainz no longer has;
+  Denkeeper's refresh doesn't. The deferred retag notification (19j2) is
+  this.

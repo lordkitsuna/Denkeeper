@@ -15,6 +15,7 @@ use denkeeper_db::music::{
     TrackFileRow, TrackFileSelection,
 };
 use denkeeper_db::sqlx::{self, Acquire, PgPool};
+use denkeeper_notifications::{Event, NoticeDownload};
 use denkeeper_organizer::track_file_name_builder::MusicNamingConfig;
 use denkeeper_parser::music_title_parser::ParsedAlbumInfo;
 use denkeeper_profiles::Library;
@@ -34,6 +35,7 @@ use crate::music_import::track_file_deletion::record_deleted;
 use crate::music_import::track_naming::{TrackNaming, track_file_path};
 use crate::music_search::music_grab::{music_flag_bits, music_flag_names};
 use crate::music_search::music_release_search::music_profile;
+use crate::notifications::notice_builder;
 
 /// Lidarr's `ImportResultType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +75,8 @@ impl MusicImportResult {
 pub struct ImportedDownload<'a> {
     pub download_id: &'a str,
     pub client_name: Option<&'a str>,
+    /// The client's implementation (`Transmission`).
+    pub client_type: Option<&'a str>,
     /// The client's output folder.
     pub output_path: Option<&'a Path>,
 }
@@ -221,12 +225,74 @@ pub async fn import_approved_tracks(
         });
     }
     let mut results: Vec<MusicImportResult> = slots.into_iter().flatten().collect();
+    // Lidarr's `AlbumImportedEvent` per album with an import; its
+    // notification only for a "new download", which Lidarr passes as
+    // "replace existing".
+    if options.replace_existing {
+        album_import_notices(pool, &results, options, &mut loaded.replaced).await?;
+    }
     results.extend(rejected.into_iter().map(|decision| MusicImportResult {
         errors: decision.rejections.clone(),
         decision,
         track_file_id: None,
     }));
     Ok(results)
+}
+
+/// The `ReleaseImport` notice of each album the results imported into,
+/// with its new and replaced files.
+async fn album_import_notices(
+    pool: &PgPool,
+    results: &[MusicImportResult],
+    options: &ImportOptions<'_>,
+    replaced: &mut HashMap<i32, Vec<TrackFileRow>>,
+) -> Result<(), sqlx::Error> {
+    let mut albums: Vec<(i32, i32)> = Vec::new();
+    for result in results {
+        if let (Some(_), Some(album), Some(artist)) = (
+            result.track_file_id,
+            result.decision.album_id,
+            result.decision.artist_id,
+        ) && !albums.contains(&(album, artist))
+        {
+            albums.push((album, artist));
+        }
+    }
+    for (album_id, artist_id) in albums {
+        let ids: Vec<i32> = results
+            .iter()
+            .filter(|result| result.decision.album_id == Some(album_id))
+            .filter_map(|result| result.track_file_id)
+            .collect();
+        let files = music::track_files(pool, &TrackFileSelection::Ids(ids)).await?;
+        let mut connection = pool.acquire().await?;
+        let mut transaction = connection.begin().await?;
+        let mut notice = notice_builder::artist_notice(
+            &mut transaction,
+            Event::ReleaseImport,
+            artist_id,
+            &[album_id],
+        )
+        .await?;
+        if notice.albums.is_empty() {
+            continue;
+        }
+        notice_builder::add_track_files(&mut transaction, &mut notice, &files).await?;
+        notice.replaced_files = replaced
+            .remove(&album_id)
+            .unwrap_or_default()
+            .iter()
+            .map(notice_builder::track_notice_file)
+            .collect();
+        notice.download = options.download.map(|download| NoticeDownload {
+            client: download.client_name.map(str::to_owned),
+            client_type: download.client_type.map(str::to_owned),
+            download_id: Some(download.download_id.to_owned()),
+        });
+        notice_builder::queue(&mut transaction, &notice).await?;
+        transaction.commit().await?;
+    }
+    Ok(())
 }
 
 /// What every file's import reads.
@@ -244,6 +310,8 @@ struct Context<'a> {
 #[derive(Default)]
 struct Loaded {
     naming: HashMap<i32, Option<ReleaseNaming>>,
+    /// The files imports replaced, by album (Lidarr's `allOldTrackFiles`).
+    replaced: HashMap<i32, Vec<TrackFileRow>>,
 }
 
 impl Loaded {
@@ -407,6 +475,13 @@ async fn import_one(
         &file.path,
     ));
     let recorded = record_import(pool, context, decision, &record, &old_files).await;
+    if recorded.is_ok() {
+        loaded
+            .replaced
+            .entry(album_id)
+            .or_default()
+            .extend(old_files.iter().cloned());
+    }
     let (file_id, old_extras) = match recorded {
         Ok(recorded) => recorded,
         Err(error) => {

@@ -792,6 +792,23 @@ pub(crate) async fn remove_artist(
     if exclude && let Some(artist) = music::artist_views(&api.pool, Some(id)).await?.pop() {
         music::exclude_music(&api.pool, &artist.foreign_artist_id, &artist.name).await?;
     }
+    // Lidarr's `ArtistsDeletedEvent` notice, queued while the artist (and
+    // the tags connections match) is still there.
+    {
+        let mut transaction = api.pool.begin().await?;
+        let mut notice = crate::notifications::notice_builder::artist_notice(
+            &mut transaction,
+            denkeeper_notifications::Event::ArtistDelete,
+            id,
+            &[],
+        )
+        .await?;
+        if notice.artist.is_some() {
+            notice.deleted_files = delete_files;
+            crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
+            transaction.commit().await?;
+        }
+    }
     if let Some(path) = music::delete_artist(&api.pool, id).await? {
         tracing::info!(artist_id = id, delete_files, "artist deleted");
         if delete_files {

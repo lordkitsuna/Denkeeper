@@ -12,11 +12,13 @@ use denkeeper_db::music::NewMusicHistory;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{AddRequest, SeedGoal};
 use denkeeper_indexers::DownloadProtocol;
+use denkeeper_notifications::{Event, NoticeDownload, NoticeRelease};
 use denkeeper_profiles::Library;
 use serde_json::{Map, Value};
 
 use crate::client_cache;
 use crate::music_search::music_decision::MusicDecision;
+use crate::notifications::notice_builder;
 use crate::search::grab::{GrabError, ReleaseSource, choose_clients, release_source, send_release};
 
 /// Lidarr's `IndexerFlags`, by bit.
@@ -196,6 +198,37 @@ async fn record(
         .insert(&mut transaction)
         .await?;
     }
+    let mut notice = notice_builder::artist_notice(
+        &mut transaction,
+        Event::Grab,
+        request.artist_id,
+        &request.album_ids,
+    )
+    .await?;
+    notice.release = Some(NoticeRelease {
+        title: release.title.clone(),
+        indexer: Some(decision.source.name.clone()),
+        size: release.size,
+        quality: quality.quality.name.to_owned(),
+        quality_version: quality.revision.version,
+        release_group: decision
+            .parsed
+            .as_ref()
+            .and_then(|parsed| parsed.release_group.clone()),
+        custom_formats: decision
+            .custom_formats
+            .iter()
+            .map(|(_, name)| name.clone())
+            .collect(),
+        custom_format_score: decision.custom_format_score,
+        ..NoticeRelease::default()
+    });
+    notice.download = Some(NoticeDownload {
+        client: Some(client.definition.name.clone()),
+        client_type: Some(client.definition.implementation.clone()),
+        download_id: tracked.then(|| download_id.to_owned()),
+    });
+    notice_builder::queue(&mut transaction, &notice).await?;
     transaction.commit().await?;
     Ok(())
 }

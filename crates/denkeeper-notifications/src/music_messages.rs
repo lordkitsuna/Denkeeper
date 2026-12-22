@@ -213,8 +213,9 @@ pub(crate) fn webhook_payload(notice: &Notice, mut payload: Value) -> Option<Val
             "Grab"
         }
         Event::ReleaseImport | Event::ImportFailure => {
-            payload["artist"] = json!(artist);
+            // Lidarr's incomplete import says only the download's title.
             if notice.event == Event::ReleaseImport {
+                payload["artist"] = json!(artist);
                 payload["album"] = json!(notice.albums.first().map(webhook_album));
             }
             payload["tracks"] = json!(notice.tracks.iter().map(webhook_track).collect::<Vec<_>>());

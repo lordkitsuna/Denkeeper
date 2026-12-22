@@ -597,6 +597,17 @@ async fn finish_artist_add(pool: &PgPool, artist: &ArtistView) -> Result<(), sql
         music::set_albums_monitored(pool, &monitor, true).await?;
         music::set_albums_monitored(pool, &unmonitor, false).await?;
     }
+    // Lidarr's `ArtistAddCompletedEvent`.
+    let mut transaction = pool.begin().await?;
+    let notice = crate::notifications::notice_builder::artist_notice(
+        &mut transaction,
+        denkeeper_notifications::Event::ArtistAdd,
+        artist.id,
+        &[],
+    )
+    .await?;
+    crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
+    transaction.commit().await?;
     if options.search_for_missing_albums {
         commands::push(
             pool,

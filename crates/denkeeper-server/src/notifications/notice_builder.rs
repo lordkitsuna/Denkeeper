@@ -2,17 +2,21 @@
 //! rules for which connections hear about it.
 
 use denkeeper_db::connections::{
-    self, EpisodeForNotice, MovieForNotice, NewNotification, SeriesForNotice,
+    self, AlbumForNotice, ArtistForNotice, EpisodeForNotice, MovieForNotice, NewNotification,
+    SeriesForNotice,
 };
 use denkeeper_db::history::HistoryEntry;
 use denkeeper_db::library::StoredFile;
 use denkeeper_db::movies::MovieFileRow;
+use denkeeper_db::music::TrackFileRow;
 use denkeeper_db::sqlx::{self, PgConnection};
 use denkeeper_notifications::{
-    Event, Notice, NoticeEpisode, NoticeFile, NoticeMovie, NoticeRelease, NoticeSeries,
+    Event, Notice, NoticeAlbum, NoticeArtist, NoticeEpisode, NoticeFile, NoticeMovie,
+    NoticeRelease, NoticeSeries, NoticeTrack,
 };
 use denkeeper_parser::movie_language::{MovieIsoLanguage, MovieLanguage};
 use denkeeper_parser::movie_quality::MovieQuality;
+use denkeeper_parser::music_quality::MusicQuality;
 use denkeeper_parser::title_parser::parse_title;
 use serde_json::Value;
 use std::path::Path;
@@ -248,6 +252,98 @@ pub async fn movie_notice(
     Ok(notice)
 }
 
+fn artist(row: ArtistForNotice) -> NoticeArtist {
+    NoticeArtist {
+        id: row.id,
+        name: row.name,
+        disambiguation: Some(row.disambiguation).filter(|text| !text.is_empty()),
+        path: row.path,
+        foreign_artist_id: row.foreign_artist_id,
+        artist_type: row.artist_type,
+        overview: None,
+        genres: row.genres,
+        images: row.images.as_array().cloned().unwrap_or_default(),
+        tags: row.tags,
+    }
+}
+
+/// MusicBrainz gives albums no overview, genres or rating.
+fn album(row: AlbumForNotice) -> NoticeAlbum {
+    NoticeAlbum {
+        id: row.id,
+        foreign_album_id: row.foreign_album_id,
+        title: row.title,
+        disambiguation: Some(row.disambiguation).filter(|text| !text.is_empty()),
+        overview: None,
+        album_type: row.album_type,
+        secondary_types: row.secondary_types,
+        release_date: row
+            .release_date
+            .and_then(|date| date.and_hms_opt(0, 0, 0))
+            .map(|date| date.and_utc()),
+        genres: Vec::new(),
+        images: row.images.as_array().cloned().unwrap_or_default(),
+        rating: None,
+    }
+}
+
+/// A track file as a music notice shows it (Lidarr's `WebhookTrackFile`).
+#[must_use]
+pub fn track_notice_file(file: &TrackFileRow) -> NoticeFile {
+    NoticeFile {
+        id: file.id,
+        path: file.path.clone(),
+        quality: MusicQuality::find_by_id(file.quality_id)
+            .map(|quality| quality.name.to_owned())
+            .unwrap_or_default(),
+        quality_version: i32::from(file.revision_version),
+        release_group: file.release_group.clone(),
+        scene_name: file.scene_name.clone(),
+        size: file.size,
+        date_added: Some(file.date_added),
+        ..NoticeFile::default()
+    }
+}
+
+/// A notice of `event` about an artist and some of its albums (D177).
+pub async fn artist_notice(
+    connection: &mut PgConnection,
+    event: Event,
+    artist_id: i32,
+    album_ids: &[i32],
+) -> Result<Notice, sqlx::Error> {
+    let mut notice = Notice::new(event);
+    notice.artist = connections::artist_for_notice(connection, artist_id)
+        .await?
+        .map(artist);
+    notice.albums = connections::albums_for_notice(connection, album_ids)
+        .await?
+        .into_iter()
+        .map(album)
+        .collect();
+    Ok(notice)
+}
+
+/// `files` as an import's track files, with the tracks they hold.
+pub async fn add_track_files(
+    connection: &mut PgConnection,
+    notice: &mut Notice,
+    files: &[TrackFileRow],
+) -> Result<(), sqlx::Error> {
+    let ids: Vec<i32> = files.iter().map(|file| file.id).collect();
+    notice.tracks = connections::tracks_for_notice(connection, &ids)
+        .await?
+        .into_iter()
+        .map(|track| NoticeTrack {
+            id: track.id,
+            title: track.title,
+            track_number: track.track_number,
+        })
+        .collect();
+    notice.files = files.iter().map(track_notice_file).collect();
+    Ok(())
+}
+
 /// A notice of `event` about a series and some of its episodes, as they
 /// are now.
 pub async fn series_notice(
@@ -278,12 +374,23 @@ pub async fn queue(connection: &mut PgConnection, notice: &Notice) -> Result<(),
     // to both once per linked pair, the rest to the shows' (D166).
     let library = if notice.movie.is_some() {
         Some("movies")
+    } else if notice.artist.is_some() {
+        Some("music")
     } else if health || notice.event == Event::ApplicationUpdate {
         None
     } else {
         Some("series")
     };
     enqueue(connection, notice, library).await
+}
+
+/// [`queue`] for the music's connections, whether or not the artist is
+/// known.
+pub async fn queue_for_music(
+    connection: &mut PgConnection,
+    notice: &Notice,
+) -> Result<(), sqlx::Error> {
+    enqueue(connection, notice, Some("music")).await
 }
 
 /// [`queue`] for the movies' connections, whether or not the movie is
@@ -342,6 +449,7 @@ async fn enqueue(
             required,
             series_id: notice.series.as_ref().map(|series| series.id),
             movie_id: notice.movie.as_ref().map(|movie| movie.id),
+            artist_id: notice.artist.as_ref().map(|artist| artist.id),
             library,
             ignore_tags: health,
             warning: health

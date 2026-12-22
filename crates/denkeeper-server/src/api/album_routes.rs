@@ -596,6 +596,22 @@ pub async fn delete(
         let name = format!("{} - {}", artist.name, album.title);
         music::exclude_music(&api.pool, &album.foreign_album_id, &name).await?;
     }
+    // Lidarr's `AlbumDeletedEvent` notice, read before the album goes.
+    let notice = match &artist {
+        Some(artist) => {
+            let mut connection = api.pool.acquire().await?;
+            let mut notice = crate::notifications::notice_builder::artist_notice(
+                &mut connection,
+                denkeeper_notifications::Event::AlbumDelete,
+                artist.id,
+                &[id],
+            )
+            .await?;
+            notice.deleted_files = delete_files;
+            Some(notice).filter(|notice| !notice.albums.is_empty())
+        }
+        None => None,
+    };
     let artist_path = artist.map(|artist| artist.path);
     // With the files, their extras go to the recycle bin too (Lidarr's
     // `TrackFileDeletedEvent` per file).
@@ -614,6 +630,11 @@ pub async fn delete(
         return Err(ApiError::NotFound);
     };
     tracing::info!(album_id = id, delete_files, "album deleted");
+    if let Some(notice) = &notice {
+        let mut transaction = api.pool.begin().await?;
+        crate::notifications::notice_builder::queue(&mut transaction, notice).await?;
+        transaction.commit().await?;
+    }
     if let Some(artist_path) = artist_path.filter(|_| !paths.is_empty()) {
         let media = crate::media_settings::media_management(&api.pool).await?;
         let _ = tokio::task::spawn_blocking(move || {

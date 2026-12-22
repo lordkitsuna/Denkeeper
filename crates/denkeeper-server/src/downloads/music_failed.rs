@@ -12,11 +12,14 @@ use denkeeper_db::downloads::{self, DownloadClientRow, TrackedDownload};
 use denkeeper_db::music::{self, MusicHistoryRow, NewMusicBlocklist, NewMusicHistory};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_download::RemoveData;
+use denkeeper_notifications::{Event, NoticeDownload, NoticeRelease};
+use denkeeper_parser::music_quality::MusicQuality;
 use denkeeper_parser::music_title_parser::parse_album_title;
 use denkeeper_profiles::Library;
 use serde_json::{Map, Value, json};
 
 use crate::music_search::music_grab::music_flag_bits;
+use crate::notifications::notice_builder;
 use crate::search::grab::connect;
 
 /// One failed music download: the grab (or the history row a user marked
@@ -233,6 +236,33 @@ pub async fn mark_music_failed(
     }
     if let Some(command) = &redownload {
         commands::push_in(&mut transaction, command).await?;
+    }
+    // Lidarr's notification reads the tracked download's artist: a
+    // download marked failed from history, without one, has none.
+    if failed.tracked.is_some() {
+        let event = failed.event;
+        let mut notice = notice_builder::artist_notice(
+            &mut transaction,
+            Event::DownloadFailure,
+            event.artist_id,
+            &failed.album_ids,
+        )
+        .await?;
+        notice.release = Some(NoticeRelease {
+            title: event.source_title.clone(),
+            quality: MusicQuality::find_by_id(event.quality_id)
+                .map(|quality| quality.name.to_owned())
+                .unwrap_or_default(),
+            quality_version: i32::from(event.revision_version),
+            ..NoticeRelease::default()
+        });
+        notice.download = Some(NoticeDownload {
+            client: event.data["downloadClient"].as_str().map(str::to_owned),
+            client_type: None,
+            download_id: event.download_id.clone(),
+        });
+        notice.failure_message = Some(failed.message.clone());
+        notice_builder::queue(&mut transaction, &notice).await?;
     }
     transaction.commit().await?;
     tracing::info!(title = %failed.event.source_title, message = %failed.message, "music download marked failed");

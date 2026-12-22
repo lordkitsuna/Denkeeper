@@ -232,7 +232,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (the stored remote path mappings for the clients; D41).
   - `src/notifications/`: `notice_builder.rs` (a `Notice` from the
     library, queued with upstream's rules; movies' too, to the movies'
-    connections, D167), `delivery.rs` (the outbox
+    connections, D167; artists' to the music's, D177), `delivery.rs` (the outbox
     loop: send, retry, trim), `health_announce.rs` (health issues that
     start or end), `manual_interaction.rs` (blocked downloads, announced
     once; the movie clients' too); D37.

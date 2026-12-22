@@ -3090,3 +3090,15 @@ Jellyfin's music branches (`update_music`). The fake receiver answers
 JSON set per path. Tests: `music_messages`' and
 `discord_music_messages`' units, telegram `music_messages_are_lidarrs`,
 connections `emby_updates_the_music_folders_for_lidarrs_events`.
+
+## 2026-12-22: 19i12b, music notices queued
+D177. denkeeper-db: `artist_for_notice`, `albums_for_notice`,
+`tracks_for_notice`; the outbox's `artist_id` and artist tags.
+`notice_builder`: `artist_notice`, `track_notice_file`,
+`add_track_files`, the music's library. Queued by `music_grab`,
+`music_import_approved` (per album, with the replaced files),
+`music_import_download` (incomplete), `music_failed`, `track_rename`,
+`music_artists` (the add), the artist and album deletes and
+`track_retag`; `ImportedDownload` gains the client's type. Tests: api_v1
+`music_hook` on five tests (add, delete, grab, import, incomplete
+import, rename, album delete, retag payloads delivered).

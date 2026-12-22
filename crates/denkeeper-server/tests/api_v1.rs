@@ -12,6 +12,13 @@
 mod indexer_support;
 #[path = "../../denkeeper-metadata/tests/support/music_brainz.rs"]
 mod music_brainz;
+// The fake webhook receiver lives with the notification crate's tests.
+#[path = "../../denkeeper-notifications/tests/support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "shared with denkeeper-notifications' tests, which use more of it"
+)]
+mod receiver_support;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -1464,6 +1471,7 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
         None,
     );
     let app = app_with(pool.clone(), Some(client));
+    let hook = music_hook(&app).await;
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
     let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
@@ -1787,6 +1795,67 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
         .await
         .unwrap();
     assert_eq!(albums, 0, "its albums go with it");
+
+    // The music's Webhook heard the add (after the first refresh) and
+    // the delete, as Lidarr's payloads.
+    let bodies = delivered(&pool, &hook).await;
+    let events: Vec<&str> = bodies
+        .iter()
+        .map(|body| body["eventType"].as_str().unwrap())
+        .collect();
+    assert_eq!(events, ["ArtistAdd", "ArtistDelete"], "{bodies:?}");
+    assert_eq!(bodies[0]["artist"]["id"], id);
+    assert_eq!(bodies[0]["artist"]["mbId"], ARTIST);
+    assert_eq!(bodies[0]["instanceName"], "Denkeeper");
+    assert_eq!(bodies[1]["deletedFiles"], false);
+}
+
+/// A music Webhook hearing every Lidarr event, posting to a fake
+/// receiver; its save test is the receiver's first request.
+async fn music_hook(app: &Router) -> receiver_support::FakeReceiver {
+    let receiver = receiver_support::FakeReceiver::start().await;
+    let events = [
+        "onGrab",
+        "onReleaseImport",
+        "onUpgrade",
+        "onRename",
+        "onArtistAdd",
+        "onArtistDelete",
+        "onAlbumDelete",
+        "onDownloadFailure",
+        "onImportFailure",
+        "onTrackRetag",
+    ];
+    let mut body = json!({
+        "name": "Hook",
+        "implementation": "Webhook",
+        "configContract": "WebhookSettings",
+        "tags": [],
+        "fields": [
+            {"name": "url", "value": receiver.url("/hook")},
+            {"name": "method", "value": 1}
+        ]
+    });
+    for event in events {
+        body[event] = json!(true);
+    }
+    let created = send(app, "POST", "/api/v1/notification", Some(body)).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    receiver
+}
+
+/// The payloads the music hook got, past its save test, after the
+/// outbox is delivered.
+async fn delivered(pool: &PgPool, receiver: &receiver_support::FakeReceiver) -> Vec<Value> {
+    denkeeper_server::notifications::delivery::deliver_due(pool)
+        .await
+        .unwrap();
+    receiver
+        .received()
+        .into_iter()
+        .skip(1)
+        .map(|received| received.body)
+        .collect()
 }
 
 /// A FLAC file of one second (44.1 kHz, 16 bits, stereo: the marker and
@@ -2105,6 +2174,7 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
         Some(covers),
     );
     let app = app_with(pool.clone(), Some(client));
+    let hook = music_hook(&app).await;
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
     let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
@@ -2789,6 +2859,15 @@ async fn albums_are_listed_edited_monitored_and_searched(pool: PgPool) {
     assert_eq!(again.status, StatusCode::NOT_FOUND);
     let left = send(&app, "GET", "/api/v1/album", None).await;
     assert_eq!(left.body.as_array().unwrap().len(), 1);
+
+    // The music's Webhook heard the album deletes.
+    let bodies = delivered(&pool, &hook).await;
+    let deleted = bodies
+        .iter()
+        .find(|body| body["eventType"] == "AlbumDelete")
+        .unwrap_or_else(|| panic!("{bodies:?}"));
+    assert!(deleted["album"]["title"].is_string(), "{deleted}");
+    assert!(deleted["artist"]["mbId"].is_string(), "{deleted}");
 }
 
 fn field(resource: &Value, name: &str) -> Value {
@@ -3608,6 +3687,7 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         None,
     );
     let app = app_with(pool.clone(), Some(client));
+    let hook = music_hook(&app).await;
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
     let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
@@ -4775,6 +4855,15 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         again.as_deref(),
         Some("Completed search for 0 albums. 0 reports downloaded.")
     );
+
+    // The music's Webhook heard the grabs, Lidarr's release with them.
+    let bodies = delivered(&pool, &hook).await;
+    let grab = bodies
+        .iter()
+        .find(|body| body["eventType"] == "Grab")
+        .unwrap_or_else(|| panic!("{bodies:?}"));
+    assert!(grab["release"]["releaseTitle"].is_string(), "{grab}");
+    assert!(!grab["albums"].as_array().unwrap().is_empty(), "{grab}");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -6822,6 +6911,7 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
         None,
     );
     let app = app_with(pool.clone(), Some(client));
+    let hook = music_hook(&app).await;
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
     let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
@@ -6895,6 +6985,7 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
         download: Some(ImportedDownload {
             download_id: "hash",
             client_name: Some("Transmission"),
+            client_type: Some("Transmission"),
             output_path: Some(&folder),
         }),
         mode: Mode::Copy,
@@ -7209,6 +7300,15 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
     );
     let read = denkeeper_server::music_import::audio_tag::read_audio_tag(&placed);
     assert_eq!(read.title.as_deref(), Some("One"));
+
+    // The music's Webhook heard each retag with its file.
+    let bodies = delivered(&pool, &hook).await;
+    let retag = bodies
+        .iter()
+        .find(|body| body["eventType"] == "Retag")
+        .unwrap_or_else(|| panic!("{bodies:?}"));
+    assert_eq!(retag["artist"]["id"], artist);
+    assert!(retag["trackFile"]["path"].is_string(), "{retag}");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -7226,6 +7326,7 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         None,
     );
     let app = app_with(pool.clone(), Some(client));
+    let hook = music_hook(&app).await;
     let music = tempfile::tempdir().unwrap();
     let root = music.path().to_str().unwrap().to_owned();
     let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
@@ -8236,4 +8337,42 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
     assert_eq!(brought.as_deref(), Some("Imported 2 track file(s)"));
     assert_eq!(outcome(by_hand).await.0, "imported");
     assert!(!by_hand_folder.exists(), "only the notes were left");
+    // The music's Webhook heard Lidarr's events: the add, each finished
+    // download's albums imported, the incomplete one, the renames.
+    let bodies = delivered(&pool, &hook).await;
+    let mut events: Vec<&str> = bodies
+        .iter()
+        .map(|body| body["eventType"].as_str().unwrap())
+        .collect();
+    events.dedup();
+    for event in ["ArtistAdd", "Download", "ImportFailure", "Rename"] {
+        assert!(events.contains(&event), "{event} in {events:?}");
+    }
+    let import = bodies
+        .iter()
+        .find(|body| body["eventType"] == "Download")
+        .unwrap();
+    assert_eq!(import["artist"]["id"], artist);
+    assert_eq!(import["album"]["title"], "First");
+    assert_eq!(import["isUpgrade"], false);
+    assert_eq!(import["downloadClient"], "Music drop");
+    assert_eq!(import["downloadClientType"], "UsenetBlackhole");
+    assert!(!import["trackFiles"].as_array().unwrap().is_empty());
+    assert_eq!(
+        import["tracks"].as_array().unwrap().len(),
+        import["trackFiles"].as_array().unwrap().len()
+    );
+    let failure = bodies
+        .iter()
+        .find(|body| body["eventType"] == "ImportFailure")
+        .unwrap();
+    assert_eq!(failure.get("artist"), None, "{failure}");
+    let rename = bodies
+        .iter()
+        .find(|body| body["eventType"] == "Rename")
+        .unwrap();
+    assert!(
+        rename["renamedTrackFiles"][0]["previousPath"].is_string(),
+        "{rename}"
+    );
 }

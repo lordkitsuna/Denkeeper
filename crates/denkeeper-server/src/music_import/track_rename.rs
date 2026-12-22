@@ -12,6 +12,7 @@ use denkeeper_db::music::{
     self, ArtistJudgeRow, NewMusicHistory, ReleaseNaming, TrackFileRow, TrackFileSelection,
 };
 use denkeeper_db::sqlx::{self, Connection, PgPool};
+use denkeeper_notifications::Event;
 use denkeeper_organizer::track_file_name_builder::MusicNamingConfig;
 use denkeeper_profiles::Library;
 use denkeeper_profiles::custom_format::CustomFormat;
@@ -22,6 +23,7 @@ use crate::import::rename::{RenameResult, move_file, remove_empty_subfolders};
 use crate::music_import::track_naming::{TrackNaming, track_file_path};
 use crate::music_search::music_grab::music_flag_names;
 use crate::music_search::music_release_search::music_profile;
+use crate::notifications::notice_builder;
 
 /// A file whose place would change (Lidarr's `RenameTrackFilePreview`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,6 +171,7 @@ pub async fn rename_track_files(
     let media = crate::media_settings::music_placing(pool).await?;
     let artist_path = PathBuf::from(&naming.artist.path);
     let mut renamed = 0;
+    let mut renamed_files = Vec::new();
     for file in music::track_files(pool, &TrackFileSelection::Artist(artist_id)).await? {
         if only.is_some_and(|ids| !ids.contains(&file.id)) {
             continue;
@@ -211,6 +214,10 @@ pub async fn rename_track_files(
             }
             return Err(error);
         }
+        let mut notice_file = notice_builder::track_notice_file(&file);
+        notice_file.previous_path = Some(file.path.clone());
+        notice_file.path.clone_from(&new_path);
+        renamed_files.push(notice_file);
         // Lidarr's file date (the album's release) and permissions.
         let release_date = release
             .release_date
@@ -240,6 +247,12 @@ pub async fn rename_track_files(
         .await?;
         let folder = artist_path.clone();
         let _ = tokio::task::spawn_blocking(move || remove_empty_subfolders(&folder)).await;
+        let mut transaction = pool.begin().await?;
+        let mut notice =
+            notice_builder::artist_notice(&mut transaction, Event::Rename, artist_id, &[]).await?;
+        notice.files = renamed_files;
+        notice_builder::queue(&mut transaction, &notice).await?;
+        transaction.commit().await?;
     }
     Ok(Some(RenameResult {
         title: naming.artist.name.clone(),

@@ -19,7 +19,10 @@ pub struct NewNotification<'a> {
     pub series_id: Option<i32>,
     /// The same for a movie's notice (D166): the movie's tags.
     pub movie_id: Option<i32>,
-    /// The library whose connections hear it (`series`, `movies`); `None`
+    /// The same for an artist's notice (D177): the artist's tags.
+    pub artist_id: Option<i32>,
+    /// The library whose connections hear it (`series`, `movies`,
+    /// `music`); `None`
     /// for both, once per linked pair, the shows' copy first (health).
     pub library: Option<&'a str>,
     /// Health events ignore tags, as upstream.
@@ -54,7 +57,10 @@ pub async fn enqueue_notification(
                               WHERE ct.connection_id = c.id AND st.series_id = $4)
                    OR EXISTS (SELECT 1 FROM connection_tags ct
                               JOIN movie_tags mt ON mt.tag_id = ct.tag_id
-                              WHERE ct.connection_id = c.id AND mt.movie_id = $8))
+                              WHERE ct.connection_id = c.id AND mt.movie_id = $8)
+                   OR EXISTS (SELECT 1 FROM connection_tags ct
+                              JOIN artist_tags at ON at.tag_id = ct.tag_id
+                              WHERE ct.connection_id = c.id AND at.artist_id = $9))
         ), targets AS (
             -- A linked pair hears an event for both libraries once (D166).
             SELECT DISTINCT ON (link_id) id FROM candidates
@@ -77,6 +83,7 @@ pub async fn enqueue_notification(
         notification.notice,
         notification.library,
         notification.movie_id,
+        notification.artist_id,
     )
     .fetch_optional(connection)
     .await?;

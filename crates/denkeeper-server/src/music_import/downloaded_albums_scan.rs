@@ -394,7 +394,7 @@ async fn decide_and_import(
     let client = match tracked {
         Some(tracked) => downloads::download_client(pool, tracked.download_client_id)
             .await?
-            .map(|client| client.definition.name),
+            .map(|client| (client.definition.name, client.definition.implementation)),
         None => None,
     };
     let output = tracked.map(|tracked| PathBuf::from(&tracked.view.output_path));
@@ -402,7 +402,8 @@ async fn decide_and_import(
         replace_existing: true,
         download: tracked.map(|tracked| ImportedDownload {
             download_id: &tracked.view.download_id,
-            client_name: client.as_deref(),
+            client_name: client.as_ref().map(|client| client.0.as_str()),
+            client_type: client.as_ref().map(|client| client.1.as_str()),
             output_path: output.as_deref(),
         }),
         mode: mode.transfer(tracked, media.copy_using_hardlinks),

@@ -297,6 +297,29 @@ async fn record(
             .insert(&mut transaction)
             .await?;
         }
+        // Lidarr's `TrackFileRetaggedEvent` notice.
+        let mut notice = crate::notifications::notice_builder::artist_notice(
+            &mut transaction,
+            denkeeper_notifications::Event::TrackRetag,
+            artist_id,
+            &Vec::from_iter(file.album_id),
+        )
+        .await?;
+        notice.file = Some(crate::notifications::notice_builder::track_notice_file(
+            file,
+        ));
+        notice.tag_changes = rewritten
+            .changes
+            .iter()
+            .map(
+                |(field, old, new)| denkeeper_notifications::NoticeTagChange {
+                    field: (*field).to_owned(),
+                    old_value: old.clone(),
+                    new_value: new.clone(),
+                },
+            )
+            .collect();
+        crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
     }
     transaction.commit().await
 }
