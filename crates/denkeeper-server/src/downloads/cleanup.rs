@@ -24,7 +24,7 @@ use crate::client_cache;
 pub enum CleanupReason {
     /// Imported, but every file it gave has since been upgraded.
     Superseded,
-    /// Imported, but its series was deleted.
+    /// Imported, but its series, movie or artist was deleted.
     RemovedFromLibrary,
     /// Finished without any file imported (failed, ignored or all skipped).
     NeverImported,
@@ -41,7 +41,7 @@ impl CleanupReason {
     pub fn label(self) -> &'static str {
         match self {
             Self::Superseded => "Superseded by an upgrade",
-            Self::RemovedFromLibrary => "Series removed from the library",
+            Self::RemovedFromLibrary => "Removed from the library",
             Self::NeverImported => "Never imported",
             Self::Unknown => "Not grabbed by Denkeeper",
             Self::Leftover => "Leftover in the download folder",
@@ -105,7 +105,7 @@ pub fn reason_for(
         return None;
     }
     if outcome.imported > 0 {
-        return Some(if outcome.has_series {
+        return Some(if outcome.has_item {
             CleanupReason::Superseded
         } else {
             CleanupReason::RemovedFromLibrary
@@ -118,12 +118,29 @@ pub fn reason_for(
     }
 }
 
-/// Builds the list from every enabled download client.
+/// Every library's download clients (each library's copy of a linked
+/// client is its own row, with its own category and tracked downloads).
+async fn all_clients(
+    pool: &PgPool,
+) -> Result<Vec<downloads::DownloadClientRow>, denkeeper_db::sqlx::Error> {
+    let mut clients = Vec::new();
+    for library in [
+        denkeeper_profiles::Library::Series,
+        denkeeper_profiles::Library::Movies,
+        denkeeper_profiles::Library::Music,
+    ] {
+        clients.extend(downloads::download_clients(pool, library).await?);
+    }
+    Ok(clients)
+}
+
+/// Builds the list from every enabled download client of every library
+/// (D181: the movies' and music's downloads too, not as strangers).
 pub async fn cleanup_list(pool: &PgPool) -> Result<CleanupList, denkeeper_db::sqlx::Error> {
     let mut list = CleanupList::default();
     let mut found = Vec::new();
     let mappings = crate::downloads::path_mappings::path_mappings(pool).await?;
-    for client in downloads::download_clients(pool, denkeeper_profiles::Library::Series).await? {
+    for client in all_clients(pool).await? {
         let definition = &client.definition;
         if !definition.enable {
             continue;
@@ -151,6 +168,7 @@ pub async fn cleanup_list(pool: &PgPool) -> Result<CleanupList, denkeeper_db::sq
         let outcomes = downloads::download_outcomes(pool, client.id).await?;
         found.push(ClientFindings {
             client_id: client.id,
+            link_id: client.link_id,
             client_name: definition.name.clone(),
             items,
             folders,
@@ -197,10 +215,14 @@ pub async fn remove_items(
         .filter(|item| keys.contains(&item.key()))
         .collect();
     report.skipped = keys.len().saturating_sub(chosen.len());
-    let clients = downloads::download_clients(pool, denkeeper_profiles::Library::Series).await?;
+    let clients = all_clients(pool).await?;
     for item in chosen {
+        let library = clients
+            .iter()
+            .find(|client| client.id == item.client_id)
+            .map(|client| client.library);
         let planned = crate::dry_run::Planned {
-            library: Some(denkeeper_profiles::Library::Series),
+            library,
             kind: match &item.download_id {
                 Some(_) => crate::dry_run::PlannedKind::RemoveDownload,
                 None => crate::dry_run::PlannedKind::DeleteFile,
@@ -274,6 +296,9 @@ fn remove_path(path: &Path) -> Result<(), String> {
 /// What one client answered.
 struct ClientFindings {
     client_id: i32,
+    /// The client all libraries' copies share (D130): copies whose
+    /// categories meet list the same downloads.
+    link_id: i32,
     client_name: String,
     items: Vec<DownloadClientItem>,
     folders: ClientFolders,
@@ -285,12 +310,26 @@ struct ClientFindings {
 fn check_on_disk(found: &[ClientFindings], library: &[String]) -> CleanupList {
     let linked = library_inodes(library);
     let mut list = CleanupList::default();
+    // A download as whichever library's copy of its client tracked it:
+    // listed once, and never as a stranger to one copy because another
+    // grabbed it (D181).
+    let mut outcomes: std::collections::HashMap<(i32, &str), &DownloadOutcome> =
+        std::collections::HashMap::new();
+    for client in found {
+        for outcome in &client.outcomes {
+            outcomes.insert((client.link_id, outcome.download_id.as_str()), outcome);
+        }
+    }
+    let mut listed: HashSet<(i32, &str)> = HashSet::new();
+    let mut leftovers: HashSet<PathBuf> = HashSet::new();
     for client in found {
         for item in &client.items {
-            let outcome = client
-                .outcomes
-                .iter()
-                .find(|outcome| outcome.download_id == item.download_id);
+            if !listed.insert((client.link_id, item.download_id.as_str())) {
+                continue;
+            }
+            let outcome = outcomes
+                .get(&(client.link_id, item.download_id.as_str()))
+                .copied();
             let Some(reason) = reason_for(item, outcome) else {
                 continue;
             };
@@ -342,12 +381,15 @@ fn check_on_disk(found: &[ClientFindings], library: &[String]) -> CleanupList {
                 // Hidden files, and Transmission's `.part` names.
                 let base = name.strip_suffix(".part").unwrap_or(&name);
                 if name.starts_with('.')
+                    || leftovers.contains(&path)
                     || owned.contains(&path)
                     || names.contains(base)
                     || any_in(&path, &linked)
                 {
                     continue;
                 }
+                // Two copies of a client can share a folder: once.
+                leftovers.insert(path.clone());
                 list.items.push(CleanupItem {
                     client_id: client.client_id,
                     client_name: client.client_name.clone(),
@@ -465,7 +507,7 @@ mod tests {
         DownloadOutcome {
             download_id: hash.to_owned(),
             state: state.to_owned(),
-            has_series: series,
+            has_item: series,
             imported,
             in_library,
         }
@@ -534,6 +576,7 @@ mod tests {
         let path = |name: &str| downloads.join(name).to_string_lossy().into_owned();
         let found = [ClientFindings {
             client_id: 1,
+            link_id: 1,
             client_name: "Transmission".to_owned(),
             items: vec![
                 item("L", &path("Linked"), 0),
@@ -613,9 +656,40 @@ mod tests {
     }
 
     #[test]
+    fn a_download_another_librarys_copy_tracked_is_no_stranger() {
+        // D181: the shows' and the movies' copies of one client list the
+        // same finished download; the movies' tracked it, and its movie
+        // file is still in the library.
+        let copy = |client_id, outcomes| ClientFindings {
+            client_id,
+            link_id: 7,
+            client_name: "qBittorrent".to_owned(),
+            items: vec![item("M", "/d/M", 0), item("S", "/d/S", 0)],
+            folders: ClientFolders::default(),
+            outcomes,
+        };
+        let found = [
+            copy(1, Vec::new()),
+            copy(2, vec![outcome("M", "imported", true, 1, 1)]),
+        ];
+        let list = check_on_disk(&found, &[]);
+        let listed: Vec<(&str, CleanupReason)> = list
+            .items
+            .iter()
+            .map(|item| (item.title.as_str(), item.reason))
+            .collect();
+        assert_eq!(
+            listed,
+            [("S", CleanupReason::Unknown)],
+            "M kept, S listed once"
+        );
+    }
+
+    #[test]
     fn an_unreadable_folder_is_a_problem_not_a_failure() {
         let found = [ClientFindings {
             client_id: 1,
+            link_id: 1,
             client_name: "Transmission".to_owned(),
             items: Vec::new(),
             folders: ClientFolders {

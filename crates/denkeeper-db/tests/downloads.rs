@@ -592,12 +592,12 @@ async fn cleanup_reads_what_became_of_each_download(pool: PgPool) {
     };
     let both = outcome("AAA").await.unwrap();
     assert_eq!(
-        (both.imported, both.in_library, both.has_series),
+        (both.imported, both.in_library, both.has_item),
         (2, 2, true)
     );
     let nothing = outcome("BBB").await.unwrap();
     assert_eq!(
-        (nothing.state.as_str(), nothing.imported, nothing.has_series),
+        (nothing.state.as_str(), nothing.imported, nothing.has_item),
         ("downloading", 0, false)
     );
 
@@ -620,7 +620,7 @@ async fn cleanup_reads_what_became_of_each_download(pool: PgPool) {
         .unwrap();
     let gone = outcome("AAA").await.unwrap();
     assert_eq!(
-        (gone.imported, gone.in_library, gone.has_series),
+        (gone.imported, gone.in_library, gone.has_item),
         (2, 0, false)
     );
 

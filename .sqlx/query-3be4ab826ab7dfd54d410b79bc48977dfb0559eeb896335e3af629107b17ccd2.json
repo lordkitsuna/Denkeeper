@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT t.download_id, t.state,\n               t.series_id IS NOT NULL AS \"has_series!\",\n               count(*) FILTER (WHERE f.state = 'imported') AS \"imported!\",\n               count(*) FILTER (WHERE f.state = 'imported' AND f.episode_file_id IS NOT NULL)\n                   AS \"in_library!\"\n        FROM tracked_downloads t\n        LEFT JOIN download_files f ON f.tracked_download_id = t.id\n        WHERE t.download_client_id = $1 AND t.gone_at IS NULL\n        GROUP BY t.id\n        ",
+  "query": "\n        SELECT t.download_id, t.state,\n               num_nonnulls(t.series_id, t.movie_id, t.artist_id) > 0 AS \"has_item!\",\n               count(*) FILTER (WHERE f.state = 'imported') AS \"imported!\",\n               count(*) FILTER (WHERE f.state = 'imported'\n                                  AND num_nonnulls(f.episode_file_id, f.movie_file_id,\n                                                   f.track_file_id) > 0)\n                   AS \"in_library!\"\n        FROM tracked_downloads t\n        LEFT JOIN download_files f ON f.tracked_download_id = t.id\n        WHERE t.download_client_id = $1 AND t.gone_at IS NULL\n        GROUP BY t.id\n        ",
   "describe": {
     "columns": [
       {
@@ -27,7 +27,7 @@
       },
       {
         "ordinal": 2,
-        "name": "has_series!",
+        "name": "has_item!",
         "type_info": "Bool",
         "origin": "Expression"
       },
@@ -57,5 +57,5 @@
       null
     ]
   },
-  "hash": "3d87cae46b50d698e530b30cf3d31c4c15d5e42d9754f0faa80594a07c4bff56"
+  "hash": "3be4ab826ab7dfd54d410b79bc48977dfb0559eeb896335e3af629107b17ccd2"
 }

@@ -9,12 +9,13 @@ pub struct DownloadOutcome {
     pub download_id: String,
     /// `tracked_downloads.state`.
     pub state: String,
-    /// Its series is still in the library (deleting a series clears it).
-    pub has_series: bool,
+    /// Its series, movie or artist is still in the library (deleting
+    /// one clears it).
+    pub has_item: bool,
     /// Files imported from it.
     pub imported: i64,
-    /// Of those, files whose episode file is still in the library (an
-    /// upgrade or a deleted series clears the link).
+    /// Of those, files whose episode, movie or track file is still in the
+    /// library (an upgrade or a deletion clears the link).
     pub in_library: i64,
 }
 
@@ -27,9 +28,11 @@ pub async fn download_outcomes(
         DownloadOutcome,
         r#"
         SELECT t.download_id, t.state,
-               t.series_id IS NOT NULL AS "has_series!",
+               num_nonnulls(t.series_id, t.movie_id, t.artist_id) > 0 AS "has_item!",
                count(*) FILTER (WHERE f.state = 'imported') AS "imported!",
-               count(*) FILTER (WHERE f.state = 'imported' AND f.episode_file_id IS NOT NULL)
+               count(*) FILTER (WHERE f.state = 'imported'
+                                  AND num_nonnulls(f.episode_file_id, f.movie_file_id,
+                                                   f.track_file_id) > 0)
                    AS "in_library!"
         FROM tracked_downloads t
         LEFT JOIN download_files f ON f.tracked_download_id = t.id
@@ -42,13 +45,18 @@ pub async fn download_outcomes(
     .await
 }
 
-/// Every episode file's full path (series folder and relative path), for
-/// telling which downloaded files are hardlinked into the library.
+/// Every episode, movie and track file's full path, for telling which
+/// downloaded files are hardlinked into the library.
 pub async fn library_file_paths(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar!(
         r#"
         SELECT rtrim(s.path, '/') || '/' || f.relative_path AS "path!"
         FROM episode_files f JOIN series s ON s.id = f.series_id
+        UNION ALL
+        SELECT rtrim(m.path, '/') || '/' || f.relative_path
+        FROM movie_files f JOIN movies m ON m.id = f.movie_id
+        UNION ALL
+        SELECT path FROM track_files
         "#
     )
     .fetch_all(pool)

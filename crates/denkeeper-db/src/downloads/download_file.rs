@@ -15,6 +15,8 @@ pub struct DownloadFile {
     pub episode_file_id: Option<i32>,
     /// The movie file it became (D142).
     pub movie_file_id: Option<i32>,
+    /// The track file it became (D181).
+    pub track_file_id: Option<i32>,
     pub reasons: Vec<String>,
 }
 
@@ -26,7 +28,7 @@ pub async fn download_files(
         DownloadFile,
         r#"
         SELECT tracked_download_id, relative_path, size, modified, state, episode_file_id,
-               movie_file_id, reasons
+               movie_file_id, track_file_id, reasons
         FROM download_files WHERE tracked_download_id = $1 ORDER BY relative_path
         "#,
         tracked_download_id
@@ -43,12 +45,12 @@ pub async fn set_download_file(
     sqlx::query!(
         r#"
         INSERT INTO download_files (tracked_download_id, relative_path, size, modified, state,
-                                    episode_file_id, movie_file_id, reasons)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                                    episode_file_id, movie_file_id, track_file_id, reasons)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         ON CONFLICT (tracked_download_id, relative_path) DO UPDATE
         SET size = EXCLUDED.size, modified = EXCLUDED.modified, state = EXCLUDED.state,
             episode_file_id = EXCLUDED.episode_file_id, movie_file_id = EXCLUDED.movie_file_id,
-            reasons = EXCLUDED.reasons,
+            track_file_id = EXCLUDED.track_file_id, reasons = EXCLUDED.reasons,
             updated_at = now()
         "#,
         file.tracked_download_id,
@@ -58,6 +60,7 @@ pub async fn set_download_file(
         file.state,
         file.episode_file_id,
         file.movie_file_id,
+        file.track_file_id,
         &file.reasons,
     )
     .execute(connection)

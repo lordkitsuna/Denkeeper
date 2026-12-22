@@ -7616,6 +7616,16 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
             ("02 Two.flac".to_owned(), "imported".to_owned())
         ]
     );
+    // Each keeps the track file it became, for the cleanup (D181).
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM download_files f JOIN track_files t ON t.id = f.track_file_id
+         WHERE f.tracked_download_id = $1",
+    )
+    .bind(whole)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, 2);
 
     // Half an album: the file is rejected, the download failed with the
     // albums' history saying so; the queue shows Lidarr's state.

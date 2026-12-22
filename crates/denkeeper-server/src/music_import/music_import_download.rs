@@ -311,6 +311,9 @@ async fn record_files(
                 state: state.to_owned(),
                 episode_file_id: None,
                 movie_file_id: None,
+                // The track file it became, for the download folder
+                // cleanup (D181).
+                track_file_id: result.track_file_id.filter(|_| state == "imported"),
                 reasons,
             },
         )

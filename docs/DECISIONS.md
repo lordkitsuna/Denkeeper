@@ -5795,3 +5795,17 @@ by performance, after D179 and D180. What it found and what changed:
   grouped by collection first. Not changed: a poll writes each changed
   item with its own statement, in one transaction; batching those
   would rewrite `apply_poll` for little gain on a local database.
+- **Activity > Cleanup knows every library's downloads.** It read only
+  the shows' download clients and their tracked downloads, so a movie or
+  music download was either missing or, when a client's copies shared a
+  category, listed as "Not grabbed by Denkeeper" and offered for removal
+  while its files still served the library. It reads every library's
+  clients now; a download listed by several copies of one linked client
+  is listed once, with the outcome of the copy that tracked it, and a
+  leftover in a shared folder once. "Still in the library" counts
+  episode, movie and track files: music imports record the track file
+  each download file became (`download_files.track_file_id`, migration
+  103, filled for earlier imports from their history, except files
+  renamed since), and the hardlink check reads movie and track files'
+  paths too. Its reason reads "Removed from the library" for any of the
+  three.

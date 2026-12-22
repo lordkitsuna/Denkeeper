@@ -93,6 +93,7 @@ fn file_row(
         state: state.to_owned(),
         episode_file_id,
         movie_file_id: None,
+        track_file_id: None,
         reasons,
     }
 }
