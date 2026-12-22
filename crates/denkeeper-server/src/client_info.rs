@@ -55,6 +55,14 @@ pub struct ClientInfo {
     /// (loopback or `trusted_networks`), so a proxy's sign-in ("External")
     /// can be believed.
     pub via_trusted_proxy: bool,
+    /// The connection came through the Unix socket, which only the local
+    /// proxy reaches.
+    pub unix_socket: bool,
+    /// Every host the request named: its `Host`, then, from a trusted
+    /// peer, each `X-Forwarded-Host` entry. A page's script can't set
+    /// `Host` but can add `X-Forwarded-Host`, so the DNS rebinding check
+    /// wants all of them allowed, not only the one [`Self::host`] keeps.
+    pub named_hosts: Vec<String>,
 }
 
 /// Proxies whose forwarded headers are believed.
@@ -95,12 +103,17 @@ pub fn resolve(peer: Option<Peer>, headers: &HeaderMap, trusted: &TrustedProxies
     };
     let host_header = header_text(headers, HOST.as_str()).map(str::to_owned);
 
+    let unix_socket = matches!(peer, Some(Peer::Unix));
+    let mut named_hosts: Vec<String> = host_header.iter().cloned().collect();
+
     if !peer.is_some_and(|peer| trusted.peer_is_trusted(peer)) {
         return ClientInfo {
             ip: peer_ip,
             scheme: "http",
             host: host_header,
             via_trusted_proxy: false,
+            unix_socket,
+            named_hosts,
         };
     }
 
@@ -121,16 +134,20 @@ pub fn resolve(peer: Option<Peer>, headers: &HeaderMap, trusted: &TrustedProxies
         Some(proto) if proto.eq_ignore_ascii_case("https") => "https",
         _ => "http",
     };
-    let host = list_values(headers, "x-forwarded-host")
+    let forwarded_hosts = list_values(headers, "x-forwarded-host");
+    let host = forwarded_hosts
         .last()
         .map(|host| (*host).to_owned())
         .or(host_header);
+    named_hosts.extend(forwarded_hosts.into_iter().map(str::to_owned));
 
     ClientInfo {
         ip,
         scheme,
         host,
         via_trusted_proxy: true,
+        unix_socket,
+        named_hosts,
     }
 }
 
@@ -242,6 +259,26 @@ mod tests {
         assert_eq!(info.scheme, "https");
         assert_eq!(info.host.as_deref(), Some("tv.example"));
         assert!(info.via_trusted_proxy);
+    }
+
+    #[test]
+    fn every_named_host_is_kept() {
+        let h = headers(&[
+            ("host", "rebind.example:8989"),
+            ("x-forwarded-host", "localhost"),
+        ]);
+        let info = resolve(tcp("127.0.0.1"), &h, &trusting(&[]));
+        assert_eq!(info.host.as_deref(), Some("localhost"));
+        assert_eq!(info.named_hosts, ["rebind.example:8989", "localhost"]);
+        assert!(!info.unix_socket);
+        let info = resolve(tcp("203.0.113.9"), &h, &trusting(&[]));
+        assert_eq!(
+            info.named_hosts,
+            ["rebind.example:8989"],
+            "untrusted: Host only"
+        );
+        let info = resolve(Some(Peer::Unix), &h, &trusting(&[]));
+        assert!(info.unix_socket);
     }
 
     #[test]

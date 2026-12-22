@@ -3263,3 +3263,9 @@ D180. The findings D179 left, fixed one commit each.
   rebound name.
 - `ui_access::same_authority` and `port_of`; the nginx example's
   `X-Forwarded-Host $http_host`. The audit's leftovers are done.
+
+## 2026-12-22: The final audit's fixes
+
+- `ClientInfo::named_hosts` and `unix_socket`; `ui_access::hosts_allowed`
+  for the local-address exemption and External sign-in over TCP.
+

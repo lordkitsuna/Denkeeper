@@ -74,8 +74,16 @@ async fn viewer(
 ) -> Result<Option<(Viewer, Option<String>)>, denkeeper_db::sqlx::Error> {
     let settings = denkeeper_db::auth::auth_settings(&ui.pool).await?;
     // A proxy signs in only for requests it sent: anyone reaching the
-    // port directly signs in with the form.
-    if settings.method == "external" && client.is_some_and(|client| client.via_trusted_proxy) {
+    // port directly signs in with the form. Over TCP a page rebound to a
+    // trusted address (loopback) reaches the port too, so there the
+    // hosts it named must be allowed as well; only the proxy reaches the
+    // Unix socket.
+    if settings.method == "external"
+        && client.is_some_and(|client| {
+            client.via_trusted_proxy
+                && (client.unix_socket || hosts_allowed(client, &ui.allowed_hosts))
+        })
+    {
         return Ok(Some((anonymous(), None)));
     }
     if let Some(token) = cookie(headers, SESSION_COOKIE) {
@@ -104,9 +112,9 @@ async fn viewer(
         return Ok(None);
     };
     // DNS rebinding: a page elsewhere whose name now points here would
-    // otherwise count as local too. Only a host the client named as an
-    // address, `localhost` or an allowed name skips signing in.
-    if !client.is_some_and(|client| host_allowed(client.host.as_deref(), &ui.allowed_hosts)) {
+    // otherwise count as local too. Only hosts the client named as an
+    // address, `localhost` or an allowed name skip signing in.
+    if !client.is_some_and(|client| hosts_allowed(client, &ui.allowed_hosts)) {
         return Ok(None);
     }
     // Radarr's `TrustCgnatIpAddresses` (D171): carrier-grade NAT
@@ -122,6 +130,17 @@ async fn viewer(
         return Ok(Some((anonymous(), None)));
     }
     Ok(None)
+}
+
+/// Whether every host `client` named passes [`host_allowed`] (and it
+/// named one): its `Host` header, which a page's script can't set, and
+/// each `X-Forwarded-Host`, which it can.
+fn hosts_allowed(client: &ClientInfo, allowed: &[String]) -> bool {
+    !client.named_hosts.is_empty()
+        && client
+            .named_hosts
+            .iter()
+            .all(|host| host_allowed(Some(host), allowed))
 }
 
 /// Whether `host` (`name[:port]`, from `Host` or a trusted proxy's
@@ -406,6 +425,29 @@ mod tests {
         assert_eq!(safe_return_path(Some("/\t/evil.example")), "/");
         assert_eq!(safe_return_path(Some("https://evil.example")), "/");
         assert_eq!(safe_return_path(None), "/");
+    }
+
+    #[test]
+    fn every_named_host_must_be_allowed() {
+        let allowed = ["denkeeper.lan".to_owned()];
+        let client = |hosts: &[&str]| ClientInfo {
+            ip: None,
+            scheme: "http",
+            host: hosts.last().map(|host| (*host).to_owned()),
+            via_trusted_proxy: true,
+            unix_socket: false,
+            named_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+        };
+        assert!(hosts_allowed(&client(&["127.0.0.1:8989"]), &allowed));
+        assert!(hosts_allowed(
+            &client(&["localhost", "denkeeper.lan"]),
+            &allowed
+        ));
+        assert!(
+            !hosts_allowed(&client(&["rebind.example:8989", "localhost"]), &allowed),
+            "a script's X-Forwarded-Host doesn't hide its Host"
+        );
+        assert!(!hosts_allowed(&client(&[]), &allowed));
     }
 
     #[test]

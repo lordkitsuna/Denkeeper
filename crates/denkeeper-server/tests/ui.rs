@@ -457,10 +457,18 @@ async fn local_addresses_and_external_sign_in_skip_the_form(pool: PgPool) {
         .unwrap();
     let mut call = Call::get("/tv/series");
     call.peer = "127.0.0.1:50000";
+    call.host = "denkeeper.lan";
     assert_eq!(
         send(&app, call).await.status,
         StatusCode::OK,
         "the proxy (loopback here) signed in"
+    );
+    let mut call = Call::get("/tv/series");
+    call.peer = "127.0.0.1:50000";
+    assert_eq!(
+        send(&app, call).await.status,
+        StatusCode::SEE_OTHER,
+        "a page rebound to loopback under a name not allowed: the form"
     );
     let reply = send(&app, Call::get("/tv/series")).await;
     assert_eq!(

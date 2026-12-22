@@ -5601,3 +5601,21 @@ to be fixed too. Each is its own commit; what each settles:
   nginx example) the `Origin`'s port, explicit or its scheme's default,
   must match; without one, names alone are compared as before, so an
   existing nginx setup keeps working.
+
+## D181. The final audit's fixes (2026-12-22)
+
+A last read over the code, by security, by correctness and data loss and
+by performance, after D179 and D180. What it found and what changed:
+
+- **Every host a request names must be allowed.** D180's rebinding check
+  read the host Denkeeper keeps, which from a trusted peer (loopback
+  included) is the last `X-Forwarded-Host`. A browser forbids scripts to
+  set `Host` but not `X-Forwarded-Host`, so a page rebound to
+  127.0.0.1:8989 could add `X-Forwarded-Host: localhost` and pass.
+  `ClientInfo::named_hosts` keeps `Host` and, from a trusted peer, each
+  forwarded host; all of them must pass. External sign-in over TCP now
+  needs that too, since a page rebound to loopback reaches the port like
+  a local proxy does; through the Unix socket, which only the proxy
+  reaches, it doesn't. A TCP proxy on loopback serving External under a
+  public name needs that name in `allowed_hosts` (or the socket).
+
