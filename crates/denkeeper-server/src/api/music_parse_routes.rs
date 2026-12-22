@@ -24,7 +24,7 @@ use crate::api::music_release_routes::quality_json;
 use crate::api::query::Query;
 use crate::music_search::music_decision::MusicContext;
 use crate::music_search::music_release_search::{
-    Mapped, load_artist, map, music_decision_settings,
+    Mapped, Searched, load_artist, map, music_decision_settings,
 };
 use crate::search::release_specs::Mode;
 
@@ -84,7 +84,8 @@ pub async fn parse(
         settings: music_decision_settings(&api.pool).await?,
         now: Utc::now(),
     };
-    let (parsed, found) = match map(&identities, &loaded, None, &context, title) {
+    let searched = Searched::of(None, &context);
+    let (parsed, found) = match map(&identities, &loaded, &searched, title) {
         Mapped::Artist(parsed, artist_id, album_ids) => (parsed, Some((artist_id, album_ids))),
         Mapped::NoArtist(parsed) => (parsed, None),
         Mapped::Unparsed | Mapped::Ambiguous => (first, None),

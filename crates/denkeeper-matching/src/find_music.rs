@@ -42,7 +42,36 @@ pub struct MusicArtistIdentity {
     pub clean_name: String,
     /// MusicBrainz's other names for the artist.
     pub aliases: Vec<String>,
+    /// The aliases and the name, cleaned ([`clean_artist_name`]): cleaned
+    /// once here, not for each title scored (D181).
+    pub clean_names: Vec<String>,
     pub monitored: bool,
+}
+
+impl MusicArtistIdentity {
+    /// An identity with its [`Self::clean_names`] made.
+    #[must_use]
+    pub fn new(
+        id: i32,
+        name: String,
+        clean_name: String,
+        aliases: Vec<String>,
+        monitored: bool,
+    ) -> Self {
+        let clean_names = aliases
+            .iter()
+            .chain(std::iter::once(&name))
+            .map(|name| clean_artist_name(name))
+            .collect();
+        Self {
+            id,
+            name,
+            clean_name,
+            aliases,
+            clean_names,
+            monitored,
+        }
+    }
 }
 
 /// An album as matching sees it.
@@ -241,10 +270,9 @@ fn artist_scoring(title: &str, clean_title: &str) -> Vec<(ArtistScore, String)> 
         (|a, t| fuzzy_match(&a.name, t), title.to_owned()),
         (
             |a, t| {
-                a.aliases
+                a.clean_names
                     .iter()
-                    .chain(std::iter::once(&a.name))
-                    .map(|name| fuzzy_match(&clean_artist_name(name), t))
+                    .map(|name| fuzzy_match(name, t))
                     .fold(f64::NEG_INFINITY, f64::max)
             },
             clean_title.to_owned(),

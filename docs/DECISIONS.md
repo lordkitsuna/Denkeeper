@@ -5767,3 +5767,13 @@ by performance, after D179 and D180. What it found and what changed:
   not grabbed) or a finished download whose state the checks decide,
   which are the only places the result is read; the music poll reads
   every item's grabs in one query (`music_grabs_of_downloads`).
+- **Music release decisions do less per title.** Lidarr's inexact
+  artist scoring cleaned every alias of every artist (a regex pass each)
+  for each release title scored, which over an RSS feed of a hundred
+  releases and a library with a thousand artists ran to hundreds of
+  thousands of passes; the cleaned names are kept with each identity
+  (`MusicArtistIdentity::new`, `clean_names`). A search's pattern of the
+  artist and searched albums was compiled again for every release; it is
+  compiled once per search (`AlbumSearchPattern`, `Searched`). The loop
+  stays on the runtime: what remains per title is the parse and the
+  fuzzy match, short enough not to need a blocking thread.

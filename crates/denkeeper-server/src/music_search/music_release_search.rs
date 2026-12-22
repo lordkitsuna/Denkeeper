@@ -24,7 +24,7 @@ use denkeeper_matching::find_music::{
 use denkeeper_parser::music_quality::MusicQuality;
 use denkeeper_parser::music_quality_parser::MusicQualityModel;
 use denkeeper_parser::music_title_parser::{
-    ParsedAlbumInfo, parse_album_title, parse_album_title_with_search_criteria,
+    AlbumSearchPattern, ParsedAlbumInfo, parse_album_title,
 };
 use denkeeper_parser::quality::Revision;
 use denkeeper_profiles::Library;
@@ -718,9 +718,10 @@ async fn decide_music_in(
         }
     }
     let mut decisions = Vec::new();
+    let target = searched_id.and_then(|id| loaded.get(&id));
+    let searched = Searched::of(target, context);
     for (source, release) in releases {
-        let target = searched_id.and_then(|id| loaded.get(&id));
-        let mapped = map(identities, &loaded, target, context, &release.title);
+        let mapped = map(identities, &loaded, &searched, &release.title);
         let decision = match mapped {
             Mapped::Unparsed => decide_music(release, source, None, MusicMatch::NoArtist, context),
             Mapped::Ambiguous => Some(unexpected(release, source)),
@@ -766,35 +767,50 @@ fn criteria_albums<'a>(
         .collect()
 }
 
+/// What a search's titles are mapped by: the searched artist, its
+/// searched albums and their pattern, made once per search, not per
+/// release (D181).
+pub(crate) struct Searched<'a> {
+    target: Option<&'a LoadedArtist>,
+    albums: Vec<MusicAlbumIdentity>,
+    pattern: Option<AlbumSearchPattern>,
+}
+
+impl<'a> Searched<'a> {
+    pub(crate) fn of(target: Option<&'a LoadedArtist>, context: &MusicContext) -> Self {
+        let albums: Vec<MusicAlbumIdentity> = target
+            .map(|target| {
+                criteria_albums(target, context)
+                    .into_iter()
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let pattern = target.and_then(|target| {
+            let titles: Vec<&str> = albums.iter().map(|album| album.title.as_str()).collect();
+            AlbumSearchPattern::new(&target.identity.name, &titles)
+        });
+        Self {
+            target,
+            albums,
+            pattern,
+        }
+    }
+}
+
 /// Lidarr's parse and `Map` for one title, with its second try by the
 /// search's names.
 pub(crate) fn map(
     identities: &[MusicArtistIdentity],
     loaded: &HashMap<i32, LoadedArtist>,
-    target: Option<&LoadedArtist>,
-    context: &MusicContext,
+    searched: &Searched<'_>,
     title: &str,
 ) -> Mapped {
-    let searched_albums: Vec<MusicAlbumIdentity> = target
-        .map(|target| {
-            criteria_albums(target, context)
-                .into_iter()
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
-    let criteria = target.map(|target| MatchCriteria {
+    let criteria = searched.target.map(|target| MatchCriteria {
         artist: &target.identity,
-        albums: &searched_albums,
+        albums: &searched.albums,
     });
-    let by_criteria = || {
-        let target = target?;
-        let titles: Vec<&str> = searched_albums
-            .iter()
-            .map(|album| album.title.as_str())
-            .collect();
-        parse_album_title_with_search_criteria(title, &target.identity.name, &titles)
-    };
+    let by_criteria = || searched.pattern.as_ref()?.parse(title);
     let parsed = parse_album_title(title)
         .or_else(by_criteria)
         .filter(|parsed| !parsed.artist_name.trim().is_empty());

@@ -262,26 +262,51 @@ pub fn parse_album_title_with_search_criteria(
     if !validate_before_parsing(title) {
         return None;
     }
-    let artist_name = if artist_name == "Various Artists" {
-        "VA".to_owned()
-    } else {
-        remove_accent(artist_name)
-    };
-    let release_title = remove_file_extension(title);
-    let simple_title = simplify(&release_title);
-    let escaped_artist = regex_escape(&remove_accent(&artist_name)).replace(r"\ ", r"[\W_]");
-    let escaped_albums = album_titles
-        .iter()
-        .map(|album| regex_escape(&remove_accent(album)))
-        .collect::<Vec<_>>()
-        .join("|")
-        .replace(r"\ ", r"[\W_]");
-    let pattern = format!(
-        r"^(\W*|\b)(?<artist>{escaped_artist})(\W*|\b).*(\W*|\b)(?<album>{escaped_albums})(\W*|\b)"
-    );
-    let regex = UpstreamRegex::new(&pattern, IGNORE_CASE).ok()?;
-    let found = regex.captures(&simple_title)?;
-    Some(album_info(&found, title, &release_title))
+    AlbumSearchPattern::new(artist_name, album_titles)?.parse(title)
+}
+
+/// [`parse_album_title_with_search_criteria`]'s pattern for one search,
+/// compiled once for all the search's release titles (D181).
+pub struct AlbumSearchPattern {
+    regex: UpstreamRegex,
+}
+
+impl AlbumSearchPattern {
+    /// The pattern of an artist's name and the searched album titles;
+    /// `None` when it doesn't compile.
+    #[must_use]
+    pub fn new(artist_name: &str, album_titles: &[&str]) -> Option<Self> {
+        let artist_name = if artist_name == "Various Artists" {
+            "VA".to_owned()
+        } else {
+            remove_accent(artist_name)
+        };
+        let escaped_artist = regex_escape(&remove_accent(&artist_name)).replace(r"\ ", r"[\W_]");
+        let escaped_albums = album_titles
+            .iter()
+            .map(|album| regex_escape(&remove_accent(album)))
+            .collect::<Vec<_>>()
+            .join("|")
+            .replace(r"\ ", r"[\W_]");
+        let pattern = format!(
+            r"^(\W*|\b)(?<artist>{escaped_artist})(\W*|\b).*(\W*|\b)(?<album>{escaped_albums})(\W*|\b)"
+        );
+        Some(Self {
+            regex: UpstreamRegex::new(&pattern, IGNORE_CASE).ok()?,
+        })
+    }
+
+    /// [`parse_album_title_with_search_criteria`] by this pattern.
+    #[must_use]
+    pub fn parse(&self, title: &str) -> Option<ParsedAlbumInfo> {
+        if !validate_before_parsing(title) {
+            return None;
+        }
+        let release_title = remove_file_extension(title);
+        let simple_title = simplify(&release_title);
+        let found = self.regex.captures(&simple_title)?;
+        Some(album_info(&found, title, &release_title))
+    }
 }
 
 /// Upstream's `ParseArtistName`: a release's artist, or the clean title

@@ -47,12 +47,8 @@ pub async fn music_artist_identities(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|row| MusicArtistIdentity {
-            id: row.id,
-            name: row.name,
-            clean_name: row.clean_name,
-            aliases: row.aliases,
-            monitored: row.monitored,
+        .map(|row| {
+            MusicArtistIdentity::new(row.id, row.name, row.clean_name, row.aliases, row.monitored)
         })
         .collect())
 }

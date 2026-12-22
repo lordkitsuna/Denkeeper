@@ -27,13 +27,13 @@ fn date(year: i32, month: u32, day: u32) -> Option<NaiveDate> {
 }
 
 fn artist(id: i32, name: &str) -> MusicArtistIdentity {
-    MusicArtistIdentity {
+    MusicArtistIdentity::new(
         id,
-        name: name.to_owned(),
-        clean_name: clean_artist_name(name),
-        aliases: Vec::new(),
-        monitored: true,
-    }
+        name.to_owned(),
+        clean_artist_name(name),
+        Vec::new(),
+        true,
+    )
 }
 
 fn album(
