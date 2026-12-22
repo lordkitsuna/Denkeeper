@@ -3020,3 +3020,10 @@ added after the artists (`add_albums`, Lidarr's `AddAlbums`), a refresh
 for the library artists given albums; `music_artists::lookup_album` and
 `store_added_album` split out of `add_album`. Test: api_v1
 `music_lists_sync_as_lidarrs` (a listed single for the library artist).
+
+## 2026-12-22: 19i10d, albums on Music > Add New
+D177. `music_pages.rs`: `album_rows` from `/api/v1/album/lookup`,
+`add_album` (`POST /music/add/album`), the album page's "added" notice;
+the albums section of `add_artist.html`. `album_artist_failures` lets the
+library's artist send its own path. Test: ui
+`an_artist_is_looked_up_and_added_through_the_music_pages` (the album part).

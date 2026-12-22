@@ -610,6 +610,7 @@ fn album_notice(key: Option<&str>) -> Option<&'static str> {
     match key? {
         "monitor" => Some("Monitoring changed."),
         "release" => Some("Release saved."),
+        "added" => Some("Album added."),
         _ => None,
     }
 }
@@ -980,6 +981,8 @@ pub async fn delete(
 struct AddArtistPage {
     frame: PageFrame,
     action: String,
+    album_action: String,
+    albums: Vec<AlbumLookupRow>,
     settings: String,
     term: String,
     message: Option<String>,
@@ -999,6 +1002,145 @@ struct LookupRow {
     genres: String,
     existing: Option<String>,
     error: Option<String>,
+}
+
+/// An album found by Add New's search (Lidarr's add album modal's
+/// source): its artist's library choices when the library has the
+/// artist, as the add sends them.
+struct AlbumLookupRow {
+    foreign_album_id: String,
+    title: String,
+    artist_name: String,
+    foreign_artist_id: String,
+    album_type: String,
+    year: String,
+    existing: Option<String>,
+    /// The library artist's path and profiles; `None` for a new artist,
+    /// whose choices the form asks for.
+    library_artist: Option<(String, i64, i64)>,
+    error: Option<String>,
+}
+
+/// The albums `GET /api/v1/album/lookup` finds for `term`.
+fn album_rows(
+    base: &str,
+    found: &[Value],
+    failed: Option<&(String, String)>,
+) -> Vec<AlbumLookupRow> {
+    found
+        .iter()
+        .map(|album| {
+            let artist = &album["artist"];
+            let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+            let foreign_album_id = text(&album["foreignAlbumId"]);
+            AlbumLookupRow {
+                existing: (album["id"].as_i64().unwrap_or(0) > 0)
+                    .then(|| format!("{base}/music/album/{foreign_album_id}")),
+                error: failed
+                    .filter(|(id, _)| *id == foreign_album_id)
+                    .map(|(_, error)| error.clone()),
+                title: text(&album["title"]),
+                artist_name: text(&artist["artistName"]),
+                foreign_artist_id: text(&artist["foreignArtistId"]),
+                album_type: text(&album["albumType"]),
+                year: album["releaseDate"]
+                    .as_str()
+                    .and_then(|date| date.get(..4))
+                    .unwrap_or_default()
+                    .to_owned(),
+                library_artist: (artist["id"].as_i64().unwrap_or(0) > 0).then(|| {
+                    (
+                        text(&artist["path"]),
+                        artist["qualityProfileId"].as_i64().unwrap_or(0),
+                        artist["metadataProfileId"].as_i64().unwrap_or(0),
+                    )
+                }),
+                foreign_album_id,
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddAlbumForm {
+    term: String,
+    foreign_album_id: String,
+    foreign_artist_id: String,
+    artist_name: String,
+    /// A library artist's path; empty for a new artist.
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    root_folder_path: String,
+    #[serde(default)]
+    monitor: String,
+    #[serde(default)]
+    monitor_new_items: String,
+    quality_profile_id: i32,
+    metadata_profile_id: i32,
+    monitored: Option<String>,
+    /// Lidarr's "Start search for new album".
+    search: Option<String>,
+}
+
+/// `POST /music/add/album`: `POST /api/v1/album` with the album's
+/// artist (the library's, or a new one with the form's choices), then
+/// the album's page.
+pub async fn add_album(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Form(form): Form<AddAlbumForm>,
+) -> Response {
+    let artist = if form.path.trim().is_empty() {
+        json!({
+            "artistName": form.artist_name,
+            "foreignArtistId": form.foreign_artist_id,
+            "rootFolderPath": form.root_folder_path,
+            "qualityProfileId": form.quality_profile_id,
+            "metadataProfileId": form.metadata_profile_id,
+            "monitored": form.monitor != "none",
+            "monitorNewItems": form.monitor_new_items,
+            "addOptions": {"monitor": form.monitor, "searchForMissingAlbums": false},
+        })
+    } else {
+        json!({
+            "artistName": form.artist_name,
+            "foreignArtistId": form.foreign_artist_id,
+            "path": form.path,
+            "qualityProfileId": form.quality_profile_id,
+            "metadataProfileId": form.metadata_profile_id,
+        })
+    };
+    let body = json!({
+        "foreignAlbumId": form.foreign_album_id,
+        "monitored": form.monitored.is_some(),
+        "anyReleaseOk": true,
+        "addOptions": {"searchForNewAlbum": form.search.is_some()},
+        "artist": artist,
+    });
+    match ui
+        .api()
+        .send(Method::POST, "/api/v1/album", Some(&body), Some(&client))
+        .await
+    {
+        Ok(created) => {
+            let mbid = created["foreignAlbumId"].as_str().unwrap_or_default();
+            Redirect::to(&format!("{}/music/album/{mbid}?notice=added", ui.url_base))
+                .into_response()
+        }
+        Err(error @ (ApiCallError::Validation(_) | ApiCallError::Refused { .. })) => {
+            add_page(
+                &ui,
+                &viewer,
+                &form.term,
+                Some((form.foreign_album_id, error.summary())),
+            )
+            .await
+        }
+        Err(error) => page_frame::server_error(&error),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -1050,9 +1192,6 @@ async fn add_page(
             ui_access::percent_encode(term)
         );
         match api.get::<Vec<ArtistSummary>>(&path).await {
-            Ok(found) if found.is_empty() => {
-                message = Some(format!("No results for \u{201c}{term}\u{201d}."));
-            }
             Ok(found) => {
                 for result in found {
                     let error = failed
@@ -1080,10 +1219,28 @@ async fn add_page(
             Err(error) => message = Some(error.summary()),
         }
     }
-    // An error for an artist shown as already added (it was, meanwhile)
-    // goes above the results.
+    // Albums too (Lidarr's search finds both).
+    let mut albums = Vec::new();
+    if !term.is_empty() {
+        let path = format!(
+            "/api/v1/album/lookup?term={}",
+            ui_access::percent_encode(term)
+        );
+        match api.get::<Vec<Value>>(&path).await {
+            Ok(found) => albums = album_rows(&ui.url_base, &found, failed.as_ref()),
+            Err(error) => message = message.or_else(|| Some(error.summary())),
+        }
+        if message.is_none() && results.is_empty() && albums.is_empty() {
+            message = Some(format!("No results for \u{201c}{term}\u{201d}."));
+        }
+    }
+    // An error for an artist or album shown as already added (it was,
+    // meanwhile) goes above the results.
     if let Some((_, error)) = &failed
         && !results
+            .iter()
+            .any(|row| row.error.is_some() && row.existing.is_none())
+        && !albums
             .iter()
             .any(|row| row.error.is_some() && row.existing.is_none())
     {
@@ -1103,6 +1260,8 @@ async fn add_page(
     let page = AddArtistPage {
         frame: PageFrame::new(ui, viewer, "Add New Artist", "/music/add"),
         action: format!("{}/music/add", ui.url_base),
+        album_action: format!("{}/music/add/album", ui.url_base),
+        albums,
         settings: format!("{}/settings/music", ui.url_base),
         term: term.to_owned(),
         message,

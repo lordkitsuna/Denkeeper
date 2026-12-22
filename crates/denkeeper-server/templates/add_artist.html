@@ -3,7 +3,7 @@
 <div class="toolbar"><h1>Add New Artist</h1></div>
 <div class="content">
   <form class="lookup-form" action="{{ action }}" method="get" role="search">
-    <input type="search" name="term" value="{{ term }}" placeholder="eg. an artist's name, or mbid:" aria-label="Artist to look up" autofocus>
+    <input type="search" name="term" value="{{ term }}" placeholder="eg. an artist's or album's name, or mbid:" aria-label="Artist or album to look up" autofocus>
     <button class="button primary" type="submit">Search</button>
   </form>
   {% if let Some(message) = message %}
@@ -72,5 +72,74 @@
     </div>
   </article>
   {% endfor %}
+  {% if !albums.is_empty() %}
+  <h2>Albums</h2>
+  {% for album in albums %}
+  <article class="lookup-result">
+    <div class="poster placeholder"></div>
+    <div class="lookup-body">
+      <h2>{{ album.title }}{% if !album.year.is_empty() %} <span class="muted">({{ album.year }})</span>{% endif %}</h2>
+      <div class="muted">{{ album.artist_name }}{% if !album.album_type.is_empty() %} · {{ album.album_type }}{% endif %}</div>
+      {% if let Some(link) = album.existing %}
+      <a class="button" href="{{ link }}">Already in your library</a>
+      {% else %}
+      <details{% if album.error.is_some() %} open{% endif %}>
+        <summary class="button primary">Add</summary>
+        <form class="add-form" action="{{ album_action }}" method="post">
+          {% if let Some(error) = album.error %}
+          <div class="alert danger" role="alert">{{ error }}</div>
+          {% endif %}
+          <input type="hidden" name="term" value="{{ term }}">
+          <input type="hidden" name="foreignAlbumId" value="{{ album.foreign_album_id }}">
+          <input type="hidden" name="foreignArtistId" value="{{ album.foreign_artist_id }}">
+          <input type="hidden" name="artistName" value="{{ album.artist_name }}">
+          {% if let Some((path, quality, metadata)) = album.library_artist %}
+          <input type="hidden" name="path" value="{{ path }}">
+          <input type="hidden" name="qualityProfileId" value="{{ quality }}">
+          <input type="hidden" name="metadataProfileId" value="{{ metadata }}">
+          <p class="help">{{ album.artist_name }} is in your library; the album is added to it.</p>
+          {% else %}
+          <p class="help">{{ album.artist_name }} isn't in your library yet: it is added with the album.</p>
+          <div class="field">
+            <label>Root Folder</label>
+            <select name="rootFolderPath">
+              {% for choice in root_folders %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label>Monitor Artist's Albums</label>
+            <select name="monitor">
+              {% for choice in monitor %}<option value="{{ choice.value }}"{% if choice.value == "none" %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label>Monitor New Albums</label>
+            <select name="monitorNewItems">
+              {% for choice in monitor_new %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label>Quality Profile</label>
+            <select name="qualityProfileId">
+              {% for choice in qualities %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label>Metadata Profile</label>
+            <select name="metadataProfileId">
+              {% for choice in metadatas %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+            </select>
+          </div>
+          {% endif %}
+          <label class="checkbox"><input type="checkbox" name="monitored" value="on" checked> Monitor this album</label>
+          <label class="checkbox"><input type="checkbox" name="search" value="on"> Start search for this album</label>
+          <button class="button primary" type="submit">Add {{ album.title }}</button>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+  {% endif %}
 </div>
 {% endblock %}

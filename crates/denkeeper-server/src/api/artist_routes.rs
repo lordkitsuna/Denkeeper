@@ -445,8 +445,16 @@ pub(crate) async fn album_artist_failures(
     if !blank(path) {
         let roots = all_root_paths(&api.pool).await?;
         let artists = artist_paths(&api.pool).await?;
+        // Lidarr's album rules leave out `ArtistPathValidator`: the
+        // library's artist sends its own path.
+        let own = match request.foreign_artist_id.as_deref() {
+            Some(foreign) if !foreign.trim().is_empty() => {
+                music::artist_id_by_foreign(&api.pool, &foreign.trim().to_lowercase()).await?
+            }
+            _ => None,
+        };
         if let Some((code, message)) =
-            artist_path_failure(path.unwrap_or_default(), &roots, &artists, None)
+            artist_path_failure(path.unwrap_or_default(), &roots, &artists, own)
         {
             failures.add("Artist.Path", code, message, text_value(path));
         }

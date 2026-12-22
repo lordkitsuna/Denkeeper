@@ -5200,4 +5200,10 @@ owner's choices:
   `RefreshArtist` for a new artist or one due (`ShouldRefreshArtist`),
   else `RefreshAlbum` with `isNewAlbum`. 201 with the album, as
   Lidarr's `Created`.
+  Lidarr's album rules leave out `ArtistPathValidator`, so the
+  library's artist may send its own path. Music > Add New lists the
+  albums MusicBrainz finds below the artists (19i10d), each added as
+  Lidarr's add album modal adds one: monitored or not, searched or not,
+  to the library's artist, or with a new artist's choices (its albums
+  monitored "None" by default, so only this one is).
 

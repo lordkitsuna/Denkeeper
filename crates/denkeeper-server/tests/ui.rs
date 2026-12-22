@@ -129,6 +129,7 @@ fn app_with_all(
         "RenameMovie",
         "RefreshCollections",
         "RefreshArtist",
+        "RefreshAlbum",
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
     }
@@ -7342,6 +7343,25 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
         &format!("/artist/{ARTIST}?inc=aliases+genres+ratings+url-rels"),
         json!({"id": ARTIST, "name": "Made Up Band", "sort-name": "Band, Made Up"}),
     );
+    fake.serve(
+        "/release-group?limit=25&query=made up band",
+        json!({"release-groups": [{"id": "a5", "title": "Fifth", "primary-type": "Album",
+               "first-release-date": "2010",
+               "artist-credit": [{"artist": {"id": ARTIST, "name": "Made Up Band"}}]}]}),
+    );
+    fake.serve(
+        "/release-group/a5?inc=artist-credits",
+        json!({"id": "a5", "title": "Fifth", "primary-type": "Album",
+               "first-release-date": "2010",
+               "artist-credit": [{"artist": {"id": ARTIST, "name": "Made Up Band"}}]}),
+    );
+    fake.serve(
+        "/release?inc=media+recordings+artist-credits+labels&limit=100&offset=0&release-group=a5",
+        json!({"release-count": 1, "releases": [{"id": "b5", "title": "Fifth",
+               "status": "Official", "media": [{"position": 1, "format": "CD", "tracks": [
+                   {"id": "b5-t1", "number": "1", "title": "One", "position": 1,
+                    "length": 1000, "recording": {"id": "b5-r1"}}]}]}]}),
+    );
     let client =
         Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
     let app = app_with_musicbrainz(&pool, client);
@@ -7442,7 +7462,6 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
         "{}",
         again.body
     );
-
     // The artist's page: no albums until a refresh brings them; one
     // stored here stands in for it.
     let page = signed_in(
@@ -7738,6 +7757,44 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
         confirm.body
     );
     assert!(confirm.body.contains("Add List Exclusion"));
+    let again = signed_in(&app, "GET", "/music/add?term=made+up+band", &cookie, None).await;
+    // Albums are found too; one for the library's artist is added to it
+    // (Lidarr's add album modal).
+    assert!(again.body.contains("Fifth"), "{}", again.body);
+    let artist_path = api_json(&app, "/api/v1/artist").await[0]["path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        again
+            .body
+            .contains(&format!(r#"name="path" value="{artist_path}""#)),
+        "{}",
+        again.body
+    );
+    let form = format!(
+        "term=made+up+band&foreignAlbumId=a5&foreignArtistId={ARTIST}&artistName=Made+Up+Band&path={}&qualityProfileId={quality}&metadataProfileId={metadata}&monitored=on",
+        artist_path.replace('/', "%2F").replace(' ', "+")
+    );
+    let added = signed_in(&app, "POST", "/music/add/album", &cookie, Some(&form)).await;
+    assert_eq!(
+        added.location.as_deref(),
+        Some("/music/album/a5?notice=added"),
+        "{}",
+        added.body
+    );
+    let album = api_json(&app, "/api/v1/album?foreignAlbumId=a5").await;
+    assert_eq!(album[0]["monitored"], true, "{album}");
+    let twice = signed_in(&app, "POST", "/music/add/album", &cookie, Some(&form)).await;
+    assert_eq!(twice.status, StatusCode::BAD_REQUEST);
+    assert!(
+        twice.body.contains("This album has already been added."),
+        "{}",
+        twice.body
+    );
+    let page = signed_in(&app, "GET", "/music/album/a5?notice=added", &cookie, None).await;
+    assert!(page.body.contains("Album added."), "{}", page.body);
+
     let deleted = signed_in(
         &app,
         "POST",
