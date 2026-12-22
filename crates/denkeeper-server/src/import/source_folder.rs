@@ -8,7 +8,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use denkeeper_db::sqlx::{self, PgPool};
-use denkeeper_db::{library, music};
 use denkeeper_parser::title_parser::parse_title;
 
 use crate::import::media_files::{is_audio, is_sample, is_video};
@@ -84,6 +83,15 @@ fn has_large_rar(folder: &Path, files: &[(PathBuf, String, u64)]) -> bool {
     large_rar
 }
 
+/// Every library's root folders and series, movie and artist folders: a
+/// video import's check looks only at videos and a music import's only
+/// at audio, so each must also keep clear of the other libraries.
+async fn library_folders(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    let mut folders = crate::import::series_folder::all_root_folders(pool).await?;
+    folders.extend(crate::import::series_folder::folders_in_use(pool).await?);
+    Ok(folders)
+}
+
 /// A folder that is, holds or sits inside a root or series folder is never
 /// deleted, whatever the download says (a guard upstream gets from
 /// refusing to import from series folders).
@@ -104,16 +112,7 @@ pub async fn delete_if_done(pool: &PgPool, folder: &Path) -> Result<bool, sqlx::
     if crate::dry_run::active() {
         return Ok(false);
     }
-    let mut library_folders = library::series_paths(pool).await?;
-    library_folders.extend(library::movie_paths(pool).await?);
-    library_folders.extend(
-        library::root_folders(pool)
-            .await?
-            .into_iter()
-            .chain(library::movie_root_folders(pool).await?)
-            .map(|root| root.path),
-    );
-    Ok(delete_folder(folder, library_folders, should_delete_folder).await)
+    Ok(delete_folder(folder, library_folders(pool).await?, should_delete_folder).await)
 }
 
 /// Lidarr's `ShouldDeleteFolder`: no audio file is left and no `.rar`
@@ -147,18 +146,12 @@ pub async fn delete_music_folder_if_done(
     if crate::dry_run::active() {
         return Ok(false);
     }
-    let mut library_folders: Vec<String> = music::music_root_folders(pool)
-        .await?
-        .into_iter()
-        .map(|root| root.path)
-        .collect();
-    library_folders.extend(
-        music::artist_views(pool, None)
-            .await?
-            .into_iter()
-            .map(|artist| artist.path),
-    );
-    Ok(delete_folder(folder, library_folders, should_delete_music_folder).await)
+    Ok(delete_folder(
+        folder,
+        library_folders(pool).await?,
+        should_delete_music_folder,
+    )
+    .await)
 }
 
 /// Deletes `folder` and everything in it when `should` allows and it

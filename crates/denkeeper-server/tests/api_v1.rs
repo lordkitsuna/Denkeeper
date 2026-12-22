@@ -8509,3 +8509,49 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         "{rename}"
     );
 }
+
+/// D181: a music import's leftover folder check (no audio left) never
+/// deletes another library's folder, which holds no audio either.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_music_import_never_deletes_another_librarys_folder(pool: PgPool) {
+    use denkeeper_server::import::source_folder::{delete_if_done, delete_music_folder_if_done};
+    let disk = tempfile::tempdir().unwrap();
+    let movies = disk.path().join("movies");
+    std::fs::create_dir_all(movies.join("A Film (2001)")).unwrap();
+    std::fs::write(movies.join("A Film (2001)/a.mkv"), b"video").unwrap();
+    sqlx::query("INSERT INTO root_folders (path, library) VALUES ($1, 'movies')")
+        .bind(movies.to_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(!delete_music_folder_if_done(&pool, &movies).await.unwrap());
+    assert!(
+        !delete_music_folder_if_done(&pool, disk.path())
+            .await
+            .unwrap()
+    );
+    assert!(movies.join("A Film (2001)/a.mkv").is_file());
+
+    let music = disk.path().join("music");
+    std::fs::create_dir_all(music.join("Band")).unwrap();
+    std::fs::write(music.join("Band/cover.jpg"), b"image").unwrap();
+    let app = app(pool.clone());
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": music, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    assert!(!delete_if_done(&pool, &music).await.unwrap());
+    assert!(music.join("Band/cover.jpg").is_file());
+}

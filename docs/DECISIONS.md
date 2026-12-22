@@ -5638,3 +5638,9 @@ by performance, after D179 and D180. What it found and what changed:
   overwritten, and an unmapped track file's record made the insert fail
   on `track_files.path`'s uniqueness. It refuses now with "A file already
   exists at", as Lidarr's `DestinationAlreadyExistsException`.
+- **A download folder's delete keeps clear of every library.** After an
+  import, a download folder goes when no video (series, movies) or no
+  audio (music) is left, guarded only by the importing library's own
+  folders, so a music scan pointed at or above a movie folder could
+  delete it, videos and all (and the reverse). Both checks guard every
+  library's root and item folders now.
