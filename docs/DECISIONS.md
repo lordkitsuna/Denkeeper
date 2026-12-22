@@ -5353,3 +5353,22 @@ owner's choices:
   Release profiles have no names: the plan names them by Lidarr's id
   and matches existing ones by terms; one limited to an indexer comes
   disabled for any indexer until the indexers come (19l3).
+- **The Lidarr import's library (19l2):** an artist comes unless
+  Denkeeper has its MusicBrainz id or its folder. Each is added from
+  MusicBrainz in its Lidarr folder with Lidarr's monitoring, new-item
+  monitoring, profiles, tags and added date, without add options (no
+  "artist added" notice, no search; as Radarr's movies, D176), and is
+  refreshed there and then: Lidarr's files point at tracks, so the
+  albums and tracks have to exist before the files can come. Then the
+  albums MusicBrainz lists for the metadata profile take Lidarr's
+  monitoring, any-release flag and monitored release (by MusicBrainz
+  id); albums it doesn't list are named in the log, not added by hand
+  (a refresh would keep them, D177's 19i10a, but they'd have no
+  releases to link). Track files come as Lidarr recorded them (quality,
+  revision, sizes, dates, scene name, release group, media info),
+  linked to the tracks holding them by MusicBrainz track id; a file
+  whose tracks MusicBrainz no longer lists is left to the folder scan
+  that the artist's usual queued refresh runs. Files aren't checked on
+  disk, as the Radarr import's aren't. MusicBrainz is one request a
+  second, so a large library takes a while: an artist is one unit,
+  logged as it finishes. Exclusions come by MusicBrainz id.

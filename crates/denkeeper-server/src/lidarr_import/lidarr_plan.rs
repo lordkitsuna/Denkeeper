@@ -11,7 +11,7 @@ use denkeeper_profiles::music_profiles::{MetadataItem, NONE_PROFILE_NAME};
 
 use serde::Serialize;
 
-use super::lidarr_model::{LidarrData, LidarrMetadataProfile, LidarrReleaseProfile};
+use super::lidarr_model::{LidarrArtist, LidarrData, LidarrMetadataProfile, LidarrReleaseProfile};
 use crate::sonarr_import::import_plan::{Action, PlanItem, release_profile_key};
 use crate::sonarr_import::sonarr_model::SonarrDelayProfile;
 
@@ -29,8 +29,21 @@ pub struct LidarrPlan {
     pub release_profiles: Vec<PlanItem>,
     /// Lidarr's naming settings replacing the music's.
     pub naming: Vec<PlanItem>,
+    pub artists: Vec<ArtistPlan>,
+    pub exclusions: Vec<PlanItem>,
     /// Lidarr tables not imported, with their counts.
     pub not_imported: Vec<(String, i64)>,
+}
+
+/// What happens to one Lidarr artist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistPlan {
+    pub lidarr_id: i32,
+    pub item: PlanItem,
+    pub foreign_artist_id: String,
+    /// Its track files in Lidarr.
+    pub files: usize,
 }
 
 /// A quality definition's title and sizes.
@@ -53,6 +66,12 @@ pub struct MusicExisting {
     pub delay_profile_tags: BTreeSet<String>,
     /// `release_profile_key`s of the music release profiles.
     pub release_profiles: BTreeSet<String>,
+    /// The artists' MusicBrainz ids.
+    pub artist_foreign_ids: BTreeSet<String>,
+    /// The artists' folders, cleaned.
+    pub artist_paths: BTreeSet<String>,
+    /// MusicBrainz ids excluded from the import lists.
+    pub excluded_foreign_ids: BTreeSet<String>,
 }
 
 /// The plan for `data` against `existing`.
@@ -176,12 +195,79 @@ pub fn plan_lidarr_import(data: &LidarrData, existing: &MusicExisting) -> Lidarr
             }),
         });
     }
+    let mut seen = BTreeSet::new();
+    let mut folders = existing.artist_paths.clone();
+    for artist in &data.artists {
+        plan.artists
+            .push(artist_plan(data, existing, &mut seen, &mut folders, artist));
+    }
+    let mut excluded = existing.excluded_foreign_ids.clone();
+    for exclusion in &data.exclusions {
+        let name = if exclusion.name.trim().is_empty() {
+            exclusion.foreign_id.clone()
+        } else {
+            exclusion.name.clone()
+        };
+        plan.exclusions
+            .push(if excluded.insert(exclusion.foreign_id.clone()) {
+                PlanItem::create(name)
+            } else {
+                PlanItem::skip(name, "Denkeeper already excludes it")
+            });
+    }
     plan.not_imported = data
         .not_imported
         .iter()
         .map(|(table, count)| ((*table).to_owned(), *count))
         .collect();
     plan
+}
+
+/// An artist comes unless Denkeeper has it (by MusicBrainz id) or its
+/// folder.
+fn artist_plan(
+    data: &LidarrData,
+    existing: &MusicExisting,
+    seen: &mut BTreeSet<String>,
+    folders: &mut BTreeSet<String>,
+    artist: &LidarrArtist,
+) -> ArtistPlan {
+    let name = if artist.name.trim().is_empty() {
+        format!("Artist {}", artist.id)
+    } else {
+        artist.name.clone()
+    };
+    let path = crate::disk::clean_path(&artist.path);
+    let foreign = artist.foreign_artist_id.trim();
+    let item = if foreign.is_empty() {
+        PlanItem::skip(&name, "Lidarr has no MusicBrainz id for it")
+    } else if existing.artist_foreign_ids.contains(foreign) {
+        PlanItem::skip(&name, "already in Denkeeper")
+    } else if !seen.insert(foreign.to_owned()) {
+        PlanItem::skip(&name, "Lidarr has it twice")
+    } else if artist.path.trim().is_empty() || !crate::disk::is_valid_path(&path) {
+        PlanItem::skip(&name, "it has no valid folder")
+    } else if !folders.insert(path) {
+        PlanItem::skip(&name, "another artist here has its folder")
+    } else {
+        PlanItem::create(&name)
+    };
+    let albums: Vec<i32> = data
+        .albums
+        .iter()
+        .filter(|album| album.artist_metadata_id == artist.artist_metadata_id)
+        .map(|album| album.id)
+        .collect();
+    ArtistPlan {
+        lidarr_id: artist.id,
+        item,
+        foreign_artist_id: foreign.to_owned(),
+        files: data
+            .track_files
+            .iter()
+            .filter(|file| albums.contains(&file.album_id))
+            .count(),
+    }
 }
 
 /// Lidarr's `MetadataProfileValidator`s: a name, an allowed primary and
@@ -283,7 +369,12 @@ impl LidarrPlan {
         if let Some(version) = self.schema_version {
             lines.push(format!("Lidarr database at migration {version}"));
         }
-        let sections: [(&str, &[PlanItem]); 9] = [
+        let artists: Vec<PlanItem> = self
+            .artists
+            .iter()
+            .map(|artist| artist.item.clone())
+            .collect();
+        let sections: [(&str, &[PlanItem]); 11] = [
             ("Tags", &self.tags),
             ("Root folders", &self.root_folders),
             ("Quality definitions", &self.quality_definitions),
@@ -293,6 +384,8 @@ impl LidarrPlan {
             ("Delay profiles", &self.delay_profiles),
             ("Release profiles", &self.release_profiles),
             ("Naming settings", &self.naming),
+            ("Artists", &artists),
+            ("Import list exclusions", &self.exclusions),
         ];
         for (title, items) in sections {
             let count = |action| items.iter().filter(|item| item.action == action).count();
@@ -316,6 +409,15 @@ impl LidarrPlan {
                 }
             }
         }
+        let files: usize = self
+            .artists
+            .iter()
+            .filter(|artist| artist.item.action == Action::Create)
+            .map(|artist| artist.files)
+            .sum();
+        lines.push(format!(
+            "Track files of those artists: {files}; linked to their tracks after each artist's refresh"
+        ));
         for (table, count) in &self.not_imported {
             lines.push(format!("Not imported: {table} ({count})"));
         }

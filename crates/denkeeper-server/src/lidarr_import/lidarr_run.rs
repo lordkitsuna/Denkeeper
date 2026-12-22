@@ -1,5 +1,6 @@
 //! One Lidarr import, start to finish (D177, 19l): the dry run, and
-//! unless only that was asked for, the settings in the music library.
+//! unless only that was asked for, the settings and the artists in the
+//! music library.
 //! Each item is written on its own; one that fails is reported and the
 //! rest go on, so a re-run picks up where a failure stopped. The command
 //! line runs this.
@@ -19,6 +20,9 @@ use denkeeper_profiles::Library;
 use denkeeper_profiles::custom_format::CustomFormat;
 use denkeeper_profiles::music_profiles::{MusicProfileItem, validate_music_profile};
 
+use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
+
+use super::lidarr_library::apply_music_library;
 use super::lidarr_model::{LidarrData, LidarrQualityProfile, read_lidarr};
 use super::lidarr_plan::{LidarrPlan, MusicExisting, plan_lidarr_import};
 use crate::sonarr_import::apply_settings::ImportLog;
@@ -70,12 +74,14 @@ pub struct LidarrIds {
 }
 
 /// Reads `lidarr_db` with `sqlite_command`, plans, and applies the plan
-/// unless `dry_run_only`.
+/// unless `dry_run_only`: the settings, then the library (artists come
+/// from MusicBrainz, so they need `musicbrainz`).
 ///
 /// # Errors
 /// The database can't be read, or the music library's can't.
 pub async fn run_lidarr_import(
     pool: &PgPool,
+    musicbrainz: Option<&MusicBrainzClient>,
     lidarr_db: &Path,
     sqlite_command: &str,
     dry_run_only: bool,
@@ -88,7 +94,8 @@ pub async fn run_lidarr_import(
         return Ok(LidarrReport { plan, log: None });
     }
     let mut log = ImportLog::default();
-    apply_music_settings(pool, &data, &plan, &mut log).await?;
+    let ids = apply_music_settings(pool, &data, &plan, &mut log).await?;
+    apply_music_library(pool, musicbrainz, &data, &plan, &ids, &mut log).await?;
     tracing::info!(failures = log.failures, "Lidarr import finished");
     Ok(LidarrReport {
         plan,
@@ -102,6 +109,7 @@ pub async fn run_lidarr_import(
 /// The database's.
 pub async fn music_existing(pool: &PgPool) -> Result<MusicExisting, denkeeper_db::sqlx::Error> {
     let tags = library::tags(pool).await?;
+    let artists = music::artist_views(pool, None).await?;
     let used: Vec<i32> = music::music_delay_profiles(pool)
         .await?
         .into_iter()
@@ -155,6 +163,19 @@ pub async fn music_existing(pool: &PgPool) -> Result<MusicExisting, denkeeper_db
             .await?
             .iter()
             .map(|profile| release_profile_key(None, &profile.required, &profile.ignored))
+            .collect(),
+        artist_foreign_ids: artists
+            .iter()
+            .map(|artist| artist.foreign_artist_id.clone())
+            .collect(),
+        artist_paths: artists
+            .iter()
+            .map(|artist| crate::disk::clean_path(&artist.path))
+            .collect(),
+        excluded_foreign_ids: music::music_exclusions(pool)
+            .await?
+            .into_iter()
+            .map(|exclusion| exclusion.foreign_id)
             .collect(),
     })
 }

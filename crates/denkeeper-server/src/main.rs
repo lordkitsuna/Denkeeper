@@ -38,9 +38,9 @@ Options:
                        (read only), print what happened and exit; needs
                        the sqlite3 program and a TMDB key
       --import-lidarr <lidarr.db>
-                       Import music settings from a Lidarr database (read
-                       only), print what happened and exit; needs the
-                       sqlite3 program
+                       Import artists and settings from a Lidarr database
+                       (read only), print what happened and exit; needs
+                       the sqlite3 program
       --dry-run        With an import: only print what would happen
       --sqlite <program>
                        The sqlite3 program to read with (default: sqlite3)
@@ -408,8 +408,12 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
             sqlite,
         } = &mode
         {
+            // MusicBrainz needs no key (D177).
+            let musicbrainz =
+                denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient::new().ok();
             let report = denkeeper_server::lidarr_import::lidarr_run::run_lidarr_import(
                 database.pool(),
+                musicbrainz.as_ref(),
                 lidarr_db,
                 sqlite,
                 *dry_run,

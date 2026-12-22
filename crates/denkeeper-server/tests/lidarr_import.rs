@@ -5,11 +5,21 @@
 // helper functions.
 #![allow(clippy::unwrap_used)]
 
+#[path = "../../denkeeper-metadata/tests/support/music_brainz.rs"]
+mod music_brainz;
+
+use std::time::Duration;
+
 use denkeeper_db::music;
+use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_profiles::Library;
 use denkeeper_server::lidarr_import::lidarr_run::run_lidarr_import;
-use denkeeper_server::lidarr_import::test_fixture::lidarr_database;
+use denkeeper_server::lidarr_import::test_fixture::{LIBRARY_ROWS, lidarr_database};
+use music_brainz::FakeMusicBrainz;
+use serde_json::json;
 use sqlx::PgPool;
+
+const ARTIST: &str = "11111111-2222-3333-4444-555555555555";
 
 /// Lidarr's settings land in the music library; a second run changes
 /// nothing; a dry run writes nothing.
@@ -20,14 +30,14 @@ async fn lidarrs_settings_come_over_into_the_music_library(pool: PgPool) {
         return;
     };
     let before = music::music_quality_profiles(&pool).await.unwrap();
-    let dry = run_lidarr_import(&pool, &path, "sqlite3", true)
+    let dry = run_lidarr_import(&pool, None, &path, "sqlite3", true)
         .await
         .unwrap();
     assert!(dry.log.is_none());
     assert!(dry.text().ends_with("Dry run: nothing was written."));
     assert_eq!(music::music_quality_profiles(&pool).await.unwrap(), before);
 
-    let report = run_lidarr_import(&pool, &path, "sqlite3", false)
+    let report = run_lidarr_import(&pool, None, &path, "sqlite3", false)
         .await
         .unwrap();
     let log = report.log.as_ref().unwrap();
@@ -166,7 +176,7 @@ async fn lidarrs_settings_come_over_into_the_music_library(pool: PgPool) {
     assert_eq!(naming.standard_track_format, "{track:00} {Track Title}");
 
     // Again: everything is there, nothing is added twice.
-    let again = run_lidarr_import(&pool, &path, "sqlite3", false)
+    let again = run_lidarr_import(&pool, None, &path, "sqlite3", false)
         .await
         .unwrap();
     assert_eq!(again.log.as_ref().unwrap().failures, 0, "{}", again.text());
@@ -184,5 +194,236 @@ async fn lidarrs_settings_come_over_into_the_music_library(pool: PgPool) {
         again.text().contains("Root folders: 0 to create"),
         "{}",
         again.text()
+    );
+}
+
+/// MusicBrainz's side of the fixture's artist: three release groups (one
+/// a single), `First` with release `b1` and `Second` with `b3`, two
+/// tracks each.
+fn serve_artist(fake: &FakeMusicBrainz) {
+    fake.serve(
+        &format!("/artist/{ARTIST}?inc=aliases+genres+ratings+url-rels"),
+        json!({"id": ARTIST, "name": "Made Up Band", "sort-name": "Band, Made Up",
+               "type": "Group", "life-span": {"ended": false}}),
+    );
+    fake.serve(
+        &format!("/release-group?artist={ARTIST}&inc=artist-credits&limit=100&offset=0"),
+        json!({"release-group-count": 3, "release-groups": [
+            {"id": "a1", "title": "First", "primary-type": "Album", "first-release-date": "2001"},
+            {"id": "a2", "title": "A Single", "primary-type": "Single", "first-release-date": "2003"},
+            {"id": "a3", "title": "Second", "primary-type": "Album", "first-release-date": "2005-06"}
+        ]}),
+    );
+    for (group, release) in [("a1", "b1"), ("a3", "b3")] {
+        fake.serve(
+            &format!("/release?inc=media+recordings+artist-credits+labels&limit=100&offset=0&release-group={group}"),
+            json!({"release-count": 1, "releases": [{"id": release, "title": "Release",
+                   "status": "Official", "country": "GB",
+                   "media": [{"position": 1, "format": "CD", "tracks": [
+                       {"id": format!("{release}-t1"), "number": "1", "title": "One", "position": 1,
+                        "length": 1000, "recording": {"id": format!("{release}-r1")}},
+                       {"id": format!("{release}-t2"), "number": "2", "title": "Two", "position": 2,
+                        "length": 1000, "recording": {"id": format!("{release}-r2")}}
+                   ]}]}]}),
+        );
+    }
+}
+
+/// A track file's path, quality, revision, release group, track count
+/// and added date.
+type FileSummary<'a> = (&'a str, i32, i16, Option<&'a str>, usize, String);
+
+/// Lidarr's artists come from MusicBrainz with its settings, their
+/// albums monitored as Lidarr had them and its track files linked to
+/// their tracks; its exclusions come too. Without MusicBrainz no artist
+/// comes; a second run adds nothing.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn lidarrs_artists_come_with_their_albums_and_files(pool: PgPool) {
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = lidarr_database(folder.path(), LIBRARY_ROWS) else {
+        return;
+    };
+    let dry = run_lidarr_import(&pool, None, &path, "sqlite3", true)
+        .await
+        .unwrap();
+    let artists: Vec<_> = dry
+        .plan
+        .artists
+        .iter()
+        .map(|artist| (artist.item.name.as_str(), artist.item.action, artist.files))
+        .collect();
+    use denkeeper_server::sonarr_import::import_plan::Action;
+    assert_eq!(
+        artists,
+        [
+            ("Made Up Band", Action::Create, 3),
+            ("Nobody Known", Action::Skip, 0)
+        ]
+    );
+    assert!(
+        dry.text().contains("Track files of those artists: 3"),
+        "{}",
+        dry.text()
+    );
+
+    // No MusicBrainz: the settings and exclusions come, the artist fails.
+    let without = run_lidarr_import(&pool, None, &path, "sqlite3", false)
+        .await
+        .unwrap();
+    assert_eq!(
+        without.log.as_ref().unwrap().failures,
+        1,
+        "{}",
+        without.text()
+    );
+    assert!(music::artist_views(&pool, None).await.unwrap().is_empty());
+
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client = MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap();
+    let report = run_lidarr_import(&pool, Some(&client), &path, "sqlite3", false)
+        .await
+        .unwrap();
+    let log = report.log.as_ref().unwrap();
+    assert_eq!(log.failures, 0, "{}", report.text());
+    let text = report.text();
+    assert!(
+        text.contains("Artist Made Up Band: added with 2 albums as in Lidarr and 2 track files"),
+        "{text}"
+    );
+    assert!(
+        text.contains("1 album(s) Lidarr has aren't among MusicBrainz's"),
+        "{text}"
+    );
+    assert!(
+        text.contains("1 track file(s) hold no track MusicBrainz lists now"),
+        "{text}"
+    );
+
+    let tags = denkeeper_db::library::tags(&pool).await.unwrap();
+    let loud = tags.iter().find(|tag| tag.label == "loud").unwrap().id;
+    let lossless = music::music_quality_profiles(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|profile| profile.name == "Lossless")
+        .unwrap();
+    let albums_only = music::music_metadata_profiles(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|profile| profile.name == "Albums only")
+        .unwrap();
+    let artists = music::artist_views(&pool, None).await.unwrap();
+    assert_eq!(artists.len(), 1);
+    let artist = &artists[0];
+    assert_eq!(
+        (
+            artist.foreign_artist_id.as_str(),
+            artist.path.as_str(),
+            artist.monitored,
+            artist.monitor_new_items.as_str(),
+            artist.quality_profile_id,
+            artist.metadata_profile_id,
+            artist.tags.as_slice(),
+            artist.add_options.is_none(),
+        ),
+        (
+            ARTIST,
+            "/music/Made Up Band",
+            true,
+            "new",
+            lossless.id,
+            albums_only.id,
+            [loud].as_slice(),
+            true
+        )
+    );
+    assert_eq!(artist.added.to_rfc3339(), "2020-02-03T04:05:06+00:00");
+
+    let albums: Vec<(String, bool, bool)> = sqlx::query_as(
+        "SELECT foreign_album_id, monitored, any_release_ok FROM albums ORDER BY foreign_album_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        albums,
+        [
+            ("a1".to_owned(), false, false),
+            ("a3".to_owned(), true, true)
+        ],
+        "the single isn't in the profile; Lidarr's monitoring kept"
+    );
+    let monitored: Vec<String> = sqlx::query_scalar(
+        "SELECT foreign_release_id FROM album_releases WHERE monitored ORDER BY foreign_release_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(monitored, ["b1", "b3"]);
+
+    let files = music::track_files(&pool, &music::TrackFileSelection::Artist(artist.id))
+        .await
+        .unwrap();
+    let summary: Vec<FileSummary> = files
+        .iter()
+        .map(|file| {
+            (
+                file.path.as_str(),
+                file.quality_id,
+                file.revision_version,
+                file.release_group.as_deref(),
+                file.track_ids.len(),
+                file.date_added.to_rfc3339(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (
+                "/music/Made Up Band/First (2001)/01 - One.flac",
+                6,
+                2,
+                Some("GRP"),
+                1,
+                "2021-01-02T03:04:05+00:00".to_owned()
+            ),
+            (
+                "/music/Made Up Band/First (2001)/02 - Two.flac",
+                6,
+                1,
+                None,
+                1,
+                "2021-01-02T03:04:05+00:00".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(files[0].media_info["audioFormat"], "FLAC");
+    assert_eq!(files[0].size, 31_000_000);
+    assert_eq!(
+        files[0].scene_name.as_deref(),
+        Some("Made.Up.Band-First-FLAC-GRP")
+    );
+
+    let exclusions = music::music_exclusions(&pool).await.unwrap();
+    assert_eq!(exclusions.len(), 1);
+    assert_eq!(exclusions[0].name, "Excluded Band");
+
+    // Again: the artist is there, nothing is added twice.
+    let again = run_lidarr_import(&pool, Some(&client), &path, "sqlite3", false)
+        .await
+        .unwrap();
+    assert_eq!(again.log.as_ref().unwrap().failures, 0, "{}", again.text());
+    assert_eq!(again.plan.artists[0].item.action, Action::Skip);
+    assert_eq!(music::artist_views(&pool, None).await.unwrap().len(), 1);
+    assert_eq!(music::music_exclusions(&pool).await.unwrap().len(), 1);
+    assert_eq!(
+        music::track_files(&pool, &music::TrackFileSelection::Artist(artist.id))
+            .await
+            .unwrap()
+            .len(),
+        2
     );
 }

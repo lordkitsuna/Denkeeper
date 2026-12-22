@@ -3152,3 +3152,18 @@ release profiles, naming; counts of the tables not imported),
 reading and planning the fixture, monitoring option names, metadata
 lists, the command line, and `tests/lidarr_import.rs` (settings
 written, a second run adding nothing, a dry run writing nothing).
+
+## 2026-12-22: 19l2, the Lidarr import's artists, albums and files
+D177. `lidarr_model.rs` reads artists with their metadata, albums with
+the monitored release, track files with the MusicBrainz ids of their
+tracks, and exclusions; `lidarr_plan.rs` plans artists (by MusicBrainz
+id and folder) and exclusions; new `lidarr_library.rs`
+(`apply_music_library`: each artist added, refreshed, its albums'
+monitoring and files applied; exclusions). `run_lidarr_import` takes
+the MusicBrainz client; `--import-lidarr` makes one. New queries:
+`tracks_by_foreign_ids`, `set_track_file_date_added`,
+`set_artist_added`. Tests: `tests/lidarr_import.rs`'s
+`lidarrs_artists_come_with_their_albums_and_files` (the fake
+MusicBrainz; the plan, a run without MusicBrainz, the artist's
+settings, albums' monitoring, files and their fields, exclusions, a
+second run adding nothing).

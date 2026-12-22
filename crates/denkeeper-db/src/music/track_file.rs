@@ -399,3 +399,53 @@ pub async fn set_track_file_size(
     .await?;
     Ok(())
 }
+
+/// A library track by its MusicBrainz track id, with its album.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignTrack {
+    pub foreign_track_id: String,
+    pub id: i32,
+    pub album_id: i32,
+}
+
+/// The library's tracks among `foreign_track_ids` (imports link files by
+/// them).
+///
+/// # Errors
+/// The database's.
+pub async fn tracks_by_foreign_ids(
+    pool: &PgPool,
+    foreign_track_ids: &[String],
+) -> Result<Vec<ForeignTrack>, sqlx::Error> {
+    sqlx::query_as!(
+        ForeignTrack,
+        r#"
+        SELECT t.foreign_track_id, t.id, r.album_id
+        FROM tracks t JOIN album_releases r ON r.id = t.album_release_id
+        WHERE t.foreign_track_id = ANY($1)
+        ORDER BY t.id
+        "#,
+        foreign_track_ids
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Sets when a file was added (imports keep the original's).
+///
+/// # Errors
+/// The database's.
+pub async fn set_track_file_date_added(
+    connection: &mut PgConnection,
+    id: i32,
+    date_added: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE track_files SET date_added = $2 WHERE id = $1",
+        id,
+        date_added
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}

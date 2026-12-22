@@ -372,7 +372,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     library (D177, 19l), on the same reader and plan items:
     `lidarr_model.rs` (Lidarr's tables typed), `lidarr_plan.rs` (the
     plan and its report), `lidarr_run.rs` (a whole import:
-    `--import-lidarr`; the settings applied), `test_fixture.rs`
+    `--import-lidarr`; the settings applied), `lidarr_library.rs`
+    (artists added from MusicBrainz and refreshed, their albums'
+    monitoring and track files, exclusions), `test_fixture.rs`
     (Lidarr's schema at migration 81 derived from its migrations,
     `tests/fixtures/lidarr-schema.sql`, with made-up rows).
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).

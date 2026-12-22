@@ -4,6 +4,7 @@
 //! encodings are theirs (`Datastore/Converters`), with Lidarr's quality
 //! numbers, album types and monitoring options.
 
+use chrono::{DateTime, Utc};
 use denkeeper_organizer::ColonReplacement;
 use denkeeper_organizer::track_file_name_builder::MusicNamingConfig;
 use denkeeper_profiles::music_profiles::{
@@ -14,10 +15,11 @@ use serde_json::Value;
 
 use crate::radarr_import::radarr_model::profile_items;
 use crate::sonarr_import::sonarr_model::{
-    SonarrCustomFormat, SonarrDelayProfile, SonarrQualityDefinition, SonarrTag, flag, float,
-    format_items, ids, int, json, optional_i64, optional_int, rows, specifications, terms, text,
+    SonarrCustomFormat, SonarrDelayProfile, SonarrQualityDefinition, SonarrTag, date_time, flag,
+    float, format_items, ids, int, json, optional_i64, optional_int, rows, specifications, terms,
+    text,
 };
-use crate::sonarr_import::sqlite_reader::{ReadError, SonarrDatabase};
+use crate::sonarr_import::sqlite_reader::{ReadError, Row, SonarrDatabase};
 
 /// Everything the import uses, plus counts of what it doesn't bring over.
 #[derive(Debug, Clone, Default)]
@@ -36,6 +38,10 @@ pub struct LidarrData {
     pub release_profiles: Vec<LidarrReleaseProfile>,
     /// Lidarr's naming settings, when it has its row.
     pub naming: Option<MusicNamingConfig>,
+    pub artists: Vec<LidarrArtist>,
+    pub albums: Vec<LidarrAlbum>,
+    pub track_files: Vec<LidarrTrackFile>,
+    pub exclusions: Vec<LidarrExclusion>,
     /// Tables not imported (yet), with their row counts.
     pub not_imported: Vec<(&'static str, i64)>,
 }
@@ -79,6 +85,69 @@ pub struct LidarrMetadataProfile {
     pub primary_album_types: Result<Vec<MetadataItem>, String>,
     pub secondary_album_types: Result<Vec<MetadataItem>, String>,
     pub release_statuses: Result<Vec<MetadataItem>, String>,
+}
+
+/// An artist with what Lidarr knows of it (`Artists` and its
+/// `ArtistMetadata`); profile and tag ids are Lidarr's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LidarrArtist {
+    pub id: i32,
+    pub artist_metadata_id: i32,
+    pub foreign_artist_id: String,
+    pub name: String,
+    pub path: String,
+    pub monitored: bool,
+    /// API v1's `NewItemMonitorTypes` name.
+    pub monitor_new_items: &'static str,
+    pub quality_profile_id: i32,
+    pub metadata_profile_id: i32,
+    pub tags: Vec<i32>,
+    pub added: Option<DateTime<Utc>>,
+}
+
+/// An album's monitoring as Lidarr has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LidarrAlbum {
+    pub id: i32,
+    pub artist_metadata_id: i32,
+    pub foreign_album_id: String,
+    pub title: String,
+    pub monitored: bool,
+    pub any_release_ok: bool,
+    /// The MusicBrainz id of the release Lidarr monitors.
+    pub monitored_release: Option<String>,
+}
+
+/// A track file with the MusicBrainz ids of the tracks it holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LidarrTrackFile {
+    pub id: i32,
+    /// Lidarr's album id.
+    pub album_id: i32,
+    pub path: String,
+    /// Bytes.
+    pub size: i64,
+    pub modified: Option<DateTime<Utc>>,
+    pub date_added: Option<DateTime<Utc>>,
+    pub scene_name: Option<String>,
+    pub release_group: Option<String>,
+    pub original_file_path: Option<String>,
+    pub indexer_flags: i32,
+    pub quality_id: i32,
+    pub revision_version: i32,
+    pub revision_real: i32,
+    pub revision_is_repack: bool,
+    /// Lidarr's `MediaInfoModel`, as stored (an object, else `{}`).
+    pub media_info: Value,
+    pub foreign_track_ids: Vec<String>,
+}
+
+/// An import list exclusion, by MusicBrainz id (an artist's or an
+/// album's).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LidarrExclusion {
+    pub foreign_id: String,
+    pub name: String,
 }
 
 /// Lidarr's release profile: no name, one indexer (0 for any).
@@ -203,9 +272,6 @@ fn delay_profile(row: &crate::sonarr_import::sqlite_reader::Row) -> SonarrDelayP
 /// Tables the import doesn't bring over (yet), and which of their rows
 /// do something: named in the report with their counts.
 const NOT_IMPORTED: &[(&str, &str)] = &[
-    ("Artists", "true"),
-    ("TrackFiles", "true"),
-    ("ImportListExclusions", "true"),
     ("Indexers", "true"),
     ("DownloadClients", "true"),
     ("Notifications", "true"),
@@ -434,6 +500,21 @@ pub async fn read_lidarr(database: &SonarrDatabase) -> Result<LidarrData, ReadEr
             artist_folder_format: format("ArtistFolderFormat", &defaults.artist_folder_format),
         }
     });
+    read_library(database, &mut data).await?;
+    for row in rows(
+        database,
+        "ImportListExclusions",
+        &["Id", "ForeignId", "Name"],
+    )
+    .await?
+    {
+        if let Some(foreign_id) = text(&row, "ForeignId").filter(|id| !id.trim().is_empty()) {
+            data.exclusions.push(LidarrExclusion {
+                foreign_id,
+                name: text(&row, "Name").unwrap_or_default(),
+            });
+        }
+    }
     for (table, counts) in NOT_IMPORTED {
         if database.columns(table).await?.is_empty() {
             continue;
@@ -452,6 +533,157 @@ pub async fn read_lidarr(database: &SonarrDatabase) -> Result<LidarrData, ReadEr
         }
     }
     Ok(data)
+}
+
+/// The artists, their albums' monitoring and their track files.
+async fn read_library(database: &SonarrDatabase, data: &mut LidarrData) -> Result<(), ReadError> {
+    let tables = [
+        "Artists",
+        "ArtistMetadata",
+        "Albums",
+        "AlbumReleases",
+        "Tracks",
+        "TrackFiles",
+    ];
+    for table in tables {
+        if database.columns(table).await?.is_empty() {
+            return Ok(());
+        }
+    }
+    for row in database
+        .query(
+            "SELECT a.\"Id\", a.\"ArtistMetadataId\", m.\"ForeignArtistId\", m.\"Name\", \
+             a.\"Path\", a.\"Monitored\", a.\"MonitorNewItems\", a.\"QualityProfileId\", \
+             a.\"MetadataProfileId\", a.\"Tags\", a.\"Added\" \
+             FROM \"Artists\" a JOIN \"ArtistMetadata\" m ON m.\"Id\" = a.\"ArtistMetadataId\" \
+             ORDER BY a.\"Id\"",
+        )
+        .await?
+    {
+        data.artists.push(LidarrArtist {
+            id: int(&row, "Id"),
+            artist_metadata_id: int(&row, "ArtistMetadataId"),
+            foreign_artist_id: text(&row, "ForeignArtistId").unwrap_or_default(),
+            name: text(&row, "Name").unwrap_or_default(),
+            path: text(&row, "Path").unwrap_or_default(),
+            monitored: flag(&row, "Monitored"),
+            monitor_new_items: new_item_monitor_option(optional_i64(&row, "MonitorNewItems")),
+            quality_profile_id: int(&row, "QualityProfileId"),
+            metadata_profile_id: int(&row, "MetadataProfileId"),
+            tags: ids(&json(&row, "Tags")),
+            added: text(&row, "Added").and_then(|date| date_time(&date)),
+        });
+    }
+    for row in database
+        .query(
+            "SELECT al.\"Id\", al.\"ArtistMetadataId\", al.\"ForeignAlbumId\", al.\"Title\", \
+             al.\"Monitored\", al.\"AnyReleaseOk\", \
+             (SELECT r.\"ForeignReleaseId\" FROM \"AlbumReleases\" r \
+              WHERE r.\"AlbumId\" = al.\"Id\" AND r.\"Monitored\" = 1 \
+              ORDER BY r.\"Id\" LIMIT 1) AS \"MonitoredRelease\" \
+             FROM \"Albums\" al ORDER BY al.\"Id\"",
+        )
+        .await?
+    {
+        data.albums.push(LidarrAlbum {
+            id: int(&row, "Id"),
+            artist_metadata_id: int(&row, "ArtistMetadataId"),
+            foreign_album_id: text(&row, "ForeignAlbumId").unwrap_or_default(),
+            title: text(&row, "Title").unwrap_or_default(),
+            monitored: flag(&row, "Monitored"),
+            any_release_ok: flag(&row, "AnyReleaseOk"),
+            monitored_release: text(&row, "MonitoredRelease").filter(|id| !id.trim().is_empty()),
+        });
+    }
+    let mut tracks: std::collections::HashMap<i32, Vec<String>> = std::collections::HashMap::new();
+    for row in database
+        .query(
+            "SELECT \"TrackFileId\", \"ForeignTrackId\" FROM \"Tracks\" \
+             WHERE \"TrackFileId\" > 0 ORDER BY \"Id\"",
+        )
+        .await?
+    {
+        if let Some(foreign) = text(&row, "ForeignTrackId") {
+            tracks
+                .entry(int(&row, "TrackFileId"))
+                .or_default()
+                .push(foreign);
+        }
+    }
+    for row in rows(
+        database,
+        "TrackFiles",
+        &[
+            "Id",
+            "AlbumId",
+            "Path",
+            "Size",
+            "Modified",
+            "DateAdded",
+            "SceneName",
+            "ReleaseGroup",
+            "OriginalFilePath",
+            "IndexerFlags",
+            "Quality",
+            "MediaInfo",
+        ],
+    )
+    .await?
+    {
+        let id = int(&row, "Id");
+        let Some(path) = text(&row, "Path").filter(|path| !path.trim().is_empty()) else {
+            continue;
+        };
+        data.track_files.push(track_file(
+            &row,
+            id,
+            path,
+            tracks.remove(&id).unwrap_or_default(),
+        ));
+    }
+    Ok(())
+}
+
+fn track_file(row: &Row, id: i32, path: String, foreign_track_ids: Vec<String>) -> LidarrTrackFile {
+    let quality = json(row, "Quality");
+    let quality_id = quality
+        .get("quality")
+        .and_then(|value| value.as_i64().or_else(|| value.get("id")?.as_i64()))
+        .and_then(|id| i32::try_from(id).ok())
+        .unwrap_or(0);
+    let revision = quality.get("revision");
+    let revision_int = |name: &str, absent: i32| {
+        revision
+            .and_then(|revision| revision.get(name)?.as_i64())
+            .and_then(|value| i32::try_from(value).ok())
+            .unwrap_or(absent)
+    };
+    let present = |column: &str| text(row, column).filter(|value| !value.trim().is_empty());
+    let media_info = json(row, "MediaInfo");
+    LidarrTrackFile {
+        id,
+        album_id: int(row, "AlbumId"),
+        path,
+        size: optional_i64(row, "Size").unwrap_or(0),
+        modified: text(row, "Modified").and_then(|date| date_time(&date)),
+        date_added: text(row, "DateAdded").and_then(|date| date_time(&date)),
+        scene_name: present("SceneName"),
+        release_group: present("ReleaseGroup"),
+        original_file_path: present("OriginalFilePath"),
+        indexer_flags: int(row, "IndexerFlags"),
+        quality_id,
+        revision_version: revision_int("version", 1),
+        revision_real: revision_int("real", 0),
+        revision_is_repack: revision
+            .and_then(|revision| revision.get("isRepack")?.as_bool())
+            .unwrap_or(false),
+        media_info: if media_info.is_object() {
+            media_info
+        } else {
+            Value::Object(serde_json::Map::new())
+        },
+        foreign_track_ids,
+    }
 }
 
 #[cfg(test)]

@@ -58,6 +58,43 @@ INSERT INTO NamingConfig (Id, ReplaceIllegalCharacters, ArtistFolderFormat, Rena
 VALUES (1, 1, '{Artist Name}', 1, '{track:00} {Track Title}', '{medium:0}-{track:00} {Track Title}', 1);
 "#;
 
+/// The library, given as `extra` where a test wants it: `Made Up Band`
+/// (MusicBrainz id `ARTIST`, monitored, monitoring new albums, with the
+/// tag and Lidarr's profiles, added in 2020) with `First` (unmonitored,
+/// release `b1` monitored, both tracks in files, one more file whose
+/// track MusicBrainz no longer lists), `Second` (monitored, any release)
+/// and an album MusicBrainz doesn't list; an artist without a
+/// MusicBrainz id; an excluded artist.
+pub const LIBRARY_ROWS: &str = r#"
+INSERT INTO ArtistMetadata (Id, ForeignArtistId, Name, Status, Images, Aliases, OldForeignArtistIds)
+VALUES (1, '11111111-2222-3333-4444-555555555555', 'Made Up Band', 0, '[]', '[]', '[]'),
+       (2, '', 'Nobody Known', 0, '[]', '[]', '[]');
+INSERT INTO Artists (Id, CleanName, Path, Monitored, QualityProfileId, Tags, Added, MetadataProfileId, ArtistMetadataId, MonitorNewItems)
+VALUES (1, 'madeupband', '/music/Made Up Band', 1, 1, '[1]', '2020-02-03 04:05:06Z', 2, 1, 2),
+       (2, 'nobodyknown', '/music/Nobody Known', 1, 1, '[]', NULL, 1, 2, 0);
+INSERT INTO Albums (Id, ForeignAlbumId, Title, CleanTitle, Images, Monitored, AlbumType, ArtistMetadataId, AnyReleaseOk, OldForeignAlbumIds)
+VALUES (1, 'a1', 'First', 'first', '[]', 0, 'Album', 1, 0, '[]'),
+       (2, 'a3', 'Second', 'second', '[]', 1, 'Album', 1, 1, '[]'),
+       (3, 'zz', 'Lost Album', 'lostalbum', '[]', 1, 'Album', 1, 0, '[]');
+INSERT INTO AlbumReleases (Id, ForeignReleaseId, AlbumId, Title, Status, Duration, Monitored, OldForeignReleaseIds)
+VALUES (1, 'b1', 1, 'Release', 'Official', 2000, 1, '[]'),
+       (2, 'b3', 2, 'Release', 'Official', 2000, 1, '[]');
+INSERT INTO Tracks (Id, ForeignTrackId, Explicit, TrackFileId, Duration, MediumNumber, AbsoluteTrackNumber, ForeignRecordingId, AlbumReleaseId, ArtistMetadataId)
+VALUES (1, 'b1-t1', 0, 1, 1000, 1, 1, 'b1-r1', 1, 1),
+       (2, 'b1-t2', 0, 2, 1000, 1, 2, 'b1-r2', 1, 1),
+       (3, 'gone-t9', 0, 3, 1000, 1, 9, 'gone-r9', 1, 1),
+       (4, 'b3-t1', 0, 0, 1000, 1, 1, 'b3-r1', 2, 1);
+INSERT INTO TrackFiles (Id, AlbumId, Quality, Size, SceneName, DateAdded, ReleaseGroup, MediaInfo, Modified, Path, OriginalFilePath, IndexerFlags)
+VALUES (1, 1, '{"quality":6,"revision":{"version":2,"real":0,"isRepack":false}}', 31000000, 'Made.Up.Band-First-FLAC-GRP', '2021-01-02 03:04:05Z', 'GRP',
+        '{"audioFormat":"FLAC","audioBitrate":900,"audioChannels":2,"audioBits":16,"audioSampleRate":44100}', '2021-01-01 00:00:00Z',
+        '/music/Made Up Band/First (2001)/01 - One.flac', 'Made.Up.Band-First-FLAC-GRP/01.flac', 0),
+       (2, 1, '{"quality":6,"revision":{"version":1,"real":0,"isRepack":false}}', 32000000, NULL, '2021-01-02 03:04:05Z', NULL,
+        '{}', '2021-01-01 00:00:00Z', '/music/Made Up Band/First (2001)/02 - Two.flac', NULL, 0),
+       (3, 1, '{"quality":4}', 9000000, NULL, '2021-01-02 03:04:05Z', NULL,
+        '{}', '2021-01-01 00:00:00Z', '/music/Made Up Band/First (2001)/09 - Gone.mp3', NULL, 0);
+INSERT INTO ImportListExclusions (Id, ForeignId, Name) VALUES (1, '99999999-2222-3333-4444-555555555555', 'Excluded Band');
+"#;
+
 /// A fresh `lidarr.db` in `folder` with `ROWS` and `extra` SQL.
 pub fn lidarr_database(folder: &Path, extra: &str) -> Option<PathBuf> {
     std::process::Command::new("sqlite3")

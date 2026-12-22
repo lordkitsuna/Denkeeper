@@ -1003,6 +1003,21 @@ pub async fn change_artist_tags(
     Ok(changed > 0)
 }
 
+/// Sets when an artist was added (imports keep the original's).
+///
+/// # Errors
+/// The database's.
+pub async fn set_artist_added(
+    pool: &PgPool,
+    id: i32,
+    added: chrono::DateTime<chrono::Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!("UPDATE artists SET added = $2 WHERE id = $1", id, added)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// Any stored album's id by its MusicBrainz id (Lidarr's
 /// `AlbumService.FindById`).
 pub async fn album_id_by_foreign(

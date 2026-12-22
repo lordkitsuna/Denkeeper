@@ -33,9 +33,9 @@ pub use music_artist::{
     artist_path_for_move, artist_views, change_artist_tags, clear_artist_add_options,
     delete_album_row, delete_albums_except, delete_artist, finish_artist_move,
     finish_artist_refresh, insert_artist, kept_albums, mark_album_added, note_credited_artist,
-    repath_track_files, set_albums_monitored, set_artist_images, set_artist_metadata_status,
-    set_artist_pending_path, stored_albums, take_albums_to_search, update_artist,
-    update_artist_metadata, upsert_artist_metadata, write_album,
+    repath_track_files, set_albums_monitored, set_artist_added, set_artist_images,
+    set_artist_metadata_status, set_artist_pending_path, stored_albums, take_albums_to_search,
+    update_artist, update_artist_metadata, upsert_artist_metadata, write_album,
 };
 pub use music_blocklist::{
     MusicBlocklistRow, MusicBlocklistSort, NewMusicBlocklist, delete_music_blocklist,
@@ -98,7 +98,8 @@ pub use music_root_folder::{
     insert_music_root_folder, music_root_folder, music_root_folders, update_music_root_folder,
 };
 pub use track_file::{
-    NewTrackFile, ScannedTrackFile, TrackFileEdit, TrackFileRow, TrackFileSelection, TrackTagFacts,
-    albums_missing_tracks, delete_track_files, set_track_file_size, track_files, track_tag_facts,
+    ForeignTrack, NewTrackFile, ScannedTrackFile, TrackFileEdit, TrackFileRow, TrackFileSelection,
+    TrackTagFacts, albums_missing_tracks, delete_track_files, set_track_file_date_added,
+    set_track_file_size, track_files, track_tag_facts, tracks_by_foreign_ids,
     unlink_album_track_files, update_track_files,
 };

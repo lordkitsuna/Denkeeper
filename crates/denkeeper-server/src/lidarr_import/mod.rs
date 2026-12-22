@@ -2,6 +2,7 @@
 //! library, read as the Sonarr and Radarr imports read theirs (D35,
 //! D176).
 
+pub mod lidarr_library;
 pub mod lidarr_model;
 pub mod lidarr_plan;
 pub mod lidarr_run;
