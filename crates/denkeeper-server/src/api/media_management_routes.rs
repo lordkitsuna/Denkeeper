@@ -11,7 +11,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use denkeeper_api::{MediaManagementSettingsResource, ValidationFailure};
 use denkeeper_db::client_settings;
-use denkeeper_db::library;
 use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
@@ -58,7 +57,10 @@ fn rule(property: &str, code: &str, message: String, attempted: Value) -> Valida
 
 /// Upstream's recycle bin validators, in its order: a valid path, writable,
 /// not a root folder, existing, not above a root folder, not a system
-/// folder, not a series' folder.
+/// folder, not a series' folder. Every library's root folders and series,
+/// movie and artist folders count, not only the shows' (the movies' and
+/// music's settings save through here too), and a bin above an item's
+/// folder is refused as well: the daily cleanup deletes old files in it.
 async fn recycle_bin_failure(
     api: &ApiState,
     bin: &str,
@@ -84,8 +86,8 @@ async fn recycle_bin_failure(
             ),
         ));
     }
-    let roots = library::root_folders(&api.pool).await?;
-    if roots.iter().any(|root| root.path == path) {
+    let roots = crate::import::series_folder::all_root_folders(&api.pool).await?;
+    if roots.iter().any(|root| disk::clean_path(root) == path) {
         return Ok(fail(
             "RootFolderValidator",
             format!("Path '{bin}' is already configured as a root folder"),
@@ -99,7 +101,7 @@ async fn recycle_bin_failure(
     }
     if roots
         .iter()
-        .any(|root| disk::is_parent_path(&path, &root.path))
+        .any(|root| disk::is_parent_path(&path, &disk::clean_path(root)))
     {
         return Ok(fail(
             "RootFolderAncestorValidator",
@@ -112,11 +114,23 @@ async fn recycle_bin_failure(
             format!("Path '{bin}' is {relation} system folder {folder}"),
         ));
     }
-    let series = library::series_paths(&api.pool).await?;
-    if series.iter().any(|series| disk::clean_path(series) == path) {
+    let folders = crate::import::series_folder::folders_in_use(&api.pool).await?;
+    if folders
+        .iter()
+        .any(|folder| disk::clean_path(folder) == path)
+    {
         return Ok(fail(
             "SeriesPathValidator",
             format!("Path '{bin}' is already configured for another series"),
+        ));
+    }
+    if folders
+        .iter()
+        .any(|folder| disk::is_parent_path(&path, &disk::clean_path(folder)))
+    {
+        return Ok(fail(
+            "SeriesPathValidator",
+            format!("Path '{bin}' is an ancestor of a series, movie or artist folder"),
         ));
     }
     Ok(None)

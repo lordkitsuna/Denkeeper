@@ -133,6 +133,19 @@ pub(crate) async fn validate_path(api: &ApiState, raw: String) -> Result<String,
     if folders.iter().any(|folder| folder.path == path) {
         return Err(already_root_folder(&path));
     }
+    // Upstream's `RecycleBinValidator`: the daily cleanup deletes old
+    // files in the bin, so no library lives in it.
+    let bin = crate::media_settings::media_management(&api.pool)
+        .await?
+        .recycle_bin;
+    if !bin.trim().is_empty()
+        && let Some(relation) = disk::relationship(&disk::clean_path(bin.trim()), &path)
+    {
+        return Err(fail(
+            "RecycleBinValidator",
+            format!("Path '{path}' is {relation} configured recycle bin folder"),
+        ));
+    }
     if let Some(relation) =
         disk::startup_folder().and_then(|startup| disk::relationship(&startup, &path))
     {

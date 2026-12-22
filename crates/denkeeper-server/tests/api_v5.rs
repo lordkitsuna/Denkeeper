@@ -8576,6 +8576,35 @@ async fn media_management_settings_recycle_and_unmonitor(pool: PgPool) {
     .await;
     assert_eq!(refused.body[0]["errorCode"], "RootFolderValidator");
 
+    // D181: every library's folders count, not only the shows'.
+    let movies_disk = tempfile::tempdir().unwrap();
+    let movies_parent = movies_disk.path().to_str().unwrap().to_owned();
+    let movie_root = format!("{movies_parent}/movies");
+    std::fs::create_dir_all(&movie_root).unwrap();
+    let added = send(
+        &app,
+        "POST",
+        "/api/v3/rootfolder",
+        Some(json!({"path": movie_root})),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    for (candidate, code) in [
+        (&movie_root, "RootFolderValidator"),
+        (&movies_parent, "RootFolderAncestorValidator"),
+    ] {
+        let mut movies_bin = defaults.body.clone();
+        movies_bin["recycleBin"] = json!(candidate);
+        let refused = send(
+            &app,
+            "PUT",
+            "/api/v5/settings/mediamanagement/1",
+            Some(movies_bin),
+        )
+        .await;
+        assert_eq!(refused.body[0]["errorCode"], code, "{candidate}");
+    }
+
     let mut chosen = defaults.body.clone();
     chosen["recycleBin"] = json!(bin);
     chosen["autoUnmonitorPreviouslyDownloadedEpisodes"] = json!(true);
@@ -8640,6 +8669,31 @@ async fn media_management_settings_recycle_and_unmonitor(pool: PgPool) {
     }
     assert!(moved, "the folder is in the recycle bin");
     assert!(!std::path::Path::new(&series_path).exists());
+
+    // No root folder in the bin, of any library (upstream's
+    // `RecycleBinValidator`).
+    std::fs::create_dir_all(format!("{bin}/inside")).unwrap();
+    for route in ["/api/v5/rootfolder", "/api/v3/rootfolder"] {
+        let refused = send(
+            &app,
+            "POST",
+            route,
+            Some(json!({"path": format!("{bin}/inside")})),
+        )
+        .await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{route}");
+        assert_eq!(refused.body[0]["errorCode"], "RecycleBinValidator");
+    }
+    // A bin that came to hold a library folder anyway is never cleaned.
+    std::fs::write(format!("{bin}/inside/old.mkv"), b"video").unwrap();
+    sqlx::query("UPDATE root_folders SET path = $1 WHERE library = 'movies'")
+        .bind(format!("{bin}/inside"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let refused = denkeeper_server::import::recycle_bin::clean_up_recycle_bin(&pool).await;
+    assert!(refused.is_err(), "the cleanup refuses");
+    assert!(std::path::Path::new(&format!("{bin}/inside/old.mkv")).is_file());
 }
 
 /// D55: the UI settings, kept with upstream's defaults and rules.

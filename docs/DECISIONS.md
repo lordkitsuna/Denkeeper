@@ -5623,3 +5623,12 @@ by performance, after D179 and D180. What it found and what changed:
   after a length check, so a title whose third byte falls inside a
   character ("Брат", "Amélie") panicked: searches failed and the bulk
   ones (Missing, Cutoff Unmet) stopped at that item. They use `str::get`.
+- **The recycle bin knows every library.** Its validators compared it
+  with the shows' root folders and series folders only, though the
+  movies' and music's settings save the same bin, and the daily cleanup
+  deletes every file in it older than the set days: a bin set to a movie
+  root, or above one, would have emptied it. All three libraries' root
+  folders and item folders count now, a bin above an item folder is
+  refused too, all three root folder adds refuse a folder in the bin
+  (upstream's `RecycleBinValidator`), and the cleanup refuses to run on
+  a bin that holds a library folder anyway (one saved before).

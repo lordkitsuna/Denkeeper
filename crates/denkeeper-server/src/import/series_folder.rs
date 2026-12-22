@@ -296,20 +296,15 @@ pub fn kept_because(
 }
 
 /// Every series, movie and artist folder.
-async fn folders_in_use(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+pub(crate) async fn folders_in_use(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     let mut paths = library::series_paths(pool).await?;
     paths.extend(library::movie_paths(pool).await?);
-    paths.extend(
-        denkeeper_db::music::artist_views(pool, None)
-            .await?
-            .into_iter()
-            .map(|artist| artist.path),
-    );
+    paths.extend(denkeeper_db::music::artist_paths(pool).await?);
     Ok(paths)
 }
 
 /// Every library's root folders.
-async fn all_root_folders(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+pub(crate) async fn all_root_folders(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     let mut roots: Vec<String> = library::root_folders(pool)
         .await?
         .into_iter()

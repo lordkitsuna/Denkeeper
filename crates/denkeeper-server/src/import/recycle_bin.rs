@@ -198,6 +198,27 @@ pub async fn clean_up_recycle_bin(pool: &PgPool) -> HandlerResult {
     if crate::dry_run::instead(pool, &planned).await {
         return Ok(Some(crate::dry_run::NOT_DONE.to_owned()));
     }
+    // A bin saved before the validators knew every library (D181) may
+    // hold one: never clean that.
+    let clean_bin = crate::disk::clean_path(&bin);
+    let database =
+        |error: denkeeper_db::sqlx::Error| CommandError::new(format!("Database error: {error}"));
+    let mut library_folders = crate::import::series_folder::all_root_folders(pool)
+        .await
+        .map_err(database)?;
+    library_folders.extend(
+        crate::import::series_folder::folders_in_use(pool)
+            .await
+            .map_err(database)?,
+    );
+    if let Some(folder) = library_folders.iter().find(|folder| {
+        let folder = crate::disk::clean_path(folder);
+        folder == clean_bin || crate::disk::is_parent_path(&clean_bin, &folder)
+    }) {
+        return Err(CommandError::new(format!(
+            "The recycle bin {bin} holds the library folder {folder}: not cleaning it up. Choose another recycle bin."
+        )));
+    }
     let removed =
         tokio::task::spawn_blocking(move || clean_up(Path::new(&bin), days, SystemTime::now()))
             .await
