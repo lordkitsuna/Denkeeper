@@ -523,38 +523,36 @@ async fn import_one(
     let mode = context.options.mode;
     // The file takes its name before the record is committed, so an
     // import is never recorded without its file in place. One of the same
-    // name goes to the recycle bin first, so it isn't overwritten.
+    // name is set aside first, so it isn't overwritten, and recycled after
+    // the commit (D181).
     let named = {
-        let (destination, bin, parent) = (destination.clone(), bin.clone(), parent.clone());
+        let destination = destination.clone();
+        let set_aside = !same_name.is_empty();
         tokio::task::spawn_blocking(move || {
-            let folder = destination.parent().unwrap_or(Path::new(""));
-            let subfolder = recycle_subfolder(folder, &parent);
-            let first = transfer::RecycleFirst {
-                bin: &bin,
-                subfolder: &subfolder,
-            };
-            transfer::take_name(
-                &temporary,
-                &destination,
-                (!same_name.is_empty()).then_some(first),
-            )
+            transfer::take_name(&temporary, &destination, set_aside)
         })
         .await
         .unwrap_or_else(|error| Err(std::io::Error::other(error)))
     };
-    if let Err(error) = named {
-        drop(transaction);
-        tracing::warn!(path = %destination.display(), %error, "couldn't name imported track");
-        return Ok(Err(
-            if error.kind() == std::io::ErrorKind::PermissionDenied {
-                "Failed to import track, Permissions error".to_owned()
-            } else {
-                FAILED.to_owned()
-            },
-        ));
-    }
+    let aside = match named {
+        Ok(aside) => aside,
+        Err(error) => {
+            drop(transaction);
+            tracing::warn!(path = %destination.display(), %error, "couldn't name imported track");
+            return Ok(Err(
+                if error.kind() == std::io::ErrorKind::PermissionDenied {
+                    "Failed to import track, Permissions error".to_owned()
+                } else {
+                    FAILED.to_owned()
+                },
+            ));
+        }
+    };
     if let Err(error) = transaction.commit().await {
         tracing::error!(path = %destination.display(), %error, "imported track file in place but not recorded");
+        if let Some(aside) = aside {
+            let _ = tokio::task::spawn_blocking(move || aside.restore()).await;
+        }
         return Err(error);
     }
     loaded
@@ -566,6 +564,10 @@ async fn import_one(
         let (destination, source) = (destination.clone(), source.clone());
         tokio::task::spawn_blocking(move || {
             transfer::remove_moved_source(&source, &destination, mode);
+            if let Some(aside) = aside {
+                let folder = destination.parent().unwrap_or(Path::new(""));
+                aside.recycle(&bin, &recycle_subfolder(folder, &parent));
+            }
             // Replaced files go to the recycle bin when there is one,
             // under their folder relative to the root, with their extras.
             recycle_music_extras(&bin, &old_extras);

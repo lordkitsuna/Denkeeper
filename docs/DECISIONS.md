@@ -5706,3 +5706,11 @@ by performance, after D179 and D180. What it found and what changed:
   Status says so, until a start with dry run off. The step before the
   migrations gets the pool for that (`Database::connect_then`), reading
   the choice as the schema stands.
+- **A replaced file is recycled after the commit.** An upgrade of the
+  same name recycled the old file before the new one took its name,
+  while the import's record was uncommitted: with a recycle bin on
+  another filesystem that is a copy of a whole file inside an open
+  transaction, and a commit failing afterwards left the old file in the
+  bin and no record. Now the old file is set aside by a rename into a
+  hidden `.replaced~` folder beside it, recycled after the commit, and
+  put back if the rename or the commit fails.

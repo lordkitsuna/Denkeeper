@@ -648,40 +648,45 @@ impl Placement<'_> {
         // The file takes its name before the record is committed, so an
         // import is never recorded without its file in place.
         let named = {
-            let (destination, bin, series_folder) =
-                (destination.clone(), bin.clone(), series_folder.clone());
+            let destination = destination.clone();
+            let set_aside = !same_name.is_empty();
             tokio::task::spawn_blocking(move || {
-                let relative = destination
-                    .strip_prefix(&series_folder)
-                    .map(|relative| relative.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let subfolder = crate::import::recycle_bin::subfolder(&series_folder, &relative);
-                let first = transfer::RecycleFirst {
-                    bin: &bin,
-                    subfolder: &subfolder,
-                };
-                transfer::take_name(
-                    &temporary,
-                    &destination,
-                    (!same_name.is_empty()).then_some(first),
-                )
+                transfer::take_name(&temporary, &destination, set_aside)
             })
             .await
             .unwrap_or_else(|error| Err(std::io::Error::other(error)))
         };
-        if let Err(error) = named {
-            drop(transaction);
-            return Ok(Err(format!(
-                "Couldn't name the file {}: {error}",
-                destination.display()
-            )));
-        }
+        let aside = match named {
+            Ok(aside) => aside,
+            Err(error) => {
+                drop(transaction);
+                return Ok(Err(format!(
+                    "Couldn't name the file {}: {error}",
+                    destination.display()
+                )));
+            }
+        };
         if let Err(error) = transaction.commit().await {
             tracing::error!(path = %destination.display(), %error, "imported file in place but not recorded");
+            if let Some(aside) = aside {
+                let _ = tokio::task::spawn_blocking(move || aside.restore()).await;
+            }
             return Err(error);
         }
         let finished = tokio::task::spawn_blocking(move || {
             transfer::remove_moved_source(&source, &destination, mode);
+            // The replaced file of the same name to the recycle bin, now
+            // that the import is recorded.
+            if let Some(aside) = aside {
+                let relative = destination
+                    .strip_prefix(&series_folder)
+                    .map(|relative| relative.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                aside.recycle(
+                    &bin,
+                    &crate::import::recycle_bin::subfolder(&series_folder, &relative),
+                );
+            }
             // Upgraded files go to the recycle bin when there is one (D54).
             for path in &old {
                 let relative = path

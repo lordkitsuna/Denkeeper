@@ -91,61 +91,100 @@ pub fn finish(temporary: &Path, destination: &Path, source: &Path, mode: Mode) -
     Ok(())
 }
 
-/// A file already at the destination, recycled before the new one takes
-/// its name: the recycle bin and the folder in it.
-#[derive(Debug, Clone, Copy)]
-pub struct RecycleFirst<'a> {
-    pub bin: &'a str,
-    pub subfolder: &'a str,
+/// A file that was at an import's destination, set aside in a hidden
+/// folder beside it (same filesystem, a rename) while the import's record
+/// is uncommitted. Recycled once the record commits; put back if it
+/// doesn't. Recycling then, not before naming, keeps a copy to a recycle
+/// bin on another filesystem out of the open transaction (D181).
+#[derive(Debug)]
+#[must_use = "recycle it after the commit, or restore it"]
+pub struct SetAside {
+    path: PathBuf,
+    original: PathBuf,
+}
+
+/// The hidden folder replaced files wait in; scans skip dot folders.
+const SET_ASIDE_FOLDER: &str = ".replaced~";
+
+impl SetAside {
+    /// After the commit: into the recycle bin's `subfolder`, or deleted
+    /// without a bin (upstream recycles every replaced file). Logged on
+    /// failure, the import standing. Blocking.
+    pub fn recycle(self, bin: &str, subfolder: &str) {
+        if let Err(error) = crate::import::recycle_bin::recycle_file_to(bin, &self.path, subfolder)
+        {
+            tracing::warn!(path = %self.original.display(), %error, "replaced file not deleted");
+        }
+        self.remove_folder();
+    }
+
+    /// The import wasn't recorded: the old file back in its place,
+    /// replacing the new one. Blocking.
+    pub fn restore(self) {
+        if let Err(error) = fs::rename(&self.path, &self.original) {
+            tracing::error!(
+                from = %self.path.display(),
+                to = %self.original.display(),
+                %error,
+                "replaced file not put back"
+            );
+        }
+        self.remove_folder();
+    }
+
+    fn remove_folder(&self) {
+        if let Some(folder) = self.path.parent() {
+            let _ = fs::remove_dir(folder);
+        }
+    }
 }
 
 /// While the import's record is still uncommitted: the placed file takes
-/// its name. A file of that name already there goes to the recycle bin
-/// first when one is set (upstream recycles every replaced file before
-/// moving the new one in), and comes back if the rename fails; without a
-/// bin the rename replaces it. On failure the temporary file is removed
-/// too, so the caller rolls back and nothing of the import is left.
+/// its name. With `set_aside_old`, a file of that name already there is
+/// first set aside ([`SetAside`]), and comes back if the rename fails;
+/// without, the rename replaces it. On failure the temporary file is
+/// removed too, so the caller rolls back and nothing of the import is
+/// left.
 ///
 /// # Errors
-/// Recycling the old file or the rename failed: the new file isn't in
-/// place.
+/// Setting the old file aside or the rename failed: the new file isn't
+/// in place.
 pub fn take_name(
     temporary: &Path,
     destination: &Path,
-    recycle_first: Option<RecycleFirst<'_>>,
-) -> io::Result<()> {
-    let recycled = match recycle_first {
-        Some(first) if !first.bin.trim().is_empty() && destination.is_file() => {
-            match crate::import::recycle_bin::recycle_file_to(
-                first.bin,
-                destination,
-                first.subfolder,
-            ) {
-                Ok(recycled) => recycled,
-                Err(error) => {
-                    abandon(temporary);
-                    return Err(error);
-                }
+    set_aside_old: bool,
+) -> io::Result<Option<SetAside>> {
+    let aside = if set_aside_old && destination.is_file() {
+        let set_aside = crate::dry_run::writes_allowed().and_then(|()| {
+            let folder = destination
+                .parent()
+                .unwrap_or(Path::new(""))
+                .join(SET_ASIDE_FOLDER);
+            fs::create_dir_all(&folder)?;
+            let path = folder.join(destination.file_name().unwrap_or_default());
+            fs::rename(destination, &path)?;
+            Ok(SetAside {
+                path,
+                original: destination.to_path_buf(),
+            })
+        });
+        match set_aside {
+            Ok(aside) => Some(aside),
+            Err(error) => {
+                abandon(temporary);
+                return Err(error);
             }
         }
-        _ => None,
+    } else {
+        None
     };
     let named = crate::dry_run::writes_allowed().and_then(|()| fs::rename(temporary, destination));
     let Err(error) = named else {
-        return Ok(());
+        return Ok(aside);
     };
     abandon(temporary);
-    if let Some(recycled) = recycled {
-        let restored = place(&recycled, destination, Mode::Move)
-            .and_then(|back| finish(&back, destination, &recycled, Mode::Move));
-        if let Err(restore_error) = restored {
-            tracing::error!(
-                from = %recycled.display(),
-                to = %destination.display(),
-                error = %restore_error,
-                "recycled file not put back"
-            );
-        }
+    if let Some(aside) = aside {
+        aside.restore();
     }
     Err(error)
 }
@@ -226,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn taking_the_name_recycles_the_old_file_first() {
+    fn taking_the_name_sets_the_old_file_aside_then_recycles_it() {
         let root = tempfile::tempdir().expect("folder");
         let bin = root.path().join("bin");
         let source = root.path().join("Show.S01E01.mkv");
@@ -235,15 +274,19 @@ mod tests {
         fs::create_dir_all(destination.parent().expect("parent")).expect("folder");
         fs::write(&destination, b"old").expect("old file");
         let temporary = place(&source, &destination, Mode::Move).expect("placed");
-        let first = RecycleFirst {
-            bin: bin.to_str().expect("utf-8"),
-            subfolder: "Show",
-        };
-        take_name(&temporary, &destination, Some(first)).expect("named");
+        let aside = take_name(&temporary, &destination, true)
+            .expect("named")
+            .expect("set aside");
         assert_eq!(fs::read(&destination).expect("read"), b"new");
+        assert!(!bin.exists(), "nothing recycled before the commit");
+        aside.recycle(bin.to_str().expect("utf-8"), "Show");
         assert_eq!(
             fs::read(bin.join("Show/Show.S01E01.mkv")).expect("bin"),
             b"old"
+        );
+        assert!(
+            !root.path().join("tv/Show").join(SET_ASIDE_FOLDER).exists(),
+            "the hidden folder goes"
         );
         assert!(source.exists(), "the source goes only after the commit");
         remove_moved_source(&source, &destination, Mode::Move);
@@ -251,9 +294,8 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_rename_puts_the_old_file_back() {
+    fn a_failed_rename_or_commit_puts_the_old_file_back() {
         let root = tempfile::tempdir().expect("folder");
-        let bin = root.path().join("bin");
         let source = root.path().join("Show.S01E01.mkv");
         fs::write(&source, b"new").expect("file");
         let destination = root.path().join("tv/Show.S01E01.mkv");
@@ -262,13 +304,16 @@ mod tests {
         let temporary = place(&source, &destination, Mode::Copy).expect("placed");
         // The temporary file gone makes the rename fail.
         fs::remove_file(&temporary).expect("removed");
-        let first = RecycleFirst {
-            bin: bin.to_str().expect("utf-8"),
-            subfolder: "Show",
-        };
-        take_name(&temporary, &destination, Some(first)).expect_err("rename fails");
+        take_name(&temporary, &destination, true).expect_err("rename fails");
         assert_eq!(fs::read(&destination).expect("read"), b"old", "put back");
-        assert!(!bin.join("Show/Show.S01E01.mkv").exists());
         assert!(source.exists());
+
+        // Named, but the record didn't commit.
+        let temporary = place(&source, &destination, Mode::Copy).expect("placed");
+        let aside = take_name(&temporary, &destination, true)
+            .expect("named")
+            .expect("set aside");
+        aside.restore();
+        assert_eq!(fs::read(&destination).expect("read"), b"old", "put back");
     }
 }

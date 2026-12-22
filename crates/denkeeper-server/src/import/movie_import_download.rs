@@ -554,38 +554,40 @@ impl Placement<'_> {
         let made_movie_folder = made_folders.contains(&movie_path);
         // The file takes its name before the record is committed, so an
         // import is never recorded without its file in place. Radarr's
-        // `UpgradeMovieFile` recycles the old file first (D54): one of the
-        // same name goes before the rename, so it isn't overwritten.
+        // `UpgradeMovieFile` recycles the old file (D54): one of the same
+        // name is set aside before the rename, so it isn't overwritten,
+        // and recycled after the commit (D181).
         let same_name = old_path.as_ref() == Some(&destination);
         let named = {
-            let (destination, bin, subfolder) = (
-                destination.clone(),
-                media.recycle_bin.clone(),
-                old_subfolder.clone(),
-            );
+            let destination = destination.clone();
             tokio::task::spawn_blocking(move || {
-                let first = transfer::RecycleFirst {
-                    bin: &bin,
-                    subfolder: &subfolder,
-                };
-                transfer::take_name(&temporary, &destination, same_name.then_some(first))
+                transfer::take_name(&temporary, &destination, same_name)
             })
             .await
             .unwrap_or_else(|error| Err(std::io::Error::other(error)))
         };
-        if let Err(error) = named {
-            drop(transaction);
-            return Ok(Err(format!(
-                "Failed to import movie: {} ({error})",
-                destination.display()
-            )));
-        }
+        let aside = match named {
+            Ok(aside) => aside,
+            Err(error) => {
+                drop(transaction);
+                return Ok(Err(format!(
+                    "Failed to import movie: {} ({error})",
+                    destination.display()
+                )));
+            }
+        };
         if let Err(error) = transaction.commit().await {
             tracing::error!(path = %destination.display(), %error, "imported movie file in place but not recorded");
+            if let Some(aside) = aside {
+                let _ = tokio::task::spawn_blocking(move || aside.restore()).await;
+            }
             return Err(error);
         }
         let _ = tokio::task::spawn_blocking(move || {
             transfer::remove_moved_source(&source, &destination, mode);
+            if let Some(aside) = aside {
+                aside.recycle(&media.recycle_bin, &old_subfolder);
+            }
             if let Some(path) = old_path.filter(|path| !same_name && path.is_file())
                 && let Err(error) = crate::import::recycle_bin::recycle_file(
                     &media.recycle_bin,
