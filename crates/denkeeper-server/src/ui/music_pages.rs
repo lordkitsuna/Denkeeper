@@ -1377,7 +1377,20 @@ struct MusicSettingsPage {
     metadatas: Vec<Choice>,
     quality_names: Vec<String>,
     metadata_names: Vec<String>,
+    /// Lidarr's metadata provider settings: whether and how tags are
+    /// written into audio files (D181).
+    write_tags: Vec<Choice>,
+    embed_cover_art: bool,
+    scrub_audio_tags: bool,
 }
+
+/// Lidarr's `writeAudioTagOptions`, in its order.
+const WRITE_AUDIO_TAGS: &[(&str, &str)] = &[
+    ("sync", "All files; keep in sync with MusicBrainz"),
+    ("allFiles", "All files; initial import only"),
+    ("newFiles", "For new downloads only"),
+    ("no", "Never"),
+];
 
 struct FolderRow {
     id: i32,
@@ -1427,6 +1440,7 @@ pub async fn settings(
     let notice = match query.notice.as_deref() {
         Some("added") => Some("Root folder added."),
         Some("deleted") => Some("Root folder removed."),
+        Some("tags") => Some("Audio tag settings saved."),
         _ => None,
     };
     settings_page(&ui, &viewer, notice, None, FolderForm::default()).await
@@ -1446,6 +1460,10 @@ async fn settings_page(
     let (qualities, metadatas) = match (quality_profiles(ui).await, metadata_profiles(ui).await) {
         (Ok(qualities), Ok(metadatas)) => (qualities, metadatas),
         (Err(error), _) | (_, Err(error)) => return page_frame::server_error(&error),
+    };
+    let tags: Value = match ui.api().get("/api/v1/config/metadataprovider").await {
+        Ok(tags) => tags,
+        Err(error) => return page_frame::server_error(&error),
     };
     let status = if error.is_some() {
         StatusCode::BAD_REQUEST
@@ -1501,8 +1519,67 @@ async fn settings_page(
         qualities: series_edit_page::profile_choices(qualities, form.default_quality_profile_id),
         metadatas: series_edit_page::profile_choices(metadatas, form.default_metadata_profile_id),
         form,
+        write_tags: series_edit_page::choices(
+            WRITE_AUDIO_TAGS,
+            tags["writeAudioTags"].as_str().unwrap_or("no"),
+        ),
+        embed_cover_art: tags["embedCoverArt"] == true,
+        scrub_audio_tags: tags["scrubAudioTags"] == true,
     };
     page_frame::render(&page, status)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagsForm {
+    write_audio_tags: String,
+    /// Present only when ticked.
+    #[serde(default)]
+    embed_cover_art: Option<String>,
+    #[serde(default)]
+    scrub_audio_tags: Option<String>,
+}
+
+/// `POST /settings/music/tags`: the metadata provider settings' tag
+/// choices through `PUT /api/v1/config/metadataprovider/{id}`, the rest
+/// as they are (D181).
+pub async fn save_tags(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Form(form): Form<TagsForm>,
+) -> Response {
+    let mut body: Value = match ui.api().get("/api/v1/config/metadataprovider").await {
+        Ok(body) => body,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    body["writeAudioTags"] = Value::from(form.write_audio_tags);
+    body["embedCoverArt"] = Value::from(form.embed_cover_art.is_some());
+    body["scrubAudioTags"] = Value::from(form.scrub_audio_tags.is_some());
+    let path = format!(
+        "/api/v1/config/metadataprovider/{}",
+        body["id"].as_i64().unwrap_or(1)
+    );
+    match ui
+        .api()
+        .send(Method::PUT, &path, Some(&body), Some(&client))
+        .await
+    {
+        Ok(_) => {
+            Redirect::to(&format!("{}/settings/music?notice=tags", ui.url_base)).into_response()
+        }
+        Err(error @ (ApiCallError::Validation(_) | ApiCallError::Refused { .. })) => {
+            settings_page(
+                &ui,
+                &viewer,
+                None,
+                Some(error.summary()),
+                FolderForm::default(),
+            )
+            .await
+        }
+        Err(error) => page_frame::server_error(&error),
+    }
 }
 
 /// `POST /settings/music/rootfolder`: `POST /api/v1/rootfolder`.

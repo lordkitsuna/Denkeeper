@@ -5809,3 +5809,10 @@ by performance, after D179 and D180. What it found and what changed:
   renamed since), and the hardlink check reads movie and track files'
   paths too. Its reason reads "Removed from the library" for any of the
   three.
+- **Settings > Music sets audio tag writing.** The retag preview said
+  "Turn it on in Settings > Music", but no page offered Lidarr's
+  metadata provider choices: writing tags was set only through
+  `PUT /api/v1/config/metadataprovider`. Settings > Music has Lidarr's
+  "Write Metadata to Audio Files" section now (Tag Audio Files with
+  Metadata, Embed Cover Art, Scrub Existing Tags), saved through that
+  route with the metadata source left as it is.

@@ -71,6 +71,27 @@
     </form>
   </section>
   <section class="settings-section">
+    <h2>Write Metadata to Audio Files</h2>
+    <form class="add-form" action="{{ frame.base }}/settings/music/tags" method="post">
+      <div class="field">
+        <label for="writeAudioTags">Tag Audio Files with Metadata</label>
+        <select id="writeAudioTags" name="writeAudioTags">
+          {% for choice in write_tags %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+        </select>
+        <p class="help">Selecting 'All files' will alter existing files when they are imported. Tags are written on a copy put in place of the file, so a download's hardlinked copy is never changed.</p>
+      </div>
+      <div class="field">
+        <label><input type="checkbox" name="embedCoverArt" value="true"{% if embed_cover_art %} checked{% endif %}> Embed Cover Art In Audio Files</label>
+        <p class="help">Embed the album art into audio files when writing tags.</p>
+      </div>
+      <div class="field">
+        <label><input type="checkbox" name="scrubAudioTags" value="true"{% if scrub_audio_tags %} checked{% endif %}> Scrub Existing Tags</label>
+        <p class="help">Remove existing tags from files, leaving only those added by Denkeeper.</p>
+      </div>
+      <button class="button primary" type="submit">Save</button>
+    </form>
+  </section>
+  <section class="settings-section">
     <h2>Music Profiles</h2>
     <p class="muted">Separate from the series' and the movies'. Quality: {{ quality_names.join(", ") }}. Metadata: {{ metadata_names.join(", ") }}.</p>
   </section>

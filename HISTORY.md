@@ -3292,3 +3292,4 @@ D180. The findings D179 left, fixed one commit each.
 - `delivery::deliver_due` sends per connection in parallel; the api_v5 connection test checks a silent one.
 - `downloads::blocked_downloads_to_announce`; shared clients in `torrent_fetch` and the notifications' `http`; qBittorrent's cache trimmed; collection parts grouped.
 - `cleanup::all_clients`, outcomes by link group; `download_files.track_file_id` (migration 103); `library_file_paths` with movie and track files.
+- `music_pages::save_tags` (`POST /settings/music/tags`) and the section in `settings_music.html`.

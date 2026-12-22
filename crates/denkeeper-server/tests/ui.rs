@@ -7693,6 +7693,45 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     let movies = signed_in(&app, "GET", "/settings/movies", &cookie, None).await;
     assert!(!movies.body.contains(&root), "not a movie root folder");
 
+    // D181: writing audio tags is set here, as the retag page says.
+    assert!(
+        settings
+            .body
+            .contains(r#"<option value="no" selected>Never</option>"#),
+        "{}",
+        settings.body
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/music/tags",
+        &cookie,
+        Some("writeAudioTags=sync&scrubAudioTags=true"),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/music?notice=tags")
+    );
+    let provider = api_json(&app, "/api/v1/config/metadataprovider").await;
+    assert_eq!(provider["writeAudioTags"], "sync");
+    assert_eq!(provider["scrubAudioTags"], true);
+    assert_eq!(provider["embedCoverArt"], false, "unticked");
+    // Back to the defaults, which the retag page below expects.
+    signed_in(
+        &app,
+        "POST",
+        "/settings/music/tags",
+        &cookie,
+        Some("writeAudioTags=no&embedCoverArt=true"),
+    )
+    .await;
+    let provider = api_json(&app, "/api/v1/config/metadataprovider").await;
+    assert_eq!(
+        (&provider["writeAudioTags"], &provider["embedCoverArt"]),
+        (&json!("no"), &json!(true))
+    );
+
     // Look up: the form starts on the root folder's defaults; then add.
     let page = signed_in(&app, "GET", "/music/add?term=made+up+band", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);

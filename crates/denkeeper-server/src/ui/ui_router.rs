@@ -234,6 +234,10 @@ pub fn router(ui: UiState) -> Router {
             routing::post(music_pages::add_root_folder),
         )
         .route(
+            "/settings/music/tags",
+            routing::post(music_pages::save_tags),
+        )
+        .route(
             "/settings/music/rootfolder/{id}/delete",
             routing::post(music_pages::delete_root_folder),
         )
