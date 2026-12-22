@@ -609,12 +609,31 @@ impl Placement<'_> {
         };
         let extras_bin = media.recycle_bin.clone();
         let old_series_folder = PathBuf::from(&self.series_path);
-        let old: Vec<PathBuf> = replaced
+        let (same_name, old): (Vec<PathBuf>, Vec<PathBuf>) = replaced
             .iter()
-            .filter(|file| file.relative_path != relative_path)
             .map(|file| Path::new(self.series_path).join(&file.relative_path))
-            .collect();
+            .partition(|path| *path == destination);
         let finished = tokio::task::spawn_blocking(move || {
+            // Upgraded files go to the recycle bin when there is one (D54).
+            let recycle = |path: &Path| {
+                let relative = path
+                    .strip_prefix(&series_folder)
+                    .map(|relative| relative.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let subfolder = crate::import::recycle_bin::subfolder(&series_folder, &relative);
+                if let Err(error) = crate::import::recycle_bin::recycle_file(&bin, path, &subfolder)
+                {
+                    tracing::warn!(path = %path.display(), %error, "replaced file not deleted");
+                }
+            };
+            // One of the new file's name goes first, or the new one would
+            // overwrite it rather than it being recycled (upstream recycles
+            // every replaced file before moving the new one in).
+            if !bin.trim().is_empty() {
+                for path in same_name.iter().filter(|path| path.is_file()) {
+                    recycle(path);
+                }
+            }
             transfer::finish(&temporary, &destination, &source, mode).map_err(|error| {
                 format!(
                     "{} -> {}: {error}",
@@ -622,18 +641,8 @@ impl Placement<'_> {
                     destination.display()
                 )
             })?;
-            // Upgraded files go to the recycle bin when there is one (D54).
-            for path in old {
-                let relative = path
-                    .strip_prefix(&series_folder)
-                    .map(|relative| relative.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let subfolder = crate::import::recycle_bin::subfolder(&series_folder, &relative);
-                if let Err(error) =
-                    crate::import::recycle_bin::recycle_file(&bin, &path, &subfolder)
-                {
-                    tracing::warn!(path = %path.display(), %error, "replaced file not deleted");
-                }
+            for path in &old {
+                recycle(path);
             }
             Ok::<(), String>(())
         })

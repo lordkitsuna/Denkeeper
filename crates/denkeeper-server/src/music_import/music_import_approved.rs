@@ -505,31 +505,36 @@ async fn import_one(
         }
     };
     let bin = context.settings.recycle_bin.clone();
-    let old_paths: Vec<PathBuf> = old_files
+    let (same_name, old_paths): (Vec<PathBuf>, Vec<PathBuf>) = old_files
         .iter()
         .map(|old| PathBuf::from(&old.path))
-        .filter(|old| *old != destination)
-        .collect();
+        .partition(|old| *old == destination);
     let mode = context.options.mode;
     let finished = {
         let (destination, source) = (destination.clone(), source.clone());
         tokio::task::spawn_blocking(move || {
+            // Replaced files go to the recycle bin when there is one,
+            // under their folder relative to the root, with their extras.
+            let recycle = |old: &Path| {
+                let folder = old.parent().unwrap_or(Path::new(""));
+                let subfolder = recycle_subfolder(folder, &parent);
+                if let Err(error) = recycle_file(&bin, old, &subfolder) {
+                    tracing::warn!(path = %old.display(), %error, "replaced track file not deleted");
+                }
+            };
+            // One of the new file's name goes first, or the new one would
+            // overwrite it rather than it being recycled.
+            if !bin.trim().is_empty() {
+                for old in same_name.iter().filter(|old| old.is_file()) {
+                    recycle(old);
+                }
+            }
             transfer::finish(&temporary, &destination, &source, mode).map_err(|error| {
                 format!("{} -> {}: {error}", temporary.display(), destination.display())
             })?;
-            // Replaced files go to the recycle bin when there is one,
-            // under their folder relative to the root, with their extras.
             recycle_music_extras(&bin, &old_extras);
-            for old in old_paths.into_iter().filter(|old| old.is_file()) {
-                let folder = old.parent().unwrap_or(Path::new(""));
-                let subfolder = folder
-                    .strip_prefix(&parent)
-                    .unwrap_or(folder)
-                    .to_string_lossy()
-                    .into_owned();
-                if let Err(error) = recycle_file(&bin, &old, &subfolder) {
-                    tracing::warn!(path = %old.display(), %error, "replaced track file not deleted");
-                }
+            for old in old_paths.iter().filter(|old| old.is_file()) {
+                recycle(old);
             }
             Ok::<(), String>(())
         })
@@ -714,6 +719,19 @@ async fn grab_flags(pool: &PgPool, download_id: &str) -> Result<i32, sqlx::Error
 
 /// Lidarr's `RemoveExistingTrackFiles`: the album's files recycled, their
 /// records gone with `trackFileDeleted` history (reason `Upgrade`).
+/// Where in the recycle bin a file from `folder` goes: its place under
+/// the artists' `root`, or, for a folder outside it, the folder's own
+/// name (a whole absolute path would make the join leave the bin).
+fn recycle_subfolder(folder: &Path, root: &Path) -> String {
+    match folder.strip_prefix(root) {
+        Ok(relative) => relative.to_string_lossy().into_owned(),
+        Err(_) => folder
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    }
+}
+
 async fn remove_existing_files(
     pool: &PgPool,
     album_id: i32,
@@ -735,11 +753,7 @@ async fn remove_existing_files(
         let _ = tokio::task::spawn_blocking(move || {
             if path.is_file() {
                 let folder = path.parent().unwrap_or(Path::new(""));
-                let subfolder = folder
-                    .strip_prefix(&root)
-                    .unwrap_or(folder)
-                    .to_string_lossy()
-                    .into_owned();
+                let subfolder = recycle_subfolder(folder, &root);
                 if let Err(error) = recycle_file(&bin, &path, &subfolder) {
                     tracing::warn!(path = %path.display(), %error, "existing track file not deleted");
                 }
