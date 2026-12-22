@@ -3053,3 +3053,13 @@ Lidarr's per-format fields), `remove_all_tags`, `tag_diff` (Lidarr's
 shared `test_files` module. Tests: `flac_tags_are_written_and_others_kept`,
 `mp3_tags_are_written_and_others_kept`, `unreadable_files_are_refused`,
 `diffs_follow_lidarrs`.
+
+## 2026-12-22: 19j2, tags written by the setting
+D177. `music_import/track_retag.rs`: `tag_settings`, `track_metadata`
+(Lidarr's `GetTrackMetadata`), `write_tags` (its `WriteTags`: setting,
+single track, diff, scrub, write, size and `trackFileRetagged` history),
+`write_file_tags` after imports (new downloads and files in place),
+`sync_tags` after `RefreshArtist` and `RefreshAlbum`. db:
+`track_tag_facts`, `set_track_file_size`. Test: api_v1
+`approved_music_files_are_imported_as_lidarrs` (the tagging and sync
+parts).

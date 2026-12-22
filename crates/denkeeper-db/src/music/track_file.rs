@@ -301,3 +301,101 @@ pub async fn unlink_album_track_files(
     .fetch_optional(&mut *connection)
     .await
 }
+
+/// One track a track file holds, with what Lidarr's `GetTrackMetadata`
+/// reads of its release, album and artists.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrackTagFacts {
+    pub track_id: i32,
+    pub title: String,
+    pub absolute_track_number: i32,
+    pub medium_number: i32,
+    pub foreign_track_id: String,
+    pub foreign_recording_id: String,
+    /// The track's own artist (Lidarr's `track.ArtistMetadata`).
+    pub track_artist: String,
+    pub track_artist_foreign_id: String,
+    pub track_artist_genres: Vec<String>,
+    /// The release's tracks on this track's medium.
+    pub medium_track_count: i64,
+    pub foreign_release_id: String,
+    pub release_status: String,
+    pub release_labels: Vec<String>,
+    pub release_countries: Vec<String>,
+    pub release_date: Option<chrono::NaiveDate>,
+    /// The release's media, as stored (`mediumNumber`, `mediumFormat`).
+    pub release_media: Value,
+    pub album_id: i32,
+    pub album_title: String,
+    pub album_release_date: Option<chrono::NaiveDate>,
+    pub album_type: String,
+    pub foreign_album_id: String,
+    pub album_disambiguation: String,
+    pub album_images: Value,
+    /// The library artist the album is under.
+    pub album_artist: String,
+    pub album_artist_foreign_id: String,
+}
+
+/// The tracks `track_file_id` holds with their tag facts, by track id;
+/// none when the file holds no track of a library artist.
+///
+/// # Errors
+/// The database's.
+pub async fn track_tag_facts(
+    pool: &PgPool,
+    track_file_id: i32,
+) -> Result<Vec<TrackTagFacts>, sqlx::Error> {
+    sqlx::query_as!(
+        TrackTagFacts,
+        r#"
+        SELECT t.id AS track_id, t.title, t.absolute_track_number, t.medium_number,
+               t.foreign_track_id, t.foreign_recording_id,
+               tm.name AS track_artist, tm.foreign_artist_id AS track_artist_foreign_id,
+               tm.genres AS track_artist_genres,
+               (SELECT count(*) FROM tracks o
+                WHERE o.album_release_id = r.id AND o.medium_number = t.medium_number)
+                   AS "medium_track_count!",
+               r.foreign_release_id, r.status AS release_status, r.labels AS release_labels,
+               r.countries AS release_countries, r.release_date, r.media AS release_media,
+               al.id AS album_id, al.title AS album_title,
+               al.release_date AS album_release_date, al.album_type, al.foreign_album_id,
+               al.disambiguation AS album_disambiguation, al.images AS album_images,
+               am.name AS album_artist, am.foreign_artist_id AS album_artist_foreign_id
+        FROM tracks t
+        JOIN album_releases r ON r.id = t.album_release_id
+        JOIN albums al ON al.id = r.album_id
+        JOIN artist_metadata am ON am.id = al.artist_metadata_id
+        JOIN artists ar ON ar.artist_metadata_id = am.id
+        JOIN artist_metadata tm ON tm.id = t.artist_metadata_id
+        WHERE t.track_file_id = $1
+        ORDER BY t.id
+        "#,
+        track_file_id
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// A rewritten file's size and modification time, so the next scan
+/// doesn't take it for a new one (Lidarr's
+/// `UpdateTrackfileSizeAndModified`), in the caller's transaction.
+///
+/// # Errors
+/// The database's.
+pub async fn set_track_file_size(
+    connection: &mut PgConnection,
+    id: i32,
+    size: i64,
+    modified: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE track_files SET size = $2, modified = $3 WHERE id = $1",
+        id,
+        size,
+        modified
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}

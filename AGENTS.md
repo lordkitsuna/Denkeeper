@@ -177,6 +177,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     descriptions, the identification's track info),
     `audio_tag_write.rs` (Lidarr's `AudioTag.Write` and `Diff`, each
     format's own tag edited in place; removing all tags),
+    `track_retag.rs` (Lidarr's `AudioTagService`: the tags a track file
+    should carry, written by the setting after imports and refreshes),
     `track_file_deletion.rs` (deleting track files and a deleted
     album's, folders left empty), `identification.rs` (files grouped and
     matched to a library release: Lidarr's `IdentificationService` and

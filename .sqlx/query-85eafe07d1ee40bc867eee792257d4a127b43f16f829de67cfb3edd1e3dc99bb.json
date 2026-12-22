@@ -1,0 +1,311 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT t.id AS track_id, t.title, t.absolute_track_number, t.medium_number,\n               t.foreign_track_id, t.foreign_recording_id,\n               tm.name AS track_artist, tm.foreign_artist_id AS track_artist_foreign_id,\n               tm.genres AS track_artist_genres,\n               (SELECT count(*) FROM tracks o\n                WHERE o.album_release_id = r.id AND o.medium_number = t.medium_number)\n                   AS \"medium_track_count!\",\n               r.foreign_release_id, r.status AS release_status, r.labels AS release_labels,\n               r.countries AS release_countries, r.release_date, r.media AS release_media,\n               al.id AS album_id, al.title AS album_title,\n               al.release_date AS album_release_date, al.album_type, al.foreign_album_id,\n               al.disambiguation AS album_disambiguation, al.images AS album_images,\n               am.name AS album_artist, am.foreign_artist_id AS album_artist_foreign_id\n        FROM tracks t\n        JOIN album_releases r ON r.id = t.album_release_id\n        JOIN albums al ON al.id = r.album_id\n        JOIN artist_metadata am ON am.id = al.artist_metadata_id\n        JOIN artists ar ON ar.artist_metadata_id = am.id\n        JOIN artist_metadata tm ON tm.id = t.artist_metadata_id\n        WHERE t.track_file_id = $1\n        ORDER BY t.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "track_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "absolute_track_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "absolute_track_number"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "medium_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "medium_number"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "foreign_track_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "foreign_track_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "foreign_recording_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "foreign_recording_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "track_artist",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "track_artist_foreign_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "foreign_artist_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "track_artist_genres",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "genres"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "medium_track_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "foreign_release_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "foreign_release_id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "release_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "release_labels",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "labels"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "release_countries",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "countries"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "release_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "release_date"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "release_media",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "album_releases",
+            "name": "media"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "album_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "album_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "album_release_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "release_date"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "album_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "album_type"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "foreign_album_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "foreign_album_id"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "album_disambiguation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "disambiguation"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
+        "name": "album_images",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "images"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "album_artist",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
+        "name": "album_artist_foreign_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "foreign_artist_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "85eafe07d1ee40bc867eee792257d4a127b43f16f829de67cfb3edd1e3dc99bb"
+}

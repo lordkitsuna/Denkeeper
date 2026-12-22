@@ -98,7 +98,7 @@ pub use music_root_folder::{
     insert_music_root_folder, music_root_folder, music_root_folders, update_music_root_folder,
 };
 pub use track_file::{
-    NewTrackFile, ScannedTrackFile, TrackFileEdit, TrackFileRow, TrackFileSelection,
-    albums_missing_tracks, delete_track_files, track_files, unlink_album_track_files,
-    update_track_files,
+    NewTrackFile, ScannedTrackFile, TrackFileEdit, TrackFileRow, TrackFileSelection, TrackTagFacts,
+    albums_missing_tracks, delete_track_files, set_track_file_size, track_files, track_tag_facts,
+    unlink_album_track_files, update_track_files,
 };

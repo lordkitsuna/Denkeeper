@@ -5233,4 +5233,19 @@ owner's choices:
   dates), `lofty`'s only version. Other kinds (DSD, WMA) are refused.
   A cover, when given, replaces the pictures (FLAC's picture blocks
   too); without one they stay. Lidarr's `Diff` as is.
+- **Tags written by the setting (19j2):** Lidarr's `GetTrackMetadata`
+  from the library (albums carry no genres here, so the track artist's
+  are written, Lidarr's fallback), the album's kept cover embedded when
+  "embed cover art" is on. "New files" tags a new download's file once
+  placed (after its file date is set, as Lidarr's order); "all files"
+  also a file imported where it is; "sync" also files after an artist's
+  or album's refresh. Lidarr syncs the files of the tracks the refresh
+  changed; the refresh here doesn't tell those apart, so every file of
+  the artist (or album) is compared and only those whose tags differ
+  are written. A file holding several tracks is left alone, as Lidarr's.
+  A write that fails is logged and leaves no history (Lidarr records
+  one anyway); a written file's size and time are kept, with a
+  `trackFileRetagged` history row per track (`tagsScrubbed`,
+  `releaseGroup`, `diff`). Its notification waits for the music's
+  notices.
 

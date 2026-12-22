@@ -759,6 +759,15 @@ async fn refresh_artists(
                     tracing::warn!(artist_id = id, %error, "artist images not written");
                 }
             }
+            // Lidarr's `SyncTags`, under "sync" only.
+            if let Err(error) = crate::music_import::track_retag::sync_tags(
+                pool,
+                &music::TrackFileSelection::Artist(*id),
+            )
+            .await
+            {
+                tracing::warn!(artist_id = id, %error, "tags not synced");
+            }
         }
     }
     // The folders are kept by the cover client's refreshes: without
@@ -897,6 +906,14 @@ async fn refresh_one_album(
         if let Some(covers) = covers {
             let root = crate::media_cover::root_folder();
             music_covers::ensure_artist_covers(covers, pool, &root, &artist).await;
+        }
+        if let Err(error) = crate::music_import::track_retag::sync_tags(
+            pool,
+            &music::TrackFileSelection::Albums(vec![album_id]),
+        )
+        .await
+        {
+            tracing::warn!(album_id, %error, "tags not synced");
         }
         if arguments.is_new_album {
             let folders = [artist.path.clone()];

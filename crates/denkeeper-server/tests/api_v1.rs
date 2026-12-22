@@ -7040,6 +7040,89 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(history_rows, 6, "four imports and two upgrades");
+
+    // Under "write audio tags" for new files, a new download's file is
+    // tagged from the library once placed (Lidarr's `WriteTags`).
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v1/config/metadataprovider/1",
+        Some(json!({"metadataSource": "", "writeAudioTags": "newFiles",
+                    "scrubAudioTags": false, "embedCoverArt": true})),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let tagged = import_approved_tracks(&pool, decide().await.unwrap(), &options)
+        .await
+        .unwrap();
+    assert!(
+        tagged
+            .iter()
+            .all(|result| result.result_type() == MusicImportResultType::Imported)
+    );
+    let (album_mbid, release_mbid, size): (String, String, i64) = sqlx::query_as(
+        "SELECT al.foreign_album_id, r.foreign_release_id, tf.size
+         FROM track_files tf JOIN tracks t ON t.track_file_id = tf.id
+         JOIN album_releases r ON r.id = t.album_release_id JOIN albums al ON al.id = r.album_id
+         WHERE tf.path = $1",
+    )
+    .bind(placed.to_str().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let read = denkeeper_server::music_import::audio_tag::read_audio_tag(&placed);
+    assert_eq!(
+        read.musicbrainz_release_group_id.as_deref(),
+        Some(album_mbid.as_str())
+    );
+    assert_eq!(
+        read.musicbrainz_release_id.as_deref(),
+        Some(release_mbid.as_str())
+    );
+    assert_eq!(read.musicbrainz_release_artist_id.as_deref(), Some(ARTIST));
+    assert_eq!(read.album_artists, ["Made Up Band"]);
+    assert_eq!(read.track, 1);
+    assert_eq!(
+        u64::try_from(size).unwrap(),
+        std::fs::metadata(&placed).unwrap().len(),
+        "the new size kept"
+    );
+    let retagged: Vec<String> = sqlx::query_scalar(
+        "SELECT data->>'tagsScrubbed' FROM music_history WHERE event_type = 'trackFileRetagged'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(retagged, ["False", "False"]);
+
+    // Under "sync", a refresh rewrites files whose tags differ.
+    let mut drifted = read.clone();
+    drifted.title = Some("Wrong".to_owned());
+    denkeeper_server::music_import::audio_tag_write::write_audio_tag(&placed, &drifted, None)
+        .unwrap();
+    send(
+        &app,
+        "PUT",
+        "/api/v1/config/metadataprovider/1",
+        Some(json!({"metadataSource": "", "writeAudioTags": "sync",
+                    "scrubAudioTags": false, "embedCoverArt": true})),
+    )
+    .await;
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command("RefreshArtist", json!({"artistIds": [artist]})))
+        .await
+        .unwrap();
+    let read = denkeeper_server::music_import::audio_tag::read_audio_tag(&placed);
+    assert_eq!(read.title.as_deref(), Some("One"));
+    let retagged: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM music_history WHERE event_type = 'trackFileRetagged'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(retagged, 3, "only the drifted file rewritten");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

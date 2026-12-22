@@ -15,3 +15,4 @@ pub mod music_manual_import;
 pub mod track_file_deletion;
 pub(crate) mod track_naming;
 pub mod track_rename;
+pub mod track_retag;

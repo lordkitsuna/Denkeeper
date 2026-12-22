@@ -1274,7 +1274,8 @@ naming, profiles, lists). Each part is its own commit, in this order:
   service) and Lidarr Lists (Lidarr's hosted service).
 - 19j: writing audio tags: Lidarr's `retag` and the "write audio tags"
   setting with `lofty`, off by default as in Lidarr. In parts: 19j1
-  writing a file's tags and Lidarr's diff (D177).
+  writing a file's tags and Lidarr's diff, 19j2 the tags written by the
+  setting after imports and refreshes (D177).
 - 19k: fingerprinting, optional: Chromaprint in pure Rust
   (`rusty-chromaprint`) and AcoustID lookups with the user's own key,
   for files whose tags don't identify them; Lidarr's "allow

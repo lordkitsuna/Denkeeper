@@ -318,6 +318,7 @@ async fn import_one(
         let id = record.insert(&mut transaction).await?;
         music::attach_music_extra_files(&mut transaction, &extras, id).await?;
         transaction.commit().await?;
+        write_tags_after_import(pool, id, false).await;
         return Ok(Ok(id));
     }
 
@@ -462,6 +463,8 @@ async fn import_one(
             after_placing(&settings, &placed, release_date, &made_folders);
         })
         .await;
+        // Lidarr's `UpgradeTrackFile` tags a new download once moved.
+        write_tags_after_import(pool, file_id, true).await;
         if let Some(artist_id) = decision.artist_id {
             let extras = TrackExtrasSource {
                 artist_id,
@@ -694,6 +697,15 @@ fn original_file_path(output: Option<&Path>, folder_title: Option<&str>, path: &
     file.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// Lidarr's `WriteTags` after an import, by the "write audio tags"
+/// setting; a failure is logged, the import stands.
+async fn write_tags_after_import(pool: &PgPool, track_file_id: i32, new_download: bool) {
+    if let Err(error) = super::track_retag::write_file_tags(pool, track_file_id, new_download).await
+    {
+        tracing::warn!(track_file_id, %error, "tags not written");
+    }
 }
 
 #[cfg(test)]
