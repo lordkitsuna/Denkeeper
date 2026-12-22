@@ -5529,3 +5529,9 @@ to be fixed too. Each is its own commit; what each settles:
   does the same). Now only requests from the Unix socket or a trusted
   proxy (loopback or `trusted_networks`; `ClientInfo::via_trusted_proxy`)
   are; others get the sign-in form, as with Forms.
+- **The lockout's buckets.** An IPv6 address counts by its /64 (one
+  client usually holds a whole one, so rotating addresses escaped the
+  lockout). Attempts without a client address still share one bucket:
+  not locking them out would allow unlimited guesses, so instead the
+  first one logs a warning that the proxy isn't sending
+  `X-Forwarded-For`, which is what puts everyone in that bucket.

@@ -1,10 +1,12 @@
 //! Failed sign-in attempts per address: upstream's `AuthenticationService`
 //! locks an address out for 5 minutes after 5 failures (D29). Kept in memory;
-//! a restart forgets it, which only shortens a lockout.
+//! a restart forgets it, which only shortens a lockout. An IPv6 address
+//! counts by its /64, as one client usually holds a whole one.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::time::Instant;
 
@@ -23,9 +25,34 @@ struct Attempts {
     last: Instant,
 }
 
+/// The bucket an address's attempts count in: an IPv4 address (an
+/// IPv4-mapped one read as such), or an IPv6 address's /64, so rotating
+/// through one's own addresses doesn't escape the lockout.
+fn bucket(address: Option<IpAddr>) -> Option<IpAddr> {
+    let address = address?.to_canonical();
+    Some(match address {
+        IpAddr::V4(_) => address,
+        IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !u128::from(u64::MAX)).into()),
+    })
+}
+
+/// Warns once that attempts from unknown addresses share one bucket: a
+/// proxy on the Unix socket that doesn't send `X-Forwarded-For` makes
+/// every client one, so one person's failures lock everyone out.
+fn warn_unknown_address() {
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    if !WARNED.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            "a sign-in came without a client address (a proxy not sending X-Forwarded-For?): \
+             such attempts share one lockout"
+        );
+    }
+}
+
 impl LoginLockout {
     /// When the address may try again, if it is locked out at `now`.
     pub fn locked_until(&self, address: Option<IpAddr>, now: Instant) -> Option<Instant> {
+        let address = bucket(address);
         let attempts = self.attempts.lock().ok()?;
         attempts
             .get(&address)
@@ -43,6 +70,10 @@ impl LoginLockout {
     /// # Errors
     /// The address is locked out.
     pub fn begin_attempt(&self, address: Option<IpAddr>, now: Instant) -> Result<(), Instant> {
+        let address = bucket(address);
+        if address.is_none() {
+            warn_unknown_address();
+        }
         let Ok(mut attempts) = self.attempts.lock() else {
             return Ok(());
         };
@@ -76,6 +107,7 @@ impl LoginLockout {
     }
 
     pub fn record_success(&self, address: Option<IpAddr>) {
+        let address = bucket(address);
         if let Ok(mut attempts) = self.attempts.lock() {
             attempts.remove(&address);
         }
@@ -146,5 +178,31 @@ mod tests {
         lockout.record_failure(Some(IpAddr::from([192, 0, 2, 1])), start);
         lockout.record_failure(Some(IpAddr::from([192, 0, 2, 2])), start + LOCKOUT_DURATION);
         assert_eq!(lockout.attempts.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_ipv6_address_counts_by_its_64() {
+        let lockout = LoginLockout::default();
+        let start = Instant::now();
+        for host in 1..=5_u16 {
+            let address = IpAddr::from([0x2001, 0xdb8, 0, 1, 0, 0, 0, host]);
+            lockout.record_failure(Some(address), start);
+        }
+        let same_64 = Some(IpAddr::from([0x2001, 0xdb8, 0, 1, 9, 9, 9, 9]));
+        assert!(lockout.locked_until(same_64, start).is_some());
+        let other_64 = Some(IpAddr::from([0x2001, 0xdb8, 0, 2, 0, 0, 0, 1]));
+        assert_eq!(lockout.locked_until(other_64, start), None);
+        let mapped = "::ffff:192.0.2.1".parse().ok();
+        lockout.record_failure(mapped, start);
+        assert_eq!(
+            lockout
+                .attempts
+                .lock()
+                .unwrap()
+                .get(&bucket(mapped))
+                .map(|a| a.failures),
+            Some(1)
+        );
+        assert_eq!(bucket(mapped), Some(IpAddr::from([192, 0, 2, 1])));
     }
 }

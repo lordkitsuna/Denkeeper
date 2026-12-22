@@ -3243,3 +3243,4 @@ D180. The findings D179 left, fixed one commit each.
 - `ClientInfo::via_trusted_proxy`: External sign-in counts only for
   requests through the socket or a trusted proxy; `ui`'s
   `local_addresses_and_external_sign_in_skip_the_form` checks both.
+- `login_lockout::bucket` (IPv6 by /64) and the unknown-address warning.
