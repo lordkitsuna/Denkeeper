@@ -383,7 +383,10 @@ fn check_for_error(text: &str) -> Result<(), DownloadClientError> {
         Ok(_) => Ok(()),
         Err(_) => {
             let trimmed = text.trim();
-            if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("error") {
+            if trimmed
+                .get(..5)
+                .is_some_and(|start| start.eq_ignore_ascii_case("error"))
+            {
                 return Err(failed(&trimmed.replace("error: ", "")));
             }
             Ok(())
@@ -463,6 +466,7 @@ mod tests {
             Err(DownloadClientError::Failed(message)) if message.ends_with("Missing argument")
         ));
         assert!(check_for_error("ok").is_ok());
+        assert!(check_for_error("éééé, not JSON").is_ok(), "no panic");
     }
 
     #[test]

@@ -186,13 +186,11 @@ pub fn music_query_title(title: &str) -> String {
         title
     };
     let mut text = title;
-    if text.len() >= 4
-        && text[..3].eq_ignore_ascii_case("the")
-        && text[3..].starts_with(char::is_whitespace)
-    {
+    // `get`, not slicing: byte 3 may fall inside a character ("Брат").
+    if let Some(rest) = strip_the(text) {
         // `^the\s`: one whitespace character after it.
-        let space = text[3..].chars().next().map_or(1, char::len_utf8);
-        text = &text[3 + space..];
+        let space = rest.chars().next().map_or(1, char::len_utf8);
+        text = &rest[space..];
     }
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -217,6 +215,16 @@ pub fn music_query_title(title: &str) -> String {
     }
 }
 
+/// What follows a leading "the" (any case) that a whitespace character
+/// follows, starting with that character.
+fn strip_the(text: &str) -> Option<&str> {
+    let rest = text
+        .get(..3)
+        .filter(|start| start.eq_ignore_ascii_case("the"))
+        .and_then(|_| text.get(3..))?;
+    rest.starts_with(char::is_whitespace).then_some(rest)
+}
+
 fn dedup(titles: impl Iterator<Item = String>) -> Vec<String> {
     let mut unique: Vec<String> = Vec::new();
     for title in titles {
@@ -233,11 +241,11 @@ fn dedup(titles: impl Iterator<Item = String>) -> Vec<String> {
 #[must_use]
 pub fn clean_scene_title(title: &str) -> String {
     let mut text = title;
-    if text.len() >= 4
-        && text[..3].eq_ignore_ascii_case("the")
-        && text[3..].starts_with(char::is_whitespace)
-    {
-        text = &text[4..];
+    if let Some(rest) = strip_the(text) {
+        // Upstream drops four characters (`Substring(4)`): "the" and one
+        // more, the whitespace character, whatever its UTF-8 length.
+        let space = rest.chars().next().map_or(1, char::len_utf8);
+        text = &rest[space..];
     }
     let text = text.replace('&', "and");
     let mut out = String::with_capacity(text.len());
@@ -288,5 +296,17 @@ mod tests {
             "Theodore",
             "the only as a word"
         );
+    }
+
+    #[test]
+    fn titles_with_wide_characters_dont_panic() {
+        // Byte 3 falls inside a character in each.
+        for title in ["Брат", "Amélie", "Thé Dansant", "Señora", "Thé"] {
+            assert!(!clean_scene_title(title).is_empty(), "{title}");
+            assert!(!music_query_title(title).is_empty(), "{title}");
+        }
+        assert_eq!(clean_scene_title("Amélie"), "Amelie");
+        assert_eq!(music_query_title("The\u{a0}Kinks"), "Kinks", "a wide space");
+        assert_eq!(clean_scene_title("The\u{a0}Kinks"), "Kinks");
     }
 }

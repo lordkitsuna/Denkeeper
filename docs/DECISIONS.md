@@ -5618,4 +5618,8 @@ by performance, after D179 and D180. What it found and what changed:
   a local proxy does; through the Unix socket, which only the proxy
   reaches, it doesn't. A TCP proxy on loopback serving External under a
   public name needs that name in `allowed_hosts` (or the socket).
-
+- **No byte slicing of titles.** Upstream's leading-"the" check and
+  SABnzbd's `error` prefix and the lookup's `tt` were sliced by bytes
+  after a length check, so a title whose third byte falls inside a
+  character ("Брат", "Amélie") panicked: searches failed and the bulk
+  ones (Missing, Cutoff Unmet) stopped at that item. They use `str::get`.

@@ -3268,4 +3268,4 @@ D180. The findings D179 left, fixed one commit each.
 
 - `ClientInfo::named_hosts` and `unix_socket`; `ui_access::hosts_allowed`
   for the local-address exemption and External sign-in over TCP.
-
+- `search_criteria::strip_the`; `str::get` in SABnzbd's error check and the lookup's IMDb id.

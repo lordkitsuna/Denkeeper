@@ -149,12 +149,21 @@ fn is_positive_number(text: &str) -> bool {
 }
 
 fn is_imdb_id(text: &str) -> bool {
-    text.len() > 2 && text[..2].eq_ignore_ascii_case("tt") && is_positive_number(&text[2..])
+    text.get(..2)
+        .is_some_and(|start| start.eq_ignore_ascii_case("tt"))
+        && is_positive_number(&text[2..])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ids_with_wide_characters_dont_panic() {
+        assert!(!is_imdb_id("té"));
+        assert!(!is_imdb_id("éé1"));
+        assert!(is_imdb_id("TT0903747"));
+    }
 
     #[test]
     fn terms() {
