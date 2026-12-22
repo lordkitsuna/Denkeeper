@@ -3102,3 +3102,9 @@ D177. denkeeper-db: `artist_for_notice`, `albums_for_notice`,
 `track_retag`; `ImportedDownload` gains the client's type. Tests: api_v1
 `music_hook` on five tests (add, delete, grab, import, incomplete
 import, rename, album delete, retag payloads delivered).
+
+## 2026-12-22: 19k0, fingerprinting's dependencies
+D177. denkeeper-server gains `rusty-chromaprint` 0.3.0 and `symphonia`
+0.6.1 (default features off; FLAC, MP3, AAC, ALAC, MP4, Ogg Vorbis,
+WAV, AIFF, PCM), 24 crates in all, every one MIT, Apache-2.0, Zlib or
+MPL-2.0, none linking a native library. Not used yet.

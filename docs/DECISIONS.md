@@ -5288,3 +5288,11 @@ owner's choices:
   album delete when a refresh drops an album MusicBrainz no longer has;
   Denkeeper's refresh doesn't. The deferred retag notification (19j2) is
   this.
+- **Fingerprinting's dependencies (19k, the owner's choice of pure Rust
+  over Lidarr's external `fpcalc`):** `rusty-chromaprint` 0.3 (MIT; a
+  port of Chromaprint, with `rubato` and `rustfft`) computes the
+  fingerprints; `symphonia` 0.6 (MPL-2.0, GPLv3-compatible) decodes the
+  audio, default features off, with the decoders Lidarr's formats need
+  that it has: FLAC, MP3, AAC and ALAC (in MP4), Vorbis (in Ogg), WAV,
+  AIFF and PCM. Symphonia has no Opus, APE, WavPack, Musepack or WMA
+  decoder: those files aren't fingerprinted. No native libraries.
