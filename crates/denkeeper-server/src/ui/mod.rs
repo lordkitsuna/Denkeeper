@@ -35,6 +35,7 @@ pub mod music_list_pages;
 pub mod music_naming_page;
 pub mod music_pages;
 pub mod music_profile_pages;
+pub mod music_wanted_pages;
 pub mod naming_form;
 pub mod options_pages;
 pub mod other_pages;

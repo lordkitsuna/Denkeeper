@@ -297,7 +297,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     details and Mark as Failed, blocklist with bulk removal, D119), `live_events.rs` (`sonarr_ui`
     notifications to `GET /events`), `wanted_pages.rs` (missing, cutoff
     unmet; sorting and selected episodes, D120), `movie_wanted_pages.rs`
-    (the movies' Wanted lists; D175), `manual_import_page.rs` (Wanted > Manual Import; D64), `settings_pages.rs` (settings index, media management root
+    (the movies' Wanted lists; D175), `music_wanted_pages.rs` (the
+    music's; D177), `manual_import_page.rs` (Wanted > Manual Import; D64), `settings_pages.rs` (settings index, media management root
     folders, general: sign-in, account, API key), `provider_pages.rs`
     (indexers, download clients, connections, import lists and metadata (D72), forms from field lists;
     one entry per linked provider, a checkbox per library, D132; the

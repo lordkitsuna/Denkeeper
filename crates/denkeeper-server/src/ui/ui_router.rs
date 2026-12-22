@@ -36,6 +36,7 @@ use crate::ui::music_list_pages;
 use crate::ui::music_naming_page;
 use crate::ui::music_pages;
 use crate::ui::music_profile_pages;
+use crate::ui::music_wanted_pages;
 use crate::ui::naming_form;
 use crate::ui::options_pages;
 use crate::ui::other_pages;
@@ -442,6 +443,22 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/wanted/movies/selected",
             routing::post(movie_wanted_pages::selected),
+        )
+        .route(
+            "/wanted/music/missing",
+            routing::get(music_wanted_pages::missing),
+        )
+        .route(
+            "/wanted/music/cutoffunmet",
+            routing::get(music_wanted_pages::cutoff_unmet),
+        )
+        .route(
+            "/wanted/music/search",
+            routing::post(music_wanted_pages::search),
+        )
+        .route(
+            "/wanted/music/selected",
+            routing::post(music_wanted_pages::selected),
         )
         .route(
             "/wanted/import",

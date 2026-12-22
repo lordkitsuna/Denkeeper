@@ -62,6 +62,8 @@ struct MovieWantedPage {
     /// This list's path and the episodes' one, for the tabs.
     path: &'static str,
     episodes_href: String,
+    /// The music's list of the same kind.
+    music_path: &'static str,
 }
 
 /// Radarr's columns: (label, sort key, class); `quality` only on cutoff
@@ -255,6 +257,10 @@ async fn show(ui: &UiState, viewer: &Viewer, wanted: Wanted, query: MovieWantedQ
         rows,
         path: wanted.path(),
         episodes_href: format!("{}{}", ui.url_base, wanted.episodes_path()),
+        music_path: match wanted {
+            Wanted::Missing => "/wanted/music/missing",
+            Wanted::CutoffUnmet => "/wanted/music/cutoffunmet",
+        },
     };
     page_frame::render(&page, StatusCode::OK)
 }

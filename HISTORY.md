@@ -3036,3 +3036,11 @@ link; `calendar.html` draws them in the grid and the agenda; a
 `partial` colour. Tests: unit `album_statuses_follow_lidarr`, ui
 `an_artist_is_looked_up_and_added_through_the_music_pages` (the
 calendar part).
+
+## 2026-12-22: 19i11b, the music's Wanted lists
+D177. `music_wanted_pages.rs` with `music_wanted.html`:
+`/wanted/music/missing` and `/cutoffunmet` over `/api/v1/wanted/*`
+with the artist, `/wanted/music/search` and `/selected`; Music buttons
+on the episodes' and movies' lists. Test: ui
+`an_artist_is_looked_up_and_added_through_the_music_pages` (the Wanted
+part).

@@ -5216,4 +5216,10 @@ owner's choices:
   and not downloading, monitored or not, as Lidarr's
   `createMissingAlbumIdsSelector`. A Music iCal feed button beside the
   others.
+- **The music's Wanted lists (19i11b):** their own pages
+  (`/wanted/music/...`), as the movies' are, with Lidarr's visible
+  columns (artist, album, type, release date), its Search All
+  (`MissingAlbumSearch`, `CutoffUnmetAlbumSearch`), row searches and
+  Search / (Un)monitor Selected; Episodes / Movies / Music buttons on
+  every list.
 

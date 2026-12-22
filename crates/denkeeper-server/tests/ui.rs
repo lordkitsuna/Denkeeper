@@ -7848,6 +7848,64 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     .unwrap();
     assert_eq!(queued["albumIds"], json!([album_id]));
 
+    // Wanted: the episodes' and movies' lists link the music's.
+    let page = signed_in(&app, "GET", "/wanted/missing", &cookie, None).await;
+    assert!(
+        page.body
+            .contains(r#"href="/wanted/music/missing">Music</a>"#)
+    );
+    let page = signed_in(&app, "GET", "/wanted/movies/cutoffunmet", &cookie, None).await;
+    assert!(
+        page.body
+            .contains(r#"href="/wanted/music/cutoffunmet">Music</a>"#)
+    );
+    let page = signed_in(&app, "GET", "/wanted/music/missing", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains(r#"<a href="/music/album/a5">Fifth</a>"#)
+            && page
+                .body
+                .contains(&format!(r#"<a href="/music/{ARTIST}">Made Up Band</a>"#)),
+        "{}",
+        page.body
+    );
+    let page = signed_in(&app, "GET", "/wanted/music/cutoffunmet", &cookie, None).await;
+    assert!(
+        page.body.contains("No albums below their cutoff"),
+        "{}",
+        page.body
+    );
+    let searched = signed_in(
+        &app,
+        "POST",
+        "/wanted/music/search",
+        &cookie,
+        Some("from=%2Fwanted%2Fmusic%2Fmissing&monitored=true"),
+    )
+    .await;
+    assert_eq!(
+        searched.location.as_deref(),
+        Some("/wanted/music/missing?monitored=true&notice=MissingAlbumSearch")
+    );
+    let unmonitored = signed_in(
+        &app,
+        "POST",
+        "/wanted/music/selected",
+        &cookie,
+        Some(&format!(
+            "back=%2Fwanted%2Fmusic%2Fmissing%3Fmonitored%3Dtrue&action=unmonitor&ids={album_id}"
+        )),
+    )
+    .await;
+    assert_eq!(
+        unmonitored.location.as_deref(),
+        Some("/wanted/music/missing?monitored=true&notice=unmonitored")
+    );
+    assert_eq!(
+        api_json(&app, "/api/v1/album?foreignAlbumId=a5").await[0]["monitored"],
+        false
+    );
+
     let deleted = signed_in(
         &app,
         "POST",
