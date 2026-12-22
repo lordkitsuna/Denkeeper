@@ -14,7 +14,7 @@ use serde::Deserialize;
 use crate::movie_search::movie_decision::stored_quality;
 use crate::movie_search::movie_process::process_movie_decisions;
 use crate::movie_search::movie_release_search::{
-    load_movie, movie_facts, movie_profile, search_movie,
+    MovieBulk, load_movie_in, movie_facts, movie_profile, search_movie_in,
 };
 use crate::search::grab::ReleaseSource;
 use crate::search::release_specs::Mode;
@@ -193,12 +193,18 @@ async fn search_movies(
         user_invoked,
     };
     let mut grabbed = 0;
+    // Profiles, formats, settings and the library's identities once for
+    // all the movies, not per movie.
+    let bulk = MovieBulk::load(pool).await.map_err(database)?;
     for row in movies {
         let title = row.title;
-        let Some(movie) = load_movie(pool, row.id).await.map_err(database)? else {
+        let Some(movie) = load_movie_in(pool, row.id, &bulk.shared)
+            .await
+            .map_err(database)?
+        else {
             continue;
         };
-        let (decisions, judges) = match search_movie(pool, movie, mode).await {
+        let (decisions, judges) = match search_movie_in(pool, movie, mode, &bulk).await {
             Ok(found) => found,
             Err(error) => {
                 tracing::error!(movie = %title, %error, "unable to search for movie");

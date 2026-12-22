@@ -5567,3 +5567,13 @@ to be fixed too. Each is its own commit; what each settles:
   its items' grabs in one query. Each failed, import and blocked step
   still reads the client's rows itself (indexed reads, left as they
   are).
+- **Bulk searches load the library-wide parts once.** The missing and
+  cutoff unmet searches loaded, per movie or album, every quality
+  profile and definition, the formats, delay and release profiles, the
+  media settings, the decision settings and the whole library's
+  identities (twice for music: the judge's own and the decisions').
+  `MovieShared`/`MovieBulk` and `MusicShared`/`MusicBulk` hold those for
+  the command; each movie's or artist's own state (files, history,
+  blocklist, queue, pending) is still read per item, as upstream does,
+  so a search after a grab in the same command sees the grab. A single
+  search or decision loads them as before.

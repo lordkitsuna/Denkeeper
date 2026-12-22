@@ -116,45 +116,87 @@ pub async fn load_artist(
     pool: &PgPool,
     artist_id: i32,
 ) -> Result<Option<LoadedArtist>, sqlx::Error> {
+    load_artist_in(pool, artist_id, &MusicShared::load(pool).await?).await
+}
+
+/// What every artist's judge reads alike: loaded once by a command that
+/// judges many albums, rather than per album.
+pub struct MusicShared {
+    identities: Vec<MusicArtistIdentity>,
+    profiles: Vec<MusicQualityProfileRow>,
+    definitions: Vec<MusicQualityDefinitionRow>,
+    formats: Vec<denkeeper_profiles::custom_format::CustomFormat>,
+    delay_profiles: Vec<DelayProfile>,
+    release_profiles: Vec<ReleaseProfile>,
+    media: denkeeper_api::MediaManagementSettingsResource,
+}
+
+impl MusicShared {
+    /// # Errors
+    /// The database's.
+    pub async fn load(pool: &PgPool) -> Result<Self, sqlx::Error> {
+        let release_profiles = music::music_release_profiles(pool)
+            .await?
+            .into_iter()
+            .map(|profile| ReleaseProfile {
+                id: profile.id,
+                enabled: profile.enabled,
+                required: profile.required,
+                ignored: profile.ignored,
+                indexer_ids: if profile.indexer_id == 0 {
+                    Vec::new()
+                } else {
+                    vec![profile.indexer_id]
+                },
+                tags: profile.tags,
+                ..ReleaseProfile::default()
+            })
+            .collect();
+        Ok(Self {
+            identities: music::music_artist_identities(pool).await?,
+            profiles: music::music_quality_profiles(pool).await?,
+            definitions: music::music_quality_definitions(pool).await?,
+            formats: profiles::formats_in(pool, Library::Music).await?,
+            delay_profiles: music::music_delay_profiles(pool).await?,
+            release_profiles,
+            media: crate::media_settings::media_management(pool).await?,
+        })
+    }
+}
+
+/// [`load_artist`] with the shared parts already loaded. The artist's own
+/// (albums, files, history, queue) are read each time, so a search after
+/// a grab sees it.
+///
+/// # Errors
+/// The database's; `RowNotFound` for an artist without its profile.
+pub async fn load_artist_in(
+    pool: &PgPool,
+    artist_id: i32,
+    shared: &MusicShared,
+) -> Result<Option<LoadedArtist>, sqlx::Error> {
     let Some(row) = music::artist_judge_row(pool, artist_id).await? else {
         return Ok(None);
     };
-    let identity = music::music_artist_identities(pool)
-        .await?
-        .into_iter()
+    let identity = shared
+        .identities
+        .iter()
         .find(|identity| identity.id == artist_id)
-        .ok_or(sqlx::Error::RowNotFound)?;
-    let profile_row = music::music_quality_profiles(pool)
-        .await?
-        .into_iter()
-        .find(|profile| profile.id == row.quality_profile_id)
-        .ok_or(sqlx::Error::RowNotFound)?;
-    let definitions = music::music_quality_definitions(pool).await?;
-    let profile = music_profile(&profile_row, &definitions);
-    let formats = profiles::formats_in(pool, Library::Music).await?;
-    let delay_profiles = music::music_delay_profiles(pool).await?;
-    // Profile 1 always applies when no other does.
-    let delay = DelayProfile::best_for(&delay_profiles, &row.tags)
         .cloned()
         .ok_or(sqlx::Error::RowNotFound)?;
-    let release_profiles = music::music_release_profiles(pool)
-        .await?
-        .into_iter()
-        .map(|profile| ReleaseProfile {
-            id: profile.id,
-            enabled: profile.enabled,
-            required: profile.required,
-            ignored: profile.ignored,
-            indexer_ids: if profile.indexer_id == 0 {
-                Vec::new()
-            } else {
-                vec![profile.indexer_id]
-            },
-            tags: profile.tags,
-            ..ReleaseProfile::default()
-        })
-        .collect();
-    let media = crate::media_settings::media_management(pool).await?;
+    let profile_row = shared
+        .profiles
+        .iter()
+        .find(|profile| profile.id == row.quality_profile_id)
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let profile = music_profile(profile_row, &shared.definitions);
+    let formats = shared.formats.clone();
+    // Profile 1 always applies when no other does.
+    let delay = DelayProfile::best_for(&shared.delay_profiles, &row.tags)
+        .cloned()
+        .ok_or(sqlx::Error::RowNotFound)?;
+    let release_profiles = shared.release_profiles.clone();
+    let media = &shared.media;
     let free_space = if media.skip_free_space_check_when_grabbing {
         None
     } else {
@@ -445,6 +487,39 @@ pub async fn search_music(
     target: MusicTarget,
     mode: Mode,
 ) -> Result<Vec<MusicDecision>, sqlx::Error> {
+    let bulk = MusicBulk::load(pool).await?;
+    search_music_in(pool, artist, target, mode, &bulk).await
+}
+
+/// What a search of many albums reads once: the judges' shared parts
+/// (the identities with them) and the decision settings.
+pub struct MusicBulk {
+    pub shared: MusicShared,
+    settings: MusicDecisionSettings,
+}
+
+impl MusicBulk {
+    /// # Errors
+    /// The database's.
+    pub async fn load(pool: &PgPool) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            shared: MusicShared::load(pool).await?,
+            settings: music_decision_settings(pool).await?,
+        })
+    }
+}
+
+/// [`search_music`] with what a bulk search loaded once.
+///
+/// # Errors
+/// The database's.
+pub async fn search_music_in(
+    pool: &PgPool,
+    artist: LoadedArtist,
+    target: MusicTarget,
+    mode: Mode,
+    bulk: &MusicBulk,
+) -> Result<Vec<MusicDecision>, sqlx::Error> {
     let interactive = mode == Mode::Interactive;
     let indexers = music_search_indexers(pool, &artist.row.tags, interactive).await?;
     let searched_albums: Vec<&AlbumMatchRow> = match target {
@@ -500,10 +575,10 @@ pub async fn search_music(
     let context = MusicContext {
         mode,
         searched: Some(searched),
-        settings: music_decision_settings(pool).await?,
+        settings: bulk.settings.clone(),
         now: Utc::now(),
     };
-    let decisions = decide_music_releases(pool, releases, &context, Some(artist)).await?;
+    let decisions = decide_music_in(pool, releases, &context, Some(artist), &bulk.shared).await?;
     Ok(dedupe(decisions))
 }
 
@@ -606,7 +681,20 @@ pub async fn decide_music_releases(
     context: &MusicContext,
     searched: Option<LoadedArtist>,
 ) -> Result<Vec<MusicDecision>, sqlx::Error> {
-    let identities = music::music_artist_identities(pool).await?;
+    let shared = MusicShared::load(pool).await?;
+    decide_music_in(pool, releases, context, searched, &shared).await
+}
+
+/// [`decide_music_releases`] with the shared judge parts (the identities
+/// among them) already loaded.
+async fn decide_music_in(
+    pool: &PgPool,
+    releases: Vec<(MusicSource, ReleaseInfo)>,
+    context: &MusicContext,
+    searched: Option<LoadedArtist>,
+    shared: &MusicShared,
+) -> Result<Vec<MusicDecision>, sqlx::Error> {
+    let identities = &shared.identities;
     let mut loaded: HashMap<i32, LoadedArtist> = HashMap::new();
     if let Some(artist) = searched {
         loaded.insert(artist.row.id, artist);
@@ -617,14 +705,14 @@ pub async fn decide_music_releases(
         let Some(parsed) = parse_album_title(&release.title) else {
             continue;
         };
-        if let Ok(Some(artist)) = find_music::find_artist_by_name(&identities, &parsed.artist_name)
+        if let Ok(Some(artist)) = find_music::find_artist_by_name(identities, &parsed.artist_name)
             .map(|found| {
                 found.or_else(|| {
-                    find_music::find_artist_by_name_inexact(&identities, &parsed.artist_name)
+                    find_music::find_artist_by_name_inexact(identities, &parsed.artist_name)
                 })
             })
             && !loaded.contains_key(&artist.id)
-            && let Some(other) = load_artist(pool, artist.id).await?
+            && let Some(other) = load_artist_in(pool, artist.id, shared).await?
         {
             loaded.insert(artist.id, other);
         }
@@ -632,7 +720,7 @@ pub async fn decide_music_releases(
     let mut decisions = Vec::new();
     for (source, release) in releases {
         let target = searched_id.and_then(|id| loaded.get(&id));
-        let mapped = map(&identities, &loaded, target, context, &release.title);
+        let mapped = map(identities, &loaded, target, context, &release.title);
         let decision = match mapped {
             Mapped::Unparsed => decide_music(release, source, None, MusicMatch::NoArtist, context),
             Mapped::Ambiguous => Some(unexpected(release, source)),

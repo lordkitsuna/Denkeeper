@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::Utc;
+use denkeeper_api::MediaManagementSettingsResource;
 use denkeeper_db::client_settings::{self, IndexerSettings};
 use denkeeper_db::indexers::{self, IndexerRow};
 use denkeeper_db::movies::{
@@ -94,43 +95,80 @@ async fn movie_file_facts(
 /// # Errors
 /// The database's; a movie whose profile is gone is `RowNotFound`.
 pub async fn load_movie(pool: &PgPool, movie_id: i32) -> Result<Option<LoadedMovie>, sqlx::Error> {
+    load_movie_in(pool, movie_id, &MovieShared::load(pool).await?).await
+}
+
+/// What every movie's judge reads alike: loaded once by a command that
+/// judges many movies, rather than per movie.
+pub struct MovieShared {
+    profiles: Vec<MovieQualityProfileRow>,
+    definitions: Vec<MovieQualityDefinitionRow>,
+    formats: Vec<CustomFormat>,
+    delay_profiles: Vec<profiles::DelayProfile>,
+    release_profiles: Vec<ReleaseProfile>,
+    media: MediaManagementSettingsResource,
+}
+
+impl MovieShared {
+    /// # Errors
+    /// The database's.
+    pub async fn load(pool: &PgPool) -> Result<Self, sqlx::Error> {
+        let release_profiles = movies::movie_release_profiles(pool)
+            .await?
+            .into_iter()
+            .map(|profile| ReleaseProfile {
+                id: profile.id,
+                name: profile.name,
+                enabled: profile.enabled,
+                required: profile.required,
+                ignored: profile.ignored,
+                indexer_ids: if profile.indexer_id == 0 {
+                    Vec::new()
+                } else {
+                    vec![profile.indexer_id]
+                },
+                tags: profile.tags,
+                ..ReleaseProfile::default()
+            })
+            .collect();
+        Ok(Self {
+            profiles: movies::movie_quality_profiles(pool).await?,
+            definitions: movies::movie_quality_definitions(pool).await?,
+            formats: profiles::formats_in(pool, Library::Movies).await?,
+            delay_profiles: movies::movie_delay_profiles(pool).await?,
+            release_profiles,
+            media: crate::media_settings::media_management(pool).await?,
+        })
+    }
+}
+
+/// [`load_movie`] with the shared parts already loaded.
+///
+/// # Errors
+/// The database's; `RowNotFound` for a movie without its profile.
+pub async fn load_movie_in(
+    pool: &PgPool,
+    movie_id: i32,
+    shared: &MovieShared,
+) -> Result<Option<LoadedMovie>, sqlx::Error> {
     let Some(row) = movies::movie(pool, movie_id).await? else {
         return Ok(None);
     };
-    let profile_row = movies::movie_quality_profiles(pool)
-        .await?
-        .into_iter()
+    let profile_row = shared
+        .profiles
+        .iter()
         .find(|profile| profile.id == row.quality_profile_id)
         .ok_or(sqlx::Error::RowNotFound)?;
-    let definitions = movies::movie_quality_definitions(pool).await?;
-    let profile = movie_profile(&profile_row, &definitions);
-    let formats = profiles::formats_in(pool, Library::Movies).await?;
+    let profile = movie_profile(profile_row, &shared.definitions);
+    let formats = shared.formats.clone();
     let wanted_languages =
         wanted_languages(&profile_row.format_items, &formats, profile_row.language);
-    let delay_profiles = movies::movie_delay_profiles(pool).await?;
     // Profile 1 always applies when no other does.
-    let delay = profiles::DelayProfile::best_for(&delay_profiles, &row.tags)
+    let delay = profiles::DelayProfile::best_for(&shared.delay_profiles, &row.tags)
         .cloned()
         .ok_or(sqlx::Error::RowNotFound)?;
-    let release_profiles = movies::movie_release_profiles(pool)
-        .await?
-        .into_iter()
-        .map(|profile| ReleaseProfile {
-            id: profile.id,
-            name: profile.name,
-            enabled: profile.enabled,
-            required: profile.required,
-            ignored: profile.ignored,
-            indexer_ids: if profile.indexer_id == 0 {
-                Vec::new()
-            } else {
-                vec![profile.indexer_id]
-            },
-            tags: profile.tags,
-            ..ReleaseProfile::default()
-        })
-        .collect();
-    let media = crate::media_settings::media_management(pool).await?;
+    let release_profiles = shared.release_profiles.clone();
+    let media = &shared.media;
     let free_space = if media.skip_free_space_check_when_grabbing || row.path.is_empty() {
         None
     } else {
@@ -489,6 +527,40 @@ pub async fn search_movie(
     movie: LoadedMovie,
     mode: Mode,
 ) -> Result<(Vec<MovieDecision>, HashMap<i32, MovieJudge>), sqlx::Error> {
+    let bulk = MovieBulk::load(pool).await?;
+    search_movie_in(pool, movie, mode, &bulk).await
+}
+
+/// What a search of many movies reads once: the judges' shared parts,
+/// the library's identities for matching, the decision settings.
+pub struct MovieBulk {
+    pub shared: MovieShared,
+    identities: Vec<MovieIdentity>,
+    settings: MovieDecisionSettings,
+}
+
+impl MovieBulk {
+    /// # Errors
+    /// The database's.
+    pub async fn load(pool: &PgPool) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            shared: MovieShared::load(pool).await?,
+            identities: movies::movie_identities(pool).await?,
+            settings: movie_decision_settings(pool).await?,
+        })
+    }
+}
+
+/// [`search_movie`] with what a bulk search loaded once.
+///
+/// # Errors
+/// The database's.
+pub async fn search_movie_in(
+    pool: &PgPool,
+    movie: LoadedMovie,
+    mode: Mode,
+    bulk: &MovieBulk,
+) -> Result<(Vec<MovieDecision>, HashMap<i32, MovieJudge>), sqlx::Error> {
     let movie_id = movie.row.id;
     let interactive = mode == Mode::Interactive;
     let indexers = movie_search_indexers(pool, &movie.row.tags, interactive).await?;
@@ -503,11 +575,19 @@ pub async fn search_movie(
         mode,
         searched_movie: Some(movie_id),
         pushed: false,
-        settings: movie_decision_settings(pool).await?,
+        settings: bulk.settings.clone(),
         now: Utc::now(),
     };
     let judges = HashMap::from([(movie_id, movie.judge)]);
-    let (decisions, judges) = decide_movie_releases(pool, releases, &context, judges).await?;
+    let (decisions, judges) = decide_in(
+        pool,
+        releases,
+        &context,
+        judges,
+        &bulk.identities,
+        &bulk.shared,
+    )
+    .await?;
     Ok((dedupe(decisions), judges))
 }
 
@@ -524,23 +604,37 @@ pub async fn decide_movie_releases(
     pool: &PgPool,
     releases: Vec<(MovieSource, ReleaseInfo)>,
     context: &MovieContext,
-    mut judges: HashMap<i32, MovieJudge>,
+    judges: HashMap<i32, MovieJudge>,
 ) -> Result<(Vec<MovieDecision>, HashMap<i32, MovieJudge>), sqlx::Error> {
     let identities = movies::movie_identities(pool).await?;
+    let shared = MovieShared::load(pool).await?;
+    decide_in(pool, releases, context, judges, &identities, &shared).await
+}
+
+/// [`decide_movie_releases`] over identities and shared judge parts
+/// already loaded.
+async fn decide_in(
+    pool: &PgPool,
+    releases: Vec<(MovieSource, ReleaseInfo)>,
+    context: &MovieContext,
+    mut judges: HashMap<i32, MovieJudge>,
+    identities: &[MovieIdentity],
+    shared: &MovieShared,
+) -> Result<(Vec<MovieDecision>, HashMap<i32, MovieJudge>), sqlx::Error> {
     let target = context
         .searched_movie
         .and_then(|id| identities.iter().find(|identity| identity.id == id));
     let matched: Vec<(MovieSource, ReleaseInfo, Matched)> = releases
         .into_iter()
         .map(|(source, release)| {
-            let matched = match_release(&identities, target, &release);
+            let matched = match_release(identities, target, &release);
             (source, release, matched)
         })
         .collect();
     for (_, _, matched) in &matched {
         if let Matched::Movie(_, id, _) = matched
             && !judges.contains_key(id)
-            && let Some(other) = load_movie(pool, *id).await?
+            && let Some(other) = load_movie_in(pool, *id, shared).await?
         {
             judges.insert(*id, other.judge);
         }

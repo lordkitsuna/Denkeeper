@@ -3255,3 +3255,5 @@ D180. The findings D179 left, fixed one commit each.
 - `apply_poll`'s `IS DISTINCT FROM`, `MatchUpdate::same_as`, the pollers'
   maps by download id. Test: `denkeeper-db`'s
   `a_poll_that_changes_nothing_writes_nothing`.
+- `MovieShared`, `MovieBulk`, `load_movie_in`, `search_movie_in`;
+  `MusicShared`, `MusicBulk`, `load_artist_in`, `search_music_in`.

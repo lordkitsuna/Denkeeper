@@ -16,7 +16,8 @@ use serde::Deserialize;
 
 use crate::music_search::music_process::process_music_decisions;
 use crate::music_search::music_release_search::{
-    MusicTarget, load_artist, music_profile, search_music,
+    MusicBulk, MusicTarget, load_artist, load_artist_in, music_profile, search_music,
+    search_music_in,
 };
 use crate::search::grab::ReleaseSource;
 use crate::search::release_specs::Mode;
@@ -228,9 +229,17 @@ async fn search_bulk(pool: &PgPool, albums: Vec<MissingAlbum>, command: &Command
     tracing::info!(albums = missing.len(), "performing missing search");
     let (mode, source) = search_mode(command);
     let mut downloaded = 0;
+    // Profiles, formats, settings and the artists' identities once for all
+    // the albums; each artist's own state is still read per album.
+    let bulk = MusicBulk::load(pool).await.map_err(database)?;
     for album in &missing {
-        let decisions = match load_artist(pool, album.artist_id).await.map_err(database)? {
-            Some(artist) => search_music(pool, artist, MusicTarget::Album(album.id), mode).await,
+        let loaded = load_artist_in(pool, album.artist_id, &bulk.shared)
+            .await
+            .map_err(database)?;
+        let decisions = match loaded {
+            Some(artist) => {
+                search_music_in(pool, artist, MusicTarget::Album(album.id), mode, &bulk).await
+            }
             None => continue,
         };
         let decisions = match decisions {
