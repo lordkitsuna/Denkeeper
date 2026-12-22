@@ -28,13 +28,14 @@ pub use music_album::{
 };
 pub use music_artist::{
     AlbumForRefresh, AlbumInput, ArtistEdit, ArtistForRefresh, ArtistMetadataInput, ArtistView,
-    NewArtist, ReleaseInput, StoredAlbum, TrackInput, add_artist, album_for_refresh, artist_albums,
-    artist_for_refresh, artist_id_by_foreign, artist_path_for_move, artist_views,
-    change_artist_tags, clear_artist_add_options, delete_album_row, delete_albums_except,
-    delete_artist, finish_artist_move, finish_artist_refresh, insert_artist, kept_albums,
-    note_credited_artist, repath_track_files, set_albums_monitored, set_artist_images,
-    set_artist_metadata_status, set_artist_pending_path, stored_albums, take_albums_to_search,
-    update_artist, update_artist_metadata, upsert_artist_metadata, write_album,
+    NewArtist, ReleaseInput, StoredAlbum, TrackInput, add_artist, album_for_refresh,
+    album_id_by_foreign, artist_albums, artist_for_refresh, artist_id_by_foreign,
+    artist_path_for_move, artist_views, change_artist_tags, clear_artist_add_options,
+    delete_album_row, delete_albums_except, delete_artist, finish_artist_move,
+    finish_artist_refresh, insert_artist, kept_albums, mark_album_added, note_credited_artist,
+    repath_track_files, set_albums_monitored, set_artist_images, set_artist_metadata_status,
+    set_artist_pending_path, stored_albums, take_albums_to_search, update_artist,
+    update_artist_metadata, upsert_artist_metadata, write_album,
 };
 pub use music_blocklist::{
     MusicBlocklistRow, MusicBlocklistSort, NewMusicBlocklist, delete_music_blocklist,
@@ -52,7 +53,7 @@ pub use music_delay_profile::{
 };
 pub use music_exclusion::{
     MusicExclusionRow, conflicting_music_exclusion, delete_music_exclusion, exclude_music,
-    excluded_music_ids, insert_music_exclusion, music_exclusion, music_exclusions,
+    excluded_music_ids, insert_music_exclusion, music_exclusion, music_exclusions, unexclude_music,
     update_music_exclusion,
 };
 pub use music_extra_file::{

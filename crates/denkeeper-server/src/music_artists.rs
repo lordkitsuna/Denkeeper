@@ -268,6 +268,137 @@ pub async fn add_artist(
     Ok(id)
 }
 
+/// What `POST /api/v1/album` asks for (Lidarr's `AlbumResource.ToModel`
+/// as `AddAlbumService` reads it).
+#[derive(Debug, Clone)]
+pub struct AlbumAddChoices {
+    pub monitored: bool,
+    pub any_release_ok: bool,
+    /// `addOptions.searchForNewAlbum`.
+    pub search_for_new_album: bool,
+    /// The artist to add when the library doesn't have the album's.
+    pub artist: ArtistAddChoices,
+}
+
+/// Why an album wasn't added.
+#[derive(Debug, thiserror::Error)]
+pub enum AlbumAddError {
+    #[error("This album has already been added.")]
+    Exists,
+    #[error("An album with this ID was not found")]
+    NotFound,
+    #[error("MusicBrainz lookup failed: {0}")]
+    MusicBrainz(MusicBrainzError),
+    /// Adding the album's artist failed.
+    #[error(transparent)]
+    Artist(ArtistAddError),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// Lidarr's `AddAlbumService.AddAlbum`: the album from MusicBrainz,
+/// exclusions of it and its artist removed, its artist added when new
+/// (`refresh_artist` queued for it, as [`add_artist`]), the album stored with
+/// its releases as added by hand, then refreshed as Lidarr's
+/// `AlbumAddedHandler` does: the artist when due (a new one always),
+/// else the album. Lidarr stores the album without releases until that
+/// refresh; here they come with it. The album's id.
+///
+/// # Errors
+/// Already stored, unknown to MusicBrainz, MusicBrainz failing, the
+/// artist's add failing, or the database's.
+pub async fn add_album(
+    pool: &PgPool,
+    client: &MusicBrainzClient,
+    foreign_album_id: &str,
+    choices: &AlbumAddChoices,
+    refresh_artist: NewCommand,
+    mut refresh_album: NewCommand,
+) -> Result<i32, AlbumAddError> {
+    if music::album_id_by_foreign(pool, foreign_album_id)
+        .await?
+        .is_some()
+    {
+        return Err(AlbumAddError::Exists);
+    }
+    let found = match denkeeper_metadata::album_details(client, foreign_album_id).await {
+        Ok(found) => found,
+        Err(MusicBrainzError::NotFound(_)) => {
+            tracing::error!(
+                mbid = foreign_album_id,
+                "Album with MusicBrainz Id {foreign_album_id} was not found, it may have been removed from Musicbrainz."
+            );
+            return Err(AlbumAddError::NotFound);
+        }
+        Err(error) => return Err(AlbumAddError::MusicBrainz(error)),
+    };
+    let artist_foreign = found.artist.foreign_artist_id.clone();
+    music::unexclude_music(
+        pool,
+        &[found.album.foreign_album_id.clone(), artist_foreign.clone()],
+    )
+    .await?;
+    let mut search = choices.search_for_new_album;
+    let (artist_id, new_artist) = match music::artist_id_by_foreign(pool, &artist_foreign).await? {
+        Some(id) => (id, false),
+        None => {
+            // Adding the artist and searching its missing albums: no search
+            // for this one besides.
+            if choices
+                .artist
+                .add_options
+                .as_ref()
+                .is_some_and(|options| options["searchForMissingAlbums"] == json!(true))
+            {
+                search = false;
+            }
+            let id = add_artist(
+                pool,
+                client,
+                &artist_foreign,
+                &choices.artist,
+                refresh_artist.clone(),
+            )
+            .await
+            .map_err(AlbumAddError::Artist)?;
+            (id, true)
+        }
+    };
+    let artist = music::artist_views(pool, Some(artist_id))
+        .await?
+        .pop()
+        .ok_or(AlbumAddError::Database(sqlx::Error::RowNotFound))?;
+    let album_id = denkeeper_metadata::write_album_details(
+        pool,
+        &found,
+        artist.artist_metadata_id,
+        &artist.foreign_artist_id,
+        choices.monitored,
+    )
+    .await?;
+    music::mark_album_added(
+        pool,
+        album_id,
+        choices.monitored,
+        choices.any_release_ok,
+        search,
+    )
+    .await?;
+    tracing::info!(album_id, title = %found.album.title, artist_id, "album added");
+    if !new_artist {
+        let queued = if should_refresh_artist(&artist, Utc::now()) {
+            let mut queued = refresh_artist;
+            queued.body = json!({"artistIds": [artist_id]});
+            queued
+        } else {
+            refresh_album.body = json!({"albumId": album_id, "isNewAlbum": true});
+            refresh_album
+        };
+        commands::push(pool, &queued).await?;
+    }
+    Ok(album_id)
+}
+
 /// Lidarr's `ShouldRefreshArtist`: never refreshed; over 30 days ago;
 /// not within 12 hours; continuing and over 2 days ago; or its newest
 /// album out within 30 days.

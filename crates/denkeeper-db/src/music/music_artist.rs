@@ -1002,3 +1002,43 @@ pub async fn change_artist_tags(
     .await?;
     Ok(changed > 0)
 }
+
+/// Any stored album's id by its MusicBrainz id (Lidarr's
+/// `AlbumService.FindById`).
+pub async fn album_id_by_foreign(
+    pool: &PgPool,
+    foreign_album_id: &str,
+) -> Result<Option<i32>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT id FROM albums WHERE foreign_album_id = $1",
+        foreign_album_id
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// An album the user added (Lidarr's `AddAlbum` with `AlbumAddType.Manual`):
+/// kept by refreshes, with the user's monitoring and, when asked, searched
+/// after its refresh.
+pub async fn mark_album_added(
+    pool: &PgPool,
+    album_id: i32,
+    monitored: bool,
+    any_release_ok: bool,
+    search_on_add: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"
+        UPDATE albums SET add_type = 'manual', monitored = $2, any_release_ok = $3,
+            search_on_add = $4
+        WHERE id = $1
+        "#,
+        album_id,
+        monitored,
+        any_release_ok,
+        search_on_add
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}

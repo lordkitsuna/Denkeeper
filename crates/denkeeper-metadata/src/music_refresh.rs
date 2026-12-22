@@ -323,26 +323,52 @@ pub async fn refresh_album(
         tracing::error!(album_id, mbid = %album.foreign_album_id, "Album was not found, it may have been removed from Metadata sources.");
         return Ok(AlbumRefreshOutcome::Kept);
     };
+    write_album_details(
+        pool,
+        &found,
+        album.artist_metadata_id,
+        &album.foreign_artist_id,
+        false,
+    )
+    .await?;
+    Ok(AlbumRefreshOutcome::Updated)
+}
+
+/// Writes an album found by [`album_details`] under the artist whose
+/// metadata row is `artist_metadata_id` (`artist_foreign_id` its
+/// MusicBrainz id): track artists noted, then the album, its releases
+/// and tracks, in one transaction. A new album takes `monitored_if_new`;
+/// a stored one keeps its flags. The album's id.
+///
+/// # Errors
+/// The database's.
+pub async fn write_album_details(
+    pool: &PgPool,
+    found: &AlbumDetails,
+    artist_metadata_id: i32,
+    artist_foreign_id: &str,
+    monitored_if_new: bool,
+) -> Result<i32, sqlx::Error> {
     let mut transaction = pool.begin().await?;
-    let mut metadata_ids = vec![(album.foreign_artist_id.clone(), album.artist_metadata_id)];
+    let mut metadata_ids = vec![(artist_foreign_id.to_owned(), artist_metadata_id)];
     for credited in &found.credited {
-        if credited.foreign_artist_id != album.foreign_artist_id {
+        if credited.foreign_artist_id != artist_foreign_id {
             let id =
                 music::note_credited_artist(&mut transaction, &metadata_input(credited)).await?;
             metadata_ids.push((credited.foreign_artist_id.clone(), id));
         }
     }
-    let input = album_input(&found.album, &metadata_ids, album.artist_metadata_id);
-    music::write_album(
+    let input = album_input(&found.album, &metadata_ids, artist_metadata_id);
+    let id = music::write_album(
         &mut transaction,
-        album.artist_metadata_id,
+        artist_metadata_id,
         &input,
-        false,
+        monitored_if_new,
         Utc::now(),
     )
     .await?;
     transaction.commit().await?;
-    Ok(AlbumRefreshOutcome::Updated)
+    Ok(id)
 }
 
 /// An album with its releases and tracks, track artists as metadata ids

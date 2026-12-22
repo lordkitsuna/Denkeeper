@@ -146,9 +146,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/music_import_lists.rs`: the music list sync (fetch, MusicBrainz
     mapping, exclusions, artists added and monitoring; D177), run by
     `ImportListSync` beside the others.
-  - `src/music_artists.rs`: adding an artist from MusicBrainz,
-    `RefreshArtist` with Lidarr's should-refresh rule, the add options
-    after the first refresh (D177).
+  - `src/music_artists.rs`: adding an artist from MusicBrainz, adding
+    an album (with its artist when new), `RefreshArtist` with Lidarr's
+    should-refresh rule, `RefreshAlbum`, the add options after the
+    first refresh (D177).
   - `src/movie_adding.rs`: adding a movie from TMDB with the add
     choices, shared by `POST /api/v3/movie`, the collection sync
     (D158) and the Radarr import (without a notice; D176).
@@ -422,7 +423,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (its `/api/v1/history` and `/api/v1/blocklist`; D177),
     `music_queue_routes.rs` (its `/api/v1/queue`: reads, removal, held
     releases' grabs; D177), `album_routes.rs` (its
-    `/api/v1/album`, `/api/v1/track` and `/api/v1/search`; D177),
+    `/api/v1/album` (adding one too), `/api/v1/track` and
+    `/api/v1/search`; D177),
     `track_file_routes.rs` (its `/api/v1/trackfile`; D177),
     `music_naming_routes.rs` (its `/api/v1/config/naming`; D177),
     `music_wanted_routes.rs` (its `/api/v1/wanted/missing` and

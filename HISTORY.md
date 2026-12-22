@@ -3005,3 +3005,11 @@ added by hand or with files, reports the albums it adds; `refresh_album`;
 `take_albums_to_search`. Tests: metadata `albums_added_by_hand_or_with_files_stay`;
 api_v1 `artists_are_looked_up_added_refreshed_edited_and_deleted` (the
 later refresh and `RefreshAlbum`).
+
+## 2026-12-22: 19i10b, POST /api/v1/album
+D177. `music_artists::add_album` (Lidarr's `AddAlbumService`), `album_routes::create`
+with the artist's rules shared from `artist_routes.rs` (`album_artist_failures`,
+`add_choices`, `add_failure`, `check_profiles` with a prefix);
+`write_album_details` in the metadata crate (also `refresh_album`'s write);
+db `album_id_by_foreign`, `mark_album_added`, `unexclude_music`. Test:
+api_v1 `albums_are_added_as_lidarrs`.

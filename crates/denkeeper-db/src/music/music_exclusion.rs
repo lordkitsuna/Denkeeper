@@ -106,6 +106,18 @@ pub async fn delete_music_exclusion(pool: &PgPool, id: i32) -> Result<(), sqlx::
     Ok(())
 }
 
+/// Removes the exclusions of `foreign_ids` (Lidarr's `AddAlbumService`
+/// removing those that would keep an added album and its artist out).
+pub async fn unexclude_music(pool: &PgPool, foreign_ids: &[String]) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "DELETE FROM music_import_list_exclusions WHERE foreign_id = ANY($1)",
+        foreign_ids
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Which of `foreign_ids` are excluded.
 pub async fn excluded_music_ids(
     pool: &PgPool,

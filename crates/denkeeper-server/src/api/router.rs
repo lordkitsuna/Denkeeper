@@ -233,7 +233,10 @@ fn lidarr_router() -> Router<ApiState> {
             "/api/v1/albumstudio",
             routing::post(album_studio_routes::update),
         )
-        .route("/api/v1/album", routing::get(album_routes::list))
+        .route(
+            "/api/v1/album",
+            routing::get(album_routes::list).post(album_routes::create),
+        )
         .route("/api/v1/album/lookup", routing::get(album_routes::lookup))
         .route("/api/v1/queue", routing::get(music_queue_routes::list))
         .route(

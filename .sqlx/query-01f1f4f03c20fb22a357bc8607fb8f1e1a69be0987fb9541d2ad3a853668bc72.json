@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM music_import_list_exclusions WHERE foreign_id = ANY($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "01f1f4f03c20fb22a357bc8607fb8f1e1a69be0987fb9541d2ad3a853668bc72"
+}

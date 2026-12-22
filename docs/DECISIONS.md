@@ -5185,4 +5185,17 @@ owner's choices:
   the last 180 days or by tomorrow. Lidarr runs it after the scan that
   follows; here right after the refresh (as the add options, 19b4b),
   and for `RefreshAlbum` too.
+- **Adding an album (19i10b)**: `POST /api/v1/album` validates as
+  Lidarr's `AlbumController` (the album not stored, its artist's fields
+  under `Artist.` whether or not the library has the artist), then as
+  `AddAlbumService`: the album from MusicBrainz (an unknown id is a 400,
+  "An album with this ID was not found"), exclusions of it and its
+  artist removed, the artist added when new (no search of the album
+  when the artist's add searches its missing albums), the album stored
+  as `manual` with the user's monitoring, `anyReleaseOk` and
+  `searchForNewAlbum`. Lidarr stores it without releases until its
+  refresh; here they come with it. Then Lidarr's `AlbumAddedHandler`:
+  `RefreshArtist` for a new artist or one due (`ShouldRefreshArtist`),
+  else `RefreshAlbum` with `isNewAlbum`. 201 with the album, as
+  Lidarr's `Created`.
 

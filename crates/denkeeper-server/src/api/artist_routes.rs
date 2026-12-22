@@ -40,17 +40,17 @@ use crate::{disk, music_covers, naming};
 /// The fields of an `ArtistResource` body that are read.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct ArtistRequest {
-    artist_name: Option<String>,
-    foreign_artist_id: Option<String>,
-    path: Option<String>,
-    root_folder_path: Option<String>,
-    quality_profile_id: Option<i32>,
-    metadata_profile_id: Option<i32>,
-    monitored: Option<bool>,
-    monitor_new_items: Option<String>,
-    tags: Option<Vec<i32>>,
-    add_options: Option<Value>,
+pub(crate) struct ArtistRequest {
+    pub(crate) artist_name: Option<String>,
+    pub(crate) foreign_artist_id: Option<String>,
+    pub(crate) path: Option<String>,
+    pub(crate) root_folder_path: Option<String>,
+    pub(crate) quality_profile_id: Option<i32>,
+    pub(crate) metadata_profile_id: Option<i32>,
+    pub(crate) monitored: Option<bool>,
+    pub(crate) monitor_new_items: Option<String>,
+    pub(crate) tags: Option<Vec<i32>>,
+    pub(crate) add_options: Option<Value>,
 }
 
 pub(crate) fn musicbrainz(api: &ApiState) -> Result<&MusicBrainzClient, ApiError> {
@@ -380,9 +380,12 @@ pub async fn lookup(
 
 /// The profile rules both POST and PUT apply: `ValidId`, then the
 /// `…ExistsValidator`s.
+/// Lidarr's profile rules; `prefix` names the properties' parent
+/// (`Artist.` in an album's body).
 async fn check_profiles(
     api: &ApiState,
     request: &ArtistRequest,
+    prefix: &str,
     failures: &mut Failures,
 ) -> Result<(), ApiError> {
     let quality = request.quality_profile_id.unwrap_or(0);
@@ -407,18 +410,119 @@ async fn check_profiles(
             "Metadata profile does not exist",
         ),
     ] {
+        let field = format!("{prefix}{field}");
         if value <= 0 {
             failures.add(
-                field,
+                &field,
                 "GreaterThanValidator",
                 format!("'{display}' must be greater than '0'."),
                 json!(value),
             );
         } else if !known {
-            failures.add(field, code, message.to_owned(), json!(value));
+            failures.add(&field, code, message.to_owned(), json!(value));
         }
     }
     Ok(())
+}
+
+/// Lidarr's `AlbumController` rules for an added album's artist, its
+/// properties under `Artist.`: a MusicBrainz id, its profiles, then its
+/// path, or its root folder when it has none.
+pub(crate) async fn album_artist_failures(
+    api: &ApiState,
+    request: &ArtistRequest,
+    failures: &mut Failures,
+) -> Result<(), ApiError> {
+    if blank(request.foreign_artist_id.as_deref()) {
+        failures.empty(
+            "Artist.ForeignArtistId",
+            "Foreign Artist Id",
+            text_value(request.foreign_artist_id.as_deref()),
+        );
+    }
+    check_profiles(api, request, "Artist.", failures).await?;
+    let path = request.path.as_deref();
+    if !blank(path) {
+        let roots = all_root_paths(&api.pool).await?;
+        let artists = artist_paths(&api.pool).await?;
+        if let Some((code, message)) =
+            artist_path_failure(path.unwrap_or_default(), &roots, &artists, None)
+        {
+            failures.add("Artist.Path", code, message, text_value(path));
+        }
+        return Ok(());
+    }
+    let root = request.root_folder_path.as_deref();
+    let raw = root.unwrap_or_default();
+    if !disk::is_valid_path(raw) {
+        failures.add(
+            "Artist.RootFolderPath",
+            "PathValidator",
+            format!("Invalid Path: '{raw}'"),
+            text_value(root),
+        );
+    } else if !music_roots(api).await?.contains(&disk::clean_path(raw)) {
+        failures.add(
+            "Artist.RootFolderPath",
+            "RootFolderExistsValidator",
+            format!("Root folder '{raw}' does not exist"),
+            text_value(root),
+        );
+    }
+    Ok(())
+}
+
+/// The add choices of an `ArtistResource` body (Lidarr's `ToModel`).
+pub(crate) fn add_choices(request: &ArtistRequest) -> ArtistAddChoices {
+    let path = request.path.as_deref();
+    let root = request.root_folder_path.as_deref();
+    ArtistAddChoices {
+        folder: match path.filter(|path| !path.trim().is_empty()) {
+            Some(path) => ArtistFolder::Path(path.to_owned()),
+            None => ArtistFolder::Root(root.unwrap_or_default().to_owned()),
+        },
+        monitored: request.monitored.unwrap_or(true),
+        monitor_new_items: monitor_new_items(request.monitor_new_items.as_deref()),
+        quality_profile_id: request.quality_profile_id.unwrap_or(0),
+        metadata_profile_id: request.metadata_profile_id.unwrap_or(0),
+        tags: request.tags.clone().unwrap_or_default(),
+        add_options: request.add_options.clone(),
+    }
+}
+
+/// An artist's add failing, as the API answers it.
+pub(crate) fn add_failure(error: ArtistAddError, foreign: &str) -> ApiError {
+    match error {
+        ArtistAddError::Exists => {
+            ApiError::Validation(vec![denkeeper_api::ValidationFailure::rule(
+                "ForeignArtistId",
+                "ArtistExistsValidator",
+                "This artist has already been added.".to_owned(),
+                json!(foreign),
+            )])
+        }
+        ArtistAddError::NotFound => {
+            ApiError::Validation(vec![denkeeper_api::ValidationFailure::rule(
+                "MusicbrainzId",
+                "ArtistNotFound",
+                "An artist with this ID was not found".to_owned(),
+                json!(foreign),
+            )])
+        }
+        error @ ArtistAddError::MusicBrainz(MusicBrainzError::Setup(_)) => {
+            ApiError::Internal(error.to_string())
+        }
+        error @ ArtistAddError::MusicBrainz(_) => ApiError::Unavailable(error.to_string()),
+        ArtistAddError::Path(code, message, built) => {
+            ApiError::Validation(vec![denkeeper_api::ValidationFailure::rule(
+                "Path",
+                code,
+                message,
+                json!(built),
+            )])
+        }
+        ArtistAddError::Database(error) => error.into(),
+    }
 }
 
 async fn check_tags(api: &ApiState, tags: &[i32]) -> Result<(), ApiError> {
@@ -457,7 +561,7 @@ pub async fn create(
     let artists = artist_paths(&api.pool).await?;
     let music_roots = music_roots(&api).await?;
     let mut failures = Failures::default();
-    check_profiles(&api, &request, &mut failures).await?;
+    check_profiles(&api, &request, "", &mut failures).await?;
     let path = request.path.as_deref();
     let root = request.root_folder_path.as_deref();
     if !blank(path) {
@@ -545,20 +649,8 @@ pub async fn create(
         );
     }
     failures.into_result()?;
-    let tags = request.tags.clone().unwrap_or_default();
-    check_tags(&api, &tags).await?;
-    let choices = ArtistAddChoices {
-        folder: match path.filter(|path| !path.trim().is_empty()) {
-            Some(path) => ArtistFolder::Path(path.to_owned()),
-            None => ArtistFolder::Root(root.unwrap_or_default().to_owned()),
-        },
-        monitored: request.monitored.unwrap_or(true),
-        monitor_new_items: monitor_new_items(request.monitor_new_items.as_deref()),
-        quality_profile_id: request.quality_profile_id.unwrap_or(0),
-        metadata_profile_id: request.metadata_profile_id.unwrap_or(0),
-        tags,
-        add_options: request.add_options.clone(),
-    };
+    check_tags(&api, &request.tags.clone().unwrap_or_default()).await?;
+    let choices = add_choices(&request);
     let refresh = api
         .registry
         .new_command(
@@ -568,44 +660,9 @@ pub async fn create(
             Trigger::Unspecified,
         )
         .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
-    let id =
-        match music_artists::add_artist(&api.pool, musicbrainz(&api)?, &foreign, &choices, refresh)
-            .await
-        {
-            Ok(id) => id,
-            Err(ArtistAddError::Exists) => {
-                return Err(ApiError::Validation(vec![
-                    denkeeper_api::ValidationFailure::rule(
-                        "ForeignArtistId",
-                        "ArtistExistsValidator",
-                        "This artist has already been added.".to_owned(),
-                        json!(foreign),
-                    ),
-                ]));
-            }
-            Err(ArtistAddError::NotFound) => {
-                return Err(ApiError::Validation(vec![
-                    denkeeper_api::ValidationFailure::rule(
-                        "MusicbrainzId",
-                        "ArtistNotFound",
-                        "An artist with this ID was not found".to_owned(),
-                        json!(foreign),
-                    ),
-                ]));
-            }
-            Err(error @ ArtistAddError::MusicBrainz(MusicBrainzError::Setup(_))) => {
-                return Err(ApiError::Internal(error.to_string()));
-            }
-            Err(error @ ArtistAddError::MusicBrainz(_)) => {
-                return Err(ApiError::Unavailable(error.to_string()));
-            }
-            Err(ArtistAddError::Path(code, message, built)) => {
-                return Err(ApiError::Validation(vec![
-                    denkeeper_api::ValidationFailure::rule("Path", code, message, json!(built)),
-                ]));
-            }
-            Err(ArtistAddError::Database(error)) => return Err(error.into()),
-        };
+    let id = music_artists::add_artist(&api.pool, musicbrainz(&api)?, &foreign, &choices, refresh)
+        .await
+        .map_err(|error| add_failure(error, &foreign))?;
     let location = format!("{}/api/v1/artist/{id}", api.url_base);
     Ok((
         StatusCode::CREATED,
@@ -636,7 +693,7 @@ pub async fn update(
         .pop()
         .ok_or(ApiError::NotFound)?;
     let mut failures = Failures::default();
-    check_profiles(&api, &request, &mut failures).await?;
+    check_profiles(&api, &request, "", &mut failures).await?;
     let path = request
         .path
         .clone()

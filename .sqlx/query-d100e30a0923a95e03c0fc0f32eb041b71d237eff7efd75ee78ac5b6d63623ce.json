@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE albums SET add_type = 'manual', monitored = $2, any_release_ok = $3,\n            search_on_add = $4\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Bool",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d100e30a0923a95e03c0fc0f32eb041b71d237eff7efd75ee78ac5b6d63623ce"
+}

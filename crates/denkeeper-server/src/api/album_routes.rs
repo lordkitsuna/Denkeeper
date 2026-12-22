@@ -8,7 +8,7 @@
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use denkeeper_db::music::{
     self, AlbumEdit, AlbumSelection, AlbumView, ArtistView, ReleaseView, TrackSelection, TrackView,
@@ -21,11 +21,17 @@ use serde_json::{Value, json};
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
 use crate::api::artist_routes::{
-    ArtistContext, Covers, lookup_resource, musicbrainz, resource as artist_json,
+    ArtistContext, ArtistRequest, Covers, add_choices, add_failure, album_artist_failures,
+    lookup_resource, musicbrainz, resource as artist_json,
 };
 use crate::api::query::Query;
+use crate::api::series_add::{Failures, text_value};
 use crate::api::series_edit::read_body;
+use crate::music_artists::ArtistAddError;
+use crate::music_artists::{AlbumAddChoices, AlbumAddError, add_album};
 use crate::music_import::track_file_deletion::recycle_album_files;
+use denkeeper_api::ValidationFailure;
+use denkeeper_db::commands::{Priority, Trigger};
 
 /// Null fields left out, as Lidarr writes them.
 pub(crate) fn without_nulls(mut resource: Value) -> Value {
@@ -395,6 +401,128 @@ pub async fn update(
     }
     Ok((
         StatusCode::ACCEPTED,
+        Json(album_with_artist(&api, id).await?),
+    )
+        .into_response())
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct AddAlbumOptions {
+    search_for_new_album: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct AlbumAddRequest {
+    foreign_album_id: Option<String>,
+    monitored: bool,
+    any_release_ok: bool,
+    add_options: Option<AddAlbumOptions>,
+    artist: Option<ArtistRequest>,
+}
+
+/// `POST /api/v1/album`: 201 with the album, by Lidarr's `AlbumController`
+/// rules (its artist's under `Artist.`, checked whether or not the
+/// library has the artist); the artist is added when new, and the album
+/// or its artist refreshed.
+pub async fn create(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let request: AlbumAddRequest = read_body(&headers, &body, "album")?;
+    let mut failures = Failures::default();
+    let foreign = request
+        .foreign_album_id
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    if foreign.is_empty() {
+        failures.empty(
+            "ForeignAlbumId",
+            "Foreign Album Id",
+            text_value(request.foreign_album_id.as_deref()),
+        );
+    } else if music::album_id_by_foreign(&api.pool, &foreign)
+        .await?
+        .is_some()
+    {
+        failures.add(
+            "ForeignAlbumId",
+            "AlbumExistsValidator",
+            "This album has already been added.".to_owned(),
+            json!(foreign),
+        );
+    }
+    match &request.artist {
+        None => failures.add(
+            "Artist",
+            "NotNullValidator",
+            "'Artist' must not be empty.".to_owned(),
+            Value::Null,
+        ),
+        Some(artist) => album_artist_failures(&api, artist, &mut failures).await?,
+    }
+    failures.into_result()?;
+    let Some(artist) = &request.artist else {
+        return Err(ApiError::Internal("no artist".to_owned()));
+    };
+    let choices = AlbumAddChoices {
+        monitored: request.monitored,
+        any_release_ok: request.any_release_ok,
+        search_for_new_album: request
+            .add_options
+            .as_ref()
+            .is_some_and(|options| options.search_for_new_album),
+        artist: add_choices(artist),
+    };
+    let command = |name: &str| {
+        api.registry
+            .new_command(name, Value::Null, Priority::Normal, Trigger::Unspecified)
+            .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))
+    };
+    let id = match add_album(
+        &api.pool,
+        musicbrainz(&api)?,
+        &foreign,
+        &choices,
+        command("RefreshArtist")?,
+        command("RefreshAlbum")?,
+    )
+    .await
+    {
+        Ok(id) => id,
+        Err(AlbumAddError::Exists) => {
+            return Err(ApiError::Validation(vec![ValidationFailure::rule(
+                "ForeignAlbumId",
+                "AlbumExistsValidator",
+                "This album has already been added.".to_owned(),
+                json!(foreign),
+            )]));
+        }
+        Err(AlbumAddError::NotFound) => {
+            return Err(ApiError::Validation(vec![ValidationFailure::rule(
+                "MusicbrainzId",
+                "",
+                "An album with this ID was not found".to_owned(),
+                json!(foreign),
+            )]));
+        }
+        Err(AlbumAddError::MusicBrainz(error)) => {
+            return Err(add_failure(ArtistAddError::MusicBrainz(error), &foreign));
+        }
+        Err(AlbumAddError::Artist(error)) => {
+            let foreign_artist = artist.foreign_artist_id.as_deref().unwrap_or_default();
+            return Err(add_failure(error, foreign_artist));
+        }
+        Err(AlbumAddError::Database(error)) => return Err(error.into()),
+    };
+    let location = format!("{}/api/v1/album/{id}", api.url_base);
+    Ok((
+        StatusCode::CREATED,
+        [(header::LOCATION, location)],
         Json(album_with_artist(&api, id).await?),
     )
         .into_response())

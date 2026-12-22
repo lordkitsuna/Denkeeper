@@ -46,6 +46,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v1/artist/{id}"),
     ("delete", "/api/v1/artist/{id}"),
     ("get", "/api/v1/album"),
+    ("post", "/api/v1/album"),
     ("get", "/api/v1/album/lookup"),
     ("put", "/api/v1/album/monitor"),
     ("get", "/api/v1/album/{id}"),
@@ -1811,6 +1812,242 @@ fn tagged_flac(path: &std::path::Path, artist: &str, album: &str, title: &str, t
     tag.set_disk(1);
     tag.insert_text(ItemKey::RecordingDate, "2001".to_owned());
     tag.save_to_path(path, WriteOptions::default()).unwrap();
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn albums_are_added_as_lidarrs(pool: PgPool) {
+    const OTHER: &str = "77777777-2222-3333-4444-555555555555";
+    let spec = Spec::load();
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let credited = |group: &str, title: &str, artist: &str| {
+        json!({"id": group, "title": title, "primary-type": "Single",
+               "first-release-date": "2003",
+               "artist-credit": [{"artist": {"id": artist, "name": "Someone"}}]})
+    };
+    fake.serve(
+        "/release-group/a2?inc=artist-credits",
+        credited("a2", "A Single", ARTIST),
+    );
+    fake.serve(
+        "/release-group/f1?inc=artist-credits",
+        credited("f1", "Guest Single", OTHER),
+    );
+    fake.serve(
+        &format!("/artist/{OTHER}?inc=aliases+genres+ratings+url-rels"),
+        json!({"id": OTHER, "name": "Other Band", "sort-name": "Band, Other"}),
+    );
+    for (group, release) in [("a2", "b2"), ("f1", "e1")] {
+        fake.serve(
+            &format!("/release?inc=media+recordings+artist-credits+labels&limit=100&offset=0&release-group={group}"),
+            json!({"release-count": 1, "releases": [{"id": release, "title": "Release",
+                   "status": "Official", "media": [{"position": 1, "format": "CD", "tracks": [
+                       {"id": format!("{release}-t1"), "number": "1", "title": "One",
+                        "position": 1, "length": 1000,
+                        "recording": {"id": format!("{release}-r1")}}]}]}]}),
+        );
+    }
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
+    let app = app_with(pool.clone(), Some(client));
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let artist_body = |foreign: &str| {
+        json!({"foreignArtistId": foreign, "rootFolderPath": root, "qualityProfileId": quality,
+               "metadataProfileId": metadata, "monitored": true,
+               "addOptions": {"monitor": "all", "searchForMissingAlbums": false}})
+    };
+    let mut added = artist_body(ARTIST);
+    added["artistName"] = json!("Made Up Band");
+    let artist = send(&app, "POST", "/api/v1/artist", Some(added)).await.body["id"]
+        .as_i64()
+        .unwrap();
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command(
+            "RefreshArtist",
+            json!({"artistIds": [artist], "isNewArtist": true}),
+        ))
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM commands")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Lidarr's validators: the album's id, the artist's fields.
+    let invalid = send(&app, "POST", "/api/v1/album", Some(json!({}))).await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    let properties: Vec<&str> = invalid
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["propertyName"].as_str().unwrap())
+        .collect();
+    assert_eq!(properties, ["ForeignAlbumId", "Artist"]);
+    let mut bad_artist = artist_body(ARTIST);
+    bad_artist["qualityProfileId"] = json!(0);
+    bad_artist["rootFolderPath"] = json!("/nowhere");
+    let invalid = send(
+        &app,
+        "POST",
+        "/api/v1/album",
+        Some(json!({"foreignAlbumId": "a2", "artist": bad_artist})),
+    )
+    .await;
+    let properties: Vec<&str> = invalid
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["propertyName"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        properties,
+        ["Artist.QualityProfileId", "Artist.RootFolderPath"]
+    );
+
+    // The single the metadata profile leaves out, added by hand to the
+    // library's artist: stored with its release, refreshed by itself.
+    send(
+        &app,
+        "POST",
+        "/api/v1/importlistexclusion",
+        Some(json!({"foreignId": "a2", "artistName": "Made Up Band - A Single"})),
+    )
+    .await;
+    let single = send(
+        &app,
+        "POST",
+        "/api/v1/album",
+        Some(json!({"foreignAlbumId": "a2", "monitored": true,
+                    "addOptions": {"searchForNewAlbum": true}, "artist": artist_body(ARTIST)})),
+    )
+    .await;
+    assert_eq!(single.status, StatusCode::CREATED, "{}", single.body);
+    spec.check("post", "/api/v1/album", single.status, &single.body);
+    assert_eq!(single.body["title"], "A Single");
+    assert_eq!(single.body["artistId"], artist);
+    assert_eq!(single.body["monitored"], true);
+    assert_eq!(single.body["releases"].as_array().unwrap().len(), 1);
+    let single_id = single.body["id"].as_i64().unwrap();
+    let exclusions = send(&app, "GET", "/api/v1/importlistexclusion", None).await;
+    assert_eq!(exclusions.body, json!([]), "the album's exclusion is gone");
+    let (add_type, search): (String, bool) =
+        sqlx::query_as("SELECT add_type, search_on_add FROM albums WHERE id = $1")
+            .bind(i32::try_from(single_id).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((add_type.as_str(), search), ("manual", true));
+    let queued: Vec<(String, Value)> = sqlx::query_as("SELECT name, body FROM commands")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        queued,
+        [(
+            "RefreshAlbum".to_owned(),
+            json!({"albumId": single_id, "isNewAlbum": true})
+        )],
+        "the artist was refreshed just now"
+    );
+    let again = send(
+        &app,
+        "POST",
+        "/api/v1/album",
+        Some(json!({"foreignAlbumId": "a2", "artist": artist_body(ARTIST)})),
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST);
+    assert_eq!(again.body[0]["errorCode"], "AlbumExistsValidator");
+    // The artist's refresh keeps it and searches it, as asked.
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command("RefreshArtist", json!({"artistIds": [artist]})))
+        .await
+        .unwrap();
+    let kept = send(&app, "GET", &format!("/api/v1/album/{single_id}"), None).await;
+    assert_eq!(kept.status, StatusCode::OK);
+    let searched: Vec<Value> =
+        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'AlbumSearch'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(searched, [json!({"albumIds": [single_id]})]);
+
+    // Another artist's album: the artist is added with it and refreshed.
+    sqlx::query("DELETE FROM commands")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let guest = send(
+        &app,
+        "POST",
+        "/api/v1/album",
+        Some(json!({"foreignAlbumId": "f1", "monitored": true, "artist": artist_body(OTHER)})),
+    )
+    .await;
+    assert_eq!(guest.status, StatusCode::CREATED, "{}", guest.body);
+    let other: i64 = sqlx::query_scalar(
+        "SELECT a.id::bigint FROM artists a JOIN artist_metadata m ON m.id = a.artist_metadata_id
+         WHERE m.foreign_artist_id = $1",
+    )
+    .bind(OTHER)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(guest.body["artistId"], other);
+    assert_eq!(guest.body["artist"]["artistName"], "Other Band");
+    let queued: Vec<(String, Value)> = sqlx::query_as("SELECT name, body FROM commands")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        queued,
+        [(
+            "RefreshArtist".to_owned(),
+            json!({"artistIds": [other], "isNewArtist": true})
+        )]
+    );
+
+    let unknown = send(
+        &app,
+        "POST",
+        "/api/v1/album",
+        Some(json!({"foreignAlbumId": "zz", "artist": artist_body(ARTIST)})),
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        unknown.body[0]["errorMessage"],
+        "An album with this ID was not found"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
