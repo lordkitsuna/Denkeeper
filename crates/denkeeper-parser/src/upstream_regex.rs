@@ -37,7 +37,7 @@ impl std::fmt::Display for PatternError {
 impl std::error::Error for PatternError {}
 
 /// .NET `RegexOptions` the parser uses.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Options {
     pub ignore_case: bool,
     pub ignore_pattern_whitespace: bool,

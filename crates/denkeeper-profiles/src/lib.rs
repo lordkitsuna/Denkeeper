@@ -10,6 +10,7 @@ pub mod music_upgradable;
 pub mod profile_validation;
 pub mod quality_definition;
 pub mod quality_profile;
+mod regex_cache;
 pub mod release_profile;
 pub mod upgradable;
 

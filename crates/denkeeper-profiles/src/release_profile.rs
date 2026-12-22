@@ -54,10 +54,7 @@ pub enum TermMatcher {
 impl TermMatcher {
     #[must_use]
     pub fn new(term: &str) -> Self {
-        perl_regex(term).map_or_else(
-            || Self::Contains(term.to_lowercase()),
-            |regex| Self::Regex(Arc::new(regex)),
-        )
+        perl_regex(term).map_or_else(|| Self::Contains(term.to_lowercase()), Self::Regex)
     }
 
     #[must_use]
@@ -73,7 +70,7 @@ impl TermMatcher {
 /// anywhere in the term. A pattern that doesn't compile, or an unknown
 /// modifier (upstream throws when it matches), falls back to the plain
 /// term.
-fn perl_regex(term: &str) -> Option<UpstreamRegex> {
+fn perl_regex(term: &str) -> Option<Arc<UpstreamRegex>> {
     let start = term.find('/')?;
     let rest = &term[start + 1..];
     // Greedy `.*`: the last `/` followed by lower-case letters only.
@@ -100,7 +97,7 @@ fn perl_regex(term: &str) -> Option<UpstreamRegex> {
     } else {
         format!("(?{inline}){pattern}")
     };
-    UpstreamRegex::new(&pattern, options).ok()
+    crate::regex_cache::compiled(&pattern, options).ok()
 }
 
 /// Upstream's `ReleaseRestrictionsSpecification`: the first profile whose

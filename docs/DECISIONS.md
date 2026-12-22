@@ -5493,3 +5493,7 @@ security. Each fix is its own commit; what each settles:
   file's permissions (it was rewritten with the umask's, often
   world-readable, though it may hold the database password and keys);
   an uploaded backup is written private, as backups are.
+- **Compiled patterns are kept:** custom format conditions and release
+  profile regex terms are compiled once per process
+  (`denkeeper-profiles`' `regex_cache`, starting over past 10,000),
+  not on every judge, queue, history or file list.

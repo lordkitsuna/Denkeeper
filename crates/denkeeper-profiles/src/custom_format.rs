@@ -28,11 +28,11 @@ impl Pattern {
         if raw.trim().is_empty() {
             return Err("Regex Pattern must not be empty".to_owned());
         }
-        let regex = UpstreamRegex::new(raw, Options::IGNORE_CASE)
+        let regex = crate::regex_cache::compiled(raw, Options::IGNORE_CASE)
             .map_err(|error| format!("Invalid regex pattern: {error}"))?;
         Ok(Self {
             raw: raw.to_owned(),
-            regex: Arc::new(regex),
+            regex,
         })
     }
 

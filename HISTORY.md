@@ -3227,3 +3227,4 @@ finding checked against the code before it was fixed.
   `safe_return_path` refuses control characters.
 - `config_file::save_to` keeps the file's permissions; restore uploads
   are 0600.
+- `denkeeper-profiles`' `regex_cache` (`Options` is `Hash`).
