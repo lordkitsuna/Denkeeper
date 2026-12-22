@@ -539,11 +539,11 @@ pub async fn list(
 
     let total = i32::try_from(selected.len()).unwrap_or(i32::MAX);
     let mut page = page;
-    let pages = (total + page_size - 1) / page_size;
+    let pages = total / page_size + i32::from(total % page_size != 0);
     if page > 1 && page > pages {
         page = pages.max(1);
     }
-    let start = usize::try_from((page - 1) * page_size).unwrap_or(usize::MAX);
+    let start = usize::try_from((page - 1).saturating_mul(page_size)).unwrap_or(usize::MAX);
     let end = start.saturating_add(usize::try_from(page_size).unwrap_or(usize::MAX));
     let on_page: Vec<&Entry> = selected
         .get(start.min(selected.len())..end.min(selected.len()))

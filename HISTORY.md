@@ -3220,3 +3220,5 @@ finding checked against the code before it was fixed.
 - Imports recycle a replaced file of the new one's name before moving
   it in (series and music); `recycle_subfolder` for music. Test:
   `api_v5`'s `an_upgrade_of_the_same_name_recycles_the_old_file`.
+- The series queue's paging saturates; `api_v5`'s queue test asks for
+  the largest page size.

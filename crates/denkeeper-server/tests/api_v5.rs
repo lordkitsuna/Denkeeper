@@ -2880,6 +2880,17 @@ async fn the_queue_shows_what_the_client_holds(pool: PgPool) {
         page_two.body
     );
     assert_eq!(page_two.body["sortKey"], "title");
+    // The largest page size neither overflows nor loses records (D179).
+    let all = send(
+        &app,
+        "GET",
+        "/api/v5/queue?page=3&pageSize=2147483647&includeUnknownSeriesItems=true",
+        None,
+    )
+    .await;
+    assert_eq!(all.status, StatusCode::OK, "{}", all.body);
+    assert_eq!(all.body["page"], 1, "{}", all.body);
+    assert_eq!(all.body["records"].as_array().map(Vec::len), Some(2));
 
     let status = send(&app, "GET", "/api/v5/queue/status", None).await;
     spec.check("get", "/api/v5/queue/status", status.status, &status.body);

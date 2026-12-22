@@ -5480,3 +5480,6 @@ security. Each fix is its own commit; what each settles:
   already); it used to be overwritten. A music file replaced from
   outside the artists' root goes to the bin under its folder's name,
   not its whole path (which made the join leave the bin).
+- **Paging arithmetic** saturates: the series queue's `pageSize` of
+  `i32::MAX` overflowed (a panic in debug builds, a negative page
+  count otherwise), as the movies' and music's queues already did.
