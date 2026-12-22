@@ -251,11 +251,32 @@ fn postgres_version(text: &str) -> Option<(u32, u32)> {
 /// migrations. A failure never stops the start: the database is left as
 /// it was, the dump is renamed `.failed` so it isn't tried again, and the
 /// health check says why until the next start.
-pub async fn apply_staged() {
+///
+/// Not in dry run mode (D178): a dump staged before it was turned on
+/// waits until it's off, and the health check says so (D181). The choice
+/// is read as the schema stands, before the migrations; a schema without
+/// it has dry run off.
+pub async fn apply_staged(pool: denkeeper_db::sqlx::PgPool) {
     let Some(setup) = SETUP.get().cloned() else {
         return;
     };
     let staging = staging_folder();
+    if restore_waits(&pool).await {
+        let staged = staging.join(DUMP_NAME);
+        if tokio::task::spawn_blocking(move || staged.is_file())
+            .await
+            .unwrap_or(false)
+        {
+            tracing::warn!("a database restore is staged; it waits until dry run mode is off");
+            if let Ok(mut slot) = FAILURE.lock() {
+                *slot = Some(
+                    "dry run mode is on: the restore waits, staged, until it's turned off"
+                        .to_owned(),
+                );
+            }
+        }
+        return;
+    }
     let applied = tokio::task::spawn_blocking(move || apply_from(&staging, &setup)).await;
     let failure = match applied {
         Ok(Ok(false)) => return,
@@ -269,6 +290,17 @@ pub async fn apply_staged() {
     if let Ok(mut slot) = FAILURE.lock() {
         *slot = failure;
     }
+}
+
+/// Whether a staged restore waits: dry run mode is on, by the schema as
+/// it stands (before the migrations; one without the choice has it off).
+pub async fn restore_waits(pool: &denkeeper_db::sqlx::PgPool) -> bool {
+    denkeeper_db::sqlx::query_scalar::<_, bool>("SELECT dry_run FROM host_settings WHERE id = 1")
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false)
 }
 
 /// Blocking: whether a dump in `staging` was restored; the reason when it

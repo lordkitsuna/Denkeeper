@@ -430,3 +430,20 @@ async fn every_page_says_so_and_the_page_lists_the_plans(pool: PgPool) {
         page.body
     );
 }
+
+/// D181: a restore staged before dry run mode was turned on waits.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_staged_restore_waits_for_dry_run_to_end(pool: PgPool) {
+    use denkeeper_server::backup_restore::restore_waits;
+    denkeeper_db::host_settings::api_key(&pool).await.unwrap();
+    assert!(!restore_waits(&pool).await);
+    denkeeper_db::host_settings::set_dry_run(&pool, true)
+        .await
+        .unwrap();
+    assert!(restore_waits(&pool).await);
+    sqlx::query("ALTER TABLE host_settings DROP COLUMN dry_run")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(!restore_waits(&pool).await, "an older schema: off");
+}

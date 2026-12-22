@@ -5700,3 +5700,9 @@ by performance, after D179 and D180. What it found and what changed:
   `RescanFolders` dropped their records as missing. They skip Lidarr's
   `ExcludedSubFoldersRegex` folders (extras, @eadir, extrafanart, plex
   versions, dot folders) now.
+- **A staged restore waits for dry run mode to end.** A restore staged
+  before dry run was turned on was loaded at the restart that turned it
+  on, by the unsandboxed supervisor. It waits now, staged, and System >
+  Status says so, until a start with dry run off. The step before the
+  migrations gets the pool for that (`Database::connect_then`), reading
+  the choice as the schema stands.

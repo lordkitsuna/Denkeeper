@@ -315,7 +315,7 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
         let database = match Database::connect_then(
             &database_options,
             stopped(),
-            denkeeper_server::backup_restore::apply_staged(),
+            denkeeper_server::backup_restore::apply_staged,
         )
         .await {
             Ok(database) => database,

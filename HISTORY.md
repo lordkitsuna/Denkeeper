@@ -3279,3 +3279,4 @@ D180. The findings D179 left, fixed one commit each.
 - `media_files::list_downloaded_video_files` and `list_downloaded_audio_files` for the automatic imports.
 - `rename::move_file` by device and inode, through a hard link; `transfer::copy_checked`.
 - `media_files::MUSIC_EXCLUDED_FOLDERS` for the audio listings.
+- `backup_restore::restore_waits`; `connect_then`'s step takes the pool.
