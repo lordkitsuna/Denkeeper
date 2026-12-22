@@ -3360,6 +3360,35 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     .await
     .unwrap();
     drop(connection);
+    // D181: a database error on one download is shown on it and tried
+    // again at the next poll, not the whole poll's failure.
+    for statement in [
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused for the test'; END $$",
+        "CREATE TRIGGER refuse BEFORE INSERT ON movie_files \
+         FOR EACH ROW EXECUTE FUNCTION refuse()",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let imported =
+        denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
+            .await
+            .unwrap();
+    assert_eq!(imported, 0);
+    assert_eq!(state(tracked_id).await, "importPending");
+    let shown: String =
+        sqlx::query_scalar("SELECT status_messages::text FROM tracked_downloads WHERE id = $1")
+            .bind(tracked_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(shown.contains("Import failed"), "{shown}");
+    assert!(folder.join(format!("{web}.mkv")).exists(), "left in place");
+    sqlx::query("DROP TRIGGER refuse ON movie_files")
+        .execute(&pool)
+        .await
+        .unwrap();
+
     let imported =
         denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
             .await

@@ -5644,3 +5644,10 @@ by performance, after D179 and D180. What it found and what changed:
   folders, so a music scan pointed at or above a movie folder could
   delete it, videos and all (and the reverse). Both checks guard every
   library's root and item folders now.
+- **One download's database error is that download's.** An import's
+  database error (a constraint, a conflict) went up through the poll and
+  failed the whole `RefreshMonitoredDownloads`, so the client's other
+  downloads and every later client went unhandled, each minute. Now the
+  download shows "Import failed: …" and stays `importPending` to be tried
+  at the next poll; a client's poll failing on the database still lets
+  the other clients be polled, the command failing at the end.

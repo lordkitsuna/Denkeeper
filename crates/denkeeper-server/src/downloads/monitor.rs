@@ -39,6 +39,7 @@ pub async fn refresh_monitored_downloads(pool: &PgPool) -> HandlerResult {
     let mut movie_identities = None;
     let mut music_library = crate::downloads::music_poll::MusicLibrary::default();
     let mut unreachable = Vec::new();
+    let mut failed_on_database = None;
     let polls = clients
         .iter()
         .map(|client| (client, Library::Series))
@@ -68,8 +69,16 @@ pub async fn refresh_monitored_downloads(pool: &PgPool) -> HandlerResult {
                     .map_err(database)?;
                 unreachable.push(client.definition.name.clone());
             }
-            Err(PollError::Database(error)) => return Err(database(error)),
+            // The other clients are still polled; the command fails at
+            // the end.
+            Err(PollError::Database(error)) => {
+                tracing::error!(client = %client.definition.name, %error, "download client poll failed on the database");
+                failed_on_database.get_or_insert(error);
+            }
         }
+    }
+    if let Some(error) = failed_on_database {
+        return Err(database(error));
     }
     if unreachable.is_empty() {
         Ok(Some("Completed".to_owned()))

@@ -45,8 +45,12 @@ pub async fn process_movie_imports(pool: &PgPool, client_id: i32) -> Result<usiz
         if tracked.state != "importPending" || tracked.gone_at.is_some() {
             continue;
         }
-        if import_movie_download(pool, &tracked).await? {
-            imported += 1;
+        match import_movie_download(pool, &tracked).await {
+            Ok(true) => imported += 1,
+            Ok(false) => {}
+            Err(error) => {
+                crate::import::import_download::import_failed(pool, &tracked, &error).await?;
+            }
         }
     }
     Ok(imported)

@@ -42,11 +42,41 @@ pub async fn process_imports(pool: &PgPool, client_id: i32) -> Result<usize, sql
         if tracked.state != "importPending" || tracked.gone_at.is_some() {
             continue;
         }
-        if import_download(pool, &tracked).await? {
-            imported += 1;
+        match import_download(pool, &tracked).await {
+            Ok(true) => imported += 1,
+            Ok(false) => {}
+            Err(error) => import_failed(pool, &tracked, &error).await?,
         }
     }
     Ok(imported)
+}
+
+/// One download's import failing on the database (a constraint, a
+/// conflict): logged and shown on the download, which stays
+/// `importPending` to be tried again at the next poll, so the client's
+/// other downloads and the other clients still go ahead. An error only
+/// when even that can't be written, which stops the poll as before.
+pub(crate) async fn import_failed(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+    error: &sqlx::Error,
+) -> Result<(), sqlx::Error> {
+    tracing::error!(
+        download = %tracked.view.title,
+        %error,
+        "import failed on a database error; trying again at the next poll"
+    );
+    downloads::set_import_outcome(
+        pool,
+        tracked.id,
+        "importPending",
+        "warning",
+        &[StatusMessage {
+            title: tracked.view.title.clone(),
+            messages: vec![format!("Import failed: {error}")],
+        }],
+    )
+    .await
 }
 
 fn file_row(
