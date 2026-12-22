@@ -92,6 +92,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/calendar"),
     ("get", "/api/v1/calendar/{id}"),
     ("get", "/feed/v1/calendar/lidarr.ics"),
+    ("put", "/api/v1/artist/editor"),
+    ("delete", "/api/v1/artist/editor"),
     ("get", "/api/v1/config/naming"),
     ("get", "/api/v1/config/naming/{id}"),
     ("put", "/api/v1/config/naming/{id}"),
@@ -308,6 +310,11 @@ fn app_with(pool: PgPool, musicbrainz: Option<Arc<MusicBrainzClient>>) -> Router
         pool.clone(),
         musicbrainz.clone(),
         None,
+    );
+    registry.register(
+        "MoveArtist",
+        denkeeper_db::commands::CommandFlags::default(),
+        |_| async { Ok(None) },
     );
     let config = Config::from_sources(None, |_| None).unwrap();
     denkeeper_server::app::router(
@@ -4316,6 +4323,212 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     assert_eq!(
         again.as_deref(),
         Some("Completed search for 0 albums. 0 reports downloaded.")
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn artists_are_moved_and_edited_in_bulk(pool: PgPool) {
+    let spec = Spec::load();
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let app = app_with(pool.clone(), Some(client));
+    let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    for (name, root) in [("One", &first), ("Two", &second)] {
+        let made = send(
+            &app,
+            "POST",
+            "/api/v1/rootfolder",
+            Some(json!({"name": name, "path": root.path(),
+                        "defaultMetadataProfileId": metadata,
+                        "defaultQualityProfileId": quality})),
+        )
+        .await;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    }
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST,
+            "rootFolderPath": first.path(), "qualityProfileId": quality,
+            "metadataProfileId": metadata, "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    let id = added.body["id"].as_i64().unwrap();
+    let old = first.path().join("Made Up Band");
+    std::fs::create_dir_all(old.join("First")).unwrap();
+    std::fs::write(old.join("First/01 One.flac"), b"flac").unwrap();
+    sqlx::query(
+        "INSERT INTO track_files (path, size, modified, quality_id)
+         SELECT $1, 4, now(), min(quality) FROM music_quality_definitions",
+    )
+    .bind(old.join("First/01 One.flac").to_str().unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let track_path = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT path FROM track_files")
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+
+    // A new path with `moveFiles`: queued, the path kept until it moves.
+    let mut artist = send(&app, "GET", &format!("/api/v1/artist/{id}"), None)
+        .await
+        .body;
+    let moved = second.path().join("Moved Band");
+    artist["path"] = json!(moved);
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/artist/{id}?moveFiles=true"),
+        Some(artist.clone()),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check("put", "/api/v1/artist/{id}", saved.status, &saved.body);
+    assert_eq!(saved.body["path"], json!(old.to_str().unwrap()));
+    let body: Value = sqlx::query_scalar("SELECT body FROM commands WHERE name = 'MoveArtist'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(body["destinationPath"], json!(moved.to_str().unwrap()));
+    // Another change while it is pending keeps the path.
+    artist["path"] = json!(first.path().join("Elsewhere"));
+    let kept = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/artist/{id}"),
+        Some(artist.clone()),
+    )
+    .await;
+    assert_eq!(kept.body["path"], json!(old.to_str().unwrap()));
+    denkeeper_server::import::series_folder::move_artist(&pool, &command("MoveArtist", body))
+        .await
+        .unwrap();
+    assert!(moved.join("First/01 One.flac").is_file());
+    assert!(!old.exists());
+    let got = send(&app, "GET", &format!("/api/v1/artist/{id}"), None)
+        .await
+        .body;
+    assert_eq!(got["path"], json!(moved.to_str().unwrap()));
+    assert_eq!(
+        track_path().await,
+        moved.join("First/01 One.flac").to_str().unwrap()
+    );
+
+    // A new path without: set, the track files' paths following.
+    let mut artist = got;
+    artist["path"] = json!(second.path().join("Renamed Band"));
+    let saved = send(&app, "PUT", &format!("/api/v1/artist/{id}"), Some(artist)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    assert_eq!(
+        track_path().await,
+        second
+            .path()
+            .join("Renamed Band/First/01 One.flac")
+            .to_str()
+            .unwrap()
+    );
+
+    // The editor: Lidarr's rules, then the changes.
+    let bad = send(
+        &app,
+        "PUT",
+        "/api/v1/artist/editor",
+        Some(json!({"artistIds": [id], "rootFolderPath": "/not/a/root", "qualityProfileId": 999})),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    let codes: Vec<&str> = bad
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["errorCode"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        ["RootFolderExistsValidator", "QualityProfileExistsValidator"]
+    );
+    let tag = send(&app, "POST", "/api/v1/tag", Some(json!({"label": "loud"})))
+        .await
+        .body["id"]
+        .clone();
+    let edited = send(
+        &app,
+        "PUT",
+        "/api/v1/artist/editor",
+        Some(
+            json!({"artistIds": [id, 9999], "monitored": false, "monitorNewItems": "none",
+                    "rootFolderPath": first.path(), "tags": [tag], "applyTags": "add"}),
+        ),
+    )
+    .await;
+    // Lidarr's spec documents no body; its controller sends the artists.
+    assert_eq!(edited.status, StatusCode::ACCEPTED, "{}", edited.body);
+    assert_eq!(edited.body.as_array().unwrap().len(), 1);
+    let one = &edited.body[0];
+    assert_eq!(one["monitored"], false);
+    assert_eq!(one["monitorNewItems"], "none");
+    assert_eq!(one["tags"], json!([tag]));
+    assert_eq!(
+        one["path"],
+        json!(first.path().join("Renamed Band").to_str().unwrap())
+    );
+    assert_eq!(
+        track_path().await,
+        first
+            .path()
+            .join("Renamed Band/First/01 One.flac")
+            .to_str()
+            .unwrap()
+    );
+    // With `moveFiles`, to the folder the naming settings give.
+    let moving = send(
+        &app,
+        "PUT",
+        "/api/v1/artist/editor",
+        Some(json!({"artistIds": [id], "rootFolderPath": second.path(), "moveFiles": true})),
+    )
+    .await;
+    assert_eq!(moving.status, StatusCode::ACCEPTED, "{}", moving.body);
+    let body: Value = sqlx::query_scalar(
+        "SELECT body FROM commands WHERE name = 'MoveArtist' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        body["destinationPath"],
+        json!(second.path().join("Made Up Band").to_str().unwrap())
+    );
+
+    let deleted = send(
+        &app,
+        "DELETE",
+        "/api/v1/artist/editor",
+        Some(json!({"artistIds": [id], "deleteFiles": false})),
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert_eq!(deleted.body, json!({}));
+    assert_eq!(
+        send(&app, "GET", "/api/v1/artist", None).await.body,
+        json!([])
     );
 }
 

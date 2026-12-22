@@ -27,9 +27,10 @@ pub use music_album::{
 pub use music_artist::{
     AlbumInput, ArtistEdit, ArtistForRefresh, ArtistMetadataInput, ArtistView, NewArtist,
     ReleaseInput, StoredAlbum, TrackInput, add_artist, artist_albums, artist_for_refresh,
-    artist_id_by_foreign, artist_views, clear_artist_add_options, delete_albums_except,
-    delete_artist, finish_artist_refresh, insert_artist, note_credited_artist,
-    set_albums_monitored, set_artist_images, stored_albums, update_artist, update_artist_metadata,
+    artist_id_by_foreign, artist_path_for_move, artist_views, clear_artist_add_options,
+    delete_albums_except, delete_artist, finish_artist_move, finish_artist_refresh, insert_artist,
+    note_credited_artist, repath_track_files, set_albums_monitored, set_artist_images,
+    set_artist_pending_path, stored_albums, update_artist, update_artist_metadata,
     upsert_artist_metadata, write_album,
 };
 pub use music_blocklist::{

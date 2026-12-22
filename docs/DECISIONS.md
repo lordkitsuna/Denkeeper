@@ -5029,4 +5029,20 @@ owner's choices:
   The feed's events have no `STATUS` (Lidarr's line is commented out;
   `ical::Event::confirmed` is now optional), and no description or
   categories, as Denkeeper keeps no album overview or genres.
+- **Moving artist folders, the artist editor (19i3a)**: Lidarr's
+  `MoveArtistService` as `MoveArtist` in `import/series_folder.rs`, with
+  a pending path as the series' and movies' (D49, D145; migration 93):
+  the path changes once the folder has moved, the old one is kept when
+  the move fails. Lidarr sets the path at once and reverts it. Track
+  file paths are whole, so they follow every path change (Lidarr's
+  `ArtistMovedEvent` handler): after a move, and at once when a PUT or
+  the editor changes the path without moving. `PUT /api/v1/artist/{id}`
+  takes `moveFiles`; `PUT /api/v1/artist/editor` (202 with the artists,
+  as Lidarr's controller; its spec documents no body) and `DELETE`, with
+  Lidarr's `ArtistEditorValidator` and the tags checked. A new root
+  folder keeps each folder's name, or with `moveFiles` queues a
+  `MoveArtist` per artist (Lidarr's one `BulkMoveArtist`) to the
+  folder the naming settings give. Deleting a deleted series', movie's
+  or artist's folder now minds artists' folders and music root folders
+  too (it minded only the shows' and movies').
 

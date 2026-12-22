@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE track_files SET path = $2 || substr(path, length($1) + 1)\n         WHERE starts_with(path, $1 || '/')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "48e964dc28f11f6f59bfb4f9cd3a2809557fdd2f5b357a8f5123d8317ba4f55c"
+}

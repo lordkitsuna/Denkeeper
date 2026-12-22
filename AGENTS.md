@@ -130,7 +130,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `RenameFiles` and `ManualImport` (every library; D151, D177),
     `DownloadedMoviesScan` (D151), `DownloadedAlbumsScan` and `RescanFolders` (D177),
     `RenameMovie` (D143), `RenameArtist` (D177), `RescanMovie`
-    (D144), `MoveMovie` (D145), `RefreshCollections` (D157),
+    (D144), `MoveMovie` (D145), `MoveArtist` (D177), `RefreshCollections` (D157),
     `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
     `ClearLog`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
@@ -231,7 +231,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     Radarr's own for `GET /api/v3/health` (D168).
   - `src/import/`: `media_files.rs` (video and audio files of a folder, samples),
     `scene_name.rs` (upstream's scene name; D43), `series_folder.rs`
-    (`MoveSeries` and `MoveMovie`, D49, D145; deleting a deleted series' folder), `recycle_bin.rs` (the recycle bin and
+    (`MoveSeries`, `MoveMovie` and `MoveArtist`, D49, D145, D177;
+    deleting a deleted series', movie's or artist's folder), `recycle_bin.rs` (the recycle bin and
     `CleanUpRecycleBin`; D54), `rename.rs` (rename
     previews and the rename commands; D44), `import_decision.rs` (upstream's import
     specifications per file), `transfer.rs` (hardlink or copy, move, via a
@@ -393,6 +394,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (formats and scores for history and queue resources),
     `movie_routes.rs` and `radarr_routes.rs` (Radarr's `/api/v3`: movies,
     status, root folders, tags, qualities; D101),
+    `artist_editor_routes.rs` (Lidarr's `/api/v1/artist/editor`; D177),
     `lidarr_routes.rs` (Lidarr's `/api/v1`: status, commands, tags, music
     root folders, qualities, metadata profiles; D177),
     `music_profile_routes.rs` (editing them; D177),

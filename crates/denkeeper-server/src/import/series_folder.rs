@@ -1,6 +1,7 @@
 //! A series' or movie's folder as a whole (D49): `MoveSeries` (upstream's
 //! `MoveSeriesService` with `DiskTransferService.TransferFolder`) and
-//! `MoveMovie` (Radarr's `MoveMovieService`; D145), and
+//! `MoveMovie` (Radarr's `MoveMovieService`; D145), `MoveArtist`
+//! (Lidarr's `MoveArtistService`; D177), and
 //! deleting it with the series (upstream's `MediaFileDeletionService` for
 //! `SeriesDeletedEvent`).
 
@@ -88,7 +89,7 @@ fn move_contents(source: &Path, destination: &Path) -> io::Result<()> {
     fs::remove_dir_all(source)
 }
 
-/// A move command's body: `{seriesId | movieId, sourcePath,
+/// A move command's body: `{seriesId | movieId | artistId, sourcePath,
 /// destinationPath}`.
 struct MoveRequest {
     id: i32,
@@ -119,6 +120,7 @@ fn database(error: denkeeper_db::sqlx::Error) -> CommandError {
 enum Kind {
     Series,
     Movie,
+    Artist,
 }
 
 impl Kind {
@@ -126,14 +128,26 @@ impl Kind {
         match self {
             Self::Series => "series",
             Self::Movie => "movie",
+            Self::Artist => "artist",
         }
     }
 
-    /// Sets the path and clears the pending move.
-    async fn finish(self, pool: &PgPool, id: i32, path: &str) -> Result<(), CommandError> {
+    /// Sets the path and clears the pending move; an artist's track files
+    /// follow it from `source` (their paths are whole, Lidarr's
+    /// `ArtistMovedEvent`).
+    async fn finish(
+        self,
+        pool: &PgPool,
+        id: i32,
+        path: &str,
+        source: &str,
+    ) -> Result<(), CommandError> {
         match self {
             Self::Series => library::finish_series_move(pool, id, path).await,
             Self::Movie => denkeeper_db::movies::finish_movie_move(pool, id, path).await,
+            Self::Artist => {
+                denkeeper_db::music::finish_artist_move(pool, id, path, Some(source)).await
+            }
         }
         .map(|_| ())
         .map_err(database)
@@ -166,6 +180,18 @@ pub async fn move_movie(pool: &PgPool, command: &Command) -> HandlerResult {
     move_library_folder(pool, Kind::Movie, request).await
 }
 
+/// Lidarr's `MoveArtistCommand` (`MoveSingleArtist`; D177), as
+/// [`move_series`]; the artist's track files follow.
+///
+/// # Errors
+/// An unreadable body, the database, or the move failing.
+pub async fn move_artist(pool: &PgPool, command: &Command) -> HandlerResult {
+    let request = move_request(&command.body, "artistId").ok_or_else(|| {
+        CommandError::new("MoveArtist needs artistId, sourcePath and destinationPath".to_owned())
+    })?;
+    move_library_folder(pool, Kind::Artist, request).await
+}
+
 async fn move_library_folder(pool: &PgPool, kind: Kind, request: MoveRequest) -> HandlerResult {
     let MoveRequest {
         id,
@@ -175,7 +201,7 @@ async fn move_library_folder(pool: &PgPool, kind: Kind, request: MoveRequest) ->
     let what = kind.name();
     if !disk::is_valid_path(&source) {
         tracing::warn!(%source, kind = what, "folder is invalid, unable to move; move the files yourself");
-        kind.finish(pool, id, &destination).await?;
+        kind.finish(pool, id, &destination, &source).await?;
         return Ok(Some(format!(
             "Path set to {destination}; the old folder was invalid"
         )));
@@ -192,20 +218,20 @@ async fn move_library_folder(pool: &PgPool, kind: Kind, request: MoveRequest) ->
     .map_err(|error| CommandError::new(format!("The move stopped: {error}")))?;
     match outcome {
         Ok(true) => {
-            kind.finish(pool, id, &destination).await?;
+            kind.finish(pool, id, &destination, &source).await?;
             tracing::info!(id, kind = what, %source, %destination, "folder moved");
             Ok(Some(format!("Moved to {destination}")))
         }
         Ok(false) => {
             tracing::warn!(id, kind = what, %source, %destination, "folder doesn't exist; path updated anyway");
-            kind.finish(pool, id, &destination).await?;
+            kind.finish(pool, id, &destination, &source).await?;
             Ok(Some(format!(
                 "{source} didn't exist; path set to {destination}"
             )))
         }
         Err(error) => {
             tracing::error!(id, kind = what, %source, %destination, %error, "unable to move; move the files yourself");
-            kind.finish(pool, id, &source).await?;
+            kind.finish(pool, id, &source, &source).await?;
             Err(CommandError::new(format!(
                 "Unable to move {what} from '{source}' to '{destination}': {error}"
             )))
@@ -241,18 +267,39 @@ pub fn kept_because(
     None
 }
 
-/// Every series and movie folder.
+/// Every series, movie and artist folder.
 async fn folders_in_use(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     let mut paths = library::series_paths(pool).await?;
     paths.extend(library::movie_paths(pool).await?);
+    paths.extend(
+        denkeeper_db::music::artist_views(pool, None)
+            .await?
+            .into_iter()
+            .map(|artist| artist.path),
+    );
     Ok(paths)
 }
 
-/// Both libraries' root folders.
+/// Every library's root folders.
 async fn all_root_folders(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
-    let mut roots = library::root_folders(pool).await?;
-    roots.extend(library::movie_root_folders(pool).await?);
-    Ok(roots.into_iter().map(|root| root.path).collect())
+    let mut roots: Vec<String> = library::root_folders(pool)
+        .await?
+        .into_iter()
+        .map(|root| root.path)
+        .collect();
+    roots.extend(
+        library::movie_root_folders(pool)
+            .await?
+            .into_iter()
+            .map(|root| root.path),
+    );
+    roots.extend(
+        denkeeper_db::music::music_root_folders(pool)
+            .await?
+            .into_iter()
+            .map(|root| root.path),
+    );
+    Ok(roots)
 }
 
 /// Deletes a deleted series' or movie's folder (`deleteFiles=true`)

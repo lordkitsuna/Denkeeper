@@ -14,9 +14,10 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::SecondsFormat;
-use denkeeper_db::commands::{Priority, Trigger};
+use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::library;
 use denkeeper_db::music::{self, AlbumSelection, AlbumView, ArtistEdit, ArtistView};
+use denkeeper_db::sqlx::PgConnection;
 use denkeeper_metadata::musicbrainz::mb_client::{MusicBrainzClient, MusicBrainzError};
 use denkeeper_metadata::{MusicArtist, search_artists};
 use denkeeper_parser::music_title::{clean_artist_name, normalize_artist_title};
@@ -268,6 +269,40 @@ async fn music_roots(api: &ApiState) -> Result<Vec<String>, ApiError> {
         .collect())
 }
 
+/// The artists' resources, in the order of `ids` (unknown ones left out).
+pub(crate) async fn resources(api: &ApiState, ids: &[i32]) -> Result<Vec<Value>, ApiError> {
+    let context = ArtistContext::load(api).await?;
+    let artists = music::artist_views(&api.pool, None).await?;
+    Ok(ids
+        .iter()
+        .filter_map(|id| artists.iter().find(|artist| artist.id == *id))
+        .map(|artist| resource(artist, &context))
+        .collect())
+}
+
+/// Records the pending move and queues Lidarr's `MoveArtistCommand` in
+/// the caller's transaction (D177, as D145's).
+pub(crate) async fn queue_artist_move(
+    api: &ApiState,
+    transaction: &mut PgConnection,
+    id: i32,
+    source: &str,
+    destination: &str,
+) -> Result<(), ApiError> {
+    music::set_artist_pending_path(transaction, id, destination).await?;
+    let command = api
+        .registry
+        .new_command(
+            "MoveArtist",
+            json!({"artistId": id, "sourcePath": source, "destinationPath": destination}),
+            Priority::Normal,
+            Trigger::Manual,
+        )
+        .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
+    commands::push_in(transaction, &command).await?;
+    Ok(())
+}
+
 pub(crate) async fn artist_resource(api: &ApiState, id: i32) -> Result<Value, ApiError> {
     let context = ArtistContext::load(api).await?;
     music::artist_views(&api.pool, Some(id))
@@ -398,7 +433,7 @@ async fn check_tags(api: &ApiState, tags: &[i32]) -> Result<(), ApiError> {
 
 /// Lidarr's `NewItemMonitorTypes`, `all` when unknown (the enum's
 /// default).
-fn monitor_new_items(text: Option<&str>) -> String {
+pub(crate) fn monitor_new_items(text: Option<&str>) -> String {
     ["all", "none", "new"]
         .into_iter()
         .find(|option| text.is_some_and(|text| option.eq_ignore_ascii_case(text)))
@@ -570,14 +605,20 @@ pub async fn create(
 }
 
 /// `PUT /api/v1/artist/{id}`: 202 with the artist. The path, monitoring,
-/// profiles and tags change; moving the folder's files with a new path
-/// comes with the music files (Lidarr queues `MoveArtist`).
+/// profiles and tags change. With `moveFiles=true` a new path is where
+/// `MoveArtist` moves the folder to: the path changes once it has moved
+/// (as D145's movies; Lidarr sets it at once and reverts it on failure).
+/// Without, the path changes and the track files' paths follow, as
+/// Lidarr's `ArtistMovedEvent` has them; an artist being moved keeps its
+/// path.
 pub async fn update(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
+    RawQuery(raw): RawQuery,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
+    let move_files = Query::parse(raw.as_deref())?.bool("moveFiles", false)?;
     let request: ArtistRequest = read_body(&headers, &body, "artist")?;
     let current = music::artist_views(&api.pool, Some(id))
         .await?
@@ -598,8 +639,30 @@ pub async fn update(
     failures.into_result()?;
     let tags = request.tags.clone().unwrap_or_else(|| current.tags.clone());
     check_tags(&api, &tags).await?;
+    let path = disk::clean_path(&path);
+    let mut transaction = api.pool.begin().await?;
+    let (stored_path, pending) = music::artist_path_for_move(&mut transaction, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let changed = path != disk::clean_path(&stored_path);
+    let saved_path = if pending.is_some() && changed {
+        tracing::warn!(
+            artist_id = id,
+            "artist is already being moved; path not changed"
+        );
+        stored_path.clone()
+    } else if move_files && changed {
+        queue_artist_move(&api, &mut transaction, id, &stored_path, &path).await?;
+        stored_path.clone()
+    } else {
+        if changed {
+            music::repath_track_files(&mut transaction, &disk::clean_path(&stored_path), &path)
+                .await?;
+        }
+        path
+    };
     let edit = ArtistEdit {
-        path: disk::clean_path(&path),
+        path: saved_path,
         monitored: request.monitored.unwrap_or(current.monitored),
         monitor_new_items: request.monitor_new_items.as_deref().map_or_else(
             || current.monitor_new_items.clone(),
@@ -613,9 +676,10 @@ pub async fn update(
             .unwrap_or(current.metadata_profile_id),
         tags,
     };
-    if !music::update_artist(&api.pool, id, &edit).await? {
+    if !music::update_artist(&mut transaction, id, &edit).await? {
         return Err(ApiError::NotFound);
     }
+    transaction.commit().await?;
     Ok((StatusCode::ACCEPTED, Json(artist_resource(&api, id).await?)).into_response())
 }
 
@@ -629,7 +693,17 @@ pub async fn delete(
     RawQuery(raw): RawQuery,
 ) -> Result<StatusCode, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    let delete_files = query.bool("deleteFiles", false)?;
+    remove_artist(&api, id, query.bool("deleteFiles", false)?).await?;
+    Ok(StatusCode::OK)
+}
+
+/// Deletes the artist (nothing when there is none); with `delete_files`
+/// its folder goes too, after the delete, in the background.
+pub(crate) async fn remove_artist(
+    api: &ApiState,
+    id: i32,
+    delete_files: bool,
+) -> Result<(), ApiError> {
     if let Some(path) = music::delete_artist(&api.pool, id).await? {
         tracing::info!(artist_id = id, delete_files, "artist deleted");
         if delete_files {
@@ -639,5 +713,5 @@ pub async fn delete(
             });
         }
     }
-    Ok(StatusCode::OK)
+    Ok(())
 }

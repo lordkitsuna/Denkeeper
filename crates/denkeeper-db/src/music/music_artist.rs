@@ -670,13 +670,12 @@ pub struct ArtistEdit {
     pub tags: Vec<i32>,
 }
 
-/// False when there is no such artist.
+/// False when there is no such artist. In the caller's transaction.
 pub async fn update_artist(
-    pool: &PgPool,
+    transaction: &mut PgConnection,
     artist_id: i32,
     edit: &ArtistEdit,
 ) -> Result<bool, sqlx::Error> {
-    let mut transaction = pool.begin().await?;
     let updated = sqlx::query!(
         r#"
         UPDATE artists SET path = $2, monitored = $3, monitor_new_items = $4,
@@ -707,7 +706,6 @@ pub async fn update_artist(
     )
     .execute(&mut *transaction)
     .await?;
-    transaction.commit().await?;
     Ok(true)
 }
 
@@ -770,4 +768,94 @@ pub async fn clear_artist_add_options(pool: &PgPool, artist_id: i32) -> Result<(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// The artist's path and where a queued `MoveArtist` moves it to, the
+/// row locked; `None` when there is no such artist.
+///
+/// # Errors
+/// The database's.
+pub async fn artist_path_for_move(
+    connection: &mut PgConnection,
+    artist_id: i32,
+) -> Result<Option<(String, Option<String>)>, sqlx::Error> {
+    Ok(sqlx::query!(
+        "SELECT path, pending_path FROM artists WHERE id = $1 FOR UPDATE",
+        artist_id
+    )
+    .fetch_optional(&mut *connection)
+    .await?
+    .map(|row| (row.path, row.pending_path)))
+}
+
+/// Records where a queued `MoveArtist` moves the artist's folder to.
+///
+/// # Errors
+/// The database's.
+pub async fn set_artist_pending_path(
+    connection: &mut PgConnection,
+    artist_id: i32,
+    path: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE artists SET pending_path = $2 WHERE id = $1",
+        artist_id,
+        path
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
+/// Lidarr's `ArtistMovedEvent` handler: the track files under `from`
+/// (an artist's old folder, cleaned) are under `to` now; their paths
+/// only. The number changed.
+///
+/// # Errors
+/// The database's.
+pub async fn repath_track_files(
+    connection: &mut PgConnection,
+    from: &str,
+    to: &str,
+) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query!(
+        "UPDATE track_files SET path = $2 || substr(path, length($1) + 1)
+         WHERE starts_with(path, $1 || '/')",
+        from,
+        to
+    )
+    .execute(&mut *connection)
+    .await?
+    .rows_affected())
+}
+
+/// Ends a move: the artist's path becomes `path` (the new folder, or the
+/// old one when the move failed; Lidarr's `RevertPath`), nothing is
+/// pending, and with `moved_from` the track files there follow. `false`
+/// when the artist is gone.
+///
+/// # Errors
+/// The database's.
+pub async fn finish_artist_move(
+    pool: &PgPool,
+    artist_id: i32,
+    path: &str,
+    moved_from: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let done = sqlx::query!(
+        "UPDATE artists SET path = $2, pending_path = NULL WHERE id = $1",
+        artist_id,
+        path
+    )
+    .execute(&mut *transaction)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Ok(false);
+    }
+    if let Some(from) = moved_from.filter(|from| *from != path) {
+        repath_track_files(&mut transaction, from, path).await?;
+    }
+    transaction.commit().await?;
+    Ok(true)
 }

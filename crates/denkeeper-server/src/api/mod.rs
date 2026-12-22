@@ -7,6 +7,7 @@ mod api_error;
 mod api_info;
 mod api_key;
 mod api_state;
+mod artist_editor_routes;
 mod artist_routes;
 mod auto_tagging_routes;
 pub(crate) mod backup_routes;

@@ -2895,3 +2895,13 @@ unmonitored, includeArtist, tags), `/api/v1/calendar/{id}`,
 `/feed/v1/calendar/lidarr.ics`; `AlbumSelection` gained release date
 bounds and `monitored_only`; `ical::Event::confirmed` optional. Test:
 api_v1 `the_music_calendar_is_lidarrs`.
+
+## 2026-12-22: 19i3a, moving artists and the artist editor
+D177. Migration 93 (`artists.pending_path`); `MoveArtist` beside
+`MoveMovie` in `import/series_folder.rs`; `music::artist_path_for_move`,
+`set_artist_pending_path`, `repath_track_files`, `finish_artist_move`;
+`update_artist` now in the caller's transaction. `PUT
+/api/v1/artist/{id}?moveFiles`, `api/artist_editor_routes.rs`
+(`PUT`/`DELETE /api/v1/artist/editor`). Folder deletes mind artists'
+folders and music root folders. Test: api_v1
+`artists_are_moved_and_edited_in_bulk`.

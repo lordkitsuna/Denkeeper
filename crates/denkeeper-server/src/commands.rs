@@ -154,6 +154,13 @@ pub fn registry(
         let pool = move_movie_pool.clone();
         async move { crate::import::series_folder::move_movie(&pool, &command).await }
     });
+    // Lidarr's `MoveArtistCommand`, queued by an artist PUT with
+    // `moveFiles=true` and the artist editor (D177).
+    let move_artist_pool = pool.clone();
+    registry.register("MoveArtist", disk, move |command| {
+        let pool = move_artist_pool.clone();
+        async move { crate::import::series_folder::move_artist(&pool, &command).await }
+    });
     // Upstream's `ManualImportCommand` (D63); Radarr's when its files
     // name movies (D151), Lidarr's when they name an artist (D177).
     let manual_pool = pool.clone();
