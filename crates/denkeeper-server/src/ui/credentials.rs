@@ -24,11 +24,28 @@ pub enum CredentialError {
     Join,
 }
 
+/// Argon2 runs at once: one per core. Each takes 19 MiB and a core for
+/// a while, and anyone can ask for one by signing in, so without a
+/// limit a flood of sign-ins could take every blocking thread and
+/// gigabytes of memory; the rest wait their turn.
+fn hashing() -> &'static tokio::sync::Semaphore {
+    static HASHING: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    HASHING.get_or_init(|| {
+        tokio::sync::Semaphore::new(
+            std::thread::available_parallelism().map_or(2, std::num::NonZero::get),
+        )
+    })
+}
+
 /// An argon2id PHC string for `password`, hashed off the runtime.
 ///
 /// # Errors
 /// The hasher or the random source failing.
 pub async fn hash_password(password: Secret) -> Result<String, CredentialError> {
+    let _turn = hashing()
+        .acquire()
+        .await
+        .map_err(|_| CredentialError::Join)?;
     tokio::task::spawn_blocking(move || {
         Argon2::default()
             .hash_password(password.expose().as_bytes())
@@ -43,6 +60,9 @@ pub async fn hash_password(password: Secret) -> Result<String, CredentialError> 
 /// hash anyway, so an unknown name takes as long as a wrong password.
 pub async fn verify_password(password: Secret, stored: Option<String>) -> bool {
     static DECOY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let Ok(_turn) = hashing().acquire().await else {
+        return false;
+    };
     tokio::task::spawn_blocking(move || {
         let known = stored.is_some();
         let stored = stored.unwrap_or_else(|| {

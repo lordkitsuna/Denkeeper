@@ -116,7 +116,9 @@ pub async fn submit(
         page.error = Some(message);
         page_frame::render(&page, status)
     };
-    if let Some(until) = ui.lockout.locked_until(address, Instant::now()) {
+    // Counted as a failure from here until it succeeds, so attempts sent
+    // side by side can't all slip past the lockout.
+    if let Err(until) = ui.lockout.begin_attempt(address, Instant::now()) {
         let minutes = until
             .saturating_duration_since(Instant::now())
             .as_secs()
@@ -133,7 +135,6 @@ pub async fn submit(
     let stored = user.as_ref().map(|user| user.password_hash.clone());
     let matches = credentials::verify_password(Secret::new(form.password.clone()), stored).await;
     let Some(user) = user.filter(|_| matches) else {
-        ui.lockout.record_failure(address, Instant::now());
         tracing::warn!(address = ?address, "sign-in failed");
         return refuse(
             "Incorrect username or password.".to_owned(),

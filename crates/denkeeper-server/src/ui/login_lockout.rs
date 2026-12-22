@@ -20,6 +20,7 @@ pub struct LoginLockout {
 struct Attempts {
     failures: u32,
     locked_until: Option<Instant>,
+    last: Instant,
 }
 
 impl LoginLockout {
@@ -32,25 +33,46 @@ impl LoginLockout {
             .filter(|until| *until > now)
     }
 
-    /// Counts a failure; the fifth in a row locks the address out and starts
-    /// the count again.
-    pub fn record_failure(&self, address: Option<IpAddr>, now: Instant) {
+    /// Starts an attempt: `Err` with when the address may try again if it
+    /// is locked out, else the attempt counts as a failure until
+    /// [`Self::record_success`] says otherwise. Counting before the
+    /// password is checked means attempts sent side by side can't all
+    /// pass the lockout before any has failed: the fifth in a row locks
+    /// the address out and starts the count again.
+    ///
+    /// # Errors
+    /// The address is locked out.
+    pub fn begin_attempt(&self, address: Option<IpAddr>, now: Instant) -> Result<(), Instant> {
         let Ok(mut attempts) = self.attempts.lock() else {
-            return;
+            return Ok(());
         };
-        // Forget lockouts that ended, so the map doesn't grow without bound.
+        // Forget addresses quiet for a lockout's length and not locked
+        // out, so the map doesn't grow without bound.
         attempts.retain(|_, entry| {
-            entry.failures > 0 || entry.locked_until.is_some_and(|until| until > now)
+            entry.locked_until.is_some_and(|until| until > now)
+                || now.saturating_duration_since(entry.last) < LOCKOUT_DURATION
         });
         let entry = attempts.entry(address).or_insert(Attempts {
             failures: 0,
             locked_until: None,
+            last: now,
         });
+        if let Some(until) = entry.locked_until.filter(|until| *until > now) {
+            return Err(until);
+        }
+        entry.last = now;
         entry.failures += 1;
         if entry.failures >= MAX_FAILED_ATTEMPTS {
             entry.failures = 0;
             entry.locked_until = Some(now + LOCKOUT_DURATION);
         }
+        Ok(())
+    }
+
+    /// A failure, counted as one attempt: [`Self::begin_attempt`] then
+    /// no success.
+    pub fn record_failure(&self, address: Option<IpAddr>, now: Instant) {
+        let _ = self.begin_attempt(address, now);
     }
 
     pub fn record_success(&self, address: Option<IpAddr>) {
@@ -100,5 +122,29 @@ mod tests {
             None,
             "a success resets the count"
         );
+    }
+
+    #[test]
+    fn attempts_count_before_their_outcome() {
+        let lockout = LoginLockout::default();
+        let address = Some(IpAddr::from([192, 0, 2, 1]));
+        let start = Instant::now();
+        // Five sent at once, none finished: the sixth is refused.
+        for _ in 0..5 {
+            assert!(lockout.begin_attempt(address, start).is_ok());
+        }
+        assert_eq!(
+            lockout.begin_attempt(address, start),
+            Err(start + LOCKOUT_DURATION)
+        );
+    }
+
+    #[test]
+    fn quiet_addresses_are_forgotten() {
+        let lockout = LoginLockout::default();
+        let start = Instant::now();
+        lockout.record_failure(Some(IpAddr::from([192, 0, 2, 1])), start);
+        lockout.record_failure(Some(IpAddr::from([192, 0, 2, 2])), start + LOCKOUT_DURATION);
+        assert_eq!(lockout.attempts.lock().unwrap().len(), 1);
     }
 }

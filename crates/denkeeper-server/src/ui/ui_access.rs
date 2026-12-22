@@ -286,7 +286,10 @@ pub fn safe_return_path(return_url: Option<&str>) -> &str {
             if path.starts_with('/')
                 && !path.starts_with("//")
                 && !path.starts_with("/\\")
-                && !path.contains(['\r', '\n']) =>
+                // Browsers drop tabs and line breaks from a `Location`,
+                // so `/\t/host` would become `//host`: no control
+                // characters at all.
+                && !path.chars().any(char::is_control) =>
         {
             path
         }
@@ -344,6 +347,7 @@ mod tests {
         assert_eq!(safe_return_path(Some("/series?x=1")), "/series?x=1");
         assert_eq!(safe_return_path(Some("//evil.example")), "/");
         assert_eq!(safe_return_path(Some("/\\evil.example")), "/");
+        assert_eq!(safe_return_path(Some("/\t/evil.example")), "/");
         assert_eq!(safe_return_path(Some("https://evil.example")), "/");
         assert_eq!(safe_return_path(None), "/");
     }

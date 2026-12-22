@@ -5483,3 +5483,13 @@ security. Each fix is its own commit; what each settles:
 - **Paging arithmetic** saturates: the series queue's `pageSize` of
   `i32::MAX` overflowed (a panic in debug builds, a negative page
   count otherwise), as the movies' and music's queues already did.
+- **Sign-in:** argon2 runs at most one per core at once (a flood of
+  sign-ins took every blocking thread and gigabytes); an attempt counts
+  as a failure from its start until it succeeds, so attempts sent side
+  by side can't all pass the lockout; addresses quiet for five minutes
+  are forgotten; a return URL with any control character goes to `/`
+  (a tab made `/\t/host` into `//host`).
+- **Private files:** saving the general settings keeps the config
+  file's permissions (it was rewritten with the umask's, often
+  world-readable, though it may hold the database password and keys);
+  an uploaded backup is written private, as backups are.
