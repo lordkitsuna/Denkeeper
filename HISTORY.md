@@ -3214,3 +3214,5 @@ D179. Read-only reviews (security, correctness, performance), each
 finding checked against the code before it was fixed.
 - `NewCommand::updates_scheduled_task`, stored by `push`: refreshes of
   a few items no longer put off the library's refresh.
+- `heartbeat` and `finish` take the run's attempt; the worker stops a
+  run once its lease ran out unextended.

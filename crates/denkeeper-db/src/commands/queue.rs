@@ -180,33 +180,38 @@ pub async fn claim(
     Ok(Some(command))
 }
 
-/// Extends the lease. `false` means `owner` no longer holds the command (its
-/// lease expired and it was recovered), so the run must stop.
+/// Extends the lease. `false` means `owner`'s run `attempt` no longer holds
+/// the command (its lease expired and it was recovered, perhaps by the
+/// same owner as a new attempt), so the run must stop.
 pub async fn heartbeat(
     pool: &PgPool,
     id: i32,
     owner: Uuid,
+    attempt: i32,
     lease: Duration,
 ) -> Result<bool, sqlx::Error> {
     let done = sqlx::query!(
         r#"
         UPDATE commands SET lease_expires_at = now() + make_interval(secs => $3)
-        WHERE id = $1 AND lease_owner = $2 AND status = 'started'
+        WHERE id = $1 AND lease_owner = $2 AND attempts = $4 AND status = 'started'
         "#,
         id,
         owner,
         seconds(lease),
+        attempt,
     )
     .execute(pool)
     .await?;
     Ok(done.rows_affected() == 1)
 }
 
-/// Records how a run ended. `false` if `owner` had lost the command.
+/// Records how a run ended. `false` if `owner`'s run `attempt` had lost
+/// the command.
 pub async fn finish(
     pool: &PgPool,
     id: i32,
     owner: Uuid,
+    attempt: i32,
     outcome: &Outcome,
 ) -> Result<bool, sqlx::Error> {
     let (status, result, message, exception) = match outcome {
@@ -229,7 +234,7 @@ pub async fn finish(
             UPDATE commands
             SET status = $3, result = $4, message = coalesce($5, message), exception = $6,
                 ended_at = now(), lease_owner = NULL, lease_expires_at = NULL
-            WHERE id = $1 AND lease_owner = $2 AND status = 'started'
+            WHERE id = $1 AND lease_owner = $2 AND attempts = $7 AND status = 'started'
             RETURNING name, update_scheduled_task, started_at
         ), task AS (
             UPDATE scheduled_tasks t
@@ -246,6 +251,7 @@ pub async fn finish(
         result,
         message,
         exception,
+        attempt,
     )
     .fetch_one(pool)
     .await?;

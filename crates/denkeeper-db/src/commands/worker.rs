@@ -151,6 +151,7 @@ async fn run_one(
     command: Command,
 ) {
     let id = command.id;
+    let attempt = command.attempts;
     let name = command.name.clone();
     let Some(definition) = registry.get(&command.name) else {
         // Sonarr can't queue an unknown name; one can still arrive from an
@@ -159,7 +160,7 @@ async fn run_one(
             message: format!("Unknown command: {name}"),
             exception: None,
         };
-        record(&pool, id, owner, &outcome).await;
+        record(&pool, id, owner, attempt, &outcome).await;
         return;
     };
 
@@ -168,6 +169,7 @@ async fn run_one(
     let mut handler = AbortOnDrop(tokio::spawn(definition.start(command)));
     let mut beat = tokio::time::interval(lease / 3);
     beat.tick().await;
+    let mut extended = tokio::time::Instant::now();
 
     let outcome = loop {
         tokio::select! {
@@ -180,22 +182,28 @@ async fn run_one(
                 },
                 Err(_) => return, // aborted: shutdown handles it
             },
-            _ = beat.tick() => match queue::heartbeat(&pool, id, owner, lease).await {
-                Ok(true) => {}
+            _ = beat.tick() => match queue::heartbeat(&pool, id, owner, attempt, lease).await {
+                Ok(true) => extended = tokio::time::Instant::now(),
                 Ok(false) => {
                     // Recovered by someone else; running on would run it twice.
                     tracing::warn!(id, %name, "lost the command's lease; stopping it");
+                    return;
+                }
+                // The lease has run out unextended: another run may have
+                // it by now.
+                Err(error) if extended.elapsed() >= lease => {
+                    tracing::warn!(id, %name, %error, "heartbeats failed for the whole lease; stopping it");
                     return;
                 }
                 Err(error) => tracing::warn!(id, %name, %error, "heartbeat failed"),
             },
         }
     };
-    record(&pool, id, owner, &outcome).await;
+    record(&pool, id, owner, attempt, &outcome).await;
 }
 
-async fn record(pool: &PgPool, id: i32, owner: Uuid, outcome: &Outcome) {
-    match queue::finish(pool, id, owner, outcome).await {
+async fn record(pool: &PgPool, id: i32, owner: Uuid, attempt: i32, outcome: &Outcome) {
+    match queue::finish(pool, id, owner, attempt, outcome).await {
         Ok(true) => match outcome {
             Outcome::Completed { .. } => tracing::info!(id, "command completed"),
             Outcome::Failed { message, .. } => tracing::warn!(id, %message, "command failed"),

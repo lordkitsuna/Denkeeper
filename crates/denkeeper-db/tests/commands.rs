@@ -97,7 +97,7 @@ async fn finished_command_can_be_pushed_again(pool: PgPool) {
     // Still running: a push returns it.
     assert_eq!(push(&pool, &new("Backup", json!({}))).await, id);
     assert!(
-        commands::finish(&pool, id, owner, &Outcome::Completed { message: None })
+        commands::finish(&pool, id, owner, 1, &Outcome::Completed { message: None })
             .await
             .unwrap()
     );
@@ -161,9 +161,15 @@ async fn exclusive_command_runs_alone(pool: PgPool) {
             .unwrap()
             .is_none()
     );
-    commands::finish(&pool, plain, owner, &Outcome::Completed { message: None })
-        .await
-        .unwrap();
+    commands::finish(
+        &pool,
+        plain,
+        owner,
+        1,
+        &Outcome::Completed { message: None },
+    )
+    .await
+    .unwrap();
     assert_eq!(
         commands::claim(&pool, owner, LEASE)
             .await
@@ -179,9 +185,15 @@ async fn exclusive_command_runs_alone(pool: PgPool) {
             .unwrap()
             .is_none()
     );
-    commands::finish(&pool, alone, owner, &Outcome::Completed { message: None })
-        .await
-        .unwrap();
+    commands::finish(
+        &pool,
+        alone,
+        owner,
+        1,
+        &Outcome::Completed { message: None },
+    )
+    .await
+    .unwrap();
     assert_eq!(
         commands::claim(&pool, owner, LEASE)
             .await
@@ -290,15 +302,30 @@ async fn expired_lease_is_retried_then_orphaned(pool: PgPool) {
     assert_eq!((recovered.requeued, recovered.orphaned), (1, 0));
     assert_eq!(status(&pool, id).await, Status::Queued);
     // The dead owner can no longer touch it.
-    assert!(!commands::heartbeat(&pool, id, owner, LEASE).await.unwrap());
     assert!(
-        !commands::finish(&pool, id, owner, &Outcome::Completed { message: None })
+        !commands::heartbeat(&pool, id, owner, 1, LEASE)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !commands::finish(&pool, id, owner, 1, &Outcome::Completed { message: None })
             .await
             .unwrap()
     );
 
     let second = commands::claim(&pool, owner, LEASE).await.unwrap().unwrap();
     assert_eq!(second.attempts, 2);
+    // The same owner claimed it again: its first run still can't touch it.
+    assert!(
+        !commands::heartbeat(&pool, id, owner, 1, LEASE)
+            .await
+            .unwrap()
+    );
+    assert!(
+        commands::heartbeat(&pool, id, owner, 2, LEASE)
+            .await
+            .unwrap()
+    );
     expire(&pool, id).await;
     let recovered = commands::recover_expired(&pool).await.unwrap();
     assert_eq!((recovered.requeued, recovered.orphaned), (0, 1));
@@ -316,11 +343,15 @@ async fn heartbeat_keeps_the_lease_and_only_for_its_owner(pool: PgPool) {
         .unwrap()
         .unwrap();
     assert!(
-        !commands::heartbeat(&pool, id, Uuid::new_v4(), LEASE)
+        !commands::heartbeat(&pool, id, Uuid::new_v4(), 1, LEASE)
             .await
             .unwrap()
     );
-    assert!(commands::heartbeat(&pool, id, owner, LEASE).await.unwrap());
+    assert!(
+        commands::heartbeat(&pool, id, owner, 1, LEASE)
+            .await
+            .unwrap()
+    );
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert_eq!(commands::recover_expired(&pool).await.unwrap().requeued, 0);
 }
@@ -349,7 +380,7 @@ async fn trim_removes_only_old_finished_commands(pool: PgPool) {
     let owner = Uuid::new_v4();
     let old = push(&pool, &new("Old", json!({}))).await;
     commands::claim(&pool, owner, LEASE).await.unwrap();
-    commands::finish(&pool, old, owner, &Outcome::Completed { message: None })
+    commands::finish(&pool, old, owner, 1, &Outcome::Completed { message: None })
         .await
         .unwrap();
     sqlx::query("UPDATE commands SET ended_at = now() - interval '2 days' WHERE id = $1")

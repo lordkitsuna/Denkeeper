@@ -401,6 +401,7 @@ async fn scheduled_tasks_run_once_per_interval(pool: PgPool) {
         &pool,
         command.id,
         owner,
+        command.attempts,
         &Outcome::Completed { message: None },
     )
     .await

@@ -5465,3 +5465,8 @@ security. Each fix is its own commit; what each settles:
   only when run for the whole library, as upstream's
   `UpdateScheduledTask` overrides say (refreshes with ids, a single
   import list's sync and manual backups don't).
+- **Command leases:** a run's heartbeats and its result count only
+  for its own attempt, so a command recovered and claimed again by the
+  same worker (after the database was away longer than a lease) can't
+  run twice with both runs believed; a run whose heartbeats have failed
+  for a whole lease stops.
