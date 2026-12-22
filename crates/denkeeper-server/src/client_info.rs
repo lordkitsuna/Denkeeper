@@ -51,6 +51,10 @@ pub struct ClientInfo {
     pub scheme: &'static str,
     /// Host the client asked for, if any.
     pub host: Option<String>,
+    /// The connection came from the Unix socket or a trusted proxy
+    /// (loopback or `trusted_networks`), so a proxy's sign-in ("External")
+    /// can be believed.
+    pub via_trusted_proxy: bool,
 }
 
 /// Proxies whose forwarded headers are believed.
@@ -96,6 +100,7 @@ pub fn resolve(peer: Option<Peer>, headers: &HeaderMap, trusted: &TrustedProxies
             ip: peer_ip,
             scheme: "http",
             host: host_header,
+            via_trusted_proxy: false,
         };
     }
 
@@ -121,7 +126,12 @@ pub fn resolve(peer: Option<Peer>, headers: &HeaderMap, trusted: &TrustedProxies
         .map(|host| (*host).to_owned())
         .or(host_header);
 
-    ClientInfo { ip, scheme, host }
+    ClientInfo {
+        ip,
+        scheme,
+        host,
+        via_trusted_proxy: true,
+    }
 }
 
 /// Middleware: adds [`ClientInfo`] to every request.
@@ -217,6 +227,7 @@ mod tests {
         assert_eq!(info.ip, Some(address("203.0.113.9")));
         assert_eq!(info.scheme, "http");
         assert_eq!(info.host.as_deref(), Some("real.example"));
+        assert!(!info.via_trusted_proxy);
     }
 
     #[test]
@@ -230,6 +241,7 @@ mod tests {
         assert_eq!(info.ip, Some(address("198.51.100.7")));
         assert_eq!(info.scheme, "https");
         assert_eq!(info.host.as_deref(), Some("tv.example"));
+        assert!(info.via_trusted_proxy);
     }
 
     #[test]
@@ -237,6 +249,7 @@ mod tests {
         let h = headers(&[("x-forwarded-for", "198.51.100.7")]);
         let info = resolve(Some(Peer::Unix), &h, &trusting(&[]));
         assert_eq!(info.ip, Some(address("198.51.100.7")));
+        assert!(info.via_trusted_proxy);
     }
 
     #[test]

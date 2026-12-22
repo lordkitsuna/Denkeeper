@@ -3240,3 +3240,6 @@ D180. The findings D179 left, fixed one commit each.
   `recycle_bin::recycle_file_to`: the importers (series, movies,
   music) get their record uncommitted, name the file, then commit or
   roll back.
+- `ClientInfo::via_trusted_proxy`: External sign-in counts only for
+  requests through the socket or a trusted proxy; `ui`'s
+  `local_addresses_and_external_sign_in_skip_the_form` checks both.

@@ -18,7 +18,6 @@ mod support;
 )]
 mod transmission_support;
 
-use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -100,11 +99,10 @@ async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> Rep
         }
         None => Body::empty(),
     };
+    // Through the Unix socket, as nginx sends it: the page test signs in
+    // with the External method, which only a trusted proxy's requests get.
     let mut request = request.body(body).unwrap();
-    let peer: SocketAddr = "203.0.113.7:50000".parse().unwrap();
-    request
-        .extensions_mut()
-        .insert(ConnectInfo(Peer::Tcp(peer)));
+    request.extensions_mut().insert(ConnectInfo(Peer::Unix));
     let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status();
     let bytes = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();

@@ -73,7 +73,9 @@ async fn viewer(
     client: Option<&ClientInfo>,
 ) -> Result<Option<(Viewer, Option<String>)>, denkeeper_db::sqlx::Error> {
     let settings = denkeeper_db::auth::auth_settings(&ui.pool).await?;
-    if settings.method == "external" {
+    // A proxy signs in only for requests it sent: anyone reaching the
+    // port directly signs in with the form.
+    if settings.method == "external" && client.is_some_and(|client| client.via_trusted_proxy) {
         return Ok(Some((anonymous(), None)));
     }
     if let Some(token) = cookie(headers, SESSION_COOKIE) {

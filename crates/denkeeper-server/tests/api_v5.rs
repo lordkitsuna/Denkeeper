@@ -5517,11 +5517,13 @@ async fn ui_page(
         }
         None => Body::empty(),
     };
-    let response = app
-        .clone()
-        .oneshot(request.body(body).unwrap())
-        .await
-        .unwrap();
+    // Through the Unix socket, as nginx sends it: the tests sign in with
+    // the External method, which only a trusted proxy's requests get.
+    let mut request = request.body(body).unwrap();
+    request.extensions_mut().insert(axum::extract::ConnectInfo(
+        denkeeper_server::client_info::Peer::Unix,
+    ));
+    let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status();
     let bytes = body::to_bytes(response.into_body(), 1 << 22).await.unwrap();
     (status, String::from_utf8(bytes.to_vec()).unwrap())

@@ -5523,3 +5523,9 @@ to be fixed too. Each is its own commit; what each settles:
   in place unrecorded, which a rescan adopts. Series, movies and music
   alike; the script import commits straight away, as its file is
   already placed.
+- **External sign-in only through a trusted proxy.** With the External
+  method every request used to count as signed in, so anyone reaching
+  the TCP port directly bypassed the proxy that signs in (upstream
+  does the same). Now only requests from the Unix socket or a trusted
+  proxy (loopback or `trusted_networks`; `ClientInfo::via_trusted_proxy`)
+  are; others get the sign-in form, as with Forms.

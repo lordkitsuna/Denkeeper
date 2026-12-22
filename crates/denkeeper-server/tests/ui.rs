@@ -434,10 +434,21 @@ async fn local_addresses_and_external_sign_in_skip_the_form(pool: PgPool) {
     denkeeper_db::auth::set_auth_settings(&pool, &settings)
         .await
         .unwrap();
+    let mut call = Call::get("/tv/series");
+    call.peer = "127.0.0.1:50000";
     assert_eq!(
-        send(&app, Call::get("/tv/series")).await.status,
-        StatusCode::OK
+        send(&app, call).await.status,
+        StatusCode::OK,
+        "the proxy (loopback here) signed in"
     );
+    let reply = send(&app, Call::get("/tv/series")).await;
+    assert_eq!(
+        reply.location.as_deref(),
+        Some("/tv/login?returnUrl=/series"),
+        "straight to the port, not through the proxy: the form"
+    );
+    let login = send(&app, Call::get("/tv/login")).await;
+    assert_eq!(login.status, StatusCode::OK, "no redirect loop");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

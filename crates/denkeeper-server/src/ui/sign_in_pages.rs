@@ -55,14 +55,16 @@ pub struct LoginQuery {
 }
 
 /// `GET /login`. Someone already signed in, or with nothing to sign in to
-/// (external method), goes straight on.
+/// (external method, through a trusted proxy), goes straight on.
 pub async fn show(
     State(ui): State<UiState>,
     Query(query): Query<LoginQuery>,
+    client: Option<Extension<ClientInfo>>,
     headers: HeaderMap,
 ) -> Response {
+    let trusted = client.is_some_and(|Extension(client)| client.via_trusted_proxy);
     let return_path = ui_access::safe_return_path(query.return_url.as_deref());
-    match already_in(&ui, &headers).await {
+    match already_in(&ui, &headers, trusted).await {
         Ok(true) => Redirect::to(&format!("{}{return_path}", ui.url_base)).into_response(),
         Ok(false) => page_frame::render(
             &LoginPage::new(&ui, return_path, Appearance::read(&ui.pool).await),
@@ -72,8 +74,13 @@ pub async fn show(
     }
 }
 
-async fn already_in(ui: &UiState, headers: &HeaderMap) -> Result<bool, denkeeper_db::sqlx::Error> {
-    if denkeeper_db::auth::auth_settings(&ui.pool).await?.method == "external" {
+async fn already_in(
+    ui: &UiState,
+    headers: &HeaderMap,
+    via_trusted_proxy: bool,
+) -> Result<bool, denkeeper_db::sqlx::Error> {
+    if via_trusted_proxy && denkeeper_db::auth::auth_settings(&ui.pool).await?.method == "external"
+    {
         return Ok(true);
     }
     let Some(token) = ui_access::cookie(headers, ui_access::SESSION_COOKIE) else {
