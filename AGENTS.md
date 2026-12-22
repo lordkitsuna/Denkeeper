@@ -320,7 +320,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
     `field_form.rs` (controls from API field lists and reading them back,
     shared by provider and condition forms), `system_pages.rs` (status,
-    tasks, log files), `calendar_page.rs` (the calendar's views; D117; movies, D175), `events_page.rs` (System > Events; D124),
+    tasks, log files), `calendar_page.rs` (the calendar's views; D117; movies, D175; albums, D177), `events_page.rs` (System > Events; D124),
     `tag_settings_page.rs` (Settings > Tags; D121), `auto_tag_pages.rs`
     (its Auto Tagging rules and their form; D123; the movies', D174;
     the music's, D177), `backup_page.rs` (System > Backup; D60),

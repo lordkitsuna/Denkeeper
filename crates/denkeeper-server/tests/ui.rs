@@ -130,6 +130,9 @@ fn app_with_all(
         "RefreshCollections",
         "RefreshArtist",
         "RefreshAlbum",
+        "AlbumSearch",
+        "MissingAlbumSearch",
+        "CutoffUnmetAlbumSearch",
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
     }
@@ -7794,6 +7797,56 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     );
     let page = signed_in(&app, "GET", "/music/album/a5?notice=added", &cookie, None).await;
     assert!(page.body.contains("Album added."), "{}", page.body);
+
+    // The calendar shows the album on its release day (D177).
+    let released = api_json(&app, "/api/v1/album?foreignAlbumId=a5").await[0]["releaseDate"]
+        .as_str()
+        .unwrap()[..10]
+        .to_owned();
+    let calendar = signed_in(
+        &app,
+        "GET",
+        &format!("/calendar?view=agenda&date={released}&unmonitored=true"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(calendar.status, StatusCode::OK, "{}", calendar.body);
+    assert!(
+        calendar
+            .body
+            .contains(r#"<a href="/music/album/a5">Fifth</a>"#)
+            && calendar
+                .body
+                .contains("/feed/v1/calendar/lidarr.ics?apikey="),
+        "{}",
+        calendar.body
+    );
+    let searched = signed_in(
+        &app,
+        "POST",
+        "/calendar/search",
+        &cookie,
+        Some(&format!("view=day&date={released}&unmonitored=true")),
+    )
+    .await;
+    assert!(
+        searched
+            .location
+            .as_deref()
+            .is_some_and(|to| to.ends_with("notice=searching")),
+        "{} {}",
+        searched.status,
+        searched.body
+    );
+    let album_id = api_json(&app, "/api/v1/album?foreignAlbumId=a5").await[0]["id"].clone();
+    let queued: Value = denkeeper_db::sqlx::query_scalar(
+        "SELECT body FROM commands WHERE name = 'AlbumSearch' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(queued["albumIds"], json!([album_id]));
 
     let deleted = signed_in(
         &app,

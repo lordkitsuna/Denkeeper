@@ -713,6 +713,7 @@ label.poster-card:has(.select-box:checked) { outline: 2px solid var(--accent); }
 .calendar-event.unaired, .legend-item.unaired { border-left-color: var(--accent); }
 .calendar-event.onAir, .legend-item.onAir { border-left-color: var(--accent-2); }
 .calendar-event.downloading, .legend-item.downloading { border-left-color: var(--statusDownloading); }
+.calendar-event.partial, .agenda-episode.partial, .legend-item.partial { border-left-color: var(--warningColor); }
 .calendar-event.unmonitored, .legend-item.unmonitored { background-image: var(--calendarColorImpairedDiagonalPattern); }
 .calendar-event.onAir, .legend-item.onAir,
 .calendar-event.missing, .legend-item.missing,

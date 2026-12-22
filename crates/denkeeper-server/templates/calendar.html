@@ -21,6 +21,7 @@
   <a class="tool-button{% if unmonitored %} filtered{% endif %}" href="{{ unmonitored_href }}">{% if unmonitored %}Hide Unmonitored{% else %}Show Unmonitored{% endif %}</a>
   <a class="tool-button" href="{{ feed }}" title="Copy this link into a calendar app">iCal feed</a>
   <a class="tool-button" href="{{ movie_feed }}" title="Copy this link into a calendar app">Movies iCal feed</a>
+  <a class="tool-button" href="{{ music_feed }}" title="Copy this link into a calendar app">Music iCal feed</a>
 </div>
 <div class="content">
   {% if let Some(notice) = notice %}
@@ -45,6 +46,12 @@
         <span class="event-line"><span class="muted">{{ movie.types }}</span></span>
       </a>
       {% endfor %}
+      {% for album in day.albums %}
+      <a class="calendar-event album {{ album.state }}" href="{{ album.href }}" title="{{ album.artist_name }}: {{ album.title }}">
+        <span class="event-series">{{ album.artist_name }}</span>
+        <span class="event-line">{{ album.title }}</span>
+      </a>
+      {% endfor %}
     </section>
     {% endfor %}
   </div>
@@ -53,7 +60,7 @@
     {% for day in days %}
     <section class="agenda-day{% if day.today %} today{% endif %}">
       <h2>{{ day.label }}</h2>
-      {% if day.episodes.is_empty() && day.movies.is_empty() %}
+      {% if day.episodes.is_empty() && day.movies.is_empty() && day.albums.is_empty() %}
       <p class="muted">Nothing airs.</p>
       {% else %}
       <ul>
@@ -73,6 +80,13 @@
           <span class="muted">{{ movie.types }}</span>
         </li>
         {% endfor %}
+        {% for album in day.albums %}
+        <li class="agenda-episode album {{ album.state }}">
+          <span class="agenda-time"></span>
+          <a href="{{ album.artist_href }}">{{ album.artist_name }}</a>
+          <a href="{{ album.href }}">{{ album.title }}</a>
+        </li>
+        {% endfor %}
       </ul>
       {% endif %}
     </section>
@@ -87,6 +101,7 @@
     <span class="legend-item onAir">On Air</span>
     <span class="legend-item missing">Missing</span>
     <span class="legend-item downloading">Downloading</span>
+    <span class="legend-item partial">Partial</span>
     <span class="legend-item downloaded">Downloaded</span>
     <span class="legend-mark premiere">Premiere</span>
     <span class="legend-mark finale">Finale</span>

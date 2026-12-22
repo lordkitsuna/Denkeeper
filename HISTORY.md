@@ -3027,3 +3027,12 @@ D177. `music_pages.rs`: `album_rows` from `/api/v1/album/lookup`,
 the albums section of `add_artist.html`. `album_artist_failures` lets the
 library's artist send its own path. Test: ui
 `an_artist_is_looked_up_and_added_through_the_music_pages` (the album part).
+
+## 2026-12-22: 19i11a, albums on the Calendar
+D177. `calendar_page.rs`: `place_albums` over `/api/v1/calendar` with
+the artist and `/api/v1/queue/details`, `album_status` (Lidarr's
+`getStatusStyle`), the missing albums' `AlbumSearch`, the music feed's
+link; `calendar.html` draws them in the grid and the agenda; a
+`partial` colour. Tests: unit `album_statuses_follow_lidarr`, ui
+`an_artist_is_looked_up_and_added_through_the_music_pages` (the
+calendar part).

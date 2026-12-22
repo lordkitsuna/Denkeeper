@@ -5206,4 +5206,14 @@ owner's choices:
   Lidarr's add album modal adds one: monitored or not, searched or not,
   to the library's artist, or with a new artist's choices (its albums
   monitored "None" by default, so only this one is).
+- **Albums on the Calendar (19i11a):** each album shows on its
+  release day, as MusicBrainz gives it (a day, as the movies' dates),
+  with Lidarr's `getStatusStyle`: all tracks downloaded, some partial
+  (the warning colour; Lidarr gives it no style), then downloading,
+  unmonitored (the album or its artist), missing once released, else
+  unreleased (drawn as unaired). Search for Missing adds an
+  `AlbumSearch` for the albums in range released without every track
+  and not downloading, monitored or not, as Lidarr's
+  `createMissingAlbumIdsSelector`. A Music iCal feed button beside the
+  others.
 

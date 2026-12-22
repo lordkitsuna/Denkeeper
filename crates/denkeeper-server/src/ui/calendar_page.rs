@@ -193,6 +193,8 @@ struct CalendarPage {
     feed: String,
     /// The movies' feed (D154).
     movie_feed: String,
+    /// The music's feed (D177).
+    music_feed: String,
 }
 
 struct ViewLink {
@@ -210,6 +212,16 @@ struct CalendarDay {
     outside: bool,
     episodes: Vec<CalendarEpisode>,
     movies: Vec<CalendarMovie>,
+    albums: Vec<CalendarAlbum>,
+}
+
+/// An album on its release day (Lidarr's `CalendarEvent`).
+struct CalendarAlbum {
+    artist_name: String,
+    artist_href: String,
+    title: String,
+    href: String,
+    state: &'static str,
 }
 
 /// A movie on a day one of its releases falls (Radarr's `CalendarEvent`).
@@ -255,6 +267,8 @@ struct Loaded {
     /// Movies in range Radarr's search would want: monitored, available,
     /// no file, not downloading.
     missing_movies: Vec<i64>,
+    /// Albums in range released without every track, not downloading.
+    missing_albums: Vec<i64>,
 }
 
 /// Radarr's `getStatusStyle` in the page's classes: queue is downloading,
@@ -352,6 +366,7 @@ async fn load(
                 outside: month.is_some_and(|month| day.month() != month),
                 episodes: Vec::new(),
                 movies: Vec::new(),
+                albums: Vec::new(),
             }
         })
         .collect();
@@ -435,10 +450,12 @@ async fn load(
         });
     }
     let missing_movies = place_movies(ui, &mut days, start, end, unmonitored).await?;
+    let missing_albums = place_albums(ui, &mut days, start, end, unmonitored).await?;
     Ok(Loaded {
         days,
         missing,
         missing_movies,
+        missing_albums,
     })
 }
 
@@ -517,6 +534,97 @@ async fn place_movies(
     Ok(missing)
 }
 
+/// Lidarr's `getStatusStyle`: every track there is downloaded, some
+/// partial, then downloading, unmonitored (the album or its artist),
+/// missing once released, else unreleased (shown as unaired).
+fn album_status(percent: f64, downloading: bool, monitored: bool, released: bool) -> &'static str {
+    if percent >= 100.0 {
+        "downloaded"
+    } else if percent > 0.0 {
+        "partial"
+    } else if downloading {
+        "downloading"
+    } else if !monitored {
+        "unmonitored"
+    } else if released {
+        "missing"
+    } else {
+        "unaired"
+    }
+}
+
+/// Lidarr's calendar: each album on its release day (the date as
+/// MusicBrainz gives it). The missing ones, as Lidarr's
+/// `createMissingAlbumIdsSelector`: not every track there, released,
+/// not downloading.
+async fn place_albums(
+    ui: &UiState,
+    days: &mut [CalendarDay],
+    start: NaiveDate,
+    end: NaiveDate,
+    unmonitored: bool,
+) -> Result<Vec<i64>, String> {
+    let path = format!(
+        "/api/v1/calendar?start={}&end={}&unmonitored={unmonitored}&includeArtist=true",
+        start.format("%Y-%m-%d"),
+        (end + TimeDelta::days(1)).format("%Y-%m-%d"),
+    );
+    let albums: Vec<Value> = ui.api().get(&path).await.map_err(|e| e.summary())?;
+    if albums.is_empty() {
+        return Ok(Vec::new());
+    }
+    let queue: Vec<Value> = ui
+        .api()
+        .get("/api/v1/queue/details")
+        .await
+        .map_err(|e| e.summary())?;
+    let downloading: HashSet<i64> = queue
+        .iter()
+        .filter_map(|item| item["albumId"].as_i64())
+        .collect();
+    let today = Utc::now().date_naive();
+    let mut missing = Vec::new();
+    for album in &albums {
+        let Some(day) = album["releaseDate"]
+            .as_str()
+            .and_then(|text| text.get(..10))
+            .and_then(|text| parse_day(Some(text)))
+        else {
+            continue;
+        };
+        let Ok(offset) = usize::try_from((day - start).num_days()) else {
+            continue;
+        };
+        let Some(shown) = days.get_mut(offset) else {
+            continue;
+        };
+        let id = album["id"].as_i64().unwrap_or_default();
+        let percent = album["statistics"]["percentOfTracks"]
+            .as_f64()
+            .unwrap_or(0.0);
+        let is_downloading = downloading.contains(&id);
+        // Released at midnight UTC, as stored.
+        let released = day <= today;
+        if percent < 100.0 && released && !is_downloading {
+            missing.push(id);
+        }
+        let artist = &album["artist"];
+        let monitored = album["monitored"] == true && artist["monitored"] == true;
+        shown.albums.push(CalendarAlbum {
+            artist_name: text(&artist["artistName"]),
+            artist_href: format!("{}/music/{}", ui.url_base, text(&artist["foreignArtistId"])),
+            title: text(&album["title"]),
+            href: format!(
+                "{}/music/album/{}",
+                ui.url_base,
+                text(&album["foreignAlbumId"])
+            ),
+            state: album_status(percent, is_downloading, monitored, released),
+        });
+    }
+    Ok(missing)
+}
+
 /// `GET /calendar`.
 pub async fn calendar(
     State(ui): State<UiState>,
@@ -539,7 +647,9 @@ pub async fn calendar(
     };
     let mut days = loaded.days;
     if view == CalendarView::Agenda {
-        days.retain(|day| !day.episodes.is_empty() || !day.movies.is_empty());
+        days.retain(|day| {
+            !day.episodes.is_empty() || !day.movies.is_empty() || !day.albums.is_empty()
+        });
     }
     let here = format!("{}/calendar", ui.url_base);
     let link = |view: CalendarView, day: NaiveDate, unmonitored: bool| {
@@ -562,6 +672,11 @@ pub async fn calendar(
         ),
         movie_feed: format!(
             "{}/feed/v3/calendar/radarr.ics?apikey={}",
+            ui.url_base,
+            ui.api().api_key().expose()
+        ),
+        music_feed: format!(
+            "{}/feed/v1/calendar/lidarr.ics?apikey={}",
             ui.url_base,
             ui.api().api_key().expose()
         ),
@@ -591,9 +706,9 @@ pub async fn calendar(
         days,
         view: view.key(),
         date: date.format("%Y-%m-%d").to_string(),
-        missing: loaded.missing.len() + loaded.missing_movies.len(),
+        missing: loaded.missing.len() + loaded.missing_movies.len() + loaded.missing_albums.len(),
         notice: match query.notice.as_deref() {
-            Some("searching") => Some("Search for missing episodes and movies queued."),
+            Some("searching") => Some("Search for missing episodes, movies and albums queued."),
             Some("nothingMissing") => Some("Nothing missing in this range."),
             _ => None,
         },
@@ -627,7 +742,8 @@ fn options_cookie(ui: &UiState, client: &ClientInfo, options: &str) -> String {
 
 /// `POST /calendar/search`: upstream's Search for Missing over the page's
 /// range: an `EpisodeSearch` for episodes aired without a file and not
-/// downloading, and Radarr's `MoviesSearch` for the missing movies.
+/// downloading, Radarr's `MoviesSearch` for the missing movies and
+/// Lidarr's `AlbumSearch` for the missing albums.
 pub async fn search_missing(
     State(ui): State<UiState>,
     Extension(client): Extension<ClientInfo>,
@@ -653,7 +769,10 @@ pub async fn search_missing(
         ))
         .into_response()
     };
-    if loaded.missing.is_empty() && loaded.missing_movies.is_empty() {
+    if loaded.missing.is_empty()
+        && loaded.missing_movies.is_empty()
+        && loaded.missing_albums.is_empty()
+    {
         return back("nothingMissing");
     }
     let mut commands = Vec::new();
@@ -667,6 +786,12 @@ pub async fn search_missing(
         commands.push((
             "/api/v3/command",
             json!({"name": "MoviesSearch", "movieIds": loaded.missing_movies}),
+        ));
+    }
+    if !loaded.missing_albums.is_empty() {
+        commands.push((
+            "/api/v1/command",
+            json!({"name": "AlbumSearch", "albumIds": loaded.missing_albums}),
         ));
     }
     for (path, command) in commands {
@@ -736,5 +861,15 @@ mod tests {
         assert_eq!(status(false, false, true, day_over, now), "missing");
         let today = Airing::Day { passed: false };
         assert_eq!(status(false, false, true, today, now), "unaired");
+    }
+
+    #[test]
+    fn album_statuses_follow_lidarr() {
+        assert_eq!(album_status(100.0, true, false, false), "downloaded");
+        assert_eq!(album_status(50.0, true, false, true), "partial");
+        assert_eq!(album_status(0.0, true, false, true), "downloading");
+        assert_eq!(album_status(0.0, false, false, true), "unmonitored");
+        assert_eq!(album_status(0.0, false, true, true), "missing");
+        assert_eq!(album_status(0.0, false, true, false), "unaired");
     }
 }
