@@ -377,21 +377,42 @@ pub async fn rename_series_files(
 }
 
 /// Moves a file within the series folder, its folders made as needed;
-/// refuses to replace another file (a change of letter case only is
-/// allowed: it's the same file).
+/// refuses to replace another file. A destination that is the same file
+/// (a change of letter case on a case-insensitive filesystem) is renamed
+/// to; that is told by the file itself, not by the names, which on a
+/// case-sensitive filesystem may be two files (D181). The new name is
+/// taken by a hard link, which fails rather than replace a file that
+/// appears in the meantime, where the filesystem has them.
 pub(crate) fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
     crate::dry_run::writes_allowed()?;
-    let same_file = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
-    if to.exists() && !same_file {
-        return Err(std::io::Error::new(
+    let already = || {
+        std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
             "there is already a file at the destination",
-        ));
+        )
+    };
+    let same_file = match (std::fs::metadata(from), std::fs::metadata(to)) {
+        (Ok(from), Ok(to)) => from.dev() == to.dev() && from.ino() == to.ino(),
+        _ => false,
+    };
+    if same_file {
+        return std::fs::rename(from, to);
+    }
+    if to.symlink_metadata().is_ok() {
+        return Err(already());
     }
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::rename(from, to)
+    match std::fs::hard_link(from, to) {
+        Ok(()) => std::fs::remove_file(from).inspect_err(|_| {
+            let _ = std::fs::remove_file(to);
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(already()),
+        // No hard links here (another filesystem, some network shares).
+        Err(_) => std::fs::rename(from, to),
+    }
 }
 
 /// Upstream's `RemoveEmptySubfolders`: folders under `root` left empty.
@@ -499,4 +520,30 @@ async fn notify(
     notice.files = files;
     notice_builder::queue(&mut transaction, &notice).await?;
     transaction.commit().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rename_never_replaces_another_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let from = folder.path().join("show.s01e01.mkv");
+        let other = folder.path().join("Show.S01E01.mkv");
+        std::fs::write(&from, b"renamed").unwrap();
+        std::fs::write(&other, b"another file").unwrap();
+        let refused = move_file(&from, &other).unwrap_err();
+        assert_eq!(
+            refused.kind(),
+            std::io::ErrorKind::AlreadyExists,
+            "names differing only in case are two files here"
+        );
+        assert_eq!(std::fs::read(&other).unwrap(), b"another file");
+
+        let to = folder.path().join("Season 1/Show - S01E01.mkv");
+        move_file(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"renamed");
+        assert!(!from.exists());
+    }
 }

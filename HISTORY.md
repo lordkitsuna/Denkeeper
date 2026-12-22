@@ -3277,3 +3277,4 @@ D180. The findings D179 left, fixed one commit each.
 - `track_retag::rewrite_file` writes a copy and renames it over; `audio_tag_write::probed` reads the kind by content.
 - `ImportListError: From<reqwest::Error>` with `without_url`.
 - `media_files::list_downloaded_video_files` and `list_downloaded_audio_files` for the automatic imports.
+- `rename::move_file` by device and inode, through a hard link; `transfer::copy_checked`.

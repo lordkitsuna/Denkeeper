@@ -5685,3 +5685,12 @@ by performance, after D179 and D180. What it found and what changed:
   it points at, a config file say, into the library. The automatic
   imports of all three libraries list downloads without links; library
   scans and manual imports, which the user points, still follow them.
+- **Renames tell a file by itself, and copies are checked.** A rename
+  counted a destination differing only in letter case as the same file
+  and renamed over it, which on a case-sensitive filesystem is another
+  file; it compares device and inode now, and takes the new name with a
+  hard link (falling back to a rename where there are none), which fails
+  rather than replace a file appearing meanwhile. An import's copy
+  (across filesystems, or with hardlinks off) is flushed and its size
+  checked against the source before a move deletes the source, as
+  upstream verifies its transfers.

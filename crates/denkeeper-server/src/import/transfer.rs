@@ -49,9 +49,32 @@ pub fn place(source: &Path, destination: &Path, mode: Mode) -> io::Result<PathBu
         if mode == Mode::Move && fs::hard_link(source, &temporary).is_ok() {
             return Ok(temporary);
         }
-        fs::copy(source, &temporary)?;
+        copy_checked(source, &temporary)?;
     }
     Ok(temporary)
+}
+
+/// A copy flushed to disk and of the source's size, as upstream checks
+/// its transfers, before anything may count on it (a move then deletes
+/// the source). A short copy is removed.
+fn copy_checked(source: &Path, copy: &Path) -> io::Result<()> {
+    let copied = fs::copy(source, copy)?;
+    let checked = fs::File::open(copy)
+        .and_then(|file| file.sync_all())
+        .and_then(|()| fs::metadata(source))
+        .and_then(|source| {
+            if source.len() == copied && fs::metadata(copy)?.len() == copied {
+                Ok(())
+            } else {
+                Err(io::Error::other(
+                    "the copy's size differs from the source's",
+                ))
+            }
+        });
+    if checked.is_err() {
+        let _ = fs::remove_file(copy);
+    }
+    checked
 }
 
 /// After the import is recorded: the file takes its name (replacing a file
@@ -149,6 +172,16 @@ pub fn abandon(temporary: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_is_checked() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("a.mkv");
+        fs::write(&source, b"video").unwrap();
+        let copy = folder.path().join("b.mkv");
+        copy_checked(&source, &copy).unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), b"video");
+    }
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
 
