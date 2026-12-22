@@ -95,6 +95,28 @@ const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/v1/artist/editor"),
     ("delete", "/api/v1/artist/editor"),
     ("post", "/api/v1/albumstudio"),
+    ("get", "/api/v1/log"),
+    ("get", "/api/v1/log/file"),
+    ("get", "/api/v1/log/file/{filename}"),
+    ("get", "/api/v1/system/backup"),
+    ("delete", "/api/v1/system/backup/{id}"),
+    ("post", "/api/v1/system/backup/restore/{id}"),
+    ("post", "/api/v1/system/backup/restore/upload"),
+    ("post", "/api/v1/system/restart"),
+    ("post", "/api/v1/system/shutdown"),
+    ("get", "/api/v1/system/task"),
+    ("get", "/api/v1/system/task/{id}"),
+    ("get", "/api/v1/diskspace"),
+    ("get", "/api/v1/filesystem"),
+    ("get", "/api/v1/filesystem/type"),
+    ("get", "/api/v1/filesystem/mediafiles"),
+    ("get", "/api/v1/customfilter"),
+    ("post", "/api/v1/customfilter"),
+    ("get", "/api/v1/customfilter/{id}"),
+    ("put", "/api/v1/customfilter/{id}"),
+    ("delete", "/api/v1/customfilter/{id}"),
+    ("get", "/api/v1/language"),
+    ("get", "/api/v1/language/{id}"),
     ("get", "/api/v1/config/naming"),
     ("get", "/api/v1/config/naming/{id}"),
     ("put", "/api/v1/config/naming/{id}"),
@@ -4846,6 +4868,139 @@ async fn the_music_calendar_is_lidarrs(pool: PgPool) {
         "{feed}"
     );
     assert!(!feed.contains("STATUS:"), "{feed}");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn lidarrs_system_routes_read_the_shared_state(pool: PgPool) {
+    let spec = Spec::load();
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap().to_owned();
+    denkeeper_db::client_settings::save_general_settings(
+        &pool,
+        &json!({"backupFolder": root, "backupInterval": 7, "backupRetention": 28}),
+    )
+    .await
+    .unwrap();
+    std::fs::create_dir_all(format!("{root}/manual")).unwrap();
+    let manual = "sonarr_backup_v5.0.0.0_2026.12.14_02.30.00.zip";
+    std::fs::write(format!("{root}/manual/{manual}"), b"zip!").unwrap();
+    let app = app(pool.clone());
+    sqlx::query(
+        "INSERT INTO logs.events (time, level, logger, message)
+         VALUES (now(), 'warn', 'denkeeper_server::search', 'indexer slow')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let log = send(&app, "GET", "/api/v1/log?page=1&pageSize=5", None).await;
+    spec.check("get", "/api/v1/log", log.status, &log.body);
+    assert_eq!(log.body["records"][0]["message"], "indexer slow");
+    let files = send(&app, "GET", "/api/v1/log/file", None).await;
+    spec.check("get", "/api/v1/log/file", files.status, &files.body);
+    let backups = send(&app, "GET", "/api/v1/system/backup", None).await;
+    spec.check(
+        "get",
+        "/api/v1/system/backup",
+        backups.status,
+        &backups.body,
+    );
+    assert_eq!(backups.body[0]["name"], manual);
+    let id = backups.body[0]["id"].as_i64().unwrap();
+    let deleted = send(&app, "DELETE", &format!("/api/v1/system/backup/{id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK, "Lidarr's 200");
+    assert!(!std::path::Path::new(&format!("{root}/manual/{manual}")).exists());
+
+    denkeeper_db::commands::ensure_scheduled_task(&pool, "RssSync", 15)
+        .await
+        .unwrap();
+    let tasks = send(&app, "GET", "/api/v1/system/task", None).await;
+    spec.check("get", "/api/v1/system/task", tasks.status, &tasks.body);
+    assert_eq!(tasks.body[0]["lastExecution"], "0001-01-01T00:00:00Z");
+    let first = tasks.body[0]["id"].as_i64().unwrap();
+    let task = send(&app, "GET", &format!("/api/v1/system/task/{first}"), None).await;
+    spec.check("get", "/api/v1/system/task/{id}", task.status, &task.body);
+    let restart = send(&app, "POST", "/api/v1/system/restart", None).await;
+    // Lidarr's spec documents no body; its controller sends this.
+    assert_eq!(restart.status, StatusCode::OK);
+    assert_eq!(restart.body, json!({"restarting": true}));
+
+    // The file system; media files are audio files.
+    let music = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(music.path().join("Album")).unwrap();
+    std::fs::write(music.path().join("Album/01 One.flac"), b"flac").unwrap();
+    std::fs::write(music.path().join("Album/clip.mkv"), b"mkv").unwrap();
+    let path = music.path().to_str().unwrap();
+    let listed = send(
+        &app,
+        "GET",
+        &format!("/api/v1/filesystem?path={path}/"),
+        None,
+    )
+    .await;
+    // Lidarr's spec documents no body; its controller sends the listing.
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(listed.body["directories"][0]["name"], "Album");
+    let media = send(
+        &app,
+        "GET",
+        &format!("/api/v1/filesystem/mediafiles?path={path}"),
+        None,
+    )
+    .await;
+    assert_eq!(media.status, StatusCode::OK);
+    assert_eq!(
+        media.body,
+        json!([{"path": format!("{path}/Album/01 One.flac"), "name": "01 One.flac"}])
+    );
+    let kind = send(
+        &app,
+        "GET",
+        &format!("/api/v1/filesystem/type?path={path}"),
+        None,
+    )
+    .await;
+    assert_eq!(kind.body["type"], "folder");
+    let space = send(&app, "GET", "/api/v1/diskspace", None).await;
+    spec.check("get", "/api/v1/diskspace", space.status, &space.body);
+
+    // Custom filters are the shared ones, located under v1.
+    let made = send(
+        &app,
+        "POST",
+        "/api/v1/customfilter",
+        Some(json!({"type": "artistIndex", "label": "Loud", "filters": []})),
+    )
+    .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let id = made.body["id"].as_i64().unwrap();
+    assert_eq!(
+        made.location.as_deref(),
+        Some(format!("/api/v1/customfilter/{id}").as_str())
+    );
+    let listed = send(&app, "GET", "/api/v1/customfilter", None).await;
+    spec.check("get", "/api/v1/customfilter", listed.status, &listed.body);
+    let gone = send(&app, "DELETE", &format!("/api/v1/customfilter/{id}"), None).await;
+    assert_eq!(gone.status, StatusCode::OK);
+
+    // Lidarr's own short list of languages, by name.
+    let languages = send(&app, "GET", "/api/v1/language", None).await;
+    spec.check("get", "/api/v1/language", languages.status, &languages.body);
+    let names: Vec<&str> = languages
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|language| language["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 34);
+    assert_eq!(&names[..3], ["Any", "Arabic", "Bulgarian"]);
+    let one = send(&app, "GET", "/api/v1/language/30", None).await;
+    spec.check("get", "/api/v1/language/{id}", one.status, &one.body);
+    assert_eq!(one.body["name"], "Portuguese (Brazil)");
+    assert_eq!(
+        send(&app, "GET", "/api/v1/language/99", None).await.status,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

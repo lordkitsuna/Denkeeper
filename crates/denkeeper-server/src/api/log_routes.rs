@@ -81,6 +81,11 @@ pub async fn list_v3(State(api): State<ApiState>) -> Result<Json<Vec<LogFileReso
     log_files(&api, "v3").await
 }
 
+/// Lidarr's `GET /api/v1/log/file`, as [`list_v3`] (D177).
+pub async fn list_v1(State(api): State<ApiState>) -> Result<Json<Vec<LogFileResource>>, ApiError> {
+    log_files(&api, "v1").await
+}
+
 async fn log_files(api: &ApiState, version: &str) -> Result<Json<Vec<LogFileResource>>, ApiError> {
     let Some(files) = &api.log_files else {
         return Ok(Json(Vec::new()));

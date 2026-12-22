@@ -15,6 +15,7 @@ use denkeeper_api::{
 };
 use denkeeper_db::library;
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
@@ -225,6 +226,34 @@ pub async fn entity_type(Query(query): Query<PathQuery>) -> Json<FileSystemTypeR
             FileSystemEntityType::Folder
         },
     })
+}
+
+/// Lidarr's `GET /api/v1/filesystem/mediafiles`: the audio files under
+/// a folder, at any depth, as `{path, name}` (D177); none when it isn't
+/// a folder. The disk scan's skipped folders and files are left out
+/// here too.
+pub async fn audio_files(Query(query): Query<PathQuery>) -> Result<Json<Value>, ApiError> {
+    let files = tokio::task::spawn_blocking(move || {
+        if !disk::folder_exists(&query.path) {
+            return Vec::new();
+        }
+        media_files::list_audio_files(FsPath::new(&query.path))
+            .unwrap_or_else(|error| {
+                tracing::warn!(path = %query.path, %error, "folder unreadable");
+                Vec::new()
+            })
+            .into_iter()
+            .map(|file| {
+                json!({
+                    "path": file.path.to_string_lossy(),
+                    "name": file.path.file_name().map(|name| name.to_string_lossy().into_owned()),
+                })
+            })
+            .collect()
+    })
+    .await
+    .map_err(|error| ApiError::Internal(format!("media file task failed: {error}")))?;
+    Ok(Json(Value::Array(files)))
 }
 
 /// The video files under a folder, at any depth; none when it isn't a

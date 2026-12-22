@@ -129,6 +129,75 @@ fn lidarr_router() -> Router<ApiState> {
             "/api/v1/artist/editor",
             routing::put(artist_editor_routes::update).delete(artist_editor_routes::delete),
         )
+        // One Denkeeper: Lidarr's system routes read the shared state
+        // through the shows' and movies' handlers (D169, D177).
+        .route("/api/v1/log", routing::get(log_routes::events))
+        .route("/api/v1/log/file", routing::get(log_routes::list_v1))
+        .route(
+            "/api/v1/log/file/{filename}",
+            routing::get(log_routes::file),
+        )
+        .route("/api/v1/system/backup", routing::get(backup_routes::list))
+        .route(
+            "/api/v1/system/backup/{id}",
+            routing::delete(backup_routes::delete_v3),
+        )
+        .route(
+            "/api/v1/system/backup/restore/{id}",
+            routing::post(backup_routes::restore),
+        )
+        .route(
+            "/api/v1/system/backup/restore/upload",
+            routing::post(backup_routes::restore_upload)
+                .layer(axum::extract::DefaultBodyLimit::max(5_000_000_000)),
+        )
+        .route(
+            "/api/v1/system/restart",
+            routing::post(system_routes::restart),
+        )
+        .route(
+            "/api/v1/system/shutdown",
+            routing::post(system_routes::shutdown),
+        )
+        .route("/api/v1/system/task", routing::get(system_routes::tasks_v3))
+        .route(
+            "/api/v1/system/task/{id}",
+            routing::get(system_routes::task_v3),
+        )
+        .route(
+            "/api/v1/diskspace",
+            routing::get(filesystem_routes::disk_space),
+        )
+        .route(
+            "/api/v1/filesystem",
+            routing::get(filesystem_routes::contents),
+        )
+        .route(
+            "/api/v1/filesystem/type",
+            routing::get(filesystem_routes::entity_type),
+        )
+        .route(
+            "/api/v1/filesystem/mediafiles",
+            routing::get(filesystem_routes::audio_files),
+        )
+        .route(
+            "/api/v1/customfilter",
+            routing::get(custom_filter_routes::list).post(custom_filter_routes::create_v1),
+        )
+        .route(
+            "/api/v1/customfilter/{id}",
+            routing::get(custom_filter_routes::get)
+                .put(custom_filter_routes::update)
+                .delete(custom_filter_routes::delete_v3),
+        )
+        .route(
+            "/api/v1/language",
+            routing::get(language_routes::list_music),
+        )
+        .route(
+            "/api/v1/language/{id}",
+            routing::get(language_routes::get_music),
+        )
         .route(
             "/api/v1/calendar",
             routing::get(music_calendar_routes::list),

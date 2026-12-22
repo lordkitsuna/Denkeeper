@@ -5058,4 +5058,16 @@ owner's choices:
   names a new artist's folder, a found artist's `folder` in lookups and
   searches, and the folder the root folder check compares; they used
   Lidarr's default `{Artist Name}` whatever the settings said.
+- **Lidarr's system routes (19i4)**: as Radarr's (D169, D170): the
+  database log and log files (`contentsUrl` under `/api/v1`), backups,
+  restart, shutdown, the one scheduler's tasks, disk space, the file
+  system and the shared custom filters (located under `/api/v1`)
+  through the same handlers. `filesystem/mediafiles` lists audio files
+  as `{path, name}`, as Lidarr's (the disk scan's skipped folders and
+  files left out; Lidarr lists them). Languages are Lidarr's own short
+  list (`Language.All`, Sonarr v3's 34) by name; an unknown id is a 404
+  (Lidarr fails). Lidarr's spec documents no body for restart,
+  shutdown and the file system listing; its controllers send one, and
+  so does Denkeeper. `/api/v1/update`, `/system/routes` and
+  `/localization` wait, as v5's and v3's do.
 

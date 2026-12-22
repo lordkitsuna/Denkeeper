@@ -2919,3 +2919,10 @@ from the naming settings; `ArtistContext` carries them for
 `lookup_resource`. Test: api_v1 `artists_are_moved_and_edited_in_bulk`
 sets `{Artist.Name}` and checks the lookup, the add and the editor's
 move.
+
+## 2026-12-22: 19i4, Lidarr's system routes
+D177. `/api/v1/log`, `/log/file`, `/system/backup` and restore,
+`/system/restart`, `/system/shutdown`, `/system/task`, `/diskspace`,
+`/filesystem` (with `filesystem_routes::audio_files`), `/customfilter`
+(`create_v1`), `/language` (`language_routes::list_music`,
+`get_music`). Test: api_v1 `lidarrs_system_routes_read_the_shared_state`.
