@@ -14,7 +14,7 @@ use denkeeper_db::music;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_profiles::Library;
 use denkeeper_server::lidarr_import::lidarr_run::run_lidarr_import;
-use denkeeper_server::lidarr_import::test_fixture::{LIBRARY_ROWS, lidarr_database};
+use denkeeper_server::lidarr_import::test_fixture::{LIBRARY_ROWS, PROVIDER_ROWS, lidarr_database};
 use music_brainz::FakeMusicBrainz;
 use serde_json::json;
 use sqlx::PgPool;
@@ -426,4 +426,172 @@ async fn lidarrs_artists_come_with_their_albums_and_files(pool: PgPool) {
             .len(),
         2
     );
+}
+
+/// Lidarr's providers come into the music's: a client, the indexer
+/// using it (and named by a release profile, now enabled for it), a
+/// connection with its events, an import list with its profiles, Kodi's
+/// settings, an auto tagging rule with its ids mapped. What Denkeeper
+/// lacks or can't use is skipped; a second run adds nothing.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn lidarrs_providers_come_into_the_music(pool: PgPool) {
+    use denkeeper_server::sonarr_import::import_plan::Action;
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = lidarr_database(folder.path(), PROVIDER_ROWS) else {
+        return;
+    };
+    let report = run_lidarr_import(&pool, None, &path, "sqlite3", false)
+        .await
+        .unwrap();
+    assert_eq!(
+        report.log.as_ref().unwrap().failures,
+        0,
+        "{}",
+        report.text()
+    );
+    let actions = |items: &[denkeeper_server::sonarr_import::import_plan::PlanItem]| {
+        items.iter().map(|item| item.action).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        actions(&report.plan.indexers),
+        [Action::Create, Action::Skip]
+    );
+    assert_eq!(actions(&report.plan.remote_path_mappings), [Action::Skip]);
+    assert_eq!(
+        actions(&report.plan.import_lists),
+        [Action::Create, Action::Skip]
+    );
+    assert_eq!(
+        actions(&report.plan.auto_tags),
+        [Action::Create, Action::Skip]
+    );
+    assert_eq!(report.plan.metadata[1].action, Action::Skip);
+
+    let loud = denkeeper_db::library::tags(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|tag| tag.label == "loud")
+        .unwrap()
+        .id;
+    let clients = denkeeper_db::downloads::download_clients(&pool, Library::Music)
+        .await
+        .unwrap();
+    assert_eq!(clients.len(), 1);
+    assert_eq!(clients[0].definition.settings["musicCategory"], "lidarr");
+    let indexers = denkeeper_db::indexers::indexers(&pool, Library::Music)
+        .await
+        .unwrap();
+    assert_eq!(indexers.len(), 1);
+    let geek = &indexers[0];
+    assert_eq!(
+        (
+            geek.definition.name.as_str(),
+            geek.definition.download_client_id,
+            geek.definition.tags.as_slice(),
+            geek.definition.priority
+        ),
+        ("NZBgeek", Some(clients[0].id), [loud].as_slice(), 20)
+    );
+    let releases = music::music_release_profiles(&pool).await.unwrap();
+    let web = releases
+        .iter()
+        .find(|profile| profile.required == ["WEB"])
+        .unwrap();
+    assert!(web.enabled, "its indexer came");
+    assert_eq!(web.indexer_id, geek.id);
+
+    let connections = denkeeper_db::connections::connections(&pool, Library::Music)
+        .await
+        .unwrap();
+    assert_eq!(connections.len(), 1);
+    let mut events = connections[0].definition.events.clone();
+    events.sort();
+    assert_eq!(events, ["ArtistAdd", "Grab", "ReleaseImport"]);
+
+    let lists = music::music_import_lists(&pool).await.unwrap();
+    assert_eq!(lists.len(), 1);
+    let list = &lists[0].definition;
+    let lossless = music::music_quality_profiles(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|profile| profile.name == "Lossless")
+        .unwrap()
+        .id;
+    let albums_only = music::music_metadata_profiles(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|profile| profile.name == "Albums only")
+        .unwrap()
+        .id;
+    assert_eq!(
+        (
+            list.name.as_str(),
+            list.should_monitor.as_str(),
+            list.should_monitor_existing,
+            list.should_search,
+            list.enable_automatic_add,
+            list.root_folder_path.as_str(),
+            list.monitor_new_items.as_str(),
+            list.quality_profile_id,
+            list.metadata_profile_id,
+            list.tags.as_slice(),
+        ),
+        (
+            "Series list",
+            "specificAlbum",
+            true,
+            false,
+            true,
+            "/music",
+            "new",
+            lossless,
+            albums_only,
+            [loud].as_slice()
+        )
+    );
+
+    let consumers = denkeeper_db::metadata::metadata_consumers(&pool, Library::Music)
+        .await
+        .unwrap();
+    let kodi = consumers
+        .iter()
+        .find(|row| row.definition.implementation == "XbmcMetadata")
+        .unwrap();
+    assert!(kodi.definition.enable);
+    assert_eq!(kodi.definition.settings["artistMetadata"], true);
+    assert_eq!(kodi.definition.settings["albumMetadata"], false);
+
+    let rules = denkeeper_db::library::auto_tags_in(&pool, Library::Music)
+        .await
+        .unwrap();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].name, "Loud albums");
+    assert_eq!(rules[0].tags, [loud]);
+    assert!(rules[0].remove_tags_automatically);
+    assert_eq!(rules[0].specifications[0]["fields"]["value"], loud);
+    assert_eq!(rules[0].specifications[1]["fields"]["value"], albums_only);
+
+    let again = run_lidarr_import(&pool, None, &path, "sqlite3", false)
+        .await
+        .unwrap();
+    assert_eq!(again.log.as_ref().unwrap().failures, 0, "{}", again.text());
+    assert_eq!(
+        denkeeper_db::indexers::indexers(&pool, Library::Music)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(music::music_import_lists(&pool).await.unwrap().len(), 1);
+    assert_eq!(
+        denkeeper_db::library::auto_tags_in(&pool, Library::Music)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(music::music_release_profiles(&pool).await.unwrap().len(), 2);
 }

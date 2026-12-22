@@ -12,8 +12,12 @@ use denkeeper_profiles::music_profiles::{MetadataItem, NONE_PROFILE_NAME};
 use serde::Serialize;
 
 use super::lidarr_model::{LidarrArtist, LidarrData, LidarrMetadataProfile, LidarrReleaseProfile};
-use crate::sonarr_import::import_plan::{Action, PlanItem, release_profile_key};
-use crate::sonarr_import::sonarr_model::SonarrDelayProfile;
+use crate::radarr_import::radarr_model::RadarrAutoTag;
+use crate::sonarr_import::import_plan::{
+    Action, CONNECTIONS, DOWNLOAD_CLIENTS, INDEXERS, PlanItem, provider_plan, release_profile_key,
+    remote_path_key,
+};
+use crate::sonarr_import::sonarr_model::{SonarrDelayProfile, SonarrRemotePathMapping};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +35,14 @@ pub struct LidarrPlan {
     pub naming: Vec<PlanItem>,
     pub artists: Vec<ArtistPlan>,
     pub exclusions: Vec<PlanItem>,
+    pub indexers: Vec<PlanItem>,
+    pub download_clients: Vec<PlanItem>,
+    pub connections: Vec<PlanItem>,
+    pub remote_path_mappings: Vec<PlanItem>,
+    pub import_lists: Vec<PlanItem>,
+    /// `Update` when the music has a consumer of that kind.
+    pub metadata: Vec<PlanItem>,
+    pub auto_tags: Vec<PlanItem>,
     /// Lidarr tables not imported, with their counts.
     pub not_imported: Vec<(String, i64)>,
 }
@@ -72,6 +84,21 @@ pub struct MusicExisting {
     pub artist_paths: BTreeSet<String>,
     /// MusicBrainz ids excluded from the import lists.
     pub excluded_foreign_ids: BTreeSet<String>,
+    /// The music's indexers, download clients and connections by name.
+    pub indexers: BTreeSet<String>,
+    pub download_clients: BTreeSet<String>,
+    pub connections: BTreeSet<String>,
+    /// Each remote path mapping's [`remote_path_key`] (shared by every
+    /// library).
+    pub remote_path_mappings: BTreeSet<(String, String)>,
+    /// Lidarr's mappings' local folders that exist here.
+    pub mapped_local_folders: BTreeSet<String>,
+    /// The music's import lists by name.
+    pub import_lists: BTreeSet<String>,
+    /// The music's metadata consumers' implementations.
+    pub metadata: BTreeSet<String>,
+    /// The music's auto tagging rules by name.
+    pub auto_tags: BTreeSet<String>,
 }
 
 /// The plan for `data` against `existing`.
@@ -215,12 +242,164 @@ pub fn plan_lidarr_import(data: &LidarrData, existing: &MusicExisting) -> Lidarr
                 PlanItem::skip(name, "Denkeeper already excludes it")
             });
     }
+    plan_providers(data, existing, &mut plan);
     plan.not_imported = data
         .not_imported
         .iter()
         .map(|(table, count)| ((*table).to_owned(), *count))
         .collect();
     plan
+}
+
+/// Indexers, download clients and connections by name (Denkeeper's kinds
+/// only), mappings, lists (their root folder must be one here or come),
+/// metadata consumers (Lidarr's settings on the music's of that kind),
+/// auto tagging rules.
+fn plan_providers(data: &LidarrData, existing: &MusicExisting, plan: &mut LidarrPlan) {
+    for indexer in &data.indexers {
+        plan.indexers.push(provider_plan(
+            indexer,
+            INDEXERS,
+            &existing.indexers,
+            "indexer",
+        ));
+    }
+    for client in &data.download_clients {
+        plan.download_clients.push(provider_plan(
+            client,
+            DOWNLOAD_CLIENTS,
+            &existing.download_clients,
+            "download client",
+        ));
+    }
+    for connection in &data.connections {
+        plan.connections.push(provider_plan(
+            connection,
+            CONNECTIONS,
+            &existing.connections,
+            "connection",
+        ));
+    }
+    for mapping in &data.remote_path_mappings {
+        plan.remote_path_mappings
+            .push(remote_path_plan(existing, mapping));
+    }
+    let list_kinds: Vec<&str> = denkeeper_importlists::music_implementations()
+        .iter()
+        .map(|implementation| implementation.implementation)
+        .collect();
+    for list in &data.import_lists {
+        let mut item = provider_plan(
+            &list.provider,
+            &list_kinds,
+            &existing.import_lists,
+            "import list",
+        );
+        let root = crate::disk::clean_path(&list.root_folder_path);
+        let root_known = data
+            .root_folders
+            .iter()
+            .map(|folder| crate::disk::clean_path(&folder.path))
+            .chain(existing.root_folders.iter().cloned())
+            .any(|folder| folder == root);
+        if item.action == Action::Create && !root_known {
+            item = PlanItem::skip(
+                &list.provider.name,
+                format!("its root folder {} isn't one here", list.root_folder_path),
+            );
+        }
+        plan.import_lists.push(item);
+    }
+    let consumers: Vec<String> = crate::api::metadata_provider::music_implementations()
+        .into_iter()
+        .map(|(implementation, ..)| implementation.to_owned())
+        .collect();
+    for consumer in &data.metadata {
+        plan.metadata.push(
+            if !consumers
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(&consumer.implementation))
+            {
+                PlanItem::skip(
+                    &consumer.name,
+                    format!("Denkeeper has no {} consumer", consumer.implementation),
+                )
+            } else if existing
+                .metadata
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(&consumer.implementation))
+            {
+                PlanItem {
+                    name: consumer.name.clone(),
+                    action: Action::Update,
+                    note: Some("Lidarr's settings".to_owned()),
+                }
+            } else {
+                PlanItem::create(&consumer.name)
+            },
+        );
+    }
+    for rule in &data.auto_tags {
+        plan.auto_tags.push(auto_tag_plan(existing, rule));
+    }
+}
+
+fn remote_path_plan(existing: &MusicExisting, mapping: &SonarrRemotePathMapping) -> PlanItem {
+    let name = format!("{} {}", mapping.host, mapping.remote_path);
+    if mapping.host.trim().is_empty() || mapping.remote_path.trim().is_empty() {
+        return PlanItem::skip(name, "it has no host or remote path");
+    }
+    if existing
+        .remote_path_mappings
+        .contains(&remote_path_key(&mapping.host, &mapping.remote_path))
+    {
+        return PlanItem::skip(name, "Denkeeper already maps it");
+    }
+    if !existing.mapped_local_folders.contains(&mapping.local_path) {
+        return PlanItem::skip(
+            name,
+            format!("its local path {} doesn't exist here", mapping.local_path),
+        );
+    }
+    PlanItem::create(name)
+}
+
+/// Lidarr's validators (a name, conditions, each valid) and no music
+/// rule of that name here.
+fn auto_tag_plan(existing: &MusicExisting, rule: &RadarrAutoTag) -> PlanItem {
+    let name = rule.name.trim();
+    if name.is_empty() {
+        return PlanItem::skip("Auto tagging rule", "it has no name");
+    }
+    if existing
+        .auto_tags
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(name))
+    {
+        return PlanItem::skip(name, "a rule with this name is already in Denkeeper");
+    }
+    if rule.conditions.is_empty() {
+        return PlanItem::skip(name, "it has no conditions");
+    }
+    let failure = rule.conditions.iter().find_map(|condition| {
+        crate::auto_tagging::rules::StoredCondition {
+            name: condition.name.clone(),
+            implementation: condition.implementation.clone(),
+            negate: condition.negate,
+            required: condition.required,
+            fields: condition.fields.clone(),
+        }
+        .failures(denkeeper_profiles::Library::Music)
+        .into_iter()
+        .next()
+    });
+    match failure {
+        Some((property, message)) => PlanItem::skip(
+            name,
+            format!("a condition isn't valid: {property}: {message}"),
+        ),
+        None => PlanItem::create(name),
+    }
 }
 
 /// An artist comes unless Denkeeper has it (by MusicBrainz id) or its
@@ -374,7 +553,7 @@ impl LidarrPlan {
             .iter()
             .map(|artist| artist.item.clone())
             .collect();
-        let sections: [(&str, &[PlanItem]); 11] = [
+        let sections: [(&str, &[PlanItem]); 18] = [
             ("Tags", &self.tags),
             ("Root folders", &self.root_folders),
             ("Quality definitions", &self.quality_definitions),
@@ -386,6 +565,13 @@ impl LidarrPlan {
             ("Naming settings", &self.naming),
             ("Artists", &artists),
             ("Import list exclusions", &self.exclusions),
+            ("Indexers", &self.indexers),
+            ("Download clients", &self.download_clients),
+            ("Connections", &self.connections),
+            ("Remote path mappings", &self.remote_path_mappings),
+            ("Import lists", &self.import_lists),
+            ("Metadata", &self.metadata),
+            ("Auto tagging rules", &self.auto_tags),
         ];
         for (title, items) in sections {
             let count = |action| items.iter().filter(|item| item.action == action).count();

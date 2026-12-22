@@ -5,6 +5,7 @@
 pub mod lidarr_library;
 pub mod lidarr_model;
 pub mod lidarr_plan;
+pub mod lidarr_providers;
 pub mod lidarr_run;
 #[cfg(any(test, feature = "db-tests"))]
 #[doc(hidden)]

@@ -5,6 +5,7 @@
 //! numbers, album types and monitoring options.
 
 use chrono::{DateTime, Utc};
+use denkeeper_notifications::Event;
 use denkeeper_organizer::ColonReplacement;
 use denkeeper_organizer::track_file_name_builder::MusicNamingConfig;
 use denkeeper_profiles::music_profiles::{
@@ -13,11 +14,11 @@ use denkeeper_profiles::music_profiles::{
 };
 use serde_json::Value;
 
-use crate::radarr_import::radarr_model::profile_items;
+use crate::radarr_import::radarr_model::{PROVIDER_COLUMNS, RadarrAutoTag, profile_items};
 use crate::sonarr_import::sonarr_model::{
-    SonarrCustomFormat, SonarrDelayProfile, SonarrQualityDefinition, SonarrTag, date_time, flag,
-    float, format_items, ids, int, json, optional_i64, optional_int, rows, specifications, terms,
-    text,
+    SonarrCustomFormat, SonarrDelayProfile, SonarrProvider, SonarrQualityDefinition,
+    SonarrRemotePathMapping, SonarrTag, date_time, flag, float, format_items, ids, int, json,
+    optional_i64, optional_int, provider, rows, specifications, terms, text,
 };
 use crate::sonarr_import::sqlite_reader::{ReadError, Row, SonarrDatabase};
 
@@ -42,6 +43,16 @@ pub struct LidarrData {
     pub albums: Vec<LidarrAlbum>,
     pub track_files: Vec<LidarrTrackFile>,
     pub exclusions: Vec<LidarrExclusion>,
+    pub indexers: Vec<SonarrProvider>,
+    pub download_clients: Vec<SonarrProvider>,
+    /// With Lidarr's events (`On…` columns) by their names.
+    pub connections: Vec<SonarrProvider>,
+    pub remote_path_mappings: Vec<SonarrRemotePathMapping>,
+    pub import_lists: Vec<LidarrImportList>,
+    /// Metadata consumers, `enable` as Lidarr's.
+    pub metadata: Vec<SonarrProvider>,
+    /// Lidarr's rules (its table's shape is Radarr's).
+    pub auto_tags: Vec<RadarrAutoTag>,
     /// Tables not imported (yet), with their row counts.
     pub not_imported: Vec<(&'static str, i64)>,
 }
@@ -148,6 +159,23 @@ pub struct LidarrTrackFile {
 pub struct LidarrExclusion {
     pub foreign_id: String,
     pub name: String,
+}
+
+/// An import list with what Lidarr adds from it; profile and tag ids
+/// are Lidarr's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LidarrImportList {
+    pub provider: SonarrProvider,
+    pub enable_automatic_add: bool,
+    /// API v1's `ImportListMonitorType` name.
+    pub should_monitor: &'static str,
+    pub should_monitor_existing: bool,
+    pub should_search: bool,
+    pub root_folder_path: String,
+    /// API v1's `NewItemMonitorTypes` name.
+    pub monitor_new_items: &'static str,
+    pub quality_profile_id: i32,
+    pub metadata_profile_id: i32,
 }
 
 /// Lidarr's release profile: no name, one indexer (0 for any).
@@ -271,17 +299,7 @@ fn delay_profile(row: &crate::sonarr_import::sqlite_reader::Row) -> SonarrDelayP
 
 /// Tables the import doesn't bring over (yet), and which of their rows
 /// do something: named in the report with their counts.
-const NOT_IMPORTED: &[(&str, &str)] = &[
-    ("Indexers", "true"),
-    ("DownloadClients", "true"),
-    ("Notifications", "true"),
-    ("RemotePathMappings", "true"),
-    ("ImportLists", "true"),
-    ("Metadata", "\"Enable\" = 1"),
-    ("AutoTagging", "true"),
-    ("History", "true"),
-    ("Blocklist", "true"),
-];
+const NOT_IMPORTED: &[(&str, &str)] = &[("History", "true"), ("Blocklist", "true")];
 
 /// Reads everything the import uses.
 pub async fn read_lidarr(database: &SonarrDatabase) -> Result<LidarrData, ReadError> {
@@ -501,6 +519,7 @@ pub async fn read_lidarr(database: &SonarrDatabase) -> Result<LidarrData, ReadEr
         }
     });
     read_library(database, &mut data).await?;
+    read_providers(database, &mut data).await?;
     for row in rows(
         database,
         "ImportListExclusions",
@@ -533,6 +552,129 @@ pub async fn read_lidarr(database: &SonarrDatabase) -> Result<LidarrData, ReadEr
         }
     }
     Ok(data)
+}
+
+/// Indexers, download clients, connections, remote path mappings,
+/// import lists, metadata consumers and auto tagging rules.
+async fn read_providers(database: &SonarrDatabase, data: &mut LidarrData) -> Result<(), ReadError> {
+    for row in rows(database, "Indexers", &PROVIDER_COLUMNS).await? {
+        data.indexers.push(provider(&row));
+    }
+    for row in rows(database, "DownloadClients", &PROVIDER_COLUMNS).await? {
+        data.download_clients.push(provider(&row));
+    }
+    let event_columns: Vec<String> = Event::MUSIC
+        .iter()
+        .map(|event| format!("On{}", event.name()))
+        .collect();
+    let connection_columns: Vec<&str> = PROVIDER_COLUMNS
+        .iter()
+        .copied()
+        .chain(["IncludeHealthWarnings"])
+        .chain(event_columns.iter().map(String::as_str))
+        .collect();
+    for row in rows(database, "Notifications", &connection_columns).await? {
+        let mut connection = provider(&row);
+        connection.events = Event::MUSIC
+            .iter()
+            .map(|event| event.name())
+            .filter(|name| flag(&row, &format!("On{name}")))
+            .map(str::to_owned)
+            .collect();
+        connection.include_health_warnings = flag(&row, "IncludeHealthWarnings");
+        data.connections.push(connection);
+    }
+    for row in rows(
+        database,
+        "RemotePathMappings",
+        &["Id", "Host", "RemotePath", "LocalPath"],
+    )
+    .await?
+    {
+        data.remote_path_mappings.push(SonarrRemotePathMapping {
+            host: text(&row, "Host").unwrap_or_default(),
+            remote_path: text(&row, "RemotePath").unwrap_or_default(),
+            local_path: text(&row, "LocalPath").unwrap_or_default(),
+        });
+    }
+    for row in rows(
+        database,
+        "ImportLists",
+        &[
+            "Id",
+            "Name",
+            "Implementation",
+            "ConfigContract",
+            "Settings",
+            "Tags",
+            "EnableAutomaticAdd",
+            "ShouldMonitor",
+            "ShouldMonitorExisting",
+            "ShouldSearch",
+            "RootFolderPath",
+            "MonitorNewItems",
+            "ProfileId",
+            "MetadataProfileId",
+        ],
+    )
+    .await?
+    {
+        // Lidarr's `ImportListMonitorType`.
+        let monitor = ["none", "specificAlbum", "entireArtist"];
+        data.import_lists.push(LidarrImportList {
+            provider: provider(&row),
+            enable_automatic_add: flag(&row, "EnableAutomaticAdd"),
+            should_monitor: usize::try_from(optional_i64(&row, "ShouldMonitor").unwrap_or(2))
+                .ok()
+                .and_then(|index| monitor.get(index).copied())
+                .unwrap_or("entireArtist"),
+            should_monitor_existing: flag(&row, "ShouldMonitorExisting"),
+            should_search: flag(&row, "ShouldSearch"),
+            root_folder_path: text(&row, "RootFolderPath").unwrap_or_default(),
+            monitor_new_items: new_item_monitor_option(optional_i64(&row, "MonitorNewItems")),
+            quality_profile_id: int(&row, "ProfileId"),
+            metadata_profile_id: int(&row, "MetadataProfileId"),
+        });
+    }
+    for row in rows(
+        database,
+        "Metadata",
+        &[
+            "Id",
+            "Enable",
+            "Name",
+            "Implementation",
+            "Settings",
+            "ConfigContract",
+        ],
+    )
+    .await?
+    {
+        let mut consumer = provider(&row);
+        consumer.enable = flag(&row, "Enable");
+        data.metadata.push(consumer);
+    }
+    for row in rows(
+        database,
+        "AutoTagging",
+        &[
+            "Id",
+            "Name",
+            "Specifications",
+            "RemoveTagsAutomatically",
+            "Tags",
+        ],
+    )
+    .await?
+    {
+        data.auto_tags.push(RadarrAutoTag {
+            name: text(&row, "Name").unwrap_or_default(),
+            remove_tags_automatically: flag(&row, "RemoveTagsAutomatically"),
+            tags: ids(&json(&row, "Tags")),
+            conditions: specifications(&json(&row, "Specifications")),
+        });
+    }
+    Ok(())
 }
 
 /// The artists, their albums' monitoring and their track files.

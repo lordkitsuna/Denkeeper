@@ -5372,3 +5372,15 @@ owner's choices:
   disk, as the Radarr import's aren't. MusicBrainz is one request a
   second, so a large library takes a while: an artist is one unit,
   logged as it finishes. Exclusions come by MusicBrainz id.
+- **The Lidarr import's providers (19l3):** as the Radarr import's
+  (D176): indexers, download clients and connections by name with the
+  music's field lists and validators, each linked to another library's
+  copy of the same provider as Lidarr's API links it; remote path
+  mappings (shared) when the local folder exists; import lists into a
+  music root folder with their quality and metadata profiles mapped;
+  Lidarr's metadata consumers' settings on the music's of that kind;
+  auto tagging rules with tag, quality and metadata profile ids mapped.
+  Release profiles now come after the indexers, so one limited to an
+  indexer names its copy and stays enabled; only one whose indexer
+  didn't come is added disabled. Lidarr's history and blocklist are
+  still not imported (counted in the report), as the other imports'.

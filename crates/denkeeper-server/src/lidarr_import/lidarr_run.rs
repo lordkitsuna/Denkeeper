@@ -1,6 +1,6 @@
 //! One Lidarr import, start to finish (D177, 19l): the dry run, and
-//! unless only that was asked for, the settings and the artists in the
-//! music library.
+//! unless only that was asked for, the settings, the providers and the
+//! artists in the music library.
 //! Each item is written on its own; one that fails is reported and the
 //! rest go on, so a re-run picks up where a failure stopped. The command
 //! line runs this.
@@ -25,9 +25,10 @@ use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use super::lidarr_library::apply_music_library;
 use super::lidarr_model::{LidarrData, LidarrQualityProfile, read_lidarr};
 use super::lidarr_plan::{LidarrPlan, MusicExisting, plan_lidarr_import};
+use super::lidarr_providers::{apply_music_lists_and_rules, apply_music_providers};
 use crate::sonarr_import::apply_settings::ImportLog;
 use crate::sonarr_import::dry_run::ImportError;
-use crate::sonarr_import::import_plan::{Action, release_profile_key};
+use crate::sonarr_import::import_plan::{Action, release_profile_key, remote_path_key};
 use crate::sonarr_import::sonarr_model::SonarrCustomFormat;
 use crate::sonarr_import::sqlite_reader::SonarrDatabase;
 
@@ -88,13 +89,32 @@ pub async fn run_lidarr_import(
 ) -> Result<LidarrReport, ImportError> {
     let database = SonarrDatabase::open(lidarr_db, sqlite_command).await?;
     let data = read_lidarr(&database).await?;
-    let existing = music_existing(pool).await?;
+    let mut existing = music_existing(pool).await?;
+    let local_paths: Vec<String> = data
+        .remote_path_mappings
+        .iter()
+        .map(|mapping| mapping.local_path.clone())
+        .collect();
+    existing.mapped_local_folders = tokio::task::spawn_blocking(move || {
+        local_paths
+            .into_iter()
+            .filter(|path| {
+                crate::disk::is_valid_path(path)
+                    && crate::disk::folder_exists(&crate::disk::clean_path(path))
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
     let plan = plan_lidarr_import(&data, &existing);
     if dry_run_only {
         return Ok(LidarrReport { plan, log: None });
     }
     let mut log = ImportLog::default();
     let ids = apply_music_settings(pool, &data, &plan, &mut log).await?;
+    let indexer_ids = apply_music_providers(pool, &data, &plan, &ids, &mut log).await?;
+    apply_release_profiles(pool, &data, &plan, &ids, &indexer_ids, &mut log).await;
+    apply_music_lists_and_rules(pool, &data, &plan, &ids, &mut log).await?;
     apply_music_library(pool, musicbrainz, &data, &plan, &ids, &mut log).await?;
     tracing::info!(failures = log.failures, "Lidarr import finished");
     Ok(LidarrReport {
@@ -177,13 +197,49 @@ pub async fn music_existing(pool: &PgPool) -> Result<MusicExisting, denkeeper_db
             .into_iter()
             .map(|exclusion| exclusion.foreign_id)
             .collect(),
+        indexers: denkeeper_db::indexers::indexers(pool, Library::Music)
+            .await?
+            .into_iter()
+            .map(|row| row.definition.name)
+            .collect(),
+        download_clients: denkeeper_db::downloads::download_clients(pool, Library::Music)
+            .await?
+            .into_iter()
+            .map(|row| row.definition.name)
+            .collect(),
+        connections: denkeeper_db::connections::connections(pool, Library::Music)
+            .await?
+            .into_iter()
+            .map(|row| row.definition.name)
+            .collect(),
+        remote_path_mappings: denkeeper_db::downloads::remote_path_mappings(pool)
+            .await?
+            .iter()
+            .map(|row| remote_path_key(&row.host, &row.remote_path))
+            .collect(),
+        mapped_local_folders: std::collections::BTreeSet::new(),
+        import_lists: music::music_import_lists(pool)
+            .await?
+            .into_iter()
+            .map(|row| row.definition.name)
+            .collect(),
+        metadata: denkeeper_db::metadata::metadata_consumers(pool, Library::Music)
+            .await?
+            .into_iter()
+            .map(|row| row.definition.implementation)
+            .collect(),
+        auto_tags: library::auto_tags_in(pool, Library::Music)
+            .await?
+            .into_iter()
+            .map(|row| row.name)
+            .collect(),
     })
 }
 
 /// Writes the settings the plan creates or updates: tags, quality
 /// definitions, custom formats, quality and metadata profiles, root
-/// folders (their defaults naming the profiles), naming, delay and
-/// release profiles.
+/// folders (their defaults naming the profiles), naming and delay
+/// profiles (release profiles come after the indexers).
 ///
 /// # Errors
 /// The database's, where nothing can go on.
@@ -278,7 +334,6 @@ pub async fn apply_music_settings(
     }
 
     apply_delay_profiles(pool, data, plan, &ids, log).await;
-    apply_release_profiles(pool, data, plan, &ids, log).await;
     Ok(ids)
 }
 
@@ -611,13 +666,14 @@ async fn apply_delay_profiles(
     }
 }
 
-/// Release profiles; one limited to an indexer is added disabled and for
-/// any indexer, as Lidarr's indexers don't come (yet).
+/// Release profiles, after the indexers: one limited to an indexer that
+/// didn't come is added disabled and for any indexer.
 async fn apply_release_profiles(
     pool: &PgPool,
     data: &LidarrData,
     plan: &LidarrPlan,
     ids: &LidarrIds,
+    indexer_ids: &HashMap<i32, i32>,
     log: &mut ImportLog,
 ) {
     for (profile, item) in data.release_profiles.iter().zip(&plan.release_profiles) {
@@ -631,16 +687,21 @@ async fn apply_release_profiles(
             .collect();
         tags.sort_unstable();
         tags.dedup();
-        let limited = profile.indexer_id > 0;
+        // `Some(0)` is any indexer; `None` one that didn't come.
+        let indexer = if profile.indexer_id > 0 {
+            indexer_ids.get(&profile.indexer_id).copied()
+        } else {
+            Some(0)
+        };
         let ours = MusicReleaseProfile {
             id: 0,
-            enabled: profile.enabled && !limited,
+            enabled: profile.enabled && indexer.is_some(),
             required: profile.required.clone(),
             ignored: profile.ignored.clone(),
-            indexer_id: 0,
+            indexer_id: indexer.unwrap_or(0),
             tags,
         };
-        if profile.enabled && limited {
+        if profile.enabled && indexer.is_none() {
             log.done(format!(
                 "Music {}: its indexer didn't come; added disabled",
                 item.name.to_lowercase()

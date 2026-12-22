@@ -197,7 +197,7 @@ pub struct RadarrReleaseProfile {
 const NOT_IMPORTED: &[(&str, &str)] = &[("History", "true"), ("Blocklist", "true")];
 
 /// Radarr's provider columns: indexers have no season search age.
-const PROVIDER_COLUMNS: [&str; 14] = [
+pub(crate) const PROVIDER_COLUMNS: [&str; 14] = [
     "Id",
     "Name",
     "Implementation",

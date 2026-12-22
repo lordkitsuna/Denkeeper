@@ -95,6 +95,42 @@ VALUES (1, 1, '{"quality":6,"revision":{"version":2,"real":0,"isRepack":false}}'
 INSERT INTO ImportListExclusions (Id, ForeignId, Name) VALUES (1, '99999999-2222-3333-4444-555555555555', 'Excluded Band');
 "#;
 
+/// The providers, given as `extra` where a test wants them: a
+/// Transmission client; a Newznab indexer (Lidarr's id 3, the one release
+/// profile 2 names) using it, and a kind Denkeeper lacks; a Discord
+/// connection; a mapping whose local folder doesn't exist; a MusicBrainz
+/// series list into `/music/` and one into a folder that isn't a root;
+/// Kodi's consumer and an unknown one; an auto tagging rule naming the
+/// tag and a metadata profile, and an empty one. Keys and hosts are made
+/// up.
+pub const PROVIDER_ROWS: &str = r#"
+INSERT INTO DownloadClients (Id, Enable, Name, Implementation, Settings, ConfigContract, Priority, RemoveCompletedDownloads, RemoveFailedDownloads, Tags)
+VALUES (1, 1, 'Transmission', 'Transmission',
+  '{"host":"localhost","port":9091,"useSsl":false,"urlBase":"/transmission/","username":"user","password":"not-a-real-password","musicCategory":"lidarr","recentMusicPriority":0,"olderMusicPriority":0,"addPaused":false}',
+  'TransmissionSettings', 1, 1, 0, '[]');
+INSERT INTO Indexers (Id, Name, Implementation, Settings, ConfigContract, EnableRss, EnableAutomaticSearch, EnableInteractiveSearch, Priority, Tags, DownloadClientId)
+VALUES (3, 'NZBgeek', 'Newznab',
+  '{"baseUrl":"http://nzb.invalid","apiPath":"/api","apiKey":"not-a-real-key","categories":[3000,3010]}',
+  'NewznabSettings', 1, 1, 1, 20, '[1]', 1),
+ (4, 'Redacted', 'Redacted', '{}', 'RedactedSettings', 1, 1, 1, 25, '[]', 0);
+INSERT INTO Notifications (Id, Name, OnGrab, Settings, Implementation, ConfigContract, OnUpgrade, Tags, OnRename, OnReleaseImport, OnHealthIssue, IncludeHealthWarnings, OnDownloadFailure, OnImportFailure, OnTrackRetag, OnApplicationUpdate, OnArtistDelete, OnAlbumDelete, OnHealthRestored, OnArtistAdd)
+VALUES (1, 'Discord', 1,
+  '{"webHookUrl":"https://discord.invalid/api/webhooks/1/not-a-real-token","username":"Lidarr"}',
+  'Discord', 'DiscordSettings', 0, '[]', 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1);
+INSERT INTO RemotePathMappings (Id, Host, RemotePath, LocalPath) VALUES (1, 'seedbox', '/downloads/', '/nowhere-here/downloads/');
+INSERT INTO ImportLists (Id, Name, Implementation, Settings, ConfigContract, EnableAutomaticAdd, RootFolderPath, ShouldMonitor, ProfileId, MetadataProfileId, Tags, MonitorNewItems, ShouldSearch, ShouldMonitorExisting)
+VALUES (1, 'Series list', 'MusicBrainzSeries', '{"seriesId":"4b5f2897-9b05-4799-b895-6620e27143e7"}', 'MusicBrainzSeriesSettings', 1, '/music/', 1, 1, 2, '[1]', 2, 0, 1),
+ (2, 'Elsewhere', 'MusicBrainzSeries', '{"seriesId":"5b5f2897-9b05-4799-b895-6620e27143e7"}', 'MusicBrainzSeriesSettings', 1, '/elsewhere/', 2, 1, 1, '[]', 0, 1, 0);
+INSERT INTO Metadata (Id, Enable, Name, Implementation, Settings, ConfigContract)
+VALUES (1, 1, 'Kodi (XBMC) / Emby', 'XbmcMetadata', '{"artistMetadata":true,"albumMetadata":false,"artistImages":true,"albumImages":false}', 'XbmcMetadataSettings'),
+ (2, 0, 'Old Consumer', 'OldMetadata', '{}', 'OldMetadataSettings');
+INSERT INTO AutoTagging (Id, Name, Specifications, RemoveTagsAutomatically, Tags)
+VALUES (1, 'Loud albums',
+  '[{"type":"TagSpecification","body":{"name":"Loud","value":1,"negate":false,"required":true}},{"type":"MetadataProfileSpecification","body":{"name":"Albums","value":2,"negate":true,"required":false}}]',
+  1, '[1]'),
+ (2, 'Empty', '[]', 0, '[]');
+"#;
+
 /// A fresh `lidarr.db` in `folder` with `ROWS` and `extra` SQL.
 pub fn lidarr_database(folder: &Path, extra: &str) -> Option<PathBuf> {
     std::process::Command::new("sqlite3")

@@ -3167,3 +3167,15 @@ the MusicBrainz client; `--import-lidarr` makes one. New queries:
 MusicBrainz; the plan, a run without MusicBrainz, the artist's
 settings, albums' monitoring, files and their fields, exclusions, a
 second run adding nothing).
+
+## 2026-12-22: 19l3, the Lidarr import's providers
+D177. `lidarr_model.rs` reads indexers, download clients, connections
+(Lidarr's `On…` events), remote path mappings, import lists (monitor
+types and profiles), metadata consumers and auto tagging rules, on the
+Radarr reader's provider columns (now crate-visible);
+`lidarr_plan.rs` plans them; new `lidarr_providers.rs`
+(`apply_music_providers`, `apply_music_lists_and_rules`, Radarr's
+ported to `Library::Music`). Release profiles moved after the
+indexers and map theirs. Test: `tests/lidarr_import.rs`'s
+`lidarrs_providers_come_into_the_music` with the fixture's
+`PROVIDER_ROWS`.
