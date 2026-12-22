@@ -37,7 +37,10 @@ const NAV: &[NavSection] = &[
     NavSection {
         title: "Music",
         path: "/music",
-        children: &[("Add New", "/music/add")],
+        children: &[
+            ("Add New", "/music/add"),
+            ("Manual Import", "/music/import"),
+        ],
     },
     NavSection {
         title: "Calendar",

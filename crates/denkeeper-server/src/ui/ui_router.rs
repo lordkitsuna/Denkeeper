@@ -31,6 +31,7 @@ use crate::ui::movie_list_pages;
 use crate::ui::movie_naming_page;
 use crate::ui::movie_pages;
 use crate::ui::movie_wanted_pages;
+use crate::ui::music_import_page;
 use crate::ui::music_naming_page;
 use crate::ui::music_pages;
 use crate::ui::music_profile_pages;
@@ -67,6 +68,7 @@ const BUILT: &[&str] = &[
     "/settings/movies",
     "/music",
     "/music/add",
+    "/music/import",
     "/settings/music",
     "/add/new",
     "/add/import",
@@ -240,6 +242,10 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/movies/import",
             routing::get(movie_import_page::page).post(movie_import_page::submit),
+        )
+        .route(
+            "/music/import",
+            routing::get(music_import_page::page).post(music_import_page::submit),
         )
         .route(
             "/movies/add",

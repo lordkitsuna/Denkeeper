@@ -4945,4 +4945,13 @@ owner's choices:
   count, without the download import's history fallback), and its
   folder deleted when only other files are left and its client lets
   files go.
+- **Music > Manual Import (19h7c)**: the movies' page (D152) over
+  `/api/v1/manualimport`, for a folder or a download. Without scripts,
+  Lidarr's artist, album, release and track pickers become one album
+  choice per row (grouped by artist); Recheck matches the file to that
+  album's tracks (the release kept while the album is), and Import
+  refuses a row whose album changed since. The page lists and imports
+  with the album's files kept (`replaceExistingFiles` off): a new file
+  replaces only the files holding its own tracks. The album's library
+  files aren't listed.
 

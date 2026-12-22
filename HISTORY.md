@@ -2832,3 +2832,11 @@ and `mark_imported` split out of `verify_import`;
 `set_album_any_release_ok`. Tests: which bodies are the music's;
 api_v1's import test copies a file in by hand and brings a download's
 files in, the download imported and its folder gone.
+
+## 2026-12-21: 19h7c, Music > Manual Import
+D177. `ui/music_import_page.rs` and `templates/music_manual_import.html`
+(a folder's or download's files, an album per row, Recheck, Import
+queuing `ManualImport`); the Music sidebar's Manual Import. Tests: rows
+read back by index; the ui suite's music test lists a folder's files
+matched to the album's tracks, refuses an unchecked album change and
+queues the import.

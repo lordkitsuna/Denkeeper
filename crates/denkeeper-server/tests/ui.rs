@@ -7331,6 +7331,82 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     .unwrap();
     assert_eq!(queued, 2, "the add's and this one");
 
+    // Music > Manual Import: a folder's files matched to the album's
+    // tracks; Import queues Lidarr's `ManualImport`, refused for a row
+    // whose album changed without a Recheck.
+    let offered = tempfile::tempdir().unwrap();
+    let folder = offered.path().join("Made Up Band - Made Up Album (2004)");
+    std::fs::create_dir_all(&folder).unwrap();
+    for number in [1, 2] {
+        tagged_flac(
+            &folder.join(format!("0{number} Song {number}.flac")),
+            "Made Up Album",
+            &format!("Song {number}"),
+            number,
+        );
+    }
+    let encode =
+        |text: &str| -> String { url::form_urlencoded::byte_serialize(text.as_bytes()).collect() };
+    let folder_text = folder.display().to_string();
+    let listed = signed_in(
+        &app,
+        "GET",
+        &format!("/music/import?folder={}", encode(&folder_text)),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    assert!(
+        listed.body.contains(r#"href="/music/import""#),
+        "in the sidebar"
+    );
+    assert!(listed.body.contains("01 Song 1"), "{}", listed.body);
+    assert!(listed.body.contains("1. Song 1"), "{}", listed.body);
+    assert!(
+        listed.body.contains(&format!(
+            r#"<option value="{album}" selected>Made Up Album (2004)</option>"#
+        )),
+        "{}",
+        listed.body
+    );
+    let (release, track): (i32, i32) = denkeeper_db::sqlx::query_as(
+        "SELECT r.id, t.id FROM tracks t JOIN album_releases r ON r.id = t.album_release_id
+         WHERE r.foreign_release_id = 'b1' AND t.title = 'Song 1'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let path = encode(&folder.join("01 Song 1.flac").display().to_string());
+    let form = |checked_album: i32| {
+        format!(
+            "folder={}&importMode=copy&action=import&import_0=on&path_0={path}&name_0=01+Song+1&album_0={album}&checkedAlbum_0={checked_album}&release_0={release}&trackIds_0={track}&quality_0=6&revisionVersion_0=1&revisionReal_0=0&releaseGroup_0=",
+            encode(&folder_text)
+        )
+    };
+    let unchecked = signed_in(&app, "POST", "/music/import", &cookie, Some(&form(0))).await;
+    assert!(
+        unchecked
+            .body
+            .contains("Choose an album and Recheck for: 01 Song 1"),
+        "{}",
+        unchecked.body
+    );
+    let imported = signed_in(&app, "POST", "/music/import", &cookie, Some(&form(album))).await;
+    assert_eq!(
+        imported.location.as_deref(),
+        Some("/system/tasks?queued=ManualImport")
+    );
+    let queued: Value =
+        denkeeper_db::sqlx::query_scalar("SELECT body FROM commands WHERE name = 'ManualImport'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(queued["files"][0]["albumId"], json!(album));
+    assert_eq!(queued["files"][0]["trackIds"], json!([track]));
+    assert_eq!(queued["importMode"], "copy");
+    assert!(queued["files"][0]["artistId"].is_i64(), "{queued}");
+
     // Edit, with the API's validation on the form.
     let edit = signed_in(&app, "GET", &format!("/music/{ARTIST}/edit"), &cookie, None).await;
     assert!(
@@ -7485,4 +7561,30 @@ async fn music_naming_is_shown_with_examples_and_saved(pool: PgPool) {
         "{}",
         shown.body
     );
+}
+
+/// A minimal FLAC file with Vorbis comments, as the music suites write
+/// them: one second of silence, tagged for Made Up Band in 2004.
+fn tagged_flac(path: &std::path::Path, album: &str, title: &str, track: u32) {
+    use lofty::config::WriteOptions;
+    use lofty::prelude::{Accessor, ItemKey, TagExt};
+    use lofty::tag::{Tag, TagType};
+    let mut bytes = b"fLaC".to_vec();
+    bytes.extend([0x80, 0, 0, 34]);
+    bytes.extend(4096u16.to_be_bytes());
+    bytes.extend(4096u16.to_be_bytes());
+    bytes.extend([0; 6]);
+    let packed: u64 = (44_100 << 44) | (1 << 41) | (15 << 36) | 44_100;
+    bytes.extend(packed.to_be_bytes());
+    bytes.extend([0; 16]);
+    std::fs::write(path, bytes).unwrap();
+    let mut tag = Tag::new(TagType::VorbisComments);
+    tag.set_title(title.to_owned());
+    tag.set_artist("Made Up Band".to_owned());
+    tag.insert_text(ItemKey::AlbumArtist, "Made Up Band".to_owned());
+    tag.set_album(album.to_owned());
+    tag.set_track(track);
+    tag.set_disk(1);
+    tag.insert_text(ItemKey::RecordingDate, "2004".to_owned());
+    tag.save_to_path(path, WriteOptions::default()).unwrap();
 }
