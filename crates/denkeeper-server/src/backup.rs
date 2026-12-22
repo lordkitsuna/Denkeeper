@@ -427,10 +427,33 @@ fn dump_database(setup: &DumpSetup, folder: &Path) -> Result<PathBuf, String> {
 /// program can't run, or the last dump failed. `None` when dumps are off.
 pub async fn dump_problem() -> Option<String> {
     let setup = SETUP.get()?.as_ref()?;
-    let command = setup.pg_dump_command.clone();
+    program_problem(&setup.pg_dump_command)
+        .await
+        .or_else(|| DUMP_FAILURE.lock().ok().and_then(|failure| failure.clone()))
+}
+
+/// Whether `command --version` runs, asked at most every five minutes:
+/// health is checked often (each `GET /health`, `CheckHealth` for every
+/// library), and a program doesn't come and go between (D181).
+async fn program_problem(command: &str) -> Option<String> {
+    static CHECKED: Mutex<Option<(std::time::Instant, Option<String>)>> = Mutex::new(None);
+    if let Ok(checked) = CHECKED.lock()
+        && let Some((at, problem)) = checked.as_ref()
+        && at.elapsed() < Duration::from_secs(300)
+    {
+        return problem.clone();
+    }
+    let problem = run_version(command).await;
+    if let Ok(mut checked) = CHECKED.lock() {
+        *checked = Some((std::time::Instant::now(), problem.clone()));
+    }
+    problem
+}
+
+async fn run_version(command: &str) -> Option<String> {
     let runs = tokio::time::timeout(
         Duration::from_secs(10),
-        tokio::process::Command::new(&command)
+        tokio::process::Command::new(command)
             .arg("--version")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -440,12 +463,11 @@ pub async fn dump_problem() -> Option<String> {
     )
     .await;
     match runs {
-        Ok(Ok(status)) if status.success() => {}
-        Ok(Ok(status)) => return Some(format!("{command} --version failed ({status})")),
-        Ok(Err(error)) => return Some(format!("{command} can't run: {error}")),
-        Err(_) => return Some(format!("{command} --version did not answer")),
+        Ok(Ok(status)) if status.success() => None,
+        Ok(Ok(status)) => Some(format!("{command} --version failed ({status})")),
+        Ok(Err(error)) => Some(format!("{command} can't run: {error}")),
+        Err(_) => Some(format!("{command} --version did not answer")),
     }
-    DUMP_FAILURE.lock().ok().and_then(|failure| failure.clone())
 }
 
 /// The `Backup` command: scheduled runs make scheduled backups, the rest

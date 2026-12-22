@@ -5748,3 +5748,9 @@ by performance, after D179 and D180. What it found and what changed:
   gone (migration 102). `MessagingCleanup` deletes rows gone for 30 days:
   a download coming back after that is tracked anew, as upstream, which
   forgets them at once.
+- **Health reads less.** Radarr's health check read every movie's whole
+  row (overviews, images, genres) to find the ones TMDB removed, on each
+  `GET /api/v3/health` and every five minutes; it reads those only
+  (`removed_movies`), as the music's already did. Whether `pg_dump`
+  runs is asked at most every five minutes, not on each health report
+  (three times per `CheckHealth`).

@@ -385,6 +385,19 @@ pub async fn movies_by_file(
     .await
 }
 
+/// Movies TMDB no longer has (`status` deleted), for health: title and
+/// TMDB id, by sort title.
+pub async fn removed_movies(pool: &PgPool) -> Result<Vec<(String, i32)>, sqlx::Error> {
+    Ok(sqlx::query!(
+        "SELECT title, tmdb_id FROM movies WHERE status = 'deleted' ORDER BY sort_title, id"
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|row| (row.title, row.tmdb_id))
+    .collect())
+}
+
 /// The movies of `ids` (unknown ones left out), by id: one query for the
 /// rows of many.
 pub async fn movies_by_ids(pool: &PgPool, ids: &[i32]) -> Result<Vec<MovieRow>, sqlx::Error> {

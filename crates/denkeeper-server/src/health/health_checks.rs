@@ -666,11 +666,11 @@ pub async fn health_report(
     };
     let folders = series_root_folders(&roots, &paths);
     let (removed_movies, collections) = if library == Library::Movies {
-        let removed = denkeeper_db::movies::movies(pool)
+        // The deleted ones only, not every movie's whole row (D181).
+        let removed = denkeeper_db::movies::removed_movies(pool)
             .await?
             .into_iter()
-            .filter(|movie| movie.status == "deleted")
-            .map(|movie| format!("{} (tmdbid {})", movie.title, movie.tmdb_id))
+            .map(|(title, tmdb_id)| format!("{title} (tmdbid {tmdb_id})"))
             .collect();
         let collections: Vec<(String, String)> =
             denkeeper_db::movies::movie_collections(pool, None)
