@@ -5556,3 +5556,14 @@ to be fixed too. Each is its own commit; what each settles:
   series' quality profiles in one, instead of a query per row (the
   latter a ten-subquery series read for one column). The shows' queue
   already read each held release's series once.
+- **The download poll writes only what changed.** Every poll upserted
+  every client item, setting `last_seen`, so 1,000 seeding torrents made
+  a new row version each a minute. The upsert now skips a row whose
+  client view and state are unchanged (unless it comes back or gets a
+  new match), so `last_seen` means when it last changed or reappeared;
+  a match equal to the stored one isn't written again (its episode and
+  album rows were rewritten each poll for unmatched downloads); the
+  stored rows are looked up by download id, and the movie poll reads
+  its items' grabs in one query. Each failed, import and blocked step
+  still reads the client's rows itself (indexed reads, left as they
+  are).

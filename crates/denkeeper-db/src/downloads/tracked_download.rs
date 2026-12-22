@@ -93,6 +93,21 @@ pub struct MatchUpdate {
     pub ambiguous: bool,
 }
 
+impl MatchUpdate {
+    /// Whether `row` already holds this match, so writing it again would
+    /// change nothing (the poll then leaves its link rows alone).
+    #[must_use]
+    pub fn same_as(&self, row: &TrackedDownload) -> bool {
+        row.matched_title.as_deref() == Some(self.title.as_str())
+            && row.series_id == self.series_id
+            && row.episode_ids == self.episode_ids
+            && row.movie_id == self.movie_id
+            && row.artist_id == self.artist_id
+            && row.album_ids == self.album_ids
+            && row.match_ambiguous == self.ambiguous
+    }
+}
+
 struct Row {
     id: i32,
     download_client_id: i32,
@@ -372,7 +387,10 @@ pub async fn tracked_download_by_download_id(
 }
 
 /// Writes one poll of one client in a transaction: every listed download is
-/// inserted or updated, and the client's other rows are marked gone.
+/// inserted or updated, and the client's other rows are marked gone. A row
+/// the poll changes nothing in isn't written (so `last_seen` is when it
+/// last changed or came back), which spares a new row version per item per
+/// poll.
 pub async fn apply_poll(
     pool: &PgPool,
     download_client_id: i32,
@@ -417,6 +435,23 @@ pub async fn apply_poll(
                 match_ambiguous = CASE WHEN $19 THEN excluded.match_ambiguous
                                        ELSE tracked_downloads.match_ambiguous END,
                 last_seen = now(), gone_at = NULL
+            WHERE $19
+               OR tracked_downloads.gone_at IS NOT NULL
+               OR (tracked_downloads.title, tracked_downloads.category,
+                   tracked_downloads.output_path, tracked_downloads.total_size,
+                   tracked_downloads.remaining_size, tracked_downloads.remaining_ms,
+                   tracked_downloads.seed_ratio, tracked_downloads.client_status,
+                   tracked_downloads.client_message, tracked_downloads.can_be_removed,
+                   tracked_downloads.can_move_files,
+                   tracked_downloads.has_post_import_category, tracked_downloads.state,
+                   tracked_downloads.status, tracked_downloads.status_messages)
+                  IS DISTINCT FROM
+                  (excluded.title, excluded.category, excluded.output_path,
+                   excluded.total_size, excluded.remaining_size, excluded.remaining_ms,
+                   excluded.seed_ratio, excluded.client_status, excluded.client_message,
+                   excluded.can_be_removed, excluded.can_move_files,
+                   excluded.has_post_import_category, excluded.state, excluded.status,
+                   excluded.status_messages)
             RETURNING id
             "#,
             download_client_id,
@@ -444,9 +479,10 @@ pub async fn apply_poll(
             matched.and_then(|matched| matched.movie_id),
             matched.and_then(|matched| matched.artist_id),
         )
-        .fetch_one(&mut *transaction)
+        .fetch_optional(&mut *transaction)
         .await?;
-        if let Some(matched) = matched {
+        // A new match always writes its row, so `id` is there with one.
+        if let (Some(matched), Some(id)) = (matched, id) {
             sqlx::query!(
                 "DELETE FROM tracked_download_episodes WHERE tracked_download_id = $1",
                 id

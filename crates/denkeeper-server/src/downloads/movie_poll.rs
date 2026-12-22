@@ -27,16 +27,26 @@ pub(crate) async fn poll_movie_client(
         .with_path_mappings(crate::downloads::path_mappings::path_mappings(pool).await?);
     let items = connection.items().await.map_err(PollError::Client)?;
     let existing = downloads::tracked_downloads_of_client(pool, client.id).await?;
+    let existing: std::collections::HashMap<&str, &downloads::TrackedDownload> = existing
+        .iter()
+        .map(|row| (row.view.download_id.as_str(), row))
+        .collect();
+    // Every item's grab, read at once.
+    let item_ids: Vec<String> = items.iter().map(|item| item.download_id.clone()).collect();
+    let mut grabs: std::collections::HashMap<String, movies::MovieHistoryRow> =
+        movies::movie_grabs_of_downloads(pool, &item_ids)
+            .await?
+            .into_iter()
+            .filter_map(|grab| Some((grab.download_id.clone()?, grab)))
+            .collect();
     let mut updates = Vec::with_capacity(items.len());
     for item in &items {
-        let known = existing
-            .iter()
-            .find(|row| row.view.download_id == item.download_id);
+        let known = existing.get(item.download_id.as_str()).copied();
         if identities.is_none() {
             *identities = Some(movies::movie_identities(pool).await?);
         }
         let by_title = title_movie(identities.as_deref().unwrap_or_default(), &item.title);
-        let grab = movies::movie_grab_of_download(pool, &item.download_id).await?;
+        let grab = grabs.remove(&item.download_id);
         let track = MovieTrack {
             by_title,
             grabbed_movie: grab.as_ref().map(|grab| grab.movie_id),
@@ -65,6 +75,8 @@ pub(crate) async fn poll_movie_client(
                 ambiguous: false,
             }),
         };
+        // The same match again writes nothing.
+        let matched = matched.filter(|update| !known.is_some_and(|row| update.same_as(row)));
         let state = Known {
             state: known.map_or("downloading", |row| row.state.as_str()),
             grabbed: known.is_some_and(|row| row.added.is_some()) || grab.is_some(),

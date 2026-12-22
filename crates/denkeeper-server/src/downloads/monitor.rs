@@ -113,12 +113,14 @@ async fn poll_client(
     .with_path_mappings(crate::downloads::path_mappings::path_mappings(pool).await?);
     let items = connection.items().await.map_err(PollError::Client)?;
     let existing = downloads::tracked_downloads_of_client(pool, client.id).await?;
+    let existing: std::collections::HashMap<&str, &downloads::TrackedDownload> = existing
+        .iter()
+        .map(|row| (row.view.download_id.as_str(), row))
+        .collect();
 
     let mut updates = Vec::with_capacity(items.len());
     for item in &items {
-        let known = existing
-            .iter()
-            .find(|row| row.view.download_id == item.download_id);
+        let known = existing.get(item.download_id.as_str()).copied();
         let (matched, new_match) = match known.filter(|row| !needs_match(row, &item.title)) {
             Some(row) => (stored_match(row), None),
             None => {
@@ -139,6 +141,8 @@ async fn poll_client(
                 (matched, Some(update))
             }
         };
+        // The same match again writes nothing.
+        let new_match = new_match.filter(|update| !known.is_some_and(|row| update.same_as(row)));
         let state = Known {
             state: known.map_or("downloading", |row| row.state.as_str()),
             grabbed: known.is_some_and(|row| row.added.is_some()),

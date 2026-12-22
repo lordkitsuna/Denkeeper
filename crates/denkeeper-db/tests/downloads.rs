@@ -326,6 +326,46 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_poll_that_changes_nothing_writes_nothing(pool: PgPool) {
+    let client = downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Series,
+        &definition("Transmission"),
+        None,
+    )
+    .await
+    .unwrap();
+    let version = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT xmin::text FROM tracked_downloads WHERE download_id = 'AAA'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let seeding = update("AAA", "Seeding.Show.S01E01", None);
+    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&seeding))
+        .await
+        .unwrap();
+    let written = version().await;
+    downloads::apply_poll(&pool, client, "torrent", std::slice::from_ref(&seeding))
+        .await
+        .unwrap();
+    assert_eq!(
+        version().await,
+        written,
+        "the same again: no new row version"
+    );
+
+    let mut progressed = seeding;
+    progressed.view.seed_ratio = Some(1.5);
+    downloads::apply_poll(&pool, client, "torrent", &[progressed])
+        .await
+        .unwrap();
+    assert_ne!(version().await, written, "a change is written");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn deleting_a_client_deletes_its_tracked_downloads(pool: PgPool) {
     let client = downloads::insert_download_client(
         &pool,

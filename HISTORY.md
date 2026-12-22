@@ -3252,3 +3252,6 @@ D180. The findings D179 left, fixed one commit each.
   and before a staged restore.
 - `movies::movie_grabs_of_downloads`, `music::music_latest_grabs`,
   `queued_releases`, `library::series_quality_profiles`.
+- `apply_poll`'s `IS DISTINCT FROM`, `MatchUpdate::same_as`, the pollers'
+  maps by download id. Test: `denkeeper-db`'s
+  `a_poll_that_changes_nothing_writes_nothing`.
