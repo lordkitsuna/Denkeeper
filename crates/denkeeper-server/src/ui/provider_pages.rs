@@ -50,6 +50,7 @@ impl ProviderKind {
             (Self::DownloadClients, Library::Movies) => "/api/v3/downloadclient",
             (Self::Connections, Library::Movies) => "/api/v3/notification",
             (Self::Metadata, Library::Movies) => "/api/v3/metadata",
+            (Self::Metadata, Library::Music) => "/api/v1/metadata",
             (Self::Indexers, _) => "/api/v5/indexer",
             (Self::DownloadClients, _) => "/api/v5/downloadclient",
             (Self::Connections, _) => "/api/v5/connection",
@@ -68,13 +69,10 @@ impl ProviderKind {
     }
 
     /// The libraries with providers of this kind: metadata consumers are
-    /// each library's own, not linked (D148); the music's come with its
-    /// metadata files (19h).
+    /// each library's own, not linked (D148).
     fn libraries(self) -> &'static [Library] {
-        if self.linked() {
+        if self.linked() || self == Self::Metadata {
             &[Library::Series, Library::Movies, Library::Music]
-        } else if self == Self::Metadata {
-            &[Library::Series, Library::Movies]
         } else if self == Self::MovieImportLists {
             &[Library::Movies]
         } else {
@@ -295,13 +293,15 @@ async fn library_of(
     id: i32,
 ) -> Result<Option<Library>, denkeeper_db::sqlx::Error> {
     if kind == ProviderKind::Metadata {
-        let movies =
-            denkeeper_db::metadata::metadata_consumer(&ui.pool, Library::Movies, id).await?;
-        return Ok(Some(if movies.is_some() {
-            Library::Movies
-        } else {
-            Library::Series
-        }));
+        for library in [Library::Movies, Library::Music] {
+            if denkeeper_db::metadata::metadata_consumer(&ui.pool, library, id)
+                .await?
+                .is_some()
+            {
+                return Ok(Some(library));
+            }
+        }
+        return Ok(Some(Library::Series));
     }
     if kind == ProviderKind::MovieImportLists {
         return Ok(Some(Library::Movies));

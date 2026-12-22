@@ -5114,6 +5114,39 @@ async fn kodi_metadata_is_turned_on_from_the_metadata_page(pool: PgPool) {
         "seriesMetadata",
         "the shows' Kodi is apart"
     );
+
+    // And the music's, Lidarr's three (D177).
+    let music_wdtv = api_json(&app, "/api/v1/metadata").await[2]["id"]
+        .as_i64()
+        .unwrap();
+    let form = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/metadata/{music_wdtv}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(form.body.contains("Track Metadata"), "{}", form.body);
+    let posted =
+        format!("id={music_wdtv}&implementation=WdtvMetadata&intent=save&name=WDTV&enable=on");
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/metadata/save",
+        &cookie,
+        Some(&posted),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/metadata?notice=saved"),
+        "{}",
+        saved.body
+    );
+    let wdtv = &api_json(&app, "/api/v1/metadata").await[2];
+    assert_eq!(wdtv["enable"], true);
+    assert_eq!(wdtv["fields"][0]["value"], false, "trackMetadata unchecked");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

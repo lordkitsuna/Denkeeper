@@ -4972,4 +4972,10 @@ owner's choices:
   leaves their tracks empty). Unlike Lidarr, a file already in the
   library recorded again (its release changed) keeps its extras: Lidarr
   recycles them with the old record (`ManualOverride`).
+- **Music metadata consumers (19h8b1)**: Lidarr's three, Kodi (XBMC) /
+  Emby, Roksbox and WDTV, seeded off with their defaults (migration 91)
+  as the music library's own rows (as D148 for the movies), served at
+  `/api/v1/metadata`; the provider kind takes the `LIB_*` library as
+  the indexers' and connections' do. Settings > Metadata lists and
+  edits them beside the other libraries'. Writing their files is 19h8b2.
 

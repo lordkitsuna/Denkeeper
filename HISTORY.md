@@ -2852,3 +2852,11 @@ extras), album deletion with files, renames, the disk scan. Tests: the
 pick and the rename plan; the api_v1 music import test brings extras in
 with `DownloadedAlbumsScan`, moves them with `RenameArtist`, and a scan
 recycles a vanished track's extra and forgets one removed by hand.
+
+## 2026-12-22: 19h8b1, Lidarr's metadata consumers
+D177. Migration 91 seeds Kodi (XBMC) / Emby, Roksbox and WDTV for the
+music, off; `api/metadata_provider.rs` serves them at
+`/api/v1/metadata` with Lidarr's fields (`MetadataKind<const KIND: u8>`);
+Settings > Metadata lists the music's too. Tests: api_v1's schema,
+list and save against Lidarr's spec; the ui metadata test saves the
+music's WDTV.

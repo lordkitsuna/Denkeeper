@@ -183,6 +183,15 @@ const ROUTES: &[(&str, &str)] = &[
     ("post", "/api/v1/notification/test"),
     ("post", "/api/v1/notification/testall"),
     ("post", "/api/v1/notification/action/{name}"),
+    ("get", "/api/v1/metadata"),
+    ("post", "/api/v1/metadata"),
+    ("get", "/api/v1/metadata/{id}"),
+    ("put", "/api/v1/metadata/{id}"),
+    ("delete", "/api/v1/metadata/{id}"),
+    ("get", "/api/v1/metadata/schema"),
+    ("post", "/api/v1/metadata/test"),
+    ("post", "/api/v1/metadata/testall"),
+    ("post", "/api/v1/metadata/action/{name}"),
 ];
 
 struct Spec {
@@ -2904,6 +2913,101 @@ fn telegram(name: &str, chat: &str) -> Value {
             {"name": "chatId", "value": chat},
         ]
     })
+}
+
+/// Lidarr's metadata consumers are the music's own (D177).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_metadata_consumers_are_lidarrs(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool);
+    let schema = send(&app, "GET", "/api/v1/metadata/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v1/metadata/schema",
+        schema.status,
+        &schema.body,
+    );
+    let consumers: Vec<(&str, Vec<&str>)> = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|template| {
+            (
+                template["implementationName"].as_str().unwrap(),
+                template["fields"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|field| field["name"].as_str().unwrap())
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        consumers,
+        [
+            (
+                "Kodi (XBMC) / Emby",
+                vec![
+                    "artistMetadata",
+                    "albumMetadata",
+                    "artistImages",
+                    "albumImages"
+                ]
+            ),
+            (
+                "Roksbox",
+                vec!["trackMetadata", "artistImages", "albumImages"]
+            ),
+            ("WDTV", vec!["trackMetadata"]),
+        ]
+    );
+    assert_eq!(
+        schema.body[0]["infoLink"],
+        "https://wiki.servarr.com/lidarr/supported#xbmcmetadata"
+    );
+    assert_eq!(
+        schema.body[1]["fields"][0]["helpText"],
+        "Album\\filename.xml"
+    );
+    assert_eq!(schema.body[1]["fields"][1]["section"], "image");
+
+    let listed = send(&app, "GET", "/api/v1/metadata", None).await;
+    spec.check("get", "/api/v1/metadata", listed.status, &listed.body);
+    let seeded = listed.body.as_array().unwrap();
+    assert_eq!(seeded.len(), 3, "Lidarr's three, seeded");
+    assert!(seeded.iter().all(|consumer| consumer["enable"] == false));
+    let mut kodi = seeded[0].clone();
+    assert_eq!(kodi["implementation"], "XbmcMetadata");
+    let kodi_id = kodi["id"].as_i64().unwrap();
+    kodi["enable"] = json!(true);
+    kodi["fields"][3]["value"] = json!(false);
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/metadata/{kodi_id}"),
+        Some(kodi),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    spec.check("put", "/api/v1/metadata/{id}", saved.status, &saved.body);
+    let shown = send(&app, "GET", &format!("/api/v1/metadata/{kodi_id}"), None).await;
+    assert_eq!(shown.body["enable"], true);
+    assert_eq!(shown.body["fields"][3]["value"], false);
+
+    // The other libraries' consumers are apart.
+    let wrong = send(&app, "GET", &format!("/api/v3/metadata/{kodi_id}"), None).await;
+    assert_eq!(wrong.status, StatusCode::NOT_FOUND);
+    let shows = send(&app, "GET", "/api/v5/metadata", None).await;
+    assert!(
+        shows
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|consumer| consumer["enable"] == false)
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

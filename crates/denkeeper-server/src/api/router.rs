@@ -11,7 +11,9 @@ use crate::api::download_client_provider::{
 };
 use crate::api::import_list_provider::ImportLists;
 use crate::api::indexer_provider::{Indexers, MovieIndexers, MusicIndexers};
-use crate::api::metadata_provider::{MetadataConsumers, MovieMetadataConsumers};
+use crate::api::metadata_provider::{
+    MetadataConsumers, MovieMetadataConsumers, MusicMetadataConsumers,
+};
 use crate::api::movie_import_list_provider::MovieImportLists;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
@@ -341,6 +343,9 @@ fn radarr_router() -> Router<ApiState> {
         .merge(provider_router::<MovieImportLists>("/api/v3/importlist"))
         .merge(provider_router::<MovieMetadataConsumers>(
             "/api/v3/metadata",
+        ))
+        .merge(provider_router::<MusicMetadataConsumers>(
+            "/api/v1/metadata",
         ))
         .merge(provider_router::<MovieDownloadClients>(
             "/api/v3/downloadclient",

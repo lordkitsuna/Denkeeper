@@ -354,7 +354,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `root_folder_routes.rs`, `parse_routes.rs` (`/api/v5/parse`, D21),
     `episode_routes.rs`, `episode_file_routes.rs` (D50), `provider_routes.rs` (generic provider routes, v5 and Radarr's v3) with
     `download_client_provider.rs`, `indexer_provider.rs` and
-    `connection_provider.rs` (D37), `metadata_provider.rs` (D70; Radarr's `/api/v3/metadata`, D148); the
+    `connection_provider.rs` (D37), `metadata_provider.rs` (D70; Radarr's `/api/v3/metadata`, D148;
+    Lidarr's `/api/v1/metadata`, D177); the
     indexers, download clients and connections also as Radarr's
     `/api/v3/indexer`, `/api/v3/downloadclient` and `/api/v3/notification`
     (D129, D130, D131); all three also as Lidarr's `/api/v1/indexer`,

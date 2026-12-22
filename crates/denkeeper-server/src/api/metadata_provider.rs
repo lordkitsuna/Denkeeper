@@ -1,8 +1,9 @@
 //! [`MetadataConsumers`]: `/api/v5/metadata` as a provider kind (upstream's
 //! `Sonarr.Api.V5/Metadata`: `MetadataController`, `MetadataResource`; D70),
-//! and [`MovieMetadataConsumers`]: Radarr's `/api/v3/metadata` with
-//! Radarr's four consumers and their settings (D148). Neither controller
-//! has bulk routes; neither has this.
+//! [`MovieMetadataConsumers`]: Radarr's `/api/v3/metadata` with Radarr's
+//! four consumers and their settings (D148), and [`MusicMetadataConsumers`]:
+//! Lidarr's `/api/v1/metadata` with its three (D177). No controller has
+//! bulk routes; none has this.
 
 use denkeeper_db::SaveProviderError;
 use denkeeper_db::metadata::{self, MetadataDefinition};
@@ -13,17 +14,22 @@ use serde_json::{Map, Value, json};
 
 use crate::api::api_error::ApiError;
 use crate::api::api_state::ApiState;
-use crate::api::provider_routes::{Definition, ProviderApi, ProviderImplementation, ProviderKind};
+use crate::api::provider_routes::{
+    Definition, LIB_MOVIES, LIB_MUSIC, LIB_SHOWS, ProviderApi, ProviderImplementation,
+    ProviderKind, api_of, library_of,
+};
 use crate::api::series_add::Failures;
 use crate::metadata_files::other_consumers::{PLEX, ROKSBOX, WDTV};
 
-/// The metadata consumers of one library: the movies' when `MOVIES`.
-pub(crate) struct MetadataKind<const MOVIES: bool>;
+/// The metadata consumers of one library (`LIB_*`).
+pub(crate) struct MetadataKind<const KIND: u8>;
 
 /// The shows' consumers, `/api/v5/metadata`.
-pub(crate) type MetadataConsumers = MetadataKind<false>;
+pub(crate) type MetadataConsumers = MetadataKind<LIB_SHOWS>;
 /// The movies' consumers, Radarr's `/api/v3/metadata`.
-pub(crate) type MovieMetadataConsumers = MetadataKind<true>;
+pub(crate) type MovieMetadataConsumers = MetadataKind<LIB_MOVIES>;
+/// The music's consumers, Lidarr's `/api/v1/metadata`.
+pub(crate) type MusicMetadataConsumers = MetadataKind<LIB_MUSIC>;
 
 /// A consumer: its class, name, settings contract and fields.
 pub(crate) type Consumer = (
@@ -268,6 +274,80 @@ pub(crate) fn movie_implementations() -> Vec<Consumer> {
     ]
 }
 
+/// Lidarr's `XbmcMetadataSettings`, with its English labels.
+fn kodi_music_fields() -> Vec<FieldDefinition> {
+    vec![
+        movie_checkbox(
+            "artistMetadata",
+            "Artist Metadata",
+            Some("artist.nfo"),
+            "metadata",
+            true,
+        ),
+        movie_checkbox(
+            "albumMetadata",
+            "Album Metadata",
+            Some("album.nfo"),
+            "metadata",
+            true,
+        ),
+        movie_checkbox("artistImages", "Artist Images", None, "image", true),
+        movie_checkbox("albumImages", "Album Images", None, "image", true),
+    ]
+}
+
+/// Lidarr's consumers, by name as its schema lists them.
+pub(crate) fn music_implementations() -> Vec<Consumer> {
+    vec![
+        (
+            KODI,
+            "Kodi (XBMC) / Emby",
+            "XbmcMetadataSettings",
+            kodi_music_fields(),
+        ),
+        (
+            ROKSBOX,
+            "Roksbox",
+            "RoksboxMetadataSettings",
+            vec![
+                movie_checkbox(
+                    "trackMetadata",
+                    "Track Metadata",
+                    Some("Album\\filename.xml"),
+                    "metadata",
+                    true,
+                ),
+                movie_checkbox(
+                    "artistImages",
+                    "Artist Images",
+                    Some("Artist Title.jpg"),
+                    "image",
+                    true,
+                ),
+                movie_checkbox(
+                    "albumImages",
+                    "Album Images",
+                    Some("Album Title.jpg"),
+                    "image",
+                    true,
+                ),
+            ],
+        ),
+        (
+            WDTV,
+            "WDTV",
+            "WdtvMetadataSettings",
+            vec![movie_checkbox(
+                "trackMetadata",
+                "Track Metadata",
+                None,
+                "metadata",
+                true,
+            )],
+        ),
+    ]
+}
+
 /// Upstream's consumers, in the order `/api/v5/metadata/schema` has
 /// listed them since D70 (upstream sorts by name; D148).
 fn series_implementations() -> Vec<Consumer> {
@@ -316,34 +396,26 @@ fn to_row(definition: &Definition<MetadataOptions>) -> MetadataDefinition {
     }
 }
 
-impl<const MOVIES: bool> MetadataKind<MOVIES> {
-    const LIBRARY: Library = if MOVIES {
-        Library::Movies
-    } else {
-        Library::Series
-    };
+impl<const KIND: u8> MetadataKind<KIND> {
+    const LIBRARY: Library = library_of(KIND);
 }
 
-impl<const MOVIES: bool> ProviderKind for MetadataKind<MOVIES> {
+impl<const KIND: u8> ProviderKind for MetadataKind<KIND> {
     type Options = MetadataOptions;
 
     const PATH: &'static str = "metadata";
     const NOUN: &'static str = "metadata";
     const BULK: bool = false;
-    const API: ProviderApi = if MOVIES {
-        ProviderApi::V3
-    } else {
-        ProviderApi::V5
-    };
+    const API: ProviderApi = api_of(KIND);
 
-    /// Upstream's four consumers (D70, D91), or Radarr's (D148).
+    /// Upstream's four consumers (D70, D91), Radarr's (D148) or Lidarr's
+    /// (D177).
     fn implementations() -> Vec<ProviderImplementation> {
-        let consumers = if MOVIES {
-            movie_implementations()
-        } else {
-            series_implementations()
+        let (consumers, app) = match KIND {
+            LIB_SHOWS => (series_implementations(), "sonarr"),
+            LIB_MOVIES => (movie_implementations(), "radarr"),
+            _ => (music_implementations(), "lidarr"),
         };
-        let app = if MOVIES { "radarr" } else { "sonarr" };
         consumers
             .into_iter()
             .map(
@@ -405,7 +477,9 @@ impl<const MOVIES: bool> ProviderKind for MetadataKind<MOVIES> {
         implementation: Option<&ProviderImplementation>,
     ) -> Map<String, Value> {
         let mut map = Map::new();
-        if MOVIES && implementation.is_some_and(|found| found.implementation == MEDIA_BROWSER) {
+        if KIND == LIB_MOVIES
+            && implementation.is_some_and(|found| found.implementation == MEDIA_BROWSER)
+        {
             map.insert(
                 "message".to_owned(),
                 json!({
