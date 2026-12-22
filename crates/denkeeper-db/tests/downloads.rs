@@ -286,6 +286,37 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
         .find(|row| row.view.download_id == "BBB")
         .unwrap();
     assert!(gone.gone_at.is_some(), "B kept, marked gone");
+    // D181: a poll reads B again only when the client has it again; the
+    // steps after it read their state's rows still in the client.
+    let polled = |present: &'static [&'static str]| {
+        let pool = pool.clone();
+        async move {
+            let present: Vec<String> = present.iter().map(|id| (*id).to_owned()).collect();
+            downloads::tracked_downloads_for_poll(&pool, client, &present)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|row| row.view.download_id)
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(polled(&["AAA"]).await, ["AAA"]);
+    assert_eq!(polled(&["AAA", "BBB"]).await, ["AAA", "BBB"]);
+    let blocked = downloads::tracked_downloads_in_state(&pool, client, "importBlocked")
+        .await
+        .unwrap();
+    assert_eq!(blocked.len(), 1);
+    assert_eq!(blocked[0].view.download_id, "AAA");
+    assert_eq!(
+        downloads::delete_gone_tracked_downloads(
+            &pool,
+            chrono::Utc::now() - chrono::TimeDelta::days(30)
+        )
+        .await
+        .unwrap(),
+        0,
+        "gone just now: kept"
+    );
 
     // B comes back; A is ignored and leaves the queue.
     downloads::apply_poll(
@@ -323,6 +354,28 @@ async fn polls_insert_update_and_mark_gone(pool: PgPool) {
         .unwrap();
     assert_eq!(row.series_id, None, "series gone");
     assert!(row.episode_ids.is_empty(), "episodes gone");
+
+    // Gone long ago: forgotten.
+    sqlx::query("UPDATE tracked_downloads SET gone_at = now() - interval '31 days' WHERE id = $1")
+        .bind(a)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        downloads::delete_gone_tracked_downloads(
+            &pool,
+            chrono::Utc::now() - chrono::TimeDelta::days(30)
+        )
+        .await
+        .unwrap(),
+        1
+    );
+    assert!(
+        downloads::tracked_download(&pool, a)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

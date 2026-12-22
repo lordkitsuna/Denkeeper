@@ -315,6 +315,98 @@ pub async fn tracked_downloads_of_client(
     Ok(rows.into_iter().map(TrackedDownload::from).collect())
 }
 
+/// What a poll of one client compares its items with: the client's rows
+/// not gone, and gone ones whose download is among `present` (it came
+/// back). Gone rows long past aren't read every minute (D181).
+pub async fn tracked_downloads_for_poll(
+    pool: &PgPool,
+    download_client_id: i32,
+    present: &[String],
+) -> Result<Vec<TrackedDownload>, sqlx::Error> {
+    let rows = sqlx::query_as!(
+        Row,
+        r#"
+        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
+               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
+               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
+               d.can_move_files, d.has_post_import_category, d.state, d.status,
+               d.status_messages, d.series_id, d.movie_id,
+               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
+                         FROM tracked_download_episodes e
+                         WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
+               d.artist_id,
+               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
+                         FROM tracked_download_albums a
+                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
+               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
+               d.gone_at
+        FROM tracked_downloads d
+        JOIN download_clients c ON c.id = d.download_client_id
+        WHERE d.download_client_id = $1
+          AND (d.gone_at IS NULL OR d.download_id = ANY($2))
+        ORDER BY d.id
+        "#,
+        download_client_id,
+        present
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(TrackedDownload::from).collect())
+}
+
+/// One client's downloads still in it in `state` (`importPending`,
+/// `failedPending`, `importBlocked`, `imported`): what each step after a
+/// poll works on, without the rest (D181).
+pub async fn tracked_downloads_in_state(
+    pool: &PgPool,
+    download_client_id: i32,
+    state: &str,
+) -> Result<Vec<TrackedDownload>, sqlx::Error> {
+    let rows = sqlx::query_as!(
+        Row,
+        r#"
+        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
+               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
+               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
+               d.can_move_files, d.has_post_import_category, d.state, d.status,
+               d.status_messages, d.series_id, d.movie_id,
+               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
+                         FROM tracked_download_episodes e
+                         WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
+               d.artist_id,
+               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
+                         FROM tracked_download_albums a
+                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
+               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
+               d.gone_at
+        FROM tracked_downloads d
+        JOIN download_clients c ON c.id = d.download_client_id
+        WHERE d.download_client_id = $1 AND d.gone_at IS NULL AND d.state = $2
+        ORDER BY d.id
+        "#,
+        download_client_id,
+        state
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(TrackedDownload::from).collect())
+}
+
+/// Forgets downloads gone from their client since before `before` (their
+/// files' and matches' rows go with them). A download that comes back
+/// after that is tracked anew, as upstream, which forgets at once (D181).
+pub async fn delete_gone_tracked_downloads(
+    pool: &PgPool,
+    before: DateTime<Utc>,
+) -> Result<u64, sqlx::Error> {
+    Ok(
+        sqlx::query!("DELETE FROM tracked_downloads WHERE gone_at < $1", before)
+            .execute(pool)
+            .await?
+            .rows_affected(),
+    )
+}
+
 pub async fn tracked_download(
     pool: &PgPool,
     id: i32,

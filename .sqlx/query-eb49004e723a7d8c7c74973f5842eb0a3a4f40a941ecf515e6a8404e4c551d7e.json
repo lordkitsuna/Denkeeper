@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM tracked_downloads WHERE gone_at < $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eb49004e723a7d8c7c74973f5842eb0a3a4f40a941ecf515e6a8404e4c551d7e"
+}

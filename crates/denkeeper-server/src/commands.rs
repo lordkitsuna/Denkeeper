@@ -49,8 +49,15 @@ pub fn registry(
                 .map_err(|error| {
                     CommandError::new(format!("Could not delete sessions: {error}"))
                 })?;
+            // Downloads gone from their clients 30 days ago (D181).
+            let gone = denkeeper_db::downloads::delete_gone_tracked_downloads(
+                &pool,
+                chrono::Utc::now() - chrono::TimeDelta::days(30),
+            )
+            .await
+            .map_err(|error| CommandError::new(format!("Could not forget downloads: {error}")))?;
             Ok(Some(format!(
-                "Removed {removed} finished commands and {sessions} expired sessions"
+                "Removed {removed} finished commands, {sessions} expired sessions and {gone} downloads gone long ago"
             )))
         }
     });

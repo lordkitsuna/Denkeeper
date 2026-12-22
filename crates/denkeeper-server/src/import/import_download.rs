@@ -40,10 +40,7 @@ pub async fn process_imports(pool: &PgPool, client_id: i32) -> Result<usize, sql
     // Not beside a move, rename or manual import of the same files (D181).
     let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let mut imported = 0;
-    for tracked in downloads::tracked_downloads_of_client(pool, client_id).await? {
-        if tracked.state != "importPending" || tracked.gone_at.is_some() {
-            continue;
-        }
+    for tracked in downloads::tracked_downloads_in_state(pool, client_id, "importPending").await? {
         match import_download(pool, &tracked).await {
             Ok(true) => imported += 1,
             Ok(false) => {}

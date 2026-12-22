@@ -311,10 +311,7 @@ async fn remove_from_client(pool: &PgPool, tracked: &TrackedDownload) {
 /// A database error.
 pub async fn process_failed(pool: &PgPool, client_id: i32) -> Result<usize, sqlx::Error> {
     let mut failed = 0;
-    for tracked in downloads::tracked_downloads_of_client(pool, client_id).await? {
-        if tracked.state != "failedPending" || tracked.gone_at.is_some() {
-            continue;
-        }
+    for tracked in downloads::tracked_downloads_in_state(pool, client_id, "failedPending").await? {
         let grabbed =
             denkeeper_db::history::grabbed_history(pool, &tracked.view.download_id).await?;
         if grabbed.is_empty() {

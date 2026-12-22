@@ -22,10 +22,7 @@ pub async fn announce_blocked(
     client_id: i32,
     client_type: &str,
 ) -> Result<(), sqlx::Error> {
-    for tracked in downloads::tracked_downloads_of_client(pool, client_id).await? {
-        if tracked.state != "importBlocked" || tracked.gone_at.is_some() {
-            continue;
-        }
+    for tracked in downloads::tracked_downloads_in_state(pool, client_id, "importBlocked").await? {
         let grabs = history::grabbed_history(pool, &tracked.view.download_id).await?;
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
@@ -51,10 +48,7 @@ pub async fn announce_blocked_movies(
     client_id: i32,
     client_type: &str,
 ) -> Result<(), sqlx::Error> {
-    for tracked in downloads::tracked_downloads_of_client(pool, client_id).await? {
-        if tracked.state != "importBlocked" || tracked.gone_at.is_some() {
-            continue;
-        }
+    for tracked in downloads::tracked_downloads_in_state(pool, client_id, "importBlocked").await? {
         let grab = movies::movie_grab_of_download(pool, &tracked.view.download_id).await?;
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;

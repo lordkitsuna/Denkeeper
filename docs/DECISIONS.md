@@ -5737,3 +5737,14 @@ by performance, after D179 and D180. What it found and what changed:
   `ArtistContext::load_for`); the calendar's tag filter and feed read
   names and tags only (`artist_briefs`). The artist list itself still
   reads them all, as it shows them all.
+- **Gone downloads are forgotten after 30 days, and the poll reads what
+  it works on.** `tracked_downloads` rows were only ever marked gone, and
+  each minute's poll read every row of each client, gone ones and their
+  match subqueries included, five times (the poll, failed handling,
+  imports, blocked notices, removals), filtering in Rust. The poll reads
+  the rows still in the client and gone ones the client has again
+  (`tracked_downloads_for_poll`); the steps after it read their state's
+  rows (`tracked_downloads_in_state`), on a partial index of the rows not
+  gone (migration 102). `MessagingCleanup` deletes rows gone for 30 days:
+  a download coming back after that is tracked anew, as upstream, which
+  forgets them at once.

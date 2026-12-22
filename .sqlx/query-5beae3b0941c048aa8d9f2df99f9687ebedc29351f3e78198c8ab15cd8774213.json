@@ -1,0 +1,391 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,\n               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,\n               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,\n               d.can_move_files, d.has_post_import_category, d.state, d.status,\n               d.status_messages, d.series_id, d.movie_id,\n               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)\n                         FROM tracked_download_episodes e\n                         WHERE e.tracked_download_id = d.id), '{}') AS \"episode_ids!\",\n               d.artist_id,\n               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)\n                         FROM tracked_download_albums a\n                         WHERE a.tracked_download_id = d.id), '{}') AS \"album_ids!\",\n               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,\n               d.gone_at\n        FROM tracked_downloads d\n        JOIN download_clients c ON c.id = d.download_client_id\n        WHERE d.download_client_id = $1\n          AND (d.gone_at IS NULL OR d.download_id = ANY($2))\n        ORDER BY d.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "download_client_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "download_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "download_client_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "download_clients",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "protocol",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "protocol"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "category",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "category"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "output_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "output_path"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "total_size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "total_size"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "remaining_size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "remaining_size"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "remaining_ms",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "remaining_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "seed_ratio",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "seed_ratio"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "client_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "client_status"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "client_message",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "client_message"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "can_be_removed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "can_be_removed"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "can_move_files",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "can_move_files"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "has_post_import_category",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "has_post_import_category"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "status_messages",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "status_messages"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "series_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "series_id"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "movie_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "movie_id"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
+        "name": "episode_ids!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 23,
+        "name": "artist_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "artist_id"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
+        "name": "album_ids!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 25,
+        "name": "matched_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "matched_title"
+          }
+        }
+      },
+      {
+        "ordinal": 26,
+        "name": "match_ambiguous",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "match_ambiguous"
+          }
+        }
+      },
+      {
+        "ordinal": 27,
+        "name": "added",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "added"
+          }
+        }
+      },
+      {
+        "ordinal": 28,
+        "name": "indexer",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "indexer"
+          }
+        }
+      },
+      {
+        "ordinal": 29,
+        "name": "first_seen",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "first_seen"
+          }
+        }
+      },
+      {
+        "ordinal": 30,
+        "name": "last_seen",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "last_seen"
+          }
+        }
+      },
+      {
+        "ordinal": 31,
+        "name": "gone_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "gone_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      null,
+      true,
+      null,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "5beae3b0941c048aa8d9f2df99f9687ebedc29351f3e78198c8ab15cd8774213"
+}

@@ -121,7 +121,8 @@ async fn poll_client(
     .map_err(PollError::Client)?
     .with_path_mappings(crate::downloads::path_mappings::path_mappings(pool).await?);
     let items = connection.items().await.map_err(PollError::Client)?;
-    let existing = downloads::tracked_downloads_of_client(pool, client.id).await?;
+    let present: Vec<String> = items.iter().map(|item| item.download_id.clone()).collect();
+    let existing = downloads::tracked_downloads_for_poll(pool, client.id, &present).await?;
     let existing: std::collections::HashMap<&str, &downloads::TrackedDownload> = existing
         .iter()
         .map(|row| (row.view.download_id.as_str(), row))
@@ -216,10 +217,8 @@ pub(crate) async fn remove_imported(
     client_id: i32,
     connection: &DownloadClient,
 ) -> Result<(), PollError> {
-    for row in downloads::tracked_downloads_of_client(pool, client_id).await? {
-        if row.state == "imported"
-            && row.view.can_be_removed
-            && row.gone_at.is_none()
+    for row in downloads::tracked_downloads_in_state(pool, client_id, "imported").await? {
+        if row.view.can_be_removed
             && !crate::dry_run::instead(
                 pool,
                 &crate::dry_run::Planned {

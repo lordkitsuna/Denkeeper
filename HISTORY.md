@@ -3284,3 +3284,4 @@ D180. The findings D179 left, fixed one commit each.
 - `series_folder::move_refused` before every folder move.
 - `movies::movies_by_ids`; `RecordedMovies::from_rows`.
 - `music::artist_views_of`, `artist_briefs`, `next_and_last_albums(only)`; `ArtistContext::load_for`.
+- `downloads::tracked_downloads_for_poll`, `tracked_downloads_in_state`, `delete_gone_tracked_downloads` (in `MessagingCleanup`); migration 102's partial indexes.
