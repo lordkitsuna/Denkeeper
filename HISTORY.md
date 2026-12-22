@@ -3108,3 +3108,11 @@ D177. denkeeper-server gains `rusty-chromaprint` 0.3.0 and `symphonia`
 0.6.1 (default features off; FLAC, MP3, AAC, ALAC, MP4, Ogg Vorbis,
 WAV, AIFF, PCM), 24 crates in all, every one MIT, Apache-2.0, Zlib or
 MPL-2.0, none linking a native library. Not used yet.
+
+## 2026-12-22: 19k1, a file's fingerprint
+D177. `music_import/fingerprint.rs`: `fingerprint_file` (decode with
+`symphonia`, 120 seconds into `rusty-chromaprint`'s `preset_test2`,
+compressed, Chromaprint's base64), `AcoustIdPrint`, `FingerprintError`.
+Tests: base64, a generated WAV against `fpcalc -raw` where installed
+(2 of 2400 bits differ here), non-audio refused. Checked by hand with
+ffmpeg-made FLAC, MP3, Ogg and AAC copies of it (1, 1, 1 and 81 bits).

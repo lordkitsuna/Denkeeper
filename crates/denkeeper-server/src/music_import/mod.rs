@@ -5,6 +5,7 @@
 pub mod audio_tag;
 pub mod audio_tag_write;
 pub mod downloaded_albums_scan;
+pub mod fingerprint;
 pub mod identification;
 pub mod music_disk_scan;
 pub(crate) mod music_extras;

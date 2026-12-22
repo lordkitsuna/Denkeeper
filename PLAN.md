@@ -1280,7 +1280,8 @@ naming, profiles, lists). Each part is its own commit, in this order:
 - 19k: fingerprinting, optional: Chromaprint in pure Rust
   (`rusty-chromaprint`) and AcoustID lookups with the user's own key,
   for files whose tags don't identify them; Lidarr's "allow
-  fingerprinting" setting.
+  fingerprinting" setting. In parts: 19k0 the dependencies, 19k1 a
+  file's fingerprint (D177).
 - 19l: import from Lidarr, like the Sonarr and Radarr imports, last:
   from Lidarr's schema at the reference commit (migration 81) with
   made-up rows, as the owner has no Lidarr install to test on. The

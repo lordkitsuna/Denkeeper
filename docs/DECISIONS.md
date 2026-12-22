@@ -5296,3 +5296,13 @@ owner's choices:
   that it has: FLAC, MP3, AAC and ALAC (in MP4), Vorbis (in Ogg), WAV,
   AIFF and PCM. Symphonia has no Opus, APE, WavPack, Musepack or WMA
   decoder: those files aren't fingerprinted. No native libraries.
+- **A file's fingerprint (19k1):** `fpcalc`'s defaults: the first 120
+  seconds, Chromaprint's second algorithm, the compressed fingerprint in
+  Chromaprint's URL-safe base64; the duration is the track's length as
+  the container gives it, else the frames decoded. Against `fpcalc`
+  1.5 on the same audio, FLAC, MP3, Ogg Vorbis and WAV differ in one or
+  two bits of 2400 (the resamplers differ); AAC in MP4 in about 3%,
+  as symphonia doesn't apply the MP4 edit list's encoder delay. Both
+  are well within what AcoustID's matching allows. Decode errors skip
+  the packet and a truncated file ends where it breaks, as `fpcalc
+  -ignore-errors`.
