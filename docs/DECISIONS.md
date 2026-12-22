@@ -5754,3 +5754,8 @@ by performance, after D179 and D180. What it found and what changed:
   (`removed_movies`), as the music's already did. Whether `pg_dump`
   runs is asked at most every five minutes, not on each health report
   (three times per `CheckHealth`).
+- **The music lists look for covers off the runtime.** `GET
+  /api/v1/artist` and `/api/v1/album` checked each image's local copy
+  (`fs::metadata`) on a runtime thread, a few thousand calls for a large
+  library; they do it in `spawn_blocking` now, as the series and movie
+  lists already did.

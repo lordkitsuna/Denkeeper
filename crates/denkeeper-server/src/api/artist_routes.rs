@@ -352,13 +352,17 @@ pub async fn list(
         }
         _ => None,
     };
-    Ok(Json(
-        music::artist_views(&api.pool, only)
-            .await?
+    let artists = music::artist_views(&api.pool, only).await?;
+    // Each artist's images are looked for on disk: off the runtime (D181).
+    let resources = tokio::task::spawn_blocking(move || {
+        artists
             .iter()
             .map(|artist| resource(artist, &context))
-            .collect(),
-    ))
+            .collect()
+    })
+    .await
+    .map_err(|error| ApiError::Internal(format!("cover check failed: {error}")))?;
+    Ok(Json(resources))
 }
 
 pub async fn get(

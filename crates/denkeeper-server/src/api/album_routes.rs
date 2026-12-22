@@ -301,13 +301,17 @@ pub async fn list(
             ..AlbumSelection::default()
         }
     };
-    Ok(Json(
-        music::album_views(&api.pool, &selection)
-            .await?
+    let albums = music::album_views(&api.pool, &selection).await?;
+    // Each album's covers are looked for on disk: off the runtime (D181).
+    let resources = tokio::task::spawn_blocking(move || {
+        albums
             .iter()
             .map(|album| album_resource(album, true, &covers))
-            .collect(),
-    ))
+            .collect()
+    })
+    .await
+    .map_err(|error| ApiError::Internal(format!("cover check failed: {error}")))?;
+    Ok(Json(resources))
 }
 
 pub(crate) async fn album_with_artist(api: &ApiState, id: i32) -> Result<Value, ApiError> {
