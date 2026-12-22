@@ -68,6 +68,13 @@ impl NfoXml {
         self.element_with(name, &[], text);
     }
 
+    /// `<name>text</name>` even when `text` is empty (upstream's `XElement`
+    /// with an empty string rather than `null`).
+    pub(crate) fn text_element(&mut self, name: &str, text: &str) {
+        self.indent();
+        let _ = write!(self.out, "<{name}>{}</{name}>", escape(text, false));
+    }
+
     /// An element with attributes.
     pub(crate) fn element_with(
         &mut self,

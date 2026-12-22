@@ -4978,4 +4978,15 @@ owner's choices:
   `/api/v1/metadata`; the provider kind takes the `LIB_*` library as
   the indexers' and connections' do. Settings > Metadata lists and
   edits them beside the other libraries'. Writing their files is 19h8b2.
+- **Music metadata files' texts (19h8b2a)**: Lidarr's Kodi `artist.nfo`
+  and `album.nfo`, Roksbox's and WDTV's track `.xml` (one document per
+  track, joined by newlines) and their images' names, pure in
+  `metadata_files/music_consumers.rs`, as `XDocument.ToString()` writes
+  them. MusicBrainz has no overview or band members, so `biography`,
+  `outline` and `artistdesc` are empty elements and WDTV's `member` an
+  empty string (`<member></member>`, as Lidarr writes an empty join);
+  albums have no rating. Images come from the kept covers (D177), not
+  the remote address Lidarr fetches album covers from. An existing file
+  is claimed by the first consumer that knows it (Kodi, then Roksbox),
+  as a path is recorded once; Lidarr records it for each.
 

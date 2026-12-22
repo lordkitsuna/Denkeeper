@@ -2860,3 +2860,10 @@ music, off; `api/metadata_provider.rs` serves them at
 Settings > Metadata lists the music's too. Tests: api_v1's schema,
 list and save against Lidarr's spec; the ui metadata test saves the
 music's WDTV.
+
+## 2026-12-22: 19h8b2a, the music consumers' texts
+D177. `metadata_files/music_consumers.rs`: `MusicConsumer` over the
+stored settings; Kodi's `artist.nfo` and `album.nfo`, Roksbox's and
+WDTV's track `.xml`, the artist and album images' names,
+`find_music_metadata_file`; `NfoXml::text_element`. Unit tests for each
+text, the images and the existing files.

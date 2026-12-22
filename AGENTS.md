@@ -96,7 +96,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     consumers' files (`movie_kodi.rs` renders Kodi's NFO,
     `movie_consumers.rs` the four side by side and finds existing ones,
     `movie_writer.rs` writes and tracks them in `movie_extra_files`;
-    D149, D150).
+    D149, D150); Lidarr's music consumers' files
+    (`music_consumers.rs`: names, texts, images, existing ones; D177).
   - `src/upstream_hash.rs`: upstream's `GetHashInt31` ids.
   - `src/auto_tagging/`: auto tagging (D122): `rules.rs` (upstream's
     conditions, validators, `GetTagChanges`; Radarr's for the movies'
