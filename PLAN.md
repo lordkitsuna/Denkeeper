@@ -1273,7 +1273,8 @@ naming, profiles, lists). Each part is its own commit, in this order:
   Not ported: Spotify lists (they sign in through Lidarr's own OAuth
   service) and Lidarr Lists (Lidarr's hosted service).
 - 19j: writing audio tags: Lidarr's `retag` and the "write audio tags"
-  setting with `lofty`, off by default as in Lidarr.
+  setting with `lofty`, off by default as in Lidarr. In parts: 19j1
+  writing a file's tags and Lidarr's diff (D177).
 - 19k: fingerprinting, optional: Chromaprint in pure Rust
   (`rusty-chromaprint`) and AcoustID lookups with the user's own key,
   for files whose tags don't identify them; Lidarr's "allow

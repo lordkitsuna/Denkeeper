@@ -3044,3 +3044,12 @@ with the artist, `/wanted/music/search` and `/selected`; Music buttons
 on the episodes' and movies' lists. Test: ui
 `an_artist_is_looked_up_and_added_through_the_music_pages` (the Wanted
 part).
+
+## 2026-12-22: 19j1, writing a file's tags
+D177. `music_import/audio_tag_write.rs`: `write_audio_tag` (each
+format's tag split into `lofty`'s common one, set, merged back, then
+Lidarr's per-format fields), `remove_all_tags`, `tag_diff` (Lidarr's
+`Diff`); `audio_tag.rs`'s made-up FLAC and MP3 files moved into a
+shared `test_files` module. Tests: `flac_tags_are_written_and_others_kept`,
+`mp3_tags_are_written_and_others_kept`, `unreadable_files_are_refused`,
+`diffs_follow_lidarrs`.

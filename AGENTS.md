@@ -175,6 +175,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/music_import/`: importing tracks (D177): `audio_tag.rs`
     (Lidarr's `AudioTag` read with `lofty`, TagLib's codec
     descriptions, the identification's track info),
+    `audio_tag_write.rs` (Lidarr's `AudioTag.Write` and `Diff`, each
+    format's own tag edited in place; removing all tags),
     `track_file_deletion.rs` (deleting track files and a deleted
     album's, folders left empty), `identification.rs` (files grouped and
     matched to a library release: Lidarr's `IdentificationService` and

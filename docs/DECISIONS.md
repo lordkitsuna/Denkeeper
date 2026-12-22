@@ -5222,4 +5222,15 @@ owner's choices:
   (`MissingAlbumSearch`, `CutoffUnmetAlbumSearch`), row searches and
   Search / (Un)monitor Selected; Episodes / Movies / Music buttons on
   every list.
+- **Writing audio tags (19j1):** with `lofty`, where Lidarr uses
+  TagLib. Each format's own tag (ID3v2 for MP3, AAC, AIFF and WAV;
+  Vorbis comments for FLAC, Opus, Ogg Vorbis and Speex; MP4's ilst;
+  APE for Monkey's Audio, WavPack and Musepack) is split into `lofty`'s
+  common tag, TagLib's common fields set, and merged back, so fields
+  Lidarr doesn't write stay; then the fields Lidarr writes per format
+  (dates, media, label, album comment, release status, Picard's
+  alternate Xiph names). ID3v2 is written as v2.4 (TDRC and TDOR full
+  dates), `lofty`'s only version. Other kinds (DSD, WMA) are refused.
+  A cover, when given, replaces the pictures (FLAC's picture blocks
+  too); without one they stay. Lidarr's `Diff` as is.
 

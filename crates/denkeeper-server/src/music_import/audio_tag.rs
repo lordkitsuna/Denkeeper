@@ -490,16 +490,14 @@ pub fn file_track_info(tag: &AudioTag, country: impl Fn(&str) -> Option<String>)
     }
 }
 
+/// Made-up audio files for tests.
 #[cfg(test)]
-mod tests {
-    use lofty::config::WriteOptions;
-    use lofty::tag::{TagExt, TagType};
-
-    use super::*;
+pub(crate) mod test_files {
+    use std::path::Path;
 
     /// A FLAC file of `seconds` at 44.1 kHz, 16 bits, stereo: the marker
     /// and a STREAMINFO block, no frames.
-    fn flac(path: &Path, seconds: u64) {
+    pub(crate) fn flac(path: &Path, seconds: u64) {
         let mut bytes = b"fLaC".to_vec();
         bytes.extend([0x80, 0, 0, 34]);
         bytes.extend(4096u16.to_be_bytes());
@@ -514,7 +512,7 @@ mod tests {
 
     /// 50 frames of MPEG 1 Layer 3 at 128 kbps, 44.1 kHz, stereo; the
     /// first carrying a Xing header when `vbr`.
-    fn mp3(path: &Path, vbr: bool) {
+    pub(crate) fn mp3(path: &Path, vbr: bool) {
         let mut bytes = Vec::new();
         for index in 0..50 {
             let mut frame = vec![0u8; 417];
@@ -529,6 +527,15 @@ mod tests {
         }
         std::fs::write(path, bytes).unwrap();
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use lofty::config::WriteOptions;
+    use lofty::tag::{TagExt, TagType};
+
+    use super::test_files::{flac, mp3};
+    use super::*;
 
     fn tag(tag_type: TagType) -> Tag {
         let mut tag = Tag::new(tag_type);
