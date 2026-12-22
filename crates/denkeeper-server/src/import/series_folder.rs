@@ -215,6 +215,24 @@ async fn move_library_folder(pool: &PgPool, kind: Kind, request: MoveRequest) ->
             "Path set to {destination}; the old folder was invalid"
         )));
     }
+    // Never into or over another series', movie's or artist's folder,
+    // whichever library it belongs to: a move merges into a folder that's
+    // there, replacing files of the same name (D181). The path stored is
+    // still the source's while the move is pending.
+    let others: Vec<String> = folders_in_use(pool)
+        .await
+        .map_err(database)?
+        .into_iter()
+        .filter(|other| disk::clean_path(other) != disk::clean_path(&source))
+        .collect();
+    let roots = all_root_folders(pool).await.map_err(database)?;
+    if let Some(reason) = move_refused(&destination, &others, &roots) {
+        tracing::error!(id, kind = what, %source, %destination, reason, "move refused");
+        kind.finish(pool, id, &source, &source).await?;
+        return Err(CommandError::new(format!(
+            "Unable to move {what} from '{source}' to '{destination}': {reason}"
+        )));
+    }
     if crate::dry_run::active() {
         // Planned (D178): the path stays the old one, which still holds
         // the files.
@@ -265,6 +283,33 @@ async fn move_library_folder(pool: &PgPool, kind: Kind, request: MoveRequest) ->
             )))
         }
     }
+}
+
+/// Why a folder can't be moved to `destination`: it is, holds or sits
+/// inside one of `others` (other items' folders, every library), or is
+/// or holds a root folder.
+#[must_use]
+pub fn move_refused(
+    destination: &str,
+    others: &[String],
+    roots: &[String],
+) -> Option<&'static str> {
+    let destination = disk::clean_path(destination);
+    if others.iter().any(|other| {
+        let other = disk::clean_path(other);
+        other == destination
+            || disk::is_parent_path(&destination, &other)
+            || disk::is_parent_path(&other, &destination)
+    }) {
+        return Some("it is, holds or sits inside another series', movie's or artist's folder");
+    }
+    if roots.iter().any(|root| {
+        let root = disk::clean_path(root);
+        root == destination || disk::is_parent_path(&destination, &root)
+    }) {
+        return Some("it is or holds a root folder");
+    }
+    None
 }
 
 /// Why a deleted series' folder must stay: it is (or holds) another
@@ -395,6 +440,25 @@ pub async fn delete_series_folder(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moves_keep_clear_of_other_folders() {
+        let others = ["/movies/Heat (1995)".to_owned(), "/music/Band".to_owned()];
+        let roots = ["/tv".to_owned(), "/movies".to_owned()];
+        assert_eq!(move_refused("/tv/Show", &others, &roots), None);
+        for refused in [
+            "/movies/Heat (1995)",
+            "/movies/Heat (1995)/Show",
+            "/music",
+            "/tv",
+            "/",
+        ] {
+            assert!(
+                move_refused(refused, &others, &roots).is_some(),
+                "{refused}"
+            );
+        }
+    }
 
     #[test]
     fn folders_of_others_roots_and_the_system_stay() {

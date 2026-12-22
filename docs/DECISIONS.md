@@ -5714,3 +5714,10 @@ by performance, after D179 and D180. What it found and what changed:
   bin and no record. Now the old file is set aside by a rename into a
   hidden `.replaced~` folder beside it, recycled after the commit, and
   put back if the rename or the commit fails.
+- **A folder move keeps clear of every library's folders.** A series'
+  path edit checked only other series' paths, so a move into a movie or
+  artist folder merged into it, replacing files of the same name. The
+  move itself (`MoveSeries`, `MoveMovie`, `MoveArtist`, whichever page or
+  editor queued it) now refuses a destination that is, holds or sits
+  inside another item's folder of any library, or is or holds a root
+  folder; the path stays the old one and the command says why.

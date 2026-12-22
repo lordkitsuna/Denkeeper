@@ -3281,3 +3281,4 @@ D180. The findings D179 left, fixed one commit each.
 - `media_files::MUSIC_EXCLUDED_FOLDERS` for the audio listings.
 - `backup_restore::restore_waits`; `connect_then`'s step takes the pool.
 - `transfer::SetAside` (recycle after the commit, restore on failure) replaces `RecycleFirst` in all three importers.
+- `series_folder::move_refused` before every folder move.
