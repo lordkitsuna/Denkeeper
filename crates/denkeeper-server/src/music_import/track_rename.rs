@@ -184,6 +184,18 @@ pub async fn rename_track_files(
             tracing::debug!(path = %file.path, "file not renamed, source and destination are the same");
             continue;
         }
+        if crate::dry_run::active() {
+            crate::dry_run::plan_paths(
+                pool,
+                Library::Music,
+                crate::dry_run::PlannedKind::Rename,
+                &naming.artist.name,
+                &from,
+                &to,
+            )
+            .await;
+            continue;
+        }
         let moved = {
             let (from, to, artist_path) = (from.clone(), to.clone(), artist_path.clone());
             tokio::task::spawn_blocking(move || {

@@ -160,6 +160,18 @@ pub async fn rename_movie_files(
             continue;
         }
         let (from, to) = (root.join(&file.relative_path), root.join(&new_path));
+        if crate::dry_run::active() {
+            crate::dry_run::plan_paths(
+                pool,
+                denkeeper_profiles::Library::Movies,
+                crate::dry_run::PlannedKind::Rename,
+                &loaded.row.title,
+                &from,
+                &to,
+            )
+            .await;
+            continue;
+        }
         let moved = {
             let (from, to, root) = (from.clone(), to.clone(), root.clone());
             tokio::task::spawn_blocking(move || {

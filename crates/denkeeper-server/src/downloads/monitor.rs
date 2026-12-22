@@ -177,7 +177,13 @@ async fn poll_client(
     )
     .await?;
     if definition.remove_completed_downloads {
-        remove_imported(pool, client.id, &connection).await?;
+        remove_imported(
+            pool,
+            denkeeper_profiles::Library::Series,
+            client.id,
+            &connection,
+        )
+        .await?;
     }
     record_folders(pool, client.id, &connection).await?;
     Ok(())
@@ -188,6 +194,7 @@ async fn poll_client(
 /// poll finds it gone.
 pub(crate) async fn remove_imported(
     pool: &PgPool,
+    library: denkeeper_profiles::Library,
     client_id: i32,
     connection: &DownloadClient,
 ) -> Result<(), PollError> {
@@ -195,6 +202,17 @@ pub(crate) async fn remove_imported(
         if row.state == "imported"
             && row.view.can_be_removed
             && row.gone_at.is_none()
+            && !crate::dry_run::instead(
+                pool,
+                &crate::dry_run::Planned {
+                    library: Some(library),
+                    kind: crate::dry_run::PlannedKind::RemoveDownload,
+                    subject: &row.view.title,
+                    source: "",
+                    target: "",
+                },
+            )
+            .await
             && let Err(error) = connection
                 .remove(
                     &row.view.download_id,

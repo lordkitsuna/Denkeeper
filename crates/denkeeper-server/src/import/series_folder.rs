@@ -36,6 +36,7 @@ fn ignored(name: &str, is_dir: bool) -> bool {
 /// A folder can't be made or read, a file can't be moved, or more than
 /// 100 MiB of files stayed behind in a source folder (left in place then).
 pub fn move_folder(source: &Path, destination: &Path) -> io::Result<()> {
+    crate::dry_run::writes_allowed()?;
     if source == destination {
         return Err(io::Error::other(format!(
             "Source and destination can't be the same {}",
@@ -132,6 +133,14 @@ impl Kind {
         }
     }
 
+    fn library(self) -> denkeeper_profiles::Library {
+        match self {
+            Self::Series => denkeeper_profiles::Library::Series,
+            Self::Movie => denkeeper_profiles::Library::Movies,
+            Self::Artist => denkeeper_profiles::Library::Music,
+        }
+    }
+
     /// Sets the path and clears the pending move; an artist's track files
     /// follow it from `source` (their paths are whole, Lidarr's
     /// `ArtistMovedEvent`).
@@ -205,6 +214,25 @@ async fn move_library_folder(pool: &PgPool, kind: Kind, request: MoveRequest) ->
         return Ok(Some(format!(
             "Path set to {destination}; the old folder was invalid"
         )));
+    }
+    if crate::dry_run::active() {
+        // Planned (D178): the path stays the old one, which still holds
+        // the files.
+        let subject = Path::new(&source).file_name().map_or_else(
+            || source.clone(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        crate::dry_run::plan_paths(
+            pool,
+            kind.library(),
+            crate::dry_run::PlannedKind::MoveFolder,
+            &subject,
+            Path::new(&source),
+            Path::new(&destination),
+        )
+        .await;
+        kind.finish(pool, id, &source, &source).await?;
+        return Ok(Some(crate::dry_run::NOT_DONE.to_owned()));
     }
     let (from, to) = (source.clone(), destination.clone());
     let outcome = tokio::task::spawn_blocking(move || {
@@ -306,7 +334,11 @@ async fn all_root_folders(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
 /// unless [`kept_because`] says not to, minding both libraries' folders:
 /// into the recycle bin when the settings name one, else permanently
 /// (D54). Run after the delete is committed; failures are logged.
-pub async fn delete_series_folder(pool: &PgPool, path: String) {
+pub async fn delete_series_folder(
+    pool: &PgPool,
+    library: denkeeper_profiles::Library,
+    path: String,
+) {
     let others = match folders_in_use(pool).await {
         Ok(paths) => paths,
         Err(error) => {
@@ -332,6 +364,21 @@ pub async fn delete_series_folder(pool: &PgPool, path: String) {
             return;
         }
     };
+    if crate::dry_run::active() {
+        let subject = Path::new(&path)
+            .file_name()
+            .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
+        crate::dry_run::plan_paths(
+            pool,
+            library,
+            crate::dry_run::PlannedKind::DeleteFolder,
+            &subject,
+            Path::new(&path),
+            Path::new(&bin),
+        )
+        .await;
+        return;
+    }
     let target = path.clone();
     let deleted = tokio::task::spawn_blocking(move || {
         let target = Path::new(&target);

@@ -303,6 +303,13 @@ pub async fn update(
         return Err(ApiError::Validation(failures));
     }
 
+    // Dry run (D178): the config file can't be written.
+    if !change.is_empty() && crate::dry_run::active() {
+        return Err(ApiError::BadRequest(format!(
+            "{}: the config file can't change while dry run mode is on",
+            crate::dry_run::NOT_DONE
+        )));
+    }
     if !change.is_empty() {
         let saving = change.clone();
         let saved = tokio::task::spawn_blocking(move || config_file::save(&saving))

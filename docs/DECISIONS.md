@@ -5391,3 +5391,69 @@ owner's choices:
   MusicBrainz reachable rather than a TMDB key. The import stays
   checked only against the derived schema until the owner's own
   `lidarr.db` comes.
+
+## D178. Dry run mode (2026-12-22)
+The owner asked for a switch in the settings that restarts Denkeeper
+into a mode where Linux Landlock makes writing to disk impossible,
+while Denkeeper still shows what it would do, so a newly added library
+can be checked before anything happens to it.
+- **Chosen on Settings > General** (Dry Run, Save and Restart), kept in
+  `host_settings.dry_run`, read at start: saving restarts (D59), and a
+  change takes effect then. The database stays writable: adding series,
+  movies and artists, editing them and the settings all work, since the
+  check is about what happens to files.
+- **Two processes.** Landlock can't be lifted, not even by `exec`, so a
+  sandboxed server could never restart into a normal one. With the mode
+  chosen, the process started connects, migrates, reads the setting and
+  becomes a supervisor (`dry_run_supervisor.rs`): from a thread it
+  restricts (Landlock is per thread; the supervisor stays free) it
+  starts the same program with the same arguments and
+  `DENKEEPER_DRY_RUN_SANDBOX` and `DENKEEPER_DRY_RUN_SUPERVISOR` (its
+  own process id; the child counts as sandboxed only when that is its
+  parent, so a variable left in a unit file means nothing), passes
+  SIGTERM and SIGINT on, and exits as the child does. The child restarting exits with 75; the
+  supervisor then `exec`s itself, outside the sandbox, and reads the
+  setting again. The process id systemd sees stays the supervisor's.
+  The command-line imports (`--import-*`) aren't served and don't
+  supervise.
+- **The sandbox** (`write_sandbox.rs`) handles every write right up to
+  Landlock ABI 3 (making, removing, renaming, linking, writing and
+  truncating files) everywhere but the log folder (all of them) and the
+  Unix socket's folder (making the socket only: the supervisor removes
+  a stale one before each child and after it, so nothing else there
+  can be deleted), plus writing
+  `/dev/null` for child processes. Reading, running programs, device
+  ioctls and connecting to Unix sockets (a database may be behind one)
+  aren't handled, so they stay allowed. Best effort: an older kernel
+  gives partial enforcement, one without Landlock none; the banner and
+  System > Dry Run say which, and the mode still holds by Denkeeper's
+  own checks.
+- **Planned, not done.** While the mode is on, each flow that would
+  change a disk keeps a row in `planned_actions` (library, action, what
+  it's for, from, to; the same plan found again counts up `times`
+  instead of adding a row, by a hash of its parts) and leaves the
+  library's records as they were: grabs (nothing reaches a client;
+  searches and RSS treat the release as taken for that pass, held
+  releases stay held, and a grab asked for by hand answers with a
+  conflict saying it was planned), imports
+  of finished downloads (the download stays `importPending`, its files
+  unrecorded, so it imports once the mode is off) and manual imports
+  (each file fails with the reason "Dry run: not done"), renames, folder
+  moves (the old path is kept), file deletions (the file and its row
+  stay), a deleted series', movie's or artist's folder (the records go,
+  the folder stays), removing or marking downloads in their clients (the download stays
+  tracked and isn't blocklisted),
+  the download folder cleanup, metadata files, audio tags (only files
+  whose tags would change), empty folders a scan would make, backups,
+  deleting backups and emptying the recycle bin. Restoring a backup and
+  changing the config file are refused. Covers under `MediaCover` and
+  housekeeping (empty folders, extras of files gone) are skipped
+  without a plan.
+- **A last check** below the flows: the helpers that place, move,
+  recycle, date or delete files refuse (`writes_allowed`,
+  `PermissionDenied`) or do nothing in the mode, beside the kernel's
+  refusal. The folder-writable checks (health, root folders) read the
+  folder's permissions instead of writing a probe.
+- **System > Dry Run** (`/system/dryrun`) lists the plans, newest
+  first, 50 a page, with Clear; every page carries a banner while the
+  mode is on. No API: Sonarr, Radarr and Lidarr have nothing like it.

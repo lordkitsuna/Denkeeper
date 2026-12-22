@@ -84,6 +84,9 @@ pub enum GrabError {
     /// No client to send it to, or every client refused it.
     #[error("{0}")]
     Client(String),
+    /// Dry run mode (D178): planned on System > Dry Run, not sent.
+    #[error("{}", crate::dry_run::NOT_DONE)]
+    Planned,
     #[error(transparent)]
     Database(#[from] denkeeper_db::sqlx::Error),
 }
@@ -98,6 +101,16 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
         return Err(GrabError::Client(format!(
             "No {protocol} download client available"
         )));
+    }
+    if crate::dry_run::active() {
+        return Err(plan_grab(
+            pool,
+            Library::Series,
+            release,
+            &request.decision.indexer,
+            &clients,
+        )
+        .await);
     }
     let (source, hash, file_name) = release_source(release, &clients, Library::Series).await?;
     if let DownloadSource::TorrentFile(data) = &source {
@@ -121,6 +134,30 @@ pub async fn grab(pool: &PgPool, request: &GrabRequest) -> Result<String, GrabEr
     let (client, download_id) = send_release(&clients, Library::Series, release, &add).await?;
     record(pool, request, &client, &download_id).await?;
     Ok(download_id)
+}
+
+/// Dry run mode (D178): keeps the grab for System > Dry Run instead of
+/// sending it; [`GrabError::Planned`] tells the caller nothing was sent,
+/// so held releases stay held.
+pub(crate) async fn plan_grab(
+    pool: &PgPool,
+    library: Library,
+    release: &ReleaseInfo,
+    indexer: &str,
+    clients: &[DownloadClientRow],
+) -> GrabError {
+    let client = clients
+        .first()
+        .map_or("", |client| client.definition.name.as_str());
+    let planned = crate::dry_run::Planned {
+        library: Some(library),
+        kind: crate::dry_run::PlannedKind::Grab,
+        subject: &release.title,
+        source: indexer,
+        target: client,
+    };
+    crate::dry_run::plan(pool, &planned).await;
+    GrabError::Planned
 }
 
 /// A client row's connection; a movie or music copy's settings are read

@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <h1>Dry Run</h1><span class="count">{{ pager.total }}</span>
+  <span class="toolbar-gap"></span>
+  <a class="tool-button" href="{{ frame.base }}/system/dryrun">Refresh</a>
+  <form class="inline" action="{{ frame.base }}/system/dryrun/clear" method="post"><button class="tool-button" type="submit">Clear</button></form>
+</div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if let Some(enforcement) = enforcement %}
+  <p>Dry run mode is on: imports, renames, moves, deletions, metadata and tag writes, backups and grabs are listed here instead of done. The library's records stay as they were; adding series, movies or artists still works. {{ enforcement }}</p>
+  {% else %}
+  <p class="muted">Dry run mode is off. Turn it on in <a href="{{ frame.base }}/settings/general">Settings &gt; General</a> to see what Denkeeper would do before it does it.</p>
+  {% endif %}
+  {% if let Some(pending) = pending %}<div class="alert warning" role="status">{{ pending }}</div>{% endif %}
+  {% if rows.is_empty() %}
+  <p class="muted">Nothing planned.</p>
+  {% else %}
+  <div class="table-scroll">
+  <table class="list">
+    <thead><tr><th>Last Planned</th><th class="hide-small">Library</th><th>Action</th><th>For</th><th>From</th><th>To</th><th class="hide-small">Times</th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td class="nowrap">{{ row.last }}</td>
+        <td class="hide-small">{{ row.library }}</td>
+        <td class="nowrap">{{ row.action }}</td>
+        <td>{{ row.subject }}</td>
+        <td class="event-message">{{ row.source }}</td>
+        <td class="event-message">{{ row.target }}</td>
+        <td class="hide-small">{{ row.times }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  {% include "pager.html" %}
+</div>
+{% endblock %}

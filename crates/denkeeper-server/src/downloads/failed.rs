@@ -277,6 +277,16 @@ async fn remove_from_client(pool: &PgPool, tracked: &TrackedDownload) {
         }
     };
     let definition = &client.definition;
+    let planned = crate::dry_run::Planned {
+        library: Some(denkeeper_profiles::Library::Series),
+        kind: crate::dry_run::PlannedKind::RemoveDownload,
+        subject: &tracked.view.title,
+        source: &definition.name,
+        target: "",
+    };
+    if crate::dry_run::instead(pool, &planned).await {
+        return;
+    }
     let removed = match client_cache::download_client(
         client.id,
         &definition.implementation,

@@ -41,6 +41,7 @@ fn files_under(folder: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
 /// # Errors
 /// The move or the delete failing.
 pub fn recycle_folder(bin: &str, path: &Path) -> io::Result<()> {
+    crate::dry_run::writes_allowed()?;
     if bin.trim().is_empty() {
         return fs::remove_dir_all(path);
     }
@@ -64,6 +65,7 @@ pub fn recycle_folder(bin: &str, path: &Path) -> io::Result<()> {
 /// # Errors
 /// The folder can't be made, or the move or the delete failing.
 pub fn recycle_file(bin: &str, path: &Path, subfolder: &str) -> io::Result<()> {
+    crate::dry_run::writes_allowed()?;
     if bin.trim().is_empty() {
         return fs::remove_file(path);
     }
@@ -124,6 +126,7 @@ pub fn subfolder(series_path: &Path, relative_path: &str) -> String {
 /// # Errors
 /// The recycle bin can't be read.
 pub fn clean_up(bin: &Path, days: u32, now: SystemTime) -> io::Result<usize> {
+    crate::dry_run::writes_allowed()?;
     let keep = Duration::from_secs(u64::from(days) * 24 * 60 * 60);
     let mut files = Vec::new();
     files_under(bin, &mut files)?;
@@ -174,6 +177,16 @@ pub async fn clean_up_recycle_bin(pool: &PgPool) -> HandlerResult {
     };
     if bin.is_empty() || days == 0 {
         return Ok(Some("Recycle bin cleanup is off".to_owned()));
+    }
+    let planned = crate::dry_run::Planned {
+        library: None,
+        kind: crate::dry_run::PlannedKind::EmptyRecycleBin,
+        subject: &format!("Files older than {days} day(s)"),
+        source: &bin,
+        target: "",
+    };
+    if crate::dry_run::instead(pool, &planned).await {
+        return Ok(Some(crate::dry_run::NOT_DONE.to_owned()));
     }
     let removed =
         tokio::task::spawn_blocking(move || clean_up(Path::new(&bin), days, SystemTime::now()))

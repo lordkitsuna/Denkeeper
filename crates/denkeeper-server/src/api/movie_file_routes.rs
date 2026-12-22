@@ -339,6 +339,19 @@ pub(crate) async fn delete_files(pool: &PgPool, files: &[MovieFileRow]) -> Resul
             )));
         }
         let full = movie_path.join(&file.relative_path);
+        if crate::dry_run::active() {
+            // Planned (D178): the file and its row stay.
+            crate::dry_run::plan_paths(
+                pool,
+                denkeeper_profiles::Library::Movies,
+                crate::dry_run::PlannedKind::DeleteFile,
+                &movie.title,
+                &full,
+                FilePath::new(&media.recycle_bin),
+            )
+            .await;
+            continue;
+        }
         let target = full.clone();
         let bin = media.recycle_bin.clone();
         let subfolder = crate::import::recycle_bin::subfolder(&movie_path, &file.relative_path);

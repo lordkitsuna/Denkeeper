@@ -10,10 +10,14 @@ use denkeeper_db::{Database, DatabaseError, DatabaseOptions};
 use denkeeper_server::api::ApiState;
 use denkeeper_server::app_state::AppState;
 use denkeeper_server::config::Config;
+use denkeeper_server::dry_run::Enforcement;
+use denkeeper_server::dry_run_supervisor;
+use denkeeper_server::dry_run_supervisor::Supervised;
 use denkeeper_server::lifecycle::Lifecycle;
 use denkeeper_server::logs::log_files::LogFiles;
 use denkeeper_server::server::Server;
 use denkeeper_server::ui::ui_state::UiState;
+use denkeeper_server::write_sandbox::WritableFolders;
 use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt;
@@ -212,11 +216,29 @@ fn main() -> ExitCode {
 
     match run(config_path, mode) {
         Ok(Ending::Stopped) => ExitCode::SUCCESS,
+        // A sandboxed child can't leave its sandbox: its supervisor
+        // restarts (D178).
+        Ok(Ending::Restart) if dry_run_supervisor::sandboxed().is_some() => {
+            ExitCode::from(dry_run_supervisor::RESTART_EXIT_CODE)
+        }
         Ok(Ending::Restart) => {
             let error = restart();
             eprintln!("Denkeeper: restarting failed: {error}");
             ExitCode::FAILURE
         }
+        Ok(Ending::Supervise(writable)) => match dry_run_supervisor::supervise(&writable) {
+            Ok(Supervised::Stopped) => ExitCode::SUCCESS,
+            Ok(Supervised::Restart) => {
+                let error = restart();
+                eprintln!("Denkeeper: restarting failed: {error}");
+                ExitCode::FAILURE
+            }
+            Ok(Supervised::Failed(code)) => ExitCode::from(code),
+            Err(error) => {
+                eprintln!("Denkeeper: starting the dry run failed: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Err(error) => {
             // The subscriber may not exist yet (bad config), so print directly too.
             eprintln!("Denkeeper: {error:#}");
@@ -340,6 +362,34 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
             | Mode::ImportSonarr { .. }
             | Mode::ImportRadarr { .. }
             | Mode::ImportLidarr { .. } => {}
+        }
+        if mode == Mode::Serve {
+            // Dry run mode (D178): served from a sandboxed child.
+            let chosen = denkeeper_db::host_settings::dry_run(database.pool())
+                .await
+                .context("reading the dry run setting")?;
+            match (chosen, dry_run_supervisor::sandboxed()) {
+                (true, None) => {
+                    tracing::info!("dry run: serving from a sandboxed process");
+                    return Ok(Ending::Supervise(writable_folders(&config, log_files.as_ref())));
+                }
+                (false, Some(_)) => {
+                    tracing::info!("dry run turned off: starting again outside the sandbox");
+                    return Ok(Ending::Restart);
+                }
+                (true, Some(enforcement)) => {
+                    match &enforcement {
+                        Enforcement::Unavailable(_) => {
+                            tracing::warn!("dry run: {}", enforcement.describe());
+                        }
+                        Enforcement::Full | Enforcement::Partial => {
+                            tracing::info!("dry run: {}", enforcement.describe());
+                        }
+                    }
+                    denkeeper_server::dry_run::start(enforcement);
+                }
+                (false, None) => {}
+            }
         }
 
         let tmdb = match &config.metadata.tmdb_api_key {
@@ -585,23 +635,27 @@ enum Ending {
     Stopped,
     /// `/system/restart` asked for it (D59).
     Restart,
+    /// Dry run mode is chosen: serve from a sandboxed child that may
+    /// write only here (D178).
+    Supervise(WritableFolders),
+}
+
+/// Where a dry run's server may still write (D178): its log folder and
+/// its Unix socket.
+fn writable_folders(config: &Config, log_files: Option<&LogFiles>) -> WritableFolders {
+    WritableFolders {
+        log_folder: log_files.map(|files| files.directory.clone()),
+        socket_path: config.server.socket_path.clone(),
+    }
 }
 
 /// Starts this program again in this process, with the same arguments and
 /// environment, as upstream starts a new one. Returns only on failure.
 fn restart() -> std::io::Error {
     use std::os::unix::process::CommandExt;
-    let mut args = std::env::args_os();
-    let first = args.next();
-    // After an upgrade replaced the binary, `/proc/self/exe` names the
-    // deleted file; the name it was started by finds the new one.
-    let program = std::env::current_exe()
-        .ok()
-        .filter(|path| path.exists())
-        .map(std::ffi::OsString::from)
-        .or(first)
-        .unwrap_or_else(|| "denkeeper".into());
-    std::process::Command::new(program).args(args).exec()
+    std::process::Command::new(dry_run_supervisor::own_program())
+        .args(std::env::args_os().skip(1))
+        .exec()
 }
 
 /// Resolves on SIGINT or SIGTERM (systemd's stop signal).

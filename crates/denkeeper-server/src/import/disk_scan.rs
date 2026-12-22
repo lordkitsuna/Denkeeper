@@ -41,7 +41,14 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         return Ok(result);
     };
     let folder = Path::new(&path).to_path_buf();
-    let media = crate::media_settings::media_management(pool).await?;
+    let mut media = crate::media_settings::media_management(pool).await?;
+    // Dry run (D178): a missing series folder is planned, not made.
+    let plan_folder = crate::dry_run::active()
+        && media.create_empty_series_folders
+        && !media.delete_empty_folders;
+    if plan_folder {
+        media.create_empty_series_folders = false;
+    }
     let listed = {
         let folder = folder.clone();
         let settings = media.clone();
@@ -93,6 +100,17 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
             return Ok(result);
         }
     };
+    if plan_folder && !tokio::fs::try_exists(&folder).await.unwrap_or(true) {
+        crate::dry_run::plan_paths(
+            pool,
+            denkeeper_profiles::Library::Series,
+            crate::dry_run::PlannedKind::CreateFolder,
+            &path,
+            &folder,
+            Path::new(""),
+        )
+        .await;
+    }
 
     let stored = library::series_files(pool, series_id).await?;
     let gone: Vec<i32> = stored

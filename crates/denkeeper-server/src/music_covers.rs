@@ -208,6 +208,10 @@ pub async fn ensure_artist_covers(
     root: &Path,
     artist: &ArtistView,
 ) -> usize {
+    // Dry run (D178): covers are kept on disk, so none are fetched.
+    if crate::dry_run::active() {
+        return 0;
+    }
     let mut images = artist.images.clone();
     if client.has_fanart_key() {
         match client.artist_images(&artist.foreign_artist_id).await {
@@ -274,6 +278,9 @@ async fn ensure_album_covers(client: &CoverArtClient, root: &Path, albums: &[Alb
 /// Blocking: removes the folders under `folder_root` named by an id not
 /// in `keep` (deleted artists and albums, albums a refresh dropped).
 pub fn remove_gone(folder_root: &Path, keep: &[i32]) {
+    if crate::dry_run::active() {
+        return;
+    }
     let Ok(entries) = fs::read_dir(folder_root) else {
         return;
     };

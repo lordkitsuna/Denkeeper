@@ -1,0 +1,125 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, library, action, subject, source, target, first_planned_at,\n                last_planned_at, times\n         FROM planned_actions\n         ORDER BY last_planned_at DESC, id DESC\n         LIMIT $1 OFFSET $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "planned_actions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "library",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "planned_actions",
+            "name": "library"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "action",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "planned_actions",
+            "name": "action"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "subject",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "planned_actions",
+            "name": "subject"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "planned_actions",
+            "name": "source"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "target",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "planned_actions",
+            "name": "target"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "first_planned_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "planned_actions",
+            "name": "first_planned_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "last_planned_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "planned_actions",
+            "name": "last_planned_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "times",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "planned_actions",
+            "name": "times"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "82caf2a87787a191ab1324e34dd378465c4ecbfa4f9bd22be34004d0a7ff4698"
+}

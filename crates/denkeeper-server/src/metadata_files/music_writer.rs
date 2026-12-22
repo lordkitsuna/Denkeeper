@@ -82,6 +82,19 @@ async fn load(pool: &PgPool, artist_id: i32) -> Result<Option<Context>, sqlx::Er
         rating: artist.rating,
         rating_votes: artist.rating_votes,
     };
+    // Dry run (D178): planned, not written.
+    if crate::dry_run::active() {
+        crate::dry_run::plan_paths(
+            pool,
+            denkeeper_profiles::Library::Music,
+            crate::dry_run::PlannedKind::WriteMetadata,
+            &artist.name,
+            &folder,
+            std::path::Path::new(""),
+        )
+        .await;
+        return Ok(None);
+    }
     Ok(Some(Context {
         consumers,
         artist,
@@ -244,6 +257,9 @@ pub async fn move_music_metadata_after_rename(
     artist_id: i32,
     artist_path: &Path,
 ) -> Result<usize, sqlx::Error> {
+    if crate::dry_run::active() {
+        return Ok(0);
+    }
     let extras: Vec<MusicExtraFile> = music::music_extra_files(pool, Some(artist_id), &[])
         .await?
         .into_iter()

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO planned_actions (library, action, subject, source, target)\n         VALUES ($1, $2, $3, $4, $5)\n         ON CONFLICT (plan_key) DO UPDATE\n         SET last_planned_at = now(), times = planned_actions.times + 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a5c54095dd23b8d0ed4056d5bd4664c0b073deb8e1e941510678f67bed464485"
+}

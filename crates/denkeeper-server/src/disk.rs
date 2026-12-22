@@ -111,8 +111,13 @@ pub fn folder_exists(path: &str) -> bool {
 }
 
 /// Blocking: creates and removes a probe file, as upstream's `FolderWritable`.
+/// In dry run mode (D178), where the probe can't be written, the folder's
+/// permissions answer instead.
 #[must_use]
 pub fn folder_writable(path: &str) -> bool {
+    if crate::dry_run::active() {
+        return rustix::fs::access(path, rustix::fs::Access::WRITE_OK).is_ok();
+    }
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.subsec_nanos());

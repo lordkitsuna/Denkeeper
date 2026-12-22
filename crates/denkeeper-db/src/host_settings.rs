@@ -22,3 +22,22 @@ pub async fn api_key(pool: &PgPool) -> Result<Secret, sqlx::Error> {
         .await?;
     Ok(Secret::new(stored))
 }
+
+/// Whether dry run mode is chosen (D178). The server reads it at start:
+/// a change takes effect at the next one.
+pub async fn dry_run(pool: &PgPool) -> Result<bool, sqlx::Error> {
+    let stored = sqlx::query_scalar!("SELECT dry_run FROM host_settings WHERE id = 1")
+        .fetch_optional(pool)
+        .await?;
+    Ok(stored.unwrap_or(false))
+}
+
+/// Chooses dry run mode on or off (D178), creating the settings row (and
+/// its API key) when there is none yet.
+pub async fn set_dry_run(pool: &PgPool, on: bool) -> Result<(), sqlx::Error> {
+    api_key(pool).await?;
+    sqlx::query!("UPDATE host_settings SET dry_run = $1 WHERE id = 1", on)
+        .execute(pool)
+        .await?;
+    Ok(())
+}

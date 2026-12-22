@@ -286,6 +286,16 @@ async fn remove_failed(pool: &PgPool, tracked: &TrackedDownload) {
             return;
         }
     };
+    let planned = crate::dry_run::Planned {
+        library: Some(Library::Music),
+        kind: crate::dry_run::PlannedKind::RemoveDownload,
+        subject: &tracked.view.title,
+        source: &client.definition.name,
+        target: "",
+    };
+    if crate::dry_run::instead(pool, &planned).await {
+        return;
+    }
     if let Err(error) = remove_from(&client, &tracked.view.download_id).await {
         tracing::warn!(client = %client.definition.name, %error, "failed download not removed from the client");
     }

@@ -244,6 +244,7 @@ pub async fn import_movie_download(
         copy_using_hardlinks: media.copy_using_hardlinks,
     };
     let decisions = decide_files(pool, tracked, &found, pending, is_folder, grab, &place).await?;
+    let mut planned = false;
     for decision in decisions {
         let (state, file_id, reasons) = match decision.outcome.clone() {
             Outcome::Approved if imported_one => (
@@ -251,6 +252,12 @@ pub async fn import_movie_download(
                 None,
                 vec!["Movie has already been imported".to_owned()],
             ),
+            // Dry run (D178): planned; the download stays pending.
+            Outcome::Approved if crate::dry_run::active() => {
+                let _ = place.import(pool, &decision).await?;
+                planned = true;
+                continue;
+            }
             Outcome::Approved => match place.import(pool, &decision).await? {
                 // The placement recorded the file's row with the import.
                 Ok(file_id) => {
@@ -271,6 +278,9 @@ pub async fn import_movie_download(
         .await?;
     }
 
+    if planned {
+        return Ok(false);
+    }
     // Radarr's `VerifyImport`: the movie was imported from this download;
     // else, as the shows (D8), done when nothing needs the user.
     let rows = downloads::download_files(pool, tracked.id).await?;
@@ -479,6 +489,16 @@ impl Placement<'_> {
             return Ok(Err(
                 "Failed to import movie, Destination already exists.".to_owned()
             ));
+        }
+        if crate::dry_run::active() {
+            return Ok(Err(crate::dry_run::plan_import(
+                pool,
+                Library::Movies,
+                &movie.title,
+                &decision.file.path,
+                &destination,
+            )
+            .await));
         }
         let media = crate::media_settings::media_management(pool).await?;
         let placed = {

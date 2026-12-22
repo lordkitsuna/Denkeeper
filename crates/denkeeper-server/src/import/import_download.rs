@@ -277,6 +277,8 @@ pub async fn import_download(
     });
 
     let mut taken: HashSet<i32> = HashSet::new();
+    // Dry run (D178): imports planned, the download left pending.
+    let mut planned = false;
     for decision in decisions {
         let outcome = match &decision.outcome {
             Outcome::Approved if decision.episode_ids().iter().any(|id| taken.contains(id)) => {
@@ -302,6 +304,12 @@ pub async fn import_download(
                     single_file,
                     extras_recursive: Path::new(&tracked.view.output_path).is_dir(),
                 };
+                if crate::dry_run::active() {
+                    let _ = place.import(pool, &decision, &stored).await?;
+                    taken.extend(decision.episode_ids());
+                    planned = true;
+                    continue;
+                }
                 match place.import(pool, &decision, &stored).await? {
                     Ok(file_id) => {
                         taken.extend(decision.episode_ids());
@@ -337,6 +345,9 @@ pub async fn import_download(
         }
     }
 
+    if planned {
+        return Ok(false);
+    }
     // D8: done when every file is settled and none needs the user.
     let rows = downloads::download_files(pool, tracked.id).await?;
     let mut messages = Vec::new();
@@ -512,6 +523,16 @@ impl Placement<'_> {
                 "A file already exists at {}",
                 destination.display()
             )));
+        }
+        if crate::dry_run::active() {
+            return Ok(Err(crate::dry_run::plan_import(
+                pool,
+                denkeeper_profiles::Library::Series,
+                &self.judge.info.title,
+                &decision.file.path,
+                &destination,
+            )
+            .await));
         }
         let media = crate::media_settings::media_management(pool).await?;
         let mode = self.mode;

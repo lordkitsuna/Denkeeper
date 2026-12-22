@@ -142,6 +142,10 @@ pub async fn process_music_decisions(
                 let reason = hold_as("downloadClientUnavailable", &decision, &held, &processed);
                 held.push((decision, reason));
             }
+            Err(GrabError::Planned) => {
+                // Dry run (D178): taken for this pass; held releases stay.
+                processed.grabbed_albums.extend(album_ids.iter().copied());
+            }
             Err(GrabError::Database(error)) => return Err(error),
         }
     }

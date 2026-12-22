@@ -335,6 +335,10 @@ struct GeneralPage {
     api_key: String,
     /// The key comes from the configuration, not the database.
     api_key_configured: bool,
+    /// Dry run mode (D178): chosen for the next start.
+    dry_run_chosen: bool,
+    /// Chosen unlike now: what the next restart changes.
+    dry_run_pending: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -361,6 +365,10 @@ async fn general_page(
         Ok(key) => key,
         Err(error) => return page_frame::server_error(&error),
     };
+    let dry_run_chosen = match denkeeper_db::host_settings::dry_run(&ui.pool).await {
+        Ok(chosen) => chosen,
+        Err(error) => return page_frame::server_error(&error),
+    };
     let api_key = ui.api().api_key();
     let status = if errors.security.is_some() || errors.account.is_some() {
         StatusCode::BAD_REQUEST
@@ -378,6 +386,8 @@ async fn general_page(
         username: user.map(|user| user.username),
         api_key: api_key.expose().to_owned(),
         api_key_configured: stored_key.expose() != api_key.expose(),
+        dry_run_chosen,
+        dry_run_pending: crate::ui::dry_run_page::pending_change(dry_run_chosen),
     };
     page_frame::render(&page, status)
 }

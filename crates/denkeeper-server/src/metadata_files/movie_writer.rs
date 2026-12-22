@@ -69,6 +69,19 @@ async fn load(pool: &PgPool, movie_id: i32) -> Result<Option<Context>, sqlx::Err
         .await?
         .recycle_bin;
     let facts = facts(pool, &movie, &consumers).await?;
+    // Dry run (D178): planned, not written.
+    if crate::dry_run::active() {
+        crate::dry_run::plan_paths(
+            pool,
+            denkeeper_profiles::Library::Movies,
+            crate::dry_run::PlannedKind::WriteMetadata,
+            &movie.title,
+            &folder,
+            std::path::Path::new(""),
+        )
+        .await;
+        return Ok(None);
+    }
     Ok(Some(Context {
         consumers,
         movie,
@@ -187,6 +200,9 @@ pub async fn move_movie_metadata_after_rename(
     movie_file_id: i32,
     movie_relative_path: &str,
 ) -> Result<usize, sqlx::Error> {
+    if crate::dry_run::active() {
+        return Ok(0);
+    }
     let consumers = consumers(pool).await?;
     let extras = movies::movie_extra_files(pool, movie_id).await?;
     let mut moved = 0;

@@ -37,6 +37,10 @@ impl SocketFile {
 
 impl Drop for SocketFile {
     fn drop(&mut self) {
+        // A dry run's server may not remove it; its supervisor does (D178).
+        if crate::dry_run::active() {
+            return;
+        }
         match fs::remove_file(&self.path) {
             Ok(()) => tracing::debug!(path = %self.path.display(), "removed socket file"),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}

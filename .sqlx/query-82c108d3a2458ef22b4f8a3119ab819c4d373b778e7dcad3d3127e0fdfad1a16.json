@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE host_settings SET dry_run = $1 WHERE id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "82c108d3a2458ef22b4f8a3119ab819c4d373b778e7dcad3d3127e0fdfad1a16"
+}

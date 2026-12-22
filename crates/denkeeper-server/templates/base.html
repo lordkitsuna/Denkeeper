@@ -42,6 +42,7 @@
       </ul>
     </nav>
     <main class="page-content">
+      {% if let Some(dry_run) = frame.dry_run %}<div class="alert warning dry-run-banner" role="status"><strong>Dry run mode:</strong> nothing on disk changes; what would have is on <a href="{{ frame.base }}/system/dryrun">System &gt; Dry Run</a>. {{ dry_run }}</div>{% endif %}
       {% block content %}{% endblock %}
     </main>
   </div>

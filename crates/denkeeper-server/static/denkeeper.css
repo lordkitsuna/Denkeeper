@@ -365,6 +365,7 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
 .alert.danger { background: var(--alertDangerBackgroundColor); color: var(--error-ink); }
 .alert.info { background: var(--alertInfoBackgroundColor); color: var(--inkSoft); }
 .alert.warning { background: rgb(245 197 24 / 0.14); color: var(--ink); }
+.alert.dry-run-banner { margin-bottom: 0; border-radius: 0; }
 
 /* Sign-in page */
 .login-page { display: flex; align-items: center; justify-content: center; min-height: 100%; padding: 24px; }

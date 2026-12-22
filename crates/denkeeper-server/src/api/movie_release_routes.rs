@@ -245,6 +245,7 @@ pub async fn grab(
             ))
         }
         Err(GrabError::Client(message)) => Err(ApiError::Unavailable(message)),
+        Err(GrabError::Planned) => Err(ApiError::Conflict(GrabError::Planned.to_string())),
         Err(GrabError::Database(error)) => Err(error.into()),
     }
 }

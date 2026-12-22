@@ -21,7 +21,9 @@ use crate::client_cache;
 use crate::movie_search::movie_decision::MovieDecision;
 use crate::movie_search::movie_specs::flag_names;
 use crate::notifications::notice_builder;
-use crate::search::grab::{GrabError, ReleaseSource, choose_clients, release_source, send_release};
+use crate::search::grab::{
+    GrabError, ReleaseSource, choose_clients, plan_grab, release_source, send_release,
+};
 
 /// What to grab, for which movie.
 #[derive(Debug, Clone)]
@@ -74,6 +76,16 @@ pub async fn grab_movie(pool: &PgPool, request: &MovieGrabRequest) -> Result<Str
         return Err(GrabError::Client(format!(
             "No {protocol} download client available"
         )));
+    }
+    if crate::dry_run::active() {
+        return Err(plan_grab(
+            pool,
+            Library::Movies,
+            release,
+            &request.decision.source.name,
+            &clients,
+        )
+        .await);
     }
     let (source, hash, file_name) = release_source(release, &clients, Library::Movies).await?;
     let add = AddRequest {

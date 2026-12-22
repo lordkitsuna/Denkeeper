@@ -152,6 +152,13 @@ pub async fn process_decisions(
                 let reason = hold_as("downloadClientUnavailable", &grabbed, &held);
                 held.push((decision, reason));
             }
+            Err(GrabError::Planned) => {
+                // Dry run (D178): taken for this pass; held releases stay.
+                processed
+                    .grabbed_episodes
+                    .extend(episode_ids.iter().copied());
+                grabbed.push(decision);
+            }
             Err(GrabError::Database(error)) => return Err(error),
         }
     }

@@ -19,6 +19,7 @@ pub mod metadata;
 pub mod movies;
 pub mod music;
 pub mod naming_settings;
+pub mod planned_action;
 pub mod profiles;
 mod save_provider_error;
 mod secret;

@@ -386,6 +386,9 @@ impl OwnedSource {
 /// Blocking: extras of files being replaced or deleted go to the recycle
 /// bin with them (upstream's `EpisodeFileDeletedEvent` handler).
 pub fn recycle_extras(bin: &str, series_path: &Path, extras: &[ExtraFile]) {
+    if crate::dry_run::active() {
+        return;
+    }
     for extra in extras {
         let path = series_path.join(&extra.relative_path);
         if !path.is_file() {

@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>General</h1></div>
+<div class="content">
+  <p>Dry run mode is turned {% if on %}on{% else %}off{% endif %}. Denkeeper is restarting.</p>
+  <p>Give it a moment, then <a href="{{ status }}">open System &gt; Dry Run</a>.</p>
+</div>
+{% endblock %}

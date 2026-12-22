@@ -105,6 +105,19 @@ async fn load(pool: &PgPool, series_id: i32) -> Result<Option<Context>, sqlx::Er
     let recycle_bin = crate::media_settings::media_management(pool)
         .await?
         .recycle_bin;
+    // Dry run (D178): planned, not written.
+    if crate::dry_run::active() {
+        crate::dry_run::plan_paths(
+            pool,
+            denkeeper_profiles::Library::Series,
+            crate::dry_run::PlannedKind::WriteMetadata,
+            &series.title,
+            &folder,
+            std::path::Path::new(""),
+        )
+        .await;
+        return Ok(None);
+    }
     Ok(Some(Context {
         settings,
         files: library::series_files(pool, series_id).await?,
@@ -211,6 +224,9 @@ pub async fn move_after_rename(
     episode_file_id: i32,
     episode_relative_path: &str,
 ) -> Result<(), sqlx::Error> {
+    if crate::dry_run::active() {
+        return Ok(());
+    }
     for extra in library::episode_files_extras(pool, &[episode_file_id]).await? {
         if extra.kind != "metadata" || extra.consumer.as_deref() != Some(CONSUMER) {
             continue;
@@ -398,6 +414,9 @@ async fn move_other_aside(
 }
 
 pub(super) async fn write_file(path: &Path, contents: &[u8]) -> bool {
+    if crate::dry_run::active() {
+        return false;
+    }
     match tokio::fs::write(path, contents).await {
         Ok(()) => true,
         Err(error) => {

@@ -66,6 +66,19 @@ pub async fn delete_track_files(
             None => UNMAPPED_FILES.to_owned(),
         };
         let path = PathBuf::from(&file.path);
+        if crate::dry_run::active() {
+            // Planned (D178): the file and its row stay.
+            crate::dry_run::plan_paths(
+                pool,
+                denkeeper_profiles::Library::Music,
+                crate::dry_run::PlannedKind::DeleteFile,
+                artist.map_or("", |artist| artist.name.as_str()),
+                &path,
+                Path::new(&media.recycle_bin),
+            )
+            .await;
+            continue;
+        }
         let bin = media.recycle_bin.clone();
         let target = path.clone();
         let removed = tokio::task::spawn_blocking(move || {
@@ -218,6 +231,9 @@ pub(crate) async fn record_deleted(
 /// folder without a file at any depth goes whole; else the empty folders
 /// under the album's folder. Blocking.
 pub fn remove_empty_music_folders(artist_path: &Path, album_folder: Option<&Path>) {
+    if crate::dry_run::active() {
+        return;
+    }
     if !artist_path.is_dir() {
         return;
     }

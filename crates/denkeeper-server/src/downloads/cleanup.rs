@@ -199,6 +199,22 @@ pub async fn remove_items(
     report.skipped = keys.len().saturating_sub(chosen.len());
     let clients = downloads::download_clients(pool, denkeeper_profiles::Library::Series).await?;
     for item in chosen {
+        let planned = crate::dry_run::Planned {
+            library: Some(denkeeper_profiles::Library::Series),
+            kind: match &item.download_id {
+                Some(_) => crate::dry_run::PlannedKind::RemoveDownload,
+                None => crate::dry_run::PlannedKind::DeleteFile,
+            },
+            subject: &item.title,
+            source: &item.path,
+            target: "",
+        };
+        if crate::dry_run::instead(pool, &planned).await {
+            report
+                .failed
+                .push(format!("{}: dry run, kept on System > Dry Run", item.title));
+            continue;
+        }
         let outcome = match &item.download_id {
             Some(download_id) => remove_download(&clients, item.client_id, download_id).await,
             None => {

@@ -198,6 +198,9 @@ pub(crate) async fn import_track_extras(
 /// bin, under the artist's folder name (Lidarr's `TrackFileDeletedEvent`
 /// handler); failures are logged.
 pub(crate) fn recycle_music_extras(bin: &str, extras: &[MusicExtraFile]) {
+    if crate::dry_run::active() {
+        return;
+    }
     for extra in extras {
         let artist_path = Path::new(&extra.artist_path);
         let path = artist_path.join(&extra.relative_path);

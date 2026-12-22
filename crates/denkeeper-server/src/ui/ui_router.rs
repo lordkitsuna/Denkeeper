@@ -16,6 +16,7 @@ use crate::ui::calendar_page;
 use crate::ui::cleanup_page;
 use crate::ui::custom_format_pages;
 use crate::ui::delay_profile_pages;
+use crate::ui::dry_run_page;
 use crate::ui::episode_details_page;
 use crate::ui::events_page;
 use crate::ui::exclusion_pages;
@@ -100,6 +101,7 @@ const BUILT: &[&str] = &[
     "/system/tasks",
     "/system/backup",
     "/system/events",
+    "/system/dryrun",
     "/calendar",
     "/system/logs/files",
 ];
@@ -607,6 +609,8 @@ pub fn router(ui: UiState) -> Router {
         )
         .route("/system/events", routing::get(events_page::page))
         .route("/system/events/clear", routing::post(events_page::clear))
+        .route("/system/dryrun", routing::get(dry_run_page::page))
+        .route("/system/dryrun/clear", routing::post(dry_run_page::clear))
         .route("/settings/tags", routing::get(tag_settings_page::page))
         .route(
             "/settings/tags/{id}/delete",
@@ -995,6 +999,10 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/general/account",
             routing::post(settings_pages::save_account),
+        )
+        .route(
+            "/settings/general/dryrun",
+            routing::post(dry_run_page::save),
         )
         .route(
             "/MediaCover/{series_id}/{filename}",

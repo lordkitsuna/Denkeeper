@@ -116,7 +116,7 @@ pub(crate) async fn poll_music_client(
         crate::music_import::music_import_download::process_music_imports(pool, client.id).await?;
     }
     if client.definition.remove_completed_downloads {
-        remove_imported(pool, client.id, &connection).await?;
+        remove_imported(pool, Library::Music, client.id, &connection).await?;
     }
     record_folders(pool, client.id, &connection).await?;
     Ok(())

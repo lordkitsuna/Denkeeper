@@ -1,0 +1,434 @@
+//! Dry run mode (D178) against a real PostgreSQL 19: what would change a
+//! disk is kept on System > Dry Run instead of done. Its own test binary:
+//! the mode is on for the whole process, as it is for a server.
+//! Run: DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test dry_run
+
+#![cfg(feature = "db-tests")]
+// Test code, which STYLE.md exempts from `expect` over `unwrap`.
+#![allow(clippy::unwrap_used)]
+
+// The fake TMDB lives with the metadata crate's tests.
+#[path = "../../denkeeper-metadata/tests/support/mod.rs"]
+mod support;
+// The fake Transmission lives with the download crate's tests.
+#[path = "../../denkeeper-download/tests/support/mod.rs"]
+#[allow(
+    dead_code,
+    reason = "shared with denkeeper-download's tests, which use more of it"
+)]
+mod transmission_support;
+
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{self, Body};
+use axum::extract::ConnectInfo;
+use axum::http::{Request, StatusCode, header};
+use denkeeper_db::Secret;
+use denkeeper_db::commands::Registry;
+use denkeeper_db::library::{
+    self, Coverage, ExternalProvider, MetadataProvider, NewEpisodeFile, NewSeries, SeriesType,
+};
+use denkeeper_db::sqlx::{self, PgPool};
+use denkeeper_metadata::tmdb::TmdbClient;
+use denkeeper_profiles::Library;
+use denkeeper_server::api::ApiState;
+use denkeeper_server::app_state::AppState;
+use denkeeper_server::client_info::Peer;
+use denkeeper_server::config::Config;
+use denkeeper_server::dry_run::Enforcement;
+use denkeeper_server::ping::FixedHealth;
+use denkeeper_server::ui::ui_state::UiState;
+use serde_json::{Value, json};
+use support::FakeTmdb;
+use tower::ServiceExt;
+
+const KEY: &str = "0123456789abcdef0123456789abcdef";
+/// A fictional show; nothing here is real TMDB data.
+const SHOW: i64 = 900_002;
+
+fn dry_run() {
+    denkeeper_server::dry_run::start(Enforcement::Unavailable("tests".to_owned()));
+}
+
+fn app(pool: &PgPool) -> Router {
+    let config = Config::from_sources(None, |_| None).unwrap();
+    denkeeper_server::app::router(
+        &config.server,
+        AppState {
+            health: Arc::new(FixedHealth::Healthy),
+            ui: UiState::new(pool.clone()),
+            api: ApiState {
+                api_key: Arc::new(Secret::new(KEY.to_owned())),
+                pool: pool.clone(),
+                registry: Arc::new(Registry::new()),
+                url_base: "".into(),
+                tmdb: None,
+                musicbrainz: None,
+                releases: Arc::default(),
+                log_files: None,
+                lifecycle: Default::default(),
+            },
+        },
+    )
+}
+
+struct Reply {
+    status: StatusCode,
+    body: String,
+}
+
+impl Reply {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or(Value::Null)
+    }
+}
+
+async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> Reply {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("X-Api-Key", KEY)
+        .header(header::HOST, "denkeeper.test");
+    let body = match body {
+        Some(json) => {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+            Body::from(json.to_string())
+        }
+        None => Body::empty(),
+    };
+    let mut request = request.body(body).unwrap();
+    let peer: SocketAddr = "203.0.113.7:50000".parse().unwrap();
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(Peer::Tcp(peer)));
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    Reply {
+        status,
+        body: String::from_utf8(bytes.to_vec()).unwrap(),
+    }
+}
+
+/// `(action, subject, source, target)` of every planned action, oldest
+/// first.
+async fn planned(pool: &PgPool) -> Vec<(String, String, String, String)> {
+    sqlx::query_as("SELECT action, subject, source, target FROM planned_actions ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+/// The show, refreshed from the fake TMDB into `folder`, with
+/// `Season 1/s01e01.mkv` on disk and recorded. Its id and the file's.
+async fn show_in(pool: &PgPool, folder: &Path) -> (i32, i32) {
+    let fake = FakeTmdb::start().await;
+    fake.serve(
+        &format!("/tv/{SHOW}"),
+        json!({
+            "id": SHOW, "name": "Possible Agents", "original_name": "Possible Agents",
+            "status": "Ended", "first_air_date": "2002-06-07", "last_air_date": "2002-07-07",
+            "episode_run_time": [22], "genres": [], "networks": [], "origin_country": ["US"],
+            "original_language": "en", "vote_average": 7.5, "vote_count": 100,
+            "seasons": [{"season_number": 1}],
+            "external_ids": {"tvdb_id": 70002},
+            "episode_groups": {"results": []}
+        }),
+    );
+    let episode = |id: i64, number: i32| {
+        json!({"id": id, "season_number": 1, "episode_number": number,
+               "name": format!("Episode {id}"), "air_date": format!("2002-06-1{number}"),
+               "runtime": 22, "episode_type": "standard"})
+    };
+    fake.serve(
+        &format!("/tv/{SHOW}/season/1"),
+        json!({"season_number": 1, "episodes": [episode(1101, 1), episode(1102, 2)]}),
+    );
+    let tmdb = Arc::new(
+        TmdbClient::with_base_url(
+            Secret::new("test-key".to_owned()),
+            fake.base_url.clone(),
+            Duration::ZERO,
+        )
+        .unwrap(),
+    );
+    let series_folder = folder.join("Possible Agents");
+    std::fs::create_dir_all(series_folder.join("Season 1")).unwrap();
+    std::fs::write(series_folder.join("Season 1/s01e01.mkv"), b"video").unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    let series = library::insert_series(
+        &mut connection,
+        &NewSeries {
+            title: "Possible Agents".to_owned(),
+            sort_title: "possible agents".to_owned(),
+            clean_title: "possibleagents".to_owned(),
+            title_slug: "possible-agents".to_owned(),
+            path: series_folder.to_string_lossy().into_owned(),
+            metadata_provider: MetadataProvider::Tmdb,
+            series_type: SeriesType::Standard,
+            quality_profile_id: 1,
+            monitored: true,
+            season_folder: true,
+        },
+    )
+    .await
+    .unwrap();
+    library::set_series_external_id(
+        &mut connection,
+        series,
+        ExternalProvider::Tmdb,
+        &SHOW.to_string(),
+    )
+    .await
+    .unwrap();
+    denkeeper_metadata::refresh_series(pool, &tmdb, series)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE episodes SET monitored = true WHERE series_id = $1")
+        .bind(series)
+        .execute(pool)
+        .await
+        .unwrap();
+    let first = library::episodes_by_external_id(&mut connection, series, "tmdb")
+        .await
+        .unwrap()["1101"];
+    let file = library::insert_episode_file(
+        &mut connection,
+        &NewEpisodeFile {
+            series_id: series,
+            relative_path: "Season 1/s01e01.mkv".to_owned(),
+            size: 5,
+            scene_name: None,
+            release_group: Some("GRP".to_owned()),
+            quality: json!({}),
+        },
+        &[Coverage {
+            episode_id: first,
+            part: 0,
+        }],
+    )
+    .await
+    .unwrap();
+    (series, file)
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_grab_is_planned_and_never_sent(pool: PgPool) {
+    dry_run();
+    let disk = tempfile::tempdir().unwrap();
+    show_in(&pool, disk.path()).await;
+    let app = app(&pool);
+    let transmission = transmission_support::FakeTransmission::start().await;
+    let client = send(
+        &app,
+        "POST",
+        "/api/v5/downloadclient?skipTesting=true",
+        Some(json!({
+            "name": "Transmission",
+            "implementation": "Transmission",
+            "configContract": "TransmissionSettings",
+            "enable": true,
+            "priority": 1,
+            "removeCompletedDownloads": true,
+            "removeFailedDownloads": true,
+            "tags": [],
+            "fields": [
+                {"name": "host", "value": "127.0.0.1"},
+                {"name": "port", "value": transmission.port},
+                {"name": "urlBase", "value": "/transmission/"},
+                {"name": "tvCategory", "value": "tv-sonarr"}
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(client.status, StatusCode::CREATED, "{}", client.body);
+
+    let title = "Possible.Agents.S01E02.1080p.WEB-DL-GRP";
+    let pushed = send(
+        &app,
+        "POST",
+        "/api/v5/release/push",
+        Some(json!({
+            "title": title,
+            "magnetUrl": format!("magnet:?xt=urn:btih:{:040x}&dn=x", 7),
+            "protocol": "torrent",
+            "publishDate": "2026-12-15T09:00:00Z",
+            "seeders": 20,
+            "leechers": 3,
+            "indexer": "Jackett tracker",
+        })),
+    )
+    .await;
+    assert_eq!(pushed.status, StatusCode::OK, "{}", pushed.body);
+    assert_eq!(
+        pushed.json()["decision"]["approved"],
+        true,
+        "{}",
+        pushed.body
+    );
+    assert!(
+        transmission.calls("torrent-add").is_empty(),
+        "nothing reaches the client"
+    );
+    assert_eq!(
+        planned(&pool).await,
+        [(
+            "Grab".to_owned(),
+            title.to_owned(),
+            "Jackett tracker".to_owned(),
+            "Transmission".to_owned()
+        )]
+    );
+    let grabs: i64 = sqlx::query_scalar("SELECT count(*) FROM tracked_downloads")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(grabs, 0, "no download is tracked");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn renames_and_deletions_are_planned_and_the_files_stay(pool: PgPool) {
+    dry_run();
+    let disk = tempfile::tempdir().unwrap();
+    let (series, file) = show_in(&pool, disk.path()).await;
+    let folder = disk.path().join("Possible Agents");
+    let original = folder.join("Season 1/s01e01.mkv");
+    let app = app(&pool);
+    let mut naming = send(&app, "GET", "/api/v5/settings/naming", None)
+        .await
+        .json();
+    naming["renameEpisodes"] = json!(true);
+    let saved = send(&app, "PUT", "/api/v5/settings/naming/1", Some(naming)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+
+    let renamed = denkeeper_server::import::rename::rename_series_files(&pool, series, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(renamed.renamed, 0, "nothing was renamed");
+    assert!(original.is_file(), "the file stays");
+    let rows = planned(&pool).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let (action, subject, source, target) = &rows[0];
+    assert_eq!(
+        (action.as_str(), subject.as_str(), source.as_str()),
+        ("Rename", "Possible Agents", original.to_str().unwrap())
+    );
+    assert!(target.contains("S01E01"), "where it would go: {target}");
+    // Found again, it counts instead of repeating.
+    denkeeper_server::import::rename::rename_series_files(&pool, series, None)
+        .await
+        .unwrap();
+    let times: i32 = sqlx::query_scalar("SELECT times FROM planned_actions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(times, 2);
+
+    let deleted = send(&app, "DELETE", &format!("/api/v5/episodefile/{file}"), None).await;
+    assert!(deleted.status.is_success(), "{}", deleted.body);
+    assert!(original.is_file(), "the file stays");
+    let files = library::series_files(&pool, series).await.unwrap();
+    assert_eq!(files.len(), 1, "and so does its record");
+
+    // A deleted series' folder (no series uses it any more).
+    let old = disk.path().join("Old Show");
+    std::fs::create_dir(&old).unwrap();
+    denkeeper_server::import::series_folder::delete_series_folder(
+        &pool,
+        Library::Series,
+        old.to_string_lossy().into_owned(),
+    )
+    .await;
+    assert!(old.is_dir(), "the folder stays");
+    let actions: Vec<String> = planned(&pool)
+        .await
+        .into_iter()
+        .map(|(action, ..)| action)
+        .collect();
+    assert_eq!(actions, ["Rename", "Delete file", "Delete folder"]);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_lowest_layers_refuse_writes(pool: PgPool) {
+    dry_run();
+    let disk = tempfile::tempdir().unwrap();
+    let source = disk.path().join("download.mkv");
+    std::fs::write(&source, b"video").unwrap();
+    let placed = denkeeper_server::import::transfer::place(
+        &source,
+        &disk.path().join("library.mkv"),
+        denkeeper_server::import::transfer::Mode::Move,
+    );
+    assert_eq!(
+        placed.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    assert!(source.is_file(), "not moved");
+    assert!(
+        denkeeper_server::import::recycle_bin::recycle_file("", &source, "").is_err(),
+        "not deleted"
+    );
+    assert!(source.is_file());
+    // Writable by its permissions, without a probe file.
+    assert!(denkeeper_server::disk::folder_writable(
+        disk.path().to_str().unwrap()
+    ));
+    assert_eq!(std::fs::read_dir(disk.path()).unwrap().count(), 1);
+    assert!(planned(&pool).await.is_empty(), "nothing above planned it");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn every_page_says_so_and_the_page_lists_the_plans(pool: PgPool) {
+    use denkeeper_db::planned_action::{NewPlannedAction, record_planned_action};
+
+    dry_run();
+    denkeeper_db::host_settings::set_dry_run(&pool, true)
+        .await
+        .unwrap();
+    denkeeper_db::auth::set_auth_settings(
+        &pool,
+        &denkeeper_db::auth::AuthSettings {
+            method: "external".to_owned(),
+            required: "enabled".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+    record_planned_action(
+        &pool,
+        &NewPlannedAction {
+            library: Some(Library::Movies),
+            action: "Import",
+            subject: "A Made Up Film",
+            source: "/downloads/film.mkv",
+            target: "/movies/A Made Up Film (2001)/film.mkv",
+        },
+    )
+    .await
+    .unwrap();
+    let app = app(&pool);
+    let series = send(&app, "GET", "/series", None).await;
+    assert!(
+        series.body.contains("<strong>Dry run mode:</strong>")
+            && series
+                .body
+                .contains("The kernel isn&#39;t refusing writes (tests)"),
+        "{}",
+        series.body
+    );
+    let page = send(&app, "GET", "/system/dryrun", None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body.contains("Dry run mode is on")
+            && page.body.contains("A Made Up Film")
+            && page.body.contains("/movies/A Made Up Film (2001)/film.mkv")
+            && !page.body.contains("next restart"),
+        "{}",
+        page.body
+    );
+}

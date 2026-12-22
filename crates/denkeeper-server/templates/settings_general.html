@@ -56,6 +56,18 @@
   </section>
 
   <section class="settings-section">
+    <h2>Dry Run</h2>
+    <form class="form-page" action="{{ here }}/dryrun" method="post">
+      {% if let Some(pending) = dry_run_pending %}<div class="alert warning" role="status">{{ pending }}</div>{% endif %}
+      <div class="field">
+        <label class="checkbox"><input type="checkbox" name="dryRun" value="on"{% if dry_run_chosen %} checked{% endif %}> Dry Run Mode</label>
+        <span class="help">Nothing on disk changes: imports, renames, moves, deletions, metadata and tag writes, backups and grabs are listed on <a href="{{ frame.base }}/system/dryrun">System &gt; Dry Run</a> instead of done, so a newly added library can be checked first. The kernel (Landlock) refuses writes outside the log folder. Saving restarts Denkeeper.</span>
+      </div>
+      <div class="form-actions"><button class="button primary" type="submit">Save and Restart</button></div>
+    </form>
+  </section>
+
+  <section class="settings-section">
     <h2>API Key</h2>
     <div class="field form-page">
       <label for="apiKey">API Key</label>

@@ -776,6 +776,26 @@ async fn remove_tracked(
     } else {
         None
     };
+    if let Some(client) = &client
+        && crate::dry_run::instead(
+            &api.pool,
+            &crate::dry_run::Planned {
+                library: Some(Library::Music),
+                kind: if removal.remove_from_client {
+                    crate::dry_run::PlannedKind::RemoveDownload
+                } else {
+                    crate::dry_run::PlannedKind::MarkImported
+                },
+                subject: &row.view.title,
+                source: &client.definition.name,
+                target: "",
+            },
+        )
+        .await
+    {
+        // Planned (D178): the download stays tracked, unblocklisted.
+        return Ok(());
+    }
     if let Some(client) = &client {
         let done = if removal.remove_from_client {
             remove_from(client, &row.view.download_id).await
@@ -937,6 +957,9 @@ async fn grab_pending(api: &ApiState, release: &MusicPendingRelease) -> Result<(
             "Getting release from indexer failed: {message}"
         ))),
         Err(GrabNowError::Grab(GrabError::Client(message))) => Err(ApiError::Unavailable(message)),
+        Err(GrabNowError::Grab(GrabError::Planned)) => {
+            Err(ApiError::Conflict(GrabError::Planned.to_string()))
+        }
         Err(GrabNowError::Grab(GrabError::Database(error)) | GrabNowError::Database(error)) => {
             Err(error.into())
         }

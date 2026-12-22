@@ -383,6 +383,23 @@ async fn create_missing_artist_folders(
         .iter()
         .map(|artist| PathBuf::from(&artist.path))
         .collect();
+    // Dry run (D178): missing artist folders are planned, not made.
+    if crate::dry_run::active() {
+        for (artist, path) in artists.iter().zip(&paths) {
+            if create && !tokio::fs::try_exists(path).await.unwrap_or(true) {
+                crate::dry_run::plan_paths(
+                    pool,
+                    denkeeper_profiles::Library::Music,
+                    crate::dry_run::PlannedKind::CreateFolder,
+                    &artist.name,
+                    path,
+                    std::path::Path::new(""),
+                )
+                .await;
+            }
+        }
+        return Ok(());
+    }
     let _ = tokio::task::spawn_blocking(move || {
         for path in paths.iter().filter(|path| !path.is_dir()) {
             if create {

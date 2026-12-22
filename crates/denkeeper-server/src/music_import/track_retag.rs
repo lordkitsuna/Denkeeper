@@ -230,6 +230,28 @@ pub async fn write_tags(
     let path = PathBuf::from(&file.path);
     let cover = settings.embed_cover.then(|| track.clone());
     let scrub = settings.scrub;
+    if crate::dry_run::active() {
+        // Dry run (D178): only what would change is planned.
+        let (checked, artist) = (path.clone(), track.track_artist.clone());
+        let changes = tokio::task::spawn_blocking(move || {
+            let cover = cover.as_ref().and_then(cover_file);
+            planned(&checked, new, cover, scrub).is_some()
+        })
+        .await
+        .unwrap_or(false);
+        if changes {
+            crate::dry_run::plan_paths(
+                pool,
+                denkeeper_profiles::Library::Music,
+                crate::dry_run::PlannedKind::WriteTags,
+                &artist,
+                &path,
+                std::path::Path::new(""),
+            )
+            .await;
+        }
+        return Ok(Vec::new());
+    }
     let rewritten = tokio::task::spawn_blocking(move || {
         let cover = cover.as_ref().and_then(cover_file);
         rewrite_file(&path, new, cover, scrub)

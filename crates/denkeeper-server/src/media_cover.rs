@@ -131,6 +131,7 @@ pub fn last_write(root: &Path, series_id: i32, kind: &str) -> Option<u64> {
 }
 
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    crate::dry_run::writes_allowed()?;
     let partial = path.with_extension("jpg.partial~");
     let mut file = fs::File::create(&partial)?;
     file.write_all(bytes)?;
@@ -147,6 +148,10 @@ pub async fn ensure_covers(
     series_id: i32,
     images: &Value,
 ) -> usize {
+    // Dry run (D178): covers are kept on disk, so none are fetched.
+    if crate::dry_run::active() {
+        return 0;
+    }
     let folder = series_folder(root, series_id);
     let sources_path = folder.join(SOURCES);
     let mut sources: serde_json::Map<String, Value> = {
@@ -227,6 +232,9 @@ pub async fn ensure_covers(
 /// Blocking: removes a deleted series' covers (upstream's
 /// `SeriesDeletedEvent` handler).
 pub fn remove_covers(root: &Path, series_id: i32) {
+    if crate::dry_run::active() {
+        return;
+    }
     let folder = series_folder(root, series_id);
     match fs::remove_dir_all(&folder) {
         Ok(()) => {}

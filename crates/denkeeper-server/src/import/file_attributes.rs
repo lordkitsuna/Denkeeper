@@ -122,6 +122,9 @@ pub fn file_date(setting: &str, air_date_utc: Option<DateTime<Utc>>) -> Option<S
 /// Sets the file's modification time to `when` unless it already has that
 /// second, keeping its own fraction of a second (as upstream does).
 pub fn set_file_date(path: &Path, when: SystemTime) {
+    if crate::dry_run::active() {
+        return;
+    }
     let result = (|| {
         let file = fs::File::options().write(true).open(path)?;
         let old = file.metadata()?.modified()?;
@@ -151,6 +154,9 @@ pub fn set_file_date(path: &Path, when: SystemTime) {
 /// Upstream's `RemoveEmptySubfolders`: every folder under `folder` holding
 /// no file at any depth goes; `folder` itself stays.
 pub fn remove_empty_subfolders(folder: &Path) {
+    if crate::dry_run::active() {
+        return;
+    }
     let Ok(entries) = fs::read_dir(folder) else {
         return;
     };
@@ -177,6 +183,9 @@ pub fn is_empty(folder: &Path) -> bool {
 /// after an episode file is deleted: empty subfolders go, then the series
 /// folder itself when nothing is left in it.
 pub fn remove_empty_series_folder(series_folder: &Path) {
+    if crate::dry_run::active() {
+        return;
+    }
     remove_empty_subfolders(series_folder);
     if is_empty(series_folder) {
         match fs::remove_dir(series_folder) {
@@ -216,6 +225,9 @@ pub fn after_placing(
     air_date_utc: Option<DateTime<Utc>>,
     made_folders: &[std::path::PathBuf],
 ) {
+    if crate::dry_run::active() {
+        return;
+    }
     if let Some(when) = file_date(&settings.file_date, air_date_utc) {
         set_file_date(file, when);
     }

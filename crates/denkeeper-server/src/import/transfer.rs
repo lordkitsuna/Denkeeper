@@ -34,6 +34,7 @@ pub fn temporary_path(destination: &Path) -> PathBuf {
 /// # Errors
 /// The folder can't be made or the file can't be linked or copied.
 pub fn place(source: &Path, destination: &Path, mode: Mode) -> io::Result<PathBuf> {
+    crate::dry_run::writes_allowed()?;
     if let Some(folder) = destination.parent() {
         fs::create_dir_all(folder)?;
     }
@@ -59,6 +60,7 @@ pub fn place(source: &Path, destination: &Path, mode: Mode) -> io::Result<PathBu
 /// # Errors
 /// The rename or the removal failed; the caller logs it with both paths.
 pub fn finish(temporary: &Path, destination: &Path, source: &Path, mode: Mode) -> io::Result<()> {
+    crate::dry_run::writes_allowed()?;
     fs::rename(temporary, destination)?;
     if mode == Mode::Move && source != destination {
         fs::remove_file(source)?;

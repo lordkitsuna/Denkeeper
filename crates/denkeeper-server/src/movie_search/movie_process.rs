@@ -147,6 +147,10 @@ pub async fn process_movie_decisions(
                 );
                 held.push((decision, reason));
             }
+            Err(GrabError::Planned) => {
+                // Dry run (D178): taken for this pass; held releases stay.
+                processed.grabbed_movies.insert(movie_id);
+            }
             Err(GrabError::Database(error)) => return Err(error),
         }
     }

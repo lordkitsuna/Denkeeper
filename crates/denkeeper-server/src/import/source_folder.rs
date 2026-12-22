@@ -100,6 +100,10 @@ fn guarded(folder: &Path, library_folders: &[String]) -> bool {
 /// # Errors
 /// The database's.
 pub async fn delete_if_done(pool: &PgPool, folder: &Path) -> Result<bool, sqlx::Error> {
+    // Only after an import, which dry run mode (D178) plans instead.
+    if crate::dry_run::active() {
+        return Ok(false);
+    }
     let mut library_folders = library::series_paths(pool).await?;
     library_folders.extend(library::movie_paths(pool).await?);
     library_folders.extend(
@@ -139,6 +143,10 @@ pub async fn delete_music_folder_if_done(
     pool: &PgPool,
     folder: &Path,
 ) -> Result<bool, sqlx::Error> {
+    // Only after an import, which dry run mode (D178) plans instead.
+    if crate::dry_run::active() {
+        return Ok(false);
+    }
     let mut library_folders: Vec<String> = music::music_root_folders(pool)
         .await?
         .into_iter()

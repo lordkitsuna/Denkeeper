@@ -908,6 +908,21 @@ async fn remove(
                 ApiError::BadRequest("The download's client no longer exists".to_owned())
             })?;
         let definition = &client_row.definition;
+        let planned = crate::dry_run::Planned {
+            library: Some(denkeeper_profiles::Library::Series),
+            kind: if request.removal == Removal::ChangeCategory {
+                crate::dry_run::PlannedKind::MarkImported
+            } else {
+                crate::dry_run::PlannedKind::RemoveDownload
+            },
+            subject: &row.view.title,
+            source: &definition.name,
+            target: "",
+        };
+        if crate::dry_run::instead(&api.pool, &planned).await {
+            // Planned (D178): the download stays tracked, unblocklisted.
+            return Ok(());
+        }
         let client = client_cache::download_client(
             client_row.id,
             &definition.implementation,
@@ -974,6 +989,9 @@ async fn grab_held(api: &ApiState, pending: &downloads::PendingRelease) -> Resul
             "Getting release from indexer failed: {message}"
         ))),
         Err(GrabNowError::Grab(GrabError::Client(message))) => Err(ApiError::Unavailable(message)),
+        Err(GrabNowError::Grab(GrabError::Planned)) => {
+            Err(ApiError::Conflict(GrabError::Planned.to_string()))
+        }
         Err(GrabNowError::Grab(GrabError::Database(error)) | GrabNowError::Database(error)) => {
             Err(error.into())
         }

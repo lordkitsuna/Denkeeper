@@ -188,6 +188,11 @@ pub async fn import_music_download(
         };
         import_approved_tracks(pool, decisions, &options).await?
     };
+    // Dry run (D178): the imports were planned; the download stays
+    // pending, its files unrecorded.
+    if crate::dry_run::active() {
+        return Ok(false);
+    }
     record_files(pool, tracked, &found, &results).await?;
 
     if verify_import(pool, tracked, &results).await? {

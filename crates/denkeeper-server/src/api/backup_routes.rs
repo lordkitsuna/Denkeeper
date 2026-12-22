@@ -61,6 +61,16 @@ pub async fn delete(
         .find(|backup| backup.id() == id)
         .ok_or(ApiError::NotFound)?;
     let file = backup::file(&root, &backup);
+    let planned = crate::dry_run::Planned {
+        library: None,
+        kind: crate::dry_run::PlannedKind::DeleteBackup,
+        subject: &backup.name,
+        source: &file.to_string_lossy(),
+        target: "",
+    };
+    if crate::dry_run::instead(&api.pool, &planned).await {
+        return Ok(StatusCode::NO_CONTENT);
+    }
     match tokio::fs::remove_file(&file).await {
         Ok(()) => {
             tracing::info!(backup = %backup.name, "backup deleted");
@@ -86,6 +96,10 @@ fn refused(error: impl ToString) -> Response {
 }
 
 async fn restore_file(zip: PathBuf) -> Response {
+    // Dry run (D178): a restore can't be staged, nor kept for later.
+    if crate::dry_run::active() {
+        return refused(crate::dry_run::NOT_DONE);
+    }
     let staged = tokio::task::spawn_blocking(move || backup_restore::stage_running(&zip)).await;
     match staged {
         Ok(Ok(_)) => Json(BackupRestoreResource {
@@ -115,6 +129,9 @@ pub async fn restore(
 /// Saves the form's first file, a `.zip`, in the staging folder; the
 /// caller removes it. The reason when there is none to save.
 pub(crate) async fn receive_upload(form: &mut Multipart) -> Result<PathBuf, String> {
+    if crate::dry_run::active() {
+        return Err(crate::dry_run::NOT_DONE.to_owned());
+    }
     let mut field = form
         .next_field()
         .await

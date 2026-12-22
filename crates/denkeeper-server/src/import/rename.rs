@@ -308,6 +308,18 @@ pub async fn rename_series_files(
             continue;
         }
         let (from, to) = (root.join(&file.relative_path), root.join(&new_path));
+        if crate::dry_run::active() {
+            crate::dry_run::plan_paths(
+                pool,
+                denkeeper_profiles::Library::Series,
+                crate::dry_run::PlannedKind::Rename,
+                &series.info.title,
+                &from,
+                &to,
+            )
+            .await;
+            continue;
+        }
         let moved = {
             let (from, to, root) = (from.clone(), to.clone(), root.clone());
             tokio::task::spawn_blocking(move || {
@@ -368,6 +380,7 @@ pub async fn rename_series_files(
 /// refuses to replace another file (a change of letter case only is
 /// allowed: it's the same file).
 pub(crate) fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    crate::dry_run::writes_allowed()?;
     let same_file = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
     if to.exists() && !same_file {
         return Err(std::io::Error::new(
@@ -383,6 +396,9 @@ pub(crate) fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// Upstream's `RemoveEmptySubfolders`: folders under `root` left empty.
 pub(crate) fn remove_empty_subfolders(root: &Path) {
+    if crate::dry_run::active() {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };

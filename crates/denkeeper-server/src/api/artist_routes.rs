@@ -814,7 +814,12 @@ pub(crate) async fn remove_artist(
         if delete_files {
             let pool = api.pool.clone();
             tokio::spawn(async move {
-                crate::import::series_folder::delete_series_folder(&pool, path).await;
+                crate::import::series_folder::delete_series_folder(
+                    &pool,
+                    denkeeper_profiles::Library::Music,
+                    path,
+                )
+                .await;
             });
         }
     }

@@ -123,6 +123,11 @@ pub async fn import_approved_tracks(
             continue;
         }
         albums.push(album_id);
+        // Dry run (D178): nothing replaced or chosen before the planned
+        // imports.
+        if crate::dry_run::active() {
+            continue;
+        }
         if options.replace_existing {
             remove_existing_files(pool, album_id, &settings).await?;
         }
@@ -436,6 +441,16 @@ async fn import_one(
     };
     if destination == source {
         return Ok(Err(FAILED.to_owned()));
+    }
+    if crate::dry_run::active() {
+        return Ok(Err(crate::dry_run::plan_import(
+            pool,
+            Library::Music,
+            &naming.artist.name,
+            &source,
+            &destination,
+        )
+        .await));
     }
     let placed = {
         let (source, destination, artist_path) =

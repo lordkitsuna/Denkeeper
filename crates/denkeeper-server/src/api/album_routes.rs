@@ -637,6 +637,21 @@ pub async fn delete(
     }
     if let Some(artist_path) = artist_path.filter(|_| !paths.is_empty()) {
         let media = crate::media_settings::media_management(&api.pool).await?;
+        if crate::dry_run::active() {
+            // Planned (D178): the album's records went, its files stay.
+            for path in &paths {
+                crate::dry_run::plan_paths(
+                    &api.pool,
+                    denkeeper_profiles::Library::Music,
+                    crate::dry_run::PlannedKind::DeleteFile,
+                    &artist_path,
+                    std::path::Path::new(path),
+                    std::path::Path::new(&media.recycle_bin),
+                )
+                .await;
+            }
+            return Ok(StatusCode::OK);
+        }
         let _ = tokio::task::spawn_blocking(move || {
             crate::music_import::music_extras::recycle_music_extras(&media.recycle_bin, &extras);
             recycle_album_files(

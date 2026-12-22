@@ -94,6 +94,7 @@ const NAV: &[NavSection] = &[
             ("Tasks", "/system/tasks"),
             ("Backup", "/system/backup"),
             ("Events", "/system/events"),
+            ("Dry Run", "/system/dryrun"),
             ("Log Files", "/system/logs/files"),
         ],
     },
@@ -129,6 +130,9 @@ pub struct PageFrame {
     /// account (external, or a local address).
     pub username: Option<String>,
     pub appearance: Appearance,
+    /// While dry run mode is on (D178): what the kernel does about it,
+    /// for the banner over every page.
+    pub dry_run: Option<String>,
 }
 
 impl PageFrame {
@@ -168,6 +172,7 @@ impl PageFrame {
             search: String::new(),
             username: viewer.username.clone(),
             appearance: viewer.appearance,
+            dry_run: crate::dry_run::enforcement().map(crate::dry_run::Enforcement::describe),
         }
     }
 }

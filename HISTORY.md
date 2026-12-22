@@ -3189,3 +3189,22 @@ Tests: `tests/ui.rs`'s `the_lidarr_import_page_queues_its_own_command`,
 `tests/lidarr_import.rs`'s
 `the_lidarr_import_command_reports_as_its_message`. Step 19l, and with
 it step 19, is done.
+
+## 2026-12-22: Dry run mode
+D178. Migration 100: `host_settings.dry_run`, `planned_actions`
+(`denkeeper-db`'s `planned_action.rs`). New `dry_run.rs` (the mode,
+`Planned`, `plan`, `instead`, `writes_allowed`), `write_sandbox.rs`
+(Landlock, the `landlock` crate), `dry_run_supervisor.rs` (the
+supervisor and its sandboxed child; `main.rs` supervises, and a
+sandboxed child restarts through it), `ui/dry_run_page.rs` (System >
+Dry Run, Settings > General's switch), the banner in `base.html`.
+Grabs, imports, renames, moves, deletions, client removals, the
+download cleanup, metadata, tags, folder creation, backups and the
+recycle bin cleanup plan in the mode; the file helpers refuse.
+`remove_imported` and `delete_series_folder` take the library; a
+planned grab is `GrabError::Planned`, so held releases stay held. Tests:
+`tests/dry_run.rs` (its own binary, the mode on: a pushed grab, a
+rename, deletions, the file helpers, the banner and page),
+`tests/ui.rs`'s `dry_run_mode_is_chosen_with_a_restart_and_its_plans_listed`,
+`write_sandbox`'s unit test (a restricted thread, where the kernel has
+Landlock).

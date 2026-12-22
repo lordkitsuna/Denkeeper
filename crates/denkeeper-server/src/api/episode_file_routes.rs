@@ -349,6 +349,19 @@ async fn delete_files(pool: &PgPool, rows: &[EpisodeFileRow]) -> Result<(), ApiE
             continue;
         };
         let full = FilePath::new(&view.path).join(&row.relative_path);
+        if crate::dry_run::active() {
+            // Planned (D178): the file and its row stay.
+            crate::dry_run::plan_paths(
+                pool,
+                denkeeper_profiles::Library::Series,
+                crate::dry_run::PlannedKind::DeleteFile,
+                &view.title,
+                &full,
+                FilePath::new(&media.recycle_bin),
+            )
+            .await;
+            continue;
+        }
         let target = full.clone();
         let bin = media.recycle_bin.clone();
         let subfolder =

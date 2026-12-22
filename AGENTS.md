@@ -54,6 +54,7 @@ DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests -
 DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test radarr_import --locked
 DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test lidarr_import --locked
 DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test api_v1 --locked
+DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test dry_run --locked
 DATABASE_URL=postgres://... cargo test -p denkeeper-metadata --features db-tests --test refresh --locked
 ```
 Each `#[sqlx::test]` creates and drops its own database, so the role needs
@@ -110,6 +111,11 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     3166-1 alpha-2 to alpha-3).
   - `src/lifecycle.rs`: the stop switch the API's shutdown and restart flip
     (D59).
+  - `src/dry_run.rs`: dry run mode (D178): on for the process, the
+    planned actions kept, `writes_allowed` for the file helpers;
+    `src/write_sandbox.rs`: Landlock refusing writes outside the log
+    and socket folders; `src/dry_run_supervisor.rs`: the unsandboxed
+    supervisor and its sandboxed child.
   - `src/client_cache.rs`: download clients and indexers kept per id until
     their settings change (D48).
   - `src/media_settings.rs`: the media management settings over upstream's
@@ -331,6 +337,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     Radarr at `/settings/movies/import`, D176; from Lidarr at
     `/settings/music/import`, D177),
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
+    `dry_run_page.rs` (System > Dry Run and Settings > General's switch;
+    D178),
     `field_form.rs` (controls from API field lists and reading them back,
     shared by provider and condition forms), `system_pages.rs` (status,
     tasks, log files), `calendar_page.rs` (the calendar's views; D117; movies, D175; albums, D177), `events_page.rs` (System > Events; D124),
@@ -499,6 +507,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     the fake TMDB (`db-tests`; needs `sqlite3`); `tests/radarr_import.rs`
     the same for the Radarr import (D176), `tests/lidarr_import.rs` for
     the Lidarr import (D177).
+  - `tests/dry_run.rs`: dry run mode (D178), its own binary since the
+    mode is on for the whole process.
   - `tests/db_bench.rs`: query budgets on a seeded database (`db-bench`
     feature, opt-in; `tools/db-perf/run.sh`, `docs/db-performance.md`).
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the
@@ -686,7 +696,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/database.rs`: `Database::connect` (retry, version gate, migrations;
     `connect_then` runs a step before the migrations).
   - `src/secret.rs`: `Secret`, a string kept out of logs.
-  - `src/host_settings.rs`: the API key row (D11); `src/naming_settings.rs`:
+  - `src/host_settings.rs`: the API key row (D11), the dry run choice
+    (D178); `src/planned_action.rs`: what dry run mode planned; `src/naming_settings.rs`:
     the naming settings row (D42); `src/client_settings.rs`: the indexer and download
     client settings rows (D53); `src/custom_filter.rs`: saved filters
     (D110); `src/auth.rs`: UI

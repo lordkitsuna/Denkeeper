@@ -455,6 +455,19 @@ async fn load(pool: &PgPool, series_id: i32) -> Result<Option<Context>, sqlx::Er
         .into_iter()
         .map(|episode| (episode.id, episode))
         .collect();
+    // Dry run (D178): planned, not written.
+    if crate::dry_run::active() {
+        crate::dry_run::plan_paths(
+            pool,
+            denkeeper_profiles::Library::Series,
+            crate::dry_run::PlannedKind::WriteMetadata,
+            &series.title,
+            &folder,
+            std::path::Path::new(""),
+        )
+        .await;
+        return Ok(None);
+    }
     Ok(Some(Context {
         enabled,
         seasons: library::season_views(pool, Some(&[series_id])).await?,

@@ -1722,6 +1722,91 @@ async fn system_events_list_filter_and_clear(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn dry_run_mode_is_chosen_with_a_restart_and_its_plans_listed(pool: PgPool) {
+    use denkeeper_db::planned_action::{NewPlannedAction, record_planned_action};
+
+    setup(&pool).await;
+    let app = app(&pool, "");
+    let cookie = sign_in(&app, false).await;
+    let page = signed_in(&app, "GET", "/settings/general", &cookie, None).await;
+    assert!(
+        page.body.contains(r#"name="dryRun" value="on">"#),
+        "off at first: {}",
+        page.body
+    );
+    let reply = signed_in(
+        &app,
+        "POST",
+        "/settings/general/dryrun",
+        &cookie,
+        Some("dryRun=on"),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert!(
+        reply
+            .body
+            .contains("Dry run mode is turned on. Denkeeper is restarting."),
+        "{}",
+        reply.body
+    );
+    assert!(denkeeper_db::host_settings::dry_run(&pool).await.unwrap());
+    let page = signed_in(&app, "GET", "/settings/general", &cookie, None).await;
+    assert!(
+        page.body.contains(r#"name="dryRun" value="on" checked>"#)
+            && page.body.contains("starts with the next restart")
+            && !page.body.contains("<strong>Dry run mode:</strong>"),
+        "chosen, not yet in effect: {}",
+        page.body
+    );
+
+    for _ in 0..2 {
+        record_planned_action(
+            &pool,
+            &NewPlannedAction {
+                library: Some(denkeeper_profiles::Library::Series),
+                action: "Rename",
+                subject: "Made Up Show",
+                source: "/tv/Made Up Show/e1.mkv",
+                target: "/tv/Made Up Show/Season 1/e1.mkv",
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let page = signed_in(&app, "GET", "/system/dryrun", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body.contains("Dry run mode is off")
+            && page.body.contains("/tv/Made Up Show/Season 1/e1.mkv")
+            && page.body.contains(r#"<td class="hide-small">2</td>"#),
+        "{}",
+        page.body
+    );
+    let reply = signed_in(&app, "POST", "/system/dryrun/clear", &cookie, Some("")).await;
+    assert_eq!(reply.location.as_deref(), Some("/system/dryrun?cleared=1"));
+    let page = signed_in(&app, "GET", "/system/dryrun?cleared=1", &cookie, None).await;
+    assert!(
+        page.body.contains("1 planned action(s) cleared.")
+            && page.body.contains("Nothing planned."),
+        "{}",
+        page.body
+    );
+
+    // Off again: chosen for the next start.
+    let reply = signed_in(&app, "POST", "/settings/general/dryrun", &cookie, Some("")).await;
+    assert!(
+        reply.body.contains("Dry run mode is turned off."),
+        "{}",
+        reply.body
+    );
+    assert!(!denkeeper_db::host_settings::dry_run(&pool).await.unwrap());
+    // Nothing to change: no restart.
+    let reply = signed_in(&app, "POST", "/settings/general/dryrun", &cookie, Some("")).await;
+    assert_eq!(reply.location.as_deref(), Some("/settings/general"));
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_custom_filters_are_built_and_applied(pool: PgPool) {
     setup(&pool).await;
     add_series(&pool, "Zebra Show", true).await;

@@ -280,6 +280,9 @@ pub async fn import_movie_extras(
 /// Blocking: extras of a movie file being replaced or deleted go to the
 /// recycle bin with it (Radarr's `MovieFileDeletedEvent` handler).
 pub fn recycle_movie_extras(bin: &str, movie_path: &Path, extras: &[MovieExtraFile]) {
+    if crate::dry_run::active() {
+        return;
+    }
     for extra in extras {
         let path = movie_path.join(&extra.relative_path);
         if !path.is_file() {

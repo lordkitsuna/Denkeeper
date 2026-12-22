@@ -864,7 +864,12 @@ pub(crate) async fn remove_movie(
     if delete_files {
         let pool = pool.clone();
         tokio::spawn(async move {
-            crate::import::series_folder::delete_series_folder(&pool, row.path).await;
+            crate::import::series_folder::delete_series_folder(
+                &pool,
+                denkeeper_profiles::Library::Movies,
+                row.path,
+            )
+            .await;
         });
     }
     Ok(true)

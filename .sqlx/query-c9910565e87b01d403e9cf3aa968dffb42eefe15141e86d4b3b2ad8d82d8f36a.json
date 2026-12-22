@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM planned_actions",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "c9910565e87b01d403e9cf3aa968dffb42eefe15141e86d4b3b2ad8d82d8f36a"
+}

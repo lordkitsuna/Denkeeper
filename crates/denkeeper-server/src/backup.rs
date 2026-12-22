@@ -463,6 +463,20 @@ pub async fn run_backup(pool: &PgPool, command: &Command) -> HandlerResult {
         .await
         .map_err(|error| CommandError::new(format!("Database error: {error}")))?;
     let root = root_folder(settings.backup_folder.as_deref());
+    let planned = crate::dry_run::Planned {
+        library: None,
+        kind: crate::dry_run::PlannedKind::Backup,
+        subject: if kind == BackupKind::Scheduled {
+            "Scheduled backup"
+        } else {
+            "Manual backup"
+        },
+        source: "",
+        target: &root.to_string_lossy(),
+    };
+    if crate::dry_run::instead(pool, &planned).await {
+        return Ok(Some(crate::dry_run::NOT_DONE.to_owned()));
+    }
     let retention = settings.backup_retention;
     let sources = Sources::running();
     let dumping = sources.dump.is_some();

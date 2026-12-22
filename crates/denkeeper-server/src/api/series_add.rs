@@ -518,7 +518,12 @@ pub(crate) async fn delete_series(
     if delete_files && let Some(path) = path {
         let pool = api.pool.clone();
         tokio::spawn(async move {
-            crate::import::series_folder::delete_series_folder(&pool, path).await;
+            crate::import::series_folder::delete_series_folder(
+                &pool,
+                denkeeper_profiles::Library::Series,
+                path,
+            )
+            .await;
         });
     }
     Ok(true)

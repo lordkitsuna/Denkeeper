@@ -56,9 +56,11 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
     }
     let folder = PathBuf::from(&loaded.row.path);
     let media = crate::media_settings::media_management(pool).await?;
-    let create_empty = crate::media_settings::movie_media_management(pool)
+    let would_create = crate::media_settings::movie_media_management(pool)
         .await?
         .create_empty_movie_folders;
+    // Dry run (D178): a missing movie folder is planned, not made.
+    let create_empty = would_create && !crate::dry_run::active();
     let listed = {
         let folder = folder.clone();
         let settings = media.clone();
@@ -102,6 +104,21 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
             return Ok(result);
         }
     };
+    if would_create
+        && !create_empty
+        && !media.delete_empty_folders
+        && !tokio::fs::try_exists(&folder).await.unwrap_or(true)
+    {
+        crate::dry_run::plan_paths(
+            pool,
+            denkeeper_profiles::Library::Movies,
+            crate::dry_run::PlannedKind::CreateFolder,
+            &loaded.row.title,
+            &folder,
+            Path::new(""),
+        )
+        .await;
+    }
 
     // Radarr's `MediaFileTableCleanupService`: a record whose file is gone
     // goes, reason `MissingFromDisk`.

@@ -108,7 +108,7 @@ pub(crate) async fn poll_movie_client(
     )
     .await?;
     if client.definition.remove_completed_downloads {
-        remove_imported(pool, client.id, &connection).await?;
+        remove_imported(pool, Library::Movies, client.id, &connection).await?;
     }
     record_folders(pool, client.id, &connection).await?;
     Ok(())

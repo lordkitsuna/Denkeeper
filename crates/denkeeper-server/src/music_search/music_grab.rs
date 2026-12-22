@@ -19,7 +19,9 @@ use serde_json::{Map, Value};
 use crate::client_cache;
 use crate::music_search::music_decision::MusicDecision;
 use crate::notifications::notice_builder;
-use crate::search::grab::{GrabError, ReleaseSource, choose_clients, release_source, send_release};
+use crate::search::grab::{
+    GrabError, ReleaseSource, choose_clients, plan_grab, release_source, send_release,
+};
 
 /// Lidarr's `IndexerFlags`, by bit.
 const FLAGS: [(i32, &str); 7] = [
@@ -114,6 +116,16 @@ pub async fn grab_music(pool: &PgPool, request: &MusicGrabRequest) -> Result<Str
         return Err(GrabError::Client(format!(
             "No {protocol} download client available"
         )));
+    }
+    if crate::dry_run::active() {
+        return Err(plan_grab(
+            pool,
+            Library::Music,
+            release,
+            &request.decision.source.name,
+            &clients,
+        )
+        .await);
     }
     let (source, hash, file_name) = release_source(release, &clients, Library::Music).await?;
     let add = AddRequest {
