@@ -2813,3 +2813,12 @@ movies' manual import and `DownloadedMoviesScan`, and
 `DownloadedAlbumsScan`, look among their own clients' downloads. Test:
 the database suite finds a movie client's download among the movies'
 and not among the shows'.
+
+## 2026-12-21: 19h7a, music manual import's listing
+D177. `music_import/music_manual_import.rs` (Lidarr's `GetMediaFiles`,
+`ProcessFolder`, `UpdateItems`, `MapItem`), `api/music_manual_import_routes.rs`
+(`GET` and `POST /api/v1/manualimport`, Lidarr's `ManualImportResource`
+with its quality weight and audio tags). Test: api_v1's import test
+lists a folder (checked against the spec), the album's library files
+with them, a single file, a missing path and download, and reprocesses
+a file matched by hand.

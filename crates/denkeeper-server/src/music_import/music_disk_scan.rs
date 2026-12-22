@@ -69,7 +69,7 @@ pub struct ScanOutcome {
 
 /// Lidarr's `FilterUnchangedFiles`: the files to read again, of those
 /// on disk (path, size, modified) and those recorded.
-fn changed_files(
+pub(crate) fn changed_files(
     on_disk: &[(PathBuf, i64, DateTime<Utc>)],
     known: &[TrackFileRow],
     filter: FilterFiles,
@@ -306,7 +306,10 @@ fn unique_by_path(decisions: &[MusicImportDecision]) -> Vec<&MusicImportDecision
 }
 
 /// The records under any of `folders`.
-async fn known_files(pool: &PgPool, folders: &[PathBuf]) -> Result<Vec<TrackFileRow>, sqlx::Error> {
+pub(crate) async fn known_files(
+    pool: &PgPool,
+    folders: &[PathBuf],
+) -> Result<Vec<TrackFileRow>, sqlx::Error> {
     let mut known = Vec::new();
     for folder in folders {
         for file in

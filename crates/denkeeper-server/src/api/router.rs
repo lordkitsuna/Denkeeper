@@ -26,11 +26,11 @@ use crate::api::{
     movie_file_routes, movie_history_routes, movie_list_config_routes, movie_manual_import_routes,
     movie_naming_routes, movie_parse_routes, movie_queue_routes, movie_release_profile_routes,
     movie_release_push, movie_release_routes, movie_rename_routes, movie_routes,
-    movie_settings_routes, movie_title_routes, music_history_routes, music_naming_routes,
-    music_profile_routes, music_queue_routes, music_release_profile_routes, music_release_routes,
-    music_rename_routes, music_wanted_routes, naming_routes, parse_routes, provider_routes,
-    quality_routes, queue_routes, radarr_routes, release_profile_routes, release_push,
-    release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
+    movie_settings_routes, movie_title_routes, music_history_routes, music_manual_import_routes,
+    music_naming_routes, music_profile_routes, music_queue_routes, music_release_profile_routes,
+    music_release_routes, music_rename_routes, music_wanted_routes, naming_routes, parse_routes,
+    provider_routes, quality_routes, queue_routes, radarr_routes, release_profile_routes,
+    release_push, release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
     season_pass_routes, series_add, series_edit, series_editor_routes, series_routes,
     system_routes, tag_routes, track_file_routes, ui_settings_routes, wanted_routes,
 };
@@ -184,6 +184,10 @@ fn lidarr_router() -> Router<ApiState> {
         .route(
             "/api/v1/rename",
             routing::get(music_rename_routes::previews),
+        )
+        .route(
+            "/api/v1/manualimport",
+            routing::get(music_manual_import_routes::list).post(music_manual_import_routes::update),
         )
         .route("/api/v1/history", routing::get(music_history_routes::list))
         .route(

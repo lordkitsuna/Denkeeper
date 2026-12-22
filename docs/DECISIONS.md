@@ -4918,4 +4918,18 @@ owner's choices:
   became per library, D130), so the movies' manual import, its
   `ManualImport` and `DownloadedMoviesScan`, and `DownloadedAlbumsScan`
   never found their own downloads. The lookup now takes the library.
+- **Music manual import, listing (19h7a)**: Lidarr's `GetMediaFiles`
+  and `UpdateItems` as `/api/v1/manualimport`. A download's files by
+  its id (the music clients' own), a single file, or a folder: its
+  artist the one asked for, else the one its name gives, else the
+  download's; past 100 files with no artist, files are listed unread.
+  `filterExistingFiles` (default on) leaves out recorded, unchanged
+  files with tracks; `replaceExistingFiles` (default on) leaves the
+  album's library files out of identification, otherwise they are
+  counted and listed after the new ones. Reprocessing decides each
+  album's files as one release with the artist, album and release
+  chosen, keeping the user's quality unless it is Unknown and their
+  release group unless blank. The POST answers 202 with the items, as
+  Lidarr's does, though Lidarr's spec gives it no body. Rejections are
+  all `permanent`: the decisions keep no type.
 

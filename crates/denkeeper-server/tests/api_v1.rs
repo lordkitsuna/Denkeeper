@@ -54,6 +54,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/search"),
     ("get", "/api/v1/release"),
     ("post", "/api/v1/release"),
+    ("get", "/api/v1/manualimport"),
+    ("post", "/api/v1/manualimport"),
     ("get", "/api/v1/rename"),
     ("get", "/api/v1/wanted/missing"),
     ("get", "/api/v1/wanted/missing/{id}"),
@@ -5248,4 +5250,146 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         Some("2 track files imported, 0 unmapped, 0 updated, 0 removed")
     );
     assert_eq!(linked().await, 2);
+
+    // Manual import: a folder's files decided with the artist its name
+    // gives (the album's library files listed after them when they're
+    // kept), a single file, a path or download that isn't there; the
+    // user's match decided again.
+    let offered = tempfile::tempdir().unwrap();
+    let folder = offered.path().join("Made Up Band - Second (2005) [FLAC]");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (title, number) in [("One", 1), ("Two", 2)] {
+        tagged_flac(
+            &folder.join(format!("0{number} {title}.flac")),
+            "Made Up Band",
+            "Second",
+            title,
+            number,
+        );
+    }
+    // The path as a query value (spaces and brackets escaped).
+    let query_path = |path: &std::path::Path| {
+        path.display()
+            .to_string()
+            .replace(' ', "%20")
+            .replace('[', "%5B")
+            .replace(']', "%5D")
+    };
+    let listed = send(
+        &app,
+        "GET",
+        &format!("/api/v1/manualimport?folder={}", query_path(&folder)),
+        None,
+    )
+    .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    spec.check("get", "/api/v1/manualimport", listed.status, &listed.body);
+    let items = listed.body.as_array().unwrap();
+    let second: i32 = sqlx::query_scalar("SELECT id FROM albums WHERE title = 'Second'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let summary: Vec<(String, Value, Value, usize, Value)> = items
+        .iter()
+        .map(|item| {
+            (
+                item["name"].as_str().unwrap().to_owned(),
+                item["artist"]["id"].clone(),
+                item["album"]["id"].clone(),
+                item["tracks"].as_array().unwrap().len(),
+                item["rejections"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (
+                "01 One".to_owned(),
+                json!(artist),
+                json!(second),
+                1,
+                json!([])
+            ),
+            (
+                "02 Two".to_owned(),
+                json!(artist),
+                json!(second),
+                1,
+                json!([])
+            ),
+        ]
+    );
+    assert_eq!(items[1]["quality"]["quality"]["name"], "FLAC");
+    assert_eq!(items[1]["audioTags"]["albumTitle"], "Second");
+    assert_eq!(items[1]["replaceExistingFiles"], true);
+    let kept = send(
+        &app,
+        "GET",
+        &format!(
+            "/api/v1/manualimport?folder={}&replaceExistingFiles=false",
+            query_path(&folder)
+        ),
+        None,
+    )
+    .await;
+    let additional: Vec<&Value> = kept
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["additionalFile"] == true)
+        .collect();
+    assert_eq!(additional.len(), 1, "{}", kept.body);
+    assert!(
+        additional[0]["path"]
+            .as_str()
+            .unwrap()
+            .starts_with(artist_path.to_str().unwrap())
+    );
+    let one_file = folder.join("02 Two.flac");
+    let single = send(
+        &app,
+        "GET",
+        &format!("/api/v1/manualimport?folder={}", query_path(&one_file)),
+        None,
+    )
+    .await;
+    assert_eq!(single.body.as_array().unwrap().len(), 1);
+    assert_eq!(single.body[0]["album"]["id"], json!(second));
+    for nothing in [
+        "/api/v1/manualimport?folder=/nowhere/at/all",
+        "/api/v1/manualimport?downloadId=UNKNOWN",
+    ] {
+        assert_eq!(send(&app, "GET", nothing, None).await.body, json!([]));
+    }
+    let release = items[1]["albumReleaseId"].clone();
+    let reprocessed = send(
+        &app,
+        "POST",
+        "/api/v1/manualimport",
+        Some(json!([{
+            "path": one_file.display().to_string(), "artistId": artist, "albumId": second,
+            "albumReleaseId": release, "quality": {"quality": {"id": 0}, "revision": {"version": 1}},
+            "replaceExistingFiles": false
+        }])),
+    )
+    .await;
+    assert_eq!(
+        reprocessed.status,
+        StatusCode::ACCEPTED,
+        "{}",
+        reprocessed.body
+    );
+    // The album's library file is counted (and listed after): with it
+    // the release is complete. Replacing it would leave one file of two
+    // ("Has missing tracks", as Lidarr's).
+    assert_eq!(reprocessed.body.as_array().unwrap().len(), 2);
+    assert_eq!(reprocessed.body[1]["additionalFile"], true);
+    assert_eq!(reprocessed.body[0]["tracks"][0]["title"], "Two");
+    assert_eq!(
+        reprocessed.body[0]["quality"]["quality"]["name"], "FLAC",
+        "an unknown quality is the file's"
+    );
+    assert_eq!(reprocessed.body[0]["rejections"], json!([]));
 }

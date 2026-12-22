@@ -109,7 +109,7 @@ fn display_name(command: &str) -> String {
 }
 
 /// .NET's `TimeSpan` "c" format: `[d.]hh:mm:ss[.fffffff]`.
-fn time_span(duration: TimeDelta) -> String {
+pub(crate) fn time_span(duration: TimeDelta) -> String {
     let duration = duration.max(TimeDelta::zero());
     let ticks = duration.num_microseconds().unwrap_or(i64::MAX) * 10;
     let total_seconds = ticks / 10_000_000;

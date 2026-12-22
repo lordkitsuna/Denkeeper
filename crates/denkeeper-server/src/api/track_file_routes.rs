@@ -56,7 +56,7 @@ fn file_quality(file: &TrackFileRow) -> MusicQualityModel {
 
 /// Lidarr's resource `QualityWeight`: the quality's default weight, ten a
 /// real revision, one a version.
-fn quality_weight(quality: &MusicQualityModel) -> i32 {
+pub(crate) fn quality_weight(quality: &MusicQualityModel) -> i32 {
     let weight = music_default_definitions()
         .iter()
         .find(|definition| definition.quality == quality.quality)

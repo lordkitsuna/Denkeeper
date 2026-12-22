@@ -181,7 +181,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     file's place by the naming settings, for imports and renames),
     `track_rename.rs` (Lidarr's `RenameTrackFileService`: previews,
     `RenameFiles` with an `artistId`, `RenameArtist`),
-    `music_disk_scan.rs` (Lidarr's `DiskScanService`: `RescanFolders`).
+    `music_disk_scan.rs` (Lidarr's `DiskScanService`: `RescanFolders`),
+    `music_manual_import.rs` (Lidarr's manual import: listing and
+    reprocessing).
   - `src/music_search/`: Lidarr's release decisions (D177):
     `music_specs.rs` (its specifications over an artist and albums),
     `music_decision.rs` (a release's decision, `DownloadDecisionComparer`),
@@ -399,6 +401,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_naming_routes.rs` (its `/api/v1/config/naming`; D177),
     `music_wanted_routes.rs` (its `/api/v1/wanted/missing` and
     `/cutoff`; D177), `music_rename_routes.rs` (its `/api/v1/rename`;
+    D177), `music_manual_import_routes.rs` (its `/api/v1/manualimport`;
     D177),
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and
     grab; D134, D135), `movie_release_push.rs` (Radarr's push; D137),

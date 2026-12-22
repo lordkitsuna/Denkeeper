@@ -208,7 +208,7 @@ fn cleaned_folder_name(name: &str) -> String {
 }
 
 /// Lidarr's `ParsingService.GetArtist`: the artist a title names.
-async fn artist_of(pool: &PgPool, title: &str) -> Result<Option<i32>, sqlx::Error> {
+pub(crate) async fn artist_of(pool: &PgPool, title: &str) -> Result<Option<i32>, sqlx::Error> {
     let artists = music::music_artist_identities(pool).await?;
     Ok(get_artist(&artists, title)
         .ok()
