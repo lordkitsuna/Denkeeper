@@ -5160,4 +5160,11 @@ owner's choices:
   Settings > Tags lists them as Music Auto Tagging with their own
   forms (`/settings/tags/musicautotagging`), metadata profiles as a
   select (19i8b).
+- **Music release push (19i9)**: `POST /api/v1/release/push` judges a
+  release as RSS and grabs or holds it (`ReleasePush`), as the movies'
+  (D137), and answers one resource, as Lidarr's. The protocol is read
+  as Lidarr's class names or `usenet`/`torrent`; unlike Lidarr, whose
+  `ToModel` runs before the protocol is resolved, a push saying
+  `torrent` keeps its torrent fields. An unknown protocol is a 400
+  (Lidarr's `Single` throws a 500).
 

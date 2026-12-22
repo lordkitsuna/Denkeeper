@@ -2988,3 +2988,10 @@ D177. `auto_tag_pages::MUSIC` (metadata profiles as a select), the
 `/settings/tags/musicautotagging` routes, Music Auto Tagging on the Tags
 page; the form's help names its thing with its article. Test: ui
 `auto_tags_are_built_and_listed_on_the_tags_page` (the music's part).
+
+## 2026-12-22: 19i9, music release push
+D177. `api/music_release_push.rs`: Lidarr's `ReleasePushController`
+(indexer and download client resolved by name or id, its protocol
+names, the push lock) over the music decisions and `process_music_decisions`
+with `ReleasePush`. Tests: api_v1 `album_and_artist_releases_are_searched_and_decided_as_lidarrs`
+(the push part), unit `lidarrs_protocol_names_are_read`.

@@ -54,6 +54,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/search"),
     ("get", "/api/v1/release"),
     ("post", "/api/v1/release"),
+    ("post", "/api/v1/release/push"),
     ("get", "/api/v1/manualimport"),
     ("post", "/api/v1/manualimport"),
     ("get", "/api/v1/rename"),
@@ -4312,6 +4313,72 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
     let unknown = send(&app, "GET", "/api/v1/release?albumId=999", None).await;
     assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
     assert_eq!(unknown.body["message"], "Album with ID 999 does not exist");
+
+    // Pushed releases (Lidarr's ReleasePushController): judged as RSS,
+    // held by the delay; a title that doesn't parse is a 400.
+    let invalid = send(
+        &app,
+        "POST",
+        "/api/v1/release/push",
+        Some(json!({"protocol": "usenet"})),
+    )
+    .await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+    sqlx::query("UPDATE music_delay_profiles SET usenet_delay = 1000000")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let pushed = |title: &str| {
+        json!({"title": title, "downloadUrl": format!("{downloads}/first.nzb"),
+               "protocol": "UsenetDownloadProtocol",
+               "publishDate": chrono::Utc::now().to_rfc3339(),
+               "indexer": "usenet MUSIC", "size": 50_000})
+    };
+    let held = send(
+        &app,
+        "POST",
+        "/api/v1/release/push",
+        Some(pushed("Made Up Band - First (2001) [MP3 320]")),
+    )
+    .await;
+    assert_eq!(held.status, StatusCode::OK, "{}", held.body);
+    spec.check("post", "/api/v1/release/push", held.status, &held.body);
+    assert_eq!(held.body["temporarilyRejected"], true, "{}", held.body);
+    assert_eq!(
+        held.body["indexerId"], best["indexerId"],
+        "resolved by name"
+    );
+    assert_eq!(held.body["protocol"], "usenet");
+    let pending: Vec<(Vec<i32>, String, String)> =
+        sqlx::query_as("SELECT album_ids, reason, release_source FROM music_pending_releases")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        pending,
+        [(
+            vec![i32::try_from(first).unwrap()],
+            "delay".to_owned(),
+            "ReleasePush".to_owned()
+        )]
+    );
+    let garbage = send(
+        &app,
+        "POST",
+        "/api/v1/release/push",
+        Some(pushed("random-garbage")),
+    )
+    .await;
+    assert_eq!(garbage.status, StatusCode::BAD_REQUEST, "{}", garbage.body);
+    assert_eq!(garbage.body[0]["errorMessage"], "Unable to parse");
+    sqlx::query("UPDATE music_delay_profiles SET usenet_delay = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM music_pending_releases")
+        .execute(&pool)
+        .await
+        .unwrap();
 
     // Lidarr's MissingAlbumSearch: with the queue cleared, every missing
     // album of the artist is searched, least recently searched first;

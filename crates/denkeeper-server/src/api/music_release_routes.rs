@@ -229,7 +229,7 @@ pub(crate) fn quality_json(quality: &MusicQualityModel) -> Value {
 /// Lidarr's `ToResource` and `MapDecision`: `releaseWeight` is the place
 /// in the prioritized list. The artist and album ids are only sent with a
 /// pushed release, so they're left out.
-fn resource(decision: &MusicDecision, weight: i32) -> Value {
+pub(crate) fn resource(decision: &MusicDecision, weight: i32) -> Value {
     let release = &decision.release;
     let age = Utc::now() - release.publish_date;
     let parsed = decision.parsed.as_ref();
