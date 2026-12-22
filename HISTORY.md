@@ -3287,3 +3287,4 @@ D180. The findings D179 left, fixed one commit each.
 - `downloads::tracked_downloads_for_poll`, `tracked_downloads_in_state`, `delete_gone_tracked_downloads` (in `MessagingCleanup`); migration 102's partial indexes.
 - `movies::removed_movies`; `backup::program_problem` cached five minutes.
 - The artist and album lists' resources built in `spawn_blocking`.
+- The movie and music polls' title matching made lazy; `music::music_grabs_of_downloads`.

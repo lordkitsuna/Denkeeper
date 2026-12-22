@@ -64,8 +64,9 @@ pub use music_extra_file::{
 };
 pub use music_history::{
     MusicHistoryFilter, MusicHistoryRow, MusicHistorySort, NewMusicHistory, album_history_of,
-    music_grabs_of_download, music_history_count, music_history_entry, music_history_of,
-    music_history_of_download, music_history_page, music_history_since, music_latest_grabs,
+    music_grabs_of_download, music_grabs_of_downloads, music_history_count, music_history_entry,
+    music_history_of, music_history_of_download, music_history_page, music_history_since,
+    music_latest_grabs,
 };
 pub use music_import_list::{
     MusicImportListDefinition, MusicImportListRow, delete_music_import_lists,

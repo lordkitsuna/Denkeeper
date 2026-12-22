@@ -44,42 +44,60 @@ pub(crate) async fn poll_music_client(
         .iter()
         .map(|row| (row.view.download_id.as_str(), row))
         .collect();
+    // Every item's grabs, read at once (D181).
+    let mut all_grabs: HashMap<String, Vec<music::MusicHistoryRow>> = HashMap::new();
+    for grab in music::music_grabs_of_downloads(pool, &present).await? {
+        if let Some(download_id) = grab.download_id.clone() {
+            all_grabs.entry(download_id).or_default().push(grab);
+        }
+    }
     let mut updates = Vec::with_capacity(items.len());
     for item in &items {
         let known = existing.get(item.download_id.as_str()).copied();
-        let by_title = title_match(pool, library, &item.title).await?;
-        let grabs = music::music_grabs_of_download(pool, &item.download_id).await?;
+        let grabs = all_grabs.remove(&item.download_id).unwrap_or_default();
         let grabbed = grabbed_match(&grabs);
         // A grabbed download keeps the grab's artist and albums, as the
         // movies keep the grab's movie (D138); others follow their title,
         // then the grab's (Lidarr's history fallback).
-        let matched = match known {
-            Some(row) if row.added.is_some() => None,
-            Some(row)
-                if row.matched_title.as_deref() == Some(item.title.as_str())
-                    && row.artist_id.is_some() =>
-            {
-                None
+        let rematch = match known {
+            Some(row) if row.added.is_some() => false,
+            Some(row) => {
+                row.matched_title.as_deref() != Some(item.title.as_str()) || row.artist_id.is_none()
             }
-            _ => {
-                let (artist_id, album_ids) = match (&by_title, &grabbed) {
-                    (Some((artist, albums)), _) if !albums.is_empty() => {
-                        (Some(*artist), albums.clone())
-                    }
-                    (_, Some((artist, albums))) => (Some(*artist), albums.clone()),
-                    (Some((artist, albums)), None) => (Some(*artist), albums.clone()),
-                    (None, None) => (None, Vec::new()),
-                };
-                Some(MatchUpdate {
-                    title: item.title.clone(),
-                    series_id: None,
-                    episode_ids: Vec::new(),
-                    movie_id: None,
-                    artist_id,
-                    album_ids,
-                    ambiguous: false,
-                })
-            }
+            None => true,
+        };
+        // The title is matched only when that counts: a new match, or a
+        // finished download whose state the checks decide without a grab
+        // naming the artist. Not every item every minute (D181).
+        let decides = matches!(
+            known.map_or("downloading", |row| row.state.as_str()),
+            "downloading" | "importBlocked"
+        ) && item.status == denkeeper_download::DownloadItemStatus::Completed;
+        let by_title = if rematch || (decides && grabbed.is_none()) {
+            title_match(pool, library, &item.title).await?
+        } else {
+            None
+        };
+        let matched = if rematch {
+            let (artist_id, album_ids) = match (&by_title, &grabbed) {
+                (Some((artist, albums)), _) if !albums.is_empty() => {
+                    (Some(*artist), albums.clone())
+                }
+                (_, Some((artist, albums))) => (Some(*artist), albums.clone()),
+                (Some((artist, albums)), None) => (Some(*artist), albums.clone()),
+                (None, None) => (None, Vec::new()),
+            };
+            Some(MatchUpdate {
+                title: item.title.clone(),
+                series_id: None,
+                episode_ids: Vec::new(),
+                movie_id: None,
+                artist_id,
+                album_ids,
+                ambiguous: false,
+            })
+        } else {
+            None
         };
         // The same match again writes nothing.
         let matched = matched.filter(|update| !known.is_some_and(|row| update.same_as(row)));

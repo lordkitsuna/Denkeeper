@@ -5759,3 +5759,11 @@ by performance, after D179 and D180. What it found and what changed:
   (`fs::metadata`) on a runtime thread, a few thousand calls for a large
   library; they do it in `spawn_blocking` now, as the series and movie
   lists already did.
+- **The movie and music polls match a title only when it counts.** Each
+  minute's poll parsed every item's title and matched it against the
+  library (every movie's identity, every artist's), and the music poll
+  read each item's grabs with its own query. A title is matched now only
+  for a new match (a new item, a changed title, no movie or artist yet,
+  not grabbed) or a finished download whose state the checks decide,
+  which are the only places the result is read; the music poll reads
+  every item's grabs in one query (`music_grabs_of_downloads`).

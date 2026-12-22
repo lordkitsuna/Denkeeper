@@ -271,6 +271,34 @@ pub async fn music_grabs_of_download(
     .await
 }
 
+/// Every grab of each of `download_ids`, newest first per download: a
+/// poll's items' grabs at once, not one query per item (D181).
+///
+/// # Errors
+/// The database's.
+pub async fn music_grabs_of_downloads(
+    pool: &PgPool,
+    download_ids: &[String],
+) -> Result<Vec<MusicHistoryRow>, sqlx::Error> {
+    if download_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as!(
+        MusicHistoryRow,
+        r#"
+        SELECT id, artist_id, album_id, track_id, event_type::text AS "event_type!", date,
+               quality_id, revision_version, revision_real, revision_is_repack, source_title,
+               download_id, data
+        FROM music_history
+        WHERE download_id = ANY($1) AND event_type = 'grabbed'
+        ORDER BY date DESC, id DESC
+        "#,
+        download_ids,
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// The newest grab of each of `download_ids` (the queue's rows), in no
 /// particular order.
 ///

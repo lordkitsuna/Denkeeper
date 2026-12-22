@@ -43,10 +43,30 @@ pub(crate) async fn poll_movie_client(
     let mut updates = Vec::with_capacity(items.len());
     for item in &items {
         let known = existing.get(item.download_id.as_str()).copied();
-        if identities.is_none() {
-            *identities = Some(movies::movie_identities(pool).await?);
-        }
-        let by_title = title_movie(identities.as_deref().unwrap_or_default(), &item.title);
+        // A grabbed download keeps the grab's movie, as the shows' keep the
+        // grab's episodes (D14); others follow their title.
+        let rematch = match known {
+            Some(row) if row.added.is_some() => false,
+            Some(row) => {
+                row.matched_title.as_deref() != Some(item.title.as_str()) || row.movie_id.is_none()
+            }
+            None => true,
+        };
+        // The title is matched only when that counts: a new match, or a
+        // finished download whose state the checks decide. Not every item
+        // against the library every minute (D181).
+        let decides = matches!(
+            known.map_or("downloading", |row| row.state.as_str()),
+            "downloading" | "importBlocked"
+        ) && item.status == denkeeper_download::DownloadItemStatus::Completed;
+        let by_title = if rematch || decides {
+            if identities.is_none() {
+                *identities = Some(movies::movie_identities(pool).await?);
+            }
+            title_movie(identities.as_deref().unwrap_or_default(), &item.title)
+        } else {
+            None
+        };
         let grab = grabs.remove(&item.download_id);
         let track = MovieTrack {
             by_title,
@@ -56,26 +76,15 @@ pub(crate) async fn poll_movie_client(
                     && grab.data["releaseSource"] != "InteractiveSearch"
             }),
         };
-        // A grabbed download keeps the grab's movie, as the shows' keep the
-        // grab's episodes (D14); others follow their title.
-        let matched = match known {
-            Some(row) if row.added.is_some() => None,
-            Some(row)
-                if row.matched_title.as_deref() == Some(item.title.as_str())
-                    && row.movie_id.is_some() =>
-            {
-                None
-            }
-            _ => Some(MatchUpdate {
-                title: item.title.clone(),
-                series_id: None,
-                episode_ids: Vec::new(),
-                movie_id: by_title.or(track.grabbed_movie),
-                artist_id: None,
-                album_ids: Vec::new(),
-                ambiguous: false,
-            }),
-        };
+        let matched = rematch.then(|| MatchUpdate {
+            title: item.title.clone(),
+            series_id: None,
+            episode_ids: Vec::new(),
+            movie_id: by_title.or(track.grabbed_movie),
+            artist_id: None,
+            album_ids: Vec::new(),
+            ambiguous: false,
+        });
         // The same match again writes nothing.
         let matched = matched.filter(|update| !known.is_some_and(|row| update.same_as(row)));
         let state = Known {
