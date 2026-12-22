@@ -3289,3 +3289,4 @@ D180. The findings D179 left, fixed one commit each.
 - The artist and album lists' resources built in `spawn_blocking`.
 - The movie and music polls' title matching made lazy; `music::music_grabs_of_downloads`.
 - `MusicArtistIdentity::new` with `clean_names`; the parser's `AlbumSearchPattern`; `music_release_search::Searched`.
+- `delivery::deliver_due` sends per connection in parallel; the api_v5 connection test checks a silent one.

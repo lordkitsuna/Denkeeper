@@ -5777,3 +5777,9 @@ by performance, after D179 and D180. What it found and what changed:
   compiled once per search (`AlbumSearchPattern`, `Searched`). The loop
   stays on the runtime: what remains per title is the parse and the
   fuzzy match, short enough not to need a blocking thread.
+- **One silent connection doesn't hold up the others.** The outbox loop
+  sent its up to 20 claimed deliveries one after another, each waiting
+  up to the connection's timeout (100 s): a Discord or webhook endpoint
+  that stopped answering delayed every other connection's messages by
+  minutes. Each connection's deliveries still go in their order, and
+  connections are sent to side by side (a `JoinSet` per tick).

@@ -47,38 +47,77 @@ pub async fn run(pool: PgPool, stopped: impl Future<Output = ()>) {
     }
 }
 
-/// Sends what is due now; returns how many were sent.
+/// Sends what is due now; returns how many were sent. Each connection's
+/// deliveries go in their order, connections side by side: one slow or
+/// unreachable (up to its timeout per send) doesn't hold the others back
+/// (D181).
 pub async fn deliver_due(pool: &PgPool) -> Result<usize, sqlx::Error> {
     let due = connections::claim_due_deliveries(pool, 20, LEASE_SECONDS).await?;
-    let mut sent = 0;
+    let mut by_connection: Vec<(i32, Vec<DueDelivery>)> = Vec::new();
     for delivery in due {
-        match send(&delivery).await {
-            Ok(()) => {
-                connections::delivery_sent(pool, delivery.event_id, delivery.connection_id).await?;
-                sent += 1;
-            }
-            Err(error) => {
-                let retry_at = usize::try_from(delivery.attempts - 1)
-                    .ok()
-                    .and_then(|index| BACKOFF_SECONDS.get(index))
-                    .map(|seconds| Utc::now() + chrono::Duration::seconds(*seconds));
-                if retry_at.is_none() {
-                    tracing::warn!(connection = %delivery.connection_name, %error, "notification given up");
-                } else {
-                    tracing::info!(connection = %delivery.connection_name, %error, "notification will be retried");
-                }
-                connections::delivery_failed(
-                    pool,
-                    delivery.event_id,
-                    delivery.connection_id,
-                    &error,
-                    retry_at,
-                )
-                .await?;
-            }
+        match by_connection
+            .iter_mut()
+            .find(|(id, _)| *id == delivery.connection_id)
+        {
+            Some((_, deliveries)) => deliveries.push(delivery),
+            None => by_connection.push((delivery.connection_id, vec![delivery])),
         }
     }
-    Ok(sent)
+    let mut tasks = tokio::task::JoinSet::new();
+    for (_, deliveries) in by_connection {
+        let pool = pool.clone();
+        tasks.spawn(async move {
+            let mut sent = 0;
+            for delivery in deliveries {
+                if deliver(&pool, &delivery).await? {
+                    sent += 1;
+                }
+            }
+            Ok::<usize, sqlx::Error>(sent)
+        });
+    }
+    let mut sent = 0;
+    let mut failure = None;
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok(Ok(count)) => sent += count,
+            Ok(Err(error)) => {
+                failure.get_or_insert(error);
+            }
+            Err(error) => tracing::warn!(%error, "a notification delivery task failed"),
+        }
+    }
+    failure.map_or(Ok(sent), Err)
+}
+
+/// Sends one delivery and records how it went; whether it was sent.
+async fn deliver(pool: &PgPool, delivery: &DueDelivery) -> Result<bool, sqlx::Error> {
+    match send(delivery).await {
+        Ok(()) => {
+            connections::delivery_sent(pool, delivery.event_id, delivery.connection_id).await?;
+            Ok(true)
+        }
+        Err(error) => {
+            let retry_at = usize::try_from(delivery.attempts - 1)
+                .ok()
+                .and_then(|index| BACKOFF_SECONDS.get(index))
+                .map(|seconds| Utc::now() + chrono::Duration::seconds(*seconds));
+            if retry_at.is_none() {
+                tracing::warn!(connection = %delivery.connection_name, %error, "notification given up");
+            } else {
+                tracing::info!(connection = %delivery.connection_name, %error, "notification will be retried");
+            }
+            connections::delivery_failed(
+                pool,
+                delivery.event_id,
+                delivery.connection_id,
+                &error,
+                retry_at,
+            )
+            .await?;
+            Ok(false)
+        }
+    }
 }
 
 /// One delivery. An event the implementation has no message for counts as

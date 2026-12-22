@@ -6632,6 +6632,48 @@ async fn connections_hear_about_grabs_health_and_deletes(pool: PgPool) {
         "Series removed, files were not deleted"
     );
     assert_eq!(last["embeds"][0]["title"], "Possible Agents");
+
+    // D181: a connection that doesn't answer holds the others up no more.
+    // The first one, claimed first, stops answering; a second one does.
+    let mut answering = discord_connection(&receiver.url("/hook"));
+    answering["name"] = json!("Answering");
+    let created = send(&app, "POST", "/api/v5/connection", Some(answering)).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    // The warning ends (only the first connection hears of it).
+    health_announce::announce(&pool, &[], false).await.unwrap();
+    delivery::deliver_due(&pool).await.unwrap();
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let moved = sqlx::query(
+        "UPDATE connections SET settings = jsonb_set(settings, '{webHookUrl}', to_jsonb($1::text))
+         WHERE name = 'Discord' AND settings ? 'webHookUrl'",
+    )
+    .bind(format!("http://{}/hook", silent.local_addr().unwrap()))
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(moved.rows_affected(), 1);
+    let before = receiver.received().len();
+    assert_eq!(
+        health_announce::announce(&pool, &[issue(IssueKind::Error)], false)
+            .await
+            .unwrap(),
+        (1, 0)
+    );
+    let pending = tokio::spawn({
+        let pool = pool.clone();
+        async move { delivery::deliver_due(&pool).await }
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while receiver.received().len() == before {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the answering connection waited for the silent one"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!pending.is_finished(), "the silent one still waits");
+    pending.abort();
+    drop(silent);
 }
 
 /// A format of one condition.
