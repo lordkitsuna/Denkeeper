@@ -5045,4 +5045,12 @@ owner's choices:
   folder the naming settings give. Deleting a deleted series', movie's
   or artist's folder now minds artists' folders and music root folders
   too (it minded only the shows' and movies').
+- **Album Studio (19i3b)**: `POST /api/v1/albumstudio`, Lidarr's
+  `AlbumStudioController` with its `SetAlbumMonitoredStatus`, now over
+  albums with track files too (`future` unmonitors them, `missing`
+  monitors released albums without files and unmonitors those with,
+  `existing` the other way round). As in Lidarr, no options change the
+  artist only, an unknown `monitor` with no albums named changes
+  nothing, and `none` unmonitors the artist. An unknown artist id is
+  skipped; Lidarr fails the request.
 

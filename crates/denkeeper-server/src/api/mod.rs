@@ -3,6 +3,7 @@
 //! for music (D177).
 
 mod album_routes;
+mod album_studio_routes;
 mod api_error;
 mod api_info;
 mod api_key;

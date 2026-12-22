@@ -2905,3 +2905,10 @@ D177. Migration 93 (`artists.pending_path`); `MoveArtist` beside
 (`PUT`/`DELETE /api/v1/artist/editor`). Folder deletes mind artists'
 folders and music root folders. Test: api_v1
 `artists_are_moved_and_edited_in_bulk`.
+
+## 2026-12-22: 19i3b, Album Studio
+D177. `api/album_studio_routes.rs` (`POST /api/v1/albumstudio`);
+`music_artists::set_album_monitored_status`, `monitoring_changes` with
+the albums that have files. Tests: api_v1
+`album_studio_monitors_artists_and_albums`, the unit test's Album
+Studio cases.

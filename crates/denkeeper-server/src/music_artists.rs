@@ -274,25 +274,27 @@ pub fn should_refresh_artist(artist: &ArtistView, now: chrono::DateTime<Utc>) ->
         .is_some_and(|date| date > (now - chrono::TimeDelta::days(30)).date_naive())
 }
 
-/// Lidarr's `MonitoringOptions` as stored in `add_options`.
+/// Lidarr's `MonitoringOptions` as stored in `add_options`, and as Album
+/// Studio sends them.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct MonitoringOptions {
-    monitor: Option<String>,
+pub(crate) struct MonitoringOptions {
+    pub(crate) monitor: Option<String>,
     albums_to_monitor: Vec<String>,
     /// `AddArtistOptions.SearchForMissingAlbums`.
     search_for_missing_albums: bool,
 }
 
-/// Lidarr's `SetAlbumMonitoredStatus` over the albums a new artist's
-/// first refresh brought: the albums named, or the `monitor` option.
-/// With no track files yet, every released album counts as missing.
-/// The albums to monitor and to unmonitor; `None` leaves them as the
-/// refresh set them.
+/// Lidarr's `SetAlbumMonitoredStatus` over an artist's albums: the
+/// albums named, or the `monitor` option, `with_files` naming the albums
+/// with track files (none for a new artist's first refresh) and a
+/// released album without them counting as missing. The albums to
+/// monitor and to unmonitor; `None` leaves them as they are.
 fn monitoring_changes(
     options: &MonitoringOptions,
     albums: &[StoredAlbum],
     today: NaiveDate,
+    with_files: &[i32],
 ) -> Option<(Vec<i32>, Vec<i32>)> {
     let ids = |pick: &dyn Fn(&StoredAlbum) -> bool| -> Vec<i32> {
         albums
@@ -306,7 +308,10 @@ fn monitoring_changes(
             |album: &StoredAlbum| options.albums_to_monitor.contains(&album.foreign_album_id);
         return Some((ids(&named), ids(&|album| !named(album))));
     }
-    let released = |album: &StoredAlbum| album.release_date.is_some_and(|date| date <= today);
+    let has_files = |album: &StoredAlbum| with_files.contains(&album.id);
+    let missing = |album: &StoredAlbum| {
+        !has_files(album) && album.release_date.is_some_and(|date| date <= today)
+    };
     // .NET orders a missing date first.
     let first = albums
         .iter()
@@ -330,13 +335,64 @@ fn monitoring_changes(
         .as_deref()
     {
         Some("all") => Some((ids(&|_| true), Vec::new())),
-        Some("future" | "existing") => Some((Vec::new(), ids(&released))),
-        Some("missing") => Some((ids(&released), Vec::new())),
+        Some("future") => Some((Vec::new(), ids(&|album| has_files(album) || missing(album)))),
+        Some("missing") => Some((ids(&missing), ids(&has_files))),
+        Some("existing") => Some((ids(&has_files), ids(&missing))),
         Some("latest") => only(latest),
         Some("first") => only(first),
         Some("none") => Some((Vec::new(), ids(&|_| true))),
         _ => None,
     }
+}
+
+/// Lidarr's `SetAlbumMonitoredStatus` for Album Studio: the albums'
+/// monitoring by `options`, then the artist's `monitored` and
+/// `monitor_new_items`. With no options only the artist changes; with an
+/// unknown `monitor` and no albums named nothing does, as in Lidarr
+/// (which returns before saving the artist).
+///
+/// # Errors
+/// The database's.
+pub(crate) async fn set_album_monitored_status(
+    pool: &PgPool,
+    artist: &ArtistView,
+    options: Option<&MonitoringOptions>,
+    monitored: bool,
+    monitor_new_items: &str,
+) -> Result<(), sqlx::Error> {
+    if let Some(options) = options {
+        let albums = music::artist_albums(pool, artist.artist_metadata_id).await?;
+        let mut with_files: Vec<i32> =
+            music::track_files(pool, &music::TrackFileSelection::Artist(artist.id))
+                .await?
+                .into_iter()
+                .filter_map(|file| file.album_id)
+                .collect();
+        with_files.sort_unstable();
+        with_files.dedup();
+        let Some((monitor, unmonitor)) =
+            monitoring_changes(options, &albums, Utc::now().date_naive(), &with_files)
+        else {
+            return Ok(());
+        };
+        music::set_albums_monitored(pool, &monitor, true).await?;
+        music::set_albums_monitored(pool, &unmonitor, false).await?;
+    }
+    let mut transaction = pool.begin().await?;
+    music::update_artist(
+        &mut transaction,
+        artist.id,
+        &music::ArtistEdit {
+            path: artist.path.clone(),
+            monitored,
+            monitor_new_items: monitor_new_items.to_owned(),
+            quality_profile_id: artist.quality_profile_id,
+            metadata_profile_id: artist.metadata_profile_id,
+            tags: artist.tags.clone(),
+        },
+    )
+    .await?;
+    transaction.commit().await
 }
 
 /// The add options of an artist whose first refresh is done, then
@@ -349,7 +405,7 @@ async fn finish_artist_add(pool: &PgPool, artist: &ArtistView) -> Result<(), sql
     let options: MonitoringOptions = serde_json::from_value(stored.clone()).unwrap_or_default();
     let albums = music::artist_albums(pool, artist.artist_metadata_id).await?;
     if let Some((monitor, unmonitor)) =
-        monitoring_changes(&options, &albums, Utc::now().date_naive())
+        monitoring_changes(&options, &albums, Utc::now().date_naive(), &[])
     {
         music::set_albums_monitored(pool, &monitor, true).await?;
         music::set_albums_monitored(pool, &unmonitor, false).await?;
@@ -597,7 +653,8 @@ mod tests {
             monitor: Some(monitor.to_owned()),
             ..MonitoringOptions::default()
         };
-        let changes = |options: &MonitoringOptions| monitoring_changes(options, &albums, today);
+        let changes =
+            |options: &MonitoringOptions| monitoring_changes(options, &albums, today, &[]);
         assert_eq!(changes(&with("all")), Some((vec![1, 2, 3, 4], vec![])));
         assert_eq!(changes(&with("future")), Some((vec![], vec![1, 4])));
         assert_eq!(changes(&with("missing")), Some((vec![1, 4], vec![])));
@@ -614,6 +671,12 @@ mod tests {
             search_for_missing_albums: true,
         };
         assert_eq!(changes(&named), Some((vec![4], vec![1, 2, 3])));
+        // Album Studio: album 4 has files.
+        let studio =
+            |options: &MonitoringOptions| monitoring_changes(options, &albums, today, &[4]);
+        assert_eq!(studio(&with("future")), Some((vec![], vec![1, 4])));
+        assert_eq!(studio(&with("missing")), Some((vec![1], vec![4])));
+        assert_eq!(studio(&with("existing")), Some((vec![4], vec![1])));
     }
 
     fn artist(days_ago: Option<i64>, status: &str, newest: Option<&str>) -> ArtistView {

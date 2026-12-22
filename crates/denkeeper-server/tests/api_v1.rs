@@ -94,6 +94,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/feed/v1/calendar/lidarr.ics"),
     ("put", "/api/v1/artist/editor"),
     ("delete", "/api/v1/artist/editor"),
+    ("post", "/api/v1/albumstudio"),
     ("get", "/api/v1/config/naming"),
     ("get", "/api/v1/config/naming/{id}"),
     ("put", "/api/v1/config/naming/{id}"),
@@ -4529,6 +4530,145 @@ async fn artists_are_moved_and_edited_in_bulk(pool: PgPool) {
     assert_eq!(
         send(&app, "GET", "/api/v1/artist", None).await.body,
         json!([])
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn album_studio_monitors_artists_and_albums(pool: PgPool) {
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
+    let app = app_with(pool.clone(), Some(client));
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+            "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    let artist = added.body["id"].as_i64().unwrap();
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command(
+            "RefreshArtist",
+            json!({"artistIds": [artist], "isNewArtist": true}),
+        ))
+        .await
+        .unwrap();
+    // "First" has a file, "Second" is missing.
+    sqlx::query(
+        "INSERT INTO track_files (album_id, path, size, modified, quality_id)
+         SELECT (SELECT id FROM albums WHERE title = 'First'), '/music/one.flac', 4, now(),
+                min(quality) FROM music_quality_definitions",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let monitored = || {
+        let app = app.clone();
+        async move {
+            let albums = send(
+                &app,
+                "GET",
+                &format!("/api/v1/album?artistId={artist}"),
+                None,
+            )
+            .await;
+            albums
+                .body
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|album| {
+                    (
+                        album["title"].as_str().unwrap().to_owned(),
+                        album["monitored"] == true,
+                    )
+                })
+                .collect::<Vec<_>>()
+        }
+    };
+    let studio = |body: Value| {
+        let app = app.clone();
+        async move {
+            let reply = send(&app, "POST", "/api/v1/albumstudio", Some(body)).await;
+            assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.body);
+            assert_eq!(reply.body, json!({}));
+        }
+    };
+    let owned = |pairs: [(&str, bool); 2]| pairs.map(|(title, on)| (title.to_owned(), on)).to_vec();
+
+    studio(
+        json!({"artist": [{"id": artist, "monitored": true}, {"id": 9999}],
+                  "monitoringOptions": {"monitor": "existing"}, "monitorNewItems": "new"}),
+    )
+    .await;
+    assert_eq!(
+        monitored().await,
+        owned([("First", true), ("Second", false)])
+    );
+    let got = send(&app, "GET", &format!("/api/v1/artist/{artist}"), None)
+        .await
+        .body;
+    assert_eq!(got["monitorNewItems"], "new");
+    assert_eq!(got["monitored"], true);
+
+    studio(json!({"artist": [{"id": artist}], "monitoringOptions": {"monitor": "missing"}})).await;
+    assert_eq!(
+        monitored().await,
+        owned([("First", false), ("Second", true)])
+    );
+
+    // `none` unmonitors the artist too; no options change the artist only.
+    studio(json!({"artist": [{"id": artist, "monitored": true}],
+                  "monitoringOptions": {"monitor": "none"}}))
+    .await;
+    assert_eq!(
+        monitored().await,
+        owned([("First", false), ("Second", false)])
+    );
+    let got = send(&app, "GET", &format!("/api/v1/artist/{artist}"), None)
+        .await
+        .body;
+    assert_eq!(got["monitored"], false);
+    studio(json!({"artist": [{"id": artist, "monitored": true}]})).await;
+    let got = send(&app, "GET", &format!("/api/v1/artist/{artist}"), None)
+        .await
+        .body;
+    assert_eq!(got["monitored"], true);
+    assert_eq!(
+        monitored().await,
+        owned([("First", false), ("Second", false)])
     );
 }
 

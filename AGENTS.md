@@ -395,6 +395,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_routes.rs` and `radarr_routes.rs` (Radarr's `/api/v3`: movies,
     status, root folders, tags, qualities; D101),
     `artist_editor_routes.rs` (Lidarr's `/api/v1/artist/editor`; D177),
+    `album_studio_routes.rs` (Lidarr's `/api/v1/albumstudio`; D177),
     `lidarr_routes.rs` (Lidarr's `/api/v1`: status, commands, tags, music
     root folders, qualities, metadata profiles; D177),
     `music_profile_routes.rs` (editing them; D177),

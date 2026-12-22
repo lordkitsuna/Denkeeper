@@ -17,25 +17,25 @@ use crate::api::metadata_provider::{
 use crate::api::movie_import_list_provider::MovieImportLists;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
-    album_routes, api_info, api_key, artist_editor_routes, artist_routes, auto_tagging_routes,
-    backup_routes, blocklist_routes, calendar_feed, calendar_routes, client_settings_routes,
-    command_routes, custom_filter_routes, custom_format_routes, delay_profile_routes,
-    episode_file_routes, episode_routes, filesystem_routes, general_settings_routes, health_routes,
-    history_routes, import_list_exclusion_routes, import_list_settings_routes, language_routes,
-    lidarr_routes, log_routes, manual_import_routes, media_cover_routes, media_management_routes,
-    movie_blocklist_routes, movie_calendar_routes, movie_collection_routes, movie_credit_routes,
-    movie_discover_routes, movie_editor_routes, movie_exclusion_routes, movie_extra_file_routes,
-    movie_file_routes, movie_history_routes, movie_list_config_routes, movie_manual_import_routes,
-    movie_naming_routes, movie_parse_routes, movie_queue_routes, movie_release_profile_routes,
-    movie_release_push, movie_release_routes, movie_rename_routes, movie_routes,
-    movie_settings_routes, movie_title_routes, music_calendar_routes, music_history_routes,
-    music_manual_import_routes, music_naming_routes, music_profile_routes, music_queue_routes,
-    music_release_profile_routes, music_release_routes, music_rename_routes, music_settings_routes,
-    music_wanted_routes, naming_routes, parse_routes, provider_routes, quality_routes,
-    queue_routes, radarr_routes, release_profile_routes, release_push, release_routes,
-    remote_path_mapping_routes, rename_routes, root_folder_routes, season_pass_routes, series_add,
-    series_edit, series_editor_routes, series_routes, system_routes, tag_routes, track_file_routes,
-    ui_settings_routes, wanted_routes,
+    album_routes, album_studio_routes, api_info, api_key, artist_editor_routes, artist_routes,
+    auto_tagging_routes, backup_routes, blocklist_routes, calendar_feed, calendar_routes,
+    client_settings_routes, command_routes, custom_filter_routes, custom_format_routes,
+    delay_profile_routes, episode_file_routes, episode_routes, filesystem_routes,
+    general_settings_routes, health_routes, history_routes, import_list_exclusion_routes,
+    import_list_settings_routes, language_routes, lidarr_routes, log_routes, manual_import_routes,
+    media_cover_routes, media_management_routes, movie_blocklist_routes, movie_calendar_routes,
+    movie_collection_routes, movie_credit_routes, movie_discover_routes, movie_editor_routes,
+    movie_exclusion_routes, movie_extra_file_routes, movie_file_routes, movie_history_routes,
+    movie_list_config_routes, movie_manual_import_routes, movie_naming_routes, movie_parse_routes,
+    movie_queue_routes, movie_release_profile_routes, movie_release_push, movie_release_routes,
+    movie_rename_routes, movie_routes, movie_settings_routes, movie_title_routes,
+    music_calendar_routes, music_history_routes, music_manual_import_routes, music_naming_routes,
+    music_profile_routes, music_queue_routes, music_release_profile_routes, music_release_routes,
+    music_rename_routes, music_settings_routes, music_wanted_routes, naming_routes, parse_routes,
+    provider_routes, quality_routes, queue_routes, radarr_routes, release_profile_routes,
+    release_push, release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
+    season_pass_routes, series_add, series_edit, series_editor_routes, series_routes,
+    system_routes, tag_routes, track_file_routes, ui_settings_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -145,6 +145,10 @@ fn lidarr_router() -> Router<ApiState> {
         .route(
             "/feed/v1/calendar/Lidarr.ics",
             routing::get(music_calendar_routes::feed),
+        )
+        .route(
+            "/api/v1/albumstudio",
+            routing::post(album_studio_routes::update),
         )
         .route("/api/v1/album", routing::get(album_routes::list))
         .route("/api/v1/album/lookup", routing::get(album_routes::lookup))
