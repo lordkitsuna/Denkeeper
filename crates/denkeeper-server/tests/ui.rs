@@ -133,6 +133,7 @@ fn app_with_all(
         "AlbumSearch",
         "MissingAlbumSearch",
         "CutoffUnmetAlbumSearch",
+        "RetagFiles",
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
     }
@@ -7905,6 +7906,72 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
         api_json(&app, "/api/v1/album?foreignAlbumId=a5").await[0]["monitored"],
         false
     );
+
+    // Preview Rename and Preview Retag on the artist's page (no files
+    // here), each queuing its command for the checked files.
+    let page = signed_in(&app, "GET", &format!("/music/{ARTIST}"), &cookie, None).await;
+    assert!(
+        page.body.contains(&format!(
+            r#"href="/music/{ARTIST}/retag">Preview Retag</a>"#
+        )),
+        "{}",
+        page.body
+    );
+    let retag = signed_in(
+        &app,
+        "GET",
+        &format!("/music/{ARTIST}/retag"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(retag.status, StatusCode::OK, "{}", retag.body);
+    assert!(
+        retag.body.contains("Writing audio tags is off")
+            && retag
+                .body
+                .contains("Every file's tags already match the library."),
+        "{}",
+        retag.body
+    );
+    let rename = signed_in(
+        &app,
+        "GET",
+        &format!("/music/{ARTIST}/rename"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        rename
+            .body
+            .contains("Every file is already named as the settings say."),
+        "{}",
+        rename.body
+    );
+    let queued = signed_in(
+        &app,
+        "POST",
+        &format!("/music/{ARTIST}/retag"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        queued.location,
+        Some(format!("/music/{ARTIST}?notice=RetagFiles"))
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        &format!("/music/{ARTIST}?notice=RetagFiles"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(page.body.contains("Retag queued."), "{}", page.body);
+    let missing = signed_in(&app, "GET", "/music/0000/retag", &cookie, None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
 
     let deleted = signed_in(
         &app,

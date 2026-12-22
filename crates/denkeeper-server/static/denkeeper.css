@@ -754,3 +754,4 @@ label.poster-card:has(.select-box:checked) { outline: 2px solid var(--accent); }
 /* System > Events (D124). */
 .event-message { overflow-wrap: anywhere; }
 .event-message pre { white-space: pre-wrap; font-size: 12px; }
+.tag-changes { list-style: none; margin: 0; padding: 0; }

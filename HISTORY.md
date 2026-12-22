@@ -3072,3 +3072,11 @@ D177. `track_retag.rs`: `retag_previews` (Lidarr's
 `RetagArtist` registered. Test: api_v1
 `approved_music_files_are_imported_as_lidarrs` (the retag part); the
 route in `ROUTES`.
+
+## 2026-12-22: 19j4, Preview Rename and Preview Retag
+D177. `ui/music_organize_page.rs` with `music_organize.html`:
+`/music/{mbid}/rename` and `/retag` over `/api/v1/rename` and
+`/api/v1/retag`, posting `RenameFiles` or `RetagFiles` for the checked
+files; the artist page's buttons and notices. Test: ui
+`an_artist_is_looked_up_and_added_through_the_music_pages` (the preview
+part).

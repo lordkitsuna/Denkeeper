@@ -248,6 +248,8 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
         "added" => Some("Artist added; its albums arrive with the refresh."),
         "saved" => Some("Artist saved."),
         "RefreshArtist" => Some("Refresh queued."),
+        "RenameFiles" => Some("Rename queued."),
+        "RetagFiles" => Some("Retag queued."),
         "monitor" => Some("Monitoring changed."),
         _ => None,
     }

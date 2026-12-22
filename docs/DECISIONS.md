@@ -5254,4 +5254,10 @@ owner's choices:
   has none (no 404). `RetagFiles` (`artistId`, `files`) and
   `RetagArtist` (`artistIds`) write them whatever the setting, as
   Lidarr's forced writes.
+- **Preview Rename and Preview Retag (19j4):** pages from the artist's
+  toolbar, as Lidarr's modals: every file that would change, checked,
+  with its new path or its tag changes; the checked ones go to
+  `RenameFiles` or `RetagFiles`. A note says when renaming or writing
+  tags is off. Lidarr's per-album previews are left out: the artist's
+  covers its albums.
 

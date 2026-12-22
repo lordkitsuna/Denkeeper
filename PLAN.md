@@ -1276,7 +1276,7 @@ naming, profiles, lists). Each part is its own commit, in this order:
   setting with `lofty`, off by default as in Lidarr. In parts: 19j1
   writing a file's tags and Lidarr's diff, 19j2 the tags written by the
   setting after imports and refreshes, 19j3 `/api/v1/retag` and the retag
-  commands (D177).
+  commands, 19j4 the artist's Preview Rename and Preview Retag (D177).
 - 19k: fingerprinting, optional: Chromaprint in pure Rust
   (`rusty-chromaprint`) and AcoustID lookups with the user's own key,
   for files whose tags don't identify them; Lidarr's "allow

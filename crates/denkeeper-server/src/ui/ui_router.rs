@@ -34,6 +34,7 @@ use crate::ui::movie_wanted_pages;
 use crate::ui::music_import_page;
 use crate::ui::music_list_pages;
 use crate::ui::music_naming_page;
+use crate::ui::music_organize_page;
 use crate::ui::music_pages;
 use crate::ui::music_profile_pages;
 use crate::ui::music_wanted_pages;
@@ -145,6 +146,14 @@ pub fn router(ui: UiState) -> Router {
             routing::get(music_pages::show_add).post(music_pages::add),
         )
         .route("/music/add/album", routing::post(music_pages::add_album))
+        .route(
+            "/music/{mbid}/rename",
+            routing::get(music_organize_page::show_rename).post(music_organize_page::rename),
+        )
+        .route(
+            "/music/{mbid}/retag",
+            routing::get(music_organize_page::show_retag).post(music_organize_page::retag),
+        )
         .route("/music/album/{mbid}", routing::get(music_pages::album))
         .route(
             "/music/album/{mbid}/monitor",
