@@ -141,7 +141,22 @@ fn save_to(path: &Path, change: &GeneralChange) -> Result<(), SaveError> {
         std::fs::read_to_string(&path).map_err(|error| SaveError::Io(path.clone(), error))?;
     let updated = apply(&text, change).map_err(|error| SaveError::Toml(path.clone(), error))?;
     let temporary = path.with_extension("toml.partial~");
-    std::fs::write(&temporary, updated).map_err(|error| SaveError::Io(path.clone(), error))?;
+    // The file may hold the database password and API keys: the new one
+    // keeps the old one's permissions, made private before anything is
+    // written to it.
+    let permissions = std::fs::metadata(&path)
+        .map_err(|error| SaveError::Io(path.clone(), error))?
+        .permissions();
+    let written = (|| {
+        use std::io::Write;
+        // A leftover from a failed save would keep its own permissions.
+        let _ = std::fs::remove_file(&temporary);
+        let mut file = crate::backup::private_file(&temporary)?;
+        file.write_all(updated.as_bytes())?;
+        file.sync_all()?;
+        std::fs::set_permissions(&temporary, permissions)
+    })();
+    written.map_err(|error| SaveError::Io(path.clone(), error))?;
     std::fs::rename(&temporary, &path).map_err(|error| SaveError::Io(path.clone(), error))
 }
 
@@ -191,14 +206,26 @@ mod tests {
 
     #[test]
     fn a_saved_file_is_replaced_whole() {
+        use std::os::unix::fs::PermissionsExt;
+
         let folder = tempfile::tempdir().expect("a temporary folder");
         let file = folder.path().join("denkeeper.toml");
         std::fs::write(&file, "[log]\nlevel = \"info\"\n").expect("written");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("private");
         let change = GeneralChange {
             log_level: Some("debug".to_owned()),
             ..GeneralChange::default()
         };
         save_to(&file, &change).expect("saved");
+        assert_eq!(
+            std::fs::metadata(&file)
+                .expect("there")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600,
+            "still private"
+        );
         assert_eq!(
             std::fs::read_to_string(&file).expect("read"),
             "[log]\nlevel = \"debug\"\n"

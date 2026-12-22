@@ -148,7 +148,14 @@ pub(crate) async fn receive_upload(form: &mut Multipart) -> Result<PathBuf, Stri
     let upload = staging.join("sonarr_backup_restore.zip");
     let written = async {
         tokio::fs::create_dir_all(&staging).await?;
-        let mut file = tokio::fs::File::create(&upload).await?;
+        // A whole database and config: private, as backups are.
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&upload)
+            .await?;
         while let Some(chunk) = field.chunk().await.map_err(std::io::Error::other)? {
             file.write_all(&chunk).await?;
         }

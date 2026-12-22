@@ -3222,3 +3222,8 @@ finding checked against the code before it was fixed.
   `api_v5`'s `an_upgrade_of_the_same_name_recycles_the_old_file`.
 - The series queue's paging saturates; `api_v5`'s queue test asks for
   the largest page size.
+- `credentials::hashing` limits argon2; `LoginLockout::begin_attempt`
+  counts attempts up front and forgets quiet addresses;
+  `safe_return_path` refuses control characters.
+- `config_file::save_to` keeps the file's permissions; restore uploads
+  are 0600.
