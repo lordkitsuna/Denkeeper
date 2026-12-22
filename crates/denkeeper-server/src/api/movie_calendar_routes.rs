@@ -142,7 +142,7 @@ pub async fn feed(
             let summary = format!("{} {label}", row.title);
             calendar.event(&Event {
                 uid: &uid,
-                confirmed: row.status != "announced",
+                confirmed: Some(row.status != "announced"),
                 description: row.overview.as_deref(),
                 category: row.studio.as_deref(),
                 start: day,

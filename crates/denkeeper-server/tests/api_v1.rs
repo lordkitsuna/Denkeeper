@@ -89,6 +89,9 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/config/ui"),
     ("get", "/api/v1/config/ui/{id}"),
     ("put", "/api/v1/config/ui/{id}"),
+    ("get", "/api/v1/calendar"),
+    ("get", "/api/v1/calendar/{id}"),
+    ("get", "/feed/v1/calendar/lidarr.ics"),
     ("get", "/api/v1/config/naming"),
     ("get", "/api/v1/config/naming/{id}"),
     ("put", "/api/v1/config/naming/{id}"),
@@ -4314,6 +4317,168 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         again.as_deref(),
         Some("Completed search for 0 albums. 0 reports downloaded.")
     );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_music_calendar_is_lidarrs(pool: PgPool) {
+    let spec = Spec::load();
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
+    let app = app_with(pool.clone(), Some(client));
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+            "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    let artist = added.body["id"].as_i64().unwrap();
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command(
+            "RefreshArtist",
+            json!({"artistIds": [artist], "isNewArtist": true}),
+        ))
+        .await
+        .unwrap();
+    // "First" out today, "Second" tomorrow and not monitored.
+    let today = chrono::Utc::now().date_naive();
+    let tomorrow = today + chrono::TimeDelta::days(1);
+    sqlx::query("UPDATE albums SET release_date = $1 WHERE title = 'First'")
+        .bind(today)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE albums SET release_date = $1, monitored = false WHERE title = 'Second'")
+        .bind(tomorrow)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let titles = |body: &Value| -> Vec<String> {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .map(|album| album["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let calendar = send(&app, "GET", "/api/v1/calendar", None).await;
+    spec.check("get", "/api/v1/calendar", calendar.status, &calendar.body);
+    assert_eq!(titles(&calendar.body), ["First"]);
+    assert!(calendar.body[0].get("artist").is_none());
+    let all = send(
+        &app,
+        "GET",
+        "/api/v1/calendar?unmonitored=true&includeArtist=true",
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v1/calendar", all.status, &all.body);
+    assert_eq!(titles(&all.body), ["First", "Second"]);
+    assert_eq!(all.body[1]["artist"]["artistName"], "Made Up Band");
+    let later = send(
+        &app,
+        "GET",
+        &format!("/api/v1/calendar?unmonitored=true&start={tomorrow}T00:00:00Z&end={tomorrow}"),
+        None,
+    )
+    .await;
+    assert_eq!(titles(&later.body), ["Second"]);
+    // Past midnight, the day's albums are behind the start, as Lidarr's.
+    let past = send(
+        &app,
+        "GET",
+        &format!("/api/v1/calendar?start={today}T00:00:01Z"),
+        None,
+    )
+    .await;
+    assert_eq!(titles(&past.body), Vec::<String>::new());
+    let tag = send(
+        &app,
+        "POST",
+        "/api/v1/tag",
+        Some(json!({"label": "elsewhere"})),
+    )
+    .await;
+    let tagged = send(
+        &app,
+        "GET",
+        &format!("/api/v1/calendar?tags={}", tag.body["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(titles(&tagged.body), Vec::<String>::new());
+
+    let id = calendar.body[0]["id"].as_i64().unwrap();
+    let one = send(&app, "GET", &format!("/api/v1/calendar/{id}"), None).await;
+    spec.check("get", "/api/v1/calendar/{id}", one.status, &one.body);
+    assert_eq!(one.body["artist"]["artistName"], "Made Up Band");
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/feed/v1/calendar/Lidarr.ics?unmonitored=true")
+                .header("X-Api-Key", KEY)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let feed = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(
+        feed.starts_with("BEGIN:VCALENDAR\r\nPRODID:-//lidarr.audio//Lidarr//EN\r\n"),
+        "{feed}"
+    );
+    assert!(
+        feed.contains("X-WR-CALNAME:Lidarr Music Schedule\r\n"),
+        "{feed}"
+    );
+    assert!(
+        feed.contains(&format!("UID:Lidarr_album_{id}\r\n")),
+        "{feed}"
+    );
+    assert!(feed.contains("SUMMARY:Made Up Band - Second\r\n"), "{feed}");
+    assert!(
+        feed.contains(&format!(
+            "DTSTART;VALUE=DATE:{}\r\n",
+            today.format("%Y%m%d")
+        )),
+        "{feed}"
+    );
+    assert!(!feed.contains("STATUS:"), "{feed}");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

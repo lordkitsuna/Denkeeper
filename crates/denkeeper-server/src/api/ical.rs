@@ -21,7 +21,8 @@ pub(crate) enum When {
 /// One `VEVENT`.
 pub(crate) struct Event<'a> {
     pub uid: &'a str,
-    pub confirmed: bool,
+    /// `STATUS`: confirmed or tentative; none written for `None` (Lidarr).
+    pub confirmed: Option<bool>,
     pub description: Option<&'a str>,
     pub category: Option<&'a str>,
     pub start: When,
@@ -110,11 +111,11 @@ impl Ical {
         }
         self.line(&start);
         self.line("SEQUENCE:0");
-        self.line(if event.confirmed {
-            "STATUS:CONFIRMED"
-        } else {
-            "STATUS:TENTATIVE"
-        });
+        match event.confirmed {
+            Some(true) => self.line("STATUS:CONFIRMED"),
+            Some(false) => self.line("STATUS:TENTATIVE"),
+            None => {}
+        }
         self.line(&format!("SUMMARY:{}", escape(event.summary)));
         self.line(&format!("UID:{}", escape(event.uid)));
         self.line("END:VEVENT");
@@ -136,7 +137,7 @@ mod tests {
         let mut calendar = Ical::new("Sonarr TV Schedule");
         calendar.event(&Event {
             uid: "NzbDrone_episode_7",
-            confirmed: false,
+            confirmed: Some(false),
             description: Some("One; two, three\nfour"),
             category: Some("Net"),
             start: When::At(stamp),
@@ -146,7 +147,7 @@ mod tests {
         });
         calendar.event(&Event {
             uid: "NzbDrone_episode_8",
-            confirmed: true,
+            confirmed: Some(true),
             description: Some(&"é".repeat(60)),
             category: None,
             start: When::Day(NaiveDate::from_ymd_opt(2026, 12, 16).unwrap()),

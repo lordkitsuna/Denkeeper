@@ -2888,3 +2888,10 @@ libraries and the `On` and `Text` field kinds. `media_settings::
 music_placing`: track imports and renames take Lidarr's `fileDate`.
 Test: api_v1 `music_settings_are_lidarrs` (spec shapes, defaults,
 shared and own fields, the metadata source's URL rule).
+
+## 2026-12-22: 19i2, Lidarr's calendar
+D177. `api/music_calendar_routes.rs`: `/api/v1/calendar` (start, end,
+unmonitored, includeArtist, tags), `/api/v1/calendar/{id}`,
+`/feed/v1/calendar/lidarr.ics`; `AlbumSelection` gained release date
+bounds and `monitored_only`; `ical::Event::confirmed` optional. Test:
+api_v1 `the_music_calendar_is_lidarrs`.

@@ -122,7 +122,7 @@ pub async fn get(
         let uid = format!("NzbDrone_episode_{}", episode.id);
         calendar.event(&Event {
             uid: &uid,
-            confirmed: episode.episode_file_id.is_some(),
+            confirmed: Some(episode.episode_file_id.is_some()),
             description: episode.overview.as_deref(),
             category: series.network.as_deref(),
             start,

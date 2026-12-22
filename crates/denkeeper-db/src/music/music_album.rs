@@ -59,6 +59,12 @@ pub struct AlbumSelection {
     pub artist_id: Option<i32>,
     pub album_ids: Option<Vec<i32>>,
     pub foreign_album_id: Option<String>,
+    /// Released on or after (an album without a date isn't).
+    pub released_from: Option<NaiveDate>,
+    /// Released on or before.
+    pub released_to: Option<NaiveDate>,
+    /// Only monitored albums of monitored artists (Lidarr's calendar).
+    pub monitored_only: bool,
 }
 
 /// Albums of library artists by release date, then id, with their
@@ -89,11 +95,17 @@ pub async fn album_views(
         WHERE ($1::int4 IS NULL OR a.id = $1)
           AND ($2::int4[] IS NULL OR al.id = ANY($2))
           AND ($3::text IS NULL OR al.foreign_album_id = $3)
+          AND ($4::date IS NULL OR al.release_date >= $4)
+          AND ($5::date IS NULL OR al.release_date <= $5)
+          AND (NOT $6 OR (al.monitored AND a.monitored))
         ORDER BY al.release_date NULLS FIRST, al.id
         "#,
         selection.artist_id,
         selection.album_ids.as_deref(),
         selection.foreign_album_id,
+        selection.released_from,
+        selection.released_to,
+        selection.monitored_only,
     )
     .fetch_all(pool)
     .await?;

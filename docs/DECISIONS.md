@@ -5020,4 +5020,13 @@ owner's choices:
   `writeAudioTags`, `scrubAudioTags` and `embedCoverArt` wait for 19j;
   its `metadataSource` (a SkyHook server) is kept and checked as Lidarr
   checks it, but unused: Denkeeper asks MusicBrainz itself.
+- **Lidarr's calendar (19i2)**: `/api/v1/calendar`, `/{id}` and
+  `/feed/v1/calendar/lidarr.ics` (and `Lidarr.ics`, as for Radarr).
+  Albums whose release date (midnight UTC, as Lidarr keeps it) falls
+  between start and end, both included, monitored albums of monitored
+  artists unless `unmonitored`, filtered in SQL (`AlbumSelection`'s
+  dates and `monitored_only`); `tags` by id or label match the artist's.
+  The feed's events have no `STATUS` (Lidarr's line is commented out;
+  `ical::Event::confirmed` is now optional), and no description or
+  categories, as Denkeeper keeps no album overview or genres.
 
