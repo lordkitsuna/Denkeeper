@@ -3247,3 +3247,4 @@ D180. The findings D179 left, fixed one commit each.
 - `auth::session` reads, extending an hour behind;
   `auth::delete_expired_sessions` in `MessagingCleanup`. Test: `ui`'s
   `sessions_extend_only_once_behind_and_expired_ones_are_swept`.
+- `library::series_names` for the Manual Import and Tags pages.

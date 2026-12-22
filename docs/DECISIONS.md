@@ -5540,3 +5540,7 @@ to be fixed too. Each is its own commit; what each settles:
   its session, extends it only once it has fallen an hour behind the
   sliding expiry, and `MessagingCleanup` (every 5 minutes) deletes the
   expired ones.
+- **Pages that need series' names read only those**
+  (`library::series_names`): Wanted > Manual Import's series picker and
+  Settings > Tags' series names used to build the whole `/api/v5/series`
+  resource for every series.

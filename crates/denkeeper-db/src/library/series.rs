@@ -393,6 +393,26 @@ pub async fn finish_series_move(
     Ok(done.rows_affected() > 0)
 }
 
+/// A series' names, for the UI's pickers and lists that need nothing
+/// else (the whole API resource is far heavier).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesName {
+    pub id: i32,
+    pub title: String,
+    pub sort_title: String,
+    pub title_slug: String,
+}
+
+/// Every series' names, by sort title.
+pub async fn series_names(pool: &PgPool) -> Result<Vec<SeriesName>, sqlx::Error> {
+    sqlx::query_as!(
+        SeriesName,
+        "SELECT id, title, sort_title, title_slug FROM series ORDER BY sort_title, id"
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// The series whose `title_slug` is `slug` (unique), for the UI's series
 /// pages, which are addressed by slug.
 pub async fn series_id_by_slug(pool: &PgPool, slug: &str) -> Result<Option<i32>, sqlx::Error> {

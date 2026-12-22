@@ -203,16 +203,13 @@ async fn cards(ui: &UiState) -> Result<Cards, LoadError> {
     let any = |pick: fn(&TagUsage) -> bool| usages.iter().any(pick);
 
     let series: HashMap<i64, (String, String, String)> = if any(|u| !u.series_ids.is_empty()) {
-        let all: Vec<Value> = ui.api().get("/api/v5/series").await?;
-        all.iter()
+        denkeeper_db::library::series_names(&ui.pool)
+            .await?
+            .into_iter()
             .map(|series| {
                 (
-                    series["id"].as_i64().unwrap_or_default(),
-                    (
-                        series["sortTitle"].as_str().unwrap_or_default().to_owned(),
-                        series["title"].as_str().unwrap_or_default().to_owned(),
-                        series["titleSlug"].as_str().unwrap_or_default().to_owned(),
-                    ),
+                    i64::from(series.id),
+                    (series.sort_title, series.title, series.title_slug),
                 )
             })
             .collect()

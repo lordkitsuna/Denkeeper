@@ -136,15 +136,15 @@ async fn render(
     error: Option<String>,
     mode: &str,
 ) -> Response {
-    let series: Vec<Value> = match ui.api().get("/api/v5/series").await {
+    let series = match denkeeper_db::library::series_names(&ui.pool).await {
         Ok(series) => series,
         Err(error) => return page_frame::server_error(&error),
     };
     let mut series: Vec<Choice> = series
-        .iter()
+        .into_iter()
         .map(|series| Choice {
-            value: series["id"].as_i64().unwrap_or_default(),
-            label: series["title"].as_str().unwrap_or_default().to_owned(),
+            value: i64::from(series.id),
+            label: series.title,
         })
         .collect();
     series.sort_by_key(|choice| choice.label.to_lowercase());
