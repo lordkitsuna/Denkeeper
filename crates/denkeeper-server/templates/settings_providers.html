@@ -162,5 +162,34 @@
     </form>
   </section>
   {% endif %}
+  {% if let Some(music_exclusions) = music_exclusions %}
+  <section class="settings-section">
+    <div class="toolbar"><h2>Import List Exclusions</h2></div>
+    <p class="help">Artists and albums the lists never add. Deleting an artist or an album can add it here.</p>
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>Name</th><th>MusicBrainz ID</th><th></th></tr></thead>
+      <tbody>
+        {% for exclusion in music_exclusions %}
+        <tr>
+          <td class="title">{{ exclusion.name }}</td>
+          <td>{{ exclusion.foreign_id }}</td>
+          <td class="narrow"><form class="inline" action="{{ here }}/exclusion/{{ exclusion.id }}/delete" method="post"><button class="icon-button" type="submit" title="Remove" aria-label="Remove exclusion of {{ exclusion.name }}">&#10005;</button></form></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="3" class="muted">No exclusions.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <form action="{{ here }}/exclusion/save" method="post">
+      <div class="form-page">
+        <div class="field"><label for="exclusionForeignId">MusicBrainz ID</label><input id="exclusionForeignId" name="foreignId" type="text" required><span class="help">An artist's or an album's (release group's) id.</span></div>
+        <div class="field"><label for="exclusionName">Name</label><input id="exclusionName" name="artistName" type="text" required></div>
+      </div>
+      <div class="form-actions form-page"><button class="button" type="submit">Add Exclusion</button></div>
+    </form>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}

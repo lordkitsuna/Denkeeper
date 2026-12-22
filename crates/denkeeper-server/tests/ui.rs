@@ -5797,6 +5797,173 @@ async fn movie_import_lists_are_managed_through_the_pages(pool: PgPool) {
     assert_eq!(api_json(&app, "/api/v3/importlist").await, json!([]));
 }
 
+/// Settings > Music > Import Lists: Lidarr's lists and the music
+/// exclusions (D177).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_import_lists_are_managed_through_the_pages(pool: PgPool) {
+    setup(&pool).await;
+    let app = app_with_tmdb(&pool, "", None);
+    let cookie = sign_in(&app, false).await;
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().display().to_string();
+    let metadata = api_json(&app, "/api/v1/metadataprofile").await[0]["id"].clone();
+    let quality = api_json(&app, "/api/v1/qualityprofile").await[0]["id"].clone();
+    let (status, _) = api_post(
+        &app,
+        "/api/v1/rootfolder",
+        &json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                "defaultQualityProfileId": quality}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let here = "/settings/music/importlists";
+    let page = signed_in(&app, "GET", here, &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    for text in [
+        "Music Import Lists",
+        "Last.fm User",
+        "MusicBrainz Series",
+        "No exclusions.",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+    let settings = signed_in(&app, "GET", "/settings/music", &cookie, None).await;
+    assert!(
+        settings
+            .body
+            .contains(r#"href="/settings/music/importlists""#)
+    );
+
+    let new = signed_in(
+        &app,
+        "GET",
+        &format!("{here}/new?implementation=LastFmUser"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(new.status, StatusCode::OK);
+    for text in [
+        r#"<option value="entireArtist" selected>"#,
+        r#"<option value="all" selected>"#,
+        "Monitor existing albums",
+        "Metadata Profile",
+    ] {
+        assert!(new.body.contains(text), "{text}: {}", new.body);
+    }
+    // Lidarr tests an enabled list as it saves it: a list served here.
+    let list_url = {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let router = axum::Router::new().route(
+            "/artists",
+            axum::routing::get(|| async {
+                axum::Json(json!([{"MusicBrainzId": "11111111-2222-3333-4444-555555555555"}]))
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        format!("http://127.0.0.1:{port}/artists")
+    };
+    let saved = signed_in(
+        &app,
+        "POST",
+        &format!("{here}/save"),
+        &cookie,
+        Some(&format!(
+            "implementation=CustomImport&name=Friends&enableAutomaticAdd=on&shouldSearch=on\
+             &shouldMonitor=specificAlbum&monitorNewItems=new&qualityProfileId={quality}\
+             &metadataProfileId={metadata}&rootFolderPath={}&field.baseUrl={}",
+            root.replace('/', "%2F"),
+            list_url.replace(':', "%3A").replace('/', "%2F")
+        )),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/music/importlists?notice=saved")
+    );
+    let lists = api_json(&app, "/api/v1/importlist").await;
+    let list = &lists[0];
+    for (key, value) in [
+        ("enableAutomaticAdd", json!(true)),
+        ("shouldMonitorExisting", json!(false)),
+        ("shouldSearch", json!(true)),
+        ("shouldMonitor", json!("specificAlbum")),
+        ("monitorNewItems", json!("new")),
+        ("rootFolderPath", json!(root)),
+        ("qualityProfileId", quality.clone()),
+        ("metadataProfileId", metadata.clone()),
+    ] {
+        assert_eq!(list[key], value, "{key}");
+    }
+    assert_eq!(list["fields"][0]["value"], list_url);
+    let id = list["id"].as_i64().unwrap();
+    let edit = signed_in(&app, "GET", &format!("{here}/{id}"), &cookie, None).await;
+    assert_eq!(edit.status, StatusCode::OK);
+    assert!(edit.body.contains("Friends"));
+    assert!(
+        edit.body
+            .contains(r#"<option value="specificAlbum" selected>"#)
+    );
+    let movies = signed_in(&app, "GET", "/settings/movies/importlists", &cookie, None).await;
+    assert!(
+        !movies.body.contains("Friends"),
+        "each library's lists apart"
+    );
+
+    let exclude = |form: &'static str| {
+        signed_in(
+            &app,
+            "POST",
+            "/settings/music/importlists/exclusion/save",
+            &cookie,
+            Some(form),
+        )
+    };
+    let added =
+        exclude("foreignId=11111111-2222-3333-4444-555555555555&artistName=Made+Up+Band").await;
+    assert_eq!(
+        added.location.as_deref(),
+        Some("/settings/music/importlists?notice=excluded")
+    );
+    let again =
+        exclude("foreignId=11111111-2222-3333-4444-555555555555&artistName=Made+Up+Band").await;
+    assert_eq!(
+        again.location.as_deref(),
+        Some("/settings/music/importlists?notice=notexcludedmusic")
+    );
+    let page = signed_in(&app, "GET", here, &cookie, None).await;
+    assert!(page.body.contains("Made Up Band"));
+    assert!(page.body.contains("11111111-2222-3333-4444-555555555555"));
+    let exclusions = api_json(&app, "/api/v1/importlistexclusion").await;
+    let exclusion = exclusions[0]["id"].as_i64().unwrap();
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("{here}/exclusion/{exclusion}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        api_json(&app, "/api/v1/importlistexclusion").await,
+        json!([])
+    );
+
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("{here}/{id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::SEE_OTHER);
+    assert_eq!(api_json(&app, "/api/v1/importlist").await, json!([]));
+}
+
 /// Movies > Collections: the collections with their movies, one edited,
 /// and a refresh queued (D158).
 /// Movies on the calendar by their release days and in the movies'
@@ -7496,16 +7663,19 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
         "{}",
         confirm.body
     );
+    assert!(confirm.body.contains("Add List Exclusion"));
     let deleted = signed_in(
         &app,
         "POST",
         &format!("/music/{ARTIST}/delete"),
         &cookie,
-        Some(""),
+        Some("addImportListExclusion=on"),
     )
     .await;
     assert_eq!(deleted.location.as_deref(), Some("/music"));
     assert_eq!(api_json(&app, "/api/v1/artist").await, json!([]));
+    let excluded = api_json(&app, "/api/v1/importlistexclusion").await;
+    assert_eq!(excluded[0]["foreignId"], ARTIST, "excluded as asked");
     let gone = signed_in(&app, "GET", &format!("/music/{ARTIST}"), &cookie, None).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
 

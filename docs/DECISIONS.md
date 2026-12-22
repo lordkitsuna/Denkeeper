@@ -5144,4 +5144,11 @@ owner's choices:
   artist then looked up (Lidarr's metadata server answers with both). A
   lookup that fails skips its item, where Lidarr's sync would stop.
   Without a TMDB key the music lists still sync; the others are left.
+- **Music list pages (19i7d)**: Settings > Music > Import Lists, on the
+  provider pages as the movies' (Lidarr's form: monitoring, monitor
+  existing albums, search for new items, root folder, new albums, both
+  profiles; a new list monitors all artist albums, as Lidarr's add
+  form), with the music exclusions (a MusicBrainz id and a name) below.
+  The artist's delete page offers Lidarr's Add List Exclusion. An
+  enabled list is tested as it is saved, as in Lidarr.
 

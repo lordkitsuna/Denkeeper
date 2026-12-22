@@ -286,6 +286,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_import_page.rs` (Music > Manual Import; D177),
     `movie_collection_page.rs` (Movies > Collections; D158),
     `movie_discover_page.rs` (Movies > Discover; D164),
+    `music_list_pages.rs` (Settings > Music > Import Lists' exclusions;
+    the lists themselves through `provider_pages.rs`; D177),
     `movie_list_pages.rs` (Settings > Movies > Import Lists' options and
     exclusions; the lists themselves through `provider_pages.rs`; D163),
     `activity_pages.rs`

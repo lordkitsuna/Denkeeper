@@ -5,7 +5,7 @@
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
   {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
   <section class="settings-section">
-    <div class="toolbar"><h2>Music Root Folders</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ frame.base }}/settings/music/profiles">Profiles</a><a class="tool-button" href="{{ frame.base }}/settings/music/profiles/metadata">Metadata Profiles</a><a class="tool-button" href="{{ frame.base }}/settings/music/quality">Quality Sizes</a><a class="tool-button" href="{{ frame.base }}/settings/music/customformats">Custom Formats</a><a class="tool-button" href="{{ frame.base }}/settings/music/naming">Naming</a></div>
+    <div class="toolbar"><h2>Music Root Folders</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ frame.base }}/settings/music/profiles">Profiles</a><a class="tool-button" href="{{ frame.base }}/settings/music/profiles/metadata">Metadata Profiles</a><a class="tool-button" href="{{ frame.base }}/settings/music/quality">Quality Sizes</a><a class="tool-button" href="{{ frame.base }}/settings/music/customformats">Custom Formats</a><a class="tool-button" href="{{ frame.base }}/settings/music/naming">Naming</a><a class="tool-button" href="{{ frame.base }}/settings/music/importlists">Import Lists</a></div>
     {% if folders.is_empty() %}
     <p class="muted">No music root folders yet. Artists are added into one; a folder holds music, movies or series, not more than one.</p>
     {% else %}

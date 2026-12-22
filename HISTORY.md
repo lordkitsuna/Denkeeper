@@ -2969,3 +2969,10 @@ music list provider's `saved` and MusicBrainz Series test; the
 MusicBrainz client's `series`, `series_albums`, `search_albums_by`.
 Tests: metadata `series_and_album_searches_for_the_music_lists`, api_v1
 `music_lists_sync_as_lidarrs`.
+
+## 2026-12-22: 19i7d, the music list pages
+D177. `ProviderKind::MusicImportLists` (`/settings/music/importlists`),
+`ui/music_list_pages.rs` (exclusions), the providers template's music
+exclusions, Settings > Music's Import Lists link, Add List Exclusion on
+the artist delete page. Tests: ui `music_import_lists_are_managed_through_the_pages`,
+the artist pages test deleting with an exclusion.

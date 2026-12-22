@@ -35,6 +35,8 @@ pub enum ProviderKind {
     Metadata,
     /// Radarr's import lists (D163), the movies' own.
     MovieImportLists,
+    /// Lidarr's import lists (D177), the music's own.
+    MusicImportLists,
 }
 
 impl ProviderKind {
@@ -57,6 +59,7 @@ impl ProviderKind {
             (Self::ImportLists, _) => "/api/v5/importlist",
             (Self::Metadata, _) => "/api/v5/metadata",
             (Self::MovieImportLists, _) => "/api/v3/importlist",
+            (Self::MusicImportLists, _) => "/api/v1/importlist",
         }
     }
 
@@ -75,6 +78,8 @@ impl ProviderKind {
             &[Library::Series, Library::Movies, Library::Music]
         } else if self == Self::MovieImportLists {
             &[Library::Movies]
+        } else if self == Self::MusicImportLists {
+            &[Library::Music]
         } else {
             &[Library::Series]
         }
@@ -88,6 +93,7 @@ impl ProviderKind {
             Self::ImportLists => "/settings/importlists",
             Self::Metadata => "/settings/metadata",
             Self::MovieImportLists => "/settings/movies/importlists",
+            Self::MusicImportLists => "/settings/music/importlists",
         }
     }
 
@@ -99,6 +105,7 @@ impl ProviderKind {
             Self::ImportLists => "Import Lists",
             Self::Metadata => "Metadata",
             Self::MovieImportLists => "Movie Import Lists",
+            Self::MusicImportLists => "Music Import Lists",
         }
     }
 
@@ -107,7 +114,7 @@ impl ProviderKind {
             Self::Indexers => "Indexer",
             Self::DownloadClients => "Download Client",
             Self::Connections => "Connection",
-            Self::ImportLists | Self::MovieImportLists => "Import List",
+            Self::ImportLists | Self::MovieImportLists | Self::MusicImportLists => "Import List",
             Self::Metadata => "Metadata",
         }
     }
@@ -135,6 +142,12 @@ impl ProviderKind {
                 ("enabled", "Enable"),
                 ("enableAuto", "Enable Automatic Add"),
                 ("searchOnAdd", "Search on Add"),
+            ],
+            // Lidarr's list form, in its order and words.
+            Self::MusicImportLists => &[
+                ("enableAutomaticAdd", "Enable Automatic Add"),
+                ("shouldMonitorExisting", "Monitor existing albums"),
+                ("shouldSearch", "Search for New Items"),
             ],
             Self::ImportLists => &[
                 ("enableAutomaticAdd", "Enable Automatic Add"),
@@ -272,9 +285,10 @@ async fn copies(
                 .into_iter()
                 .map(|row| (row.id, row.link_id))
                 .collect(),
-            ProviderKind::ImportLists | ProviderKind::Metadata | ProviderKind::MovieImportLists => {
-                Vec::new()
-            }
+            ProviderKind::ImportLists
+            | ProviderKind::Metadata
+            | ProviderKind::MovieImportLists
+            | ProviderKind::MusicImportLists => Vec::new(),
         };
         copies.extend(rows.into_iter().map(|(id, link_id)| LibraryCopy {
             id,
@@ -306,6 +320,9 @@ async fn library_of(
     if kind == ProviderKind::MovieImportLists {
         return Ok(Some(Library::Movies));
     }
+    if kind == ProviderKind::MusicImportLists {
+        return Ok(Some(Library::Music));
+    }
     if !kind.linked() {
         return Ok(Some(Library::Series));
     }
@@ -335,6 +352,7 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
         "synctag" => "Not saved: Keep and Tag needs a tag.",
         "excluded" => "Exclusion added.",
         "notexcluded" => "Not added: give a TMDB id and a title not excluded yet.",
+        "notexcludedmusic" => "Not added: give a MusicBrainz id and a name, not excluded yet.",
         "syncing" => {
             "Import list sync queued. Lists synced within their minimum refresh interval wait for it."
         }
@@ -374,6 +392,8 @@ struct ProvidersPage {
     list_sync: Option<crate::ui::list_sync_pages::ListSyncSection>,
     /// Movie import lists only (D163): the sync level and exclusions.
     movie_lists: Option<crate::ui::movie_list_pages::MovieListSection>,
+    /// Music import lists only (D177): the music exclusions.
+    music_exclusions: Option<Vec<crate::ui::music_list_pages::MusicExclusionRow>>,
     /// Indexers and download clients: their options page (D92).
     options: Option<String>,
 }
@@ -483,11 +503,20 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
     } else {
         None
     };
+    let music_exclusions = if matches!(kind, ProviderKind::MusicImportLists) {
+        match crate::ui::music_list_pages::music_exclusion_rows(ui).await {
+            Ok(rows) => Some(rows),
+            Err(error) => return page_frame::server_error(&error),
+        }
+    } else {
+        None
+    };
     let options = matches!(kind, ProviderKind::Indexers | ProviderKind::DownloadClients)
         .then(|| format!("{}{}/options", ui.url_base, kind.page()));
     let page = ProvidersPage {
         options,
         movie_lists,
+        music_exclusions,
         list_sync,
         mappings,
         exclusions,
@@ -647,6 +676,48 @@ pub async fn delete_movie_import_list(
     Path(id): Path<i32>,
 ) -> Response {
     delete(&ui, &client, ProviderKind::MovieImportLists, id).await
+}
+
+pub async fn music_import_lists(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<ListQuery>,
+) -> Response {
+    list(&ui, &viewer, ProviderKind::MusicImportLists, query).await
+}
+
+pub async fn new_music_import_list(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<NewQuery>,
+) -> Response {
+    new(&ui, &viewer, ProviderKind::MusicImportLists, &query).await
+}
+
+pub async fn edit_music_import_list(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<i32>,
+) -> Response {
+    edit(&ui, &viewer, ProviderKind::MusicImportLists, id).await
+}
+
+/// `POST /settings/music/importlists/save`.
+pub async fn save_music_import_list(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    save(&ui, &viewer, &client, ProviderKind::MusicImportLists, &body).await
+}
+
+pub async fn delete_music_import_list(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i32>,
+) -> Response {
+    delete(&ui, &client, ProviderKind::MusicImportLists, id).await
 }
 
 pub async fn new_connection(
@@ -885,6 +956,67 @@ async fn movie_import_list_selects(
     ])
 }
 
+/// Lidarr's `ImportListMonitorType` with its labels.
+const MUSIC_LIST_MONITOR_CHOICES: &[(&str, &str)] = &[
+    ("none", "None"),
+    ("specificAlbum", "Specific Album"),
+    ("entireArtist", "All Artist Albums"),
+];
+
+/// A music list's selects: Lidarr's monitoring choices, then the root
+/// folder and both profiles from `/api/v1`.
+async fn music_import_list_selects(
+    ui: &UiState,
+    resource: &Value,
+) -> Result<Vec<SelectField>, ApiCallError> {
+    let folders: Vec<Value> = ui.api().get("/api/v1/rootfolder").await?;
+    let qualities: Vec<Value> = ui.api().get("/api/v1/qualityprofile").await?;
+    let metadatas: Vec<Value> = ui.api().get("/api/v1/metadataprofile").await?;
+    let root = resource["rootFolderPath"].as_str().unwrap_or_default();
+    let profiles = |name: &'static str, label: &'static str, found: &[Value]| {
+        let chosen = resource[name].as_i64().unwrap_or_default();
+        SelectField {
+            name,
+            label,
+            options: found
+                .iter()
+                .map(|profile| {
+                    let id = profile["id"].as_i64().unwrap_or_default();
+                    (id.to_string(), text(&profile["name"]), id == chosen)
+                })
+                .collect(),
+        }
+    };
+    Ok(vec![
+        fixed_select(
+            "shouldMonitor",
+            "Monitor",
+            MUSIC_LIST_MONITOR_CHOICES,
+            resource,
+        ),
+        SelectField {
+            name: "rootFolderPath",
+            label: "Root Folder",
+            options: folders
+                .iter()
+                .map(|folder| {
+                    let path = text(&folder["path"]);
+                    let selected = path == root;
+                    (path.clone(), path, selected)
+                })
+                .collect(),
+        },
+        fixed_select(
+            "monitorNewItems",
+            "Monitor New Albums",
+            crate::ui::music_pages::MONITOR_NEW,
+            resource,
+        ),
+        profiles("qualityProfileId", "Quality Profile", &qualities),
+        profiles("metadataProfileId", "Metadata Profile", &metadatas),
+    ])
+}
+
 /// What a form shows besides the resource: its library, which other
 /// libraries' boxes are ticked (`None`: as stored), its errors and whether
 /// a test passed.
@@ -962,6 +1094,7 @@ async fn form_page(
     let selects = match kind {
         ProviderKind::ImportLists => import_list_selects(ui, resource).await,
         ProviderKind::MovieImportLists => movie_import_list_selects(ui, resource).await,
+        ProviderKind::MusicImportLists => music_import_list_selects(ui, resource).await,
         _ => Ok(Vec::new()),
     };
     let selects = match selects {
@@ -1079,6 +1212,10 @@ async fn new(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: &NewQuery
                 resource["searchForMissingEpisodes"] = Value::Bool(true);
                 resource["seasonFolder"] = Value::Bool(true);
             }
+            if kind == ProviderKind::MusicImportLists {
+                // Lidarr's add form's starting values.
+                resource["shouldMonitor"] = Value::String("entireArtist".to_owned());
+            }
             if kind == ProviderKind::MovieImportLists {
                 // Radarr's add form's starting values.
                 resource["monitor"] = Value::String("movieOnly".to_owned());
@@ -1181,6 +1318,18 @@ fn apply_form(resource: &mut Value, kind: ProviderKind, library: Library, posted
         }
         if let Some(profile) = posted.first("qualityProfileId") {
             resource["qualityProfileId"] = number(profile, false);
+        }
+    }
+    if kind == ProviderKind::MusicImportLists {
+        for key in ["rootFolderPath", "shouldMonitor", "monitorNewItems"] {
+            if let Some(value) = posted.first(key) {
+                resource[key] = Value::String(value.to_owned());
+            }
+        }
+        for key in ["qualityProfileId", "metadataProfileId"] {
+            if let Some(profile) = posted.first(key) {
+                resource[key] = number(profile, false);
+            }
         }
     }
     if let Some(fields) = resource["fields"].as_array_mut() {
@@ -1446,9 +1595,10 @@ async fn stored_settings(
                 .map(|implementation| implementation.shared_settings())
                 .unwrap_or_default(),
         ),
-        ProviderKind::ImportLists | ProviderKind::Metadata | ProviderKind::MovieImportLists => {
-            (Default::default(), Vec::new())
-        }
+        ProviderKind::ImportLists
+        | ProviderKind::Metadata
+        | ProviderKind::MovieImportLists
+        | ProviderKind::MusicImportLists => (Default::default(), Vec::new()),
     })
 }
 

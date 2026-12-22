@@ -32,6 +32,7 @@ use crate::ui::movie_naming_page;
 use crate::ui::movie_pages;
 use crate::ui::movie_wanted_pages;
 use crate::ui::music_import_page;
+use crate::ui::music_list_pages;
 use crate::ui::music_naming_page;
 use crate::ui::music_pages;
 use crate::ui::music_profile_pages;
@@ -632,6 +633,34 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/settings/movies/importlists",
             routing::get(provider_pages::movie_import_lists),
+        )
+        .route(
+            "/settings/music/importlists",
+            routing::get(provider_pages::music_import_lists),
+        )
+        .route(
+            "/settings/music/importlists/new",
+            routing::get(provider_pages::new_music_import_list),
+        )
+        .route(
+            "/settings/music/importlists/save",
+            routing::post(provider_pages::save_music_import_list),
+        )
+        .route(
+            "/settings/music/importlists/{id}",
+            routing::get(provider_pages::edit_music_import_list),
+        )
+        .route(
+            "/settings/music/importlists/{id}/delete",
+            routing::post(provider_pages::delete_music_import_list),
+        )
+        .route(
+            "/settings/music/importlists/exclusion/save",
+            routing::post(music_list_pages::add_exclusion),
+        )
+        .route(
+            "/settings/music/importlists/exclusion/{id}/delete",
+            routing::post(music_list_pages::delete_exclusion),
         )
         .route(
             "/settings/movies/importlists/new",

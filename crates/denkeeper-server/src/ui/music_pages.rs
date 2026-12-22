@@ -939,6 +939,7 @@ pub async fn show_delete(
 #[serde(rename_all = "camelCase")]
 pub struct DeleteForm {
     delete_files: Option<String>,
+    add_import_list_exclusion: Option<String>,
 }
 
 /// `POST /music/{mbid}/delete`: `DELETE /api/v1/artist/{id}`, then the
@@ -955,9 +956,10 @@ pub async fn delete(
         Err(error) => return page_frame::server_error(&error),
     };
     let path = format!(
-        "/api/v1/artist/{}?deleteFiles={}",
+        "/api/v1/artist/{}?deleteFiles={}&addImportListExclusion={}",
         artist.id,
-        form.delete_files.is_some()
+        form.delete_files.is_some(),
+        form.add_import_list_exclusion.is_some()
     );
     match ui
         .api()
