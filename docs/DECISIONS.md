@@ -5673,3 +5673,9 @@ by performance, after D179 and D180. What it found and what changed:
   over the original, which breaks a hardlink instead of writing through
   it. It costs a copy of each retagged file; the tag writer reads a file's
   kind from its content first, so the temporary name doesn't matter.
+- **Import lists' errors leave their URLs out.** reqwest's errors end
+  with the request's URL, and the import lists put their keys there
+  (Last.fm's `api_key`, Headphones' `apikey`) or are secret addresses
+  themselves (Plex's RSS, custom feeds); a timeout logged them. Their HTTP
+  errors drop the URL now, as the indexers', TMDB's and the
+  connections' already did.

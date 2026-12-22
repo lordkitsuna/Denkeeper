@@ -3275,3 +3275,4 @@ D180. The findings D179 left, fixed one commit each.
 - `import_download::import_failed` for all three libraries' import loops; the poll goes on past a client's database error.
 - `commands::DISK_ACCESS`: held by the worker for disk-access commands and taken by the three libraries' `process_*imports`, `RescanSeries` and `RescanMovie`; `a_disk_access_command_holds_the_disk_lock`.
 - `track_retag::rewrite_file` writes a copy and renames it over; `audio_tag_write::probed` reads the kind by content.
+- `ImportListError: From<reqwest::Error>` with `without_url`.

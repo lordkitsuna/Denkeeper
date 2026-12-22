@@ -45,7 +45,7 @@ fn list_error(error: MusicBrainzError) -> ImportListError {
             redirect: false,
         },
         MusicBrainzError::Request { source, .. } | MusicBrainzError::Setup(source) => {
-            ImportListError::Http(source)
+            ImportListError::from(source)
         }
         MusicBrainzError::Decode { source, .. } => ImportListError::Parse(source.to_string()),
     }

@@ -197,7 +197,7 @@ fn list_error(error: TmdbError) -> ImportListError {
             redirect: false,
         },
         TmdbError::Request { source, .. } | TmdbError::Setup(source) => {
-            ImportListError::Http(source)
+            ImportListError::from(source)
         }
         TmdbError::Decode { source, .. } => ImportListError::Parse(source.to_string()),
     }
