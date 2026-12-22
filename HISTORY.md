@@ -3248,3 +3248,5 @@ D180. The findings D179 left, fixed one commit each.
   `auth::delete_expired_sessions` in `MessagingCleanup`. Test: `ui`'s
   `sessions_extend_only_once_behind_and_expired_ones_are_swept`.
 - `library::series_names` for the Manual Import and Tags pages.
+- `backup_restore::restricts_scripts` and `postgres_version`, at upload
+  and before a staged restore.

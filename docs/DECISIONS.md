@@ -5544,3 +5544,9 @@ to be fixed too. Each is its own commit; what each settles:
   (`library::series_names`): Wanted > Manual Import's series picker and
   Settings > Tags' series names used to build the whole `/api/v5/series`
   resource for every series.
+- **Restores need a `pg_restore` with the `\restrict` fix.** A restore
+  pipes `pg_restore`'s script into `psql`; before CVE-2025-8714's fix a
+  crafted dump could put psql meta-commands such as `\!` (a shell) in
+  that script. Uploading a backup with a dump and applying a staged
+  one both refuse a `pg_restore` older than 13.22, 14.19, 15.14, 16.10
+  or 17.6 (18 and later have it).

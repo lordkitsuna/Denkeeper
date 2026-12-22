@@ -119,6 +119,7 @@ pub fn stage(
         for command in [&setup.pg_restore_command, &setup.psql_command] {
             program_runs(command).map_err(RestoreError::Programs)?;
         }
+        restricts_scripts(&setup.pg_restore_command).map_err(RestoreError::Programs)?;
     }
     let io_error = |path: &Path| {
         let path = path.display().to_string();
@@ -198,6 +199,54 @@ fn program_runs(command: &str) -> Result<(), String> {
     }
 }
 
+/// Checks that `pg_restore` has the CVE-2025-8714 fix: its scripts
+/// start with `\restrict`, so psql refuses meta-commands (such as `\!`,
+/// which runs a shell) that a crafted dump could slip into them. Fixed
+/// in 13.22, 14.19, 15.14, 16.10, 17.6 and 18.
+fn restricts_scripts(command: &str) -> Result<(), String> {
+    let output = Process::new(command)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|error| format!("{command} can't run: {error}"))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let (major, minor) = postgres_version(&text)
+        .ok_or_else(|| format!("{command}'s version can't be read: {}", text.trim()))?;
+    let fixed_minor = match major {
+        18.. => 0,
+        17 => 6,
+        16 => 10,
+        15 => 14,
+        14 => 19,
+        13 => 22,
+        _ => u32::MAX,
+    };
+    if minor < fixed_minor {
+        return Err(format!(
+            "{command} is {major}.{minor}: restoring needs one with the CVE-2025-8714 fix \
+             (13.22, 14.19, 15.14, 16.10, 17.6 or 18 and later)"
+        ));
+    }
+    Ok(())
+}
+
+/// `(major, minor)` from `pg_restore (PostgreSQL) 17.6 (Debian 17.6-1)`;
+/// a development version (`19devel`, `19beta1`) is its major's `.0`.
+fn postgres_version(text: &str) -> Option<(u32, u32)> {
+    let word = text
+        .split_whitespace()
+        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))?;
+    let number = |part: &str| {
+        let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse::<u32>().ok()
+    };
+    let mut parts = word.split('.');
+    let major = number(parts.next()?)?;
+    let minor = parts.next().and_then(number).unwrap_or(0);
+    Some((major, minor))
+}
+
 /// Startup: restores a staged dump, if there is one, before the
 /// migrations. A failure never stops the start: the database is left as
 /// it was, the dump is renamed `.failed` so it isn't tried again, and the
@@ -262,6 +311,7 @@ fn restore_dump(dump: &Path, setup: &RestoreSetup) -> Result<(), String> {
         .ok_or_else(|| "no database URL".to_owned())?;
     let (url, password) = backup::libpq_url(url.expose())
         .ok_or_else(|| "the database URL can't be read".to_owned())?;
+    restricts_scripts(&setup.pg_restore_command)?;
     let mut script = Process::new(&setup.pg_restore_command)
         .args(["--no-owner", "--no-privileges", "--file=-"])
         .arg(dump)
@@ -375,7 +425,11 @@ mod tests {
     #[test]
     fn staging_puts_the_config_back_and_keeps_the_dump() {
         let folder = tempfile::tempdir().unwrap();
-        let ok = script(folder.path(), "ok", "exit 0");
+        let ok = script(
+            folder.path(),
+            "ok",
+            "[ \"$1\" = --version ] && echo 'pg_restore (PostgreSQL) 19.0'\nexit 0",
+        );
         let setup = RestoreSetup {
             pg_restore_command: ok.clone(),
             psql_command: ok,
@@ -450,7 +504,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let received = folder.path().join("received.sql");
         let setup = RestoreSetup {
-            pg_restore_command: script(folder.path(), "pg_restore", "echo 'CREATE TABLE t ();'"),
+            pg_restore_command: script(
+                folder.path(),
+                "pg_restore",
+                "[ \"$1\" = --version ] && { echo 'pg_restore (PostgreSQL) 17.6 (Debian 17.6-1)'; exit 0; }\necho 'CREATE TABLE t ();'",
+            ),
             psql_command: script(
                 folder.path(),
                 "psql",
@@ -495,5 +553,45 @@ mod tests {
         assert!(failure.contains("ERROR: boom"), "{failure}");
         assert!(!staging.join(DUMP_NAME).exists());
         assert!(staging.join(format!("{DUMP_NAME}.failed")).exists());
+    }
+
+    #[test]
+    fn versions_are_read_from_pg_restore() {
+        assert_eq!(
+            postgres_version("pg_restore (PostgreSQL) 19.0\n"),
+            Some((19, 0))
+        );
+        assert_eq!(
+            postgres_version("pg_restore (PostgreSQL) 17.6 (Debian 17.6-1.pgdg120+1)"),
+            Some((17, 6))
+        );
+        assert_eq!(
+            postgres_version("pg_restore (PostgreSQL) 19devel"),
+            Some((19, 0))
+        );
+        assert_eq!(
+            postgres_version("pg_restore (PostgreSQL) 9.6.24"),
+            Some((9, 6))
+        );
+        assert_eq!(postgres_version("pg_restore"), None);
+    }
+
+    #[test]
+    fn a_pg_restore_without_the_restrict_fix_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let version = |name: &str, text: &str| {
+            script(
+                folder.path(),
+                name,
+                &format!("echo 'pg_restore (PostgreSQL) {text}'"),
+            )
+        };
+        assert!(restricts_scripts(&version("old17", "17.5")).is_err());
+        assert!(restricts_scripts(&version("old16", "16.9")).is_err());
+        assert!(restricts_scripts(&version("old12", "12.22")).is_err());
+        assert!(restricts_scripts(&version("fixed17", "17.6")).is_ok());
+        assert!(restricts_scripts(&version("fixed13", "13.22")).is_ok());
+        assert!(restricts_scripts(&version("new", "18.0")).is_ok());
+        assert!(restricts_scripts(&script(folder.path(), "mute", "exit 0")).is_err());
     }
 }
