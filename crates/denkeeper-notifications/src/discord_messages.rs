@@ -177,6 +177,9 @@ pub(crate) fn message(
     if let Some(movie) = &notice.movie {
         return crate::discord_movie_messages::message(settings, notice, movie, instance_name);
     }
+    if let Some(artist) = &notice.artist {
+        return crate::discord_music_messages::message(settings, notice, artist, instance_name);
+    }
     let embed = match notice.event {
         Event::Grab => grab(settings, notice, instance_name)?,
         Event::Download | Event::Upgrade => import(settings, notice, instance_name)?,

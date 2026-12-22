@@ -67,6 +67,22 @@ pub struct Notice {
     pub download_status: Option<String>,
     #[serde(default)]
     pub status_messages: Vec<Value>,
+    /// Lidarr's notices (D177): the artist. A notice has a series, a
+    /// movie or an artist, at most one.
+    #[serde(default)]
+    pub artist: Option<NoticeArtist>,
+    /// A grab's albums; an import's or a deleted album.
+    #[serde(default)]
+    pub albums: Vec<NoticeAlbum>,
+    /// A music import's tracks.
+    #[serde(default)]
+    pub tracks: Vec<NoticeTrack>,
+    /// A failed download's reason (Lidarr's `DownloadFailedMessage.Message`).
+    #[serde(default)]
+    pub failure_message: Option<String>,
+    /// A retag's changes, in Lidarr's diff order.
+    #[serde(default)]
+    pub tag_changes: Vec<NoticeTagChange>,
 }
 
 impl Notice {
@@ -95,6 +111,11 @@ impl Notice {
             download_size: None,
             download_status: None,
             status_messages: Vec::new(),
+            artist: None,
+            albums: Vec::new(),
+            tracks: Vec::new(),
+            failure_message: None,
+            tag_changes: Vec::new(),
         }
     }
 
@@ -262,4 +283,72 @@ pub struct NoticeHealth {
     pub kind: String,
     pub message: String,
     pub wiki_url: Option<String>,
+}
+
+/// Lidarr's artist in a music notice (D177).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NoticeArtist {
+    pub id: i32,
+    pub name: String,
+    pub disambiguation: Option<String>,
+    pub path: String,
+    /// MusicBrainz's artist id.
+    pub foreign_artist_id: String,
+    /// MusicBrainz's type (`Group`, `Person`).
+    pub artist_type: Option<String>,
+    pub overview: Option<String>,
+    pub genres: Vec<String>,
+    /// `{coverType, remoteUrl}`, as stored.
+    pub images: Vec<Value>,
+    /// Tag labels.
+    pub tags: Vec<String>,
+}
+
+/// Lidarr's album in a music notice (D177).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NoticeAlbum {
+    pub id: i32,
+    /// MusicBrainz's release group id.
+    pub foreign_album_id: String,
+    pub title: String,
+    pub disambiguation: Option<String>,
+    pub overview: Option<String>,
+    pub album_type: String,
+    pub secondary_types: Vec<String>,
+    pub release_date: Option<DateTime<Utc>>,
+    pub genres: Vec<String>,
+    /// `{coverType, remoteUrl}`, as stored.
+    pub images: Vec<Value>,
+    /// The ratings' value; `None` where MusicBrainz gives none.
+    pub rating: Option<f64>,
+}
+
+/// The remote URL of the first image of `cover_type` (`cover`, `fanart`).
+#[must_use]
+pub fn notice_image<'a>(images: &'a [Value], cover_type: &str) -> Option<&'a str> {
+    images
+        .iter()
+        .find(|image| image["coverType"].as_str() == Some(cover_type))
+        .and_then(|image| image["remoteUrl"].as_str())
+}
+
+/// A track of a music import (Lidarr's `WebhookTrack`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NoticeTrack {
+    pub id: i32,
+    pub title: String,
+    /// As MusicBrainz numbers it (`A1`, `3`).
+    pub track_number: String,
+}
+
+/// A tag a retag changed (Lidarr's diff entry).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NoticeTagChange {
+    pub field: String,
+    pub old_value: Option<String>,
+    pub new_value: Option<String>,
 }

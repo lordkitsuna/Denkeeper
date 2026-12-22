@@ -1,13 +1,16 @@
 //! A fake webhook receiver: records every request and answers with a
-//! status the test sets. Shared with the server's API tests.
+//! status the test sets, or with JSON set for a path. Shared with the server's API tests.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
+use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use serde_json::Value;
 
@@ -24,6 +27,8 @@ pub struct Received {
 pub struct Fake {
     pub status: Option<StatusCode>,
     pub received: Vec<Received>,
+    /// JSON answered for a path (`/Library/MediaFolders`), with 200.
+    pub replies: HashMap<String, Value>,
 }
 
 pub type Shared = Arc<Mutex<Fake>>;
@@ -34,7 +39,7 @@ async fn receive(
     uri: Uri,
     headers: HeaderMap,
     body: Bytes,
-) -> StatusCode {
+) -> Response {
     let mut fake = fake.lock().expect("fake state");
     fake.received.push(Received {
         method: method.to_string(),
@@ -42,7 +47,12 @@ async fn receive(
         headers,
         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
     });
-    fake.status.unwrap_or(StatusCode::NO_CONTENT)
+    if let Some(reply) = fake.replies.get(uri.path()) {
+        return Json(reply.clone()).into_response();
+    }
+    fake.status
+        .unwrap_or(StatusCode::NO_CONTENT)
+        .into_response()
 }
 
 pub struct FakeReceiver {
@@ -73,6 +83,14 @@ impl FakeReceiver {
 
     pub fn answer(&self, status: StatusCode) {
         self.state.lock().expect("fake state").status = Some(status);
+    }
+
+    pub fn reply(&self, path: &str, body: Value) {
+        self.state
+            .lock()
+            .expect("fake state")
+            .replies
+            .insert(path.to_owned(), body);
     }
 
     pub fn received(&self) -> Vec<Received> {

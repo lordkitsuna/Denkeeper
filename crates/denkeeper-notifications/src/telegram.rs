@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::ConnectionError;
 use crate::http;
+use crate::music_messages;
 use crate::notice::{Notice, NoticeMovie, NoticeSeries};
 use crate::upstream_message;
 
@@ -259,6 +260,9 @@ pub(crate) fn message(
     if let Some(movie) = &notice.movie {
         return movie_message(settings, notice, movie, instance_name);
     }
+    if notice.artist.is_some() {
+        return music_message(settings, notice, instance_name);
+    }
     // Upstream's Telegram titles Import Complete as a download.
     let title = if notice.event == crate::Event::ImportComplete {
         "Episode Downloaded"
@@ -335,6 +339,30 @@ fn movie_message(
         &full_title(settings, title, instance_name),
         &message,
         &links,
+    );
+    if let Some(map) = payload.as_object_mut() {
+        map.remove("link_preview_options");
+    }
+    Some(payload)
+}
+
+/// Lidarr's Telegram (D177): its titles and lines, without links or
+/// link preview options; no message on renames or retags.
+fn music_message(
+    settings: &Map<String, Value>,
+    notice: &Notice,
+    instance_name: &str,
+) -> Option<Value> {
+    if notice.event == crate::Event::TrackRetag {
+        return None;
+    }
+    let title = music_messages::title(notice.event)?;
+    let message = music_messages::message(notice)?;
+    let mut payload = payload(
+        settings,
+        &full_title(settings, title, instance_name),
+        &message,
+        &[],
     );
     if let Some(map) = payload.as_object_mut() {
         map.remove("link_preview_options");
@@ -485,6 +513,26 @@ mod tests {
             )),
             "ChatId"
         );
+    }
+
+    #[test]
+    fn music_messages_are_lidarrs() {
+        let mut notice = Notice::new(crate::Event::ArtistDelete);
+        notice.artist = Some(crate::NoticeArtist {
+            name: "Tom & Jerry".to_owned(),
+            ..crate::NoticeArtist::default()
+        });
+        notice.deleted_files = true;
+        let config = settings(json!({"chatId": "42", "includeAppNameInTitle": true}));
+        let payload = message(&config, &notice, "Home").unwrap();
+        assert_eq!(
+            payload["text"],
+            "<b>Denkeeper - Artist Deleted</b>\n\
+             Tom &amp; Jerry - Artist removed and all files were deleted\n"
+        );
+        assert_eq!(payload.get("link_preview_options"), None);
+        notice.event = crate::Event::TrackRetag;
+        assert_eq!(message(&config, &notice, "Home"), None);
     }
 
     #[test]

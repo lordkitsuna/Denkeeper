@@ -27,7 +27,7 @@ pub fn title(event: Event) -> Option<&'static str> {
         Event::MovieAdded => "Movie Added",
         Event::MovieDelete => "Movie Deleted",
         Event::MovieFileDelete | Event::MovieFileDeleteForUpgrade => "Movie File Deleted",
-        // Lidarr's come with the music's notices (D177).
+        // Lidarr's are `music_messages::title` (D177).
         Event::Rename
         | Event::ReleaseImport
         | Event::ArtistAdd

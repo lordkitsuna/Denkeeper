@@ -4,7 +4,7 @@
 mod support;
 
 use axum::http::StatusCode;
-use denkeeper_notifications::{Connection, Event, Notice, NoticeSeries};
+use denkeeper_notifications::{Connection, Event, Notice, NoticeArtist, NoticeSeries};
 use serde_json::{Map, Value, json};
 use support::FakeReceiver;
 
@@ -187,6 +187,56 @@ async fn emby_notifies_then_updates_the_mapped_series_folder() {
             .await
             .unwrap(),
         "a grab with notifications off does nothing"
+    );
+}
+
+#[tokio::test]
+async fn emby_updates_the_music_folders_for_lidarrs_events() {
+    let fake = FakeReceiver::start().await;
+    let mut notice = Notice::new(Event::ArtistAdd);
+    notice.artist = Some(NoticeArtist {
+        name: "Made Up Band".to_owned(),
+        ..NoticeArtist::default()
+    });
+    let emby = media_browser(&fake, true);
+    // No music folder: the whole library is refreshed.
+    assert!(emby.send_notice(&notice, "Denkeeper").await.unwrap());
+    fake.reply(
+        "/Library/MediaFolders",
+        json!({"Items": [
+            {"Path": "/media/music", "CollectionType": "music"},
+            {"Path": "/media/tv", "CollectionType": "tvshows"}
+        ]}),
+    );
+    notice.event = Event::Rename;
+    assert!(emby.send_notice(&notice, "Denkeeper").await.unwrap());
+    let received = fake.received();
+    let calls: Vec<(&str, &str)> = received
+        .iter()
+        .map(|request| (request.method.as_str(), request.path.as_str()))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("POST", "/Notifications/Admin"),
+            ("GET", "/Library/MediaFolders"),
+            ("POST", "/Library/Refresh"),
+            ("GET", "/Library/MediaFolders"),
+            ("POST", "/Library/Media/Updated")
+        ]
+    );
+    assert_eq!(
+        received[0].body,
+        json!({"Name": "Denkeeper - Artist Added", "Description": "Made Up Band"})
+    );
+    assert_eq!(
+        received[4].body,
+        json!({"Updates": [{"Path": "/media/music", "UpdateType": "Created"}]})
+    );
+    notice.event = Event::DownloadFailure;
+    assert!(
+        !emby.send_notice(&notice, "Denkeeper").await.unwrap(),
+        "Lidarr's Emby skips failed downloads"
     );
 }
 

@@ -5260,4 +5260,16 @@ owner's choices:
   `RenameFiles` or `RetagFiles`. A note says when renaming or writing
   tags is off. Lidarr's per-album previews are left out: the artist's
   covers its albums.
-
+- **Music notification messages (19i12a):** a notice with an artist
+  (`artist`, `albums`, `tracks`, `failureMessage`, `tagChanges` beside
+  the shared fields) gets Lidarr's messages: its titles and
+  `NotificationService` lines for Telegram (no links, nothing on renames
+  or retags) and Emby / Jellyfin, `Discord.cs`'s embeds and
+  `WebhookBase`'s payloads. Health and update notices carry no artist
+  and keep the shared messages. Lidarr's retag line keeps its ` ? `
+  between old and new values; its "Lidarr failed to Import" reads
+  "Denkeeper failed to Import". Lidarr's Emby update sends each media
+  folder as the text `music` (it assigns the collection type where it
+  means to filter on it); Denkeeper sends the music folders' paths, or
+  refreshes the library when there are none. Webhook images keep the
+  remote URL only, as the movies'.

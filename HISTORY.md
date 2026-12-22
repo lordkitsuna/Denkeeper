@@ -3080,3 +3080,13 @@ D177. `ui/music_organize_page.rs` with `music_organize.html`:
 files; the artist page's buttons and notices. Test: ui
 `an_artist_is_looked_up_and_added_through_the_music_pages` (the preview
 part).
+
+## 2026-12-22: 19i12a, Lidarr's notification messages
+D177. denkeeper-notifications: `Notice` gains `artist` (`NoticeArtist`),
+`albums`, `tracks`, `failure_message`, `tag_changes`;
+`music_messages.rs` (Lidarr's titles, lines and Webhook payloads),
+`discord_music_messages.rs` (its embeds), Telegram's and Emby /
+Jellyfin's music branches (`update_music`). The fake receiver answers
+JSON set per path. Tests: `music_messages`' and
+`discord_music_messages`' units, telegram `music_messages_are_lidarrs`,
+connections `emby_updates_the_music_folders_for_lidarrs_events`.

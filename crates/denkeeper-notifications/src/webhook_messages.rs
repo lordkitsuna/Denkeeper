@@ -13,7 +13,7 @@ use crate::events::Event;
 use crate::notice::{Notice, NoticeEpisode, NoticeFile, NoticeMovie, NoticeSeries};
 
 /// Drops `null` members, as upstream's `NullValueHandling.Ignore`.
-fn compact(value: Value) -> Value {
+pub(crate) fn compact(value: Value) -> Value {
     match value {
         Value::Object(map) => Value::Object(
             map.into_iter()
@@ -276,6 +276,9 @@ pub(crate) fn message(notice: &Notice, instance_name: &str) -> Option<Value> {
     });
     if let Some(found) = &notice.movie {
         return movie_message(notice, found, payload);
+    }
+    if notice.artist.is_some() {
+        return crate::music_messages::webhook_payload(notice, payload);
     }
     let download = notice.download.clone().unwrap_or_default();
     match notice.event {

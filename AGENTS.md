@@ -647,6 +647,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   payloads, sending), `src/upstream_message.rs` (upstream's plain titles
   and `GetMessage` lines),
   `src/discord_movie_messages.rs` (Radarr's embeds; D166),
+  `src/music_messages.rs` (Lidarr's titles, lines and Webhook payloads;
+  D177), `src/discord_music_messages.rs` (Lidarr's embeds; D177),
   `src/connection.rs` (test and send), `src/events.rs` (Sonarr's and
   Radarr's), `src/movie_connections.rs` (Radarr's fields and validators;
   D131), `src/music_connections.rs` (Lidarr's; D177), `src/notice.rs`

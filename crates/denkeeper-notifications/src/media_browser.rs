@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::ConnectionError;
 use crate::events::Event;
 use crate::http;
+use crate::music_messages;
 use crate::notice::{Notice, NoticeMovie, NoticeSeries};
 use crate::upstream_message;
 
@@ -369,6 +370,9 @@ pub(crate) async fn send_notice(
     if let Some(movie) = &notice.movie {
         return send_movie_notice(settings, notice, movie).await;
     }
+    if notice.artist.is_some() {
+        return send_music_notice(settings, notice).await;
+    }
     let mut sent = false;
     if flag(settings, "notify", false)
         && let (Some(title), Some(message)) = (
@@ -429,6 +433,89 @@ async fn send_movie_notice(
         sent = true;
     }
     Ok(sent)
+}
+
+/// Lidarr's `MediaBrowser` per event (D177): a branded notification
+/// (grab, import, artist added or deleted, album deleted, retag) and a
+/// library update (import, rename, those adds and deletes).
+async fn send_music_notice(
+    settings: &Map<String, Value>,
+    notice: &Notice,
+) -> Result<bool, ConnectionError> {
+    let updates = matches!(
+        notice.event,
+        Event::ReleaseImport
+            | Event::Rename
+            | Event::ArtistAdd
+            | Event::ArtistDelete
+            | Event::AlbumDelete
+    );
+    let notifies = matches!(
+        notice.event,
+        Event::Grab
+            | Event::ReleaseImport
+            | Event::ArtistAdd
+            | Event::ArtistDelete
+            | Event::AlbumDelete
+            | Event::TrackRetag
+    );
+    let mut sent = false;
+    if notifies
+        && flag(settings, "notify", false)
+        && let (Some(title), Some(message)) = (
+            music_messages::title(notice.event),
+            music_messages::message(notice),
+        )
+    {
+        notify(settings, &format!("{APP_NAME} - {title}"), &message)
+            .await
+            .map_err(|failure| failure.error)?;
+        sent = true;
+    }
+    if updates && flag(settings, "updateLibrary", true) {
+        update_music(settings)
+            .await
+            .map_err(|failure| failure.error)?;
+        sent = true;
+    }
+    Ok(sent)
+}
+
+/// Lidarr's `Update` for music: the server's music folders are told
+/// they changed, or the whole library refreshed when it has none.
+/// Lidarr's own code sends each folder as the text `music` (it assigns
+/// the collection type instead of filtering on it); this sends the
+/// music folders' paths, as it means to.
+async fn update_music(settings: &Map<String, Value>) -> Result<(), Failure> {
+    let client = http::client()?;
+    let folders = call(request(
+        &client,
+        reqwest::Method::GET,
+        settings,
+        "/Library/MediaFolders",
+    ))
+    .await?;
+    let folders: Value = folders.json().await.unwrap_or_default();
+    let updates: Vec<Value> = folders["Items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|folder| folder["CollectionType"].as_str() == Some("music"))
+        .filter_map(|folder| folder["Path"].as_str())
+        .map(|path| json!({"Path": path, "UpdateType": "Created"}))
+        .collect();
+    let builder = if updates.is_empty() {
+        request(&client, reqwest::Method::POST, settings, "/Library/Refresh")
+    } else {
+        request(
+            &client,
+            reqwest::Method::POST,
+            settings,
+            "/Library/Media/Updated",
+        )
+        .json(&json!({ "Updates": updates }))
+    };
+    call(builder).await.map(drop)
 }
 
 /// Upstream's `MediaBrowserService.Test`: reads the server's configuration,
