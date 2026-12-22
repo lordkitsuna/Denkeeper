@@ -877,3 +877,36 @@ pub async fn finish_artist_move(
     transaction.commit().await?;
     Ok(true)
 }
+
+/// The auto tags' changes on an artist: `remove` taken off unless also
+/// in `add`, `add` put on (tags that exist). True when anything changed.
+pub async fn change_artist_tags(
+    pool: &PgPool,
+    artist_id: i32,
+    add: &[i32],
+    remove: &[i32],
+) -> Result<bool, sqlx::Error> {
+    let changed = sqlx::query_scalar!(
+        r#"
+        WITH removed AS (
+            DELETE FROM artist_tags
+            WHERE artist_id = $1 AND tag_id = ANY($3) AND NOT tag_id = ANY($2)
+            RETURNING 1
+        ), added AS (
+            INSERT INTO artist_tags (artist_id, tag_id)
+            SELECT $1, tag FROM unnest($2::int4[]) AS tag
+            WHERE EXISTS (SELECT 1 FROM artists WHERE id = $1)
+              AND EXISTS (SELECT 1 FROM tags WHERE id = tag)
+            ON CONFLICT DO NOTHING
+            RETURNING 1
+        )
+        SELECT (SELECT count(*) FROM removed) + (SELECT count(*) FROM added) AS "changed!"
+        "#,
+        artist_id,
+        add,
+        remove,
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(changed > 0)
+}

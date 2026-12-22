@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH removed AS (\n            DELETE FROM artist_tags\n            WHERE artist_id = $1 AND tag_id = ANY($3) AND NOT tag_id = ANY($2)\n            RETURNING 1\n        ), added AS (\n            INSERT INTO artist_tags (artist_id, tag_id)\n            SELECT $1, tag FROM unnest($2::int4[]) AS tag\n            WHERE EXISTS (SELECT 1 FROM artists WHERE id = $1)\n              AND EXISTS (SELECT 1 FROM tags WHERE id = tag)\n            ON CONFLICT DO NOTHING\n            RETURNING 1\n        )\n        SELECT (SELECT count(*) FROM removed) + (SELECT count(*) FROM added) AS \"changed!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "changed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f9a3c715670aaa3d4fb3354a702f9e809db61181dd90ec65d0850393c82fa527"
+}

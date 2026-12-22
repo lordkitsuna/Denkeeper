@@ -1,12 +1,14 @@
 //! Upstream's auto tagging rules (D122): `AutoTaggingService.GetTagChanges`,
 //! `SpecificationMatchesGroup` and the conditions under
 //! `NzbDrone.Core/AutoTagging/Specifications`, with their validators and
-//! field definitions; Radarr's for the movies' rules (D173).
+//! field definitions; Radarr's for the movies' rules (D173), Lidarr's
+//! for the music's (D177).
 
 use std::collections::BTreeSet;
 
 use denkeeper_db::library::{AutoTagRow, SeriesStatus, SeriesType, SeriesView};
 use denkeeper_db::movies::MovieRow;
+use denkeeper_db::music::ArtistView;
 use denkeeper_parser::language::Language;
 use denkeeper_parser::movie_language::MovieLanguage;
 use denkeeper_profiles::Library;
@@ -48,14 +50,24 @@ pub const MOVIE_IMPLEMENTATIONS: [(&str, &str); 11] = [
     ("KeywordSpecification", "Keyword"),
 ];
 
+/// Lidarr's conditions, all `Order` 1.
+pub const MUSIC_IMPLEMENTATIONS: [(&str, &str); 7] = [
+    ("GenreSpecification", "Genre"),
+    ("MetadataProfileSpecification", "Metadata Profile"),
+    ("MonitoredSpecification", "Monitored"),
+    ("QualityProfileSpecification", "Quality Profile"),
+    ("RootFolderSpecification", "Root Folder"),
+    ("StatusSpecification", "Status"),
+    ("TagSpecification", "Tag"),
+];
+
 /// A library's conditions, `(implementation, implementation name)`.
 #[must_use]
 pub fn implementations(library: Library) -> &'static [(&'static str, &'static str)] {
     match library {
         Library::Series => &IMPLEMENTATIONS,
         Library::Movies => &MOVIE_IMPLEMENTATIONS,
-        // Lidarr's conditions come with 19i (D177).
-        Library::Music => &[],
+        Library::Music => &MUSIC_IMPLEMENTATIONS,
     }
 }
 
@@ -76,6 +88,7 @@ pub struct StoredCondition {
 enum Test {
     Genre(Vec<String>),
     Keyword(Vec<String>),
+    MetadataProfile(i32),
     Monitored,
     Network(Vec<String>),
     OriginalCountry(Vec<String>),
@@ -127,6 +140,9 @@ fn field(order: i32, name: &'static str, label: &'static str, kind: &'static str
 pub fn fields_of(library: Library, implementation: &str) -> Vec<FieldShape> {
     if library == Library::Movies {
         return movie_fields_of(implementation);
+    }
+    if library == Library::Music {
+        return music_fields_of(implementation);
     }
     match implementation {
         "GenreSpecification" => vec![field(1, "value", "Genre(s)", "tag")],
@@ -218,6 +234,25 @@ fn movie_fields_of(implementation: &str) -> Vec<FieldShape> {
         | "QualityProfileSpecification"
         | "RootFolderSpecification"
         | "YearSpecification" => fields_of(Library::Series, implementation),
+        _ => Vec::new(),
+    }
+}
+
+/// Lidarr's fields: its metadata profile, statuses and `artistTag`; the
+/// others as Sonarr's.
+fn music_fields_of(implementation: &str) -> Vec<FieldShape> {
+    match implementation {
+        "MetadataProfileSpecification" => {
+            vec![field(1, "value", "Metadata Profile", "metadataProfile")]
+        }
+        "StatusSpecification" => vec![FieldShape {
+            options: enum_options(&[(-1, "Deleted"), (0, "Continuing"), (1, "Ended")]),
+            ..field(1, "status", "Status", "select")
+        }],
+        "TagSpecification" => vec![field(1, "value", "Tag", "artistTag")],
+        "GenreSpecification" | "QualityProfileSpecification" | "RootFolderSpecification" => {
+            fields_of(Library::Series, implementation)
+        }
         _ => Vec::new(),
     }
 }
@@ -333,6 +368,7 @@ impl StoredCondition {
                 }
                 Test::Status(status)
             }
+            "MetadataProfileSpecification" => Test::MetadataProfile(greater_than_zero(int(value))?),
             "MonitoredSpecification" => Test::Monitored,
             "NetworkSpecification" => Test::Network(not_empty(strings(value))?),
             "OriginalCountrySpecification" => {
@@ -455,6 +491,8 @@ pub struct TagFacts {
     pub original_country: Option<&'static str>,
     pub original_language: i32,
     pub quality_profile_id: i32,
+    /// An artist's.
+    pub metadata_profile_id: i32,
     /// Upstream's `GetBestRootFolderPath`.
     pub root_folder: String,
     /// Upstream's `SeriesTypes` value.
@@ -479,6 +517,7 @@ impl TagFacts {
             original_country: view.original_country.as_deref().and_then(countries::alpha3),
             original_language: original_language(view.original_language.as_deref()).id,
             quality_profile_id: view.quality_profile_id,
+            metadata_profile_id: 0,
             root_folder: view.root_folder_path(),
             series_type: match view.series_type {
                 SeriesType::Standard => 0,
@@ -510,6 +549,7 @@ impl TagFacts {
             original_country: None,
             original_language,
             quality_profile_id: row.quality_profile_id,
+            metadata_profile_id: 0,
             root_folder,
             series_type: 0,
             status: match row.status.as_str() {
@@ -522,6 +562,28 @@ impl TagFacts {
             tags: row.tags.clone(),
             year: row.year,
             monitored: row.monitored,
+        }
+    }
+}
+
+impl TagFacts {
+    /// An artist's facts; `root_folder` is Lidarr's
+    /// `GetBestRootFolderPath`.
+    #[must_use]
+    pub fn of_artist(artist: &ArtistView, root_folder: String) -> Self {
+        Self {
+            genres: artist.genres.clone(),
+            quality_profile_id: artist.quality_profile_id,
+            metadata_profile_id: artist.metadata_profile_id,
+            root_folder,
+            status: match artist.status.as_str() {
+                "deleted" => -1,
+                "ended" => 1,
+                _ => 0,
+            },
+            tags: artist.tags.clone(),
+            monitored: artist.monitored,
+            ..Self::default()
         }
     }
 }
@@ -548,6 +610,7 @@ impl Test {
                 .as_deref()
                 .is_some_and(|studio| studios.iter().any(|wanted| same(wanted, studio))),
             Self::Runtime { min, max } => series.runtime >= *min && series.runtime <= *max,
+            Self::MetadataProfile(id) => *id == series.metadata_profile_id,
             Self::Monitored => series.monitored,
             Self::Network(networks) => series
                 .network
@@ -579,10 +642,10 @@ impl AutoTagRule {
     /// `None` when a stored condition no longer reads (never saved so).
     #[must_use]
     pub fn read(row: &AutoTagRow) -> Option<Self> {
-        let library = if row.library == "movies" {
-            Library::Movies
-        } else {
-            Library::Series
+        let library = match row.library.as_str() {
+            "movies" => Library::Movies,
+            "music" => Library::Music,
+            _ => Library::Series,
         };
         let stored: Vec<StoredCondition> =
             serde_json::from_value(row.specifications.clone()).ok()?;
@@ -683,6 +746,7 @@ mod tests {
             original_country: countries::alpha3("US"),
             original_language: 1,
             quality_profile_id: 4,
+            metadata_profile_id: 0,
             root_folder: "/tv".to_owned(),
             series_type: 0,
             status: 1,

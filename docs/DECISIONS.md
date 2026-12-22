@@ -5151,4 +5151,10 @@ owner's choices:
   form), with the music exclusions (a MusicBrainz id and a name) below.
   The artist's delete page offers Lidarr's Add List Exclusion. An
   enabled list is tested as it is saved, as in Lidarr.
+- **Music auto tagging (19i8a)**: the music library's own rules (as the
+  movies', D173) with Lidarr's seven conditions (Genre, Metadata
+  Profile, Monitored, Quality Profile, Root Folder, Status, Tag) at
+  `/api/v1/autotagging`. As in Lidarr they are applied by the artist
+  refresh only (its `UpdateTags`): an add refreshes the artist, an edit
+  waits for the next refresh. A delete answers 200, as Lidarr's.
 

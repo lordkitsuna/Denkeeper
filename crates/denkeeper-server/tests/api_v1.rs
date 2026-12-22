@@ -119,6 +119,12 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/language/{id}"),
     ("get", "/api/v1/parse"),
     ("get", "/api/v1/health"),
+    ("get", "/api/v1/autotagging"),
+    ("post", "/api/v1/autotagging"),
+    ("get", "/api/v1/autotagging/schema"),
+    ("get", "/api/v1/autotagging/{id}"),
+    ("put", "/api/v1/autotagging/{id}"),
+    ("delete", "/api/v1/autotagging/{id}"),
     ("get", "/api/v1/importlist"),
     ("post", "/api/v1/importlist"),
     ("get", "/api/v1/importlist/{id}"),
@@ -5250,6 +5256,227 @@ async fn music_import_lists_are_lidarrs(pool: PgPool) {
     assert_eq!(shows.body, json!([]), "the shows' lists are their own");
     let gone = send(&app, "DELETE", &format!("/api/v1/importlist/{id}"), None).await;
     assert_eq!(gone.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_auto_tagging_has_lidarrs_rules(pool: PgPool) {
+    let spec = Spec::load();
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
+    let app = app_with(pool.clone(), Some(client));
+    let schema = send(&app, "GET", "/api/v1/autotagging/schema", None).await;
+    // Lidarr's spec documents no body here.
+    assert_eq!(schema.status, StatusCode::OK);
+    let names: Vec<&str> = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["implementation"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "GenreSpecification",
+            "MetadataProfileSpecification",
+            "MonitoredSpecification",
+            "QualityProfileSpecification",
+            "RootFolderSpecification",
+            "StatusSpecification",
+            "TagSpecification",
+        ]
+    );
+    let tag = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["implementation"] == "TagSpecification")
+        .unwrap();
+    assert_eq!(tag["fields"][0]["type"], "artistTag");
+
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let tag_id = |label: &'static str| {
+        let app = app.clone();
+        async move {
+            send(&app, "POST", "/api/v1/tag", Some(json!({"label": label})))
+                .await
+                .body["id"]
+                .as_i64()
+                .unwrap()
+        }
+    };
+    let rock = tag_id("rock").await;
+    let profiled = tag_id("profiled").await;
+    let rule = |name: &str, implementation: &str, fields: Value, tag: i64| {
+        json!({"name": name, "removeTagsAutomatically": true, "tags": [tag],
+               "specifications": [{"name": "c", "implementation": implementation,
+                                   "negate": false, "required": false,
+                                   "fields": fields}]})
+    };
+    for refused in [
+        rule(
+            "Net",
+            "NetworkSpecification",
+            json!([{"name": "value", "value": ["HBO"]}]),
+            rock,
+        ),
+        rule(
+            "Zero",
+            "MetadataProfileSpecification",
+            json!([{"name": "value", "value": 0}]),
+            rock,
+        ),
+    ] {
+        let answer = send(&app, "POST", "/api/v1/autotagging", Some(refused)).await;
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+    }
+    let created = send(
+        &app,
+        "POST",
+        "/api/v1/autotagging",
+        Some(rule(
+            "Rock",
+            "GenreSpecification",
+            json!([{"name": "value", "value": ["Rock"]}]),
+            rock,
+        )),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let rock_rule = created.body["id"].as_i64().unwrap();
+    assert_eq!(
+        created.location.as_deref(),
+        Some(format!("/api/v1/autotagging/{rock_rule}").as_str())
+    );
+    let by_profile = send(
+        &app,
+        "POST",
+        "/api/v1/autotagging",
+        Some(rule(
+            "Profiled",
+            "MetadataProfileSpecification",
+            json!([{"name": "value", "value": metadata}]),
+            profiled,
+        )),
+    )
+    .await;
+    assert_eq!(
+        by_profile.status,
+        StatusCode::CREATED,
+        "{}",
+        by_profile.body
+    );
+    let listed = send(&app, "GET", "/api/v1/autotagging", None).await;
+    spec.check("get", "/api/v1/autotagging", listed.status, &listed.body);
+    assert_eq!(listed.body.as_array().unwrap().len(), 2);
+    assert_eq!(
+        send(&app, "GET", "/api/v5/autotagging", None).await.body,
+        json!([])
+    );
+    let got = send(
+        &app,
+        "GET",
+        &format!("/api/v1/autotagging/{rock_rule}"),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v1/autotagging/{id}", got.status, &got.body);
+    assert_eq!(
+        send(
+            &app,
+            "GET",
+            &format!("/api/v5/autotagging/{rock_rule}"),
+            None
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+
+    // The artist's refresh gives it the rules' tags (genre rock).
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+            "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    let artist = added.body["id"].as_i64().unwrap();
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command("RefreshArtist", json!({"artistIds": [artist]})))
+        .await
+        .unwrap();
+    let tagged = send(&app, "GET", &format!("/api/v1/artist/{artist}"), None).await;
+    assert_eq!(tagged.body["tags"], json!([rock, profiled]));
+
+    // A rule that no longer matches takes its tag off.
+    let mut changed = got.body.clone();
+    changed["specifications"][0]["fields"][0]["value"] = json!(["jazz"]);
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/autotagging/{rock_rule}"),
+        Some(changed),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command("RefreshArtist", json!({"artistIds": [artist]})))
+        .await
+        .unwrap();
+    let tagged = send(&app, "GET", &format!("/api/v1/artist/{artist}"), None).await;
+    assert_eq!(tagged.body["tags"], json!([profiled]));
+    let gone = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/autotagging/{rock_rule}"),
+        None,
+    )
+    .await;
+    assert_eq!(gone.status, StatusCode::OK);
+    assert_eq!(
+        send(&app, "GET", "/api/v1/autotagging", None)
+            .await
+            .body
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

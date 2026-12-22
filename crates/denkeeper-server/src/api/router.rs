@@ -707,6 +707,20 @@ fn radarr_router() -> Router<ApiState> {
             routing::get(auto_tagging_routes::list_v3).post(auto_tagging_routes::create_v3),
         )
         .route(
+            "/api/v1/autotagging",
+            routing::get(auto_tagging_routes::list_v1).post(auto_tagging_routes::create_v1),
+        )
+        .route(
+            "/api/v1/autotagging/schema",
+            routing::get(auto_tagging_routes::schema_v1),
+        )
+        .route(
+            "/api/v1/autotagging/{id}",
+            routing::get(auto_tagging_routes::get_v1)
+                .put(auto_tagging_routes::update_v1)
+                .delete(auto_tagging_routes::delete_v1),
+        )
+        .route(
             "/api/v3/autotagging/schema",
             routing::get(auto_tagging_routes::schema_v3),
         )

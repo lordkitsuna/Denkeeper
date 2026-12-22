@@ -1,5 +1,6 @@
 //! `/api/v5/autotagging` (upstream's v5 `AutoTaggingController`; D122)
-//! and Radarr's `/api/v3/autotagging` over the movies' rules (D173).
+//! and Radarr's `/api/v3/autotagging` over the movies' rules (D173);
+//! Lidarr's `/api/v1/autotagging` over the music's (D177).
 
 use axum::Json;
 use axum::body::Bytes;
@@ -405,5 +406,52 @@ pub async fn delete_v3(
     Path(id): Path<i32>,
 ) -> Result<StatusCode, ApiError> {
     library::delete_auto_tag(&api.pool, Library::Movies, id).await?;
+    Ok(StatusCode::OK)
+}
+
+/// Lidarr's: the music's rules, by id.
+pub async fn list_v1(
+    State(api): State<ApiState>,
+) -> Result<Json<Vec<AutoTaggingResource>>, ApiError> {
+    list_in(&api, Library::Music).await
+}
+
+pub async fn get_v1(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<Json<AutoTaggingResource>, ApiError> {
+    get_in(&api, Library::Music, id).await
+}
+
+/// Lidarr's conditions.
+pub async fn schema_v1() -> Json<Vec<AutoTaggingSpecificationSchema>> {
+    schema_in(Library::Music)
+}
+
+/// Lidarr's: a music rule, its v1 `Location`.
+pub async fn create_v1(
+    State(api): State<ApiState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    create_in(&api, Library::Music, &headers, &body).await
+}
+
+/// Lidarr's: a music rule.
+pub async fn update_v1(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    update_in(&api, Library::Music, id, &headers, &body).await
+}
+
+/// Lidarr's: 200, also for an unknown id.
+pub async fn delete_v1(
+    State(api): State<ApiState>,
+    Path(id): Path<i32>,
+) -> Result<StatusCode, ApiError> {
+    library::delete_auto_tag(&api.pool, Library::Music, id).await?;
     Ok(StatusCode::OK)
 }

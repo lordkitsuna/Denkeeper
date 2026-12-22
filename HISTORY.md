@@ -2976,3 +2976,9 @@ D177. `ProviderKind::MusicImportLists` (`/settings/music/importlists`),
 exclusions, Settings > Music's Import Lists link, Add List Exclusion on
 the artist delete page. Tests: ui `music_import_lists_are_managed_through_the_pages`,
 the artist pages test deleting with an exclusion.
+
+## 2026-12-22: 19i8a, music auto tagging
+D177. `MUSIC_IMPLEMENTATIONS` and Lidarr's fields in `auto_tagging/rules.rs`
+(`Test::MetadataProfile`, `TagFacts::of_artist`), `apply_artist_auto_tags`
+run by `RefreshArtist`, `music::change_artist_tags`, the `/api/v1/autotagging`
+routes. Test: api_v1 `music_auto_tagging_has_lidarrs_rules`.

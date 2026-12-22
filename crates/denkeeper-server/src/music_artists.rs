@@ -556,6 +556,12 @@ async fn refresh_artists(
             if let Err(error) = finish_artist_add(pool, &artist).await {
                 tracing::warn!(artist_id = id, %error, "add options not applied");
             }
+            // Lidarr's `UpdateTags`.
+            if let Err(error) =
+                crate::auto_tagging::apply::apply_artist_auto_tags(pool, &[*id]).await
+            {
+                tracing::warn!(artist_id = id, %error, "auto tags not applied");
+            }
             if let Some(covers) = covers {
                 let root = crate::media_cover::root_folder();
                 let written =
