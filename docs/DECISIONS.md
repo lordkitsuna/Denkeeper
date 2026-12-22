@@ -5664,3 +5664,12 @@ by performance, after D179 and D180. What it found and what changed:
   it, not the polling) and `RescanSeries` and `RescanMovie` take it too.
   One process, so a lock in memory suffices. (Lidarr's `RescanFolders`
   already has the disk slot.)
+- **Tags are written on a copy.** Writing a track's tags rewrote the
+  library file in place (as TagLib does for Lidarr): a crash or a full
+  disk mid-write left it corrupt, the only copy once a download is moved,
+  and after a hardlink import the download client's seeding file, the
+  same inode, was rewritten too. The retag now copies the file beside it
+  (`.partial~`), scrubs and writes the copy, flushes it and renames it
+  over the original, which breaks a hardlink instead of writing through
+  it. It costs a copy of each retagged file; the tag writer reads a file's
+  kind from its content first, so the temporary name doesn't matter.

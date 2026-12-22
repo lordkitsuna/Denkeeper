@@ -317,6 +317,16 @@ fn mp4_extras(tag: &mut Ilst, new: &AudioTag) {
     }
 }
 
+/// The file's kind by its content (then its extension), so a copy under
+/// a temporary name (D181) is read as what it is.
+fn probed(
+    path: &Path,
+) -> Result<lofty::probe::Probe<std::io::BufReader<std::fs::File>>, TagWriteError> {
+    Ok(lofty::probe::Probe::open(path)?
+        .guess_file_type()
+        .map_err(FileParseError::from)?)
+}
+
 fn read<F: AudioFile>(path: &Path) -> Result<F, TagWriteError> {
     let mut file = std::fs::File::open(path).map_err(FileParseError::from)?;
     Ok(F::read_from(&mut file, ParseOptions::new())?)
@@ -342,7 +352,7 @@ pub fn write_audio_tag(
         })
         .transpose()?;
     let options = WriteOptions::default();
-    let file_type = lofty::read_from_path(path)?.file_type();
+    let file_type = probed(path)?.read()?.file_type();
     macro_rules! id3v2_file {
         ($kind:ty) => {{
             let mut file: $kind = read(path)?;
@@ -422,10 +432,15 @@ pub fn write_audio_tag(
 /// # Errors
 /// A file that can't be read or written.
 pub fn remove_all_tags(path: &Path) -> Result<(), TagWriteError> {
-    let file = lofty::read_from_path(path)?;
+    let file = probed(path)?.read()?;
     for tag in file.tags() {
+        let mut writable = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(FileParseError::from)?;
         tag.tag_type()
-            .remove_from_path(path, WriteOptions::default())?;
+            .remove_from(&mut writable, WriteOptions::default())?;
     }
     Ok(())
 }

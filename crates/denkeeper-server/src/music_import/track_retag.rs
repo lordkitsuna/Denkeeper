@@ -179,11 +179,30 @@ fn rewrite_file(
         tracing::debug!(path = %path.display(), "no tag changes");
         return None;
     };
-    if scrub && let Err(error) = remove_all_tags(path) {
+    // On a copy beside the file, renamed over it once written and
+    // flushed (D181): a crash or a full disk mid-write leaves the original
+    // whole, and a hardlink shared with the download client's copy is
+    // broken off instead of the seeding file being rewritten.
+    let copy = crate::import::transfer::temporary_path(path);
+    if let Err(error) = std::fs::copy(path, &copy) {
+        tracing::warn!(path = %path.display(), %error, "tag writing failed: the file can't be copied");
+        let _ = std::fs::remove_file(&copy);
+        return None;
+    }
+    if scrub && let Err(error) = remove_all_tags(&copy) {
         tracing::warn!(path = %path.display(), %error, "tag removal failed");
     }
-    if let Err(error) = write_audio_tag(path, &new, cover.as_deref()) {
+    let written = write_audio_tag(&copy, &new, cover.as_deref())
+        .map_err(|error| error.to_string())
+        .and_then(|()| {
+            std::fs::File::open(&copy)
+                .and_then(|file| file.sync_all())
+                .and_then(|()| std::fs::rename(&copy, path))
+                .map_err(|error| error.to_string())
+        });
+    if let Err(error) = written {
         tracing::warn!(path = %path.display(), %error, "tag writing failed");
+        let _ = std::fs::remove_file(&copy);
         return None;
     }
     let metadata = std::fs::metadata(path).ok()?;
@@ -526,4 +545,34 @@ pub async fn retag_artists(pool: &PgPool, command: &Command) -> HandlerResult {
         message = Some(format!("All track files re-tagged for {name}"));
     }
     Ok(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::music_import::audio_tag::test_files::flac;
+
+    #[test]
+    fn a_retag_writes_a_copy_and_leaves_a_hardlinked_one_alone() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("01 One.flac");
+        flac(&path, 10);
+        let seeding = folder.path().join("seeding.flac");
+        std::fs::hard_link(&path, &seeding).unwrap();
+        let before = std::fs::read(&seeding).unwrap();
+        let mut new = read_audio_tag(&path);
+        new.title = Some("One".to_owned());
+        assert!(rewrite_file(&path, new, None, false).is_some());
+        assert_eq!(read_audio_tag(&path).title.as_deref(), Some("One"));
+        assert_eq!(
+            std::fs::read(&seeding).unwrap(),
+            before,
+            "the download client's file"
+        );
+        let left: Vec<_> = std::fs::read_dir(folder.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left.len(), 2, "no copy left behind: {left:?}");
+    }
 }
