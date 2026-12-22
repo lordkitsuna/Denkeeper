@@ -413,6 +413,23 @@ pub async fn series_names(pool: &PgPool) -> Result<Vec<SeriesName>, sqlx::Error>
     .await
 }
 
+/// The quality profile of each of `ids` that exists: `(series, profile)`.
+pub async fn series_quality_profiles(
+    pool: &PgPool,
+    ids: &[i32],
+) -> Result<Vec<(i32, i32)>, sqlx::Error> {
+    let rows = sqlx::query!(
+        "SELECT id, quality_profile_id FROM series WHERE id = ANY($1)",
+        ids
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.id, row.quality_profile_id))
+        .collect())
+}
+
 /// The series whose `title_slug` is `slug` (unique), for the UI's series
 /// pages, which are addressed by slug.
 pub async fn series_id_by_slug(pool: &PgPool, slug: &str) -> Result<Option<i32>, sqlx::Error> {

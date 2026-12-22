@@ -3250,3 +3250,5 @@ D180. The findings D179 left, fixed one commit each.
 - `library::series_names` for the Manual Import and Tags pages.
 - `backup_restore::restricts_scripts` and `postgres_version`, at upload
   and before a staged restore.
+- `movies::movie_grabs_of_downloads`, `music::music_latest_grabs`,
+  `queued_releases`, `library::series_quality_profiles`.

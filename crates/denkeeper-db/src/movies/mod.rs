@@ -63,8 +63,8 @@ pub use movie_file::{
 };
 pub use movie_history::{
     MovieHistoryFilter, MovieHistoryRow, MovieHistorySort, NewMovieHistory, movie_grab_of_download,
-    movie_history_count, movie_history_entry, movie_history_of, movie_history_page,
-    movie_history_since,
+    movie_grabs_of_downloads, movie_history_count, movie_history_entry, movie_history_of,
+    movie_history_page, movie_history_since,
 };
 pub use movie_import_list::{
     MovieImportListDefinition, MovieImportListRow, delete_movie_import_lists,

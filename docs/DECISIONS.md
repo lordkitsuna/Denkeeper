@@ -5550,3 +5550,9 @@ to be fixed too. Each is its own commit; what each settles:
   that script. Uploading a backup with a dump and applying a staged
   one both refuse a `pg_restore` older than 13.22, 14.19, 15.14, 16.10
   or 17.6 (18 and later have it).
+- **Queues read their grabs at once.** Radarr's and Lidarr's queues
+  (and the music judge's queue) read each download's newest grab in one
+  query (`DISTINCT ON (download_id)`), and the format scores read the
+  series' quality profiles in one, instead of a query per row (the
+  latter a ten-subquery series read for one column). The shows' queue
+  already read each held release's series once.

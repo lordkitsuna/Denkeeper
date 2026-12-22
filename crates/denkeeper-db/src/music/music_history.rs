@@ -271,6 +271,35 @@ pub async fn music_grabs_of_download(
     .await
 }
 
+/// The newest grab of each of `download_ids` (the queue's rows), in no
+/// particular order.
+///
+/// # Errors
+/// The database's.
+pub async fn music_latest_grabs(
+    pool: &PgPool,
+    download_ids: &[String],
+) -> Result<Vec<MusicHistoryRow>, sqlx::Error> {
+    if download_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as!(
+        MusicHistoryRow,
+        r#"
+        SELECT DISTINCT ON (download_id)
+               id, artist_id, album_id, track_id, event_type::text AS "event_type!", date,
+               quality_id, revision_version, revision_real, revision_is_repack, source_title,
+               download_id, data
+        FROM music_history
+        WHERE download_id = ANY($1) AND event_type = 'grabbed'
+        ORDER BY download_id, date DESC, id DESC
+        "#,
+        download_ids,
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// A download's history, newest first (Lidarr's `FindByDownloadId`).
 ///
 /// # Errors

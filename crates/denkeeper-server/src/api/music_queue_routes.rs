@@ -38,7 +38,9 @@ use crate::downloads::music_failed::{
     FailedMusicDownload, grabbed_history, mark_music_failed, remove_from,
 };
 use crate::music_search::music_process::grab_pending_music;
-use crate::music_search::music_release_search::{QueuedRelease, queued_release};
+use crate::music_search::music_release_search::{
+    QueuedRelease, queued_release, queued_release_of, queued_releases,
+};
 use crate::search::grab::{GrabError, connect};
 use crate::search::pending::{GrabNowError, release_from_json};
 use crate::upstream_hash::hash_int31;
@@ -132,13 +134,18 @@ async fn music_queue(api: &ApiState) -> Result<MusicQueue, ApiError> {
         .collect()
     };
     let mut entries = Vec::with_capacity(downloads.len() + pending.len());
+    // Every download's grab, read at once.
+    let releases = queued_releases(&api.pool, &downloads.iter().collect::<Vec<_>>()).await?;
     for row in downloads {
         let artist_id = row.artist_id.filter(|id| artists.knows(*id));
         let QueuedRelease {
             quality,
             indexer_flags,
             forced: download_forced,
-        } = queued_release(&api.pool, &row).await?;
+        } = releases
+            .get(&row.view.download_id)
+            .copied()
+            .unwrap_or_else(|| queued_release_of(&row, None));
         let mut album_ids: Vec<Option<i32>> = match artist_id {
             Some(artist_id) => row
                 .album_ids

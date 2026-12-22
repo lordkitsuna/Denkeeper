@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
 use denkeeper_api::{MovieQueueResource, MovieResource, PagingResource, StatusMessageResource};
 use denkeeper_db::downloads::{self, StatusMessage, TrackedDownload};
-use denkeeper_db::movies::{self, MoviePendingRelease};
+use denkeeper_db::movies::{self, MovieHistoryRow, MoviePendingRelease};
 use denkeeper_db::profiles::DelayProfile;
 use denkeeper_db::sqlx::Connection;
 use denkeeper_parser::movie_language::MovieLanguage;
@@ -106,6 +106,18 @@ async fn entries(api: &ApiState) -> Result<(Vec<Entry>, RecordedMovies), ApiErro
     ids.extend(pending.iter().map(|release| release.movie_id));
     let recorded = RecordedMovies::load(api, &ids).await?;
     let now = Utc::now();
+    // Each download's grab, for its indexer flags, read at once.
+    let grabbed: Vec<String> = downloads
+        .iter()
+        .filter(|row| row.movie_id.is_some_and(|id| recorded.movie(id).is_some()))
+        .map(|row| row.view.download_id.clone())
+        .collect();
+    let grabs: HashMap<String, MovieHistoryRow> =
+        movies::movie_grabs_of_downloads(&api.pool, &grabbed)
+            .await?
+            .into_iter()
+            .filter_map(|grab| Some((grab.download_id.clone()?, grab)))
+            .collect();
     let mut entries = Vec::with_capacity(downloads.len() + pending.len());
     for row in downloads {
         let movie_id = row.movie_id.filter(|id| recorded.movie(*id).is_some());
@@ -130,9 +142,7 @@ async fn entries(api: &ApiState) -> Result<(Vec<Entry>, RecordedMovies), ApiErro
             ),
         };
         let indexer_flags = match movie_id {
-            Some(_) => movies::movie_grab_of_download(&api.pool, &row.view.download_id)
-                .await?
-                .map_or(0, |grab| history_flags(&grab)),
+            Some(_) => grabs.get(&row.view.download_id).map_or(0, history_flags),
             None => 0,
         };
         let view = row.view;

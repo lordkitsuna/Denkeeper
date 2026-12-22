@@ -196,12 +196,16 @@ pub async fn load_artist(
     .await
     .unwrap_or_default();
     let mut queued = Vec::new();
-    for download in downloads::music_queue_downloads(pool)
+    let artist_downloads: Vec<TrackedDownload> = downloads::music_queue_downloads(pool)
         .await?
         .into_iter()
         .filter(|download| download.artist_id == Some(artist_id))
-    {
-        let release = queued_release(pool, &download).await?;
+        .collect();
+    let releases = queued_releases(pool, &artist_downloads.iter().collect::<Vec<_>>()).await?;
+    for download in artist_downloads {
+        let Some(release) = releases.get(&download.view.download_id).copied() else {
+            continue;
+        };
         let (_, format_score) = recorded_formats(
             &profile,
             &formats,
@@ -907,11 +911,45 @@ pub(crate) async fn queued_release(
     download: &TrackedDownload,
 ) -> Result<QueuedRelease, sqlx::Error> {
     let grabs = music::music_grabs_of_download(pool, &download.view.download_id).await?;
-    let grab = grabs.first();
+    Ok(queued_release_of(download, grabs.first()))
+}
+
+/// [`queued_release`] for several downloads, their grabs read at once: by
+/// download id.
+///
+/// # Errors
+/// The database's.
+pub(crate) async fn queued_releases(
+    pool: &PgPool,
+    downloads: &[&TrackedDownload],
+) -> Result<HashMap<String, QueuedRelease>, sqlx::Error> {
+    let ids: Vec<String> = downloads
+        .iter()
+        .map(|download| download.view.download_id.clone())
+        .collect();
+    let grabs: HashMap<String, MusicHistoryRow> = music::music_latest_grabs(pool, &ids)
+        .await?
+        .into_iter()
+        .filter_map(|grab| Some((grab.download_id.clone()?, grab)))
+        .collect();
+    Ok(downloads
+        .iter()
+        .map(|download| {
+            let id = &download.view.download_id;
+            (id.clone(), queued_release_of(download, grabs.get(id)))
+        })
+        .collect())
+}
+
+/// What the queue reads of `download` given its newest grab.
+pub(crate) fn queued_release_of(
+    download: &TrackedDownload,
+    grab: Option<&MusicHistoryRow>,
+) -> QueuedRelease {
     let quality = parse_album_title(&download.view.title)
         .or_else(|| grab.and_then(|grab| parse_album_title(&grab.source_title)))
         .map_or_else(MusicQualityModel::default, |parsed| parsed.quality);
-    Ok(QueuedRelease {
+    QueuedRelease {
         quality,
         indexer_flags: grab
             .and_then(|grab| grab.data["indexerFlags"].as_str())
@@ -919,5 +957,5 @@ pub(crate) async fn queued_release(
         forced: grab
             .and_then(|grab| grab.data["downloadForced"].as_str())
             .is_some_and(|forced| forced.trim().eq_ignore_ascii_case("true")),
-    })
+    }
 }

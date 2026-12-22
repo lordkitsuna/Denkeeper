@@ -43,12 +43,10 @@ impl FormatScores {
             .into_iter()
             .map(|profile| (profile.id, profile))
             .collect();
-        let mut series_profiles = HashMap::new();
-        for series_id in series_ids {
-            if let Some(info) = library::series_search_info(pool, *series_id).await? {
-                series_profiles.insert(*series_id, info.quality_profile_id);
-            }
-        }
+        let series_profiles = library::series_quality_profiles(pool, series_ids)
+            .await?
+            .into_iter()
+            .collect();
         Ok(Self {
             formats,
             profiles,
