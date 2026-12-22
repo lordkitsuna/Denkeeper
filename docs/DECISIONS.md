@@ -5125,5 +5125,23 @@ owner's choices:
   list fetches and tests as Lidarr's (`CleanupListItems` included);
   a MusicBrainz series is read by the server (19i7c). Lidarr's
   provider `message` (the series' warning) isn't served, as no
-  provider's is. Saving a list doesn't sync it until the sync exists.
+  provider's is.
+- **The music list sync (19i7c)**: `ImportListSync` syncs the music
+  lists beside the others (one command name; `musicDefinitionId` names
+  one music list, as `movieDefinitionId` a movie list, and a saved list
+  queues it). Lidarr's fetch (automatic add, the minimum refresh
+  interval, back-off; a list named alone is always fetched), its
+  `DistinctBy`, its mapping (albums by id or by title and artist,
+  artists by name, through MusicBrainz), exclusions, the existing
+  album's and artist's monitoring with their searches, new artists
+  added with its add options (a list monitoring specific albums
+  monitors only the listed ones). Differences: an album listed for an
+  artist already in the library but left out by its metadata profile
+  isn't added (Lidarr adds it; Denkeeper keeps an artist's albums to
+  its profile), and a new artist's listed albums come with its first
+  refresh, so "Albums added" counts them. A MusicBrainz series is read
+  from MusicBrainz's `series` with its release groups, each album's
+  artist then looked up (Lidarr's metadata server answers with both). A
+  lookup that fails skips its item, where Lidarr's sync would stop.
+  Without a TMDB key the music lists still sync; the others are left.
 

@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
-use denkeeper_metadata::{AlbumFilter, artist_details, search_artists};
+use denkeeper_metadata::{
+    AlbumFilter, SeriesAlbum, artist_details, search_albums_by, search_artists, series_albums,
+};
 use fake::FakeMusicBrainz;
 use serde_json::json;
 
@@ -171,5 +173,57 @@ async fn searching_takes_text_or_an_id() {
             .await
             .unwrap()
             .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn series_and_album_searches_for_the_music_lists() {
+    let fake = FakeMusicBrainz::start().await;
+    let series = "99999999-8888-7777-6666-555555555555";
+    fake.serve(
+        &format!("/series/{series}?inc=release-group-rels"),
+        json!({"id": series, "name": "Best Of", "relations": [
+            {"type": "part of", "release_group": {"id": "g1", "title": "One"}},
+            {"type": "part of", "url": {"resource": "https://example.invalid/"}},
+            {"type": "part of", "release_group": {"id": "g2", "title": "Two"}}
+        ]}),
+    );
+    fake.serve(
+        "/release-group?limit=25&query=releasegroup:(first) AND artist:(made up band)",
+        json!({"release-groups": [{"id": "g1", "title": "First",
+               "artist-credit": [{"artist": {"id": ARTIST, "name": "Made Up Band"}}]}]}),
+    );
+    fake.serve(
+        "/release-group?limit=25&query=first",
+        json!({"release-groups": []}),
+    );
+    let client = client(&fake);
+    assert_eq!(
+        series_albums(&client, series).await.unwrap(),
+        [
+            SeriesAlbum {
+                foreign_album_id: "g1".to_owned(),
+                title: "One".to_owned()
+            },
+            SeriesAlbum {
+                foreign_album_id: "g2".to_owned(),
+                title: "Two".to_owned()
+            },
+        ]
+    );
+    let found = search_albums_by(&client, "First", Some("Made Up Band"))
+        .await
+        .unwrap();
+    assert_eq!(found[0].artist.as_ref().unwrap().foreign_artist_id, ARTIST);
+    assert!(
+        search_albums_by(&client, "First", None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        series_albums(&client, "11111111-0000-0000-0000-000000000000")
+            .await
+            .is_err()
     );
 }

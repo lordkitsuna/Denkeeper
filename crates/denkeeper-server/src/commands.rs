@@ -6,6 +6,7 @@ use std::time::Duration;
 use denkeeper_db::commands::{self, Command, CommandError, CommandFlags, HandlerResult, Registry};
 use denkeeper_db::library::{self, MetadataProvider};
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::tmdb::TmdbClient;
 use denkeeper_metadata::xem::XemClient;
 use serde::Deserialize;
@@ -88,17 +89,7 @@ pub fn registry(
         }
     });
     // D35: importing a Sonarr database; the report is the message.
-    // Upstream's `ImportListSyncCommand` (D47): every list due, or the
-    // one named by `definitionId`.
-    let list_pool = pool.clone();
-    let list_tmdb = tmdb.clone();
-    registry.register("ImportListSync", CommandFlags::default(), move |command| {
-        let pool = list_pool.clone();
-        let tmdb = list_tmdb.clone();
-        async move {
-            import_lists::list_sync::import_list_sync(&pool, tmdb.as_deref(), &command).await
-        }
-    });
+    register_import_list_sync(&mut registry, pool.clone(), tmdb.clone(), None);
     let rescan_tmdb = tmdb.clone();
     let radarr_tmdb = tmdb.clone();
     let import_pool = pool.clone();
@@ -422,6 +413,31 @@ pub fn register_history_archive(registry: &mut Registry, pool: PgPool, archive_a
                 .await
                 .map_err(|error| CommandError::new(format!("Archiving history failed: {error}")))?;
             Ok(Some(format!("{moved} history event(s) archived")))
+        }
+    });
+}
+
+/// Registers `ImportListSync` (upstream's `ImportListSyncCommand`, D47):
+/// every list due, or the one its body names. The music lists sync
+/// through `musicbrainz` (D177); none leaves them unsynced.
+pub fn register_import_list_sync(
+    registry: &mut Registry,
+    pool: PgPool,
+    tmdb: Option<Arc<TmdbClient>>,
+    musicbrainz: Option<Arc<MusicBrainzClient>>,
+) {
+    registry.register("ImportListSync", CommandFlags::default(), move |command| {
+        let pool = pool.clone();
+        let tmdb = tmdb.clone();
+        let musicbrainz = musicbrainz.clone();
+        async move {
+            import_lists::list_sync::import_list_sync(
+                &pool,
+                tmdb.as_deref(),
+                musicbrainz.as_deref(),
+                &command,
+            )
+            .await
         }
     });
 }

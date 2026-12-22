@@ -11,7 +11,7 @@ use tokio::sync::Mutex;
 
 use crate::musicbrainz::mb_models::{
     MbArtist, MbArtistSearch, MbReleaseBrowse, MbReleaseGroup, MbReleaseGroupBrowse,
-    MbReleaseGroupSearch,
+    MbReleaseGroupSearch, MbSeries,
 };
 use crate::tmdb::tmdb_client::install_ring_provider;
 
@@ -161,6 +161,15 @@ impl MusicBrainzClient {
         self.get(
             &format!("/release-group/{}", id_segment(mbid)),
             &[("inc", "artist-credits")],
+        )
+        .await
+    }
+
+    /// A series with the release groups in it (MusicBrainz Series lists).
+    pub async fn series(&self, mbid: &str) -> Result<MbSeries, MusicBrainzError> {
+        self.get(
+            &format!("/series/{}", id_segment(mbid)),
+            &[("inc", "release-group-rels")],
         )
         .await
     }

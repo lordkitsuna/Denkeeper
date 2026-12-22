@@ -530,6 +530,66 @@ pub async fn search_albums(
     }
 }
 
+/// Lidarr's `SearchForNewAlbum(title, artist)` as the music list sync
+/// maps an album item: an id term looks the release group up; text
+/// searches release groups by title, by the artist's name too when the
+/// item gives one.
+///
+/// # Errors
+/// The request's failure; an unknown id is no results.
+pub async fn search_albums_by(
+    client: &MusicBrainzClient,
+    term: &str,
+    artist: Option<&str>,
+) -> Result<Vec<AlbumHit>, MusicBrainzError> {
+    let artist = artist.map(str::trim).filter(|name| !name.is_empty());
+    match (parse_artist_term(term), artist) {
+        (ArtistTerm::Text(text), Some(artist)) if !text.is_empty() => Ok(client
+            .search_release_groups(&format!(
+                "releasegroup:({}) AND artist:({})",
+                escape_query(&text),
+                escape_query(&artist.to_lowercase())
+            ))
+            .await?
+            .release_groups
+            .iter()
+            .map(album_hit)
+            .collect()),
+        _ => search_albums(client, term).await,
+    }
+}
+
+/// A release group in a MusicBrainz series: what a MusicBrainz Series
+/// list gives (Lidarr's metadata server answers with the artists too;
+/// MusicBrainz's series doesn't, so the sync looks each album up).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesAlbum {
+    pub foreign_album_id: String,
+    pub title: String,
+}
+
+/// The release groups of a MusicBrainz series, in its order.
+///
+/// # Errors
+/// The request's failure, an unknown series included.
+pub async fn series_albums(
+    client: &MusicBrainzClient,
+    series_id: &str,
+) -> Result<Vec<SeriesAlbum>, MusicBrainzError> {
+    Ok(client
+        .series(series_id)
+        .await?
+        .relations
+        .into_iter()
+        .filter_map(|relation| relation.release_group)
+        .filter(|group| !group.id.is_empty())
+        .map(|group| SeriesAlbum {
+            foreign_album_id: group.id,
+            title: group.title,
+        })
+        .collect())
+}
+
 /// One of `/api/v1/search`'s results.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SearchHit {

@@ -7684,6 +7684,7 @@ async fn run_list_sync(pool: &PgPool, fake: &FakeTmdb, id: i64) -> String {
     denkeeper_server::import_lists::list_sync::import_list_sync(
         pool,
         Some(&tmdb_client(fake)),
+        None,
         &command,
     )
     .await

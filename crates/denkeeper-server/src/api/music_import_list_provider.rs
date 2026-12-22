@@ -4,6 +4,7 @@
 //! D177).
 
 use denkeeper_db::SaveProviderError;
+use denkeeper_db::commands::{self, Priority, Trigger};
 use denkeeper_db::music::{self, MusicImportListDefinition};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_importlists::{
@@ -19,6 +20,7 @@ use crate::api::import_list_provider::time_span;
 use crate::api::provider_routes::{Definition, ProviderApi, ProviderImplementation, ProviderKind};
 use crate::api::series_add::Failures;
 use crate::disk;
+use crate::music_import_lists::test_series;
 
 pub(crate) struct MusicImportLists;
 
@@ -334,12 +336,34 @@ impl ProviderKind for MusicImportLists {
         Ok(())
     }
 
+    /// Lidarr's `ImportListUpdatedHandler`: a list added or changed
+    /// syncs now, named by `musicDefinitionId` since the command's name
+    /// is shared with the shows' and the movies' (D177).
+    async fn saved(api: &ApiState, id: i32) -> Result<(), ApiError> {
+        let mut command = api
+            .registry
+            .new_command(
+                "ImportListSync",
+                json!({"musicDefinitionId": id}),
+                Priority::Normal,
+                Trigger::Unspecified,
+            )
+            .map_err(|unknown| ApiError::Internal(format!("Unknown command: {}", unknown.0)))?;
+        command.send_updates_to_client = true;
+        command.update_scheduled_task = false;
+        commands::push(&api.pool, &command).await?;
+        Ok(())
+    }
+
     async fn test(
-        _api: &ApiState,
+        api: &ApiState,
         definition: &Definition<MusicImportListOptions>,
     ) -> Vec<SettingsFailure> {
         match MusicImportList::new(&definition.implementation, &definition.settings) {
-            Ok(list) => list.test().await,
+            Ok(list) => match test_series(api.musicbrainz.as_deref(), &list).await {
+                Some(failures) => failures,
+                None => list.test().await,
+            },
             Err(error) => vec![SettingsFailure::new(
                 "",
                 format!("Test was aborted due to an error: {error}"),

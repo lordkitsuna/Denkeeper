@@ -1,10 +1,13 @@
 //! Lidarr's import lists with their tags, saved as its provider
 //! definitions are (D177).
 
+use chrono::Utc;
 use serde_json::{Map, Value};
-use sqlx::PgPool;
+use sqlx::{Connection, PgPool};
 
 use crate::SaveProviderError;
+use crate::import_lists::ListStatus;
+use crate::indexers::Failure;
 
 /// What the user sets on a list (Lidarr's `ImportListDefinition`).
 #[derive(Debug, Clone, PartialEq)]
@@ -224,4 +227,102 @@ pub async fn delete_music_import_lists(pool: &PgPool, ids: &[i32]) -> Result<u64
         .execute(pool)
         .await?;
     Ok(deleted.rows_affected())
+}
+
+/// Every music list's status (`has_removed_item_since_last_clean` is
+/// always false: Lidarr has no clean library).
+pub async fn music_list_statuses(pool: &PgPool) -> Result<Vec<ListStatus>, sqlx::Error> {
+    sqlx::query_as!(
+        ListStatus,
+        r#"
+        SELECT import_list_id, initial_failure, most_recent_failure, escalation_level,
+               disabled_till, last_info_sync, false AS "has_removed_item_since_last_clean!"
+        FROM music_import_list_status ORDER BY import_list_id
+        "#
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Applies `change` under a lock on the list's row; nothing for a list
+/// that no longer exists.
+async fn change_status(
+    pool: &PgPool,
+    list_id: i32,
+    change: impl FnOnce(&ListStatus) -> ListStatus,
+) -> Result<(), sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
+    let exists = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM music_import_lists WHERE id = $1 FOR UPDATE) AS "exists!""#,
+        list_id
+    )
+    .fetch_one(&mut *transaction)
+    .await?;
+    if !exists {
+        return Ok(());
+    }
+    let current = sqlx::query_as!(
+        ListStatus,
+        r#"
+        SELECT import_list_id, initial_failure, most_recent_failure, escalation_level,
+               disabled_till, last_info_sync, false AS "has_removed_item_since_last_clean!"
+        FROM music_import_list_status WHERE import_list_id = $1
+        "#,
+        list_id
+    )
+    .fetch_optional(&mut *transaction)
+    .await?
+    .unwrap_or(ListStatus {
+        import_list_id: list_id,
+        ..ListStatus::default()
+    });
+    let next = change(&current);
+    sqlx::query!(
+        r#"
+        INSERT INTO music_import_list_status (import_list_id, initial_failure,
+                                              most_recent_failure, escalation_level,
+                                              disabled_till, last_info_sync)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (import_list_id) DO UPDATE
+        SET initial_failure = EXCLUDED.initial_failure,
+            most_recent_failure = EXCLUDED.most_recent_failure,
+            escalation_level = EXCLUDED.escalation_level,
+            disabled_till = EXCLUDED.disabled_till,
+            last_info_sync = EXCLUDED.last_info_sync
+        "#,
+        list_id,
+        next.initial_failure,
+        next.most_recent_failure,
+        next.escalation_level,
+        next.disabled_till,
+        next.last_info_sync,
+    )
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await
+}
+
+/// A failed fetch: the list backs off.
+pub async fn record_music_list_failure(
+    pool: &PgPool,
+    list_id: i32,
+    failure: Failure,
+) -> Result<(), sqlx::Error> {
+    let now = Utc::now();
+    change_status(pool, list_id, |status| {
+        status.with_back_off(&status.back_off().after_failure(now, failure))
+    })
+    .await
+}
+
+/// A good fetch: Lidarr's `RecordSuccess` and `UpdateListSyncStatus`.
+pub async fn record_music_list_synced(pool: &PgPool, list_id: i32) -> Result<(), sqlx::Error> {
+    let now = Utc::now();
+    change_status(pool, list_id, |status| {
+        let mut next = status.with_back_off(&status.back_off().after_success());
+        next.last_info_sync = Some(now);
+        next
+    })
+    .await
 }

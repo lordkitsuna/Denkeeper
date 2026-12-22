@@ -142,6 +142,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/movie_import_lists.rs`: the movie list sync (fetch, TMDB
     matching, adds, the clean library; D161), run by `ImportListSync`
     beside the shows' (`import_lists/list_sync.rs`).
+  - `src/music_import_lists.rs`: the music list sync (fetch, MusicBrainz
+    mapping, exclusions, artists added and monitoring; D177), run by
+    `ImportListSync` beside the others.
   - `src/music_artists.rs`: adding an artist from MusicBrainz,
     `RefreshArtist` with Lidarr's should-refresh rule, the add options
     after the first refresh (D177).

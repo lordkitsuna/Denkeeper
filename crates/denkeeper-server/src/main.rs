@@ -414,6 +414,13 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
             musicbrainz.clone(),
             covers,
         );
+        // The music lists need MusicBrainz too (D177).
+        denkeeper_server::commands::register_import_list_sync(
+            &mut registry,
+            database.pool().clone(),
+            tmdb.clone(),
+            musicbrainz.clone(),
+        );
         let registry = Arc::new(registry);
         let lifecycle = Lifecycle::new(stop_tx.clone());
         let state = AppState {

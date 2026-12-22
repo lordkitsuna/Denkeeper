@@ -66,7 +66,8 @@ pub use music_history::{
 };
 pub use music_import_list::{
     MusicImportListDefinition, MusicImportListRow, delete_music_import_lists,
-    insert_music_import_list, music_import_list, music_import_lists, update_music_import_list,
+    insert_music_import_list, music_import_list, music_import_lists, music_list_statuses,
+    record_music_list_failure, record_music_list_synced, update_music_import_list,
 };
 pub use music_match_data::{
     AlbumMatchRow, ArtistJudgeRow, MissingAlbum, WantedAlbum, album_artist, artist_album_matches,

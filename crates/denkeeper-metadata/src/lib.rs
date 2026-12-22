@@ -22,8 +22,9 @@ pub use movie_metadata::{
 };
 pub use music_metadata::{
     AlbumFilter, AlbumHit, ArtistDetails, ArtistTerm, MusicAlbum, MusicArtist, MusicMedium,
-    MusicRelease, MusicTrack, SearchHit, artist_details, map_album, map_artist, map_release,
-    parse_artist_term, partial_date, search_albums, search_all, search_artists,
+    MusicRelease, MusicTrack, SearchHit, SeriesAlbum, artist_details, map_album, map_artist,
+    map_release, parse_artist_term, partial_date, search_albums, search_albums_by, search_all,
+    search_artists, series_albums,
 };
 pub use music_refresh::{
     ArtistRefreshError, ArtistRefreshReport, metadata_input, refresh_artist,

@@ -2960,3 +2960,12 @@ and unit (2), api_v1 `music_import_lists_are_lidarrs`.
 Also: a refresh removes gone cover folders only with a cover client, so
 parallel tests' refreshes no longer remove the covers test's folders
 under the shared cover root (a flake seen in the full suite).
+
+## 2026-12-22: 19i7c, the music list sync
+D177. Migration 97 `music_import_list_status`; `src/music_import_lists.rs`;
+`ImportListSync` (registered again with MusicBrainz by
+`commands::register_import_list_sync`) with `musicDefinitionId`; the
+music list provider's `saved` and MusicBrainz Series test; the
+MusicBrainz client's `series`, `series_albums`, `search_albums_by`.
+Tests: metadata `series_and_album_searches_for_the_music_lists`, api_v1
+`music_lists_sync_as_lidarrs`.

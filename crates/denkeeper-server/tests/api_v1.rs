@@ -352,6 +352,12 @@ fn app_with(pool: PgPool, musicbrainz: Option<Arc<MusicBrainzClient>>) -> Router
         musicbrainz.clone(),
         None,
     );
+    denkeeper_server::commands::register_import_list_sync(
+        &mut registry,
+        pool.clone(),
+        None,
+        musicbrainz.clone(),
+    );
     registry.register(
         "MoveArtist",
         denkeeper_db::commands::CommandFlags::default(),
@@ -4861,6 +4867,212 @@ async fn release_titles_are_parsed_as_lidarrs(pool: PgPool) {
     let blank = send(&app, "GET", "/api/v1/parse?title=%20", None).await;
     assert_eq!(blank.status, StatusCode::OK);
     assert_eq!(blank.body, Value::Null);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_lists_sync_as_lidarrs(pool: PgPool) {
+    const SERIES: &str = "99999999-8888-7777-6666-555555555555";
+    const KEPT: &str = "aaaaaaaa-0000-0000-0000-000000000001";
+    const LISTED: &str = "aaaaaaaa-0000-0000-0000-000000000002";
+    const EXCLUDED: &str = "aaaaaaaa-0000-0000-0000-000000000003";
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    // The artist's albums by MusicBrainz ids, as the series names them.
+    fake.serve(
+        &format!("/release-group?artist={ARTIST}&inc=artist-credits&limit=100&offset=0"),
+        json!({"release-group-count": 2, "release-groups": [
+            {"id": KEPT, "title": "First", "primary-type": "Album", "first-release-date": "2001"},
+            {"id": LISTED, "title": "Second", "primary-type": "Album", "first-release-date": "2005"}
+        ]}),
+    );
+    for (group, release) in [(KEPT, "b1"), (LISTED, "b3")] {
+        fake.serve(
+            &format!("/release?inc=media+recordings+artist-credits+labels&limit=100&offset=0&release-group={group}"),
+            json!({"release-count": 1, "releases": [{"id": release, "title": "Release",
+                   "status": "Official", "media": [{"position": 1, "format": "CD", "tracks": [
+                       {"id": format!("{release}-t1"), "number": "1", "title": "One", "position": 1,
+                        "length": 1000, "recording": {"id": format!("{release}-r1")}}
+                   ]}]}]}),
+        );
+    }
+    fake.serve(
+        &format!("/series/{SERIES}?inc=release-group-rels"),
+        json!({"id": SERIES, "relations": [
+            {"type": "part of", "release_group": {"id": LISTED, "title": "Second"}},
+            {"type": "part of", "release_group": {"id": EXCLUDED, "title": "Third"}}
+        ]}),
+    );
+    for (group, title) in [(LISTED, "Second"), (EXCLUDED, "Third")] {
+        fake.serve(
+            &format!("/release-group/{group}?inc=artist-credits"),
+            json!({"id": group, "title": title, "primary-type": "Album",
+                   "artist-credit": [{"artist": {"id": ARTIST, "name": "Made Up Band"}}]}),
+        );
+    }
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
+    denkeeper_server::commands::register_import_list_sync(
+        &mut registry,
+        pool.clone(),
+        None,
+        Some(client.clone()),
+    );
+    let app = app_with(pool.clone(), Some(client));
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let excluded = send(
+        &app,
+        "POST",
+        "/api/v1/importlistexclusion",
+        Some(json!({"foreignId": EXCLUDED, "artistName": "Made Up Band - Third"})),
+    )
+    .await;
+    assert_eq!(excluded.status, StatusCode::CREATED);
+    let list = json!({
+        "name": "Best Of", "implementation": "MusicBrainzSeries",
+        "configContract": "MusicBrainzSeriesSettings",
+        "fields": [{"name": "seriesId", "value": SERIES}],
+        "enableAutomaticAdd": true, "shouldMonitor": "specificAlbum", "shouldSearch": false,
+        "rootFolderPath": root, "monitorNewItems": "none",
+        "qualityProfileId": quality, "metadataProfileId": metadata, "tags": [],
+    });
+    let tested = send(&app, "POST", "/api/v1/importlist/test", Some(list.clone())).await;
+    assert_eq!(tested.status, StatusCode::NO_CONTENT, "{}", tested.body);
+    let made = send(&app, "POST", "/api/v1/importlist", Some(list.clone())).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let id = made.body["id"].as_i64().unwrap();
+    // Lidarr's `ImportListUpdatedHandler`: the new list syncs now.
+    let queued: Vec<Value> =
+        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'ImportListSync' ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(queued, [json!({"musicDefinitionId": id})]);
+
+    let sync = |body: Value| {
+        let registry = &registry;
+        async move {
+            registry
+                .get("ImportListSync")
+                .unwrap()
+                .start(command("ImportListSync", body))
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        sync(json!({"musicDefinitionId": id})).await,
+        "Import List Sync Completed. Items found: 2, Artists added: 1, Albums added: 1"
+    );
+    let artists = send(&app, "GET", "/api/v1/artist", None).await.body;
+    let artist = &artists[0];
+    assert_eq!(artist["foreignArtistId"], ARTIST);
+    assert_eq!(artist["monitored"], true);
+    assert_eq!(artist["monitorNewItems"], "none");
+    assert_eq!(artist["path"], format!("{root}/Made Up Band"));
+    let artist_id = artist["id"].as_i64().unwrap();
+    // The new artist's refresh monitors the listed album only.
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command(
+            "RefreshArtist",
+            json!({"artistIds": [artist_id], "isNewArtist": true}),
+        ))
+        .await
+        .unwrap();
+    let monitored = |albums: &Value| -> Vec<(String, bool)> {
+        albums
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|album| {
+                (
+                    album["foreignAlbumId"].as_str().unwrap().to_owned(),
+                    album["monitored"].as_bool().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let albums = send(
+        &app,
+        "GET",
+        &format!("/api/v1/album?artistId={artist_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        monitored(&albums.body),
+        [(KEPT.to_owned(), false), (LISTED.to_owned(), true)]
+    );
+
+    // An album in the library: the entire artist monitored, a search.
+    let mut changed = send(&app, "GET", &format!("/api/v1/importlist/{id}"), None)
+        .await
+        .body;
+    changed["shouldMonitor"] = json!("entireArtist");
+    changed["shouldMonitorExisting"] = json!(true);
+    changed["shouldSearch"] = json!(true);
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/importlist/{id}"),
+        Some(changed),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    assert_eq!(
+        sync(json!({"musicDefinitionId": id})).await,
+        "Import List Sync Completed. Items found: 2, Artists added: 0, Albums added: 0"
+    );
+    let albums = send(
+        &app,
+        "GET",
+        &format!("/api/v1/album?artistId={artist_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        monitored(&albums.body),
+        [(KEPT.to_owned(), true), (LISTED.to_owned(), true)]
+    );
+    let searches: Vec<Value> = sqlx::query_scalar(
+        "SELECT body FROM commands WHERE name = 'MissingAlbumSearch' ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(searches, [json!({"artistId": artist_id})]);
+
+    // Every library at once: without TMDB only the music lists sync.
+    assert_eq!(
+        sync(json!({})).await,
+        "Import List Sync Completed. Items found: 0, Artists added: 0, Albums added: 0",
+        "the list isn't due again yet"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

@@ -9,6 +9,7 @@ use denkeeper_db::commands::{Command, CommandError, HandlerResult, Trigger};
 use denkeeper_db::import_lists::{self, ExclusionRow, ImportListRow, LibrarySeries};
 use denkeeper_db::library::{MonitorType, PendingAdd, SeasonChoice, SeriesType};
 use denkeeper_db::sqlx::PgPool;
+use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
 use denkeeper_metadata::tmdb::{TmdbClient, TmdbError};
 use serde_json::Value;
 
@@ -24,8 +25,8 @@ fn database(error: denkeeper_db::sqlx::Error) -> CommandError {
 }
 
 /// The command's `name` argument in any letter case: `definitionId`
-/// names a show list, `movieDefinitionId` a movie list (D161); either is
-/// synced now, alone.
+/// names a show list, `movieDefinitionId` a movie list (D161),
+/// `musicDefinitionId` a music list (D177); each is synced now, alone.
 fn argument_id(body: &Value, name: &str) -> Option<i32> {
     body.as_object()?
         .iter()
@@ -35,44 +36,73 @@ fn argument_id(body: &Value, name: &str) -> Option<i32> {
         .filter(|id| *id > 0)
 }
 
-/// Runs `ImportListSync`: Sonarr's and Radarr's command share the name,
-/// so one run syncs both libraries' lists unless the body names one list
-/// (D161).
+/// Runs `ImportListSync`: Sonarr's, Radarr's and Lidarr's command share
+/// the name, so one run syncs every library's lists unless the body
+/// names one list (D161, D177). The music lists need MusicBrainz, the
+/// others TMDB.
 ///
 /// # Errors
-/// Without TMDB, or on a database error.
+/// Without TMDB when no music list synced either, or on a database
+/// error.
 pub async fn import_list_sync(
     pool: &PgPool,
     tmdb: Option<&TmdbClient>,
+    musicbrainz: Option<&MusicBrainzClient>,
     command: &Command,
 ) -> HandlerResult {
-    let tmdb = tmdb.ok_or_else(|| CommandError::new(NO_TMDB_KEY.to_owned()))?;
     let show_id = argument_id(&command.body, "definitionId");
     let movie_id = argument_id(&command.body, "movieDefinitionId");
-    let shows = if movie_id.is_some() {
-        None
-    } else {
-        sync_shows(pool, tmdb, show_id).await?
-    };
-    let movies = if show_id.is_some() {
-        None
-    } else {
-        crate::movie_import_lists::sync_movie_lists(pool, tmdb, movie_id).await?
-    };
-    Ok(Some(match (shows, movies) {
-        (None, None) => "No import lists with automatic add enabled".to_owned(),
-        (Some((found, added)), None) => {
-            format!("Import List Sync Completed. Items found: {found}, Series added: {added}")
+    let music_id = argument_id(&command.body, "musicDefinitionId");
+    let music = match musicbrainz {
+        Some(client) if show_id.is_none() && movie_id.is_none() => {
+            crate::music_import_lists::sync_music_lists(pool, client, music_id).await?
         }
-        (None, Some(movies)) => format!(
-            "Import List Sync Completed. Items found: {}, Movies added: {}",
-            movies.found, movies.added
-        ),
-        (Some((found, added)), Some(movies)) => format!(
-            "Import List Sync Completed. Items found: {}, Series added: {added}, Movies added: {}",
-            found + movies.found,
-            movies.added
-        ),
+        _ => None,
+    };
+    let (shows, movies) = if music_id.is_some() {
+        (None, None)
+    } else if tmdb.is_none() && music.is_some() {
+        // The music lists synced; only the others need TMDB.
+        tracing::warn!("{NO_TMDB_KEY}: the shows' and movies' lists aren't synced");
+        (None, None)
+    } else {
+        let tmdb = tmdb.ok_or_else(|| CommandError::new(NO_TMDB_KEY.to_owned()))?;
+        let shows = if movie_id.is_some() {
+            None
+        } else {
+            sync_shows(pool, tmdb, show_id).await?
+        };
+        let movies = if show_id.is_some() {
+            None
+        } else {
+            crate::movie_import_lists::sync_movie_lists(pool, tmdb, movie_id).await?
+        };
+        (shows, movies)
+    };
+    let mut found = 0;
+    let mut parts = Vec::new();
+    if let Some((items, added)) = shows {
+        found += items;
+        parts.push(format!("Series added: {added}"));
+    }
+    if let Some(movies) = movies {
+        found += movies.found;
+        parts.push(format!("Movies added: {}", movies.added));
+    }
+    if let Some(music) = music {
+        found += music.found;
+        parts.push(format!(
+            "Artists added: {}, Albums added: {}",
+            music.artists_added, music.albums_added
+        ));
+    }
+    Ok(Some(if parts.is_empty() {
+        "No import lists with automatic add enabled".to_owned()
+    } else {
+        format!(
+            "Import List Sync Completed. Items found: {found}, {}",
+            parts.join(", ")
+        )
     }))
 }
 

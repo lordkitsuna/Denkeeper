@@ -93,6 +93,26 @@ pub struct MbReleaseGroup {
     pub score: Option<u32>,
 }
 
+/// `GET /series/{mbid}?inc=release-group-rels`: a series and the
+/// release groups in it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct MbSeries {
+    pub id: String,
+    pub name: String,
+    pub relations: Vec<MbSeriesRelation>,
+}
+
+/// One of a series' relationships; only release groups are asked for.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct MbSeriesRelation {
+    /// `part of` for a release group in the series.
+    #[serde(rename = "type")]
+    pub relation_type: String,
+    pub release_group: Option<MbReleaseGroup>,
+}
+
 /// `GET /release-group?query=`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
