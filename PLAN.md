@@ -1286,5 +1286,9 @@ naming, profiles, lists). Each part is its own commit, in this order:
 - 19l: import from Lidarr, like the Sonarr and Radarr imports, last:
   from Lidarr's schema at the reference commit (migration 81) with
   made-up rows, as the owner has no Lidarr install to test on. The
-  owner may drop it.
+  owner may drop it. In parts: 19l1 reading `lidarr.db`, the plan, the
+  settings, `--import-lidarr`; 19l2 artists with their albums'
+  monitoring and track files, exclusions; 19l3 indexers, download
+  clients, connections, path mappings, import lists, metadata
+  consumers, auto tagging; 19l4 the page and `ImportLidarr`.
 

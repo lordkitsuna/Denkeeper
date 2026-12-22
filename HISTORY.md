@@ -3136,3 +3136,19 @@ set at startup from `acoustid_api_key`; `MusicImportSettings` carries
 it. The AcoustID client now tells no results (`None`) from none over
 the threshold. Tests: the setting, `should_fingerprint`, api_v1 untagged
 WAVs found by a fake AcoustID's recordings (none without it).
+
+## 2026-12-22: 19l1, the Lidarr import: reading, the plan, the settings
+D177. `lidarr_import/`: `lidarr_model.rs` (`read_lidarr`: tags, root
+folders with their defaults, quality definitions, custom formats,
+quality and metadata profiles, delay profiles from protocol items,
+release profiles, naming; counts of the tables not imported),
+`lidarr_plan.rs` (`plan_lidarr_import`, `MusicExisting`, the report),
+`lidarr_run.rs` (`run_lidarr_import`, `music_existing`,
+`apply_music_settings`), `test_fixture.rs` with
+`tests/fixtures/lidarr-schema.sql` (derived from Lidarr's migrations
+1–81 by a helper agent, spot-checked against Lidarr's models).
+`--import-lidarr` on the command line. The Radarr reader's
+`profile_items` and `music_naming_routes` became crate-visible. Tests:
+reading and planning the fixture, monitoring option names, metadata
+lists, the command line, and `tests/lidarr_import.rs` (settings
+written, a second run adding nothing, a dry run writing nothing).

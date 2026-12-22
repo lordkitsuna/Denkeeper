@@ -23,6 +23,7 @@ const USAGE: &str = "\
 Usage: denkeeper [--config <file>] [--print-api-key | --reset-password]
        denkeeper [--config <file>] --import-sonarr <sonarr.db> [--dry-run] [--sqlite <program>]
        denkeeper [--config <file>] --import-radarr <radarr.db> [--dry-run] [--sqlite <program>]
+       denkeeper [--config <file>] --import-lidarr <lidarr.db> [--dry-run] [--sqlite <program>]
 
 Options:
   -c, --config <file>  TOML config file (also DENKEEPER_CONFIG)
@@ -36,8 +37,11 @@ Options:
                        Import movies and settings from a Radarr database
                        (read only), print what happened and exit; needs
                        the sqlite3 program and a TMDB key
-      --dry-run        With --import-sonarr or --import-radarr: only print
-                       what would happen
+      --import-lidarr <lidarr.db>
+                       Import music settings from a Lidarr database (read
+                       only), print what happened and exit; needs the
+                       sqlite3 program
+      --dry-run        With an import: only print what would happen
       --sqlite <program>
                        The sqlite3 program to read with (default: sqlite3)
   -h, --help           Show this help
@@ -80,6 +84,12 @@ enum Mode {
         dry_run: bool,
         sqlite: String,
     },
+    /// Import a Lidarr database (D177).
+    ImportLidarr {
+        database: PathBuf,
+        dry_run: bool,
+        sqlite: String,
+    },
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
@@ -90,6 +100,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     let mut mode = Mode::Serve;
     let mut import: Option<PathBuf> = None;
     let mut import_radarr: Option<PathBuf> = None;
+    let mut import_lidarr: Option<PathBuf> = None;
     let mut dry_run = false;
     let mut sqlite = "sqlite3".to_owned();
     let mut args = args.into_iter();
@@ -110,6 +121,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                     .ok_or("--import-radarr needs the radarr.db path")?;
                 import_radarr = Some(PathBuf::from(path));
             }
+            "--import-lidarr" => {
+                let path = args
+                    .next()
+                    .ok_or("--import-lidarr needs the lidarr.db path")?;
+                import_lidarr = Some(PathBuf::from(path));
+            }
             "--dry-run" => dry_run = true,
             "--sqlite" => sqlite = args.next().ok_or("--sqlite needs a program")?,
             "-V" | "--version" => return Ok(Command::Version),
@@ -123,10 +140,27 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             },
         }
     }
-    match (import, import_radarr) {
-        (Some(_), Some(_)) => {
-            return Err("--import-sonarr and --import-radarr are separate runs".to_owned());
+    if [&import, &import_radarr, &import_lidarr]
+        .iter()
+        .filter(|import| import.is_some())
+        .count()
+        > 1
+    {
+        return Err("each import is a separate run".to_owned());
+    }
+    if let Some(database) = import_lidarr {
+        if mode != Mode::Serve {
+            return Err("--import-lidarr can't be combined with that".to_owned());
         }
+        mode = Mode::ImportLidarr {
+            database,
+            dry_run,
+            sqlite,
+        };
+        return Ok(Command::Run { config, mode });
+    }
+    match (import, import_radarr) {
+        (Some(_), Some(_)) => return Err("each import is a separate run".to_owned()),
         (Some(database), None) => {
             if mode != Mode::Serve {
                 return Err("--import-sonarr can't be combined with that".to_owned());
@@ -148,7 +182,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             };
         }
         (None, None) if dry_run => {
-            return Err("--dry-run goes with --import-sonarr or --import-radarr".to_owned());
+            return Err(
+                "--dry-run goes with --import-sonarr, --import-radarr or --import-lidarr"
+                    .to_owned(),
+            );
         }
         (None, None) => {}
     }
@@ -299,7 +336,10 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
                 }
                 return Ok(Ending::Stopped);
             }
-            Mode::Serve | Mode::ImportSonarr { .. } | Mode::ImportRadarr { .. } => {}
+            Mode::Serve
+            | Mode::ImportSonarr { .. }
+            | Mode::ImportRadarr { .. }
+            | Mode::ImportLidarr { .. } => {}
         }
 
         let tmdb = match &config.metadata.tmdb_api_key {
@@ -359,6 +399,27 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
             let failures = report.log.as_ref().map_or(0, |log| log.failures);
             if failures > 0 {
                 anyhow::bail!("{failures} item(s) of the Radarr import failed");
+            }
+            return Ok(Ending::Stopped);
+        }
+        if let Mode::ImportLidarr {
+            database: lidarr_db,
+            dry_run,
+            sqlite,
+        } = &mode
+        {
+            let report = denkeeper_server::lidarr_import::lidarr_run::run_lidarr_import(
+                database.pool(),
+                lidarr_db,
+                sqlite,
+                *dry_run,
+            )
+            .await
+            .context("importing from Lidarr")?;
+            println!("{}", report.text());
+            let failures = report.log.as_ref().map_or(0, |log| log.failures);
+            if failures > 0 {
+                anyhow::bail!("{failures} item(s) of the Lidarr import failed");
             }
             return Ok(Ending::Stopped);
         }
@@ -712,5 +773,17 @@ mod tests {
         assert!(args(&["--import-radarr"]).is_err());
         assert!(args(&["--import-radarr", "/a.db", "--import-sonarr", "/b.db"]).is_err());
         assert!(args(&["--import-radarr", "/a.db", "--reset-password"]).is_err());
+    }
+
+    #[test]
+    fn lidarr_import_is_its_own_run() {
+        assert!(matches!(
+            args(&["--import-lidarr", "/var/lib/lidarr/lidarr.db", "--dry-run"]),
+            Ok(Command::Run { mode: Mode::ImportLidarr { dry_run: true, ref database, .. }, .. })
+                if database.as_path() == std::path::Path::new("/var/lib/lidarr/lidarr.db")
+        ));
+        assert!(args(&["--import-lidarr"]).is_err());
+        assert!(args(&["--import-lidarr", "/a.db", "--import-radarr", "/b.db"]).is_err());
+        assert!(args(&["--import-lidarr", "/a.db", "--print-api-key"]).is_err());
     }
 }

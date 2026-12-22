@@ -52,6 +52,7 @@ DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests -
 DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test ui --locked
 DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test sonarr_import --locked
 DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test radarr_import --locked
+DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test lidarr_import --locked
 DATABASE_URL=postgres://... cargo test -p denkeeper-server --features db-tests --test api_v1 --locked
 DATABASE_URL=postgres://... cargo test -p denkeeper-metadata --features db-tests --test refresh --locked
 ```
@@ -75,7 +76,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
 ## Codebase map
 - `crates/denkeeper-server/`: the `denkeeper` binary and its library.
   - `src/main.rs`: arguments (`--print-api-key`, `--reset-password`,
-    `--import-sonarr`, `--import-radarr`), logging, runtime, SIGINT/SIGTERM.
+    `--import-sonarr`, `--import-radarr`, `--import-lidarr`), logging, runtime, SIGINT/SIGTERM.
   - `src/config.rs`: TOML file plus `DENKEEPER_*` environment overrides.
   - `src/config_file.rs`: the config file in use and rewriting it for
     `/settings/general` (D56).
@@ -367,6 +368,13 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     import lists, metadata consumers, auto tagging rules),
     `test_fixture.rs` (Radarr's schema at migration 236,
     `tests/fixtures/radarr-schema.sql`, with made-up rows).
+  - `src/lidarr_import/`: importing a Lidarr database into the music
+    library (D177, 19l), on the same reader and plan items:
+    `lidarr_model.rs` (Lidarr's tables typed), `lidarr_plan.rs` (the
+    plan and its report), `lidarr_run.rs` (a whole import:
+    `--import-lidarr`; the settings applied), `test_fixture.rs`
+    (Lidarr's schema at migration 81 derived from its migrations,
+    `tests/fixtures/lidarr-schema.sql`, with made-up rows).
   - `src/app_state.rs`: `AppState` (health check, `ApiState`, `UiState`).
   - `src/api/`: `/api` routes: `router.rs` (route table, key check),
     `api_key.rs`, `api_error.rs` (Sonarr error shapes), `query.rs` (ASP.NET-style
@@ -483,7 +491,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     pages.
   - `tests/sonarr_import.rs`: the Sonarr import against PostgreSQL and
     the fake TMDB (`db-tests`; needs `sqlite3`); `tests/radarr_import.rs`
-    the same for the Radarr import (D176).
+    the same for the Radarr import (D176), `tests/lidarr_import.rs` for
+    the Lidarr import (D177).
   - `tests/db_bench.rs`: query budgets on a seeded database (`db-bench`
     feature, opt-in; `tools/db-perf/run.sh`, `docs/db-performance.md`).
   - `tests/api_v5.rs`: API against PostgreSQL, responses checked against the

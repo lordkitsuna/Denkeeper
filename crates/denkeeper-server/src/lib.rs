@@ -16,6 +16,7 @@ pub mod downloads;
 pub mod health;
 pub mod import;
 pub mod import_lists;
+pub mod lidarr_import;
 pub mod lifecycle;
 pub mod listen;
 pub mod logs;

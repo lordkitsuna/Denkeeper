@@ -5333,3 +5333,23 @@ owner's choices:
   (Lidarr's `AddNewArtists`) still aren't tried. There is no `fpcalc`
   health check, as nothing external is needed. A new index on
   `tracks.foreign_recording_id` (migration 99).
+- **The Lidarr import (19l1):** on the Sonarr and Radarr imports'
+  reader and plan items, into the music library, by the same rules
+  (settings take Lidarr's values, same-named formats and profiles are
+  replaced, tags reused, what is here left alone; a re-run adds
+  nothing twice). There was no Lidarr database to read: its schema at
+  migration 81 (`tests/fixtures/lidarr-schema.sql`) was derived by hand
+  from Lidarr's migrations at the reference commit, replaying each
+  table's creates, renames, alters and deletes with FluentMigrator's
+  SQLite rules as Radarr's real dump shows them; the owner's database
+  will check it later, and the reader takes missing columns as
+  defaults. Lidarr's delay profiles keep protocol items (its migration
+  43): the first is the preferred protocol. Metadata profile lists are
+  read as stored (`{"primaryAlbumType": 0, "allowed": true}`, names
+  too); Lidarr's validators skip a profile without an allowed primary
+  or secondary type or release status, and Lidarr's built-in `None`
+  (Denkeeper has its own). Root folders come after the profiles, their
+  defaults mapped (a profile that didn't come: the music's first).
+  Release profiles have no names: the plan names them by Lidarr's id
+  and matches existing ones by terms; one limited to an indexer comes
+  disabled for any indexer until the indexers come (19l3).

@@ -700,7 +700,7 @@ fn movie_file(row: &Row) -> RadarrMovieFile {
 /// Radarr's stored `Items` (`QualityIntConverter`: a quality is its id;
 /// an object `{"id": n}` is read too): qualities carry no id, groups
 /// theirs from 1000 and a name.
-fn profile_items(stored: &Value) -> Result<Vec<MovieProfileItem>, String> {
+pub(crate) fn profile_items(stored: &Value) -> Result<Vec<MovieProfileItem>, String> {
     let items = stored
         .as_array()
         .ok_or_else(|| "its qualities aren't a list".to_owned())?;
