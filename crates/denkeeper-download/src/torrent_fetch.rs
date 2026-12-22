@@ -8,18 +8,33 @@ use crate::DownloadSource;
 /// How many redirects a torrent download may follow.
 const MAX_REDIRECTS: usize = 5;
 
+/// The client torrent downloads share, built once (D181): the proxy is
+/// chosen per request, so a settings change still applies.
+fn http_client() -> Result<reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    crate::transmission::install_ring_provider();
+    let client = reqwest::Client::builder()
+        .proxy(denkeeper_http::proxy())
+        .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(60))
+        // No idle connections kept: a static client outlives a runtime
+        // (each test has its own), and a pooled connection is tied to the
+        // one that opened it. What's shared is the built TLS setup.
+        .pool_max_idle_per_host(0)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|error| error.to_string())?;
+    Ok(CLIENT.get_or_init(|| client).clone())
+}
+
 /// Downloads `url`, following redirects by hand: one that leads to a magnet
 /// link gives the magnet, as upstream. The error text never holds the URL,
 /// which carries the indexer's key.
 pub async fn fetch_torrent(url: &str) -> Result<DownloadSource, String> {
-    crate::transmission::install_ring_provider();
-    let http = reqwest::Client::builder()
-        .proxy(denkeeper_http::proxy())
-        .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(60))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|error| error.to_string())?;
+    let http = http_client()?;
     let mut url = url.to_owned();
     for _ in 0..MAX_REDIRECTS {
         let response = http

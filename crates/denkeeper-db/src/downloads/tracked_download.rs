@@ -392,6 +392,43 @@ pub async fn tracked_downloads_in_state(
     Ok(rows.into_iter().map(TrackedDownload::from).collect())
 }
 
+/// One client's blocked downloads not announced yet: what the manual
+/// interaction notices read each poll, without the ones told of before
+/// (D181).
+pub async fn blocked_downloads_to_announce(
+    pool: &PgPool,
+    download_client_id: i32,
+) -> Result<Vec<TrackedDownload>, sqlx::Error> {
+    let rows = sqlx::query_as!(
+        Row,
+        r#"
+        SELECT d.id, d.download_client_id, c.name AS download_client_name, d.download_id,
+               d.protocol, d.title, d.category, d.output_path, d.total_size, d.remaining_size,
+               d.remaining_ms, d.seed_ratio, d.client_status, d.client_message, d.can_be_removed,
+               d.can_move_files, d.has_post_import_category, d.state, d.status,
+               d.status_messages, d.series_id, d.movie_id,
+               coalesce((SELECT array_agg(e.episode_id ORDER BY e.position)
+                         FROM tracked_download_episodes e
+                         WHERE e.tracked_download_id = d.id), '{}') AS "episode_ids!",
+               d.artist_id,
+               coalesce((SELECT array_agg(a.album_id ORDER BY a.position)
+                         FROM tracked_download_albums a
+                         WHERE a.tracked_download_id = d.id), '{}') AS "album_ids!",
+               d.matched_title, d.match_ambiguous, d.added, d.indexer, d.first_seen, d.last_seen,
+               d.gone_at
+        FROM tracked_downloads d
+        JOIN download_clients c ON c.id = d.download_client_id
+        WHERE d.download_client_id = $1 AND d.gone_at IS NULL AND d.state = 'importBlocked'
+          AND NOT d.manual_interaction_notified
+        ORDER BY d.id
+        "#,
+        download_client_id
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(TrackedDownload::from).collect())
+}
+
 /// Forgets downloads gone from their client since before `before` (their
 /// files' and matches' rows go with them). A download that comes back
 /// after that is tracked anew, as upstream, which forgets at once (D181).

@@ -4,15 +4,26 @@ use std::time::Duration;
 
 use crate::ConnectionError;
 
-/// A client with upstream's 100 s request timeout and Denkeeper's user agent.
+/// A client with upstream's 100 s request timeout and Denkeeper's user
+/// agent, built once and shared (D181): the proxy is chosen per request,
+/// so a settings change still applies.
 pub(crate) fn client() -> Result<reqwest::Client, ConnectionError> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
     install_ring_provider();
-    reqwest::Client::builder()
+    let client = reqwest::Client::builder()
         .proxy(denkeeper_http::proxy())
         .user_agent(concat!("denkeeper/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(100))
+        // No idle connections kept: a static client outlives a runtime
+        // (each test has its own), and a pooled connection is tied to the
+        // one that opened it. What's shared is the built TLS setup.
+        .pool_max_idle_per_host(0)
         .build()
-        .map_err(|error| ConnectionError::Settings(error.to_string()))
+        .map_err(|error| ConnectionError::Settings(error.to_string()))?;
+    Ok(CLIENT.get_or_init(|| client).clone())
 }
 
 /// Same as denkeeper-download's: ring, deprecated for lacking post-quantum key

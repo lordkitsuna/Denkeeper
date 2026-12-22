@@ -184,6 +184,9 @@ impl QBittorrent {
             }
         }
         let seconds = self.api.properties(&torrent.hash).await?.seeding_time;
+        // Torrents gone from the client aren't looked at again: forget
+        // what's a day old rather than keep every hash ever seen (D181).
+        cache.retain(|_, (fetched, _)| fetched.elapsed() < Duration::from_secs(86_400));
         cache.insert(torrent.hash.clone(), (Instant::now(), seconds));
         Ok(seconds >= limit)
     }

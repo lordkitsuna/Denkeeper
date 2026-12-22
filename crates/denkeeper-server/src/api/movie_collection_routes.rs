@@ -54,13 +54,24 @@ async fn resources(
     let ids: Vec<i32> = rows.iter().map(|row| row.id).collect();
     let parts = movies::movie_collection_parts(&api.pool, &ids).await?;
     let naming = movies::movie_naming_config(&api.pool).await?;
+    // Each collection's parts by id, not every part scanned per
+    // collection (D181).
+    let mut by_collection: std::collections::HashMap<i32, Vec<&CollectionPart>> =
+        std::collections::HashMap::new();
+    for part in &parts {
+        by_collection
+            .entry(part.collection_id)
+            .or_default()
+            .push(part);
+    }
     Ok(rows
         .into_iter()
         .map(|row| {
             let mut resource = bare_resource(row);
-            resource.movies = parts
-                .iter()
-                .filter(|part| part.collection_id == resource.id)
+            resource.movies = by_collection
+                .get(&resource.id)
+                .into_iter()
+                .flatten()
                 .map(|part| movie_resource(&naming, part, &resource.title))
                 .collect();
             resource.missing_movies = i32::try_from(

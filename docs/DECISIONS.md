@@ -5783,3 +5783,15 @@ by performance, after D179 and D180. What it found and what changed:
   that stopped answering delayed every other connection's messages by
   minutes. Each connection's deliveries still go in their order, and
   connections are sent to side by side (a `JoinSet` per tick).
+- **Small costs that grew with time.** The blocked-download notices read
+  each blocked download's grab and opened a transaction every minute
+  even after announcing it; they read only those not announced yet
+  (`blocked_downloads_to_announce`). qBittorrent's seeding-time cache
+  (old versions only) kept every torrent hash ever seen; entries go
+  after a day. Torrent downloads and connection sends built a new HTTP
+  client (TLS setup included) each time; each shares one, without idle
+  connections (a static client outlives the tests' runtimes). The
+  collections list scanned every part for each collection; parts are
+  grouped by collection first. Not changed: a poll writes each changed
+  item with its own statement, in one transaction; batching those
+  would rewrite `apply_poll` for little gain on a local database.
