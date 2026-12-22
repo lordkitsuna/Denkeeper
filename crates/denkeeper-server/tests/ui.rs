@@ -1544,6 +1544,80 @@ async fn auto_tags_are_built_and_listed_on_the_tags_page(pool: PgPool) {
         "{}",
         page.body
     );
+    // The music's rules too, with Lidarr's conditions (D177).
+    let page = signed_in(
+        &app,
+        "GET",
+        "/settings/tags/musicautotagging/new",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body
+            .contains(r#"<option value="MetadataProfileSpecification">Metadata Profile</option>"#)
+            && !page.body.contains("NetworkSpecification")
+            && page.body.contains("An artist matches when"),
+        "{}",
+        page.body
+    );
+    let metadata = api_json(&app, "/api/v1/metadataprofile").await[0]["id"].clone();
+    let form = format!(
+        "id=0&name=Profiled&tags=drama&conditionCount=1&spec.0.implementation=MetadataProfileSpecification&spec.0.name=Profile&spec.0.field.value={metadata}&intent=save"
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/tags/musicautotagging/save",
+        &cookie,
+        Some(&form),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some("/settings/tags?notice=ruleSaved"),
+        "{}",
+        saved.body
+    );
+    let music_rules = api_json(&app, "/api/v1/autotagging").await;
+    let music_rule = music_rules[0]["id"].as_i64().unwrap();
+    assert_eq!(
+        music_rules[0]["specifications"][0]["fields"][0]["value"],
+        metadata
+    );
+    let page = signed_in(&app, "GET", "/settings/tags", &cookie, None).await;
+    assert!(
+        page.body.contains("Music Auto Tagging")
+            && page.body.contains(&format!(
+                r#"href="/settings/tags/musicautotagging/{music_rule}""#
+            )),
+        "{}",
+        page.body
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        &format!("/settings/tags/musicautotagging/{music_rule}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body.contains(r#"<select name="spec.0.field.value">"#),
+        "{}",
+        page.body
+    );
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("/settings/tags/musicautotagging/{music_rule}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::SEE_OTHER);
+    assert_eq!(api_json(&app, "/api/v1/autotagging").await, json!([]));
     let missing = signed_in(
         &app,
         "GET",

@@ -5157,4 +5157,7 @@ owner's choices:
   `/api/v1/autotagging`. As in Lidarr they are applied by the artist
   refresh only (its `UpdateTags`): an add refreshes the artist, an edit
   waits for the next refresh. A delete answers 200, as Lidarr's.
+  Settings > Tags lists them as Music Auto Tagging with their own
+  forms (`/settings/tags/musicautotagging`), metadata profiles as a
+  select (19i8b).
 

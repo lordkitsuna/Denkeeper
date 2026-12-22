@@ -2982,3 +2982,9 @@ D177. `MUSIC_IMPLEMENTATIONS` and Lidarr's fields in `auto_tagging/rules.rs`
 (`Test::MetadataProfile`, `TagFacts::of_artist`), `apply_artist_auto_tags`
 run by `RefreshArtist`, `music::change_artist_tags`, the `/api/v1/autotagging`
 routes. Test: api_v1 `music_auto_tagging_has_lidarrs_rules`.
+
+## 2026-12-22: 19i8b, music auto tagging on Settings > Tags
+D177. `auto_tag_pages::MUSIC` (metadata profiles as a select), the
+`/settings/tags/musicautotagging` routes, Music Auto Tagging on the Tags
+page; the form's help names its thing with its article. Test: ui
+`auto_tags_are_built_and_listed_on_the_tags_page` (the music's part).

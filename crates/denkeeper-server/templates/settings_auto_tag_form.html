@@ -21,7 +21,7 @@
     </div>
 
     <h2 class="form-heading">Conditions</h2>
-    <p class="help">A {{ thing }} matches when, for each kind of condition used, a required one isn't failed and at least one matches. Negate turns a condition around.</p>
+    <p class="help">{{ thing }} matches when, for each kind of condition used, a required one isn't failed and at least one matches. Negate turns a condition around.</p>
     {% for condition in conditions %}
     <fieldset class="condition">
       <legend>{{ condition.implementation_name }}</legend>

@@ -68,6 +68,7 @@ struct TagsPage {
     rules: Vec<AutoTagCard>,
     /// The movies' rules (D174).
     movie_rules: Vec<AutoTagCard>,
+    music_rules: Vec<AutoTagCard>,
     notice: Option<&'static str>,
 }
 
@@ -188,7 +189,12 @@ fn merged(a: &[i32], b: &[i32]) -> Vec<i32> {
 
 /// Every tag's card, by label, and every auto tagging rule's.
 /// The tags' cards and both libraries' rules: the shows', the movies'.
-type Cards = (Vec<TagCard>, Vec<AutoTagCard>, Vec<AutoTagCard>);
+type Cards = (
+    Vec<TagCard>,
+    Vec<AutoTagCard>,
+    Vec<AutoTagCard>,
+    Vec<AutoTagCard>,
+);
 
 async fn cards(ui: &UiState) -> Result<Cards, LoadError> {
     let mut usages: Vec<TagUsage> = library::tag_usage(&ui.pool).await?;
@@ -254,10 +260,12 @@ async fn cards(ui: &UiState) -> Result<Cards, LoadError> {
         .collect();
     let rules = auto_tag_pages::auto_tag_cards(ui, &labels, &auto_tag_pages::SHOWS).await?;
     let movie_rules = auto_tag_pages::auto_tag_cards(ui, &labels, &auto_tag_pages::MOVIES).await?;
+    let music_rules = auto_tag_pages::auto_tag_cards(ui, &labels, &auto_tag_pages::MUSIC).await?;
     // A rule's name and form, whichever library it's in.
     let rule_links: HashMap<i32, (String, String)> = rules
         .iter()
         .chain(&movie_rules)
+        .chain(&music_rules)
         .filter_map(|rule| {
             Some((
                 i32::try_from(rule.id).ok()?,
@@ -394,7 +402,7 @@ async fn cards(ui: &UiState) -> Result<Cards, LoadError> {
             sections,
         });
     }
-    Ok((cards, rules, movie_rules))
+    Ok((cards, rules, movie_rules, music_rules))
 }
 
 /// `GET /settings/tags`.
@@ -404,12 +412,13 @@ pub async fn page(
     Query(query): Query<TagsQuery>,
 ) -> Response {
     match cards(&ui).await {
-        Ok((cards, rules, movie_rules)) => page_frame::render(
+        Ok((cards, rules, movie_rules, music_rules)) => page_frame::render(
             &TagsPage {
                 frame: PageFrame::new(&ui, &viewer, "Tags", "/settings/tags"),
                 cards,
                 rules,
                 movie_rules,
+                music_rules,
                 notice: notice(query.notice.as_deref()),
             },
             StatusCode::OK,

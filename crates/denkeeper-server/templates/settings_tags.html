@@ -68,5 +68,23 @@
     </div>
     {% endif %}
   </section>
+  <section class="settings-section">
+    <div class="toolbar"><h2>Music Auto Tagging</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ frame.base }}/settings/tags/musicautotagging/new">Add Auto Tag</a></div>
+    <p class="help">Rules that apply tags to artists automatically based on conditions like genre, status or profiles. They run when an artist is refreshed (an added artist is refreshed at once).</p>
+    {% if music_rules.is_empty() %}
+    <p class="muted">No music auto tags yet.</p>
+    {% else %}
+    <div class="tag-cards">
+      {% for rule in music_rules %}
+      <a class="tag-card auto-tag-card" href="{{ frame.base }}{{ rule.href }}">
+        <strong>{{ rule.name }}</strong>
+        <span class="muted">{{ rule.conditions.len() }} condition{% if rule.conditions.len() != 1 %}s{% endif %}</span>
+        <span class="tag-uses">{% for tag in rule.tags %}<span class="badge info">{{ tag }}</span> {% endfor %}</span>
+        <span class="tag-uses">{% for condition in rule.conditions %}<span class="badge {{ condition.kind }}">{{ condition.name }}</span> {% endfor %}</span>
+      </a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
 </div>
 {% endblock %}

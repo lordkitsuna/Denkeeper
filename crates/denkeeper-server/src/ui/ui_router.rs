@@ -602,6 +602,22 @@ pub fn router(ui: UiState) -> Router {
             routing::post(auto_tag_pages::delete),
         )
         .route(
+            "/settings/tags/musicautotagging/new",
+            routing::get(auto_tag_pages::new_music_rule),
+        )
+        .route(
+            "/settings/tags/musicautotagging/save",
+            routing::post(auto_tag_pages::save_music_rule),
+        )
+        .route(
+            "/settings/tags/musicautotagging/{id}",
+            routing::get(auto_tag_pages::edit_music_rule),
+        )
+        .route(
+            "/settings/tags/musicautotagging/{id}/delete",
+            routing::post(auto_tag_pages::delete_music_rule),
+        )
+        .route(
             "/settings/tags/movieautotagging/new",
             routing::get(auto_tag_pages::new_movie_rule),
         )

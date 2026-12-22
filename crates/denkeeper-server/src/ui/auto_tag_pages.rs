@@ -3,7 +3,8 @@
 //! Conditions are added and removed by submitting the form, as the custom
 //! formats' are; the quality profile, root folder and tag fields become
 //! selects filled here, as upstream's inputs fill them. The movies' rules
-//! (D173) have their own forms over `/api/v3/autotagging` (D174).
+//! (D173) have their own forms over `/api/v3/autotagging` (D174), the
+//! music's over `/api/v1/autotagging` (D177).
 
 use std::collections::HashMap;
 
@@ -27,26 +28,38 @@ use crate::ui::ui_state::UiState;
 const PAGE: &str = "/settings/tags";
 
 /// Whose rules a page shows: the API, the forms' path, the tag field's
-/// type and what the rules tag.
+/// type, what the rules tag (with its article) and whether its
+/// conditions name metadata profiles.
 pub struct RuleLibrary {
     api: &'static str,
     form: &'static str,
     tag_kind: &'static str,
     thing: &'static str,
+    metadata_profiles: bool,
 }
 
 pub const SHOWS: RuleLibrary = RuleLibrary {
     api: "/api/v5",
     form: "/settings/tags/autotagging",
     tag_kind: "seriesTag",
-    thing: "series",
+    thing: "A series",
+    metadata_profiles: false,
 };
 
 pub const MOVIES: RuleLibrary = RuleLibrary {
     api: "/api/v3",
     form: "/settings/tags/movieautotagging",
     tag_kind: "movieTag",
-    thing: "movie",
+    thing: "A movie",
+    metadata_profiles: false,
+};
+
+pub const MUSIC: RuleLibrary = RuleLibrary {
+    api: "/api/v1",
+    form: "/settings/tags/musicautotagging",
+    tag_kind: "artistTag",
+    thing: "An artist",
+    metadata_profiles: true,
 };
 
 fn text(value: &Value) -> String {
@@ -154,6 +167,7 @@ struct ConditionForm {
 /// fill: quality profiles, root folders and tags, as `{value, name}`.
 struct Choices {
     profiles: Vec<Value>,
+    metadata_profiles: Vec<Value>,
     root_folders: Vec<Value>,
     tags: Vec<Value>,
 }
@@ -170,9 +184,17 @@ async fn choices(ui: &UiState, library: &RuleLibrary) -> Result<Choices, ApiCall
         .get(&format!("{}/qualityprofile", library.api))
         .await?;
     let root_folders: Vec<Value> = ui.api().get(&format!("{}/rootfolder", library.api)).await?;
+    let metadata_profiles: Vec<Value> = if library.metadata_profiles {
+        ui.api()
+            .get(&format!("{}/metadataprofile", library.api))
+            .await?
+    } else {
+        Vec::new()
+    };
     let tags: Vec<Value> = ui.api().get("/api/v5/tag").await?;
     Ok(Choices {
         profiles: named(profiles, "id", "name"),
+        metadata_profiles: named(metadata_profiles, "id", "name"),
         root_folders: named(root_folders, "path", "path"),
         tags: named(tags, "id", "label"),
     })
@@ -189,6 +211,7 @@ async fn schema(ui: &UiState, library: &RuleLibrary) -> Result<Vec<Value>, ApiCa
         for field in template["fields"].as_array_mut().into_iter().flatten() {
             let options = match field["type"].as_str() {
                 Some("qualityProfile") => &choices.profiles,
+                Some("metadataProfile") => &choices.metadata_profiles,
                 Some("rootFolder") => &choices.root_folders,
                 Some(kind) if kind == library.tag_kind => &choices.tags,
                 _ => continue,
@@ -321,6 +344,14 @@ pub async fn new_movie_rule(
     new_in(&ui, &viewer, &MOVIES).await
 }
 
+/// `GET /settings/tags/musicautotagging/new`.
+pub async fn new_music_rule(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+) -> Response {
+    new_in(&ui, &viewer, &MUSIC).await
+}
+
 async fn new_in(ui: &UiState, viewer: &Viewer, library: &RuleLibrary) -> Response {
     let templates = match schema(ui, library).await {
         Ok(templates) => templates,
@@ -354,6 +385,15 @@ pub async fn edit_movie_rule(
     Path(id): Path<i32>,
 ) -> Response {
     edit_in(&ui, &viewer, &MOVIES, id).await
+}
+
+/// `GET /settings/tags/musicautotagging/{id}`.
+pub async fn edit_music_rule(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<i32>,
+) -> Response {
+    edit_in(&ui, &viewer, &MUSIC, id).await
 }
 
 async fn edit_in(ui: &UiState, viewer: &Viewer, library: &RuleLibrary, id: i32) -> Response {
@@ -464,6 +504,16 @@ pub async fn save_movie_rule(
     save_in(&ui, &viewer, &client, &MOVIES, &body).await
 }
 
+/// `POST /settings/tags/musicautotagging/save`.
+pub async fn save_music_rule(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    body: Bytes,
+) -> Response {
+    save_in(&ui, &viewer, &client, &MUSIC, &body).await
+}
+
 async fn save_in(
     ui: &UiState,
     viewer: &Viewer,
@@ -535,6 +585,15 @@ pub async fn delete_movie_rule(
     Path(id): Path<i32>,
 ) -> Response {
     delete_in(&ui, &client, &MOVIES, id).await
+}
+
+/// `POST /settings/tags/musicautotagging/{id}/delete`.
+pub async fn delete_music_rule(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(id): Path<i32>,
+) -> Response {
+    delete_in(&ui, &client, &MUSIC, id).await
 }
 
 async fn delete_in(ui: &UiState, client: &ClientInfo, library: &RuleLibrary, id: i32) -> Response {
