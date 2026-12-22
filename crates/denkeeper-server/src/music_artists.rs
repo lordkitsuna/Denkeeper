@@ -13,13 +13,14 @@ use denkeeper_db::music::{self, ArtistView, NewArtist, StoredAlbum};
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_metadata::cover_art::CoverArtClient;
 use denkeeper_metadata::musicbrainz::mb_client::{MusicBrainzClient, MusicBrainzError};
-use denkeeper_metadata::{map_artist, metadata_input};
+use denkeeper_metadata::{MusicArtist, map_artist, metadata_input};
+use denkeeper_organizer::track_file_name_builder::{self, MusicNamingConfig, NamingArtist};
 use denkeeper_parser::music_title::{clean_artist_name, normalize_artist_title};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::music_import::music_disk_scan::{FilterFiles, queue_rescan};
-use crate::{disk, music_covers, naming};
+use crate::{disk, music_covers};
 
 /// Where a new artist's folder goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,11 +140,19 @@ pub async fn artist_paths(pool: &PgPool) -> Result<Vec<(i32, String)>, sqlx::Err
         .collect())
 }
 
-/// Lidarr's default artist folder (`{Artist Name}`), cleaned for the
-/// file system.
+/// Lidarr's `GetArtistFolder`: the artist's folder by the naming
+/// settings' artist folder format.
 #[must_use]
-pub fn artist_folder(name: &str) -> String {
-    naming::clean_file_name(name)
+pub fn artist_folder(config: &MusicNamingConfig, artist: &MusicArtist) -> String {
+    track_file_name_builder::artist_folder(
+        config,
+        &NamingArtist {
+            name: artist.name.clone(),
+            disambiguation: Some(artist.disambiguation.clone()),
+            genres: artist.genres.clone(),
+            foreign_artist_id: artist.foreign_artist_id.clone(),
+        },
+    )
 }
 
 /// Lidarr's `SetPropertiesAndValidate` path: the folder under the root,
@@ -210,7 +219,12 @@ pub async fn add_artist(
     let path = match &choices.folder {
         ArtistFolder::Path(path) => disk::clean_path(path),
         ArtistFolder::Root(root) => {
-            let base = format!("{}/{}", disk::clean_path(root), artist_folder(&artist.name));
+            let config = music::music_naming_config(pool).await?;
+            let base = format!(
+                "{}/{}",
+                disk::clean_path(root),
+                artist_folder(&config, &artist)
+            );
             let built = unique_path(&base, &artist.disambiguation, &taken);
             let roots = all_root_paths(pool).await?;
             if let Some((code, message)) = artist_path_failure(&built, &roots, &taken, None) {

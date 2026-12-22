@@ -4353,6 +4353,19 @@ async fn artists_are_moved_and_edited_in_bulk(pool: PgPool) {
         .await;
         assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
     }
+    // The folder comes from the naming settings, in lookups and adds.
+    let mut naming = send(&app, "GET", "/api/v1/config/naming", None).await.body;
+    naming["artistFolderFormat"] = json!("{Artist.Name}");
+    let saved = send(&app, "PUT", "/api/v1/config/naming/1", Some(naming)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    let found = send(
+        &app,
+        "GET",
+        "/api/v1/artist/lookup?term=Made%20Up%20Band",
+        None,
+    )
+    .await;
+    assert_eq!(found.body[0]["folder"], "Made.Up.Band");
     let added = send(
         &app,
         "POST",
@@ -4365,7 +4378,8 @@ async fn artists_are_moved_and_edited_in_bulk(pool: PgPool) {
     )
     .await;
     let id = added.body["id"].as_i64().unwrap();
-    let old = first.path().join("Made Up Band");
+    let old = first.path().join("Made.Up.Band");
+    assert_eq!(added.body["path"], json!(old.to_str().unwrap()));
     std::fs::create_dir_all(old.join("First")).unwrap();
     std::fs::write(old.join("First/01 One.flac"), b"flac").unwrap();
     sqlx::query(
@@ -4515,7 +4529,7 @@ async fn artists_are_moved_and_edited_in_bulk(pool: PgPool) {
     .unwrap();
     assert_eq!(
         body["destinationPath"],
-        json!(second.path().join("Made Up Band").to_str().unwrap())
+        json!(second.path().join("Made.Up.Band").to_str().unwrap())
     );
 
     let deleted = send(

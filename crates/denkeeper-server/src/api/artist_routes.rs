@@ -20,6 +20,7 @@ use denkeeper_db::music::{self, AlbumSelection, AlbumView, ArtistEdit, ArtistVie
 use denkeeper_db::sqlx::PgConnection;
 use denkeeper_metadata::musicbrainz::mb_client::{MusicBrainzClient, MusicBrainzError};
 use denkeeper_metadata::{MusicArtist, search_artists};
+use denkeeper_organizer::track_file_name_builder::{self, MusicNamingConfig, NamingArtist};
 use denkeeper_parser::music_title::{clean_artist_name, normalize_artist_title};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -124,6 +125,8 @@ impl Covers {
 /// folders and each artist's next and last albums.
 pub(crate) struct ArtistContext {
     pub(crate) covers: Covers,
+    /// For a found artist's folder.
+    naming: MusicNamingConfig,
     roots: Vec<String>,
     next: HashMap<i32, AlbumView>,
     last: HashMap<i32, AlbumView>,
@@ -164,6 +167,7 @@ impl ArtistContext {
         }
         Ok(Self {
             covers: Covers::of(api),
+            naming: music::music_naming_config(&api.pool).await?,
             roots,
             next,
             last,
@@ -230,7 +234,7 @@ pub(crate) fn resource(artist: &ArtistView, context: &ArtistContext) -> Value {
 
 /// A MusicBrainz artist not in the library, as Lidarr's lookup shows it:
 /// a new `Artist`'s resource with the folder it would get.
-pub(crate) fn lookup_resource(artist: &MusicArtist) -> Value {
+pub(crate) fn lookup_resource(artist: &MusicArtist, context: &ArtistContext) -> Value {
     let mut resource = json!({
         "id": 0,
         "status": if artist.ended { "ended" } else { "continuing" },
@@ -247,7 +251,7 @@ pub(crate) fn lookup_resource(artist: &MusicArtist) -> Value {
         "metadataProfileId": 0,
         "monitored": false,
         "monitorNewItems": "all",
-        "folder": artist_folder(&artist.name),
+        "folder": artist_folder(&context.naming, artist),
         "genres": artist.genres,
         "cleanName": clean_artist_name(&artist.name),
         "sortName": normalize_artist_title(&artist.name),
@@ -366,7 +370,7 @@ pub async fn lookup(
                     .iter()
                     .find(|known| known.foreign_artist_id == artist.foreign_artist_id)
                     .map_or_else(
-                        || lookup_resource(artist),
+                        || lookup_resource(artist, &context),
                         |known| resource(known, &context),
                     )
             })
@@ -490,7 +494,14 @@ pub async fn create(
             .as_deref()
             .filter(|n| !n.trim().is_empty())
         {
-            let folder = artist_folder(name);
+            let folder = track_file_name_builder::artist_folder(
+                &music::music_naming_config(&api.pool).await?,
+                &NamingArtist {
+                    name: name.to_owned(),
+                    foreign_artist_id: request.foreign_artist_id.clone().unwrap_or_default(),
+                    ..NamingArtist::default()
+                },
+            );
             let clean = disk::clean_path(raw);
             let root_name = clean.rsplit('/').next().unwrap_or_default();
             if naming::root_folder_is_series_folder(root_name, &folder) {

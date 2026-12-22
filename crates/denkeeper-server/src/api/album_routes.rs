@@ -237,7 +237,7 @@ impl Library {
         if let Some(artist) = &hit.artist {
             resource["artist"] = self
                 .artist(&artist.foreign_artist_id)
-                .unwrap_or_else(|| lookup_resource(artist));
+                .unwrap_or_else(|| lookup_resource(artist, &self.context));
         }
         resource
     }
@@ -524,7 +524,7 @@ pub async fn search(
                     "foreignId": artist.foreign_artist_id,
                     "artist": library
                         .artist(&artist.foreign_artist_id)
-                        .unwrap_or_else(|| lookup_resource(artist)),
+                        .unwrap_or_else(|| lookup_resource(artist, &library.context)),
                 }),
                 SearchHit::Album(hit) => json!({
                     "id": id,

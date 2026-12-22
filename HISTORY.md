@@ -2912,3 +2912,10 @@ D177. `api/album_studio_routes.rs` (`POST /api/v1/albumstudio`);
 the albums that have files. Tests: api_v1
 `album_studio_monitors_artists_and_albums`, the unit test's Album
 Studio cases.
+
+## 2026-12-22: 19i3c, the artist folder by the naming settings
+D177. `music_artists::artist_folder` builds Lidarr's `GetArtistFolder`
+from the naming settings; `ArtistContext` carries them for
+`lookup_resource`. Test: api_v1 `artists_are_moved_and_edited_in_bulk`
+sets `{Artist.Name}` and checks the lookup, the add and the editor's
+move.

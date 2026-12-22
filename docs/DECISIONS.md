@@ -5053,4 +5053,9 @@ owner's choices:
   artist only, an unknown `monitor` with no albums named changes
   nothing, and `none` unmonitors the artist. An unknown artist id is
   skipped; Lidarr fails the request.
+- **The artist folder by the naming settings (19i3c)**: Lidarr's
+  `GetArtistFolder` (the naming settings' artist folder format) now
+  names a new artist's folder, a found artist's `folder` in lookups and
+  searches, and the folder the root folder check compares; they used
+  Lidarr's default `{Artist Name}` whatever the settings said.
 
