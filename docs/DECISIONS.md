@@ -5306,3 +5306,12 @@ owner's choices:
   are well within what AcoustID's matching allows. Decode errors skip
   the packet and a truncated file ends where it breaks, as `fpcalc
   -ignore-errors`.
+- **AcoustID lookups (19k2):** Lidarr's `Lookup` request and reading:
+  a batch per POST, recording ids of results scoring over the
+  threshold, distinct per file; "too many requests" (code 14) retried
+  three times after a second; one request every 0.334 s; 5 s timeout.
+  The key is the user's own (`acoustid_api_key` or
+  `DENKEEPER_ACOUSTID_API_KEY`, never logged), never Lidarr's
+  application key; without one there are no lookups. The form is sent
+  plain, not gzipped as Lidarr's (no compression crate; AcoustID
+  accepts both). The User-Agent is MusicBrainz's fixed one.

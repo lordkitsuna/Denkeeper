@@ -58,6 +58,11 @@ max_connections = 10
 # the Cover Art Archive and need no key.
 # DENKEEPER_FANART_API_KEY
 # fanart_api_key = ""
+# Your own AcoustID application key (free; register an application at
+# acoustid.org), for identifying music files by their audio fingerprints
+# as Lidarr does. Without one, files are matched by their tags and names.
+# DENKEEPER_ACOUSTID_API_KEY
+# acoustid_api_key = ""
 
 [log]
 # tracing filter, such as "info" or "denkeeper_server=debug". RUST_LOG wins.

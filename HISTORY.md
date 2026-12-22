@@ -3116,3 +3116,12 @@ compressed, Chromaprint's base64), `AcoustIdPrint`, `FingerprintError`.
 Tests: base64, a generated WAV against `fpcalc -raw` where installed
 (2 of 2400 bits differ here), non-audio refused. Checked by hand with
 ffmpeg-made FLAC, MP3, Ogg and AAC copies of it (1, 1, 1 and 81 bits).
+
+## 2026-12-22: 19k2, the AcoustID client
+D177. denkeeper-metadata `acoustid.rs`: `AcoustIdClient` (`lookup` of
+`FingerprintQuery`s against a threshold), `AcoustIdError` without the
+key. Server config `[metadata] acoustid_api_key` /
+`DENKEEPER_ACOUSTID_API_KEY`, redacted in `Debug`, in
+`docs/config.example.toml`. Tests: the request body, a fake service
+(scores, distinct ids, retries on code 14, refusals, empty batches),
+the config key.

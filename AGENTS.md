@@ -522,6 +522,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     Lidarr's `SkyHookProxy` maps them; `src/music_refresh.rs`:
     `refresh_artist` (Lidarr's refresh services, one transaction; albums
     added by hand or with files kept) and `refresh_album`;
+    `src/acoustid.rs`: AcoustID's lookup with the user's key (19k);
+    `tests/acoustid.rs` against a fake;
     `src/cover_art.rs`: the Cover Art Archive's album covers and
     fanart.tv's artist images (with the user's key).
   - `src/xem/`: TheXEM client, `scene_entries` (upstream's mapping and

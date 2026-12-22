@@ -91,6 +91,10 @@ pub struct MetadataConfig {
     /// The user's own fanart.tv key, for artist images (D177). Without
     /// one, artists have no images; album covers need none.
     pub fanart_api_key: Option<Secret>,
+    /// The user's own AcoustID application key, for identifying music
+    /// files by their fingerprints (D177, 19k). Without one, files are
+    /// identified by their tags and names only.
+    pub acoustid_api_key: Option<Secret>,
 }
 
 /// API and UI authentication.
@@ -237,6 +241,7 @@ struct FileHistory {
 struct FileMetadata {
     tmdb_api_key: Option<String>,
     fanart_api_key: Option<String>,
+    acoustid_api_key: Option<String>,
 }
 
 // By hand so the key can't reach a log through `{:?}`.
@@ -250,6 +255,10 @@ impl fmt::Debug for FileMetadata {
             .field(
                 "fanart_api_key",
                 &self.fanart_api_key.as_ref().map(|_| "[redacted]"),
+            )
+            .field(
+                "acoustid_api_key",
+                &self.acoustid_api_key.as_ref().map(|_| "[redacted]"),
             )
             .finish()
     }
@@ -410,6 +419,10 @@ impl Config {
             .or(file.metadata.fanart_api_key)
             .map(|key| Secret::new(key.trim().to_owned()))
             .filter(|key| !key.expose().is_empty());
+        let acoustid_api_key = env("DENKEEPER_ACOUSTID_API_KEY")
+            .or(file.metadata.acoustid_api_key)
+            .map(|key| Secret::new(key.trim().to_owned()))
+            .filter(|key| !key.expose().is_empty());
 
         let url = env("DENKEEPER_DATABASE_URL")
             .or(file.database.url)
@@ -528,6 +541,7 @@ impl Config {
             metadata: MetadataConfig {
                 tmdb_api_key,
                 fanart_api_key,
+                acoustid_api_key,
             },
             log: LogConfig {
                 level,
@@ -904,6 +918,29 @@ mod tests {
         assert!(
             !shown.contains("envfanart"),
             "fanart.tv key leaked into {shown}"
+        );
+    }
+
+    #[test]
+    fn acoustid_key_comes_from_file_or_environment_and_is_never_shown() {
+        assert_eq!(load(None, &[]).unwrap().metadata.acoustid_api_key, None);
+        let file = "[metadata]\nacoustid_api_key = \"fileacoustid\"\n";
+        let config = load(Some(file), &[]).unwrap();
+        assert_eq!(
+            config.metadata.acoustid_api_key.as_ref().unwrap().expose(),
+            "fileacoustid"
+        );
+        let config = load(Some(file), &[("DENKEEPER_ACOUSTID_API_KEY", "envacoustid")]).unwrap();
+        assert_eq!(
+            config.metadata.acoustid_api_key.as_ref().unwrap().expose(),
+            "envacoustid"
+        );
+        let blank = load(Some("[metadata]\nacoustid_api_key = \"\"\n"), &[]).unwrap();
+        assert_eq!(blank.metadata.acoustid_api_key, None);
+        let shown = format!("{config:?}");
+        assert!(
+            !shown.contains("envacoustid"),
+            "AcoustID key leaked into {shown}"
         );
     }
 
