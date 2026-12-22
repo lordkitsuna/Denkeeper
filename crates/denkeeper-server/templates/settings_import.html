@@ -11,7 +11,7 @@
       <div class="field">
         <label for="path">{{ source.file }}</label>
         <input id="path" type="text" name="path" value="{{ path }}" placeholder="{{ source.placeholder }}" required>
-        <span class="help">The path on this server. Stop {{ source.app }} first, or copy {{ source.file }} (and its -wal file) somewhere and give that. Needs the sqlite3 program here, and a TMDB key to add {{ source.adds }}.</span>
+        <span class="help">The path on this server. Stop {{ source.app }} first, or copy {{ source.file }} (and its -wal file) somewhere and give that. Needs the sqlite3 program here, and {{ source.needs }} to add {{ source.adds }}.</span>
       </div>
       <div class="form-actions">
         <button class="button" type="submit" name="action" value="dryRun">Dry Run</button>

@@ -595,3 +595,63 @@ async fn lidarrs_providers_come_into_the_music(pool: PgPool) {
     );
     assert_eq!(music::music_release_profiles(&pool).await.unwrap().len(), 2);
 }
+
+/// `ImportLidarr` runs the import; its report is the message. A file
+/// that isn't there fails the command.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_lidarr_import_command_reports_as_its_message(pool: PgPool) {
+    use denkeeper_db::commands::{self, Priority, Registry, Trigger};
+    let folder = tempfile::tempdir().unwrap();
+    let Some(path) = lidarr_database(folder.path(), "") else {
+        return;
+    };
+    let mut registry = Registry::new();
+    denkeeper_server::lidarr_import::lidarr_run::register(&mut registry, pool.clone(), None);
+    let new = registry
+        .new_command(
+            "ImportLidarr",
+            json!({"path": path, "dryRun": true}),
+            Priority::Normal,
+            Trigger::Manual,
+        )
+        .unwrap();
+    let command = commands::push(&pool, &new).await.unwrap().command().clone();
+    let message = registry
+        .get("ImportLidarr")
+        .unwrap()
+        .start(command)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(message.contains("Metadata profiles:"), "{message}");
+    assert!(
+        message.ends_with("Dry run: nothing was written."),
+        "{message}"
+    );
+    assert!(
+        music::music_release_profiles(&pool)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let missing = registry
+        .new_command(
+            "ImportLidarr",
+            json!({"path": "/nowhere/lidarr.db"}),
+            Priority::Normal,
+            Trigger::Manual,
+        )
+        .unwrap();
+    let command = commands::push(&pool, &missing)
+        .await
+        .unwrap()
+        .command()
+        .clone();
+    let error = registry
+        .get("ImportLidarr")
+        .unwrap()
+        .start(command)
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("doesn't exist"), "{}", error.message);
+}

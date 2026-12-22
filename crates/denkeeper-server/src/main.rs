@@ -491,6 +491,12 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
             musicbrainz.clone(),
             covers,
         );
+        // The Lidarr import (D177).
+        denkeeper_server::lidarr_import::lidarr_run::register(
+            &mut registry,
+            database.pool().clone(),
+            musicbrainz.clone(),
+        );
         // The music lists need MusicBrainz too (D177).
         denkeeper_server::commands::register_import_list_sync(
             &mut registry,

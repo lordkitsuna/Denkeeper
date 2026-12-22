@@ -126,7 +126,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `RefreshMonitoredDownloads`, `RssSync` (every library, D140, D177), the
     search commands (the movies' too),
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
-    `ImportSonarr`, `ImportRadarr` (D176), `RefreshArtist` and `RefreshAlbum` (D177,
+    `ImportSonarr`, `ImportRadarr` (D176), `ImportLidarr` (D177,
+    registered by `lidarr_import/lidarr_run.rs`), `RefreshArtist` and `RefreshAlbum` (D177,
     registered by `music_artists.rs`), `AlbumSearch`, `MissingAlbumSearch`,
     `CutoffUnmetAlbumSearch` and `ArtistSearch` (D177), `CheckHealth`, `ImportListSync`, `MoveSeries`,
     `RenameFiles` and `ManualImport` (every library; D151, D177),
@@ -327,7 +328,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `custom_format_pages.rs` (formats and their conditions; the shows',
     the movies' or the music's by `Library`, D104, D177),
     `import_page.rs` (Settings > Import from Sonarr, D35; from
-    Radarr at `/settings/movies/import`, D176),
+    Radarr at `/settings/movies/import`, D176; from Lidarr at
+    `/settings/music/import`, D177),
     `cleanup_page.rs` (Activity > Cleanup: pick, confirm, remove; D15),
     `field_form.rs` (controls from API field lists and reading them back,
     shared by provider and condition forms), `system_pages.rs` (status,
@@ -372,7 +374,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     library (D177, 19l), on the same reader and plan items:
     `lidarr_model.rs` (Lidarr's tables typed), `lidarr_plan.rs` (the
     plan and its report), `lidarr_run.rs` (a whole import:
-    `--import-lidarr`; the settings applied), `lidarr_library.rs`
+    `--import-lidarr`, `ImportLidarr`; the settings applied), `lidarr_library.rs`
     (artists added from MusicBrainz and refreshed, their albums'
     monitoring and track files, exclusions), `lidarr_providers.rs`
     (indexers, download clients, connections, path mappings, import

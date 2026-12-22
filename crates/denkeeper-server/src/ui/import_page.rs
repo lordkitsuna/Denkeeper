@@ -1,7 +1,9 @@
-//! `/settings/import`: importing a Sonarr database (D35), and
-//! `/settings/movies/import` a Radarr one (D176). The form queues an
-//! `ImportSonarr` or `ImportRadarr` command through the API (D30); the
-//! page then shows that command's report, refreshed live while it runs.
+//! `/settings/import`: importing a Sonarr database (D35),
+//! `/settings/movies/import` a Radarr one (D176) and
+//! `/settings/music/import` a Lidarr one (D177). The form queues an
+//! `ImportSonarr`, `ImportRadarr` or `ImportLidarr` command through the
+//! API (D30); the page then shows that command's report, refreshed live
+//! while it runs.
 
 use askama::Template;
 use axum::Extension;
@@ -30,7 +32,7 @@ struct ImportPage {
 
 /// What the page imports from.
 struct Source {
-    /// `Sonarr` or `Radarr`.
+    /// `Sonarr`, `Radarr` or `Lidarr`.
     app: &'static str,
     command: &'static str,
     /// The page's path below the URL base.
@@ -40,8 +42,10 @@ struct Source {
     file: &'static str,
     placeholder: &'static str,
     brings: &'static str,
-    /// What adding the series or movies needs.
+    /// What is added from a metadata source.
     adds: &'static str,
+    /// What adding them needs.
+    needs: &'static str,
 }
 
 const SONARR: Source = Source {
@@ -53,6 +57,7 @@ const SONARR: Source = Source {
     placeholder: "/var/lib/sonarr/sonarr.db",
     brings: "your series (with their monitoring and files), quality profiles, custom formats, tags, root folders, indexers and download clients",
     adds: "series",
+    needs: "a TMDB key",
 };
 
 const RADARR: Source = Source {
@@ -64,6 +69,19 @@ const RADARR: Source = Source {
     placeholder: "/var/lib/radarr/radarr.db",
     brings: "your movies (with their files and dates), collections, quality profiles, custom formats, naming, tags, root folders, indexers, download clients, connections, import lists, metadata and auto tagging into the movies' library",
     adds: "movies and collections",
+    needs: "a TMDB key",
+};
+
+const LIDARR: Source = Source {
+    app: "Lidarr",
+    command: "ImportLidarr",
+    path: "/settings/music/import",
+    section: "/settings/music",
+    file: "lidarr.db",
+    placeholder: "/var/lib/lidarr/lidarr.db",
+    brings: "your artists (with their albums' monitoring and track files), quality and metadata profiles, custom formats, naming, tags, root folders, indexers, download clients, connections, import lists, metadata and auto tagging into the music library",
+    adds: "artists",
+    needs: "MusicBrainz reachable from here",
 };
 
 /// One import command as the page shows it.
@@ -97,6 +115,15 @@ pub async fn radarr_page(
     Query(query): Query<ImportQuery>,
 ) -> Response {
     show(&ui, &viewer, query, &RADARR).await
+}
+
+/// `GET /settings/music/import`: the same for Lidarr.
+pub async fn lidarr_page(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<ImportQuery>,
+) -> Response {
+    show(&ui, &viewer, query, &LIDARR).await
 }
 
 async fn show(
@@ -182,6 +209,16 @@ pub async fn start_radarr(
     Form(form): Form<ImportForm>,
 ) -> Response {
     queue(&ui, &viewer, &client, form, &RADARR).await
+}
+
+/// `POST /settings/music/import`: the same for Lidarr.
+pub async fn start_lidarr(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Extension(client): Extension<ClientInfo>,
+    Form(form): Form<ImportForm>,
+) -> Response {
+    queue(&ui, &viewer, &client, form, &LIDARR).await
 }
 
 async fn queue(

@@ -5384,3 +5384,10 @@ owner's choices:
   indexer names its copy and stays enabled; only one whose indexer
   didn't come is added disabled. Lidarr's history and blocklist are
   still not imported (counted in the report), as the other imports'.
+- **Import from Lidarr (19l4):** Settings > Import from Lidarr at
+  `/settings/music/import`, the Radarr page's form and live report for
+  `ImportLidarr` (`path`, `dryRun`; long running), registered with the
+  MusicBrainz client the music's refreshes use. The page says it needs
+  MusicBrainz reachable rather than a TMDB key. The import stays
+  checked only against the derived schema until the owner's own
+  `lidarr.db` comes.

@@ -3179,3 +3179,13 @@ ported to `Library::Music`). Release profiles moved after the
 indexers and map theirs. Test: `tests/lidarr_import.rs`'s
 `lidarrs_providers_come_into_the_music` with the fixture's
 `PROVIDER_ROWS`.
+
+## 2026-12-22: 19l4, Import from Lidarr
+D177. `ui/import_page.rs`: the Lidarr source (`/settings/music/import`,
+under Settings > Music; listed on the Settings index), each source
+naming what adding needs. `lidarr_run::register` registers
+`ImportLidarr`, called from `main.rs` with the MusicBrainz client.
+Tests: `tests/ui.rs`'s `the_lidarr_import_page_queues_its_own_command`,
+`tests/lidarr_import.rs`'s
+`the_lidarr_import_command_reports_as_its_message`. Step 19l, and with
+it step 19, is done.

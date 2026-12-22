@@ -3,10 +3,11 @@
 //! artists in the music library.
 //! Each item is written on its own; one that fails is reported and the
 //! rest go on, so a re-run picks up where a failure stopped. The command
-//! line runs this.
+//! line and the `ImportLidarr` command run this.
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use denkeeper_db::music::{
     self, MusicMetadataProfileInput, MusicQualityDefinitionInput, MusicQualityProfileInput,
@@ -20,7 +21,9 @@ use denkeeper_profiles::Library;
 use denkeeper_profiles::custom_format::CustomFormat;
 use denkeeper_profiles::music_profiles::{MusicProfileItem, validate_music_profile};
 
+use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, Registry};
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
+use serde::Deserialize;
 
 use super::lidarr_library::apply_music_library;
 use super::lidarr_model::{LidarrData, LidarrQualityProfile, read_lidarr};
@@ -121,6 +124,53 @@ pub async fn run_lidarr_import(
         plan,
         log: Some(log),
     })
+}
+
+/// `ImportLidarrCommand`'s body, as `ImportSonarr`'s.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportArguments {
+    path: String,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// Registers `ImportLidarr` (`path`, `dryRun`): the import run by the
+/// worker, its report the command's message, as `ImportRadarr` (D176).
+/// Long running, so exclusive commands wait.
+pub fn register(
+    registry: &mut Registry,
+    pool: PgPool,
+    musicbrainz: Option<Arc<MusicBrainzClient>>,
+) {
+    let flags = commands::CommandFlags {
+        is_long_running: true,
+        ..commands::CommandFlags::default()
+    };
+    registry.register("ImportLidarr", flags, move |command| {
+        let pool = pool.clone();
+        let musicbrainz = musicbrainz.clone();
+        async move { import_lidarr(&pool, musicbrainz.as_deref(), &command).await }
+    });
+}
+
+async fn import_lidarr(
+    pool: &PgPool,
+    musicbrainz: Option<&MusicBrainzClient>,
+    command: &Command,
+) -> HandlerResult {
+    let arguments: ImportArguments = serde_json::from_value(command.body.clone())
+        .map_err(|error| CommandError::new(format!("ImportLidarr needs a path: {error}")))?;
+    let report = run_lidarr_import(
+        pool,
+        musicbrainz,
+        Path::new(&arguments.path),
+        "sqlite3",
+        arguments.dry_run,
+    )
+    .await
+    .map_err(|error| CommandError::new(format!("Importing from Lidarr failed: {error}")))?;
+    Ok(Some(report.text()))
 }
 
 /// What the music library already has, as the plan compares it.
