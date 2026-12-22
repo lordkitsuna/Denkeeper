@@ -3257,3 +3257,4 @@ D180. The findings D179 left, fixed one commit each.
   `a_poll_that_changes_nothing_writes_nothing`.
 - `MovieShared`, `MovieBulk`, `load_movie_in`, `search_movie_in`;
   `MusicShared`, `MusicBulk`, `load_artist_in`, `search_music_in`.
+- `movies::movies_released_between`, `movies::movies_by_file`.

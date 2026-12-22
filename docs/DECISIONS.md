@@ -5577,3 +5577,9 @@ to be fixed too. Each is its own commit; what each settles:
   blocklist, queue, pending) is still read per item, as upstream does,
   so a search after a grab in the same command sees the grab. A single
   search or decision loads them as before.
+- **The movie calendar and Wanted filter in SQL.** The calendar, its
+  iCal feed and the missing and cutoff unmet lists (and searches) read
+  every movie row and filtered in Rust; `movies_released_between` and
+  `movies_by_file` filter by dates, monitoring and having a file in
+  SQL, leaving tags, the year and the cutoff to Rust. Sorting and
+  paging stay in Rust over the filtered rows (Radarr's sort keys).

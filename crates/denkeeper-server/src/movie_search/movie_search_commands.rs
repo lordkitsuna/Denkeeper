@@ -119,16 +119,10 @@ pub(crate) async fn movies_without_files(
     pool: &PgPool,
     monitored: bool,
 ) -> Result<Vec<MovieRow>, denkeeper_db::sqlx::Error> {
-    let with_files: std::collections::HashSet<i32> = movies::movie_files(pool, None, None)
+    Ok(movies::movies_by_file(pool, monitored, false)
         .await?
         .into_iter()
-        .map(|file| file.movie_id)
-        .collect();
-    Ok(movies::movies(pool)
-        .await?
-        .into_iter()
-        .filter(|row| row.monitored == monitored && row.year > 0)
-        .filter(|row| !with_files.contains(&row.id))
+        .filter(|row| row.year > 0)
         .collect())
 }
 
@@ -153,10 +147,9 @@ pub(crate) async fn movies_below_cutoff(
         // The first of a movie's, as `find` took.
         files.entry(file.movie_id).or_insert(file);
     }
-    Ok(movies::movies(pool)
+    Ok(movies::movies_by_file(pool, monitored, true)
         .await?
         .into_iter()
-        .filter(|row| row.monitored == monitored)
         .filter(|row| {
             let Some(file) = files.get(&row.id) else {
                 return false;

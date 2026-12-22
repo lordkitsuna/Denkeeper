@@ -344,6 +344,47 @@ pub async fn movies(pool: &PgPool) -> Result<Vec<MovieRow>, sqlx::Error> {
         .await
 }
 
+/// The movies, monitored ones unless `unmonitored`, with a cinema,
+/// physical or digital release from `start` to `end` (both included), by
+/// sort title: the calendar's, filtered here rather than over every row.
+pub async fn movies_released_between(
+    pool: &PgPool,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    unmonitored: bool,
+) -> Result<Vec<MovieRow>, sqlx::Error> {
+    movie_rows!(
+        "WHERE ($3 OR m.monitored)
+           AND (m.in_cinemas BETWEEN $1 AND $2
+                OR m.physical_release BETWEEN $1 AND $2
+                OR m.digital_release BETWEEN $1 AND $2)
+         ORDER BY m.sort_title, m.id",
+        start,
+        end,
+        unmonitored
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// The movies monitored or not as `monitored` says, with or without a
+/// file as `with_file` says, by sort title (Wanted's lists start here).
+pub async fn movies_by_file(
+    pool: &PgPool,
+    monitored: bool,
+    with_file: bool,
+) -> Result<Vec<MovieRow>, sqlx::Error> {
+    movie_rows!(
+        "WHERE m.monitored = $1
+           AND EXISTS (SELECT 1 FROM movie_files f WHERE f.movie_id = m.id) = $2
+         ORDER BY m.sort_title, m.id",
+        monitored,
+        with_file
+    )
+    .fetch_all(pool)
+    .await
+}
+
 pub async fn movie(pool: &PgPool, id: i32) -> Result<Option<MovieRow>, sqlx::Error> {
     movie_rows!("WHERE m.id = $1", id)
         .fetch_optional(pool)

@@ -27,21 +27,6 @@ const NAME: &str = "Radarr Movies Calendar";
 /// index).
 const RELEASE_TYPES: [&str; 3] = ["cinemaRelease", "digitalRelease", "physicalRelease"];
 
-/// Radarr's `MoviesBetweenDates`: a release of any kind from `start` to
-/// `end`, both included; monitored ones unless `unmonitored`.
-fn released_between(
-    row: &MovieRow,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
-    unmonitored: bool,
-) -> bool {
-    (unmonitored || row.monitored)
-        && [row.in_cinemas, row.physical_release, row.digital_release]
-            .into_iter()
-            .flatten()
-            .any(|date| start <= date && date <= end)
-}
-
 /// Movies with any of `tags`, or all when there are none.
 fn tagged(row: &MovieRow, tags: &[i32]) -> bool {
     tags.is_empty() || row.tags.iter().any(|tag| tags.contains(tag))
@@ -71,11 +56,12 @@ pub async fn list(
         .unwrap_or_else(|| today() + TimeDelta::days(2));
     let unmonitored = query.bool("unmonitored", false)?;
     let tags = tag_ids(&api, query.text("tags").unwrap_or_default()).await?;
-    let mut rows: Vec<MovieRow> = movies::movies(&api.pool)
-        .await?
-        .into_iter()
-        .filter(|row| released_between(row, start, end, unmonitored) && tagged(row, &tags))
-        .collect();
+    let mut rows: Vec<MovieRow> =
+        movies::movies_released_between(&api.pool, start, end, unmonitored)
+            .await?
+            .into_iter()
+            .filter(|row| tagged(row, &tags))
+            .collect();
     rows.sort_by_key(|row| (row.in_cinemas, row.digital_release, row.physical_release));
     Ok(Json(resources(&api, &rows).await?))
 }
@@ -119,11 +105,12 @@ pub async fn feed(
     let now = Utc::now();
     let start = today() - TimeDelta::days(i64::from(past_days));
     let end = today() + TimeDelta::days(i64::from(future_days));
-    let mut rows: Vec<MovieRow> = movies::movies(&api.pool)
-        .await?
-        .into_iter()
-        .filter(|row| released_between(row, start, end, unmonitored) && tagged(row, &tags))
-        .collect();
+    let mut rows: Vec<MovieRow> =
+        movies::movies_released_between(&api.pool, start, end, unmonitored)
+            .await?
+            .into_iter()
+            .filter(|row| tagged(row, &tags))
+            .collect();
     rows.sort_by_key(|row| row.added);
     let mut calendar = Ical::with_product("-//radarr.video//Radarr//EN", NAME);
     for row in &rows {
