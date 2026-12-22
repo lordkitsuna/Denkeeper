@@ -3233,3 +3233,10 @@ finding checked against the code before it was fixed.
   `disk::folder_details`, `movies_below_cutoff`.
 - Migration 101: `music_history_track`. `music::removed_artists` for
   health.
+
+## 2026-12-22: The audit's leftovers
+D180. The findings D179 left, fixed one commit each.
+- `transfer::take_name` and `remove_moved_source`,
+  `recycle_bin::recycle_file_to`: the importers (series, movies,
+  music) get their record uncommitted, name the file, then commit or
+  roll back.

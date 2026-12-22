@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use denkeeper_db::downloads::{self, DownloadFile, StatusMessage, TrackedDownload};
 use denkeeper_db::movies::{self, MovieFileRow, MovieRow, NewMovieFile, NewMovieHistory};
-use denkeeper_db::sqlx::{self, Connection, PgPool};
+use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_organizer::NamingFormat;
 use denkeeper_organizer::movie_file_name_builder::{
     MovieNamingConfig, NamingMovie, NamingMovieFile, build_movie_file_name,
@@ -528,11 +528,11 @@ impl Placement<'_> {
             &old.iter().map(|old| old.id).collect::<Vec<_>>(),
         )
         .await?;
-        let file_id = match self
+        let (file_id, transaction) = match self
             .record(pool, decision, &relative_path, old.as_ref())
             .await
         {
-            Ok(file_id) => file_id,
+            Ok(recorded) => recorded,
             Err(error) => {
                 transfer::abandon(&temporary);
                 return Err(error);
@@ -542,39 +542,68 @@ impl Placement<'_> {
         let mode = self.mode;
         let old_path = old.as_ref().map(|old| movie_path.join(&old.relative_path));
         let old_relative = old.map(|old| old.relative_path).unwrap_or_default();
+        let old_subfolder = crate::import::recycle_bin::subfolder(&movie_path, &old_relative);
         let extras_folder = movie_path.clone();
         // Radarr's `MovieFolderCreatedEvent`: the import made the folder.
         let made_movie_folder = made_folders.contains(&movie_path);
-        let finished = tokio::task::spawn_blocking(move || {
-            // Radarr's `UpgradeMovieFile`: the old file to the recycle bin
-            // first (D54), so one of the same name isn't lost.
-            if let Some(path) = old_path.filter(|path| path.is_file()) {
-                let subfolder = crate::import::recycle_bin::subfolder(&movie_path, &old_relative);
-                if let Err(error) =
-                    crate::import::recycle_bin::recycle_file(&media.recycle_bin, &path, &subfolder)
-                {
-                    tracing::warn!(path = %path.display(), %error, "replaced movie file not deleted");
-                }
+        // The file takes its name before the record is committed, so an
+        // import is never recorded without its file in place. Radarr's
+        // `UpgradeMovieFile` recycles the old file first (D54): one of the
+        // same name goes before the rename, so it isn't overwritten.
+        let same_name = old_path.as_ref() == Some(&destination);
+        let named = {
+            let (destination, bin, subfolder) = (
+                destination.clone(),
+                media.recycle_bin.clone(),
+                old_subfolder.clone(),
+            );
+            tokio::task::spawn_blocking(move || {
+                let first = transfer::RecycleFirst {
+                    bin: &bin,
+                    subfolder: &subfolder,
+                };
+                transfer::take_name(&temporary, &destination, same_name.then_some(first))
+            })
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+        };
+        if let Err(error) = named {
+            drop(transaction);
+            return Ok(Err(format!(
+                "Failed to import movie: {} ({error})",
+                destination.display()
+            )));
+        }
+        if let Err(error) = transaction.commit().await {
+            tracing::error!(path = %destination.display(), %error, "imported movie file in place but not recorded");
+            return Err(error);
+        }
+        let _ = tokio::task::spawn_blocking(move || {
+            transfer::remove_moved_source(&source, &destination, mode);
+            if let Some(path) = old_path.filter(|path| !same_name && path.is_file())
+                && let Err(error) = crate::import::recycle_bin::recycle_file(
+                    &media.recycle_bin,
+                    &path,
+                    &old_subfolder,
+                )
+            {
+                tracing::warn!(path = %path.display(), %error, "replaced movie file not deleted");
             }
             crate::import::movie_extras::recycle_movie_extras(
                 &media.recycle_bin,
                 &movie_path,
                 &old_extras,
             );
-            transfer::finish(&temporary, &destination, &source, mode).map_err(|error| {
-                format!("{} -> {}: {error}", temporary.display(), destination.display())
-            })?;
             // Permissions after the move (D93); movie file dates aren't
             // set yet (D142).
-            crate::import::file_attributes::after_placing(&media, &destination, None, &made_folders);
-            Ok::<(), String>(())
+            crate::import::file_attributes::after_placing(
+                &media,
+                &destination,
+                None,
+                &made_folders,
+            );
         })
-        .await
-        .unwrap_or_else(|error| Err(error.to_string()));
-        if let Err(error) = finished {
-            tracing::error!(%error, "imported movie file recorded but not in place");
-            return Ok(Ok(file_id));
-        }
+        .await;
         let extras = crate::import::movie_extras::MovieExtrasSource {
             movie_id: movie.id,
             movie_path: extras_folder,
@@ -602,14 +631,15 @@ impl Placement<'_> {
     /// the new file's is added with Radarr's `downloadFolderImported`
     /// history and the download's file row, and the import's notices are
     /// queued (Radarr's `MovieFileImportedEvent`; the replaced file's
-    /// `MovieFileDeletedEvent` goes with its history; D166).
+    /// `MovieFileDeletedEvent` goes with its history; D166). Returned
+    /// uncommitted, for the caller to commit once the file has its name.
     async fn record(
         &self,
         pool: &PgPool,
         decision: &MovieFileDecision,
         relative_path: &str,
         old: Option<&MovieFileRow>,
-    ) -> Result<i32, sqlx::Error> {
+    ) -> Result<(i32, sqlx::Transaction<'static, sqlx::Postgres>), sqlx::Error> {
         let movie = &self.loaded.row;
         let original_file_path = match self.tracked {
             Some(tracked) => Path::new(&tracked.view.output_path)
@@ -619,8 +649,7 @@ impl Placement<'_> {
             None => Some(original_path(&decision.file.path, self.folder_name)),
         };
         let revision = decision.quality.revision;
-        let mut connection = pool.acquire().await?;
-        let mut transaction = connection.begin().await?;
+        let mut transaction = pool.begin().await?;
         let mut replaced = None;
         if let Some(old) = old
             && movies::delete_movie_files(&mut *transaction, &[old.id]).await? > 0
@@ -764,8 +793,7 @@ impl Placement<'_> {
             });
         }
         notice_builder::queue(&mut transaction, &notice).await?;
-        transaction.commit().await?;
-        Ok(file_id)
+        Ok((file_id, transaction))
     }
 }
 

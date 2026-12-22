@@ -5505,3 +5505,21 @@ security. Each fix is its own commit; what each settles:
 - **Health reads only removed artists** (`removed_artists`), not every
   artist's statistics; `music_history.track_id` has an index
   (migration 101), as deleting tracks nulls it.
+
+## D180. The audit's leftovers (2026-12-22)
+The owner asked for the findings D179 left (listed in PROGRESS.md then)
+to be fixed too. Each is its own commit; what each settles:
+- **An import is committed only once its file has its name.** The
+  record used to be committed before the `.partial~` file was renamed,
+  so a failed rename left an import counted with no file in place (and
+  the client free to remove its copy). Now the record's transaction
+  stays open while the file takes its name (`transfer::take_name`): a
+  failed rename rolls it back, removes the temporary file and puts a
+  same-named recycled file back, and the file's import fails as any
+  other. A move's source goes only after the commit, and failing to
+  remove it is a warning, not a failed import. Recycling a same-named
+  file now has to succeed before the rename (it was overwritten when
+  it didn't). If the commit itself fails after the rename, the file is
+  in place unrecorded, which a rescan adopts. Series, movies and music
+  alike; the script import commits straight away, as its file is
+  already placed.

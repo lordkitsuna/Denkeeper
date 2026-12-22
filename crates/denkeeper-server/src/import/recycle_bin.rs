@@ -65,9 +65,18 @@ pub fn recycle_folder(bin: &str, path: &Path) -> io::Result<()> {
 /// # Errors
 /// The folder can't be made, or the move or the delete failing.
 pub fn recycle_file(bin: &str, path: &Path, subfolder: &str) -> io::Result<()> {
+    recycle_file_to(bin, path, subfolder).map(drop)
+}
+
+/// [`recycle_file`], saying where the file went: `None` when it was
+/// deleted (no bin). Blocking.
+///
+/// # Errors
+/// As [`recycle_file`].
+pub fn recycle_file_to(bin: &str, path: &Path, subfolder: &str) -> io::Result<Option<PathBuf>> {
     crate::dry_run::writes_allowed()?;
     if bin.trim().is_empty() {
-        return fs::remove_file(path);
+        return fs::remove_file(path).map(|()| None);
     }
     let folder = Path::new(bin).join(subfolder);
     fs::create_dir_all(&folder)?;
@@ -99,7 +108,8 @@ pub fn recycle_file(bin: &str, path: &Path, subfolder: &str) -> io::Result<()> {
         path,
         crate::import::transfer::Mode::Move,
     )?;
-    touch(&destination)
+    touch(&destination)?;
+    Ok(Some(destination))
 }
 
 /// The folder recycled files of a series go under: the series folder's

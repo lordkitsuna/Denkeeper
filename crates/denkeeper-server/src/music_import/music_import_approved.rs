@@ -489,61 +489,79 @@ async fn import_one(
             .map(|info| info.release_title.as_str()),
         &file.path,
     ));
-    let recorded = record_import(pool, context, decision, &record, &old_files).await;
-    if recorded.is_ok() {
-        loaded
-            .replaced
-            .entry(album_id)
-            .or_default()
-            .extend(old_files.iter().cloned());
-    }
-    let (file_id, old_extras) = match recorded {
-        Ok(recorded) => recorded,
-        Err(error) => {
-            transfer::abandon(&temporary);
-            return Err(error);
-        }
-    };
+    let (file_id, old_extras, transaction) =
+        match record_import(pool, context, decision, &record, &old_files).await {
+            Ok(recorded) => recorded,
+            Err(error) => {
+                transfer::abandon(&temporary);
+                return Err(error);
+            }
+        };
     let bin = context.settings.recycle_bin.clone();
     let (same_name, old_paths): (Vec<PathBuf>, Vec<PathBuf>) = old_files
         .iter()
         .map(|old| PathBuf::from(&old.path))
         .partition(|old| *old == destination);
     let mode = context.options.mode;
+    // The file takes its name before the record is committed, so an
+    // import is never recorded without its file in place. One of the same
+    // name goes to the recycle bin first, so it isn't overwritten.
+    let named = {
+        let (destination, bin, parent) = (destination.clone(), bin.clone(), parent.clone());
+        tokio::task::spawn_blocking(move || {
+            let folder = destination.parent().unwrap_or(Path::new(""));
+            let subfolder = recycle_subfolder(folder, &parent);
+            let first = transfer::RecycleFirst {
+                bin: &bin,
+                subfolder: &subfolder,
+            };
+            transfer::take_name(
+                &temporary,
+                &destination,
+                (!same_name.is_empty()).then_some(first),
+            )
+        })
+        .await
+        .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+    };
+    if let Err(error) = named {
+        drop(transaction);
+        tracing::warn!(path = %destination.display(), %error, "couldn't name imported track");
+        return Ok(Err(
+            if error.kind() == std::io::ErrorKind::PermissionDenied {
+                "Failed to import track, Permissions error".to_owned()
+            } else {
+                FAILED.to_owned()
+            },
+        ));
+    }
+    if let Err(error) = transaction.commit().await {
+        tracing::error!(path = %destination.display(), %error, "imported track file in place but not recorded");
+        return Err(error);
+    }
+    loaded
+        .replaced
+        .entry(album_id)
+        .or_default()
+        .extend(old_files.iter().cloned());
     let finished = {
         let (destination, source) = (destination.clone(), source.clone());
         tokio::task::spawn_blocking(move || {
+            transfer::remove_moved_source(&source, &destination, mode);
             // Replaced files go to the recycle bin when there is one,
             // under their folder relative to the root, with their extras.
-            let recycle = |old: &Path| {
+            recycle_music_extras(&bin, &old_extras);
+            for old in old_paths.iter().filter(|old| old.is_file()) {
                 let folder = old.parent().unwrap_or(Path::new(""));
                 let subfolder = recycle_subfolder(folder, &parent);
                 if let Err(error) = recycle_file(&bin, old, &subfolder) {
                     tracing::warn!(path = %old.display(), %error, "replaced track file not deleted");
                 }
-            };
-            // One of the new file's name goes first, or the new one would
-            // overwrite it rather than it being recycled.
-            if !bin.trim().is_empty() {
-                for old in same_name.iter().filter(|old| old.is_file()) {
-                    recycle(old);
-                }
             }
-            transfer::finish(&temporary, &destination, &source, mode).map_err(|error| {
-                format!("{} -> {}: {error}", temporary.display(), destination.display())
-            })?;
-            recycle_music_extras(&bin, &old_extras);
-            for old in old_paths.iter().filter(|old| old.is_file()) {
-                recycle(old);
-            }
-            Ok::<(), String>(())
         })
         .await
-        .unwrap_or_else(|error| Err(error.to_string()))
     };
-    if let Err(error) = finished {
-        tracing::error!(%error, "imported track file recorded but not in place");
-    } else {
+    if finished.is_ok() {
         // Lidarr's file date is the album's release date.
         let release_date = naming
             .release_date
@@ -636,16 +654,24 @@ fn as_row(record: &NewTrackFile, scene_name: Option<String>) -> TrackFileRow {
 /// In one transaction: the replaced files' records go with Lidarr's
 /// `trackFileDeleted` history (reason `Upgrade`), the new one is recorded
 /// with its `trackFileImported` history per track. The new record's id
-/// and the replaced files' extras, to recycle.
+/// and the replaced files' extras, to recycle; the transaction is
+/// returned uncommitted, for the caller to commit once the file has its
+/// name.
 async fn record_import(
     pool: &PgPool,
     context: &Context<'_>,
     decision: &MusicImportDecision,
     record: &NewTrackFile,
     old_files: &[TrackFileRow],
-) -> Result<(i32, Vec<MusicExtraFile>), sqlx::Error> {
-    let mut connection = pool.acquire().await?;
-    let mut transaction = connection.begin().await?;
+) -> Result<
+    (
+        i32,
+        Vec<MusicExtraFile>,
+        sqlx::Transaction<'static, sqlx::Postgres>,
+    ),
+    sqlx::Error,
+> {
+    let mut transaction = pool.begin().await?;
     let mut old_extras = Vec::new();
     for old in old_files {
         old_extras.extend(record_deleted(&mut transaction, old, "Upgrade").await?);
@@ -700,8 +726,7 @@ async fn record_import(
             .await?;
         }
     }
-    transaction.commit().await?;
-    Ok((file_id, old_extras))
+    Ok((file_id, old_extras, transaction))
 }
 
 /// The indexer flags the download's latest grab recorded.

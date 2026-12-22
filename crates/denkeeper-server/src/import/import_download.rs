@@ -600,8 +600,8 @@ impl Placement<'_> {
             library::episode_files_extras(pool, &replaced_ids).await?
         };
         let recorded = self.record(pool, decision, &relative_path, &replaced).await;
-        let file_id = match recorded {
-            Ok(file_id) => file_id,
+        let (file_id, transaction) = match recorded {
+            Ok(recorded) => recorded,
             Err(error) => {
                 transfer::abandon(&temporary);
                 return Err(error);
@@ -613,9 +613,45 @@ impl Placement<'_> {
             .iter()
             .map(|file| Path::new(self.series_path).join(&file.relative_path))
             .partition(|path| *path == destination);
+        // The file takes its name before the record is committed, so an
+        // import is never recorded without its file in place.
+        let named = {
+            let (destination, bin, series_folder) =
+                (destination.clone(), bin.clone(), series_folder.clone());
+            tokio::task::spawn_blocking(move || {
+                let relative = destination
+                    .strip_prefix(&series_folder)
+                    .map(|relative| relative.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let subfolder = crate::import::recycle_bin::subfolder(&series_folder, &relative);
+                let first = transfer::RecycleFirst {
+                    bin: &bin,
+                    subfolder: &subfolder,
+                };
+                transfer::take_name(
+                    &temporary,
+                    &destination,
+                    (!same_name.is_empty()).then_some(first),
+                )
+            })
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+        };
+        if let Err(error) = named {
+            drop(transaction);
+            return Ok(Err(format!(
+                "Couldn't name the file {}: {error}",
+                destination.display()
+            )));
+        }
+        if let Err(error) = transaction.commit().await {
+            tracing::error!(path = %destination.display(), %error, "imported file in place but not recorded");
+            return Err(error);
+        }
         let finished = tokio::task::spawn_blocking(move || {
+            transfer::remove_moved_source(&source, &destination, mode);
             // Upgraded files go to the recycle bin when there is one (D54).
-            let recycle = |path: &Path| {
+            for path in &old {
                 let relative = path
                     .strip_prefix(&series_folder)
                     .map(|relative| relative.to_string_lossy().into_owned())
@@ -625,32 +661,10 @@ impl Placement<'_> {
                 {
                     tracing::warn!(path = %path.display(), %error, "replaced file not deleted");
                 }
-            };
-            // One of the new file's name goes first, or the new one would
-            // overwrite it rather than it being recycled (upstream recycles
-            // every replaced file before moving the new one in).
-            if !bin.trim().is_empty() {
-                for path in same_name.iter().filter(|path| path.is_file()) {
-                    recycle(path);
-                }
             }
-            transfer::finish(&temporary, &destination, &source, mode).map_err(|error| {
-                format!(
-                    "{} -> {}: {error}",
-                    temporary.display(),
-                    destination.display()
-                )
-            })?;
-            for path in &old {
-                recycle(path);
-            }
-            Ok::<(), String>(())
         })
-        .await
-        .unwrap_or_else(|error| Err(error.to_string()));
-        if let Err(error) = finished {
-            tracing::error!(%error, "imported file recorded but not in place");
-        } else {
+        .await;
+        if finished.is_ok() {
             // Upstream's file date and permissions after the move (D93).
             let air_date_utc = decision
                 .episode_ids()
@@ -759,9 +773,10 @@ impl Placement<'_> {
         } else {
             library::episode_files_extras(pool, &replaced_ids).await?
         };
-        let file_id = self
+        let (file_id, transaction) = self
             .record(pool, decision, &relative_path, replaced)
             .await?;
+        transaction.commit().await?;
         let old: Vec<PathBuf> = replaced
             .iter()
             .filter(|file| file.relative_path != relative_path)
@@ -1168,14 +1183,15 @@ impl Placement<'_> {
     }
 
     /// One transaction: replaced files out, the new one in with its
-    /// coverage, history and the download file row.
+    /// coverage, history and the download file row. Returned uncommitted,
+    /// for the caller to commit once the file has its name.
     async fn record(
         &self,
         pool: &PgPool,
         decision: &FileDecision,
         relative_path: &str,
         replaced: &[&StoredFile],
-    ) -> Result<i32, sqlx::Error> {
+    ) -> Result<(i32, sqlx::Transaction<'static, sqlx::Postgres>), sqlx::Error> {
         let tracked = self.tracked;
         let parsed = decision.parsed.as_ref();
         let quality = json!(decision.quality);
@@ -1215,8 +1231,7 @@ impl Placement<'_> {
             None => None,
         };
         let client_type = client.clone();
-        let mut connection = pool.acquire().await?;
-        let mut transaction = connection.begin().await?;
+        let mut transaction = pool.begin().await?;
         let replaced_ids: Vec<i32> = replaced.iter().map(|file| file.id).collect();
         let file_id = library::replace_episode_files(&mut transaction, &replaced_ids, &new).await?;
         for old in replaced {
@@ -1357,8 +1372,7 @@ impl Placement<'_> {
             deleted.delete_reason = Some("Upgrade".to_owned());
             notice_builder::queue(&mut transaction, &deleted).await?;
         }
-        transaction.commit().await?;
-        Ok(file_id)
+        Ok((file_id, transaction))
     }
 }
 
