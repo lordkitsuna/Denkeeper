@@ -200,6 +200,7 @@ fn lidarr_router() -> Router<ApiState> {
             routing::get(language_routes::get_music),
         )
         .route("/api/v1/parse", routing::get(music_parse_routes::parse))
+        .route("/api/v1/health", routing::get(health_routes::list_music))
         .route(
             "/api/v1/calendar",
             routing::get(music_calendar_routes::list),

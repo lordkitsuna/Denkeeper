@@ -1,6 +1,7 @@
 //! `GET /api/v5/health` (upstream's `Sonarr.Api.V5/Health/HealthController.cs`):
 //! the failing checks, run now (`health_checks`); Radarr's `GET
-//! /api/v3/health` the movies' (D168).
+//! /api/v3/health` the movies' (D168); Lidarr's `GET /api/v1/health`
+//! the music's (D177).
 
 use axum::Json;
 use axum::extract::State;
@@ -29,6 +30,18 @@ pub async fn list_movies(State(api): State<ApiState>) -> Result<Json<Vec<Value>>
     let issues =
         health_checks::health_report(&api.pool, api.api_key.expose().len(), Library::Movies)
             .await?;
+    Ok(Json(
+        issues
+            .iter()
+            .map(health_checks::HealthIssue::radarr_resource)
+            .collect(),
+    ))
+}
+
+/// Lidarr's `GET /api/v1/health`: the music's report.
+pub async fn list_music(State(api): State<ApiState>) -> Result<Json<Vec<Value>>, ApiError> {
+    let issues =
+        health_checks::health_report(&api.pool, api.api_key.expose().len(), Library::Music).await?;
     Ok(Json(
         issues
             .iter()

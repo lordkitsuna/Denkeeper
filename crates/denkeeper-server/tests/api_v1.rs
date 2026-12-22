@@ -118,6 +118,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/language"),
     ("get", "/api/v1/language/{id}"),
     ("get", "/api/v1/parse"),
+    ("get", "/api/v1/health"),
     ("get", "/api/v1/config/naming"),
     ("get", "/api/v1/config/naming/{id}"),
     ("put", "/api/v1/config/naming/{id}"),
@@ -4844,6 +4845,123 @@ async fn release_titles_are_parsed_as_lidarrs(pool: PgPool) {
     let blank = send(&app, "GET", "/api/v1/parse?title=%20", None).await;
     assert_eq!(blank.status, StatusCode::OK);
     assert_eq!(blank.body, Value::Null);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_health_is_lidarrs(pool: PgPool) {
+    let spec = Spec::load();
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
+    let app = app_with(pool.clone(), Some(client));
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().join("Music");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let healthy = send(&app, "GET", "/api/v1/health", None).await;
+    spec.check("get", "/api/v1/health", healthy.status, &healthy.body);
+    let sources = |body: &Value| -> Vec<String> {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .map(|issue| issue["source"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert!(!sources(&healthy.body).contains(&"RootFolderCheck".to_owned()));
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+            "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    let artist = added.body["id"].as_i64().unwrap();
+    let refresh = |registry: &Registry| {
+        registry
+            .get("RefreshArtist")
+            .unwrap()
+            .start(command("RefreshArtist", json!({"artistIds": [artist]})))
+    };
+    refresh(&registry).await.unwrap();
+
+    // MusicBrainz no longer has the artist: marked deleted, kept.
+    let gone = FakeMusicBrainz::start().await;
+    let mut later = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut later,
+        pool.clone(),
+        Some(Arc::new(
+            MusicBrainzClient::with_base_url(gone.base_url.clone(), Duration::ZERO).unwrap(),
+        )),
+        None,
+    );
+    refresh(&later).await.unwrap();
+    let kept = send(&app, "GET", &format!("/api/v1/artist/{artist}"), None).await;
+    spec.check("get", "/api/v1/artist/{id}", kept.status, &kept.body);
+    assert_eq!(kept.body["status"], "deleted");
+    assert_eq!(kept.body["statistics"]["albumCount"], 2, "albums kept");
+
+    // The root folder gone too.
+    std::fs::remove_dir_all(&root).unwrap();
+    let health = send(&app, "GET", "/api/v1/health", None).await;
+    spec.check("get", "/api/v1/health", health.status, &health.body);
+    let issue = |source: &str| {
+        health
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|issue| issue["source"] == source)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {source}: {}", health.body))
+    };
+    assert_eq!(
+        issue("RemovedArtistCheck"),
+        json!({"id": 0, "source": "RemovedArtistCheck", "type": "error",
+               "message": format!("Artist Made Up Band (mbid {ARTIST}) was removed from MusicBrainz"),
+               "wikiUrl": "https://wiki.servarr.com/lidarr/system#artist-removed-from-musicbrainz"})
+    );
+    assert_eq!(
+        issue("RootFolderCheck")["message"],
+        format!("Missing root folder: {root}")
+    );
+    let shows = send(&app, "GET", "/api/v5/health", None).await;
+    assert!(
+        !sources(&shows.body).contains(&"RemovedArtistCheck".to_owned()),
+        "the shows' report is the shows'"
+    );
+
+    // Found again: MusicBrainz's status back.
+    refresh(&registry).await.unwrap();
+    let back = send(&app, "GET", &format!("/api/v1/artist/{artist}"), None).await;
+    assert_ne!(back.body["status"], "deleted");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

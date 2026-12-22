@@ -5079,4 +5079,20 @@ owner's choices:
   alone. Several artists of the name, where Lidarr's `Map` fails, map
   to none. `artistTitleInfo` holds the name and year 0, as Lidarr's
   `GetArtistTitleInfo`.
+- **Lidarr's health (19i6)**: `/api/v1/health` is the music's report
+  (`health_report` over the music root folders holding artists, the
+  music's clients and indexers), with Radarr's v3 shape and Lidarr's
+  wiki. No empty root folder warning (Lidarr has none). Lidarr's
+  `RemovedArtistCheck` reads artists a refresh found gone from
+  MusicBrainz: migration 94 allows `deleted` as Lidarr's
+  `ArtistStatusType`, and a refresh whose artist lookup is answered
+  404 (not a later request's) marks the artist
+  so, changes nothing else and succeeds; the next refresh that finds
+  it sets MusicBrainz's status again. **Not ported**: Lidarr then
+  deletes an artist with no track files from the library (and its
+  folder). A 404 from a remote service shouldn't remove the user's
+  library entry; the health check tells them instead. `FpcalcCheck`
+  waits for fingerprinting (19k), `ImportListRootFolderCheck` for the
+  music's import lists; there are no Gazelle indexers here. The
+  `CheckHealth` announcement merges all three libraries' reports.
 

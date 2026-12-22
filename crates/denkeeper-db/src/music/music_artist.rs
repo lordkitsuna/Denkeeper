@@ -108,6 +108,24 @@ pub struct TrackInput {
     pub medium_number: i32,
 }
 
+/// Sets an artist's metadata status: `deleted` when MusicBrainz no
+/// longer has it (Lidarr's `ArtistNotFoundException`); the next refresh
+/// that finds it sets MusicBrainz's again.
+pub async fn set_artist_metadata_status(
+    pool: &PgPool,
+    artist_metadata_id: i32,
+    status: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE artist_metadata SET status = $2 WHERE id = $1",
+        artist_metadata_id,
+        status
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Adds or updates the metadata row for `metadata.foreign_artist_id`.
 pub async fn upsert_artist_metadata(
     connection: &mut PgConnection,

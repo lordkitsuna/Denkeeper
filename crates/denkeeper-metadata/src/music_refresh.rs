@@ -39,6 +39,9 @@ pub struct ArtistRefreshReport {
     pub albums_added: usize,
     pub albums_updated: usize,
     pub albums_removed: u64,
+    /// MusicBrainz no longer has the artist: it was marked deleted and
+    /// nothing else changed.
+    pub removed: bool,
 }
 
 /// The metadata row's fields from MusicBrainz's artist.
@@ -119,7 +122,28 @@ pub async fn refresh_artist(
         secondary_types: allowed_names(&profile.secondary_album_types, &SECONDARY_ALBUM_TYPES),
         release_statuses: allowed_names(&profile.release_statuses, &RELEASE_STATUSES),
     };
-    let details = artist_details(client, &artist.foreign_artist_id, &filter).await?;
+    let details = match artist_details(client, &artist.foreign_artist_id, &filter).await {
+        Ok(details) => details,
+        // Lidarr's `ArtistNotFoundException` (the artist's own lookup
+        // answered 404; a later request's 404 is a failed fetch): marked
+        // deleted, which its `RemovedArtistCheck` reads. Lidarr also
+        // deletes an artist with no track files; here the library keeps
+        // it (D177).
+        Err(MusicBrainzError::NotFound(path)) if path.starts_with("/artist/") => {
+            tracing::error!(
+                artist_id,
+                mbid = %artist.foreign_artist_id,
+                "Artist '{}' was not found, it may have been removed from MusicBrainz",
+                artist.name
+            );
+            music::set_artist_metadata_status(pool, artist.artist_metadata_id, "deleted").await?;
+            return Ok(ArtistRefreshReport {
+                removed: true,
+                ..ArtistRefreshReport::default()
+            });
+        }
+        Err(error) => return Err(error.into()),
+    };
 
     let now = Utc::now();
     let mut transaction = pool.begin().await?;

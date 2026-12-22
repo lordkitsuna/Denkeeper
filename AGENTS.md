@@ -228,7 +228,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     once; the movie clients' too); D37.
   - `src/health/health_checks.rs`: upstream's health checks over stored
     state, run on each `GET /api/v5/health` (D36); per library, with
-    Radarr's own for `GET /api/v3/health` (D168).
+    Radarr's own for `GET /api/v3/health` (D168) and Lidarr's for
+    `GET /api/v1/health` (D177).
   - `src/import/`: `media_files.rs` (video and audio files of a folder, samples),
     `scene_name.rs` (upstream's scene name; D43), `series_folder.rs`
     (`MoveSeries`, `MoveMovie` and `MoveArtist`, D49, D145, D177;
@@ -448,7 +449,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `wanted_routes.rs` (missing and cutoff unmet), `system_routes.rs`
     (status, tasks, restart, shutdown; D32, D59; also Radarr's, D169),
     `health_routes.rs` (D36;
-    Radarr's, D168), `calendar_routes.rs`, `log_routes.rs` (the
+    Radarr's, D168; Lidarr's, D177), `calendar_routes.rs`, `log_routes.rs` (the
     database log, D124; log files, archived days included; D33).
   - `tests/listeners.rs`: end-to-end over a real socket and TCP port.
   - `tests/ui.rs`: the UI against PostgreSQL (`db-tests`): sign-in,

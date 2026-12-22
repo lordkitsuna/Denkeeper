@@ -5,7 +5,8 @@
 //! disk), so `GET /api/v5/health` runs them all on each request and is
 //! never stale. The movies' report (`GET /api/v3/health`) runs them over
 //! the movies' root folders, clients and indexers, with Radarr's own
-//! checks (D168).
+//! checks (D168); the music's (`GET /api/v1/health`) over the music's,
+//! with Lidarr's (D177).
 
 use chrono::{DateTime, Duration, Utc};
 use denkeeper_api::HealthResource;
@@ -29,7 +30,8 @@ pub struct HealthIssue {
     pub message: String,
     /// The fragment of upstream's wiki page (`#missing-root-folder`).
     pub wiki_fragment: &'static str,
-    /// Whose wiki: `sonarr`, or `radarr` in the movies' report.
+    /// Whose wiki: `sonarr`, `radarr` in the movies' report, `lidarr`
+    /// in the music's.
     pub wiki_app: &'static str,
 }
 
@@ -64,7 +66,7 @@ impl HealthIssue {
         )
     }
 
-    /// Radarr's v3 `HealthResource` (no reason).
+    /// Radarr's v3 and Lidarr's v1 `HealthResource` (no reason).
     #[must_use]
     pub fn radarr_resource(&self) -> Value {
         json!({
@@ -151,8 +153,9 @@ impl IndexerState {
 /// Everything the checks read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HealthInput {
-    /// Whose report: the movies' leaves out the shows' empty root folder
-    /// warning (Radarr has none) and adds Radarr's movie checks.
+    /// Whose report: the movies' and the music's leave out the shows'
+    /// empty root folder warning (Radarr and Lidarr have none) and add
+    /// their own checks.
     pub library: Library,
     pub now: DateTime<Utc>,
     pub api_key_length: usize,
@@ -169,6 +172,8 @@ pub struct HealthInput {
     pub backup_restore_problem: Option<String>,
     /// Movies TMDB no longer has, as `Title (tmdbid N)`.
     pub removed_movies: Vec<String>,
+    /// Artists MusicBrainz no longer has, as `Name (mbid M)`.
+    pub removed_artists: Vec<String>,
     /// Collections' root folders that are missing, unknown or invalid,
     /// with the collections' titles.
     pub missing_collection_roots: Vec<(String, Vec<String>)>,
@@ -186,6 +191,7 @@ pub fn run_checks(input: &HealthInput) -> Vec<HealthIssue> {
         root_folder_check(input),
         collection_root_folder_check(input),
         removed_movie_check(input),
+        removed_artist_check(input),
         download_client_root_folder_check(input),
         download_folder_shared_check(input),
         incomplete_folder_check(input),
@@ -366,7 +372,7 @@ fn root_folder_check(input: &HealthInput) -> Option<HealthIssue> {
             ));
         }
     }
-    if input.library == Library::Movies {
+    if input.library != Library::Series {
         return None;
     }
     let empty: Vec<&str> = input
@@ -437,6 +443,28 @@ fn removed_movie_check(input: &HealthInput) -> Option<HealthIssue> {
             "removedMovieMultiple",
             format!("Movies {text} were removed from TMDb"),
             "#movie-was-removed-from-tmdb",
+        )),
+    }
+}
+
+/// Lidarr's `RemovedArtistCheck`.
+fn removed_artist_check(input: &HealthInput) -> Option<HealthIssue> {
+    let text = input.removed_artists.join(", ");
+    match input.removed_artists.len() {
+        0 => None,
+        1 => Some(HealthIssue::new(
+            "RemovedArtistCheck",
+            IssueKind::Error,
+            "removedArtistSingle",
+            format!("Artist {text} was removed from MusicBrainz"),
+            "#artist-removed-from-musicbrainz",
+        )),
+        _ => Some(HealthIssue::new(
+            "RemovedArtistCheck",
+            IssueKind::Error,
+            "removedArtistMultiple",
+            format!("Artists {text} were removed from MusicBrainz"),
+            "#artist-removed-from-musicbrainz",
         )),
     }
 }
@@ -615,19 +643,27 @@ pub async fn health_report(
     api_key_length: usize,
     library: Library,
 ) -> Result<Vec<HealthIssue>, denkeeper_db::sqlx::Error> {
+    let paths_of = |roots: Vec<denkeeper_db::library::RootFolder>| {
+        roots.into_iter().map(|root| root.path).collect::<Vec<_>>()
+    };
     let (roots, paths) = match library {
         Library::Series => (
-            denkeeper_db::library::root_folders(pool).await?,
+            paths_of(denkeeper_db::library::root_folders(pool).await?),
             denkeeper_db::library::series_paths(pool).await?,
         ),
         Library::Movies => (
-            denkeeper_db::library::movie_root_folders(pool).await?,
+            paths_of(denkeeper_db::library::movie_root_folders(pool).await?),
             denkeeper_db::library::movie_paths(pool).await?,
         ),
-        // Music's root folders come with 19b3 (D177).
-        Library::Music => (Vec::new(), Vec::new()),
+        Library::Music => (
+            denkeeper_db::music::music_root_folders(pool)
+                .await?
+                .into_iter()
+                .map(|root| root.path)
+                .collect(),
+            denkeeper_db::music::artist_paths(pool).await?,
+        ),
     };
-    let roots: Vec<String> = roots.into_iter().map(|root| root.path).collect();
     let folders = series_root_folders(&roots, &paths);
     let (removed_movies, collections) = if library == Library::Movies {
         let removed = denkeeper_db::movies::movies(pool)
@@ -645,6 +681,16 @@ pub async fn health_report(
         (removed, collections)
     } else {
         (Vec::new(), Vec::new())
+    };
+    let removed_artists = if library == Library::Music {
+        denkeeper_db::music::artist_views(pool, None)
+            .await?
+            .into_iter()
+            .filter(|artist| artist.status == "deleted")
+            .map(|artist| format!("{} (mbid {})", artist.name, artist.foreign_artist_id))
+            .collect()
+    } else {
+        Vec::new()
     };
     let stored = denkeeper_db::downloads::client_folders(pool).await?;
     let mut clients: Vec<ClientState> = denkeeper_db::downloads::download_clients(pool, library)
@@ -716,17 +762,21 @@ pub async fn health_report(
         backup_dump_problem: crate::backup::dump_problem().await,
         backup_restore_problem: crate::backup_restore::restore_problem(),
         removed_movies,
+        removed_artists,
         missing_collection_roots,
     });
-    if library == Library::Movies {
-        for issue in &mut issues {
-            issue.wiki_app = "radarr";
-        }
+    let wiki_app = match library {
+        Library::Series => "sonarr",
+        Library::Movies => "radarr",
+        Library::Music => "lidarr",
+    };
+    for issue in &mut issues {
+        issue.wiki_app = wiki_app;
     }
     Ok(issues)
 }
 
-/// Both libraries' issues as one list, for the announcements (which are
+/// Two libraries' issues as one list, for the announcements (which are
 /// kept per source): a source failing in both is one issue, its messages
 /// joined by ` | ` when they differ, an error if either is.
 #[must_use]
@@ -847,6 +897,7 @@ mod tests {
             backup_dump_problem: None,
             backup_restore_problem: None,
             removed_movies: Vec::new(),
+            removed_artists: Vec::new(),
             missing_collection_roots: Vec::new(),
         }
     }
@@ -1073,6 +1124,29 @@ mod tests {
         assert_eq!(
             run_checks(&input)[1].message,
             "Movies Gone (tmdbid 5), Lost (tmdbid 6) were removed from TMDb"
+        );
+    }
+
+    #[test]
+    fn the_music_report_has_lidarrs_checks() {
+        let mut input = healthy();
+        input.library = Library::Music;
+        input.root_folders[0].empty = true;
+        assert!(
+            reasons(&input).is_empty(),
+            "Lidarr has no empty root folder check"
+        );
+        input.removed_artists = vec!["Gone (mbid a)".to_owned()];
+        assert_eq!(
+            run_checks(&input)[0].message,
+            "Artist Gone (mbid a) was removed from MusicBrainz"
+        );
+        input.removed_artists.push("Lost (mbid b)".to_owned());
+        let issues = run_checks(&input);
+        assert_eq!(issues[0].reason, "removedArtistMultiple");
+        assert_eq!(
+            issues[0].message,
+            "Artists Gone (mbid a), Lost (mbid b) were removed from MusicBrainz"
         );
     }
 

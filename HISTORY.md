@@ -2932,3 +2932,12 @@ D177. `api/music_parse_routes.rs`: `GET /api/v1/parse` over
 `music_release_search::map` (now `pub(crate)` with `Mapped`), the
 artist's judge for formats. Test: api_v1
 `release_titles_are_parsed_as_lidarrs`.
+
+## 2026-12-22: 19i6, Lidarr's health
+D177. Migration 94 (`artist_metadata.status` may be `deleted`),
+`music::set_artist_metadata_status`, `refresh_artist` marking an artist
+MusicBrainz answers 404 for (`ArtistRefreshReport::removed`),
+`health_report` for `Library::Music` with `removed_artist_check`,
+`health_routes::list_music`, `CheckHealth` merging the three reports.
+Tests: unit `the_music_report_has_lidarrs_checks`, api_v1
+`music_health_is_lidarrs`.

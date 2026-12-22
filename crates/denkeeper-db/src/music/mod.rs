@@ -30,8 +30,8 @@ pub use music_artist::{
     artist_id_by_foreign, artist_path_for_move, artist_views, clear_artist_add_options,
     delete_albums_except, delete_artist, finish_artist_move, finish_artist_refresh, insert_artist,
     note_credited_artist, repath_track_files, set_albums_monitored, set_artist_images,
-    set_artist_pending_path, stored_albums, update_artist, update_artist_metadata,
-    upsert_artist_metadata, write_album,
+    set_artist_metadata_status, set_artist_pending_path, stored_albums, update_artist,
+    update_artist_metadata, upsert_artist_metadata, write_album,
 };
 pub use music_blocklist::{
     MusicBlocklistRow, MusicBlocklistSort, NewMusicBlocklist, delete_music_blocklist,

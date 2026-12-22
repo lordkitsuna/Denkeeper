@@ -543,6 +543,7 @@ async fn refresh_artists(
     let mut updated = false;
     for id in &ids {
         match denkeeper_metadata::refresh_artist(pool, client, *id).await {
+            Ok(report) if report.removed => continue,
             Ok(report) => updated |= report.albums_added > 0 || report.albums_removed > 0,
             Err(error) => {
                 tracing::warn!(artist_id = id, %error, "artist refresh failed");

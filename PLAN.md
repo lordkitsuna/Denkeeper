@@ -1264,7 +1264,7 @@ naming, profiles, lists). Each part is its own commit, in this order:
   missing tags, 19h5b import decisions, 19h5c naming, 19h5d importing
   approved files, 19h5e1 music downloads imported by the poll, 19h5e2
   `DownloadedAlbumsScan`, 19h5e3 Wanted and `CutoffUnmetAlbumSearch`,
-  19h5e4 Settings > Music > Naming, 19h6a renaming track files, 19h6b1 the music disk scan, 19h6b2 what queues it, 19h7a manual import's listing, 19h7b `ManualImport` for music, 19h7c Music > Manual Import, 19h8a lyric and other extra files, 19h8b1 `/api/v1/metadata`, 19h8b2a the music consumers' texts, 19h8b2b writing them (D177). 19i1 the settings routes, 19i2 the calendar, 19i3a moving artists and the artist editor, 19i3b Album Studio, 19i3c the artist folder by the naming settings, 19i4 the shared system routes, 19i5 parse (D177).
+  19h5e4 Settings > Music > Naming, 19h6a renaming track files, 19h6b1 the music disk scan, 19h6b2 what queues it, 19h7a manual import's listing, 19h7b `ManualImport` for music, 19h7c Music > Manual Import, 19h8a lyric and other extra files, 19h8b1 `/api/v1/metadata`, 19h8b2a the music consumers' texts, 19h8b2b writing them (D177). 19i1 the settings routes, 19i2 the calendar, 19i3a moving artists and the artist editor, 19i3b Album Studio, 19i3c the artist folder by the naming settings, 19i4 the shared system routes, 19i5 parse, 19i6 health (D177).
 - 19i: the rest of `/api/v1` and its pages: calendar, wanted,
   `albumstudio`, `track`, `trackfile`, history, `parse`, rename, the
   import lists (MusicBrainz series, Last.fm user and tag with the
