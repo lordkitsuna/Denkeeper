@@ -739,6 +739,24 @@ pub async fn artist_views(
     .await
 }
 
+/// Artists MusicBrainz no longer has (`status` deleted), for health:
+/// name and MusicBrainz id, without `artist_views`' statistics.
+pub async fn removed_artists(pool: &PgPool) -> Result<Vec<(String, String)>, sqlx::Error> {
+    Ok(sqlx::query!(
+        r#"
+        SELECT m.name, m.foreign_artist_id
+        FROM artists a JOIN artist_metadata m ON m.id = a.artist_metadata_id
+        WHERE m.status = 'deleted'
+        ORDER BY a.sort_name, a.id
+        "#
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|row| (row.name, row.foreign_artist_id))
+    .collect())
+}
+
 /// Stores the artist's images (fanart.tv's, as `MediaCover`s).
 pub async fn set_artist_images(
     pool: &PgPool,

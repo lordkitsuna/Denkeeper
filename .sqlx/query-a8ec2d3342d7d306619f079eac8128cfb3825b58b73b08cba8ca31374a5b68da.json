@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT m.name, m.foreign_artist_id\n        FROM artists a JOIN artist_metadata m ON m.id = a.artist_metadata_id\n        WHERE m.status = 'deleted'\n        ORDER BY a.sort_name, a.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "foreign_artist_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "foreign_artist_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "a8ec2d3342d7d306619f079eac8128cfb3825b58b73b08cba8ca31374a5b68da"
+}

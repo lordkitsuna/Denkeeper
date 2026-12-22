@@ -683,11 +683,10 @@ pub async fn health_report(
         (Vec::new(), Vec::new())
     };
     let removed_artists = if library == Library::Music {
-        denkeeper_db::music::artist_views(pool, None)
+        denkeeper_db::music::removed_artists(pool)
             .await?
             .into_iter()
-            .filter(|artist| artist.status == "deleted")
-            .map(|artist| format!("{} (mbid {})", artist.name, artist.foreign_artist_id))
+            .map(|(name, mbid)| format!("{name} (mbid {mbid})"))
             .collect()
     } else {
         Vec::new()

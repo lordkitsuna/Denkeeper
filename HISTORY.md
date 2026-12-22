@@ -3228,3 +3228,8 @@ finding checked against the code before it was fixed.
 - `config_file::save_to` keeps the file's permissions; restore uploads
   are 0600.
 - `denkeeper-profiles`' `regex_cache` (`Options` is `Hash`).
+- Maps instead of searches per item: `album_views`, `movie_routes::resources`,
+  `music_disk_scan`'s `changed_files`, scan records and `known_files`,
+  `disk::folder_details`, `movies_below_cutoff`.
+- Migration 101: `music_history_track`. `music::removed_artists` for
+  health.

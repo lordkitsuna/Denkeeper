@@ -33,7 +33,7 @@ pub use music_artist::{
     artist_path_for_move, artist_views, change_artist_tags, clear_artist_add_options,
     delete_album_row, delete_albums_except, delete_artist, finish_artist_move,
     finish_artist_refresh, insert_artist, kept_albums, mark_album_added, note_credited_artist,
-    repath_track_files, set_albums_monitored, set_artist_added, set_artist_images,
+    removed_artists, repath_track_files, set_albums_monitored, set_artist_added, set_artist_images,
     set_artist_metadata_status, set_artist_pending_path, stored_albums, take_albums_to_search,
     update_artist, update_artist_metadata, upsert_artist_metadata, write_album,
 };
