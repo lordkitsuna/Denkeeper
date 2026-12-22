@@ -2,7 +2,8 @@
 //! `/api/v3/config/mediamanagement` (D171): the shows' settings, which
 //! the libraries share, without Sonarr's own fields, and Radarr's own
 //! fields stored beside them. Saving goes through the shows' routes, so
-//! their rules apply; Radarr's own fields are saved after.
+//! their rules apply; Radarr's own fields are saved after. Lidarr's
+//! (`music_settings_routes.rs`) are laid over them the same way.
 
 use axum::Json;
 use axum::body::Bytes;
@@ -17,41 +18,47 @@ use crate::api::api_state::ApiState;
 use crate::api::series_edit::read_body;
 use crate::api::{general_settings_routes, media_management_routes, ui_settings_routes};
 
-/// What a Radarr resource adds or leaves out.
-struct Shape {
-    /// Sonarr's fields Radarr's resource doesn't have.
-    sonarr_only: &'static [&'static str],
-    /// Radarr's own: its name, the stored key, the default and what it
-    /// takes.
-    own: &'static [Own],
+/// What a Radarr (or Lidarr) resource adds or leaves out.
+pub(crate) struct Shape {
+    /// Sonarr's fields the resource doesn't have.
+    pub(crate) sonarr_only: &'static [&'static str],
+    /// Its own: the name, the stored key, the default and what it takes.
+    pub(crate) own: &'static [Own],
 }
 
-struct Own {
-    name: &'static str,
-    stored: &'static str,
-    kind: Kind,
+pub(crate) struct Own {
+    pub(crate) name: &'static str,
+    pub(crate) stored: &'static str,
+    pub(crate) kind: Kind,
 }
 
-enum Kind {
+pub(crate) enum Kind {
     Bool,
+    /// A bool, true by default.
+    On,
     Int(i64),
     /// One of the names, the first the default.
     Named(&'static [&'static str]),
+    /// Any text, empty by default; null is taken as empty.
+    Text,
 }
 
 impl Own {
     fn default_value(&self) -> Value {
         match self.kind {
             Kind::Bool => json!(false),
+            Kind::On => json!(true),
             Kind::Int(default) => json!(default),
             Kind::Named(names) => json!(names[0]),
+            Kind::Text => json!(""),
         }
     }
 
     /// The value sent if it fits, else why not.
     fn read(&self, sent: &Value) -> Result<Value, ApiError> {
         let fits = match self.kind {
-            Kind::Bool => sent.is_boolean(),
+            Kind::Bool | Kind::On => sent.is_boolean(),
+            Kind::Text => sent.is_string() || sent.is_null(),
             Kind::Int(_) => sent.as_i64().is_some_and(|n| i32::try_from(n).is_ok()),
             Kind::Named(names) => sent
                 .as_str()
@@ -71,6 +78,7 @@ impl Own {
                     .copied()
                     .unwrap_or(names[0])
             ),
+            (Kind::Text, None) => json!(""),
             _ => sent.clone(),
         })
     }
@@ -144,7 +152,7 @@ const HOST: Shape = Shape {
 
 /// The shows' resource as Radarr's: Sonarr's own fields out, Radarr's in
 /// (stored, else Radarr's defaults).
-fn radarr_view(shared: Value, stored: &Value, shape: &Shape) -> Value {
+pub(crate) fn radarr_view(shared: Value, stored: &Value, shape: &Shape) -> Value {
     let mut view = match shared {
         Value::Object(map) => map,
         _ => Map::new(),
@@ -165,7 +173,7 @@ fn radarr_view(shared: Value, stored: &Value, shape: &Shape) -> Value {
 
 /// Splits a sent resource: the shows' current resource with the shared
 /// fields sent laid over it, and Radarr's own fields to store.
-fn split(
+pub(crate) fn split(
     sent: &Value,
     mut shared: Value,
     shape: &Shape,
@@ -214,6 +222,77 @@ fn json_body(value: &Value) -> Bytes {
     Bytes::from(serde_json::to_vec(value).unwrap_or_default())
 }
 
+/// The shared settings a resource is laid over.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Section {
+    Media,
+    Ui,
+    Host,
+}
+
+/// The shows' resource of `section`.
+async fn shared(api: &ApiState, id: i32, section: Section) -> Result<Value, ApiError> {
+    let state = State(api.clone());
+    Ok(match section {
+        Section::Media => to_value(&media_management_routes::get_by_id(state, Path(id)).await?.0),
+        Section::Ui => to_value(&ui_settings_routes::get_by_id(state, Path(id)).await?.0),
+        Section::Host => to_value(&general_settings_routes::get_by_id(state, Path(id)).await?.0),
+    })
+}
+
+/// The resource of `section` in `shape`.
+pub(crate) async fn view(
+    api: &ApiState,
+    id: i32,
+    section: Section,
+    shape: &Shape,
+) -> Result<Value, ApiError> {
+    let shared = shared(api, id, section).await?;
+    let stored = match section {
+        Section::Media => client_settings::media_management_settings(&api.pool).await?,
+        Section::Ui => client_settings::ui_settings(&api.pool).await?,
+        Section::Host => client_settings::general_settings(&api.pool).await?,
+    };
+    Ok(radarr_view(shared, &stored, shape))
+}
+
+/// 202 with the settings saved: the shared ones as the shows' route saves
+/// them, then the resource's own.
+pub(crate) async fn save(
+    api: ApiState,
+    id: i32,
+    headers: HeaderMap,
+    body: Bytes,
+    section: Section,
+    shape: &Shape,
+) -> Result<Response, ApiError> {
+    let what = match section {
+        Section::Media => "media management settings",
+        Section::Ui => "UI settings",
+        Section::Host => "host settings",
+    };
+    let sent: Value = read_body(&headers, &body, what)?;
+    let current = shared(&api, id, section).await?;
+    let (shared, own) = split(&sent, current, shape)?;
+    let (state, body, own) = (State(api.clone()), json_body(&shared), Value::Object(own));
+    match section {
+        Section::Media => {
+            media_management_routes::update(state, Path(id), headers, body).await?;
+            client_settings::save_media_management_settings(&api.pool, &own).await?;
+        }
+        Section::Ui => {
+            ui_settings_routes::update(state, Path(id), headers, body).await?;
+            client_settings::save_ui_settings(&api.pool, &own).await?;
+        }
+        Section::Host => {
+            general_settings_routes::update(state, Path(id), headers, body).await?;
+            client_settings::save_general_settings(&api.pool, &own).await?;
+        }
+    }
+    let saved = view(&api, id, section, shape).await?;
+    Ok((StatusCode::ACCEPTED, Json(saved)).into_response())
+}
+
 pub async fn get_media(State(api): State<ApiState>) -> Result<Json<Value>, ApiError> {
     get_media_by_id(State(api), Path(1)).await
 }
@@ -222,9 +301,7 @@ pub async fn get_media_by_id(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
 ) -> Result<Json<Value>, ApiError> {
-    let Json(shared) = media_management_routes::get_by_id(State(api.clone()), Path(id)).await?;
-    let stored = client_settings::media_management_settings(&api.pool).await?;
-    Ok(Json(radarr_view(to_value(&shared), &stored, &MEDIA)))
+    Ok(Json(view(&api, id, Section::Media, &MEDIA).await?))
 }
 
 /// 202 with the settings saved: the shared ones as the shows' route saves
@@ -235,14 +312,7 @@ pub async fn update_media(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let sent: Value = read_body(&headers, &body, "media management settings")?;
-    let Json(current) = media_management_routes::get_by_id(State(api.clone()), Path(id)).await?;
-    let (shared, own) = split(&sent, to_value(&current), &MEDIA)?;
-    media_management_routes::update(State(api.clone()), Path(id), headers, json_body(&shared))
-        .await?;
-    client_settings::save_media_management_settings(&api.pool, &Value::Object(own)).await?;
-    let Json(saved) = get_media_by_id(State(api), Path(id)).await?;
-    Ok((StatusCode::ACCEPTED, Json(saved)).into_response())
+    save(api, id, headers, body, Section::Media, &MEDIA).await
 }
 
 pub async fn get_ui(State(api): State<ApiState>) -> Result<Json<Value>, ApiError> {
@@ -253,9 +323,7 @@ pub async fn get_ui_by_id(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
 ) -> Result<Json<Value>, ApiError> {
-    let Json(shared) = ui_settings_routes::get_by_id(State(api.clone()), Path(id)).await?;
-    let stored = client_settings::ui_settings(&api.pool).await?;
-    Ok(Json(radarr_view(to_value(&shared), &stored, &UI)))
+    Ok(Json(view(&api, id, Section::Ui, &UI).await?))
 }
 
 /// 202 with the settings saved, as [`update_media`].
@@ -265,13 +333,7 @@ pub async fn update_ui(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let sent: Value = read_body(&headers, &body, "UI settings")?;
-    let Json(current) = ui_settings_routes::get_by_id(State(api.clone()), Path(id)).await?;
-    let (shared, own) = split(&sent, to_value(&current), &UI)?;
-    ui_settings_routes::update(State(api.clone()), Path(id), headers, json_body(&shared)).await?;
-    client_settings::save_ui_settings(&api.pool, &Value::Object(own)).await?;
-    let Json(saved) = get_ui_by_id(State(api), Path(id)).await?;
-    Ok((StatusCode::ACCEPTED, Json(saved)).into_response())
+    save(api, id, headers, body, Section::Ui, &UI).await
 }
 
 pub async fn get_host(State(api): State<ApiState>) -> Result<Json<Value>, ApiError> {
@@ -282,9 +344,7 @@ pub async fn get_host_by_id(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
 ) -> Result<Json<Value>, ApiError> {
-    let Json(shared) = general_settings_routes::get_by_id(State(api.clone()), Path(id)).await?;
-    let stored = client_settings::general_settings(&api.pool).await?;
-    Ok(Json(radarr_view(to_value(&shared), &stored, &HOST)))
+    Ok(Json(view(&api, id, Section::Host, &HOST).await?))
 }
 
 /// 202 with the settings saved, as [`update_media`].
@@ -294,14 +354,7 @@ pub async fn update_host(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
-    let sent: Value = read_body(&headers, &body, "host settings")?;
-    let Json(current) = general_settings_routes::get_by_id(State(api.clone()), Path(id)).await?;
-    let (shared, own) = split(&sent, to_value(&current), &HOST)?;
-    general_settings_routes::update(State(api.clone()), Path(id), headers, json_body(&shared))
-        .await?;
-    client_settings::save_general_settings(&api.pool, &Value::Object(own)).await?;
-    let Json(saved) = get_host_by_id(State(api), Path(id)).await?;
-    Ok((StatusCode::ACCEPTED, Json(saved)).into_response())
+    save(api, id, headers, body, Section::Host, &HOST).await
 }
 
 #[cfg(test)]

@@ -396,6 +396,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `lidarr_routes.rs` (Lidarr's `/api/v1`: status, commands, tags, music
     root folders, qualities, metadata profiles; D177),
     `music_profile_routes.rs` (editing them; D177),
+    `music_settings_routes.rs` (Lidarr's `/api/v1/config/host`, `ui`,
+    `mediamanagement` and `metadataprovider`; D177),
     `music_release_profile_routes.rs` (Lidarr's `/api/v1/releaseprofile`;
     D177; its delay profiles are `delay_profile_routes.rs`'), `artist_routes.rs`
     (Lidarr's `/api/v1/artist`; D177), `music_release_routes.rs` (its

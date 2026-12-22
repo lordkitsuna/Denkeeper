@@ -5006,4 +5006,18 @@ owner's choices:
   doesn't write there (Lidarr's `TrackFolderCreatedEvent` would re-point
   the old NFO's row without moving it). Deleted, replaced or vanished
   track files take their `.xml` with them (19h8a).
+- **Lidarr's settings routes (19i1)**: `/api/v1/config/host`, `ui`,
+  `mediamanagement` and `metadataprovider` laid over the shared
+  settings as Radarr's are (D171; `movie_settings_routes.rs` now serves
+  both shapes through one `view` and `save`). Lidarr's own fields are
+  stored beside the shared ones: `fileDate` as `musicFileDate`
+  (`none`, `albumReleaseDate`), which track imports and renames now
+  follow instead of the shows' setting; `createEmptyArtistFolders`
+  (read by the scan since 19h6b2, settable only now);
+  `autoUnmonitorPreviouslyDownloadedTracks`, `watchLibraryForChanges`
+  (Denkeeper doesn't watch folders), `allowFingerprinting` (19k) and the
+  `expand…ByDefault` UI flags, kept for clients. The metadata provider's
+  `writeAudioTags`, `scrubAudioTags` and `embedCoverArt` wait for 19j;
+  its `metadataSource` (a SkyHook server) is kept and checked as Lidarr
+  checks it, but unused: Denkeeper asks MusicBrainz itself.
 

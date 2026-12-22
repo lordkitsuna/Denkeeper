@@ -77,6 +77,18 @@ const ROUTES: &[(&str, &str)] = &[
     ("delete", "/api/v1/blocklist/bulk"),
     ("get", "/api/v1/track"),
     ("get", "/api/v1/track/{id}"),
+    ("get", "/api/v1/config/host"),
+    ("get", "/api/v1/config/host/{id}"),
+    ("put", "/api/v1/config/host/{id}"),
+    ("get", "/api/v1/config/mediamanagement"),
+    ("get", "/api/v1/config/mediamanagement/{id}"),
+    ("put", "/api/v1/config/mediamanagement/{id}"),
+    ("get", "/api/v1/config/metadataprovider"),
+    ("get", "/api/v1/config/metadataprovider/{id}"),
+    ("put", "/api/v1/config/metadataprovider/{id}"),
+    ("get", "/api/v1/config/ui"),
+    ("get", "/api/v1/config/ui/{id}"),
+    ("put", "/api/v1/config/ui/{id}"),
     ("get", "/api/v1/config/naming"),
     ("get", "/api/v1/config/naming/{id}"),
     ("put", "/api/v1/config/naming/{id}"),
@@ -4302,6 +4314,117 @@ async fn album_and_artist_releases_are_searched_and_decided_as_lidarrs(pool: PgP
         again.as_deref(),
         Some("Completed search for 0 albums. 0 reports downloaded.")
     );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_settings_are_lidarrs(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    for section in ["host", "mediamanagement", "metadataprovider", "ui"] {
+        let path = format!("/api/v1/config/{section}");
+        let config = send(&app, "GET", &path, None).await;
+        spec.check("get", &path, config.status, &config.body);
+        let by_id = send(&app, "GET", &format!("{path}/1"), None).await;
+        spec.check("get", &format!("{path}/{{id}}"), by_id.status, &by_id.body);
+        assert_eq!(by_id.body, config.body, "{section}");
+        let saved = send(&app, "PUT", &format!("{path}/1"), Some(config.body.clone())).await;
+        assert_eq!(
+            saved.status,
+            StatusCode::ACCEPTED,
+            "{section}: {}",
+            saved.body
+        );
+        spec.check("put", &format!("{path}/{{id}}"), saved.status, &saved.body);
+        assert_eq!(saved.body, config.body, "{section}");
+    }
+
+    // Lidarr's defaults; Sonarr's own fields left out.
+    let media = send(&app, "GET", "/api/v1/config/mediamanagement", None)
+        .await
+        .body;
+    assert_eq!(media["fileDate"], "none");
+    assert_eq!(media["watchLibraryForChanges"], true);
+    assert_eq!(media["allowFingerprinting"], "newFiles");
+    assert!(media.get("episodeTitleRequired").is_none());
+    let metadata = send(&app, "GET", "/api/v1/config/metadataprovider", None)
+        .await
+        .body;
+    assert_eq!(
+        metadata,
+        json!({"id": 1, "metadataSource": "", "writeAudioTags": "no",
+               "scrubAudioTags": false, "embedCoverArt": true})
+    );
+
+    // Lidarr's own fields are kept apart, the shared ones shared.
+    let mut changed = media.clone();
+    changed["fileDate"] = json!("albumReleaseDate");
+    changed["createEmptyArtistFolders"] = json!(true);
+    changed["recycleBinCleanupDays"] = json!(9);
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v1/config/mediamanagement/1",
+        Some(changed),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    assert_eq!(saved.body["fileDate"], "albumReleaseDate");
+    let shows = send(&app, "GET", "/api/v5/settings/mediamanagement", None)
+        .await
+        .body;
+    assert_eq!(shows["fileDate"], "none");
+    assert_eq!(shows["recycleBinCleanupDays"], 9);
+    let placing = denkeeper_server::media_settings::music_placing(&pool)
+        .await
+        .unwrap();
+    assert_eq!(placing.file_date, "localAirDate");
+    let music = denkeeper_server::media_settings::music_media_management(&pool)
+        .await
+        .unwrap();
+    assert!(music.create_empty_artist_folders);
+    let bad = send(
+        &app,
+        "PUT",
+        "/api/v1/config/mediamanagement/1",
+        Some(json!({"fileDate": "localAirDate"})),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+
+    // The shared rules hold, and Lidarr's own on the metadata source.
+    let mut ui = send(&app, "GET", "/api/v1/config/ui", None).await.body;
+    ui["expandSingleByDefault"] = json!(true);
+    let saved = send(&app, "PUT", "/api/v1/config/ui/1", Some(ui)).await;
+    assert_eq!(saved.body["expandSingleByDefault"], true);
+    assert!(saved.body.get("timeZone").is_none());
+    let bad = send(
+        &app,
+        "PUT",
+        "/api/v1/config/metadataprovider/1",
+        Some(json!({"metadataSource": "not a url", "writeAudioTags": "no"})),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        bad.body[0]["propertyName"], "MetadataSource",
+        "{}",
+        bad.body
+    );
+    let saved = send(
+        &app,
+        "PUT",
+        "/api/v1/config/metadataprovider/1",
+        Some(
+            json!({"metadataSource": "https://musicbrainz.example/", "writeAudioTags": "newFiles"}),
+        ),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    assert_eq!(saved.body["writeAudioTags"], "newFiles");
+    assert_eq!(saved.body["embedCoverArt"], true);
+    let host = send(&app, "GET", "/api/v1/config/host", None).await.body;
+    assert!(host.get("trustedNetworks").is_none());
+    assert_eq!(host["trustCgnatIpAddresses"], false);
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

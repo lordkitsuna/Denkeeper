@@ -98,7 +98,7 @@ pub async fn import_approved_tracks(
     decisions: Vec<MusicImportDecision>,
     options: &ImportOptions<'_>,
 ) -> Result<Vec<MusicImportResult>, sqlx::Error> {
-    let settings = crate::media_settings::media_management(pool).await?;
+    let settings = crate::media_settings::music_placing(pool).await?;
     let naming = music::music_naming_config(pool).await?;
     let roots = music::music_root_folders(pool).await?;
     let profiles = music::music_quality_profiles(pool).await?;

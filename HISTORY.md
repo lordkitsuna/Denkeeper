@@ -2878,3 +2878,13 @@ Hooks: imports, the disk scan, refreshes that keep new covers,
 renames. Tests: the api_v1 music import test turns Kodi and WDTV on and
 follows `album.nfo` and the `.xml`s through an import, a rename and a
 scan (with `artist.nfo`), and an image put in by hand being recorded.
+
+## 2026-12-22: 19i1, Lidarr's settings routes
+D177. `api/music_settings_routes.rs`: `/api/v1/config/host`, `ui`,
+`mediamanagement`, `metadataprovider` (and `/{id}`), over the shared
+settings with Lidarr's own fields stored beside them;
+`movie_settings_routes.rs` gained `Section`, `view` and `save` for both
+libraries and the `On` and `Text` field kinds. `media_settings::
+music_placing`: track imports and renames take Lidarr's `fileDate`.
+Test: api_v1 `music_settings_are_lidarrs` (spec shapes, defaults,
+shared and own fields, the metadata source's URL rule).

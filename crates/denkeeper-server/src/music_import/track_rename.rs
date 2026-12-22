@@ -166,7 +166,7 @@ pub async fn rename_track_files(
     let Some(mut naming) = ArtistNaming::load(pool, artist_id).await? else {
         return Ok(None);
     };
-    let media = crate::media_settings::media_management(pool).await?;
+    let media = crate::media_settings::music_placing(pool).await?;
     let artist_path = PathBuf::from(&naming.artist.path);
     let mut renamed = 0;
     for file in music::track_files(pool, &TrackFileSelection::Artist(artist_id)).await? {

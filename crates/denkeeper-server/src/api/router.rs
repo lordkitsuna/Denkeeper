@@ -30,11 +30,12 @@ use crate::api::{
     movie_release_push, movie_release_routes, movie_rename_routes, movie_routes,
     movie_settings_routes, movie_title_routes, music_history_routes, music_manual_import_routes,
     music_naming_routes, music_profile_routes, music_queue_routes, music_release_profile_routes,
-    music_release_routes, music_rename_routes, music_wanted_routes, naming_routes, parse_routes,
-    provider_routes, quality_routes, queue_routes, radarr_routes, release_profile_routes,
-    release_push, release_routes, remote_path_mapping_routes, rename_routes, root_folder_routes,
-    season_pass_routes, series_add, series_edit, series_editor_routes, series_routes,
-    system_routes, tag_routes, track_file_routes, ui_settings_routes, wanted_routes,
+    music_release_routes, music_rename_routes, music_settings_routes, music_wanted_routes,
+    naming_routes, parse_routes, provider_routes, quality_routes, queue_routes, radarr_routes,
+    release_profile_routes, release_push, release_routes, remote_path_mapping_routes,
+    rename_routes, root_folder_routes, season_pass_routes, series_add, series_edit,
+    series_editor_routes, series_routes, system_routes, tag_routes, track_file_routes,
+    ui_settings_routes, wanted_routes,
 };
 
 /// A provider kind's routes under `base` (upstream's `ProviderControllerBase`).
@@ -154,6 +155,41 @@ fn lidarr_router() -> Router<ApiState> {
         .route(
             "/api/v1/queue/details",
             routing::get(music_queue_routes::details),
+        )
+        .route(
+            "/api/v1/config/mediamanagement",
+            routing::get(music_settings_routes::get_media),
+        )
+        .route(
+            "/api/v1/config/mediamanagement/{id}",
+            routing::get(music_settings_routes::get_media_by_id)
+                .put(music_settings_routes::update_media),
+        )
+        .route(
+            "/api/v1/config/ui",
+            routing::get(music_settings_routes::get_ui),
+        )
+        .route(
+            "/api/v1/config/ui/{id}",
+            routing::get(music_settings_routes::get_ui_by_id).put(music_settings_routes::update_ui),
+        )
+        .route(
+            "/api/v1/config/host",
+            routing::get(music_settings_routes::get_host),
+        )
+        .route(
+            "/api/v1/config/host/{id}",
+            routing::get(music_settings_routes::get_host_by_id)
+                .put(music_settings_routes::update_host),
+        )
+        .route(
+            "/api/v1/config/metadataprovider",
+            routing::get(music_settings_routes::get_metadata_provider),
+        )
+        .route(
+            "/api/v1/config/metadataprovider/{id}",
+            routing::get(music_settings_routes::get_metadata_provider_by_id)
+                .put(music_settings_routes::update_metadata_provider),
         )
         .route(
             "/api/v1/config/naming",

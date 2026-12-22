@@ -58,6 +58,9 @@ pub async fn movie_media_management(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MusicMediaSettings {
     pub create_empty_artist_folders: bool,
+    /// Lidarr's `FileDate` is `AlbumReleaseDate`: placed track files
+    /// take their album's release date (its default is `None`).
+    pub album_release_date: bool,
 }
 
 /// The music's own options.
@@ -73,7 +76,29 @@ pub async fn music_media_management(
             .get("createEmptyArtistFolders")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
+        album_release_date: stored
+            .get("musicFileDate")
+            .and_then(serde_json::Value::as_str)
+            == Some("albumReleaseDate"),
     })
+}
+
+/// The shared media management settings for placing track files: the
+/// file date by Lidarr's own setting, as the shows' "local air date"
+/// over the album's release date, or none.
+///
+/// # Errors
+/// The database's.
+pub async fn music_placing(pool: &PgPool) -> Result<MediaManagementSettingsResource, sqlx::Error> {
+    let mut settings = media_management(pool).await?;
+    let music = music_media_management(pool).await?;
+    settings.file_date = if music.album_release_date {
+        "localAirDate"
+    } else {
+        "none"
+    }
+    .to_owned();
+    Ok(settings)
 }
 
 /// `downloadPropersAndRepacks` as the decisions read it.
