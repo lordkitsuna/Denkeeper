@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE sessions SET expires_at = greatest(expires_at, $2)\n         FROM users WHERE sessions.token_hash = $1 AND users.id = sessions.user_id\n         RETURNING sessions.user_id, users.username, sessions.persistent",
+  "query": "SELECT s.user_id, u.username, s.persistent, s.expires_at\n         FROM sessions s JOIN users u ON u.id = s.user_id\n         WHERE s.token_hash = $1 AND s.expires_at > $2",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,17 @@
             "name": "persistent"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "sessions",
+            "name": "expires_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -46,8 +57,9 @@
     "nullable": [
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "a342a31a66cdc2a2852f4a21c3d9e52b58a6d0f466780f0132c0cf99fe2c707b"
+  "hash": "7799ffac31a4c72c4733d6d7e0be49431bf623a2fab0fd25fb7243a6432ed43b"
 }

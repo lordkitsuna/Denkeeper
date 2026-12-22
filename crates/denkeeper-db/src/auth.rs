@@ -1,6 +1,6 @@
 //! Web UI accounts, sessions and sign-in settings (D29).
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use sqlx::PgPool;
 
 /// How the UI is protected: upstream's `AuthenticationMethod` and
@@ -156,27 +156,53 @@ pub async fn create_session(
 }
 
 /// The signed-in account for a session not expired at `now`, moving its
-/// expiry to `extend_to` (sliding, as upstream's cookie). Expired sessions are
-/// deleted on the way.
+/// expiry to `extend_to` (sliding, as upstream's cookie) once it has fallen
+/// an hour behind, so most requests only read. Expired sessions are left
+/// for [`delete_expired_sessions`].
 pub async fn session(
     pool: &PgPool,
     token_hash: &[u8],
     now: DateTime<Utc>,
     extend_to: DateTime<Utc>,
 ) -> Result<Option<Session>, sqlx::Error> {
-    sqlx::query!("DELETE FROM sessions WHERE expires_at <= $1", now)
-        .execute(pool)
-        .await?;
-    sqlx::query_as!(
-        Session,
-        "UPDATE sessions SET expires_at = greatest(expires_at, $2)
-         FROM users WHERE sessions.token_hash = $1 AND users.id = sessions.user_id
-         RETURNING sessions.user_id, users.username, sessions.persistent",
+    let Some(row) = sqlx::query!(
+        "SELECT s.user_id, u.username, s.persistent, s.expires_at
+         FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = $1 AND s.expires_at > $2",
         token_hash,
-        extend_to,
+        now,
     )
     .fetch_optional(pool)
-    .await
+    .await?
+    else {
+        return Ok(None);
+    };
+    if row.expires_at < extend_to - TimeDelta::hours(1) {
+        sqlx::query!(
+            "UPDATE sessions SET expires_at = greatest(expires_at, $2) WHERE token_hash = $1",
+            token_hash,
+            extend_to,
+        )
+        .execute(pool)
+        .await?;
+    }
+    Ok(Some(Session {
+        user_id: row.user_id,
+        username: row.username,
+        persistent: row.persistent,
+    }))
+}
+
+/// Deletes sessions expired at `now` (run by `MessagingCleanup`); how
+/// many went.
+pub async fn delete_expired_sessions(
+    pool: &PgPool,
+    now: DateTime<Utc>,
+) -> Result<u64, sqlx::Error> {
+    let deleted = sqlx::query!("DELETE FROM sessions WHERE expires_at <= $1", now)
+        .execute(pool)
+        .await?;
+    Ok(deleted.rows_affected())
 }
 
 pub async fn delete_session(pool: &PgPool, token_hash: &[u8]) -> Result<(), sqlx::Error> {

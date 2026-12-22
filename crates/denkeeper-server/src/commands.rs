@@ -43,7 +43,15 @@ pub fn registry(
             let removed = commands::trim(&pool, KEEP_FINISHED)
                 .await
                 .map_err(|error| CommandError::new(format!("Could not trim commands: {error}")))?;
-            Ok(Some(format!("Removed {removed} finished commands")))
+            // Expired sign-in sessions go too, rather than on each request.
+            let sessions = denkeeper_db::auth::delete_expired_sessions(&pool, chrono::Utc::now())
+                .await
+                .map_err(|error| {
+                    CommandError::new(format!("Could not delete sessions: {error}"))
+                })?;
+            Ok(Some(format!(
+                "Removed {removed} finished commands and {sessions} expired sessions"
+            )))
         }
     });
     // Upstream's `ClearLogCommand`: System > Events' Clear (D124).

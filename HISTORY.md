@@ -3244,3 +3244,6 @@ D180. The findings D179 left, fixed one commit each.
   requests through the socket or a trusted proxy; `ui`'s
   `local_addresses_and_external_sign_in_skip_the_form` checks both.
 - `login_lockout::bucket` (IPv6 by /64) and the unknown-address warning.
+- `auth::session` reads, extending an hour behind;
+  `auth::delete_expired_sessions` in `MessagingCleanup`. Test: `ui`'s
+  `sessions_extend_only_once_behind_and_expired_ones_are_swept`.

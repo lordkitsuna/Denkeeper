@@ -5535,3 +5535,8 @@ to be fixed too. Each is its own commit; what each settles:
   not locking them out would allow unlimited guesses, so instead the
   first one logs a warning that the proxy isn't sending
   `X-Forwarded-For`, which is what puts everyone in that bucket.
+- **Sessions are read, not written, per request.** A signed-in request
+  deleted every expired session and moved its own expiry; now it reads
+  its session, extends it only once it has fallen an hour behind the
+  sliding expiry, and `MessagingCleanup` (every 5 minutes) deletes the
+  expired ones.

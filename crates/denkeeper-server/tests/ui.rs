@@ -452,6 +452,72 @@ async fn local_addresses_and_external_sign_in_skip_the_form(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn sessions_extend_only_once_behind_and_expired_ones_are_swept(pool: PgPool) {
+    use denkeeper_db::auth;
+    setup(&pool).await;
+    let user_id: i32 = denkeeper_db::sqlx::query_scalar("SELECT id FROM users")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    // Stored to the microsecond, as PostgreSQL keeps them.
+    let now = chrono::SubsecRound::trunc_subsecs(chrono::Utc::now(), 6);
+    const FRESH: [u8; 32] = [1; 32];
+    const BEHIND: [u8; 32] = [2; 32];
+    const EXPIRED: [u8; 32] = [3; 32];
+    let lifetime = chrono::TimeDelta::days(7);
+    let expiry = |hash: &'static [u8; 32]| {
+        denkeeper_db::sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
+            "SELECT expires_at FROM sessions WHERE token_hash = $1",
+        )
+        .bind(&hash[..])
+        .fetch_one(&pool)
+    };
+    let fresh = now + lifetime - chrono::TimeDelta::minutes(10);
+    auth::create_session(&pool, &FRESH, user_id, false, fresh)
+        .await
+        .unwrap();
+    let session = auth::session(&pool, &FRESH, now, now + lifetime)
+        .await
+        .unwrap();
+    assert_eq!(session.map(|session| session.user_id), Some(user_id));
+    assert_eq!(
+        expiry(&FRESH).await.unwrap(),
+        fresh,
+        "minutes behind: no write"
+    );
+
+    let behind = now + lifetime - chrono::TimeDelta::hours(2);
+    auth::create_session(&pool, &BEHIND, user_id, true, behind)
+        .await
+        .unwrap();
+    assert!(
+        auth::session(&pool, &BEHIND, now, now + lifetime)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(expiry(&BEHIND).await.unwrap(), now + lifetime, "extended");
+
+    auth::create_session(
+        &pool,
+        &EXPIRED,
+        user_id,
+        false,
+        now - chrono::TimeDelta::seconds(1),
+    )
+    .await
+    .unwrap();
+    assert!(
+        auth::session(&pool, &EXPIRED, now, now + lifetime)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(auth::delete_expired_sessions(&pool, now).await.unwrap(), 1);
+    assert!(expiry(&FRESH).await.is_ok(), "live sessions stay");
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn the_first_account_is_made_once_and_can_be_reset(pool: PgPool) {
     denkeeper_db::host_settings::api_key(&pool).await.unwrap();
     let InitialUser::Generated { username, password } =
