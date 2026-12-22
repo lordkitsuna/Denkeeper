@@ -23,4 +23,4 @@ pub use scheduled_task::{
     ScheduledTask, claim_due_tasks, ensure_scheduled_task, register_scheduled_task,
     remove_scheduled_task, scheduled_tasks,
 };
-pub use worker::{Worker, WorkerOptions};
+pub use worker::{DISK_ACCESS, Worker, WorkerOptions};

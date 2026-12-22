@@ -3273,3 +3273,4 @@ D180. The findings D179 left, fixed one commit each.
 - `music_import_approved::import_one` refuses a taken destination; `approved_music_files_are_imported_as_lidarrs` checks it.
 - `source_folder::library_folders` for both deletes; `a_music_import_never_deletes_another_librarys_folder`.
 - `import_download::import_failed` for all three libraries' import loops; the poll goes on past a client's database error.
+- `commands::DISK_ACCESS`: held by the worker for disk-access commands and taken by the three libraries' `process_*imports`, `RescanSeries` and `RescanMovie`; `a_disk_access_command_holds_the_disk_lock`.

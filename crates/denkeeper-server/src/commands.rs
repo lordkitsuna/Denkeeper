@@ -127,7 +127,11 @@ pub fn registry(
     registry.register("RescanSeries", refresh_flags, move |command| {
         let pool = rescan_pool.clone();
         let tmdb = rescan_tmdb.clone();
-        async move { rescan(&pool, tmdb.as_deref(), &command).await }
+        async move {
+            // Not beside a rename or move half done (D181).
+            let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
+            rescan(&pool, tmdb.as_deref(), &command).await
+        }
     });
     // Upstream's `RenameFilesCommand` and `RenameSeriesCommand` (D44).
     let disk = CommandFlags {
@@ -220,7 +224,10 @@ pub fn registry(
     let rescan_movie_pool = pool.clone();
     registry.register("RescanMovie", refresh_flags, move |command| {
         let pool = rescan_movie_pool.clone();
-        async move { rescan_movies(&pool, &command).await }
+        async move {
+            let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
+            rescan_movies(&pool, &command).await
+        }
     });
     // Radarr's `RenameMovieCommand` (D143); its `RenameFilesCommand` is
     // the shows' `RenameFiles` with a `movieId`.

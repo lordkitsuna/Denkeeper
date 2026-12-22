@@ -5651,3 +5651,16 @@ by performance, after D179 and D180. What it found and what changed:
   download shows "Import failed: …" and stays `importPending` to be tried
   at the next poll; a client's poll failing on the database still lets
   the other clients be polled, the command failing at the end.
+- **The poll's imports and the rescans wait for disk-access commands.**
+  The queue runs one disk-access command at a time (moves, renames,
+  manual imports, retags), but the download poll imports, recycles and
+  retags without being one, and the rescans drop records of files they
+  don't find: beside a `MoveSeries` an import landed in the old folder,
+  and a rescan in the middle of a rename dropped the renamed file's
+  record. Upstream gives the disk slot to `ProcessMonitoredDownloads`,
+  which the poll does here, and splitting the poll would leave the queue
+  stale during a long move; instead a disk-access command holds
+  `commands::DISK_ACCESS` while it runs, and the poll's import step (only
+  it, not the polling) and `RescanSeries` and `RescanMovie` take it too.
+  One process, so a lock in memory suffices. (Lidarr's `RescanFolders`
+  already has the disk slot.)

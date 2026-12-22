@@ -40,6 +40,8 @@ use denkeeper_notifications::{Event, NoticeDownload, NoticeRelease};
 /// # Errors
 /// A database error; the download stays pending and is tried next poll.
 pub async fn process_movie_imports(pool: &PgPool, client_id: i32) -> Result<usize, sqlx::Error> {
+    // Not beside a move, rename or manual import of the same files (D181).
+    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
     let mut imported = 0;
     for tracked in downloads::tracked_downloads_of_client(pool, client_id).await? {
         if tracked.state != "importPending" || tracked.gone_at.is_some() {

@@ -143,6 +143,14 @@ impl<T> Drop for AbortOnDrop<T> {
     }
 }
 
+/// Held by a running disk-access command (moves, renames, manual
+/// imports, retags) and by work elsewhere that must not run beside one:
+/// the download poll's imports and the rescans, which don't need the
+/// queue's disk-access slot for themselves (upstream gives it to its
+/// `ProcessMonitoredDownloads`, which the poll does here). One process,
+/// so an in-memory lock suffices.
+pub static DISK_ACCESS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn run_one(
     pool: PgPool,
     registry: Arc<Registry>,
@@ -165,8 +173,19 @@ async fn run_one(
     };
 
     tracing::info!(id, %name, attempt = command.attempts, "command started");
+    let disk_access = command.requires_disk_access;
+    let started = definition.start(command);
     // In its own task so a panic is caught as a JoinError, not lost.
-    let mut handler = AbortOnDrop(tokio::spawn(definition.start(command)));
+    let mut handler = AbortOnDrop(tokio::spawn(async move {
+        // The queue already runs one disk-access command at a time; the
+        // lock also keeps out work that isn't a command of its own (D181).
+        let _disk = if disk_access {
+            Some(DISK_ACCESS.lock().await)
+        } else {
+            None
+        };
+        started.await
+    }));
     let mut beat = tokio::time::interval(lease / 3);
     beat.tick().await;
     let mut extended = tokio::time::Instant::now();

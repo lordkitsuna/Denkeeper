@@ -620,3 +620,57 @@ async fn worker_wakes_on_notification_without_waiting_for_the_poll(pool: PgPool)
     stop.send(()).unwrap();
     worker.await.unwrap().unwrap();
 }
+
+/// D181: a disk-access command holds `DISK_ACCESS` while it runs, so work
+/// outside the queue (the poll's imports, rescans) can wait for it.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_disk_access_command_holds_the_disk_lock(pool: PgPool) {
+    let mut registry = Registry::new();
+    let flags = CommandFlags {
+        requires_disk_access: true,
+        ..CommandFlags::default()
+    };
+    let (inside, entered) = oneshot::channel::<()>();
+    let inside = std::sync::Mutex::new(Some(inside));
+    let (release, released) = oneshot::channel::<()>();
+    let released = Arc::new(tokio::sync::Mutex::new(Some(released)));
+    registry.register("Disky", flags, move |_| {
+        let inside = inside.lock().unwrap().take();
+        let released = released.clone();
+        async move {
+            if let Some(inside) = inside {
+                let _ = inside.send(());
+            }
+            if let Some(released) = released.lock().await.take() {
+                let _ = released.await;
+            }
+            Ok(None)
+        }
+    });
+    let registry = Arc::new(registry);
+    let (stop, stopped) = oneshot::channel::<()>();
+    let worker = tokio::spawn(
+        Worker::new(pool.clone(), registry.clone(), fast_options()).run(async {
+            let _ = stopped.await;
+        }),
+    );
+    let id = push(
+        &pool,
+        &registry
+            .new_command("Disky", json!({}), Priority::Normal, Trigger::Manual)
+            .unwrap(),
+    )
+    .await;
+    entered.await.unwrap();
+    assert!(
+        commands::DISK_ACCESS.try_lock().is_err(),
+        "held while the command runs"
+    );
+    release.send(()).unwrap();
+    wait_for(&pool, id, Status::Completed).await;
+    let _free = tokio::time::timeout(Duration::from_secs(5), commands::DISK_ACCESS.lock())
+        .await
+        .expect("released when it ends");
+    stop.send(()).unwrap();
+    worker.await.unwrap().unwrap();
+}
