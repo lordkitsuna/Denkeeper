@@ -24,7 +24,7 @@ use crate::import::import_decision::Outcome;
 use crate::import::import_download::{
     block, display_name, download_mode, free_space, handle_rejected_files_of,
 };
-use crate::import::media_files::{FoundFile, list_video_files};
+use crate::import::media_files::{FoundFile, list_downloaded_video_files};
 use crate::import::movie_import_decision::{
     MovieFileDecision, MovieImportContext, decide_movie_file, is_movie_sample,
 };
@@ -184,7 +184,7 @@ pub async fn import_movie_download(
         let root = root.clone();
         tokio::task::spawn_blocking(move || {
             let is_folder = root.is_dir();
-            list_video_files(&root).map(|found| (found, is_folder))
+            list_downloaded_video_files(&root).map(|found| (found, is_folder))
         })
         .await
         .unwrap_or_else(|error| Err(std::io::Error::other(error)))

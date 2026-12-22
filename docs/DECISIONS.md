@@ -5679,3 +5679,9 @@ by performance, after D179 and D180. What it found and what changed:
   themselves (Plex's RSS, custom feeds); a timeout logged them. Their HTTP
   errors drop the URL now, as the indexers', TMDB's and the
   connections' already did.
+- **A download's symbolic links aren't imported.** Listing a download
+  folder followed links to files, so a torrent carrying a link (BEP 47)
+  named like an episode would have the import copy or hardlink whatever
+  it points at, a config file say, into the library. The automatic
+  imports of all three libraries list downloads without links; library
+  scans and manual imports, which the user points, still follow them.

@@ -15,7 +15,7 @@ use denkeeper_parser::music_title_parser::{ParsedAlbumInfo, parse_album_title};
 use serde_json::{Map, Value};
 
 use crate::import::import_download::{block, download_mode};
-use crate::import::media_files::{FoundFile, list_audio_files};
+use crate::import::media_files::{FoundFile, list_downloaded_audio_files};
 use crate::music_import::fingerprint::{AllowFingerprinting, Fingerprinting, acoustid_client};
 use crate::music_import::identification::IdentificationOverrides;
 use crate::music_import::music_import_approved::{
@@ -119,7 +119,7 @@ pub async fn import_music_download(
         let root = root.clone();
         tokio::task::spawn_blocking(move || {
             let is_folder = root.is_dir();
-            list_audio_files(&root).map(|found| (found, is_folder))
+            list_downloaded_audio_files(&root).map(|found| (found, is_folder))
         })
         .await
         .unwrap_or_else(|error| Err(std::io::Error::other(error)))

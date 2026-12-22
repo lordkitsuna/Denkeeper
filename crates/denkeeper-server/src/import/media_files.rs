@@ -90,7 +90,34 @@ fn found(path: PathBuf, relative_path: String, metadata: &fs::Metadata) -> Found
 /// # Errors
 /// `root` can't be read.
 pub fn list_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
-    list_files_where(root, is_video)
+    list_files_where(root, is_video, Links::Follow)
+}
+
+/// [`list_video_files`] in a download client's folder, symbolic links
+/// left out: a torrent can carry links (BEP 47), and importing one would
+/// copy or link whatever it points at into the library (D181). Library
+/// scans still follow links, which some libraries are made of.
+///
+/// # Errors
+/// `root` can't be read.
+pub fn list_downloaded_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
+    list_files_where(root, is_video, Links::Skip)
+}
+
+/// [`list_audio_files`] in a download client's folder, links left out as
+/// [`list_downloaded_video_files`] leaves them.
+///
+/// # Errors
+/// `root` can't be read.
+pub fn list_downloaded_audio_files(root: &Path) -> io::Result<Vec<FoundFile>> {
+    list_files_where(root, is_audio, Links::Skip)
+}
+
+/// Whether a listing follows symbolic links to files.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Links {
+    Follow,
+    Skip,
 }
 
 /// Lidarr's audio files at `root` (a file or a folder walked to any
@@ -100,7 +127,7 @@ pub fn list_video_files(root: &Path) -> io::Result<Vec<FoundFile>> {
 /// # Errors
 /// `root` can't be read.
 pub fn list_audio_files(root: &Path) -> io::Result<Vec<FoundFile>> {
-    list_files_where(root, is_audio)
+    list_files_where(root, is_audio, Links::Follow)
 }
 
 /// Whether Lidarr treats the file as audio, by its extension.
@@ -113,7 +140,11 @@ pub fn is_audio(path: &Path) -> bool {
         })
 }
 
-fn list_files_where(root: &Path, keep: fn(&Path) -> bool) -> io::Result<Vec<FoundFile>> {
+fn list_files_where(
+    root: &Path,
+    keep: fn(&Path) -> bool,
+    links: Links,
+) -> io::Result<Vec<FoundFile>> {
     let metadata = fs::metadata(root)?;
     if metadata.is_file() {
         return Ok(if keep(root) {
@@ -138,7 +169,10 @@ fn list_files_where(root: &Path, keep: fn(&Path) -> bool) -> io::Result<Vec<Foun
                 if !excluded_folder(&name) {
                     folders.push((entry.path(), relative));
                 }
-            } else if !excluded_file(&name) && keep(&entry.path()) {
+            } else if !(links == Links::Skip && kind.is_symlink())
+                && !excluded_file(&name)
+                && keep(&entry.path())
+            {
                 let metadata = fs::metadata(entry.path())?;
                 if metadata.is_file() {
                     files.push(found(entry.path(), relative, &metadata));
@@ -212,6 +246,34 @@ pub fn is_sample(relative_path: &str, special: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloads_are_listed_without_their_links() {
+        let folder = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("config.toml");
+        fs::write(&secret, b"secret").unwrap();
+        fs::write(folder.path().join("Show.S01E01.mkv"), b"video").unwrap();
+        std::os::unix::fs::symlink(&secret, folder.path().join("Show.S01E02.mkv")).unwrap();
+        std::os::unix::fs::symlink(&secret, folder.path().join("02 Two.flac")).unwrap();
+        let names = |files: Vec<FoundFile>| -> Vec<String> {
+            files.into_iter().map(|file| file.relative_path).collect()
+        };
+        assert_eq!(
+            names(list_downloaded_video_files(folder.path()).unwrap()),
+            ["Show.S01E01.mkv"]
+        );
+        assert!(
+            list_downloaded_audio_files(folder.path())
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            names(list_video_files(folder.path()).unwrap()),
+            ["Show.S01E01.mkv", "Show.S01E02.mkv"],
+            "a library's links are followed"
+        );
+    }
 
     #[test]
     fn video_files_and_exclusions() {

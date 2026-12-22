@@ -21,7 +21,7 @@ use denkeeper_parser::title_parser::parse_title;
 use serde_json::{Map, Value, json};
 
 use crate::import::import_decision::{FileDecision, ImportContext, Outcome, decide_file};
-use crate::import::media_files::{FoundFile, list_other_files, list_video_files};
+use crate::import::media_files::{FoundFile, list_downloaded_video_files, list_other_files};
 use crate::import::rejected_files;
 use crate::import::scene_name;
 use crate::import::script_import::{self, ScriptDecision, ScriptOutput};
@@ -202,7 +202,7 @@ pub async fn import_download(
     let root = PathBuf::from(&tracked.view.output_path);
     let listed = {
         let root = root.clone();
-        tokio::task::spawn_blocking(move || list_video_files(&root))
+        tokio::task::spawn_blocking(move || list_downloaded_video_files(&root))
             .await
             .unwrap_or_else(|error| Err(std::io::Error::other(error)))
     };
