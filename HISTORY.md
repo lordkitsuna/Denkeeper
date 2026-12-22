@@ -3283,3 +3283,4 @@ D180. The findings D179 left, fixed one commit each.
 - `transfer::SetAside` (recycle after the commit, restore on failure) replaces `RecycleFirst` in all three importers.
 - `series_folder::move_refused` before every folder move.
 - `movies::movies_by_ids`; `RecordedMovies::from_rows`.
+- `music::artist_views_of`, `artist_briefs`, `next_and_last_albums(only)`; `ArtistContext::load_for`.

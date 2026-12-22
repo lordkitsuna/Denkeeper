@@ -268,7 +268,11 @@ pub struct NextLastAlbums {
     pub last: Option<i32>,
 }
 
-pub async fn next_and_last_albums(pool: &PgPool) -> Result<Vec<NextLastAlbums>, sqlx::Error> {
+/// Each artist's next and last monitored albums; only `only`'s when given.
+pub async fn next_and_last_albums(
+    pool: &PgPool,
+    only: Option<&[i32]>,
+) -> Result<Vec<NextLastAlbums>, sqlx::Error> {
     sqlx::query_as!(
         NextLastAlbums,
         r#"
@@ -282,7 +286,9 @@ pub async fn next_and_last_albums(pool: &PgPool) -> Result<Vec<NextLastAlbums>, 
                   AND al.release_date <= current_date
                 ORDER BY al.release_date DESC, al.id LIMIT 1) AS last
         FROM artists a
-        "#
+        WHERE $1::int4[] IS NULL OR a.id = ANY($1)
+        "#,
+        only
     )
     .fetch_all(pool)
     .await

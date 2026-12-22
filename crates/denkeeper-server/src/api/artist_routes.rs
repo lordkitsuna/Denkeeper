@@ -134,8 +134,22 @@ pub(crate) struct ArtistContext {
 
 impl ArtistContext {
     pub(crate) async fn load(api: &ApiState) -> Result<Self, ApiError> {
+        Self::load_of(api, None).await
+    }
+
+    /// As [`Self::load`], with only `artists`' next and last albums when
+    /// given: one artist's page needn't read every artist's (D181).
+    pub(crate) async fn load_for(api: &ApiState, artists: &[i32]) -> Result<Self, ApiError> {
+        Self::load_of(api, Some(artists)).await
+    }
+
+    async fn load_of(api: &ApiState, artists: Option<&[i32]>) -> Result<Self, ApiError> {
         let roots = music_roots(api).await?;
-        let picks = music::next_and_last_albums(&api.pool).await?;
+        let picks = if artists.is_some_and(<[i32]>::is_empty) {
+            Vec::new()
+        } else {
+            music::next_and_last_albums(&api.pool, artists).await?
+        };
         let ids: Vec<i32> = picks
             .iter()
             .flat_map(|pick| [pick.next, pick.last])
@@ -153,8 +167,10 @@ impl ArtistContext {
             )
             .await?
         };
+        let albums: HashMap<i32, &AlbumView> =
+            albums.iter().map(|album| (album.id, album)).collect();
         let find =
-            |id: Option<i32>| id.and_then(|id| albums.iter().find(|album| album.id == id).cloned());
+            |id: Option<i32>| id.and_then(|id| albums.get(&id).map(|album| (*album).clone()));
         let mut next = HashMap::new();
         let mut last = HashMap::new();
         for pick in &picks {
@@ -275,11 +291,15 @@ async fn music_roots(api: &ApiState) -> Result<Vec<String>, ApiError> {
 
 /// The artists' resources, in the order of `ids` (unknown ones left out).
 pub(crate) async fn resources(api: &ApiState, ids: &[i32]) -> Result<Vec<Value>, ApiError> {
-    let context = ArtistContext::load(api).await?;
-    let artists = music::artist_views(&api.pool, None).await?;
+    let context = ArtistContext::load_for(api, ids).await?;
+    let artists: HashMap<i32, ArtistView> = music::artist_views_of(&api.pool, ids)
+        .await?
+        .into_iter()
+        .map(|artist| (artist.id, artist))
+        .collect();
     Ok(ids
         .iter()
-        .filter_map(|id| artists.iter().find(|artist| artist.id == *id))
+        .filter_map(|id| artists.get(id))
         .map(|artist| resource(artist, &context))
         .collect())
 }
@@ -308,7 +328,7 @@ pub(crate) async fn queue_artist_move(
 }
 
 pub(crate) async fn artist_resource(api: &ApiState, id: i32) -> Result<Value, ApiError> {
-    let context = ArtistContext::load(api).await?;
+    let context = ArtistContext::load_for(api, &[id]).await?;
     music::artist_views(&api.pool, Some(id))
         .await?
         .first()

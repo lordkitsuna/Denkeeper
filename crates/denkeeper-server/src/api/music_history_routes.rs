@@ -70,10 +70,10 @@ impl RecordedArtists {
     pub(crate) async fn load(api: &ApiState, ids: &[i32]) -> Result<Self, ApiError> {
         let profiles = music::music_quality_profiles(&api.pool).await?;
         let definitions = music::music_quality_definitions(&api.pool).await?;
-        let artists = music::artist_views(&api.pool, None)
+        // Only these artists, not every one with its statistics (D181).
+        let artists = music::artist_views_of(&api.pool, ids)
             .await?
             .into_iter()
-            .filter(|artist| ids.contains(&artist.id))
             .map(|artist| {
                 let profile = profiles
                     .iter()
@@ -164,7 +164,8 @@ impl RecordedArtists {
 
     /// The artists as resources, by id.
     pub(crate) async fn resources(&self, api: &ApiState) -> Result<HashMap<i32, Value>, ApiError> {
-        let context = ArtistContext::load(api).await?;
+        let ids: Vec<i32> = self.artists.keys().copied().collect();
+        let context = ArtistContext::load_for(api, &ids).await?;
         Ok(self
             .artists
             .iter()

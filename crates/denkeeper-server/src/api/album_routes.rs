@@ -322,7 +322,7 @@ pub(crate) async fn album_with_artist(api: &ApiState, id: i32) -> Result<Value, 
     .pop()
     .ok_or(ApiError::NotFound)?;
     let mut resource = album_resource(&album, true, &Covers::of(api));
-    let context = ArtistContext::load(api).await?;
+    let context = ArtistContext::load_for(api, &[album.artist_id]).await?;
     if let Some(artist) = music::artist_views(&api.pool, Some(album.artist_id))
         .await?
         .first()

@@ -5728,3 +5728,12 @@ by performance, after D179 and D180. What it found and what changed:
   page. The list's rows are used as they are (`RecordedMovies::from_rows`),
   and the other callers (history, blocklist, queue, files) load their
   movies in one query (`movies_by_ids`).
+- **Lidarr's routes read the artists they show.** The music queue (and
+  its status, polled by dashboards), history, blocklist, track files,
+  Wanted and calendar with their artists, and a single artist or album
+  each read every artist with its statistics (a lateral join over every
+  album, release and track) and every artist's next and last albums, to
+  use a few. They read only the artists shown now (`artist_views_of`,
+  `ArtistContext::load_for`); the calendar's tag filter and feed read
+  names and tags only (`artist_briefs`). The artist list itself still
+  reads them all, as it shows them all.

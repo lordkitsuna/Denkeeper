@@ -694,6 +694,22 @@ pub async fn artist_views(
     pool: &PgPool,
     only: Option<i32>,
 ) -> Result<Vec<ArtistView>, sqlx::Error> {
+    artist_views_where(pool, only.map(|id| vec![id]).as_deref()).await
+}
+
+/// The artists of `ids` (unknown ones left out), by sort name: their
+/// statistics without every other artist's (D181).
+pub async fn artist_views_of(pool: &PgPool, ids: &[i32]) -> Result<Vec<ArtistView>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    artist_views_where(pool, Some(ids)).await
+}
+
+async fn artist_views_where(
+    pool: &PgPool,
+    ids: Option<&[i32]>,
+) -> Result<Vec<ArtistView>, sqlx::Error> {
     sqlx::query_as!(
         ArtistView,
         r#"
@@ -730,10 +746,35 @@ pub async fn artist_views(
             JOIN tracks t ON t.album_release_id = r.id
             WHERE al.artist_metadata_id = a.artist_metadata_id
         ) s ON true
-        WHERE $1::int4 IS NULL OR a.id = $1
+        WHERE $1::int4[] IS NULL OR a.id = ANY($1)
         ORDER BY a.sort_name, a.id
         "#,
-        only
+        ids as Option<&[i32]>
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// An artist's id, name and tags: what the calendar filters and names
+/// albums by, without [`artist_views`]' statistics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtistBrief {
+    pub id: i32,
+    pub name: String,
+    pub tags: Vec<i32>,
+}
+
+/// Every artist as an [`ArtistBrief`].
+pub async fn artist_briefs(pool: &PgPool) -> Result<Vec<ArtistBrief>, sqlx::Error> {
+    sqlx::query_as!(
+        ArtistBrief,
+        r#"
+        SELECT a.id, m.name,
+               array(SELECT tag_id FROM artist_tags t WHERE t.artist_id = a.id ORDER BY 1)
+                 AS "tags!"
+        FROM artists a JOIN artist_metadata m ON m.id = a.artist_metadata_id
+        ORDER BY a.id
+        "#
     )
     .fetch_all(pool)
     .await

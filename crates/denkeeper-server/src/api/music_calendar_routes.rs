@@ -57,7 +57,7 @@ async fn albums_between(
     if tags.is_empty() {
         return Ok(albums);
     }
-    let tagged: Vec<i32> = music::artist_views(&api.pool, None)
+    let tagged: Vec<i32> = music::artist_briefs(&api.pool)
         .await?
         .into_iter()
         .filter(|artist| artist.tags.iter().any(|tag| tags.contains(tag)))
@@ -97,8 +97,11 @@ pub async fn list(
         .map(|album| album_resource(album, true, &covers))
         .collect();
     if include_artist && !albums.is_empty() {
-        let context = ArtistContext::load(&api).await?;
-        let artists: HashMap<i32, Value> = music::artist_views(&api.pool, None)
+        let mut shown: Vec<i32> = albums.iter().map(|album| album.artist_id).collect();
+        shown.sort_unstable();
+        shown.dedup();
+        let context = ArtistContext::load_for(&api, &shown).await?;
+        let artists: HashMap<i32, Value> = music::artist_views_of(&api.pool, &shown)
             .await?
             .iter()
             .map(|artist| (artist.id, artist_json(artist, &context)))
@@ -137,7 +140,7 @@ pub async fn feed(
     let start = today() - TimeDelta::days(i64::from(past_days));
     let end = today() + TimeDelta::days(i64::from(future_days));
     let albums = albums_between(&api, start, end, unmonitored, &tags).await?;
-    let names: HashMap<i32, String> = music::artist_views(&api.pool, None)
+    let names: HashMap<i32, String> = music::artist_briefs(&api.pool)
         .await?
         .into_iter()
         .map(|artist| (artist.id, artist.name))

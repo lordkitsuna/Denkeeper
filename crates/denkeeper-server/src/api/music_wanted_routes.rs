@@ -89,9 +89,13 @@ async fn page(
     };
     let include_artist = query.bool("includeArtist", false)?;
     let (artists, context) = if include_artist {
+        // The page's artists only (D181).
+        let mut shown: Vec<i32> = views.iter().map(|view| view.artist_id).collect();
+        shown.sort_unstable();
+        shown.dedup();
         (
-            music::artist_views(&api.pool, None).await?,
-            Some(ArtistContext::load(api).await?),
+            music::artist_views_of(&api.pool, &shown).await?,
+            Some(ArtistContext::load_for(api, &shown).await?),
         )
     } else {
         (Vec::new(), None)
