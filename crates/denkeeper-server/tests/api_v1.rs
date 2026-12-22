@@ -7415,6 +7415,33 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
         .unwrap_or_else(|| panic!("{bodies:?}"));
     assert_eq!(retag["artist"]["id"], artist);
     assert!(retag["trackFile"]["path"].is_string(), "{retag}");
+
+    // D181: a file this import doesn't replace keeps its name, as
+    // Lidarr's `DestinationAlreadyExistsException`: here Two's file once
+    // its record is gone (a file not scanned yet).
+    let two = album_folder.join("Made Up Band - First - 02 - Two.flac");
+    sqlx::query("DELETE FROM track_files WHERE path = $1")
+        .bind(two.to_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    std::fs::write(&two, b"not this import's").unwrap();
+    let results = import_approved_tracks(&pool, decide().await.unwrap(), &options)
+        .await
+        .unwrap();
+    let refused: Vec<&Vec<String>> = results
+        .iter()
+        .filter(|result| result.result_type() != MusicImportResultType::Imported)
+        .map(|result| &result.errors)
+        .collect();
+    assert_eq!(refused.len(), 1, "One is an upgrade, Two is refused");
+    assert!(
+        refused[0]
+            .iter()
+            .any(|error| error.starts_with("A file already exists at")),
+        "{refused:?}"
+    );
+    assert_eq!(std::fs::read(&two).unwrap(), b"not this import's");
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

@@ -5632,3 +5632,9 @@ by performance, after D179 and D180. What it found and what changed:
   refused too, all three root folder adds refuse a folder in the bin
   (upstream's `RecycleBinValidator`), and the cleanup refuses to run on
   a bin that holds a library folder anyway (one saved before).
+- **A music import doesn't overwrite what it doesn't replace.** The
+  series and movie imports refuse a destination that holds a file they
+  don't replace; the music import didn't, so a file not scanned yet was
+  overwritten, and an unmapped track file's record made the insert fail
+  on `track_files.path`'s uniqueness. It refuses now with "A file already
+  exists at", as Lidarr's `DestinationAlreadyExistsException`.

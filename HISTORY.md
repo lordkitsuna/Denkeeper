@@ -3270,3 +3270,4 @@ D180. The findings D179 left, fixed one commit each.
   for the local-address exemption and External sign-in over TCP.
 - `search_criteria::strip_the`; `str::get` in SABnzbd's error check and the lookup's IMDb id.
 - The recycle bin validated against `series_folder::all_root_folders` and `folders_in_use` (now on `artist_paths`); `RecycleBinValidator` on root folder adds; `clean_up_recycle_bin` refuses a bin over a library folder.
+- `music_import_approved::import_one` refuses a taken destination; `approved_music_files_are_imported_as_lidarrs` checks it.

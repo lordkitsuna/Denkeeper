@@ -442,6 +442,24 @@ async fn import_one(
     if destination == source {
         return Ok(Err(FAILED.to_owned()));
     }
+    // Lidarr's `DestinationAlreadyExistsException`: only a file this
+    // import replaces may be at the name. Anything else there (a file not
+    // scanned yet, an unmapped track file) would be overwritten.
+    let replaced_here = old_files
+        .iter()
+        .any(|old| Path::new(&old.path) == destination);
+    let taken = {
+        let destination = destination.clone();
+        tokio::task::spawn_blocking(move || std::fs::symlink_metadata(destination).is_ok())
+            .await
+            .unwrap_or(true)
+    };
+    if taken && !replaced_here {
+        return Ok(Err(format!(
+            "A file already exists at {}",
+            destination.display()
+        )));
+    }
     if crate::dry_run::active() {
         return Ok(Err(crate::dry_run::plan_import(
             pool,
