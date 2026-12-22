@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::import::transfer::Mode;
+use crate::metadata_files::music_writer;
 use crate::music_import::identification::IdentificationConfig;
 use crate::music_import::music_extras::{forget_missing_extras, recycle_extras_of_deleted};
 use crate::music_import::music_import_approved::{ImportOptions, import_approved_tracks};
@@ -304,6 +305,11 @@ pub async fn scan(
     for artist in &artists {
         tracing::info!(artist = %artist.name, "completed scanning disk");
         forget_missing_extras(pool, artist.id, Path::new(&artist.path)).await?;
+        // Lidarr's `ArtistScannedEvent`: the metadata files found, then
+        // the consumers' written.
+        music_writer::import_existing_music_metadata(pool, artist.id, Path::new(&artist.path))
+            .await?;
+        music_writer::write_artist(pool, artist.id).await?;
     }
     Ok(outcome)
 }

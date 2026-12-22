@@ -97,7 +97,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_consumers.rs` the four side by side and finds existing ones,
     `movie_writer.rs` writes and tracks them in `movie_extra_files`;
     D149, D150); Lidarr's music consumers' files
-    (`music_consumers.rs`: names, texts, images, existing ones; D177).
+    (`music_consumers.rs`: names, texts, images, existing ones;
+    `music_writer.rs` writes and tracks them in `music_extra_files`;
+    D177).
   - `src/upstream_hash.rs`: upstream's `GetHashInt31` ids.
   - `src/auto_tagging/`: auto tagging (D122): `rules.rs` (upstream's
     conditions, validators, `GetTagChanges`; Radarr's for the movies'
@@ -670,7 +672,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `track_file.rs` (track files and the tracks they hold),
     `music_candidates.rs` (library releases as identification reads
     them, an album's import facts, a release's naming inputs),
-    `music_extra_file.rs` (track files' lyric and other extra files),
+    `music_extra_file.rs` (track files' lyric and other extra files,
+    the metadata consumers' files),
     `music_naming.rs` (Lidarr's naming
     settings row).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.

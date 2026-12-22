@@ -37,9 +37,10 @@ pub use music_blocklist::{
     music_blocklist_count, music_blocklist_of, music_blocklist_page,
 };
 pub use music_candidates::{
-    AlbumImportFacts, LibraryRelease, ReleaseIds, ReleaseNaming, album_import_facts,
-    album_release_counts, library_releases, release_by_foreign_id, release_naming,
-    release_of_track, set_monitored_release, set_track_file_path, track_file_at,
+    AlbumImportFacts, AlbumNfoFacts, LibraryRelease, ReleaseIds, ReleaseNaming, TrackNfoRow,
+    album_import_facts, album_nfo_facts, album_release_counts, library_releases,
+    release_by_foreign_id, release_naming, release_of_track, set_monitored_release,
+    set_track_file_path, track_file_at, track_nfo_rows,
 };
 pub use music_delay_profile::{
     delete_music_delay_profile, insert_music_delay_profile, music_delay_profile,
@@ -48,6 +49,7 @@ pub use music_delay_profile::{
 pub use music_extra_file::{
     MusicExtraFile, NewMusicExtraFile, attach_music_extra_files, delete_music_extra_files,
     detach_music_extra_files, move_music_extra_file, music_extra_files,
+    set_music_extra_file_extension,
 };
 pub use music_history::{
     MusicHistoryFilter, MusicHistoryRow, MusicHistorySort, NewMusicHistory, album_history_of,

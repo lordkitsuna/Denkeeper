@@ -487,7 +487,16 @@ async fn refresh_artists(
             }
             if let Some(covers) = covers {
                 let root = crate::media_cover::root_folder();
-                music_covers::ensure_artist_covers(covers, pool, &root, &artist).await;
+                let written =
+                    music_covers::ensure_artist_covers(covers, pool, &root, &artist).await;
+                // Lidarr's `MediaCoversUpdatedEvent`.
+                if written > 0
+                    && let Err(error) =
+                        crate::metadata_files::music_writer::write_artist_images(pool, artist.id)
+                            .await
+                {
+                    tracing::warn!(artist_id = id, %error, "artist images not written");
+                }
             }
         }
     }

@@ -58,6 +58,28 @@ fn file_name(image: &Value) -> Option<String> {
     })
 }
 
+/// The kept files of `images` under `folder_root/{id}`, by cover type,
+/// for the metadata consumers to copy. Blocking.
+#[must_use]
+pub fn kept_images(folder_root: &Path, id: i32, images: &Value) -> Vec<(String, PathBuf)> {
+    let folder = folder_root.join(id.to_string());
+    images
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|image| {
+            let path = folder.join(file_name(image)?);
+            let kept = fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() > 0);
+            kept.then(|| {
+                (
+                    image["coverType"].as_str().unwrap_or_default().to_owned(),
+                    path,
+                )
+            })
+        })
+        .collect()
+}
+
 /// `poster.jpg`, `cover-250.jpg`: a name a kept image can be asked by.
 #[must_use]
 pub fn is_cover_name(name: &str) -> bool {

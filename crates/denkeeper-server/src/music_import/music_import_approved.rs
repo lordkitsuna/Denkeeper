@@ -452,6 +452,10 @@ async fn import_one(
         let release_date = naming
             .release_date
             .map(|date| date.and_time(NaiveTime::MIN).and_utc());
+        let made_artist_folder = made_folders.contains(&artist_path);
+        let made_album_folder = destination.parent().is_some_and(|folder| {
+            folder != artist_path && made_folders.iter().any(|made| made == folder)
+        });
         let settings = context.settings.clone();
         let placed = destination.clone();
         let _ = tokio::task::spawn_blocking(move || {
@@ -470,6 +474,17 @@ async fn import_one(
             };
             if let Err(error) = import_track_extras(pool, context.settings, extras).await {
                 tracing::warn!(%error, "extra files of an imported track not recorded");
+            }
+            if let Err(error) = crate::metadata_files::music_writer::write_imported_track(
+                pool,
+                artist_id,
+                file_id,
+                made_artist_folder,
+                made_album_folder,
+            )
+            .await
+            {
+                tracing::warn!(%error, "metadata files of an imported track not written");
             }
         }
     }

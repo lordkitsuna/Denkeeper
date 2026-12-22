@@ -4943,6 +4943,20 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
     )
     .await;
     assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    // Kodi's and WDTV's files come with imports and scans.
+    for index in [0, 2] {
+        let mut consumer = send(&app, "GET", "/api/v1/metadata", None).await.body[index].clone();
+        consumer["enable"] = json!(true);
+        let id = consumer["id"].clone();
+        let saved = send(
+            &app,
+            "PUT",
+            &format!("/api/v1/metadata/{id}"),
+            Some(consumer),
+        )
+        .await;
+        assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    }
     std::fs::write(scanned.join("01 One.lrc"), b"[00:01.00]la").unwrap();
     std::fs::write(scanned.join("02 Two.srt"), b"1").unwrap();
     for (title, number) in [("One", 1), ("Two", 2)] {
@@ -4971,7 +4985,7 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         async move {
             sqlx::query_as::<_, (String, String, bool)>(
                 "SELECT kind, relative_path, track_file_id IS NOT NULL FROM music_extra_files
-                 ORDER BY relative_path",
+                 WHERE kind <> 'metadata' ORDER BY relative_path",
             )
             .fetch_all(&pool)
             .await
@@ -4998,6 +5012,38 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
             .join("Second (2005)/Made Up Band - Second - 01 - One.lrc")
             .is_file()
     );
+    // The import made the album's folder: its `album.nfo`; each file's
+    // WDTV `.xml`. The artist's folder was there: no `artist.nfo` yet.
+    let album_nfo = std::fs::read_to_string(artist_path.join("Second (2005)/album.nfo")).unwrap();
+    assert!(
+        album_nfo.starts_with("<album>\n  <title>Second</title>"),
+        "{album_nfo}"
+    );
+    let track_xml = std::fs::read_to_string(
+        artist_path.join("Second (2005)/Made Up Band - Second - 01 - One.xml"),
+    )
+    .unwrap();
+    assert!(
+        track_xml.contains("<track_name>One</track_name>"),
+        "{track_xml}"
+    );
+    assert!(!artist_path.join("artist.nfo").exists());
+    // Images come from covers kept under the shared `MediaCover` folder,
+    // which other tests in this binary write for the same ids: left out.
+    let metadata = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, String)>(
+                "SELECT metadata_type, relative_path FROM music_extra_files
+                 WHERE kind = 'metadata' AND metadata_type NOT LIKE '%Image'
+                 ORDER BY relative_path",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(metadata().await.len(), 3, "{:?}", metadata().await);
     let nobody = outside.path().join("Nobody Here - Nothing (2010) [FLAC]");
     std::fs::create_dir_all(&nobody).unwrap();
     tagged_flac(
@@ -5251,7 +5297,14 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         Some("2 track files renamed for Made Up Band")
     );
     assert!(artist_path.join("Second (2005)/02 Two.flac").is_file());
-    // The extras follow their files' new names.
+    // The extras follow their files' new names, the metadata too.
+    assert!(artist_path.join("Second (2005)/01 One.xml").is_file());
+    assert!(
+        !artist_path
+            .join("Second (2005)/Made Up Band - Second - 01 - One.xml")
+            .exists()
+    );
+    assert!(artist_path.join("Second (2005)/album.nfo").is_file());
     assert!(artist_path.join("Second (2005)/01 One.lrc").is_file());
     assert!(artist_path.join("Second (2005)/02 Two.srt").is_file());
     assert_eq!(
@@ -5352,7 +5405,32 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
     // The missing file's extra goes with it (no recycle bin: deleted);
     // the extra gone from disk is forgotten.
     assert!(!artist_path.join("Second (2005)/02 Two.srt").exists());
+    assert!(!artist_path.join("Second (2005)/02 Two.xml").exists());
     assert_eq!(extras().await, []);
+    // The scan writes what the consumers want: the artist's NFO, each
+    // album's, each file's `.xml`.
+    let artist_nfo = std::fs::read_to_string(artist_path.join("artist.nfo")).unwrap();
+    assert!(
+        artist_nfo.contains("<name>Made Up Band</name>"),
+        "{artist_nfo}"
+    );
+    assert!(artist_path.join("First (2001)/album.nfo").is_file());
+    assert!(artist_path.join("First (2001)/02 Two.xml").is_file());
+    let recorded: Vec<(String, String)> = metadata().await;
+    let expected = [
+        ("TrackMetadata", "First (2001)/01 One.xml"),
+        ("TrackMetadata", "First (2001)/02 Two.xml"),
+        ("AlbumMetadata", "First (2001)/album.nfo"),
+        ("TrackMetadata", "Second (2005)/01 One.xml"),
+        ("AlbumMetadata", "Second (2005)/album.nfo"),
+        ("ArtistMetadata", "artist.nfo"),
+    ];
+    assert_eq!(
+        recorded,
+        expected.map(|(kind, path)| (kind.to_owned(), path.to_owned()))
+    );
+    // An image put in by hand is recorded by the next scan as Kodi's.
+    std::fs::write(artist_path.join("fanart.jpg"), b"image").unwrap();
     let again = registry
         .get("RescanFolders")
         .unwrap()
@@ -5363,6 +5441,13 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         again.as_deref(),
         Some("0 track files imported, 0 unmapped, 0 updated, 0 removed")
     );
+    let fanart: Option<String> = sqlx::query_scalar(
+        "SELECT metadata_type FROM music_extra_files WHERE relative_path = 'fanart.jpg'",
+    )
+    .fetch_optional(&pool)
+    .await
+    .unwrap();
+    assert_eq!(fanart.as_deref(), Some("ArtistImage"));
 
     // An album whose releases all become acceptable again loses its
     // files' tracks until the scan queued for the artist's folder

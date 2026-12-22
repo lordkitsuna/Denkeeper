@@ -1,5 +1,6 @@
 //! A track file's extra files (`music_extra_files`; D177): Lidarr's lyric
-//! and other extra files, paths relative to the artist's folder.
+//! and other extra files and the metadata consumers' files, paths
+//! relative to the artist's folder.
 
 use sqlx::{PgConnection, PgExecutor};
 
@@ -11,11 +12,16 @@ pub struct MusicExtraFile {
     pub artist_path: String,
     pub album_id: Option<i32>,
     pub track_file_id: Option<i32>,
-    /// `lyric` or `other`.
+    /// `lyric`, `other` or `metadata`.
     pub kind: String,
     /// Relative to the artist's folder.
     pub relative_path: String,
     pub extension: String,
+    /// Metadata: the consumer (`XbmcMetadata`), what the file is
+    /// (`ArtistMetadata`...) and a hash of what was written.
+    pub consumer: Option<String>,
+    pub metadata_type: Option<String>,
+    pub hash: Option<String>,
 }
 
 /// A row to add, or to replace the artist's one at the same path.
@@ -27,6 +33,9 @@ pub struct NewMusicExtraFile {
     pub kind: String,
     pub relative_path: String,
     pub extension: String,
+    pub consumer: Option<String>,
+    pub metadata_type: Option<String>,
+    pub hash: Option<String>,
 }
 
 impl NewMusicExtraFile {
@@ -37,17 +46,23 @@ impl NewMusicExtraFile {
     pub async fn upsert(&self, executor: impl PgExecutor<'_>) -> Result<(), sqlx::Error> {
         sqlx::query!(
             "INSERT INTO music_extra_files
-                 (artist_id, album_id, track_file_id, kind, relative_path, extension)
-             VALUES ($1, $2, $3, $4, $5, $6)
+                 (artist_id, album_id, track_file_id, kind, relative_path, extension, consumer,
+                  metadata_type, hash)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
              ON CONFLICT (artist_id, relative_path) DO UPDATE
              SET album_id = EXCLUDED.album_id, track_file_id = EXCLUDED.track_file_id,
-                 kind = EXCLUDED.kind, extension = EXCLUDED.extension, last_updated = now()",
+                 kind = EXCLUDED.kind, extension = EXCLUDED.extension,
+                 consumer = EXCLUDED.consumer, metadata_type = EXCLUDED.metadata_type,
+                 hash = EXCLUDED.hash, last_updated = now()",
             self.artist_id,
             self.album_id,
             self.track_file_id,
             self.kind,
             self.relative_path,
             self.extension,
+            self.consumer,
+            self.metadata_type,
+            self.hash,
         )
         .execute(executor)
         .await?;
@@ -67,7 +82,7 @@ pub async fn music_extra_files(
     sqlx::query_as!(
         MusicExtraFile,
         "SELECT e.id, e.artist_id, a.path AS artist_path, e.album_id, e.track_file_id, e.kind,
-                e.relative_path, e.extension
+                e.relative_path, e.extension, e.consumer, e.metadata_type, e.hash
          FROM music_extra_files e JOIN artists a ON a.id = e.artist_id
          WHERE ($1::int4 IS NULL OR e.artist_id = $1)
            AND ($1::int4 IS NOT NULL OR e.track_file_id = ANY($2))
@@ -92,6 +107,26 @@ pub async fn move_music_extra_file(
         "UPDATE music_extra_files SET relative_path = $2, last_updated = now() WHERE id = $1",
         id,
         relative_path,
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+/// An extra's new extension (Lidarr's `-orig` for an other file moved
+/// aside for metadata).
+///
+/// # Errors
+/// The database's.
+pub async fn set_music_extra_file_extension(
+    executor: impl PgExecutor<'_>,
+    id: i32,
+    extension: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE music_extra_files SET extension = $2, last_updated = now() WHERE id = $1",
+        id,
+        extension,
     )
     .execute(executor)
     .await?;

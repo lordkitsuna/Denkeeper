@@ -20,7 +20,7 @@ use crate::import::transfer::{self, Mode};
 /// Lidarr's `LyricFileExtensions`, case ignored.
 const LYRIC_EXTENSIONS: [&str; 5] = [".lrc", ".txt", ".utf", ".utf8", ".utf-8"];
 
-fn is_lyric(extension: &str) -> bool {
+pub(crate) fn is_lyric(extension: &str) -> bool {
     LYRIC_EXTENSIONS
         .iter()
         .any(|known| known.eq_ignore_ascii_case(extension))
@@ -182,6 +182,9 @@ pub(crate) async fn import_track_extras(
             kind: planned.kind.to_owned(),
             relative_path,
             extension: planned.extension.clone(),
+            consumer: None,
+            metadata_type: None,
+            hash: None,
         }
         .upsert(pool)
         .await?;
@@ -249,7 +252,7 @@ fn rename_plan(
                     Some((_, group)) => group.push(extra),
                     None => lyric_groups.push((&extra.extension, vec![extra])),
                 }
-            } else {
+            } else if extra.kind == "other" {
                 others.push((extra, String::new()));
             }
         }
@@ -444,6 +447,9 @@ mod tests {
             kind: kind.to_owned(),
             relative_path: relative.to_owned(),
             extension: extension_of(Path::new(relative)),
+            consumer: None,
+            metadata_type: None,
+            hash: None,
         }
     }
 
@@ -454,6 +460,7 @@ mod tests {
             extra(2, 7, "lyric", "Old/01 Song.en.lrc"),
             extra(3, 7, "other", "Old/01 Song.srt"),
             extra(4, 8, "lyric", "Album/02 - Two.lrc"),
+            extra(5, 7, "metadata", "Old/01 Song.xml"),
         ];
         let track_paths = HashMap::from([
             (7, PathBuf::from("/music/Artist/Album/01 - Song.flac")),
@@ -471,7 +478,7 @@ mod tests {
                 (2, "Album/01 - Song.2.lrc".to_owned()),
                 (3, "Album/01 - Song.srt".to_owned()),
             ],
-            "the second file's lyric is already in place"
+            "the second file's lyric is already in place; metadata moves on its own"
         );
     }
 }

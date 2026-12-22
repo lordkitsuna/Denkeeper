@@ -9,6 +9,7 @@ pub mod movie_consumers;
 pub mod movie_kodi;
 mod movie_writer;
 pub mod music_consumers;
+pub(crate) mod music_writer;
 mod nfo_xml;
 pub mod other_consumers;
 mod writer;

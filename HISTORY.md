@@ -2867,3 +2867,14 @@ stored settings; Kodi's `artist.nfo` and `album.nfo`, Roksbox's and
 WDTV's track `.xml`, the artist and album images' names,
 `find_music_metadata_file`; `NfoXml::text_element`. Unit tests for each
 text, the images and the existing files.
+
+## 2026-12-22: 19h8b2b, writing the music metadata files
+D177. Migration 92 (`music_extra_files`: `metadata`, consumer, type,
+hash); `metadata_files/music_writer.rs` (`write_artist`,
+`write_artist_images`, `write_imported_track`,
+`move_music_metadata_after_rename`, `import_existing_music_metadata`);
+`music_covers::kept_images`; `album_nfo_facts`, `track_nfo_rows`.
+Hooks: imports, the disk scan, refreshes that keep new covers,
+renames. Tests: the api_v1 music import test turns Kodi and WDTV on and
+follows `album.nfo` and the `.xml`s through an import, a rename and a
+scan (with `artist.nfo`), and an image put in by hand being recorded.

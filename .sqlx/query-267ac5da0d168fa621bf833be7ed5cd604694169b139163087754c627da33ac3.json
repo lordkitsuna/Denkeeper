@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT track_file_id AS \"track_file_id!\", title, track_number, absolute_track_number\n           FROM tracks WHERE track_file_id = ANY($1)\n           ORDER BY track_file_id, medium_number, absolute_track_number, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "track_file_id!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "track_file_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "track_number",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "track_number"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "absolute_track_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "absolute_track_number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "267ac5da0d168fa621bf833be7ed5cd604694169b139163087754c627da33ac3"
+}

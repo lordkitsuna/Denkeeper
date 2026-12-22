@@ -4,14 +4,14 @@
 //! artist and tracks; what import decisions read of an album, and what
 //! naming and importing a release's files read and change.
 
-use chrono::Datelike;
+use chrono::{Datelike, NaiveDate};
 use denkeeper_matching::iso_countries::find_iso_country;
 use denkeeper_matching::music_distance::{CandidateRelease, CandidateTrack};
 use denkeeper_organizer::track_file_name_builder::{
     NamingAlbum, NamingArtist, NamingMedium, NamingTrack,
 };
 use serde_json::Value;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 
 /// A library release in identification's shape, with the ids the
 /// import needs.
@@ -459,4 +459,65 @@ pub async fn set_track_file_path(
         .execute(connection)
         .await?;
     Ok(())
+}
+
+/// What Kodi's `album.nfo` says of an album: its monitored release's ids
+/// and labels, and the album's images.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlbumNfoFacts {
+    pub title: String,
+    pub foreign_album_id: String,
+    pub foreign_release_id: String,
+    pub release_date: Option<NaiveDate>,
+    pub labels: Vec<String>,
+    pub images: Value,
+}
+
+/// The album's facts; `None` without a monitored release.
+///
+/// # Errors
+/// The database's.
+pub async fn album_nfo_facts(
+    executor: impl PgExecutor<'_>,
+    album_id: i32,
+) -> Result<Option<AlbumNfoFacts>, sqlx::Error> {
+    sqlx::query_as!(
+        AlbumNfoFacts,
+        "SELECT a.title, a.foreign_album_id, r.foreign_release_id, a.release_date, r.labels,
+                a.images
+         FROM albums a JOIN album_releases r ON r.album_id = a.id AND r.monitored
+         WHERE a.id = $1
+         LIMIT 1",
+        album_id,
+    )
+    .fetch_optional(executor)
+    .await
+}
+
+/// A track of a track file, as the track `.xml`s write it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackNfoRow {
+    pub track_file_id: i32,
+    pub title: String,
+    pub track_number: String,
+    pub absolute_track_number: i32,
+}
+
+/// The tracks of these track files, by file and number.
+///
+/// # Errors
+/// The database's.
+pub async fn track_nfo_rows(
+    executor: impl PgExecutor<'_>,
+    track_file_ids: &[i32],
+) -> Result<Vec<TrackNfoRow>, sqlx::Error> {
+    sqlx::query_as!(
+        TrackNfoRow,
+        r#"SELECT track_file_id AS "track_file_id!", title, track_number, absolute_track_number
+           FROM tracks WHERE track_file_id = ANY($1)
+           ORDER BY track_file_id, medium_number, absolute_track_number, id"#,
+        track_file_ids,
+    )
+    .fetch_all(executor)
+    .await
 }

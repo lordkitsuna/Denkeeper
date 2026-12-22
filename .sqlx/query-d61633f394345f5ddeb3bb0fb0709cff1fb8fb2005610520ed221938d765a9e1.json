@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO music_extra_files\n                 (artist_id, album_id, track_file_id, kind, relative_path, extension, consumer,\n                  metadata_type, hash)\n             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n             ON CONFLICT (artist_id, relative_path) DO UPDATE\n             SET album_id = EXCLUDED.album_id, track_file_id = EXCLUDED.track_file_id,\n                 kind = EXCLUDED.kind, extension = EXCLUDED.extension,\n                 consumer = EXCLUDED.consumer, metadata_type = EXCLUDED.metadata_type,\n                 hash = EXCLUDED.hash, last_updated = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d61633f394345f5ddeb3bb0fb0709cff1fb8fb2005610520ed221938d765a9e1"
+}

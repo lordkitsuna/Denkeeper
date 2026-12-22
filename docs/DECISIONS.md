@@ -4989,4 +4989,21 @@ owner's choices:
   the remote address Lidarr fetches album covers from. An existing file
   is claimed by the first consumer that knows it (Kodi, then Roksbox),
   as a path is recorded once; Lidarr records it for each.
+- **Writing the music metadata files (19h8b2b)**: Lidarr's
+  `MetadataService` in `metadata_files/music_writer.rs`, rows in
+  `music_extra_files` with `kind = 'metadata'` (migration 92: consumer,
+  type, hash). An import writes the file's track `.xml` and, when it
+  made the artist's or the album's folder, their NFO and images
+  (`CreateAfterTrackFolder`); a scan of an artist records the files it
+  finds (`ExistingMetadataImporter`: artist ones, album ones in a folder
+  of one album's files; never a track's) and writes everything; covers
+  kept anew by a refresh are copied (`MediaCoversUpdatedEvent`); a
+  rename moves album files into their files' folder and track `.xml`s
+  to the files' names, a taken name left, logged. Album paths are kept
+  relative to the artist (Lidarr records them absolute), and an
+  unchanged NFO that should move is written at its new place (Lidarr
+  only records the new place). A rename that makes a new album folder
+  doesn't write there (Lidarr's `TrackFolderCreatedEvent` would re-point
+  the old NFO's row without moving it). Deleted, replaced or vanished
+  track files take their `.xml` with them (19h8a).
 
