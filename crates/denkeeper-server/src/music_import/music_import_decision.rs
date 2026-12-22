@@ -730,6 +730,28 @@ async fn read_files(
     (files, rejected)
 }
 
+/// A file read as the decisions read one (size, date, tags, quality and
+/// media info), for a file whose match the user gives; `None` when it
+/// can't be read. Blocking.
+pub(crate) fn read_music_file(path: &Path) -> Option<MusicImportFile> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let tag = read_audio_tag(path);
+    Some(MusicImportFile {
+        path: path.to_string_lossy().into_owned(),
+        size: i64::try_from(metadata.len()).unwrap_or(i64::MAX),
+        modified: metadata
+            .modified()
+            .map_or_else(|_| Utc::now(), DateTime::<Utc>::from),
+        info: file_track_info(&tag, country_name),
+        quality: tag.quality,
+        media_info: tag.media_info.clone(),
+        release_group: None,
+        scene_name: None,
+        existing: false,
+        additional: false,
+    })
+}
+
 /// Loads what the specifications read of `album_id`; `None` when it's
 /// gone.
 async fn load_judge(

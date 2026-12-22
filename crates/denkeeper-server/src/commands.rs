@@ -155,12 +155,15 @@ pub fn registry(
         async move { crate::import::series_folder::move_movie(&pool, &command).await }
     });
     // Upstream's `ManualImportCommand` (D63); Radarr's when its files
-    // name movies (D151).
+    // name movies (D151), Lidarr's when they name an artist (D177).
     let manual_pool = pool.clone();
     registry.register("ManualImport", disk, move |command| {
         let pool = manual_pool.clone();
         async move {
-            if crate::import::movie_manual_import::is_movie_import(&command.body) {
+            if crate::music_import::music_manual_import::is_music_import(&command.body) {
+                crate::music_import::music_manual_import::run_music_manual_import(&pool, &command)
+                    .await
+            } else if crate::import::movie_manual_import::is_movie_import(&command.body) {
                 crate::import::movie_manual_import::run_movie_manual_import(&pool, &command).await
             } else {
                 crate::import::manual_import::run_manual_import(&pool, &command).await

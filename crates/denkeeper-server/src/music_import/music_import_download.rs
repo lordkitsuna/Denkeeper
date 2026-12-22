@@ -298,6 +298,24 @@ pub(crate) async fn verify_import(
     tracked: &TrackedDownload,
     results: &[MusicImportResult],
 ) -> Result<bool, sqlx::Error> {
+    let done = all_tracks_imported(pool, tracked, results).await? || {
+        let history = music::music_history_of_download(pool, &tracked.view.download_id).await?;
+        imported_in_history(&tracked.album_ids, &history)
+    };
+    if !done {
+        return Ok(false);
+    }
+    mark_imported(pool, tracked).await?;
+    Ok(true)
+}
+
+/// Lidarr's `allTracksImported`: every file imported, or as many tracks
+/// as the download's albums' monitored releases hold (at least one).
+pub(crate) async fn all_tracks_imported(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+    results: &[MusicImportResult],
+) -> Result<bool, sqlx::Error> {
     let imported: Vec<&MusicImportResult> = results
         .iter()
         .filter(|result| result.result_type() == MusicImportResultType::Imported)
@@ -321,15 +339,16 @@ pub(crate) async fn verify_import(
         .iter()
         .map(|result| result.decision.track_ids.len())
         .sum();
-    let all_imported = (!results.is_empty() && imported.len() == results.len())
-        || imported_tracks >= expected.max(1);
-    let done = all_imported || {
-        let history = music::music_history_of_download(pool, &tracked.view.download_id).await?;
-        imported_in_history(&tracked.album_ids, &history)
-    };
-    if !done {
-        return Ok(false);
-    }
+    Ok((!results.is_empty() && imported.len() == results.len())
+        || imported_tracks >= expected.max(1))
+}
+
+/// The download imported, with Lidarr's `downloadImported` history per
+/// album, in one transaction.
+pub(crate) async fn mark_imported(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+) -> Result<(), sqlx::Error> {
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
     downloads::set_import_outcome(&mut *transaction, tracked.id, "imported", "ok", &[]).await?;
@@ -338,7 +357,7 @@ pub(crate) async fn verify_import(
     }
     transaction.commit().await?;
     tracing::info!(title = %tracked.view.title, "music download imported");
-    Ok(true)
+    Ok(())
 }
 
 /// Lidarr's `TrackedDownloadAlreadyImported.IsImported` over the

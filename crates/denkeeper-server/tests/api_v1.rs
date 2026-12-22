@@ -5392,4 +5392,73 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
         "an unknown quality is the file's"
     );
     assert_eq!(reprocessed.body[0]["rejections"], json!([]));
+
+    // `ManualImport` for music: a file matched by hand is copied in; a
+    // download's files brought in by hand import the download and its
+    // folder goes once only other files are left.
+    let track_of = |album: &'static str, title: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (i32, i32, i32)>(
+                "SELECT al.id, r.id, t.id FROM tracks t
+                 JOIN album_releases r ON r.id = t.album_release_id AND r.monitored
+                 JOIN albums al ON al.id = r.album_id
+                 WHERE al.title = $1 AND t.title = $2",
+            )
+            .bind(album)
+            .bind(title)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let manual = |files: Value, mode: &'static str| {
+        let registry = &registry;
+        async move {
+            registry
+                .get("ManualImport")
+                .unwrap()
+                .start(command(
+                    "ManualImport",
+                    json!({"files": files, "importMode": mode, "replaceExistingFiles": true}),
+                ))
+                .await
+                .unwrap()
+        }
+    };
+    let (album, release, track) = track_of("Second", "Two").await;
+    let copied = manual(
+        json!([{"path": one_file.display().to_string(), "artistId": artist, "albumId": album,
+                "albumReleaseId": release, "trackIds": [track],
+                "quality": {"quality": {"id": 6}, "revision": {"version": 1}}}]),
+        "copy",
+    )
+    .await;
+    assert_eq!(copied.as_deref(), Some("Imported 1 track file(s)"));
+    assert!(artist_path.join("Second (2005)/02 Two.flac").is_file());
+    assert!(one_file.is_file(), "copied");
+    let (by_hand, by_hand_folder) = finish(
+        "Made Up Band - First (2001) [WEB FLAC]",
+        &[("First", "One", 1), ("First", "Two", 2)],
+    )
+    .await;
+    let download_id: String =
+        sqlx::query_scalar("SELECT download_id FROM tracked_downloads WHERE id = $1")
+            .bind(by_hand)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let mut files = Vec::new();
+    for (title, number) in [("One", 1), ("Two", 2)] {
+        let (album, release, track) = track_of("First", title).await;
+        files.push(json!({
+            "path": by_hand_folder.join(format!("0{number} {title}.flac")).display().to_string(),
+            "artistId": artist, "albumId": album, "albumReleaseId": release,
+            "trackIds": [track], "downloadId": download_id,
+        }));
+    }
+    let brought = manual(Value::Array(files), "auto").await;
+    assert_eq!(brought.as_deref(), Some("Imported 2 track file(s)"));
+    assert_eq!(outcome(by_hand).await.0, "imported");
+    assert!(!by_hand_folder.exists(), "only the notes were left");
 }

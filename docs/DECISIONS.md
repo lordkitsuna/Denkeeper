@@ -4932,4 +4932,17 @@ owner's choices:
   release group unless blank. The POST answers 202 with the items, as
   Lidarr's does, though Lidarr's spec gives it no body. Rejections are
   all `permanent`: the decisions keep no type.
+- **Music `ManualImport` (19h7b)**: Lidarr's `ManualImportService.Execute`.
+  A body whose files name an artist or an album release (and no series
+  or movie) is the music's. Each album's files are imported as the user
+  matched them, approved without the import specifications (as
+  Lidarr's), their tags read again, a file under the artist's folder
+  kept where it is; refused only when the artist's folder is in no
+  music root folder or the artist is gone (Lidarr fails the command
+  there; one file's error shouldn't stop the others). "Disable release
+  switching" turns the album's "any release ok" off. A download the
+  files came from is imported once all its tracks came in (Lidarr's
+  count, without the download import's history fallback), and its
+  folder deleted when only other files are left and its client lets
+  files go.
 

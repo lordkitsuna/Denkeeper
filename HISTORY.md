@@ -2822,3 +2822,13 @@ with its quality weight and audio tags). Test: api_v1's import test
 lists a folder (checked against the spec), the album's library files
 with them, a single file, a missing path and download, and reprocesses
 a file matched by hand.
+
+## 2026-12-21: 19h7b, ManualImport for music
+D177. `music_import/music_manual_import.rs`: `is_music_import`,
+`run_music_manual_import` (Lidarr's `Execute`); `commands.rs` sends a
+music body there; `music_import_download.rs`: `all_tracks_imported`
+and `mark_imported` split out of `verify_import`;
+`music_import_decision.rs`: `read_music_file`; `denkeeper-db`'s
+`set_album_any_release_ok`. Tests: which bodies are the music's;
+api_v1's import test copies a file in by hand and brings a download's
+files in, the download imported and its folder gone.

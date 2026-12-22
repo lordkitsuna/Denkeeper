@@ -369,3 +369,23 @@ pub async fn set_album_last_search(
     .await?;
     Ok(())
 }
+
+/// Sets the album's "any release ok" (Lidarr's manual import turns it
+/// off when the user's release is to stay).
+///
+/// # Errors
+/// The database's.
+pub async fn set_album_any_release_ok(
+    pool: &PgPool,
+    album_id: i32,
+    any_release_ok: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE albums SET any_release_ok = $2 WHERE id = $1",
+        album_id,
+        any_release_ok
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}

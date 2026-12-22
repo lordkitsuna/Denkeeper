@@ -6,22 +6,34 @@
 use std::path::{Path, PathBuf};
 
 use chrono::Datelike;
+use denkeeper_db::commands::{Command, CommandError, HandlerResult};
 use denkeeper_db::downloads::{self, TrackedDownload};
+use denkeeper_db::music;
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_matching::music_distance::FileTrackInfo;
 use denkeeper_parser::music_quality::MusicQuality;
 use denkeeper_parser::music_quality_parser::MusicQualityModel;
 use denkeeper_parser::music_title_parser::parse_album_title;
 use denkeeper_profiles::Library;
+use serde::Deserialize;
+use serde_json::Value;
 
+use crate::import::source_folder::delete_music_folder_if_done;
 use crate::music_import::audio_tag::MediaInfo;
-use crate::music_import::downloaded_albums_scan::artist_of;
+use crate::music_import::downloaded_albums_scan::{ImportMode, artist_of};
 use crate::music_import::identification::{IdentificationConfig, IdentificationOverrides};
 use crate::music_import::music_disk_scan::{FilterFiles, changed_files, known_files};
-use crate::music_import::music_import_decision::{
-    DownloadSource, MusicImportDecision, MusicImportRequest, music_import_decisions,
+use crate::music_import::music_import_approved::{
+    ImportOptions, ImportedDownload, MusicImportResult, MusicImportResultType,
+    import_approved_tracks,
 };
-use crate::music_import::music_import_download::import_settings;
+use crate::music_import::music_import_decision::{
+    DownloadSource, MusicImportDecision, MusicImportFile, MusicImportRequest,
+    music_import_decisions, read_music_file,
+};
+use crate::music_import::music_import_download::{
+    all_tracks_imported, import_settings, mark_imported,
+};
 
 /// A file offered for import (Lidarr's `ManualImportItem`).
 #[derive(Debug, Clone, PartialEq)]
@@ -424,5 +436,288 @@ fn updated_item(update: &MusicManualUpdate, decision: &MusicImportDecision) -> M
         additional_file: update.additional_file,
         replace_existing_files: update.replace_existing_files,
         disable_release_switching: update.disable_release_switching,
+    }
+}
+
+/// One file of Lidarr's `ManualImportCommand` (its `ManualImportFile`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct CommandFile {
+    path: String,
+    artist_id: i32,
+    album_id: i32,
+    album_release_id: i32,
+    track_ids: Vec<i32>,
+    quality: Option<CommandQuality>,
+    release_group: Option<String>,
+    indexer_flags: i32,
+    download_id: Option<String>,
+    disable_release_switching: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct CommandQuality {
+    quality: CommandQualityId,
+    revision: Option<CommandRevision>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct CommandQualityId {
+    id: i32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct CommandRevision {
+    version: i32,
+    real: i32,
+    is_repack: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct CommandBody {
+    files: Vec<CommandFile>,
+    /// Lidarr's `ImportMode`: `auto`, `move` or `copy`.
+    import_mode: Option<String>,
+    replace_existing_files: bool,
+}
+
+/// Whether a `ManualImport` body is Lidarr's: its files name an artist
+/// or an album release, not a series or a movie.
+#[must_use]
+pub fn is_music_import(body: &Value) -> bool {
+    let files = body
+        .as_object()
+        .and_then(|body| {
+            body.iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case("files"))
+                .map(|(_, files)| files)
+        })
+        .and_then(Value::as_array);
+    let named = |file: &Value, field: &str| {
+        file.as_object().is_some_and(|file| {
+            file.iter().any(|(key, value)| {
+                key.eq_ignore_ascii_case(field) && value.as_i64().is_some_and(|id| id != 0)
+            })
+        })
+    };
+    files.is_some_and(|files| {
+        files.iter().any(|file| {
+            (named(file, "artistId") || named(file, "albumReleaseId"))
+                && !named(file, "seriesId")
+                && !named(file, "movieId")
+        })
+    })
+}
+
+/// Lidarr's `ManualImportService.Execute`: each album's files imported
+/// as the user matched them (their tags read again; one under the
+/// artist's folder is an existing file), with the download they came
+/// from; a download whose tracks all came in is imported, its folder
+/// deleted once nothing worth keeping is left.
+///
+/// # Errors
+/// Its arguments unreadable, or the database's.
+pub async fn run_music_manual_import(pool: &PgPool, command: &Command) -> HandlerResult {
+    let database = |error: sqlx::Error| CommandError::new(format!("Database error: {error}"));
+    let body = denkeeper_api::case_insensitive::from_value::<CommandBody>(command.body.clone())
+        .map_err(|error| CommandError::new(format!("Invalid ManualImport arguments: {error}")))?;
+    let mode = ImportMode::read(body.import_mode.as_deref());
+    let media = crate::media_settings::media_management(pool)
+        .await
+        .map_err(database)?;
+    let roots = music::music_root_folders(pool).await.map_err(database)?;
+    // Lidarr's `GroupBy` on the album: first seen first.
+    let mut albums: Vec<(i32, Vec<&CommandFile>)> = Vec::new();
+    for file in &body.files {
+        match albums.iter_mut().find(|(album, _)| *album == file.album_id) {
+            Some((_, group)) => group.push(file),
+            None => albums.push((file.album_id, vec![file])),
+        }
+    }
+    let mut imported = 0;
+    let mut by_download: Vec<(TrackedDownload, Vec<MusicImportResult>)> = Vec::new();
+    for (album_id, files) in albums {
+        if files[0].disable_release_switching {
+            music::set_album_any_release_ok(pool, album_id, false)
+                .await
+                .map_err(database)?;
+        }
+        let mut decisions = Vec::new();
+        for file in &files {
+            decisions.push(
+                command_decision(pool, file, &roots)
+                    .await
+                    .map_err(database)?,
+            );
+        }
+        let download_id = files
+            .iter()
+            .filter_map(|file| file.download_id.as_deref())
+            .find(|id| !id.trim().is_empty());
+        let tracked = match download_id {
+            Some(id) => downloads::tracked_download_by_download_id(pool, Library::Music, id)
+                .await
+                .map_err(database)?,
+            None => None,
+        };
+        let client = match &tracked {
+            Some(tracked) => downloads::download_client(pool, tracked.download_client_id)
+                .await
+                .map_err(database)?
+                .map(|client| client.definition.name),
+            None => None,
+        };
+        let output = tracked
+            .as_ref()
+            .map(|tracked| PathBuf::from(&tracked.view.output_path));
+        let options = ImportOptions {
+            replace_existing: body.replace_existing_files,
+            download: tracked.as_ref().map(|tracked| ImportedDownload {
+                download_id: &tracked.view.download_id,
+                client_name: client.as_deref(),
+                output_path: output.as_deref(),
+            }),
+            mode: mode.transfer(tracked.as_ref(), media.copy_using_hardlinks),
+            folder: None,
+        };
+        let results = import_approved_tracks(pool, decisions, &options)
+            .await
+            .map_err(database)?;
+        imported += results
+            .iter()
+            .filter(|result| result.result_type() == MusicImportResultType::Imported)
+            .count();
+        if let Some(tracked) = tracked {
+            match by_download
+                .iter_mut()
+                .find(|(known, _)| known.id == tracked.id)
+            {
+                Some((_, known)) => known.extend(results),
+                None => by_download.push((tracked, results)),
+            }
+        }
+    }
+    for (tracked, results) in &by_download {
+        finish_download(pool, tracked, results)
+            .await
+            .map_err(database)?;
+    }
+    Ok(Some(format!("Imported {imported} track file(s)")))
+}
+
+/// The decision Lidarr builds for a file the user matched: approved,
+/// unless the artist's folder is in no music root folder (or the artist,
+/// album or release isn't there).
+async fn command_decision(
+    pool: &PgPool,
+    file: &CommandFile,
+    roots: &[music::MusicRootFolder],
+) -> Result<MusicImportDecision, sqlx::Error> {
+    let read = {
+        let path = PathBuf::from(&file.path);
+        tokio::task::spawn_blocking(move || read_music_file(&path))
+            .await
+            .ok()
+            .flatten()
+    };
+    let artist = music::artist_judge_row(pool, file.artist_id).await?;
+    let mut rejections = Vec::new();
+    let mut music_file = read.unwrap_or_else(|| {
+        rejections.push("Unexpected error processing file".to_owned());
+        MusicImportFile {
+            path: file.path.clone(),
+            size: 0,
+            modified: chrono::Utc::now(),
+            info: FileTrackInfo::default(),
+            quality: MusicQualityModel::default(),
+            media_info: MediaInfo::default(),
+            release_group: None,
+            scene_name: None,
+            existing: false,
+            additional: false,
+        }
+    });
+    match &artist {
+        Some(artist) => {
+            music_file.existing = Path::new(&file.path).starts_with(&artist.path);
+            if !roots
+                .iter()
+                .any(|root| Path::new(&artist.path).starts_with(&root.path))
+            {
+                tracing::warn!(path = %artist.path, "destination artist folder not in a root folder, skipping import");
+                rejections.push(format!(
+                    "Destination artist folder {} is not in a Root Folder",
+                    artist.path
+                ));
+            }
+        }
+        None => rejections.push(format!("Artist {} doesn't exist", file.artist_id)),
+    }
+    if let Some(quality) = &file.quality {
+        music_file.quality = MusicQualityModel {
+            quality: MusicQuality::find_by_id(quality.quality.id).unwrap_or(MusicQuality::UNKNOWN),
+            ..MusicQualityModel::default()
+        };
+        if let Some(revision) = &quality.revision {
+            music_file.quality.revision.version = revision.version;
+            music_file.quality.revision.real = revision.real;
+            music_file.quality.revision.is_repack = revision.is_repack;
+        }
+    }
+    music_file.release_group = file
+        .release_group
+        .clone()
+        .filter(|group| !group.trim().is_empty());
+    Ok(MusicImportDecision {
+        file: music_file,
+        artist_id: artist.map(|artist| artist.id),
+        album_id: Some(file.album_id).filter(|id| *id > 0),
+        release_id: Some(file.album_release_id).filter(|id| *id > 0),
+        track_ids: file.track_ids.clone(),
+        distance: None,
+        rejections,
+    })
+}
+
+/// After a download's files came in by hand: its folder deleted when
+/// nothing worth keeping is left and its client lets files go, and the
+/// download imported once all its tracks came in (Lidarr's
+/// `allTracksImported`; no history fallback here).
+async fn finish_download(
+    pool: &PgPool,
+    tracked: &TrackedDownload,
+    results: &[MusicImportResult],
+) -> Result<(), sqlx::Error> {
+    let output = PathBuf::from(&tracked.view.output_path);
+    if tracked.view.can_move_files {
+        delete_music_folder_if_done(pool, &output).await?;
+    }
+    if all_tracks_imported(pool, tracked, results).await? {
+        mark_imported(pool, tracked).await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_music_import_names_an_artist_or_a_release() {
+        let body = |file: Value| json!({"files": [file]});
+        assert!(is_music_import(&body(
+            json!({"path": "/a.flac", "artistId": 3})
+        )));
+        assert!(is_music_import(&json!({"Files": [{"AlbumReleaseId": 9}]})));
+        assert!(!is_music_import(&body(
+            json!({"seriesId": 1, "episodeIds": [2]})
+        )));
+        assert!(!is_music_import(&body(json!({"movieId": 1}))));
+        assert!(!is_music_import(&body(json!({"artistId": 0}))));
     }
 }

@@ -43,7 +43,7 @@ pub enum ImportMode {
 }
 
 impl ImportMode {
-    fn read(text: Option<&str>) -> Self {
+    pub(crate) fn read(text: Option<&str>) -> Self {
         match text.map(str::to_ascii_lowercase).as_deref() {
             Some("move") => Self::Move,
             Some("copy") => Self::Copy,
@@ -53,7 +53,7 @@ impl ImportMode {
 
     /// The transfer (Lidarr's `copyOnly`, a copy hardlinked when the
     /// settings say so).
-    fn transfer(self, download: Option<&TrackedDownload>, hardlinks: bool) -> Mode {
+    pub(crate) fn transfer(self, download: Option<&TrackedDownload>, hardlinks: bool) -> Mode {
         let copy = match self {
             Self::Move => false,
             Self::Copy => true,
