@@ -138,7 +138,10 @@ fn app_with_all(
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
     }
-    let env = [("DENKEEPER_URL_BASE", url_base.to_owned())];
+    let env = [
+        ("DENKEEPER_URL_BASE", url_base.to_owned()),
+        ("DENKEEPER_ALLOWED_HOSTS", "denkeeper.lan".to_owned()),
+    ];
     let config = Config::from_sources(None, |name| {
         env.iter()
             .find(|(key, _)| *key == name)
@@ -192,6 +195,8 @@ struct Call<'a> {
     method: &'a str,
     uri: &'a str,
     peer: &'a str,
+    /// The `Host` header.
+    host: &'a str,
     cookie: Option<&'a str>,
     origin: Option<&'a str>,
     form: Option<&'a str>,
@@ -203,6 +208,7 @@ impl<'a> Call<'a> {
             method: "GET",
             uri,
             peer: REMOTE,
+            host: "sonarr.test",
             cookie: None,
             origin: None,
             form: None,
@@ -214,6 +220,7 @@ impl<'a> Call<'a> {
             method: "POST",
             uri,
             peer: REMOTE,
+            host: "sonarr.test",
             cookie: None,
             origin: Some("http://sonarr.test"),
             form: Some(form),
@@ -225,7 +232,7 @@ async fn send(app: &Router, call: Call<'_>) -> Reply {
     let mut request = Request::builder()
         .method(call.method)
         .uri(call.uri)
-        .header(header::HOST, "sonarr.test");
+        .header(header::HOST, call.host);
     if let Some(cookie) = call.cookie {
         request = request.header(header::COOKIE, cookie);
     }
@@ -417,8 +424,22 @@ async fn local_addresses_and_external_sign_in_skip_the_form(pool: PgPool) {
         .unwrap();
     let mut call = Call::get("/tv/series");
     call.peer = LOCAL;
+    assert_eq!(
+        send(&app, call).await.status,
+        StatusCode::SEE_OTHER,
+        "a name not allowed (DNS rebinding) signs in"
+    );
+    for host in ["192.168.1.5:8989", "[fd00::5]:8989", "localhost:8989"] {
+        let mut call = Call::get("/tv/series");
+        call.peer = LOCAL;
+        call.host = host;
+        assert_eq!(send(&app, call).await.status, StatusCode::OK, "{host}");
+    }
+    let mut call = Call::get("/tv/series");
+    call.peer = LOCAL;
+    call.host = "Denkeeper.LAN:8989";
     let page = send(&app, call).await;
-    assert_eq!(page.status, StatusCode::OK);
+    assert_eq!(page.status, StatusCode::OK, "an allowed name");
     assert!(!page.body.contains("Sign out"), "no account to sign out of");
     assert!(
         page.body.contains(r#"href="/tv/activity/queue""#),
@@ -3223,6 +3244,7 @@ async fn general_settings_change_sign_in_and_the_account(pool: PgPool) {
     );
     let mut call = Call::get("/series");
     call.peer = LOCAL;
+    call.host = "192.168.1.5:8989";
     assert_eq!(
         send(&app, call).await.status,
         StatusCode::OK,

@@ -103,6 +103,12 @@ async fn viewer(
     let Some(ip) = client.and_then(|client| client.ip) else {
         return Ok(None);
     };
+    // DNS rebinding: a page elsewhere whose name now points here would
+    // otherwise count as local too. Only a host the client named as an
+    // address, `localhost` or an allowed name skips signing in.
+    if !client.is_some_and(|client| host_allowed(client.host.as_deref(), &ui.allowed_hosts)) {
+        return Ok(None);
+    }
     // Radarr's `TrustCgnatIpAddresses` (D171): carrier-grade NAT
     // addresses count as local when the host settings say so.
     let local = is_local_address(ip)
@@ -116,6 +122,25 @@ async fn viewer(
         return Ok(Some((anonymous(), None)));
     }
     Ok(None)
+}
+
+/// Whether `host` (`name[:port]`, from `Host` or a trusted proxy's
+/// `X-Forwarded-Host`) may be let in as a local address: an IP address,
+/// `localhost` (or a name under it), or one of `allowed`.
+#[must_use]
+pub fn host_allowed(host: Option<&str>, allowed: &[String]) -> bool {
+    let Some(host) = host else {
+        return false;
+    };
+    let name = host_name(host.trim())
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    name.parse::<IpAddr>().is_ok()
+        || name == "localhost"
+        || name.ends_with(".localhost")
+        || allowed.contains(&name)
 }
 
 /// Radarr's `IsCgnatIpAddress`: 100.64.0.0/10 (an IPv4-mapped IPv6
@@ -352,6 +377,31 @@ mod tests {
         assert_eq!(safe_return_path(Some("/\t/evil.example")), "/");
         assert_eq!(safe_return_path(Some("https://evil.example")), "/");
         assert_eq!(safe_return_path(None), "/");
+    }
+
+    #[test]
+    fn hosts_allowed_without_signing_in() {
+        let allowed = ["denkeeper.lan".to_owned()];
+        for host in [
+            "192.168.1.5",
+            "192.168.1.5:8989",
+            "[fd00::5]:8989",
+            "localhost",
+            "LOCALHOST:8989",
+            "tv.localhost",
+            "denkeeper.lan",
+            "Denkeeper.lan.:80",
+        ] {
+            assert!(host_allowed(Some(host), &allowed), "{host}");
+        }
+        for host in [
+            "rebind.example",
+            "denkeeper.lan.example",
+            "localhost.example",
+        ] {
+            assert!(!host_allowed(Some(host), &allowed), "{host}");
+        }
+        assert!(!host_allowed(None, &allowed));
     }
 
     #[test]

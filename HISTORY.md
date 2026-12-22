@@ -3258,3 +3258,6 @@ D180. The findings D179 left, fixed one commit each.
 - `MovieShared`, `MovieBulk`, `load_movie_in`, `search_movie_in`;
   `MusicShared`, `MusicBulk`, `load_artist_in`, `search_music_in`.
 - `movies::movies_released_between`, `movies::movies_by_file`.
+- `server.allowed_hosts`, `UiState::allowed_hosts`,
+  `ui_access::host_allowed`; `ui`'s local-address test checks a
+  rebound name.

@@ -24,6 +24,13 @@ url_base = "/sonarr"
 # DENKEEPER_TRUSTED_NETWORKS (comma-separated)
 trusted_networks = []
 
+# With sign-in "Disabled for local addresses", a local address skips the
+# sign-in form only when it asked for Denkeeper by an IP address, by
+# localhost, or by one of these host names (against DNS rebinding: a page
+# elsewhere whose name now points at Denkeeper). Names, without ports.
+# DENKEEPER_ALLOWED_HOSTS (comma-separated)
+allowed_hosts = []
+
 [database]
 # PostgreSQL 19 or newer. Holds the password, so prefer the environment
 # variable over the file, and keep the file private if you put it here.

@@ -124,6 +124,10 @@ pub struct ServerConfig {
     /// Proxies, besides loopback and the Unix socket, whose `X-Forwarded-*`
     /// headers are believed. Sonarr's `TrustedNetworks`.
     pub trusted_networks: Vec<IpNet>,
+    /// Host names (lowercase, no port) a request may name and still be let
+    /// in without signing in as a local address; IP addresses and
+    /// `localhost` always may. Against DNS rebinding (D180).
+    pub allowed_hosts: Vec<String>,
 }
 
 impl Default for ServerConfig {
@@ -134,6 +138,7 @@ impl Default for ServerConfig {
             tcp_bind: Some(DEFAULT_TCP_BIND),
             url_base: String::new(),
             trusted_networks: Vec::new(),
+            allowed_hosts: Vec::new(),
         }
     }
 }
@@ -311,6 +316,7 @@ struct FileServer {
     tcp_bind: Option<String>,
     url_base: Option<String>,
     trusted_networks: Option<Vec<String>>,
+    allowed_hosts: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -389,6 +395,15 @@ impl Config {
             Some(list) => parse_networks(list.split(','))?,
             None => parse_networks(file.server.trusted_networks.unwrap_or_default().iter())?,
         };
+
+        let allowed_hosts: Vec<String> = match env("DENKEEPER_ALLOWED_HOSTS") {
+            Some(list) => list.split(',').map(str::to_owned).collect(),
+            None => file.server.allowed_hosts.unwrap_or_default(),
+        }
+        .iter()
+        .map(|host| host.trim().trim_end_matches('.').to_ascii_lowercase())
+        .filter(|host| !host.is_empty())
+        .collect();
 
         let api_key = match env("DENKEEPER_API_KEY").or(file.auth.api_key) {
             Some(key) if key.chars().any(char::is_whitespace) => {
@@ -528,6 +543,7 @@ impl Config {
                 tcp_bind,
                 url_base,
                 trusted_networks,
+                allowed_hosts,
             },
             database: DatabaseConfig {
                 url,
@@ -822,6 +838,18 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn allowed_hosts_are_lowercase_names() {
+        let config = load(
+            Some("[server]\nallowed_hosts = [\"Denkeeper.LAN.\", \" \"]\n"),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(config.server.allowed_hosts, ["denkeeper.lan"]);
+        let config = load(None, &[("DENKEEPER_ALLOWED_HOSTS", "a.lan, B.lan")]).unwrap();
+        assert_eq!(config.server.allowed_hosts, ["a.lan", "b.lan"]);
     }
 
     #[test]

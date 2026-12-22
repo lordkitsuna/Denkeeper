@@ -5583,3 +5583,12 @@ to be fixed too. Each is its own commit; what each settles:
   `movies_by_file` filter by dates, monitoring and having a file in
   SQL, leaving tags, the year and the cutoff to Rust. Sorting and
   paging stay in Rust over the filtered rows (Radarr's sort keys).
+- **Allowed hosts for the local-address exemption.** With "Disabled for
+  local addresses", a page on another site whose name is made to
+  resolve to Denkeeper's LAN address (DNS rebinding) came from a local
+  address with a matching `Origin`, so it was let in and could read
+  the API key. A local address now skips signing in only when the host
+  it asked for (`Host`, or a trusted proxy's `X-Forwarded-Host`) is an
+  IP address, `localhost` or a name in `server.allowed_hosts`
+  (`DENKEEPER_ALLOWED_HOSTS`); others get the form. A LAN name needs
+  listing once.

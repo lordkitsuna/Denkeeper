@@ -33,6 +33,7 @@ pub fn router(config: &ServerConfig, state: AppState) -> Router {
         .route("/api/{*rest}", routing::any(not_found))
         .merge(ui::ui_router::router(ui::ui_state::UiState {
             url_base: config.url_base.as_str().into(),
+            allowed_hosts: config.allowed_hosts.clone().into(),
             api: Some(api_client),
             log_files,
             ..state.ui

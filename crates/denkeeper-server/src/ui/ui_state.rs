@@ -22,6 +22,8 @@ pub struct UiState {
     pub api: Option<ApiClient>,
     /// The log folder (D33), from the API state; set by `app::router`.
     pub log_files: Option<LogFiles>,
+    /// `ServerConfig::allowed_hosts`, set by `app::router`.
+    pub allowed_hosts: Arc<[String]>,
 }
 
 impl UiState {
@@ -33,6 +35,7 @@ impl UiState {
             live: Arc::default(),
             api: None,
             log_files: None,
+            allowed_hosts: Arc::from([]),
         }
     }
 
