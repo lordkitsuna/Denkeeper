@@ -5248,4 +5248,10 @@ owner's choices:
   `trackFileRetagged` history row per track (`tagsScrubbed`,
   `releaseGroup`, `diff`). Its notification waits for the music's
   notices.
+- **Retag (19j3):** `/api/v1/retag` lists, as Lidarr's, the files of an
+  artist (or one album) whose tags a retag would change, with the
+  changes, by album title, medium and track; an unknown artist or album
+  has none (no 404). `RetagFiles` (`artistId`, `files`) and
+  `RetagArtist` (`artistIds`) write them whatever the setting, as
+  Lidarr's forced writes.
 

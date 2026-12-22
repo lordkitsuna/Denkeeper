@@ -130,7 +130,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `CutoffUnmetAlbumSearch` and `ArtistSearch` (D177), `CheckHealth`, `ImportListSync`, `MoveSeries`,
     `RenameFiles` and `ManualImport` (every library; D151, D177),
     `DownloadedMoviesScan` (D151), `DownloadedAlbumsScan` and `RescanFolders` (D177),
-    `RenameMovie` (D143), `RenameArtist` (D177), `RescanMovie`
+    `RenameMovie` (D143), `RenameArtist`, `RetagFiles` and `RetagArtist` (D177), `RescanMovie`
     (D144), `MoveMovie` (D145), `MoveArtist` (D177), `RefreshCollections` (D157),
     `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
     `ClearLog`).
@@ -178,7 +178,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `audio_tag_write.rs` (Lidarr's `AudioTag.Write` and `Diff`, each
     format's own tag edited in place; removing all tags),
     `track_retag.rs` (Lidarr's `AudioTagService`: the tags a track file
-    should carry, written by the setting after imports and refreshes),
+    should carry, written by the setting after imports and refreshes;
+    retag previews, `RetagFiles`, `RetagArtist`),
     `track_file_deletion.rs` (deleting track files and a deleted
     album's, folders left empty), `identification.rs` (files grouped and
     matched to a library release: Lidarr's `IdentificationService` and
@@ -434,6 +435,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_naming_routes.rs` (its `/api/v1/config/naming`; D177),
     `music_wanted_routes.rs` (its `/api/v1/wanted/missing` and
     `/cutoff`; D177), `music_rename_routes.rs` (its `/api/v1/rename`;
+    D177), `music_retag_routes.rs` (its `/api/v1/retag`;
     D177), `music_manual_import_routes.rs` (its `/api/v1/manualimport`;
     D177),
     `movie_release_routes.rs` (Radarr's `/api/v3/release`: search and

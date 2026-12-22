@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, Datelike, Utc};
 use denkeeper_db::client_settings;
+use denkeeper_db::commands::{Command, CommandError, HandlerResult};
 use denkeeper_db::music::{self, NewMusicHistory, TrackFileRow, TrackFileSelection, TrackTagFacts};
 use denkeeper_db::sqlx::{self, Connection, PgPool};
 use denkeeper_matching::iso_countries::find_iso_country;
@@ -131,14 +132,20 @@ struct Rewritten {
     modified: DateTime<Utc>,
 }
 
-/// Reads the file's tags, compares, and writes `new` when they differ
-/// (scrubbing first when asked). Blocking.
-fn rewrite_file(
+/// What a write would do: the tag with its cover's size, the cover's
+/// bytes and the changes; `None` when nothing would change. Blocking.
+struct Planned {
+    new: AudioTag,
+    cover: Option<Vec<u8>>,
+    changes: Vec<TagChange>,
+}
+
+fn planned(
     path: &std::path::Path,
     mut new: AudioTag,
     cover: Option<PathBuf>,
     scrub: bool,
-) -> Option<Rewritten> {
+) -> Option<Planned> {
     let old = read_audio_tag(path);
     let cover = cover.and_then(|cover| std::fs::read(cover).ok());
     match &cover {
@@ -148,10 +155,30 @@ fn rewrite_file(
         None => {}
     }
     let changes = tag_diff(&old, &new);
-    if changes.is_empty() {
+    (!changes.is_empty()).then_some(Planned {
+        new,
+        cover,
+        changes,
+    })
+}
+
+/// Reads the file's tags, compares, and writes the new ones when they
+/// differ (scrubbing first when asked). Blocking.
+fn rewrite_file(
+    path: &std::path::Path,
+    new: AudioTag,
+    cover: Option<PathBuf>,
+    scrub: bool,
+) -> Option<Rewritten> {
+    let Some(Planned {
+        new,
+        cover,
+        changes,
+    }) = planned(path, new, cover, scrub)
+    else {
         tracing::debug!(path = %path.display(), "no tag changes");
         return None;
-    }
+    };
     if scrub && let Err(error) = remove_all_tags(path) {
         tracing::warn!(path = %path.display(), %error, "tag removal failed");
     }
@@ -310,4 +337,148 @@ pub async fn sync_tags(pool: &PgPool, selection: &TrackFileSelection) -> Result<
         write_tags(pool, &file, false, false, settings).await?;
     }
     Ok(())
+}
+
+/// One file `/api/v1/retag` lists (Lidarr's `RetagTrackFilePreview`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetagPreview {
+    pub artist_id: i32,
+    pub album_id: i32,
+    pub track_numbers: Vec<i32>,
+    pub track_file_id: i32,
+    pub path: String,
+    pub changes: Vec<TagChange>,
+    /// For Lidarr's order: the album's title, then the track's medium
+    /// and number.
+    order: (String, i32, i32),
+}
+
+/// Lidarr's `GetRetagPreviewsByArtist` / `ByAlbum`: the files whose
+/// tags a retag would change, by album title, medium and track. A file
+/// holding no track or several is left out.
+///
+/// # Errors
+/// The database's.
+pub async fn retag_previews(
+    pool: &PgPool,
+    artist_id: i32,
+    album_id: Option<i32>,
+) -> Result<Vec<RetagPreview>, sqlx::Error> {
+    let settings = tag_settings(pool).await?;
+    let selection = match album_id {
+        Some(album_id) => TrackFileSelection::Albums(vec![album_id]),
+        None => TrackFileSelection::Artist(artist_id),
+    };
+    let mut previews = Vec::new();
+    for file in music::track_files(pool, &selection).await? {
+        let tracks = music::track_tag_facts(pool, file.id).await?;
+        let [track] = tracks.as_slice() else {
+            continue;
+        };
+        let new = track_metadata(track);
+        let path = PathBuf::from(&file.path);
+        let cover = settings.embed_cover.then(|| track.clone());
+        let scrub = settings.scrub;
+        let planned = tokio::task::spawn_blocking(move || {
+            let cover = cover.as_ref().and_then(cover_file);
+            planned(&path, new, cover, scrub)
+        })
+        .await
+        .ok()
+        .flatten();
+        let (Some(planned), Some(artist_id)) = (planned, file.artist_id) else {
+            continue;
+        };
+        previews.push(RetagPreview {
+            artist_id,
+            album_id: track.album_id,
+            track_numbers: vec![track.absolute_track_number],
+            track_file_id: file.id,
+            path: file.path.clone(),
+            changes: planned.changes,
+            order: (
+                track.album_title.clone(),
+                track.medium_number,
+                track.absolute_track_number,
+            ),
+        });
+    }
+    previews.sort_by(|left, right| left.order.cmp(&right.order));
+    Ok(previews)
+}
+
+/// `RetagFilesCommand`'s arguments.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct RetagFilesArguments {
+    artist_id: i32,
+    files: Vec<i32>,
+}
+
+/// `RetagArtistCommand`'s arguments.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct RetagArtistArguments {
+    artist_ids: Vec<i32>,
+}
+
+fn database(error: sqlx::Error) -> CommandError {
+    CommandError::new(format!("Database error: {error}"))
+}
+
+async fn artist_name(pool: &PgPool, id: i32) -> Result<String, CommandError> {
+    Ok(music::artist_views(pool, Some(id))
+        .await
+        .map_err(database)?
+        .pop()
+        .map(|artist| artist.name)
+        .unwrap_or_default())
+}
+
+/// Lidarr's `RetagFilesCommand`: the files named, whatever the setting.
+///
+/// # Errors
+/// Arguments that can't be read, or the database's.
+pub async fn retag_files(pool: &PgPool, command: &Command) -> HandlerResult {
+    let arguments =
+        denkeeper_api::case_insensitive::from_value::<RetagFilesArguments>(command.body.clone())
+            .map_err(|error| CommandError::new(format!("Invalid RetagFiles arguments: {error}")))?;
+    let name = artist_name(pool, arguments.artist_id).await?;
+    let settings = tag_settings(pool).await.map_err(database)?;
+    let files = music::track_files(pool, &TrackFileSelection::Ids(arguments.files))
+        .await
+        .map_err(database)?;
+    tracing::info!(files = files.len(), artist = %name, "re-tagging files");
+    for file in &files {
+        write_tags(pool, file, false, true, settings)
+            .await
+            .map_err(database)?;
+    }
+    Ok(Some(format!("Selected track files re-tagged for {name}")))
+}
+
+/// Lidarr's `RetagArtistCommand`: every file of each artist, whatever
+/// the setting.
+///
+/// # Errors
+/// Arguments that can't be read, or the database's.
+pub async fn retag_artists(pool: &PgPool, command: &Command) -> HandlerResult {
+    let arguments =
+        denkeeper_api::case_insensitive::from_value::<RetagArtistArguments>(command.body.clone())
+            .map_err(|error| CommandError::new(format!("Invalid RetagArtist arguments: {error}")))?;
+    let settings = tag_settings(pool).await.map_err(database)?;
+    let mut message = None;
+    for id in arguments.artist_ids {
+        let name = artist_name(pool, id).await?;
+        let files = music::track_files(pool, &TrackFileSelection::Artist(id))
+            .await
+            .map_err(database)?;
+        for file in &files {
+            write_tags(pool, file, false, true, settings)
+                .await
+                .map_err(database)?;
+        }
+        message = Some(format!("All track files re-tagged for {name}"));
+    }
+    Ok(message)
 }

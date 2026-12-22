@@ -77,6 +77,7 @@ mod music_release_profile_routes;
 mod music_release_push;
 mod music_release_routes;
 mod music_rename_routes;
+mod music_retag_routes;
 mod music_settings_routes;
 mod music_wanted_routes;
 mod naming_routes;

@@ -246,6 +246,17 @@ pub fn registry(
         let pool = rename_artist_pool.clone();
         async move { rename_artist(&pool, &command).await }
     });
+    // Lidarr's `RetagFilesCommand` and `RetagArtistCommand` (D177).
+    let retag_files_pool = pool.clone();
+    registry.register("RetagFiles", disk, move |command| {
+        let pool = retag_files_pool.clone();
+        async move { crate::music_import::track_retag::retag_files(&pool, &command).await }
+    });
+    let retag_artist_pool = pool.clone();
+    registry.register("RetagArtist", disk, move |command| {
+        let pool = retag_artist_pool.clone();
+        async move { crate::music_import::track_retag::retag_artists(&pool, &command).await }
+    });
     let rename_series_pool = pool.clone();
     registry.register("RenameSeries", disk, move |command| {
         let pool = rename_series_pool.clone();

@@ -3063,3 +3063,12 @@ single track, diff, scrub, write, size and `trackFileRetagged` history),
 `track_tag_facts`, `set_track_file_size`. Test: api_v1
 `approved_music_files_are_imported_as_lidarrs` (the tagging and sync
 parts).
+
+## 2026-12-22: 19j3, retag previews and commands
+D177. `track_retag.rs`: `retag_previews` (Lidarr's
+`GetRetagPreviewsByArtist` / `ByAlbum`), `retag_files`,
+`retag_artists`, the write's plan shared with the previews;
+`api/music_retag_routes.rs` (`GET /api/v1/retag`); `RetagFiles` and
+`RetagArtist` registered. Test: api_v1
+`approved_music_files_are_imported_as_lidarrs` (the retag part); the
+route in `ROUTES`.

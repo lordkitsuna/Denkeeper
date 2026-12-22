@@ -59,6 +59,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/manualimport"),
     ("post", "/api/v1/manualimport"),
     ("get", "/api/v1/rename"),
+    ("get", "/api/v1/retag"),
     ("get", "/api/v1/wanted/missing"),
     ("get", "/api/v1/wanted/missing/{id}"),
     ("get", "/api/v1/wanted/cutoff"),
@@ -7123,6 +7124,91 @@ async fn approved_music_files_are_imported_as_lidarrs(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(retagged, 3, "only the drifted file rewritten");
+
+    // `/api/v1/retag` previews what a retag changes, whatever the
+    // setting; `RetagFiles` and `RetagArtist` write it.
+    send(
+        &app,
+        "PUT",
+        "/api/v1/config/metadataprovider/1",
+        Some(json!({"metadataSource": "", "writeAudioTags": "no",
+                    "scrubAudioTags": false, "embedCoverArt": true})),
+    )
+    .await;
+    drifted.title = Some("Wrong".to_owned());
+    denkeeper_server::music_import::audio_tag_write::write_audio_tag(&placed, &drifted, None)
+        .unwrap();
+    let spec = Spec::load();
+    let previews = send(
+        &app,
+        "GET",
+        &format!("/api/v1/retag?artistId={artist}"),
+        None,
+    )
+    .await;
+    spec.check("get", "/api/v1/retag", previews.status, &previews.body);
+    let file_id: i32 = sqlx::query_scalar("SELECT id FROM track_files WHERE path = $1")
+        .bind(placed.to_str().unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        previews.body,
+        json!([{"id": 0, "artistId": artist, "albumId": previews.body[0]["albumId"],
+                "trackNumbers": [1], "trackFileId": file_id,
+                "path": placed.to_str().unwrap(),
+                "changes": [{"field": "Title", "oldValue": "Wrong", "newValue": "One"}]}])
+    );
+    let album_id = previews.body[0]["albumId"].as_i64().unwrap();
+    let by_album = send(
+        &app,
+        "GET",
+        &format!("/api/v1/retag?artistId={artist}&albumId={album_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(by_album.body, previews.body);
+    let retag = |name: &str, body: Value| {
+        let pool = pool.clone();
+        let command = command(name, body);
+        let name = name.to_owned();
+        async move {
+            use denkeeper_server::music_import::track_retag::{retag_artists, retag_files};
+            if name == "RetagFiles" {
+                retag_files(&pool, &command).await.unwrap()
+            } else {
+                retag_artists(&pool, &command).await.unwrap()
+            }
+        }
+    };
+    let message = retag(
+        "RetagFiles",
+        json!({"artistId": artist, "files": [file_id]}),
+    )
+    .await;
+    assert_eq!(
+        message.as_deref(),
+        Some("Selected track files re-tagged for Made Up Band")
+    );
+    let read = denkeeper_server::music_import::audio_tag::read_audio_tag(&placed);
+    assert_eq!(read.title.as_deref(), Some("One"));
+    let none = send(
+        &app,
+        "GET",
+        &format!("/api/v1/retag?artistId={artist}"),
+        None,
+    )
+    .await;
+    assert_eq!(none.body, json!([]));
+    denkeeper_server::music_import::audio_tag_write::write_audio_tag(&placed, &drifted, None)
+        .unwrap();
+    let message = retag("RetagArtist", json!({"artistIds": [artist]})).await;
+    assert_eq!(
+        message.as_deref(),
+        Some("All track files re-tagged for Made Up Band")
+    );
+    let read = denkeeper_server::music_import::audio_tag::read_audio_tag(&placed);
+    assert_eq!(read.title.as_deref(), Some("One"));
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
