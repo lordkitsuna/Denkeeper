@@ -5114,4 +5114,16 @@ owner's choices:
   MusicBrainz Series list reads MusicBrainz's series, not Lidarr's
   server. Last.fm takes the user's own API key (Lidarr ships its
   project's key, which isn't Denkeeper's to use).
+- **Music import lists stored and served (19i7b)**: their own table
+  (migration 96) with Lidarr's `ImportListDefinition` (automatic add,
+  `shouldMonitor`, monitoring existing, search, root folder, new item
+  monitoring, both profiles) and tags (in `/api/v1/tag/detail`'s
+  `importListIds`). `/api/v1/importlist` on the shared provider routes:
+  Lidarr's controller rules (a music root folder, existing quality and
+  metadata profiles), its `listType` and `listOrder` numbering, a new
+  list's automatic add on when its default settings are valid. Each
+  list fetches and tests as Lidarr's (`CleanupListItems` included);
+  a MusicBrainz series is read by the server (19i7c). Lidarr's
+  provider `message` (the series' warning) isn't served, as no
+  provider's is. Saving a list doesn't sync it until the sync exists.
 

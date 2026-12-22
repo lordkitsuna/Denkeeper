@@ -433,6 +433,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_exclusion_routes.rs` (Radarr's `/api/v3/exclusions`; D159),
     `music_exclusion_routes.rs` (Lidarr's `/api/v1/importlistexclusion`;
     D177),
+    `music_import_list_provider.rs` (Lidarr's `/api/v1/importlist`; D177),
     `movie_import_list_provider.rs` (Radarr's `/api/v3/importlist`) and
     `movie_list_config_routes.rs` (`/api/v3/config/importlist`; D160),
     `movie_discover_routes.rs` (`/api/v3/importlist/movie`; D162),
@@ -590,7 +591,10 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   StevenLu, RSS List, Plex Watchlist RSS), `src/movie_import_list.rs`,
   `src/movie_list_item.rs`, `src/tmdb_lists.rs` (the TMDb lists'
   settings, requests and parsing, read through the server's TMDB
-  client; D165); `tests/lists.rs` and `tests/movie_lists.rs`
+  client; D165); Lidarr's lists (D177): `src/music_lists.rs` (Lidarr,
+  Custom, Headphones, Last.fm User and Tag, MusicBrainz Series),
+  `src/music_import_list.rs`, `src/music_list_item.rs`;
+  `tests/lists.rs`, `tests/movie_lists.rs` and `tests/music_lists.rs`
   against fake servers.
 - `crates/denkeeper-http/`: outbound HTTP settings every client shares:
   `src/outbound_proxy.rs` (the proxy in use, bypass rules; D97);
@@ -678,6 +682,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     folders with Lidarr's settings), `music_delay_profile.rs` and
     `music_release_profile.rs` (Lidarr's delay and release profiles),
     `music_exclusion.rs` (Lidarr's import list exclusions),
+    `music_import_list.rs` (Lidarr's import lists),
     `music_match_data.rs` (what music matching and decisions read, the
     Wanted lists),
     `music_history.rs` and `music_blocklist.rs` (Lidarr's history and

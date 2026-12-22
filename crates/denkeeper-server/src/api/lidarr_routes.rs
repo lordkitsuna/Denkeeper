@@ -129,7 +129,8 @@ pub async fn delete_tag(state: State<ApiState>, id: Path<i32>) -> Result<StatusC
 fn tag_details(usage: &library::TagUsage) -> Value {
     json!({
         "id": usage.id, "label": usage.label,
-        "delayProfileIds": usage.music_delay_profile_ids, "importListIds": [],
+        "delayProfileIds": usage.music_delay_profile_ids,
+        "importListIds": usage.music_import_list_ids,
         "notificationIds": [], "restrictionIds": usage.music_release_profile_ids,
         "indexerIds": [], "downloadClientIds": [],
         "autoTagIds": [], "artistIds": usage.artist_ids,

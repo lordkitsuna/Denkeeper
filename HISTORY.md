@@ -2948,3 +2948,15 @@ D177. Migration 95 `music_import_list_exclusions`,
 `remove_artist(.., exclude)`, the album delete's exclusion,
 `refresh_artist` leaving excluded albums out. Tests: api_v1
 `music_exclusions_are_lidarrs`, unit `guids_are_read_as_dotnet_reads_them`.
+
+## 2026-12-22: 19i7b, Lidarr's import lists stored and served
+D177. Migration 96 `music_import_lists` (and tags), denkeeper-importlists'
+`music_lists.rs`, `MusicImportList`, `MusicListItem`, the music
+implementations (`App` in `Implementation`, `ListType::Spotify` and
+`LastFm`), `db/music/music_import_list.rs`,
+`api/music_import_list_provider.rs`, the tag usage's
+`music_import_list_ids`. Tests: importlists `tests/music_lists.rs` (4)
+and unit (2), api_v1 `music_import_lists_are_lidarrs`.
+Also: a refresh removes gone cover folders only with a cover client, so
+parallel tests' refreshes no longer remove the covers test's folders
+under the shared cover root (a flake seen in the full suite).

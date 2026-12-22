@@ -119,6 +119,17 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/language/{id}"),
     ("get", "/api/v1/parse"),
     ("get", "/api/v1/health"),
+    ("get", "/api/v1/importlist"),
+    ("post", "/api/v1/importlist"),
+    ("get", "/api/v1/importlist/{id}"),
+    ("put", "/api/v1/importlist/{id}"),
+    ("delete", "/api/v1/importlist/{id}"),
+    ("put", "/api/v1/importlist/bulk"),
+    ("delete", "/api/v1/importlist/bulk"),
+    ("get", "/api/v1/importlist/schema"),
+    ("post", "/api/v1/importlist/test"),
+    ("post", "/api/v1/importlist/testall"),
+    ("post", "/api/v1/importlist/action/{name}"),
     ("get", "/api/v1/importlistexclusion"),
     ("post", "/api/v1/importlistexclusion"),
     ("get", "/api/v1/importlistexclusion/{id}"),
@@ -4850,6 +4861,183 @@ async fn release_titles_are_parsed_as_lidarrs(pool: PgPool) {
     let blank = send(&app, "GET", "/api/v1/parse?title=%20", None).await;
     assert_eq!(blank.status, StatusCode::OK);
     assert_eq!(blank.body, Value::Null);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_import_lists_are_lidarrs(pool: PgPool) {
+    let spec = Spec::load();
+    let app = app(pool.clone());
+    let schema = send(&app, "GET", "/api/v1/importlist/schema", None).await;
+    spec.check(
+        "get",
+        "/api/v1/importlist/schema",
+        schema.status,
+        &schema.body,
+    );
+    let kinds: Vec<(&str, &str, i64)> = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|kind| {
+            (
+                kind["implementation"].as_str().unwrap(),
+                kind["listType"].as_str().unwrap(),
+                kind["listOrder"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("CustomImport", "advanced", 4),
+            ("HeadphonesImport", "other", 3),
+            ("LastFmTag", "lastFm", 2),
+            ("LastFmUser", "lastFm", 2),
+            ("LidarrImport", "program", 0),
+            ("MusicBrainzSeries", "other", 3),
+        ]
+    );
+    let user = schema
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|kind| kind["implementation"] == "LastFmUser")
+        .unwrap()
+        .clone();
+    assert_eq!(user["minRefreshInterval"], "12:00:00");
+    assert_eq!(user["enableAutomaticAdd"], false, "the key is missing");
+    assert_eq!(
+        user["infoLink"],
+        "https://wiki.servarr.com/lidarr/supported#lastfmuser"
+    );
+
+    // A list over a fake custom list.
+    let fake = {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let router = axum::Router::new().route(
+            "/artists",
+            axum::routing::get(|| async { axum::Json(json!([{"MusicBrainzId": ARTIST}])) }),
+        );
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        format!("http://127.0.0.1:{port}/artists")
+    };
+    let body = |root: &str, quality: Value, metadata: Value| {
+        json!({
+            "name": "Friends", "implementation": "CustomImport", "configContract": "CustomSettings",
+            "fields": [{"name": "baseUrl", "value": fake}],
+            "enableAutomaticAdd": true, "shouldMonitor": "entireArtist", "shouldSearch": true,
+            "rootFolderPath": root, "monitorNewItems": "new",
+            "qualityProfileId": quality, "metadataProfileId": metadata, "tags": [],
+        })
+    };
+    let refused = send(
+        &app,
+        "POST",
+        "/api/v1/importlist",
+        Some(body("/nowhere", json!(0), json!(99))),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        messages(&refused.body),
+        [
+            "Root folder '/nowhere' does not exist",
+            "'Quality Profile Id' must be greater than '0'.",
+            "Metadata profile does not exist",
+        ]
+    );
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let tested = send(
+        &app,
+        "POST",
+        "/api/v1/importlist/test",
+        Some(body(&root, quality.clone(), metadata.clone())),
+    )
+    .await;
+    assert_eq!(tested.status, StatusCode::NO_CONTENT, "{}", tested.body);
+    let made = send(
+        &app,
+        "POST",
+        "/api/v1/importlist",
+        Some(body(&root, quality.clone(), metadata.clone())),
+    )
+    .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let id = made.body["id"].as_i64().unwrap();
+    let got = send(&app, "GET", &format!("/api/v1/importlist/{id}"), None).await;
+    spec.check("get", "/api/v1/importlist/{id}", got.status, &got.body);
+    for (key, value) in [
+        ("shouldMonitor", json!("entireArtist")),
+        ("monitorNewItems", json!("new")),
+        ("shouldSearch", json!(true)),
+        ("shouldMonitorExisting", json!(false)),
+        ("qualityProfileId", quality.clone()),
+        ("metadataProfileId", metadata.clone()),
+        ("listType", json!("advanced")),
+        ("minRefreshInterval", json!("06:00:00")),
+    ] {
+        assert_eq!(got.body[key], value, "{key}");
+    }
+    let mut changed = got.body.clone();
+    changed["shouldMonitor"] = json!("SPECIFICALBUM");
+    let saved = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/importlist/{id}"),
+        Some(changed),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    assert_eq!(saved.body["shouldMonitor"], "specificAlbum");
+    let bulk = send(
+        &app,
+        "PUT",
+        "/api/v1/importlist/bulk",
+        Some(json!({"ids": [id], "enableAutomaticAdd": false})),
+    )
+    .await;
+    assert_eq!(bulk.status, StatusCode::ACCEPTED, "{}", bulk.body);
+    assert_eq!(bulk.body[0]["enableAutomaticAdd"], false);
+    let tag = send(&app, "POST", "/api/v1/tag", Some(json!({"label": "lists"})))
+        .await
+        .body["id"]
+        .clone();
+    let tagged = send(
+        &app,
+        "PUT",
+        "/api/v1/importlist/bulk",
+        Some(json!({"ids": [id], "tags": [tag], "applyTags": "add"})),
+    )
+    .await;
+    assert_eq!(tagged.body[0]["tags"], json!([tag]));
+    let detail = send(&app, "GET", &format!("/api/v1/tag/detail/{tag}"), None).await;
+    assert_eq!(detail.body["importListIds"], json!([id]));
+    let all = send(&app, "GET", "/api/v1/importlist", None).await;
+    spec.check("get", "/api/v1/importlist", all.status, &all.body);
+    assert_eq!(all.body.as_array().unwrap().len(), 1);
+    let shows = send(&app, "GET", "/api/v5/importlist", None).await;
+    assert_eq!(shows.body, json!([]), "the shows' lists are their own");
+    let gone = send(&app, "DELETE", &format!("/api/v1/importlist/{id}"), None).await;
+    assert_eq!(gone.status, StatusCode::OK);
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

@@ -1,0 +1,179 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT l.id, l.name, l.implementation, l.config_contract, l.settings,\n               l.enable_automatic_add, l.should_monitor, l.should_monitor_existing,\n               l.should_search, l.root_folder_path, l.monitor_new_items, l.quality_profile_id,\n               l.metadata_profile_id,\n               array(SELECT t.tag_id FROM music_import_list_tags t\n                     WHERE t.import_list_id = l.id ORDER BY t.tag_id) AS \"tags!\"\n        FROM music_import_lists l\n        WHERE $1::int4 IS NULL OR l.id = $1\n        ORDER BY l.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_import_lists",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_import_lists",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "implementation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_import_lists",
+            "name": "implementation"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "config_contract",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_import_lists",
+            "name": "config_contract"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "settings",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "music_import_lists",
+            "name": "settings"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "enable_automatic_add",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "music_import_lists",
+            "name": "enable_automatic_add"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "should_monitor",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_import_lists",
+            "name": "should_monitor"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "should_monitor_existing",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "music_import_lists",
+            "name": "should_monitor_existing"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "should_search",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "music_import_lists",
+            "name": "should_search"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "root_folder_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_import_lists",
+            "name": "root_folder_path"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "monitor_new_items",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_import_lists",
+            "name": "monitor_new_items"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "quality_profile_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_import_lists",
+            "name": "quality_profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "metadata_profile_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "music_import_lists",
+            "name": "metadata_profile_id"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "tags!",
+        "type_info": "Int4Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "bb538b71c73339a040c7df56d704e1b670fa9c16429a76acb8d198823746a345"
+}

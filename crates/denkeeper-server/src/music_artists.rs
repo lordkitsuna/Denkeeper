@@ -571,7 +571,10 @@ async fn refresh_artists(
             }
         }
     }
-    if !ids.is_empty() {
+    // The folders are kept by the cover client's refreshes: without
+    // one (a client that couldn't be set up, tests) none are written and
+    // none removed.
+    if !ids.is_empty() && covers.is_some() {
         music_covers::remove_gone_covers(pool, &crate::media_cover::root_folder()).await;
     }
     // Every artist named, refreshed or not; all of them for a refresh

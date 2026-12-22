@@ -3,7 +3,9 @@
 use denkeeper_provider::{FieldDefinition, SettingsFailure};
 use serde_json::{Map, Value};
 
-use crate::{custom_list, movie_feed_lists, plex_rss_list, radarr_list, sonarr_list, tmdb_lists};
+use crate::{
+    custom_list, movie_feed_lists, music_lists, plex_rss_list, radarr_list, sonarr_list, tmdb_lists,
+};
 
 /// Upstream's `ImportListType`: how the UI groups lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,8 +15,20 @@ pub enum ListType {
     Trakt,
     Simkl,
     Tmdb,
+    /// Lidarr's.
+    Spotify,
+    /// Lidarr's.
+    LastFm,
     Other,
     Advanced,
+}
+
+/// Whose list: decides the wiki and the `listOrder` numbering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum App {
+    Sonarr,
+    Radarr,
+    Lidarr,
 }
 
 impl ListType {
@@ -27,6 +41,8 @@ impl ListType {
             Self::Trakt => "trakt",
             Self::Simkl => "simkl",
             Self::Tmdb => "tmdb",
+            Self::Spotify => "spotify",
+            Self::LastFm => "lastFm",
             Self::Other => "other",
             Self::Advanced => "advanced",
         }
@@ -41,8 +57,20 @@ impl ListType {
             Self::Trakt => 2,
             Self::Plex => 3,
             Self::Simkl => 4,
-            Self::Other => 5,
+            Self::Other | Self::Spotify | Self::LastFm => 5,
             Self::Advanced => 6,
+        }
+    }
+
+    /// Lidarr's `ListOrder`: its enum's number, in its own order.
+    #[must_use]
+    pub fn music_order(self) -> i32 {
+        match self {
+            Self::Program => 0,
+            Self::Spotify => 1,
+            Self::LastFm => 2,
+            Self::Advanced => 4,
+            Self::Plex | Self::Trakt | Self::Simkl | Self::Tmdb | Self::Other => 3,
         }
     }
 
@@ -55,7 +83,7 @@ impl ListType {
             Self::Trakt => 2,
             Self::Simkl => 3,
             Self::Tmdb => 4,
-            Self::Other => 5,
+            Self::Other | Self::Spotify | Self::LastFm => 5,
             Self::Advanced => 6,
         }
     }
@@ -73,8 +101,7 @@ pub struct Implementation {
     pub min_refresh_minutes: i64,
     fields: fn() -> Vec<FieldDefinition>,
     validate: fn(&Map<String, Value>) -> Vec<SettingsFailure>,
-    /// A movie list (Radarr's; D160).
-    radarr: bool,
+    app: App,
 }
 
 impl Implementation {
@@ -94,18 +121,23 @@ impl Implementation {
     pub fn info_link(&self) -> String {
         format!(
             "https://wiki.servarr.com/{}/supported#{}",
-            if self.radarr { "radarr" } else { "sonarr" },
+            match self.app {
+                App::Sonarr => "sonarr",
+                App::Radarr => "radarr",
+                App::Lidarr => "lidarr",
+            },
             self.implementation.to_lowercase()
         )
     }
 
-    /// The `listOrder` the API gives: Sonarr's or Radarr's numbering.
+    /// The `listOrder` the API gives: Sonarr's, Radarr's or Lidarr's
+    /// numbering.
     #[must_use]
     pub fn list_order(&self) -> i32 {
-        if self.radarr {
-            self.list_type.movie_order()
-        } else {
-            self.list_type.order()
+        match self.app {
+            App::Sonarr => self.list_type.order(),
+            App::Radarr => self.list_type.movie_order(),
+            App::Lidarr => self.list_type.music_order(),
         }
     }
 }
@@ -119,7 +151,7 @@ const IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 6 * 60,
         fields: custom_list::fields,
         validate: custom_list::validate,
-        radarr: false,
+        app: App::Sonarr,
     },
     Implementation {
         implementation: "PlexRssImport",
@@ -129,7 +161,7 @@ const IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 6 * 60,
         fields: plex_rss_list::fields,
         validate: plex_rss_list::validate,
-        radarr: false,
+        app: App::Sonarr,
     },
     Implementation {
         implementation: "SonarrImport",
@@ -139,7 +171,7 @@ const IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 5,
         fields: sonarr_list::fields,
         validate: sonarr_list::validate,
-        radarr: false,
+        app: App::Sonarr,
     },
 ];
 
@@ -152,7 +184,7 @@ const MOVIE_IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 12 * 60,
         fields: movie_feed_lists::custom_fields,
         validate: movie_feed_lists::validate_custom,
-        radarr: true,
+        app: App::Radarr,
     },
     Implementation {
         implementation: "PlexRssImport",
@@ -162,7 +194,7 @@ const MOVIE_IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 6 * 60,
         fields: movie_feed_lists::plex_rss_fields,
         validate: movie_feed_lists::validate_plex,
-        radarr: true,
+        app: App::Radarr,
     },
     Implementation {
         implementation: "RadarrImport",
@@ -172,7 +204,7 @@ const MOVIE_IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 15,
         fields: radarr_list::fields,
         validate: radarr_list::validate,
-        radarr: true,
+        app: App::Radarr,
     },
     Implementation {
         implementation: "RSSImport",
@@ -182,7 +214,7 @@ const MOVIE_IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 12 * 60,
         fields: movie_feed_lists::rss_fields,
         validate: movie_feed_lists::validate_link,
-        radarr: true,
+        app: App::Radarr,
     },
     Implementation {
         implementation: "StevenLuImport",
@@ -192,7 +224,7 @@ const MOVIE_IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 24 * 60,
         fields: movie_feed_lists::stevenlu_fields,
         validate: movie_feed_lists::validate_link,
-        radarr: true,
+        app: App::Radarr,
     },
     Implementation {
         implementation: "TMDbCompanyImport",
@@ -202,7 +234,7 @@ const MOVIE_IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 12 * 60,
         fields: tmdb_lists::company_fields,
         validate: tmdb_lists::validate_company,
-        radarr: true,
+        app: App::Radarr,
     },
     Implementation {
         implementation: "TMDbKeywordImport",
@@ -212,7 +244,7 @@ const MOVIE_IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 12 * 60,
         fields: tmdb_lists::keyword_fields,
         validate: tmdb_lists::validate_keyword,
-        radarr: true,
+        app: App::Radarr,
     },
     Implementation {
         implementation: "TMDbListImport",
@@ -222,7 +254,7 @@ const MOVIE_IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 12 * 60,
         fields: tmdb_lists::list_fields,
         validate: tmdb_lists::validate_list,
-        radarr: true,
+        app: App::Radarr,
     },
     Implementation {
         implementation: "TMDbPersonImport",
@@ -232,7 +264,7 @@ const MOVIE_IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 12 * 60,
         fields: tmdb_lists::person_fields,
         validate: tmdb_lists::validate_person,
-        radarr: true,
+        app: App::Radarr,
     },
     Implementation {
         implementation: "TMDbPopularImport",
@@ -242,9 +274,88 @@ const MOVIE_IMPLEMENTATIONS: &[Implementation] = &[
         min_refresh_minutes: 12 * 60,
         fields: tmdb_lists::popular_fields,
         validate: tmdb_lists::validate_popular,
-        radarr: true,
+        app: App::Radarr,
     },
 ];
+
+/// Lidarr's lists this build has, by class name (D177): not Lidarr
+/// Lists or Spotify, which need Lidarr's own servers.
+const MUSIC_IMPLEMENTATIONS: &[Implementation] = &[
+    Implementation {
+        implementation: "CustomImport",
+        implementation_name: "Custom List",
+        config_contract: "CustomSettings",
+        list_type: ListType::Advanced,
+        min_refresh_minutes: 6 * 60,
+        fields: music_lists::custom_fields,
+        validate: music_lists::validate_custom,
+        app: App::Lidarr,
+    },
+    Implementation {
+        implementation: "HeadphonesImport",
+        implementation_name: "Headphones",
+        config_contract: "HeadphonesImportSettings",
+        list_type: ListType::Other,
+        min_refresh_minutes: 60,
+        fields: music_lists::headphones_fields,
+        validate: music_lists::validate_headphones,
+        app: App::Lidarr,
+    },
+    Implementation {
+        implementation: "LastFmTag",
+        implementation_name: "Last.fm Tag",
+        config_contract: "LastFmTagSettings",
+        list_type: ListType::LastFm,
+        min_refresh_minutes: 12 * 60,
+        fields: music_lists::last_fm_tag_fields,
+        validate: music_lists::validate_last_fm_tag,
+        app: App::Lidarr,
+    },
+    Implementation {
+        implementation: "LastFmUser",
+        implementation_name: "Last.fm User",
+        config_contract: "LastFmUserSettings",
+        list_type: ListType::LastFm,
+        min_refresh_minutes: 12 * 60,
+        fields: music_lists::last_fm_user_fields,
+        validate: music_lists::validate_last_fm_user,
+        app: App::Lidarr,
+    },
+    Implementation {
+        implementation: "LidarrImport",
+        implementation_name: "Lidarr",
+        config_contract: "LidarrSettings",
+        list_type: ListType::Program,
+        min_refresh_minutes: 15,
+        fields: music_lists::lidarr_fields,
+        validate: music_lists::validate_lidarr,
+        app: App::Lidarr,
+    },
+    Implementation {
+        implementation: "MusicBrainzSeries",
+        implementation_name: "MusicBrainz Series",
+        config_contract: "MusicBrainzSeriesSettings",
+        list_type: ListType::Other,
+        min_refresh_minutes: 12 * 60,
+        fields: music_lists::musicbrainz_series_fields,
+        validate: music_lists::validate_musicbrainz_series,
+        app: App::Lidarr,
+    },
+];
+
+/// Lidarr's lists this build has, by class name (D177).
+#[must_use]
+pub fn music_implementations() -> &'static [Implementation] {
+    MUSIC_IMPLEMENTATIONS
+}
+
+/// The music list implementation named `name`, in any letter case.
+#[must_use]
+pub fn find_music_implementation(name: &str) -> Option<&'static Implementation> {
+    MUSIC_IMPLEMENTATIONS
+        .iter()
+        .find(|implementation| implementation.implementation.eq_ignore_ascii_case(name))
+}
 
 /// Radarr's movie lists this build has, by name as its schema sorts
 /// them (D160).

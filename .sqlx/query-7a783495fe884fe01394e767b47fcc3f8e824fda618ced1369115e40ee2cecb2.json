@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE music_import_lists\n        SET name = $2, implementation = $3, config_contract = $4, settings = $5,\n            enable_automatic_add = $6, should_monitor = $7, should_monitor_existing = $8,\n            should_search = $9, root_folder_path = $10, monitor_new_items = $11,\n            quality_profile_id = $12, metadata_profile_id = $13\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Bool",
+        "Text",
+        "Bool",
+        "Bool",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7a783495fe884fe01394e767b47fcc3f8e824fda618ced1369115e40ee2cecb2"
+}

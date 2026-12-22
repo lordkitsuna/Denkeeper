@@ -15,6 +15,7 @@ use crate::api::metadata_provider::{
     MetadataConsumers, MovieMetadataConsumers, MusicMetadataConsumers,
 };
 use crate::api::movie_import_list_provider::MovieImportLists;
+use crate::api::music_import_list_provider::MusicImportLists;
 use crate::api::provider_routes::ProviderKind;
 use crate::api::{
     album_routes, album_studio_routes, api_info, api_key, artist_editor_routes, artist_routes,
@@ -484,6 +485,7 @@ fn radarr_router() -> Router<ApiState> {
         .merge(provider_router::<MovieIndexers>("/api/v3/indexer"))
         .merge(provider_router::<MovieConnections>("/api/v3/notification"))
         .merge(provider_router::<MovieImportLists>("/api/v3/importlist"))
+        .merge(provider_router::<MusicImportLists>("/api/v1/importlist"))
         .merge(provider_router::<MovieMetadataConsumers>(
             "/api/v3/metadata",
         ))

@@ -67,6 +67,7 @@ mod movie_title_routes;
 mod music_calendar_routes;
 mod music_exclusion_routes;
 mod music_history_routes;
+pub(crate) mod music_import_list_provider;
 mod music_manual_import_routes;
 mod music_naming_routes;
 mod music_parse_routes;
