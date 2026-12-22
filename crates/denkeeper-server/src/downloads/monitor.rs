@@ -21,6 +21,11 @@ use crate::downloads::tracked_state::{Known, evaluate};
 /// rows (upstream: "TODO: Stop tracking items for the offline client") and
 /// records the error; the command still succeeds, as upstream's.
 pub async fn refresh_monitored_downloads(pool: &PgPool) -> HandlerResult {
+    // One poll at a time: `RefreshMonitoredDownloads` and the deprecated
+    // `CheckForFinishedDownload` are separate commands, and two polls
+    // importing the same finished download would place it twice.
+    static POLLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _polling = POLLING.lock().await;
     let clients = downloads::download_clients(pool, denkeeper_profiles::Library::Series)
         .await
         .map_err(database)?;

@@ -5470,3 +5470,13 @@ security. Each fix is its own commit; what each settles:
   same worker (after the database was away longer than a lease) can't
   run twice with both runs believed; a run whose heartbeats have failed
   for a whole lease stops.
+- **One download poll at a time:** `RefreshMonitoredDownloads` and the
+  deprecated `CheckForFinishedDownload` are separate commands, so both
+  could poll at once and import one finished download twice; the poll
+  now takes a process-wide lock.
+- **Upgrades of the same name:** a replaced file the new one would be
+  named as goes to the recycle bin before the new one moves in (as
+  upstream recycles every replaced file first; the movies' import did
+  already); it used to be overwritten. A music file replaced from
+  outside the artists' root goes to the bin under its folder's name,
+  not its whole path (which made the join leave the bin).
