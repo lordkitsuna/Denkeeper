@@ -21,13 +21,13 @@ pub use movie_metadata::{
     refresh_movie, sort_title as movie_sort_title,
 };
 pub use music_metadata::{
-    AlbumFilter, AlbumHit, ArtistDetails, ArtistTerm, MusicAlbum, MusicArtist, MusicMedium,
-    MusicRelease, MusicTrack, SearchHit, SeriesAlbum, artist_details, map_album, map_artist,
-    map_release, parse_artist_term, partial_date, search_albums, search_albums_by, search_all,
-    search_artists, series_albums,
+    AlbumDetails, AlbumFilter, AlbumHit, ArtistDetails, ArtistTerm, MusicAlbum, MusicArtist,
+    MusicMedium, MusicRelease, MusicTrack, SearchHit, SeriesAlbum, album_details, artist_details,
+    map_album, map_artist, map_release, parse_artist_term, partial_date, search_albums,
+    search_albums_by, search_all, search_artists, series_albums,
 };
 pub use music_refresh::{
-    ArtistRefreshError, ArtistRefreshReport, metadata_input, refresh_artist,
-    should_monitor_new_album,
+    AddedAlbum, AlbumRefreshOutcome, ArtistRefreshError, ArtistRefreshReport, metadata_input,
+    refresh_album, refresh_artist, should_monitor_new_album,
 };
 pub use refresh::{RefreshError, RefreshReport, metadata_from_details, refresh_series};

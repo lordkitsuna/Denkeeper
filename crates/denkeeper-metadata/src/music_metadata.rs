@@ -381,6 +381,56 @@ pub async fn artist_details(
     })
 }
 
+/// An album as Lidarr's `GetAlbumInfo` gives it: the release group's
+/// first credited artist, the album with all its releases, and the
+/// track artists other than that one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlbumDetails {
+    pub artist: MusicArtist,
+    pub album: MusicAlbum,
+    pub credited: Vec<MusicArtist>,
+}
+
+/// One release group with its releases page by page (Lidarr's
+/// `GetAlbumInfo`), unfiltered: an album added by hand or kept for its
+/// files is whatever its metadata profile says.
+///
+/// # Errors
+/// Any request's failure; a release group without credits is
+/// `NotFound`, as it has no artist.
+pub async fn album_details(
+    client: &MusicBrainzClient,
+    mbid: &str,
+) -> Result<AlbumDetails, MusicBrainzError> {
+    let group = client.release_group(mbid).await?;
+    let Some(credit) = group.artist_credit.first() else {
+        return Err(MusicBrainzError::NotFound(format!(
+            "/release-group/{mbid} artist"
+        )));
+    };
+    let artist = map_artist(&credit.artist);
+    let mut releases = Vec::new();
+    let mut credited: Vec<MusicArtist> = Vec::new();
+    let mut offset = 0;
+    loop {
+        let page = client.releases(&group.id, offset).await?;
+        let got = u32::try_from(page.releases.len()).unwrap_or(u32::MAX);
+        for release in &page.releases {
+            note_credits(release, &artist.foreign_artist_id, &mut credited);
+            releases.extend(map_release(release, &artist.foreign_artist_id));
+        }
+        offset += got;
+        if got == 0 || offset >= page.release_count {
+            break;
+        }
+    }
+    Ok(AlbumDetails {
+        album: map_album(&group, releases),
+        artist,
+        credited,
+    })
+}
+
 /// Whether the artist is a group's first credited artist (or the group
 /// has no credits): an album belongs to one artist, its first credited
 /// one, so a collaboration is listed once, under that artist.

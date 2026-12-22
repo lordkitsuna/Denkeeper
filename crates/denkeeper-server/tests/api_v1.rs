@@ -1609,6 +1609,99 @@ async fn artists_are_looked_up_added_refreshed_edited_and_deleted(pool: PgPool) 
             .unwrap();
     assert_eq!(searches, 0, "searchForMissingAlbums = false");
 
+    // A later refresh (Lidarr's `AlbumRefreshedService`): an album
+    // flagged on add is searched, and, the add being done, a monitored
+    // album the refresh adds that came out lately.
+    sqlx::query("UPDATE albums SET search_on_add = true WHERE foreign_album_id = 'a1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE artists SET monitor_new_items = 'all'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let recent = (chrono::Utc::now() - chrono::Duration::days(10))
+        .date_naive()
+        .to_string();
+    fake.serve(
+        &format!("/release-group?artist={ARTIST}&inc=artist-credits&limit=100&offset=0"),
+        json!({"release-group-count": 3, "release-groups": [
+            {"id": "a1", "title": "First", "primary-type": "Album", "first-release-date": "2001"},
+            {"id": "a3", "title": "Second", "primary-type": "Album", "first-release-date": "2005-06"},
+            {"id": "a4", "title": "Third", "primary-type": "Album", "first-release-date": recent}
+        ]}),
+    );
+    fake.serve(
+        "/release?inc=media+recordings+artist-credits+labels&limit=100&offset=0&release-group=a4",
+        json!({"release-count": 1, "releases": [{"id": "b4", "title": "Release",
+               "status": "Official", "media": [{"position": 1, "format": "CD", "tracks": [
+                   {"id": "b4-t1", "number": "1", "title": "One", "position": 1,
+                    "length": 1000, "recording": {"id": "b4-r1"}}]}]}]}),
+    );
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command("RefreshArtist", json!({"artistIds": [id]})))
+        .await
+        .unwrap();
+    let album_id = |foreign: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i32>("SELECT id FROM albums WHERE foreign_album_id = $1")
+                .bind(foreign)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let (a1, a4) = (album_id("a1").await, album_id("a4").await);
+    let searched: Vec<Value> =
+        sqlx::query_scalar("SELECT body FROM commands WHERE name = 'AlbumSearch'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(searched, [json!({"albumIds": [a1, a4]})]);
+    let flagged: i64 = sqlx::query_scalar("SELECT count(*) FROM albums WHERE search_on_add")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(flagged, 0, "the flag is cleared");
+
+    // Lidarr's `RefreshAlbum`: one album, and for a new one its artist's
+    // folder scanned.
+    fake.serve(
+        "/release-group/a1?inc=artist-credits",
+        json!({"id": "a1", "title": "First (Remastered)", "primary-type": "Album",
+               "first-release-date": "2001",
+               "artist-credit": [{"artist": {"id": ARTIST, "name": "Made Up Band"}}]}),
+    );
+    registry
+        .get("RefreshAlbum")
+        .unwrap()
+        .start(command(
+            "RefreshAlbum",
+            json!({"albumId": a1, "isNewAlbum": true}),
+        ))
+        .await
+        .unwrap();
+    let title: String = sqlx::query_scalar("SELECT title FROM albums WHERE id = $1")
+        .bind(a1)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(title, "First (Remastered)");
+    let rescan: Value = sqlx::query_scalar(
+        "SELECT body FROM commands WHERE name = 'RescanFolders' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rescan,
+        json!({"folders": [got.body["path"]], "filter": "matched",
+               "addNewArtists": false, "artistIds": null})
+    );
+
     let listed = send(&app, "GET", &format!("/api/v1/artist?mbId={ARTIST}"), None).await;
     spec.check("get", "/api/v1/artist", listed.status, &listed.body);
     assert_eq!(listed.body.as_array().unwrap().len(), 1);

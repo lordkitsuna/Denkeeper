@@ -335,16 +335,108 @@ pub async fn stored_albums(
     .await
 }
 
-/// Removes an artist's albums MusicBrainz no longer lists for it (with
-/// their releases and tracks; Lidarr keeps only those with files or
-/// added by hand, which come later).
+/// Of an artist's stored albums not in `listed`, the MusicBrainz ids of
+/// those a refresh keeps (Lidarr's `RefreshAlbumService.ShouldDelete`
+/// false): added by hand or with track files.
+pub async fn kept_albums(
+    pool: &PgPool,
+    artist_metadata_id: i32,
+    listed: &[String],
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        SELECT al.foreign_album_id FROM albums al
+        WHERE al.artist_metadata_id = $1 AND NOT (al.foreign_album_id = ANY($2))
+          AND (al.add_type = 'manual'
+               OR EXISTS (SELECT 1 FROM track_files tf WHERE tf.album_id = al.id))
+        ORDER BY al.id
+        "#,
+        artist_metadata_id,
+        listed
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// An album as `RefreshAlbum` reads it: its ids, its artist's, and
+/// whether a refresh not finding it deletes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumForRefresh {
+    pub id: i32,
+    pub foreign_album_id: String,
+    pub artist_metadata_id: i32,
+    pub foreign_artist_id: String,
+    /// The library artist, if the album's is one.
+    pub artist_id: Option<i32>,
+    pub artist_path: Option<String>,
+    /// Neither added by hand nor with track files.
+    pub deletable: bool,
+}
+
+pub async fn album_for_refresh(
+    pool: &PgPool,
+    album_id: i32,
+) -> Result<Option<AlbumForRefresh>, sqlx::Error> {
+    sqlx::query_as!(
+        AlbumForRefresh,
+        r#"
+        SELECT al.id, al.foreign_album_id, al.artist_metadata_id, m.foreign_artist_id,
+               a.id AS "artist_id?", a.path AS "artist_path?",
+               (al.add_type = 'automatic'
+                AND NOT EXISTS (SELECT 1 FROM track_files tf WHERE tf.album_id = al.id))
+                   AS "deletable!"
+        FROM albums al
+        JOIN artist_metadata m ON m.id = al.artist_metadata_id
+        LEFT JOIN artists a ON a.artist_metadata_id = al.artist_metadata_id
+        WHERE al.id = $1
+        "#,
+        album_id
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// Deletes one album, with its releases and tracks.
+pub async fn delete_album_row(pool: &PgPool, album_id: i32) -> Result<(), sqlx::Error> {
+    sqlx::query!("DELETE FROM albums WHERE id = $1", album_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// An artist's albums flagged to be searched once added, the flags
+/// cleared (Lidarr's `AlbumRefreshedService.Search` and `SetAddOptions`).
+pub async fn take_albums_to_search(
+    pool: &PgPool,
+    artist_metadata_id: i32,
+) -> Result<Vec<i32>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        UPDATE albums SET search_on_add = false
+        WHERE artist_metadata_id = $1 AND search_on_add
+        RETURNING id
+        "#,
+        artist_metadata_id
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Removes an artist's albums MusicBrainz no longer lists for it, with
+/// their releases and tracks, but for those added by hand or with track
+/// files (Lidarr's `ShouldDelete`).
 pub async fn delete_albums_except(
     connection: &mut PgConnection,
     artist_metadata_id: i32,
     keep: &[String],
 ) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query!(
-        "DELETE FROM albums WHERE artist_metadata_id = $1 AND NOT (foreign_album_id = ANY($2))",
+        r#"
+        DELETE FROM albums al
+        WHERE al.artist_metadata_id = $1 AND NOT (al.foreign_album_id = ANY($2))
+          AND al.add_type = 'automatic'
+          AND NOT EXISTS (SELECT 1 FROM track_files tf WHERE tf.album_id = al.id)
+        "#,
         artist_metadata_id,
         keep
     )

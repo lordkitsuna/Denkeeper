@@ -125,7 +125,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `RefreshMonitoredDownloads`, `RssSync` (every library, D140, D177), the
     search commands (the movies' too),
     `ClearBlocklist`, `RescanSeries`, `ArchiveLogFiles`, `ArchiveHistory`,
-    `ImportSonarr`, `ImportRadarr` (D176), `RefreshArtist` (D177,
+    `ImportSonarr`, `ImportRadarr` (D176), `RefreshArtist` and `RefreshAlbum` (D177,
     registered by `music_artists.rs`), `AlbumSearch`, `MissingAlbumSearch`,
     `CutoffUnmetAlbumSearch` and `ArtistSearch` (D177), `CheckHealth`, `ImportListSync`, `MoveSeries`,
     `RenameFiles` and `ManualImport` (every library; D151, D177),
@@ -507,7 +507,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `mb_models.rs` (its JSON); `src/music_metadata.rs`: artists with
     their wanted albums, releases and tracks, and artist search, as
     Lidarr's `SkyHookProxy` maps them; `src/music_refresh.rs`:
-    `refresh_artist` (Lidarr's refresh services, one transaction);
+    `refresh_artist` (Lidarr's refresh services, one transaction; albums
+    added by hand or with files kept) and `refresh_album`;
     `src/cover_art.rs`: the Cover Art Archive's album covers and
     fanart.tv's artist images (with the user's key).
   - `src/xem/`: TheXEM client, `scene_entries` (upstream's mapping and

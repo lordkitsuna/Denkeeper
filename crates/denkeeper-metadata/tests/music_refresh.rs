@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use denkeeper_db::music::{self, ArtistMetadataInput, NewArtist};
 use denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient;
-use denkeeper_metadata::refresh_artist;
+use denkeeper_metadata::{AlbumRefreshOutcome, refresh_album, refresh_artist};
 use fake::FakeMusicBrainz;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -225,4 +225,109 @@ async fn a_failed_fetch_writes_nothing(pool: PgPool) {
     let error = refresh_artist(&pool, &client, artist).await.unwrap_err();
     assert!(error.to_string().contains("/release"), "{error}");
     assert!(albums(&pool).await.is_empty());
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn albums_added_by_hand_or_with_files_stay(pool: PgPool) {
+    let fake = FakeMusicBrainz::start().await;
+    let client = MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap();
+    let artist = add(&pool).await;
+    let one = |release_id: &str, track_id: &str| json!({"release-count": 1, "releases": [release(release_id, vec![track(track_id, 1, ARTIST)])]});
+    serve(
+        &fake,
+        "Made Up Band",
+        &[("a1", "2001"), ("a2", "2005"), ("a3", "2007")],
+        &[
+            ("a1", one("b1", "c1")),
+            ("a2", one("b2", "c2")),
+            ("a3", one("b3", "c3")),
+        ],
+    );
+    refresh_artist(&pool, &client, artist).await.unwrap();
+    // a1 was added by hand, a2 has a file; MusicBrainz now lists a3
+    // alone, still has a1 (renamed, another release) and no longer a2.
+    sqlx::query("UPDATE albums SET add_type = 'manual' WHERE foreign_album_id = 'a1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO track_files (album_id, path, size, modified, quality_id)
+         SELECT id, '/music/Made Up Band/01.flac', 1, now(),
+                (SELECT min(quality) FROM music_quality_definitions)
+         FROM albums WHERE foreign_album_id = 'a2'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    serve(&fake, "Made Up Band", &[("a3", "2007")], &[]);
+    fake.serve(
+        "/release-group/a1?inc=artist-credits",
+        json!({"id": "a1", "title": "Renamed", "primary-type": "Album",
+               "first-release-date": "2001",
+               "artist-credit": [{"artist": {"id": ARTIST, "name": "Made Up Band"}}]}),
+    );
+    fake.serve(
+        &format!("/release?{RELEASES}&release-group=a1"),
+        one("b9", "c9"),
+    );
+    let report = refresh_artist(&pool, &client, artist).await.unwrap();
+    assert_eq!((report.albums_added, report.albums_removed), (0, 0));
+    let ids: Vec<String> = albums(&pool).await.into_iter().map(|(id, _)| id).collect();
+    assert_eq!(ids, ["a1", "a2", "a3"]);
+    let title: String =
+        sqlx::query_scalar("SELECT title FROM albums WHERE foreign_album_id = 'a1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(title, "Renamed");
+    let releases: Vec<String> = sqlx::query_scalar(
+        "SELECT r.foreign_release_id FROM album_releases r JOIN albums al ON al.id = r.album_id
+         WHERE al.foreign_album_id = 'a1' ORDER BY 1",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(releases.contains(&"b9".to_owned()), "{releases:?}");
+
+    // `RefreshAlbum`: a3, neither added by hand nor with files, is gone
+    // from MusicBrainz now and deleted; a2 is kept; a1 is updated.
+    fake.serve(
+        "/release-group/a1?inc=artist-credits",
+        json!({"id": "a1", "title": "Renamed Again",
+               "primary-type": "Album", "first-release-date": "2001",
+               "artist-credit": [{"artist": {"id": ARTIST, "name": "Made Up Band"}}]}),
+    );
+    let id_of = |foreign: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i32>("SELECT id FROM albums WHERE foreign_album_id = $1")
+                .bind(foreign)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let (a1, a2, a3) = (id_of("a1").await, id_of("a2").await, id_of("a3").await);
+    assert_eq!(
+        refresh_album(&pool, &client, a3).await.unwrap(),
+        AlbumRefreshOutcome::Deleted
+    );
+    assert_eq!(
+        refresh_album(&pool, &client, a2).await.unwrap(),
+        AlbumRefreshOutcome::Kept
+    );
+    assert_eq!(
+        refresh_album(&pool, &client, a1).await.unwrap(),
+        AlbumRefreshOutcome::Updated
+    );
+    let ids: Vec<String> = albums(&pool).await.into_iter().map(|(id, _)| id).collect();
+    assert_eq!(ids, ["a1", "a2"]);
+    let title: String = sqlx::query_scalar("SELECT title FROM albums WHERE id = $1")
+        .bind(a1)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(title, "Renamed Again");
+    let missing = refresh_album(&pool, &client, 999).await.unwrap_err();
+    assert_eq!(missing.to_string(), "Album with ID 999 does not exist");
 }

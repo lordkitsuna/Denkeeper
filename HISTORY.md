@@ -2995,3 +2995,13 @@ D177. `api/music_release_push.rs`: Lidarr's `ReleasePushController`
 names, the push lock) over the music decisions and `process_music_decisions`
 with `ReleasePush`. Tests: api_v1 `album_and_artist_releases_are_searched_and_decided_as_lidarrs`
 (the push part), unit `lidarrs_protocol_names_are_read`.
+
+## 2026-12-22: 19i10a, albums kept by refreshes, RefreshAlbum
+D177. Migration 98 (`albums.add_type`, `search_on_add`); `album_details`
+(Lidarr's `GetAlbumInfo`); `refresh_artist` keeps and refreshes albums
+added by hand or with files, reports the albums it adds; `refresh_album`;
+`RefreshAlbum` and `search_after_refresh` in `music_artists.rs`; db
+`kept_albums`, `album_for_refresh`, `delete_album_row`,
+`take_albums_to_search`. Tests: metadata `albums_added_by_hand_or_with_files_stay`;
+api_v1 `artists_are_looked_up_added_refreshed_edited_and_deleted` (the
+later refresh and `RefreshAlbum`).

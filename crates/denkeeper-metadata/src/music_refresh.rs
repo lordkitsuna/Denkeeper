@@ -2,9 +2,11 @@
 //! Lidarr's `RefreshArtistService`, `RefreshAlbumService` and
 //! `RefreshAlbumReleaseService` do it: everything is fetched first, then
 //! written in one transaction. Albums MusicBrainz no longer lists for
-//! the artist go; new ones are monitored by the artist's "monitor new
-//! items" rule (`MonitorNewAlbumService`); stored albums and releases
-//! keep their monitoring. Ported from Lidarr (GPLv3, Copyright Team
+//! the artist go, but for those added by hand or with track files, which
+//! are refreshed one by one (as `RefreshAlbum` refreshes one); new ones
+//! are monitored by the artist's "monitor new items" rule
+//! (`MonitorNewAlbumService`); stored albums and releases keep their
+//! monitoring. Ported from Lidarr (GPLv3, Copyright Team
 //! Lidarr).
 
 use chrono::{NaiveDate, Utc};
@@ -18,7 +20,9 @@ use denkeeper_profiles::music_profiles::{
 };
 use serde_json::json;
 
-use crate::music_metadata::{AlbumFilter, MusicAlbum, MusicArtist, artist_details};
+use crate::music_metadata::{
+    AlbumDetails, AlbumFilter, MusicAlbum, MusicArtist, album_details, artist_details,
+};
 use crate::musicbrainz::mb_client::{MusicBrainzClient, MusicBrainzError};
 
 #[derive(Debug, thiserror::Error)]
@@ -27,14 +31,25 @@ pub enum ArtistRefreshError {
     MissingArtist(i32),
     #[error("artist {0}'s metadata profile is missing")]
     MissingProfile(i32),
+    #[error("Album with ID {0} does not exist")]
+    MissingAlbum(i32),
     #[error(transparent)]
     MusicBrainz(#[from] MusicBrainzError),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
 
+/// An album a refresh added, as Lidarr's `AlbumInfoRefreshedEvent`
+/// lists it for the search that follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AddedAlbum {
+    pub id: i32,
+    pub release_date: Option<NaiveDate>,
+    pub monitored: bool,
+}
+
 /// What a refresh changed, for the log and the command's message.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ArtistRefreshReport {
     pub albums_added: usize,
     pub albums_updated: usize,
@@ -42,6 +57,7 @@ pub struct ArtistRefreshReport {
     /// MusicBrainz no longer has the artist: it was marked deleted and
     /// nothing else changed.
     pub removed: bool,
+    pub added: Vec<AddedAlbum>,
 }
 
 /// The metadata row's fields from MusicBrainz's artist.
@@ -155,6 +171,36 @@ pub async fn refresh_artist(
     details
         .albums
         .retain(|album| !excluded.contains(&album.foreign_album_id));
+    // Lidarr's `RefreshAlbumService.GetRemoteData` for the albums a
+    // refresh keeps though unlisted: each looked up by itself, one
+    // MusicBrainz no longer has (or has without releases) kept as it is.
+    let remaining: Vec<String> = details
+        .albums
+        .iter()
+        .map(|album| album.foreign_album_id.clone())
+        .collect();
+    for foreign in music::kept_albums(pool, artist.artist_metadata_id, &remaining).await? {
+        match kept_album_details(client, &foreign).await? {
+            Some(found) => {
+                for credited in found.credited {
+                    if credited.foreign_artist_id != details.artist.foreign_artist_id
+                        && !details
+                            .credited
+                            .iter()
+                            .any(|known| known.foreign_artist_id == credited.foreign_artist_id)
+                    {
+                        details.credited.push(credited);
+                    }
+                }
+                details.albums.push(found.album);
+            }
+            None => tracing::error!(
+                artist_id,
+                mbid = %foreign,
+                "Album {foreign} was not found, it may have been removed from Metadata sources."
+            ),
+        }
+    }
 
     let now = Utc::now();
     let mut transaction = pool.begin().await?;
@@ -192,7 +238,7 @@ pub async fn refresh_artist(
         let monitored = is_new
             && should_monitor_new_album(album.release_date, &existing, &artist.monitor_new_items);
         let input = album_input(album, &metadata_ids, artist.artist_metadata_id);
-        music::write_album(
+        let album_id = music::write_album(
             &mut transaction,
             artist.artist_metadata_id,
             &input,
@@ -201,6 +247,11 @@ pub async fn refresh_artist(
         )
         .await?;
         if is_new {
+            report.added.push(AddedAlbum {
+                id: album_id,
+                release_date: album.release_date,
+                monitored,
+            });
             report.albums_added += 1;
         } else {
             report.albums_updated += 1;
@@ -217,6 +268,81 @@ pub async fn refresh_artist(
         "artist refreshed"
     );
     Ok(report)
+}
+
+/// A kept album's details under the id it's stored as (a merged
+/// release group answers with its new id); `None` when MusicBrainz
+/// doesn't have it or has no releases for it.
+async fn kept_album_details(
+    client: &MusicBrainzClient,
+    foreign: &str,
+) -> Result<Option<AlbumDetails>, MusicBrainzError> {
+    match album_details(client, foreign).await {
+        Ok(mut found) if !found.album.releases.is_empty() => {
+            foreign.clone_into(&mut found.album.foreign_album_id);
+            Ok(Some(found))
+        }
+        Ok(_) | Err(MusicBrainzError::NotFound(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// What [`refresh_album`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlbumRefreshOutcome {
+    Updated,
+    /// MusicBrainz doesn't have it (or has no releases for it); kept as
+    /// it was added by hand or has files.
+    Kept,
+    /// Not found, and neither added by hand nor with files.
+    Deleted,
+}
+
+/// Refreshes one album (Lidarr's `RefreshAlbumService.RefreshAlbumInfo`
+/// as `RefreshAlbum` runs it): its releases and tracks, under the artist
+/// it's stored with (Lidarr moves an album MusicBrainz credits to
+/// another artist; here it stays). Its monitoring is kept.
+///
+/// # Errors
+/// A missing album, MusicBrainz's failure (nothing is written) or the
+/// database's.
+pub async fn refresh_album(
+    pool: &PgPool,
+    client: &MusicBrainzClient,
+    album_id: i32,
+) -> Result<AlbumRefreshOutcome, ArtistRefreshError> {
+    let album = music::album_for_refresh(pool, album_id)
+        .await?
+        .ok_or(ArtistRefreshError::MissingAlbum(album_id))?;
+    let Some(found) = kept_album_details(client, &album.foreign_album_id).await? else {
+        if album.deletable {
+            tracing::warn!(album_id, mbid = %album.foreign_album_id, "Album not found in metadata and is being deleted");
+            music::delete_album_row(pool, album_id).await?;
+            return Ok(AlbumRefreshOutcome::Deleted);
+        }
+        tracing::error!(album_id, mbid = %album.foreign_album_id, "Album was not found, it may have been removed from Metadata sources.");
+        return Ok(AlbumRefreshOutcome::Kept);
+    };
+    let mut transaction = pool.begin().await?;
+    let mut metadata_ids = vec![(album.foreign_artist_id.clone(), album.artist_metadata_id)];
+    for credited in &found.credited {
+        if credited.foreign_artist_id != album.foreign_artist_id {
+            let id =
+                music::note_credited_artist(&mut transaction, &metadata_input(credited)).await?;
+            metadata_ids.push((credited.foreign_artist_id.clone(), id));
+        }
+    }
+    let input = album_input(&found.album, &metadata_ids, album.artist_metadata_id);
+    music::write_album(
+        &mut transaction,
+        album.artist_metadata_id,
+        &input,
+        false,
+        Utc::now(),
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(AlbumRefreshOutcome::Updated)
 }
 
 /// An album with its releases and tracks, track artists as metadata ids

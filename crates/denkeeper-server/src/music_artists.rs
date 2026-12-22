@@ -6,14 +6,16 @@
 
 use std::sync::Arc;
 
-use chrono::{NaiveDate, Utc};
+use chrono::{Days, NaiveDate, Utc};
 use denkeeper_db::commands::{self, Command, CommandError, HandlerResult, NewCommand, Registry};
 use denkeeper_db::library;
 use denkeeper_db::music::{self, ArtistView, NewArtist, StoredAlbum};
 use denkeeper_db::sqlx::{self, PgPool};
 use denkeeper_metadata::cover_art::CoverArtClient;
 use denkeeper_metadata::musicbrainz::mb_client::{MusicBrainzClient, MusicBrainzError};
-use denkeeper_metadata::{MusicArtist, map_artist, metadata_input};
+use denkeeper_metadata::{
+    AddedAlbum, AlbumRefreshOutcome, MusicArtist, map_artist, metadata_input,
+};
 use denkeeper_organizer::track_file_name_builder::{self, MusicNamingConfig, NamingArtist};
 use denkeeper_parser::music_title::{clean_artist_name, normalize_artist_title};
 use serde::Deserialize;
@@ -542,19 +544,30 @@ async fn refresh_artists(
     // doesn't tell a changed album from an unchanged one).
     let mut updated = false;
     for id in &ids {
-        match denkeeper_metadata::refresh_artist(pool, client, *id).await {
+        let added = match denkeeper_metadata::refresh_artist(pool, client, *id).await {
             Ok(report) if report.removed => continue,
-            Ok(report) => updated |= report.albums_added > 0 || report.albums_removed > 0,
+            Ok(report) => {
+                updated |= report.albums_added > 0 || report.albums_removed > 0;
+                report.added
+            }
             Err(error) => {
                 tracing::warn!(artist_id = id, %error, "artist refresh failed");
                 failures.push(format!("artist {id}: {error}"));
                 continue;
             }
-        }
+        };
         let refreshed = music::artist_views(pool, Some(*id)).await;
         if let Ok(Some(artist)) = refreshed.map(|mut found| found.pop()) {
+            // Lidarr's `ArtistScannedHandler`: an artist just added has its
+            // add options applied, any other its new albums searched.
+            let past_add = artist.add_options.is_none();
             if let Err(error) = finish_artist_add(pool, &artist).await {
                 tracing::warn!(artist_id = id, %error, "add options not applied");
+            }
+            if let Err(error) =
+                search_after_refresh(pool, &artist, past_add.then_some(added.as_slice())).await
+            {
+                tracing::warn!(artist_id = id, %error, "new albums not searched");
             }
             // Lidarr's `UpdateTags`.
             if let Err(error) =
@@ -605,7 +618,134 @@ async fn refresh_artists(
     }
 }
 
-/// Registers `RefreshArtist`, a long-running command as Lidarr's.
+/// Lidarr's `AlbumRefreshedService.Search`: the artist's albums flagged
+/// to be searched once added (flags cleared) and, given the albums a
+/// refresh added (`AlbumInfoRefreshedEvent`, an artist past its add), the
+/// monitored ones out in the last 180 days or by tomorrow when the
+/// artist is monitored, searched in one `AlbumSearch`.
+async fn search_after_refresh(
+    pool: &PgPool,
+    artist: &ArtistView,
+    added: Option<&[AddedAlbum]>,
+) -> Result<(), sqlx::Error> {
+    let mut ids = music::take_albums_to_search(pool, artist.artist_metadata_id).await?;
+    if let Some(added) = added
+        && artist.monitored
+    {
+        let today = Utc::now().date_naive();
+        let (from, to) = (today - Days::new(180), today + Days::new(1));
+        ids.extend(
+            added
+                .iter()
+                .filter(|album| {
+                    album.monitored
+                        && album
+                            .release_date
+                            .is_some_and(|date| (from..=to).contains(&date))
+                })
+                .map(|album| album.id),
+        );
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    tracing::info!(
+        artist_id = artist.id,
+        albums = ids.len(),
+        "searching for albums added during the refresh"
+    );
+    commands::push(
+        pool,
+        &crate::movie_collections::queued("AlbumSearch", json!({"albumIds": ids})),
+    )
+    .await?;
+    Ok(())
+}
+
+/// `RefreshAlbumCommand`'s arguments, in any letter case.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RefreshAlbumArguments {
+    #[serde(default)]
+    album_id: Option<i32>,
+    /// The album was just added: its artist's folder is scanned.
+    #[serde(default)]
+    is_new_album: bool,
+}
+
+/// Lidarr's `RefreshAlbumService.Execute`: one album refreshed (nothing
+/// without an id), its artist's flagged albums searched, and a new
+/// album's artist folder scanned for matched files. Lidarr searches
+/// after that scan; here after the refresh, as artists' adds are
+/// finished (D177).
+async fn refresh_one_album(
+    pool: &PgPool,
+    client: Option<&MusicBrainzClient>,
+    covers: Option<&CoverArtClient>,
+    command: &Command,
+) -> HandlerResult {
+    let Some(client) = client else {
+        return Err(CommandError::new(NO_MUSICBRAINZ.to_owned()));
+    };
+    let arguments =
+        denkeeper_api::case_insensitive::from_value::<RefreshAlbumArguments>(command.body.clone())
+            .map_err(|error| {
+                CommandError::new(format!("Invalid RefreshAlbum arguments: {error}"))
+            })?;
+    let Some(album_id) = arguments.album_id else {
+        return Ok(None);
+    };
+    let outcome = denkeeper_metadata::refresh_album(pool, client, album_id)
+        .await
+        .map_err(|error| {
+            CommandError::new(format!("Refresh failed for album {album_id}: {error}"))
+        })?;
+    if outcome == AlbumRefreshOutcome::Deleted {
+        return Ok(None);
+    }
+    let database = |error: sqlx::Error| CommandError::new(format!("Database error: {error}"));
+    let Some(album) = music::album_for_refresh(pool, album_id)
+        .await
+        .map_err(database)?
+    else {
+        return Ok(None);
+    };
+    let Some(artist_id) = album.artist_id else {
+        return Ok(None);
+    };
+    if let Some(artist) = music::artist_views(pool, Some(artist_id))
+        .await
+        .map_err(database)?
+        .pop()
+    {
+        if let Err(error) = search_after_refresh(pool, &artist, None).await {
+            tracing::warn!(album_id, %error, "flagged albums not searched");
+        }
+        if let Some(covers) = covers {
+            let root = crate::media_cover::root_folder();
+            music_covers::ensure_artist_covers(covers, pool, &root, &artist).await;
+        }
+        if arguments.is_new_album {
+            let folders = [artist.path.clone()];
+            let mut connection = pool.acquire().await.map_err(database)?;
+            queue_rescan(
+                &mut connection,
+                Some(&folders),
+                FilterFiles::Matched,
+                false,
+                None,
+            )
+            .await
+            .map_err(database)?;
+        }
+    }
+    Ok(None)
+}
+
+/// Registers `RefreshArtist`, a long-running command as Lidarr's, and
+/// `RefreshAlbum`.
 ///
 /// `covers` fetches artist and album images after each refresh; none
 /// keeps no images.
@@ -619,12 +759,25 @@ pub fn register(
         is_long_running: true,
         ..commands::CommandFlags::default()
     };
+    let (album_pool, album_client, album_covers) = (pool.clone(), client.clone(), covers.clone());
     registry.register("RefreshArtist", flags, move |command| {
         let pool = pool.clone();
         let client = client.clone();
         let covers = covers.clone();
         async move { refresh_artists(&pool, client.as_deref(), covers.as_deref(), &command).await }
     });
+    registry.register(
+        "RefreshAlbum",
+        commands::CommandFlags::default(),
+        move |command| {
+            let pool = album_pool.clone();
+            let client = album_client.clone();
+            let covers = album_covers.clone();
+            async move {
+                refresh_one_album(&pool, client.as_deref(), covers.as_deref(), &command).await
+            }
+        },
+    );
 }
 
 #[cfg(test)]

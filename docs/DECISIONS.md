@@ -5167,4 +5167,22 @@ owner's choices:
   `ToModel` runs before the protocol is resolved, a push saying
   `torrent` keeps its torrent fields. An unknown protocol is a 400
   (Lidarr's `Single` throws a 500).
+- **Albums kept by refreshes (19i10a)**: migration 98 gives albums
+  Lidarr's add options: `add_type` (`automatic`, `manual`) and
+  `search_on_add`. A refresh no longer deletes an unlisted album added
+  by hand or with track files (an album with files was deleted before,
+  its files unmapped): each is looked up by itself (Lidarr's
+  `GetAlbumInfo`, all its releases whatever the profile) and kept as
+  it is when MusicBrainz doesn't have it. `RefreshAlbum` (`albumId`,
+  `isNewAlbum`) refreshes one album the same way, deleting it when not
+  found and neither manual nor with files; a new album's artist folder
+  is scanned for matches. An album MusicBrainz credits to another
+  artist stays under its own (Lidarr moves it, adding that artist), and
+  a merged release group keeps its stored id. After a refresh, Lidarr's
+  `AlbumRefreshedService` searches (one `AlbumSearch`) the albums
+  flagged `search_on_add`, flags cleared, and for an artist past its add
+  and monitored the monitored albums the refresh added that came out in
+  the last 180 days or by tomorrow. Lidarr runs it after the scan that
+  follows; here right after the refresh (as the add options, 19b4b),
+  and for `RefreshAlbum` too.
 
