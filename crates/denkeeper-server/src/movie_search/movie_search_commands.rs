@@ -148,13 +148,17 @@ pub(crate) async fn movies_below_cutoff(
         .iter()
         .map(|profile| movie_profile(profile, &definitions))
         .collect();
-    let files = movies::movie_files(pool, None, None).await?;
+    let mut files = std::collections::HashMap::new();
+    for file in movies::movie_files(pool, None, None).await? {
+        // The first of a movie's, as `find` took.
+        files.entry(file.movie_id).or_insert(file);
+    }
     Ok(movies::movies(pool)
         .await?
         .into_iter()
         .filter(|row| row.monitored == monitored)
         .filter(|row| {
-            let Some(file) = files.iter().find(|file| file.movie_id == row.id) else {
+            let Some(file) = files.get(&row.id) else {
                 return false;
             };
             let Some(profile) = profiles

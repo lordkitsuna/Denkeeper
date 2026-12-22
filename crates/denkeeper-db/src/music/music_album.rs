@@ -121,14 +121,16 @@ pub async fn album_views(
     )
     .fetch_all(pool)
     .await?;
+    // Grouped once: a filter per album was albums × releases.
+    let mut by_album: std::collections::HashMap<i32, Vec<ReleaseView>> =
+        std::collections::HashMap::new();
+    for release in releases {
+        by_album.entry(release.album_id).or_default().push(release);
+    }
     Ok(rows
         .into_iter()
         .map(|row| AlbumView {
-            releases: releases
-                .iter()
-                .filter(|release| release.album_id == row.id)
-                .cloned()
-                .collect(),
+            releases: by_album.remove(&row.id).unwrap_or_default(),
             id: row.id,
             artist_id: row.artist_id,
             foreign_album_id: row.foreign_album_id,

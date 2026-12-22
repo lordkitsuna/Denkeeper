@@ -5497,3 +5497,11 @@ security. Each fix is its own commit; what each settles:
   profile regex terms are compiled once per process
   (`denkeeper-profiles`' `regex_cache`, starting over past 10,000),
   not on every judge, queue, history or file list.
+- **No lists searched per item:** albums' releases, movies'
+  alternative titles, the music scan's known files (by path, and their
+  de-duplication by id), a root folder's mapped paths and the movie
+  cutoff's files are grouped into maps once instead of searched for
+  each item (15,000 albums × 100,000 releases was 1.5e9 comparisons).
+- **Health reads only removed artists** (`removed_artists`), not every
+  artist's statistics; `music_history.track_id` has an index
+  (migration 101), as deleting tracks nulls it.

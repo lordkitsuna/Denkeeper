@@ -156,6 +156,9 @@ pub fn folder_details(root: &str, series_paths: &[String]) -> FolderDetails {
     };
     let mut is_empty = true;
     let mut unmapped = Vec::new();
+    // Cleaned once, not once per folder entry.
+    let known: std::collections::HashSet<String> =
+        series_paths.iter().map(|path| clean_path(path)).collect();
     for entry in entries.flatten() {
         is_empty = false;
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
@@ -165,7 +168,7 @@ pub fn folder_details(root: &str, series_paths: &[String]) -> FolderDetails {
             continue;
         }
         let full = clean_path(&format!("{root}/{name}"));
-        if !series_paths.iter().any(|path| clean_path(path) == full) {
+        if !known.contains(&full) {
             unmapped.push(name);
         }
     }

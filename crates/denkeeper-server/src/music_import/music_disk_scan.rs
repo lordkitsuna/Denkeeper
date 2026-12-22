@@ -76,10 +76,14 @@ pub(crate) fn changed_files(
     known: &[TrackFileRow],
     filter: FilterFiles,
 ) -> Vec<PathBuf> {
+    let known: std::collections::HashMap<&Path, &TrackFileRow> = known
+        .iter()
+        .map(|file| (Path::new(&file.path), file))
+        .collect();
     on_disk
         .iter()
         .filter(|(path, size, modified)| {
-            let Some(file) = known.iter().find(|file| Path::new(&file.path) == path) else {
+            let Some(file) = known.get(path.as_path()) else {
                 return true;
             };
             let unchanged =
@@ -271,11 +275,15 @@ pub async fn scan(
     // no track; the size, date and quality of changed known files are
     // brought up to date.
     let known = known_files(pool, &folders).await?;
+    let known: std::collections::HashMap<&str, &TrackFileRow> = known
+        .iter()
+        .map(|file| (file.path.as_str(), file))
+        .collect();
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
     for decision in unique_by_path(&decisions) {
         let file = &decision.file;
-        match known.iter().find(|known| known.path == file.path) {
+        match known.get(file.path.as_str()).copied() {
             None => {
                 unmapped_record(decision).insert(&mut transaction).await?;
                 outcome.unmapped += 1;
@@ -330,11 +338,12 @@ pub(crate) async fn known_files(
     folders: &[PathBuf],
 ) -> Result<Vec<TrackFileRow>, sqlx::Error> {
     let mut known = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for folder in folders {
         for file in
             music::track_files(pool, &TrackFileSelection::UnderPath(base_path(folder))).await?
         {
-            if !known.iter().any(|seen: &TrackFileRow| seen.id == file.id) {
+            if seen.insert(file.id) {
                 known.push(file);
             }
         }

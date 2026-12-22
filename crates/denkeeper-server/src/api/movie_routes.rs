@@ -311,7 +311,11 @@ pub(crate) async fn resources(
     rows: &[MovieRow],
 ) -> Result<Vec<MovieResource>, ApiError> {
     let ids: Vec<i32> = rows.iter().map(|row| row.id).collect();
-    let titles = movies::alternative_titles(&api.pool, &ids).await?;
+    // Grouped once: `resource` reads only its movie's.
+    let mut titles: std::collections::HashMap<i32, Vec<_>> = std::collections::HashMap::new();
+    for title in movies::alternative_titles(&api.pool, &ids).await? {
+        titles.entry(title.0).or_default().push(title);
+    }
     let roots = library::movie_root_folders(&api.pool).await?;
     let files = movies::movie_files(&api.pool, Some(&ids), None).await?;
     let mut by_movie = std::collections::HashMap::new();
@@ -329,7 +333,10 @@ pub(crate) async fn resources(
     let now = Utc::now();
     let mut shown: Vec<MovieResource> = rows
         .iter()
-        .map(|row| resource(row, &titles, &roots, by_movie.get(&row.id), now))
+        .map(|row| {
+            let own = titles.get(&row.id).map_or(&[][..], Vec::as_slice);
+            resource(row, own, &roots, by_movie.get(&row.id), now)
+        })
         .collect();
     // Radarr's `ConvertToLocalUrls`: the covers kept on disk (D147).
     let url_base = api.url_base.clone();
