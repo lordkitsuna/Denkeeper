@@ -320,8 +320,17 @@ pub(crate) async fn resources(
     let files = movies::movie_files(&api.pool, Some(&ids), None).await?;
     let mut by_movie = std::collections::HashMap::new();
     if !files.is_empty() {
-        let with_files: Vec<i32> = files.iter().map(|file| file.movie_id).collect();
-        let recorded = RecordedMovies::load(api, &with_files).await?;
+        // The rows in hand, not read again (D181).
+        let with_files: std::collections::HashSet<i32> =
+            files.iter().map(|file| file.movie_id).collect();
+        let recorded = RecordedMovies::from_rows(
+            api,
+            rows.iter()
+                .filter(|row| with_files.contains(&row.id))
+                .cloned()
+                .collect(),
+        )
+        .await?;
         for file in files {
             if let Some(movie) = recorded.movie(file.movie_id) {
                 let shown = file_resource(&recorded, movie, &file);

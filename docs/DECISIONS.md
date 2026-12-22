@@ -5721,3 +5721,10 @@ by performance, after D179 and D180. What it found and what changed:
   editor queued it) now refuses a destination that is, holds or sits
   inside another item's folder of any library, or is or holds a root
   folder; the path stays the old one and the command says why.
+- **`/api/v3/movie` reads no movie twice.** Its movie files' formats
+  came from `RecordedMovies::load`, which read each movie with a file
+  again, one query each: about 4,000 round trips for a 5,000-movie
+  library, on every call from Overseerr and the like, and on the Movies
+  page. The list's rows are used as they are (`RecordedMovies::from_rows`),
+  and the other callers (history, blocklist, queue, files) load their
+  movies in one query (`movies_by_ids`).

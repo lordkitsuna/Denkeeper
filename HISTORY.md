@@ -3282,3 +3282,4 @@ D180. The findings D179 left, fixed one commit each.
 - `backup_restore::restore_waits`; `connect_then`'s step takes the pool.
 - `transfer::SetAside` (recycle after the commit, restore on failure) replaces `RecycleFirst` in all three importers.
 - `series_folder::move_refused` before every folder move.
+- `movies::movies_by_ids`; `RecordedMovies::from_rows`.

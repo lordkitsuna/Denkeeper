@@ -42,23 +42,34 @@ pub(crate) struct RecordedMovies {
 }
 
 impl RecordedMovies {
-    /// Loads `ids` (repeats are fine; unknown ones are skipped).
+    /// Loads `ids` (repeats are fine; unknown ones are skipped), in one
+    /// query.
     pub(crate) async fn load(api: &ApiState, ids: &[i32]) -> Result<Self, ApiError> {
         let mut ids = ids.to_vec();
         ids.sort_unstable();
         ids.dedup();
+        let rows = movies::movies_by_ids(&api.pool, &ids).await?;
+        Self::from_rows(api, rows).await
+    }
+
+    /// As [`Self::load`], for rows the caller already has.
+    pub(crate) async fn from_rows(api: &ApiState, rows: Vec<MovieRow>) -> Result<Self, ApiError> {
         let profiles = movies::movie_quality_profiles(&api.pool).await?;
         let definitions = movies::movie_quality_definitions(&api.pool).await?;
-        let mut loaded = HashMap::new();
-        for id in ids {
-            if let Some(row) = movies::movie(&api.pool, id).await? {
-                let profile = profiles
-                    .iter()
-                    .find(|profile| profile.id == row.quality_profile_id)
-                    .map(|profile| movie_profile(profile, &definitions));
-                let facts = movie_facts(&row);
-                loaded.insert(id, (row, facts, profile));
-            }
+        let mut shared: HashMap<i32, Option<QualityProfile>> = HashMap::new();
+        let mut loaded = HashMap::with_capacity(rows.len());
+        for row in rows {
+            let profile = shared
+                .entry(row.quality_profile_id)
+                .or_insert_with(|| {
+                    profiles
+                        .iter()
+                        .find(|profile| profile.id == row.quality_profile_id)
+                        .map(|profile| movie_profile(profile, &definitions))
+                })
+                .clone();
+            let facts = movie_facts(&row);
+            loaded.insert(row.id, (row, facts, profile));
         }
         Ok(Self {
             movies: loaded,

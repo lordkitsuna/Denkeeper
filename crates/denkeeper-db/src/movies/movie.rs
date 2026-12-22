@@ -385,6 +385,14 @@ pub async fn movies_by_file(
     .await
 }
 
+/// The movies of `ids` (unknown ones left out), by id: one query for the
+/// rows of many.
+pub async fn movies_by_ids(pool: &PgPool, ids: &[i32]) -> Result<Vec<MovieRow>, sqlx::Error> {
+    movie_rows!("WHERE m.id = ANY($1) ORDER BY m.id", ids)
+        .fetch_all(pool)
+        .await
+}
+
 pub async fn movie(pool: &PgPool, id: i32) -> Result<Option<MovieRow>, sqlx::Error> {
     movie_rows!("WHERE m.id = $1", id)
         .fetch_optional(pool)
