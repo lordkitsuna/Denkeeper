@@ -5095,4 +5095,23 @@ owner's choices:
   waits for fingerprinting (19k), `ImportListRootFolderCheck` for the
   music's import lists; there are no Gazelle indexers here. The
   `CheckHealth` announcement merges all three libraries' reports.
+- **Lidarr's import list exclusions (19i7a)**: their own table
+  (migration 95), by MusicBrainz id: an artist's under its name, an
+  album's (release group) as `Artist - Album`, as Lidarr's delete
+  handlers name them. `/api/v1/importlistexclusion` checks a GUID
+  (.NET's `Guid.TryParse` formats, written out rather than adding a
+  dependency), not excluded yet, and a name. Deleting an artist (also
+  through the editor) or an album with `addImportListExclusion`
+  excludes it first; an artist's refresh leaves excluded albums out,
+  so a stored one goes as one MusicBrainz stopped listing. Lidarr's
+  exclusion updates when an artist's id changes or artists merge wait
+  for those refresh cases.
+- **Which music import lists (19i7b on)**: Lidarr (another instance),
+  Custom, Headphones, Last.fm User and Tag, MusicBrainz Series.
+  Lidarr Lists (Lidarr's chart service) and Spotify (signed in
+  through Lidarr's servers) need Lidarr's own servers and aren't
+  offered, as the metadata comes from MusicBrainz directly; the
+  MusicBrainz Series list reads MusicBrainz's series, not Lidarr's
+  server. Last.fm takes the user's own API key (Lidarr ships its
+  project's key, which isn't Denkeeper's to use).
 

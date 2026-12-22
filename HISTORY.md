@@ -2941,3 +2941,10 @@ MusicBrainz answers 404 for (`ArtistRefreshReport::removed`),
 `health_routes::list_music`, `CheckHealth` merging the three reports.
 Tests: unit `the_music_report_has_lidarrs_checks`, api_v1
 `music_health_is_lidarrs`.
+
+## 2026-12-22: 19i7a, Lidarr's import list exclusions
+D177. Migration 95 `music_import_list_exclusions`,
+`db/music/music_exclusion.rs`, `api/music_exclusion_routes.rs`,
+`remove_artist(.., exclude)`, the album delete's exclusion,
+`refresh_artist` leaving excluded albums out. Tests: api_v1
+`music_exclusions_are_lidarrs`, unit `guids_are_read_as_dotnet_reads_them`.

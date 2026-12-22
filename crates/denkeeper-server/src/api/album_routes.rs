@@ -438,7 +438,9 @@ pub async fn monitor(
 /// `DELETE /api/v1/album/{id}`: 200; 404 for an unknown album, as
 /// upstream's `GetAlbum`. With `deleteFiles` its track files go to the
 /// recycle bin (Lidarr's `AlbumDeletedEvent` handlers), else they stay as
-/// unmapped files; `addImportListExclusion` comes with the music lists.
+/// unmapped files. With `addImportListExclusion` it is excluded first, as
+/// `Artist - Album` (Lidarr's `AlbumDeletedEvent` handler), so the
+/// artist's refreshes leave it out.
 pub async fn delete(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
@@ -446,14 +448,27 @@ pub async fn delete(
 ) -> Result<StatusCode, ApiError> {
     let query = Query::parse(raw.as_deref())?;
     let delete_files = query.bool("deleteFiles", false)?;
-    query.bool("addImportListExclusion", false)?;
-    let artist_path = match music::album_artist(&api.pool, id).await? {
-        Some(artist_id) => music::artist_views(&api.pool, Some(artist_id))
-            .await?
-            .pop()
-            .map(|artist| artist.path),
+    let exclude = query.bool("addImportListExclusion", false)?;
+    let artist = match music::album_artist(&api.pool, id).await? {
+        Some(artist_id) => music::artist_views(&api.pool, Some(artist_id)).await?.pop(),
         None => None,
     };
+    if exclude
+        && let Some(artist) = &artist
+        && let Some(album) = music::album_views(
+            &api.pool,
+            &AlbumSelection {
+                album_ids: Some(vec![id]),
+                ..AlbumSelection::default()
+            },
+        )
+        .await?
+        .pop()
+    {
+        let name = format!("{} - {}", artist.name, album.title);
+        music::exclude_music(&api.pool, &album.foreign_album_id, &name).await?;
+    }
+    let artist_path = artist.map(|artist| artist.path);
     // With the files, their extras go to the recycle bin too (Lidarr's
     // `TrackFileDeletedEvent` per file).
     let extras = if delete_files {

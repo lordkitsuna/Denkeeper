@@ -9,6 +9,7 @@ mod music_artist;
 mod music_blocklist;
 mod music_candidates;
 mod music_delay_profile;
+mod music_exclusion;
 mod music_extra_file;
 mod music_history;
 mod music_match_data;
@@ -46,6 +47,11 @@ pub use music_candidates::{
 pub use music_delay_profile::{
     delete_music_delay_profile, insert_music_delay_profile, music_delay_profile,
     music_delay_profiles, reorder_music_delay_profiles, update_music_delay_profile,
+};
+pub use music_exclusion::{
+    MusicExclusionRow, conflicting_music_exclusion, delete_music_exclusion, exclude_music,
+    excluded_music_ids, insert_music_exclusion, music_exclusion, music_exclusions,
+    update_music_exclusion,
 };
 pub use music_extra_file::{
     MusicExtraFile, NewMusicExtraFile, attach_music_extra_files, delete_music_extra_files,

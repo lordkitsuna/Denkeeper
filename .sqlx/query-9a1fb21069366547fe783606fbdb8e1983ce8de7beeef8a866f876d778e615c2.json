@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO music_import_list_exclusions (foreign_id, name) VALUES ($1, $2)\n         ON CONFLICT (foreign_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9a1fb21069366547fe783606fbdb8e1983ce8de7beeef8a866f876d778e615c2"
+}

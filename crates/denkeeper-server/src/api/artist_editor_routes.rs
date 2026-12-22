@@ -35,6 +35,7 @@ pub struct ArtistEditorRequest {
     apply_tags: Option<String>,
     move_files: bool,
     delete_files: bool,
+    add_import_list_exclusion: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,8 +282,8 @@ pub async fn update(
 }
 
 /// `DELETE`: 200 with `{}`; each artist as `DELETE /api/v1/artist/{id}`
-/// with the request's `deleteFiles`. Unknown ids are skipped.
-/// `addImportListExclusion` comes with the music lists.
+/// with the request's `deleteFiles` and `addImportListExclusion`. Unknown
+/// ids are skipped.
 pub async fn delete(
     State(api): State<ApiState>,
     headers: HeaderMap,
@@ -290,7 +291,13 @@ pub async fn delete(
 ) -> Result<Json<Value>, ApiError> {
     let request: ArtistEditorRequest = read_body(&headers, &body, "artist editor")?;
     for id in &request.artist_ids {
-        remove_artist(&api, *id, request.delete_files).await?;
+        remove_artist(
+            &api,
+            *id,
+            request.delete_files,
+            request.add_import_list_exclusion,
+        )
+        .await?;
     }
     Ok(Json(json!({})))
 }

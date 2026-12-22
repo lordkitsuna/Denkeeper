@@ -696,25 +696,37 @@ pub async fn update(
 
 /// `DELETE /api/v1/artist/{id}`: 200 whether or not it existed, as
 /// upstream; with `deleteFiles=true` its folder goes too (recycled as a
-/// deleted series' is). `addImportListExclusion` comes with the music
-/// lists.
+/// deleted series' is); with `addImportListExclusion=true` music lists
+/// won't add it again.
 pub async fn delete(
     State(api): State<ApiState>,
     Path(id): Path<i32>,
     RawQuery(raw): RawQuery,
 ) -> Result<StatusCode, ApiError> {
     let query = Query::parse(raw.as_deref())?;
-    remove_artist(&api, id, query.bool("deleteFiles", false)?).await?;
+    remove_artist(
+        &api,
+        id,
+        query.bool("deleteFiles", false)?,
+        query.bool("addImportListExclusion", false)?,
+    )
+    .await?;
     Ok(StatusCode::OK)
 }
 
 /// Deletes the artist (nothing when there is none); with `delete_files`
-/// its folder goes too, after the delete, in the background.
+/// its folder goes too, after the delete, in the background; with
+/// `exclude` it is excluded from import lists first (Lidarr's
+/// `ArtistsDeletedEvent` handler: by MusicBrainz id, under its name).
 pub(crate) async fn remove_artist(
     api: &ApiState,
     id: i32,
     delete_files: bool,
+    exclude: bool,
 ) -> Result<(), ApiError> {
+    if exclude && let Some(artist) = music::artist_views(&api.pool, Some(id)).await?.pop() {
+        music::exclude_music(&api.pool, &artist.foreign_artist_id, &artist.name).await?;
+    }
     if let Some(path) = music::delete_artist(&api.pool, id).await? {
         tracing::info!(artist_id = id, delete_files, "artist deleted");
         if delete_files {

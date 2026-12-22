@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT foreign_id FROM music_import_list_exclusions WHERE foreign_id = ANY($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "foreign_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "music_import_list_exclusions",
+            "name": "foreign_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "33a51b0eb21ff24b30eb9b201e6ee985cce58d6d76ed9ade992b65c85c8c330a"
+}

@@ -119,6 +119,11 @@ const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/language/{id}"),
     ("get", "/api/v1/parse"),
     ("get", "/api/v1/health"),
+    ("get", "/api/v1/importlistexclusion"),
+    ("post", "/api/v1/importlistexclusion"),
+    ("get", "/api/v1/importlistexclusion/{id}"),
+    ("put", "/api/v1/importlistexclusion/{id}"),
+    ("delete", "/api/v1/importlistexclusion/{id}"),
     ("get", "/api/v1/config/naming"),
     ("get", "/api/v1/config/naming/{id}"),
     ("put", "/api/v1/config/naming/{id}"),
@@ -4845,6 +4850,213 @@ async fn release_titles_are_parsed_as_lidarrs(pool: PgPool) {
     let blank = send(&app, "GET", "/api/v1/parse?title=%20", None).await;
     assert_eq!(blank.status, StatusCode::OK);
     assert_eq!(blank.body, Value::Null);
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn music_exclusions_are_lidarrs(pool: PgPool) {
+    let spec = Spec::load();
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
+    let app = app_with(pool.clone(), Some(client));
+
+    // The API's rules.
+    let bad = send(
+        &app,
+        "POST",
+        "/api/v1/importlistexclusion",
+        Some(json!({"foreignId": "not-a-guid", "artistName": ""})),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        messages(&bad.body),
+        [
+            "String is not a valid Guid",
+            "'Artist Name' must not be empty."
+        ]
+    );
+    let other = "99999999-8888-7777-6666-555555555555";
+    let made = send(
+        &app,
+        "POST",
+        "/api/v1/importlistexclusion",
+        Some(json!({"foreignId": other, "artistName": "Someone"})),
+    )
+    .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let id = made.body["id"].as_i64().unwrap();
+    assert_eq!(
+        made.location.as_deref(),
+        Some(format!("/api/v1/importlistexclusion/{id}").as_str())
+    );
+    let again = send(
+        &app,
+        "POST",
+        "/api/v1/importlistexclusion",
+        Some(json!({"foreignId": other, "artistName": "Someone"})),
+    )
+    .await;
+    assert_eq!(
+        messages(&again.body),
+        ["This exclusion has already been added."]
+    );
+    let renamed = send(
+        &app,
+        "PUT",
+        &format!("/api/v1/importlistexclusion/{id}"),
+        Some(json!({"id": id, "foreignId": other, "artistName": "Someone Else"})),
+    )
+    .await;
+    assert_eq!(renamed.status, StatusCode::ACCEPTED, "{}", renamed.body);
+    let one = send(
+        &app,
+        "GET",
+        &format!("/api/v1/importlistexclusion/{id}"),
+        None,
+    )
+    .await;
+    spec.check(
+        "get",
+        "/api/v1/importlistexclusion/{id}",
+        one.status,
+        &one.body,
+    );
+    assert_eq!(
+        one.body,
+        json!({"id": id, "foreignId": other, "artistName": "Someone Else"})
+    );
+    let gone = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/importlistexclusion/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(gone.status, StatusCode::OK);
+
+    // An album deleted with an exclusion stays away on refreshes.
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+            "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    let artist = added.body["id"].as_i64().unwrap();
+    let refresh = || {
+        registry
+            .get("RefreshArtist")
+            .unwrap()
+            .start(command("RefreshArtist", json!({"artistIds": [artist]})))
+    };
+    refresh().await.unwrap();
+    let titles = |body: &Value| -> Vec<String> {
+        body.as_array()
+            .unwrap()
+            .iter()
+            .map(|album| album["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let albums = send(
+        &app,
+        "GET",
+        &format!("/api/v1/album?artistId={artist}"),
+        None,
+    )
+    .await;
+    let before = titles(&albums.body);
+    assert!(before.contains(&"Second".to_owned()), "{before:?}");
+    let second = albums
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|album| album["title"] == "Second")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/album/{second}?addImportListExclusion=true"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    refresh().await.unwrap();
+    let after = send(
+        &app,
+        "GET",
+        &format!("/api/v1/album?artistId={artist}"),
+        None,
+    )
+    .await;
+    assert!(
+        !titles(&after.body).contains(&"Second".to_owned()),
+        "excluded"
+    );
+    assert_eq!(titles(&after.body).len(), before.len() - 1);
+
+    // An artist deleted with one.
+    let removed = send(
+        &app,
+        "DELETE",
+        &format!("/api/v1/artist/{artist}?addImportListExclusion=true"),
+        None,
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::OK);
+    let all = send(&app, "GET", "/api/v1/importlistexclusion", None).await;
+    spec.check("get", "/api/v1/importlistexclusion", all.status, &all.body);
+    let pairs: Vec<(String, String)> = all
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|exclusion| {
+            (
+                exclusion["foreignId"].as_str().unwrap().to_owned(),
+                exclusion["artistName"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        pairs,
+        [
+            ("a3".to_owned(), "Made Up Band - Second".to_owned()),
+            (ARTIST.to_owned(), "Made Up Band".to_owned()),
+        ]
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

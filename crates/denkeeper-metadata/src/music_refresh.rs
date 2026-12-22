@@ -122,7 +122,7 @@ pub async fn refresh_artist(
         secondary_types: allowed_names(&profile.secondary_album_types, &SECONDARY_ALBUM_TYPES),
         release_statuses: allowed_names(&profile.release_statuses, &RELEASE_STATUSES),
     };
-    let details = match artist_details(client, &artist.foreign_artist_id, &filter).await {
+    let mut details = match artist_details(client, &artist.foreign_artist_id, &filter).await {
         Ok(details) => details,
         // Lidarr's `ArtistNotFoundException` (the artist's own lookup
         // answered 404; a later request's 404 is a failed fetch): marked
@@ -144,6 +144,17 @@ pub async fn refresh_artist(
         }
         Err(error) => return Err(error.into()),
     };
+    // Lidarr's `GetRemoteChildren`: excluded albums are left out, so a
+    // stored one is removed as one MusicBrainz no longer lists.
+    let listed: Vec<String> = details
+        .albums
+        .iter()
+        .map(|album| album.foreign_album_id.clone())
+        .collect();
+    let excluded = music::excluded_music_ids(pool, &listed).await?;
+    details
+        .albums
+        .retain(|album| !excluded.contains(&album.foreign_album_id));
 
     let now = Utc::now();
     let mut transaction = pool.begin().await?;

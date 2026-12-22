@@ -431,6 +431,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `/api/v3/alttitle` and `/api/v3/config/metadata`; D155),
     `movie_collection_routes.rs` (Radarr's `/api/v3/collection`; D157),
     `movie_exclusion_routes.rs` (Radarr's `/api/v3/exclusions`; D159),
+    `music_exclusion_routes.rs` (Lidarr's `/api/v1/importlistexclusion`;
+    D177),
     `movie_import_list_provider.rs` (Radarr's `/api/v3/importlist`) and
     `movie_list_config_routes.rs` (`/api/v3/config/importlist`; D160),
     `movie_discover_routes.rs` (`/api/v3/importlist/movie`; D162),
@@ -675,6 +677,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     API shows and edits them), `music_root_folder.rs` (music root
     folders with Lidarr's settings), `music_delay_profile.rs` and
     `music_release_profile.rs` (Lidarr's delay and release profiles),
+    `music_exclusion.rs` (Lidarr's import list exclusions),
     `music_match_data.rs` (what music matching and decisions read, the
     Wanted lists),
     `music_history.rs` and `music_blocklist.rs` (Lidarr's history and
