@@ -109,6 +109,16 @@ System > Dry Run says which applies:
 - **System:** status and health, scheduled tasks, backups, events, dry
   run's plans, log files.
 
+## Stalled downloads
+
+Settings > Download Clients > Options > Fail Stalled Downloads After
+fails a download Denkeeper grabbed once it hasn't moved for that many
+minutes: it is blocklisted, removed from the client and, if Redownload
+Failed is on, searched for again, as a download the client failed
+would be. Queued and paused downloads don't count, and the clock
+starts again when they resume. 0 (the default) leaves stalled
+downloads alone.
+
 ## Several versions of a series or movie
 
 A series or movie can keep extra versions beside the main one, such as

@@ -80,6 +80,10 @@ pub async fn refresh_monitored_downloads(pool: &PgPool) -> HandlerResult {
     if let Some(error) = failed_on_database {
         return Err(database(error));
     }
+    // Downloads that stopped moving, failed as failed ones (D187).
+    crate::downloads::stalled::fail_stalled(pool)
+        .await
+        .map_err(database)?;
     if unreachable.is_empty() {
         Ok(Some("Completed".to_owned()))
     } else {

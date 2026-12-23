@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT stalled_download_minutes FROM download_client_config WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "stalled_download_minutes",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "download_client_config",
+            "name": "stalled_download_minutes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "221437e718b062302bac49a665506e876c8e8455fc9ebdf7d6270e16b3c247db"
+}

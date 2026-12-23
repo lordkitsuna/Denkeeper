@@ -11,4 +11,5 @@ pub mod music_failed;
 pub mod music_poll;
 pub mod path_mappings;
 pub mod release_match;
+pub mod stalled;
 pub mod tracked_state;

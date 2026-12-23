@@ -5767,7 +5767,9 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
         "POST",
         "/settings/downloadclients/options",
         &cookie,
-        Some("downloadClientWorkingFolders=_UNPACK_&autoRedownloadFailed=on"),
+        Some(
+            "downloadClientWorkingFolders=_UNPACK_&autoRedownloadFailed=on&stalledDownloadMinutes=90",
+        ),
     )
     .await;
     assert_eq!(
@@ -5777,6 +5779,46 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
     let stored = api_json(&app, "/api/v5/settings/downloadclient").await;
     assert_eq!(stored["enableCompletedDownloadHandling"], false, "unticked");
     assert_eq!(stored["downloadClientWorkingFolders"], "_UNPACK_");
+    assert!(
+        stored.get("stalledDownloadMinutes").is_none(),
+        "Denkeeper's own setting stays out of Sonarr's resource"
+    );
+    assert_eq!(
+        denkeeper_db::downloads::stalled_download_minutes(&pool)
+            .await
+            .unwrap(),
+        90
+    );
+    let shown = signed_in(
+        &app,
+        "GET",
+        "/settings/downloadclients/options",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        shown.body.contains("Fail Stalled Downloads After") && shown.body.contains("value=\"90\""),
+        "{}",
+        shown.body
+    );
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/settings/downloadclients/options",
+        &cookie,
+        Some("downloadClientWorkingFolders=_UNPACK_&stalledDownloadMinutes=99999"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(refused.body.contains("from 0 to 10080"), "{}", refused.body);
+    assert_eq!(
+        denkeeper_db::downloads::stalled_download_minutes(&pool)
+            .await
+            .unwrap(),
+        90,
+        "unchanged"
+    );
 
     let media = signed_in(
         &app,

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE download_client_config SET stalled_download_minutes = $1 WHERE id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "61949f80dfe80746cbe5912c775ca5e1e7cc0cb3325565cdc497e6431386e529"
+}

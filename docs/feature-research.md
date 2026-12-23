@@ -13,8 +13,8 @@ them; I did not re-check every link.
 ## Asked for in more than one of the three
 | Request | Evidence | Effort | Denkeeper |
 |---|---|---|---|
-| Several versions of one item (4K + 1080p) | Sonarr #4551 (76), Radarr #1910 (72), Lidarr #729 (18) | large | no |
-| Handle stalled downloads (fail, blocklist, search again) | Sonarr #958 (50), Radarr #5407 (29); Decluttarr, Cleanuparr, Swaparr exist only for this | medium | no |
+| Several versions of one item (4K + 1080p) | Sonarr #4551 (76), Radarr #1910 (72), Lidarr #729 (18) | large | yes, series and movies (D186) |
+| Handle stalled downloads (fail, blocklist, search again) | Sonarr #958 (50), Radarr #5407 (29); Decluttarr, Cleanuparr, Swaparr exist only for this | medium | yes (D187) |
 | Remove the download when its item is deleted | Radarr #3918 (54) | medium | partial (Activity > Cleanup lists them) |
 | Custom filters with OR, combined, as quick tabs | Sonarr #4987, #5044; Radarr #9365 | small–medium | no (AND only, one at a time) |
 | Dismiss or snooze health warnings | Radarr #7570, #11387 | small | no |

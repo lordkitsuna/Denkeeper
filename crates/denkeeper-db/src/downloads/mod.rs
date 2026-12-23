@@ -6,6 +6,7 @@ mod download_client;
 mod download_file;
 mod pending_release;
 mod remote_path_mapping;
+mod stalled;
 mod tracked_download;
 
 pub use cleanup::{DownloadOutcome, download_outcomes, library_file_paths};
@@ -22,6 +23,9 @@ pub use pending_release::{
 pub use remote_path_mapping::{
     RemotePathMappingRow, SaveMappingError, delete_remote_path_mapping, insert_remote_path_mapping,
     remote_path_mapping, remote_path_mappings, update_remote_path_mapping,
+};
+pub use stalled::{
+    mark_stalled_downloads, save_stalled_download_minutes, stalled_download_minutes,
 };
 pub use tracked_download::{
     ClientView, Grab, MatchUpdate, MovieGrab, MusicGrab, StatusMessage, TrackedDownload,

@@ -3407,3 +3407,11 @@ D180. The findings D179 left, fixed one commit each.
 - `search_group` (episode, season, series, missing and cutoff unmet searches) and `rss_sync` process monitored versions after the main version, skipping guids it grabbed (`Processed.grabbed_guids`); a failed version download queues `SeriesVersionsSearch`; the version row's Search button.
 - `docs/usage.md`: several versions of a series or movie.
 - Tests: `series_versions_keep_their_files_apart` runs the version's search, an episode search serving both versions and an RSS sync; the series page test the Search button.
+
+## 2026-12-23: Stalled downloads (21a, D187)
+
+- Migration 107: `tracked_downloads.progress_at`, kept by a trigger on `remaining_size` and `client_status`; `download_client_config.stalled_download_minutes` (0 to 10,080, default 0).
+- `denkeeper-db` `downloads/stalled.rs`: the setting, `mark_stalled_downloads` (grabbed, downloading, not moving: `failedPending` with the message).
+- `downloads/stalled.rs`: `fail_stalled` after each poll, through each library's failed download handling.
+- Settings > Download Clients > Options: Stalled Download Handling, saved beside Sonarr's resource.
+- Tests: `stalled_downloads_are_failed_once_the_setting_allows` (off by default, the clock kept by unchanged polls, queued ones left, blocklist and redownload); the options page test saves, shows and refuses the setting.

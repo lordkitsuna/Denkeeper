@@ -6165,3 +6165,38 @@ duplicated queries for the version files.
   for one. The missing and cutoff unmet searches don't go looking for
   episodes only a version misses: the version's Search and RSS do.
 - **Music** has no versions (D184).
+
+## D187. Stalled downloads failed as failed ones (2026-12-23)
+
+Step 21a, the owner's second feature (D184; Sonarr #958, Radarr #5407,
+and the Decluttarr, Cleanuparr and Swaparr tools that exist only for
+it). Settings > Download Clients > Options has **Fail Stalled Downloads
+After** (minutes, 0 to 10,080; 0, the default, leaves them alone).
+
+- **When a download moved** is `tracked_downloads.progress_at`, set by
+  a trigger whenever `remaining_size` or `client_status` changes. The
+  poll already writes only what changed (D180), so a poll with the same
+  values leaves the time alone; a trigger keeps that rule in one place
+  for all three libraries' polls rather than in each.
+- **Stalled** is: grabbed by Denkeeper (a `grabbed` row in any
+  library's history), still `downloading` by our state, the client
+  saying downloading or warning, something left, and no movement for
+  the set minutes. Queued and paused downloads don't count, and their
+  change back to downloading restarts the clock, so a long client
+  queue doesn't fail anything. Transmission reports a stopped torrent
+  with data left as downloading, as upstream reads it; it is failed
+  once stopped for that long.
+- **Failing** marks them `failedPending` with the message "Download
+  stalled: no progress for N minutes" and runs the library's own
+  failed download handling right after the poll, so blocklisting,
+  history, removal from the client and the redownload search (by the
+  Redownload Failed settings; a version's search for a version, D186)
+  are exactly a client-reported failure's. No new path to keep in step.
+- **One setting for every library**, in `download_client_config`
+  beside the other failed download options; it isn't in Sonarr's
+  `/api/v5/settings/downloadclient` resource (the page reads and saves
+  it beside it), so clients of the API see upstream's shape.
+- **Not done**: per-client or per-indexer thresholds, a minimum speed
+  rather than no progress, and torrents with no peers that never
+  started (they count once the client says downloading). Asked for in
+  the trackers, left until someone needs them.

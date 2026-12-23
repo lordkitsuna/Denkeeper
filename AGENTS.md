@@ -243,7 +243,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `failed.rs` (failing a download: blocklist, history, redownload; D26),
     `release_match.rs` (a title to series and episodes), `tracked_state.rs`
     (upstream's checks deciding a tracked download's state; D8, D22),
-    `cleanup.rs` (the download folder cleanup list, D15), `path_mappings.rs`
+    `cleanup.rs` (the download folder cleanup list, D15), `stalled.rs`
+    (stalled downloads failed after each poll; D187), `path_mappings.rs`
     (the stored remote path mappings for the clients; D41).
   - `src/notifications/`: `notice_builder.rs` (a `Notice` from the
     library, queued with upstream's rules; movies' too, to the movies'
@@ -772,7 +773,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     disk commands, the poll's imports and the rescans (D181).
   - `src/commands/scheduled_task.rs`: scheduled task rows and claiming due ones.
   - `src/downloads/`: download client rows (one copy per library, linked;
-    D130) and tracked downloads (one poll per
+    D130), stalled downloads and their setting (`stalled.rs`, D187), and tracked downloads (one poll per
     transaction, the queue read, state changes, grabs), remote path
     mappings (D41).
   - `src/indexers/`: indexer rows, one copy per library, linked (D129),

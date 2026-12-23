@@ -1326,3 +1326,14 @@ its own commit:
   - 20e5: automatic searches and RSS for series versions,
     `SeriesVersionsSearch` for a version's own search and its failed
     downloads.
+
+## Step 21: the rest of the owner's feature program (D184)
+In the owner's order, each its own commit:
+- 21a: stalled downloads (D187): a download Denkeeper grabbed that
+  hasn't moved for the set minutes is failed as a failed download is.
+- 21b: a deleted movie's download removed through Activity > Cleanup's
+  removal.
+- 21c: custom filters with OR; dismissable and snoozable health
+  warnings.
+- 21d: the small wins listed in D184.
+- 21e: single-file albums with a cue sheet, split into per-track FLAC.

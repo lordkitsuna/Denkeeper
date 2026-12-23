@@ -184,8 +184,26 @@ const DOWNLOAD_CLIENT_OPTIONS: Section = Section {
                 ),
             ],
         },
+        Group {
+            title: "Stalled Download Handling",
+            settings: &[setting(
+                STALLED_MINUTES,
+                "Fail Stalled Downloads After",
+                "A download Denkeeper grabbed that hasn't moved for this long is failed: blocklisted, removed from the client and, as set above, searched for again. Queued and paused downloads don't count. 0 leaves stalled downloads alone.",
+                Kind::Number("minutes"),
+            )],
+        },
     ],
 };
+
+/// Denkeeper's own setting on the download client options (D187): not
+/// in Sonarr's resource, so read and saved beside it.
+const STALLED_MINUTES: &str = "stalledDownloadMinutes";
+
+/// Whether `section` holds [`STALLED_MINUTES`].
+fn holds_stalled(section: &Section) -> bool {
+    section.page == DOWNLOAD_CLIENT_OPTIONS.page
+}
 
 const PROPERS: &[(&str, &str)] = &[
     ("preferAndUpgrade", "Prefer and Upgrade"),
@@ -621,10 +639,16 @@ async fn render(
 }
 
 async fn show(ui: &UiState, viewer: &Viewer, section: &Section, query: &OptionsQuery) -> Response {
-    let saved: Value = match ui.api().get(section.api).await {
+    let mut saved: Value = match ui.api().get(section.api).await {
         Ok(saved) => saved,
         Err(error) => return page_frame::server_error(&error),
     };
+    if holds_stalled(section) {
+        match denkeeper_db::downloads::stalled_download_minutes(&ui.pool).await {
+            Ok(minutes) => saved[STALLED_MINUTES] = json!(minutes),
+            Err(error) => return page_frame::server_error(&error),
+        }
+    }
     let notice = (query.notice.as_deref() == Some("saved")).then_some("Settings saved.");
     render(ui, viewer, section, &saved, notice, &[], None).await
 }
@@ -670,17 +694,48 @@ async fn save(
     };
     let id = saved["id"].as_i64().unwrap_or(1);
     let changed = merged(section, saved, &posted(body));
+    // Denkeeper's own setting goes beside the API's resource.
+    let mut sent = changed.clone();
+    let stalled = if holds_stalled(section) {
+        let value = sent
+            .as_object_mut()
+            .and_then(|object| object.remove(STALLED_MINUTES));
+        match value
+            .as_ref()
+            .and_then(Value::as_i64)
+            .and_then(|minutes| i32::try_from(minutes).ok())
+            .filter(|minutes| (0..=10_080).contains(minutes))
+        {
+            Some(minutes) => Some(minutes),
+            None if value.is_none() => None,
+            None => {
+                let errors = [(
+                    STALLED_MINUTES.to_owned(),
+                    "Must be a whole number of minutes from 0 to 10080 (a week)".to_owned(),
+                )];
+                return render(ui, viewer, section, &changed, None, &errors, None).await;
+            }
+        }
+    } else {
+        None
+    };
     match ui
         .api()
         .send(
             Method::PUT,
             &format!("{}/{id}", section.api),
-            Some(&changed),
+            Some(&sent),
             Some(client),
         )
         .await
     {
         Ok(_) => {
+            if let Some(minutes) = stalled
+                && let Err(error) =
+                    denkeeper_db::downloads::save_stalled_download_minutes(&ui.pool, minutes).await
+            {
+                return page_frame::server_error(&error);
+            }
             Redirect::to(&format!("{}{}?notice=saved", ui.url_base, section.page)).into_response()
         }
         Err(ApiCallError::Validation(failures)) => {
