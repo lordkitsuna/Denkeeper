@@ -186,6 +186,15 @@ pub fn search_requests(
             }
             chain
         }
+        SearchKind::Text { query } => {
+            let mut chain = RequestChain::new();
+            if capabilities.supports_search("q") && !query.trim().is_empty() {
+                let categories = generator.search_categories(criteria);
+                let query = form_encode(&query.trim().replace('+', " "));
+                chain.add(generator.paged(&categories, "search", &format!("&q={query}")));
+            }
+            chain
+        }
     }
 }
 

@@ -402,3 +402,29 @@ fn anime_pack_queries_ignore_the_standard_format_setting() {
     assert!(urls[0].contains("rid=10&season=3"), "{urls:?}");
     assert!(urls[1].contains("q=Monkey%20Island&season=3"), "{urls:?}");
 }
+
+/// The user's own query (D191): one plain text search, without the
+/// series' ids or titles; nothing when the indexer has no `q`.
+#[test]
+fn a_text_search_sends_the_users_words() {
+    let text = criteria(
+        SearchKind::Text {
+            query: " Possible Agents 1x01 PROPER ".to_owned(),
+        },
+        &["Possible Agents"],
+    );
+    let chain = search(&Capabilities::default(), &text);
+    let urls = all(&chain);
+    assert_eq!(urls.len(), 1, "{urls:?}");
+    assert!(
+        urls[0].contains("t=search") && urls[0].ends_with("&q=Possible+Agents+1x01+PROPER"),
+        "{}",
+        urls[0]
+    );
+    assert!(!urls[0].contains("tvdbid"), "{}", urls[0]);
+    let none = Capabilities {
+        search_parameters: Some(Vec::new()),
+        ..Capabilities::default()
+    };
+    assert!(all(&search(&none, &text)).is_empty());
+}

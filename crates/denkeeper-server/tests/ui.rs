@@ -2520,6 +2520,35 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
         "{}",
         again.body
     );
+    // The user's own words (D191): one text search, its results judged
+    // for the episode and grabbable from the cache.
+    assert!(again.body.contains(r#"name="q""#), "{}", again.body);
+    let worded = signed_in(
+        &app,
+        "GET",
+        &format!("/series/possible-agents/search?episode={first}&q=Agents+Possibles"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(worded.status, StatusCode::OK, "{}", worded.body);
+    assert!(
+        worded
+            .body
+            .contains("Possible.Agents.S01E01.720p.HDTV.x264-GRP")
+            && worded.body.contains(r#"value="Agents Possibles""#)
+            && worded.body.contains("Back to the usual search"),
+        "{}",
+        worded.body
+    );
+    assert!(
+        indexer
+            .requests()
+            .iter()
+            .any(|query| query.contains("t=search") && query.contains("q=Agents+Possibles")),
+        "{:?}",
+        indexer.requests()
+    );
     let reply = signed_in(
         &app,
         "POST",

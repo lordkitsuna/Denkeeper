@@ -3536,3 +3536,8 @@ D180. The findings D179 left, fixed one commit each.
 
 - Migration 116 `indexer_status.last_failure`; `record_indexer_failure` takes the error; `IndexerStatusCheck` names each resting indexer with it.
 - Tests: `indexers_none_enabled_or_all_backed_off`, `a_failing_indexer_rests_then_recovers` (the 503 kept, in the health report, forgotten on recovery).
+
+## 2026-12-23: A search's own query (21d17, D191)
+
+- `SearchKind::Text` (one `t=search&q=` request); `release_search::interactive_search_text`; the series search page's query box (`q`), its results cached for Grab and Blocklist (`series_rows`, shared with the versions' page).
+- Tests: `a_text_search_sends_the_users_words` (requests), `interactive_search_lists_judges_and_grabs` searches by its own words.

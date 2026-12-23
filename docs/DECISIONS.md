@@ -6457,3 +6457,13 @@ one commit each, recorded here as they land.
   its message, so it comes back when the reason changes. Download
   clients have no back-off state to explain; import lists keep theirs
   without a reason for now.
+- **Your own words in interactive search** (21d17; Sonarr forum 41230,
+  #332). A series' Interactive Search (an episode's or a season's) has
+  a query box: the words go to every interactive indexer as one plain
+  text search (`SearchKind::Text`: `t=search&q=`, no ids or series
+  titles), and what comes back is judged for that episode or season as
+  any search's results are, so a release named oddly still maps to the
+  episode or is rejected saying why. API v5 has no such search, so the
+  page runs it and keeps the results in the API's release cache for
+  Grab and Blocklist. The main series only: versions' and movies'
+  searches keep their generated queries for now.

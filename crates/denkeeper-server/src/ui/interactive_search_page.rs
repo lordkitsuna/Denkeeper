@@ -23,7 +23,9 @@ use crate::movie_search::movie_decision::prioritize_movies;
 use crate::movie_search::movie_grab::{self, MovieGrabRequest, is_recent_movie};
 use crate::movie_search::movie_release_search::{load_movie_version, search_movie};
 use crate::search::grab::{GrabError, GrabRequest, ReleaseSource};
-use crate::search::release_search::{SearchTarget, interactive_search_for};
+use crate::search::release_search::{
+    ReleaseDecision, SearchTarget, interactive_search_for, interactive_search_text,
+};
 use crate::search::release_specs::Mode;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::delay_profile_pages::{field, number, posted};
@@ -38,6 +40,9 @@ use crate::ui::ui_state::UiState;
 pub struct SearchQuery {
     episode: Option<i32>,
     season: Option<i32>,
+    /// The user's own words (D191): searched instead of the series' ids
+    /// and titles.
+    q: Option<String>,
 }
 
 #[derive(Template)]
@@ -60,6 +65,45 @@ struct SearchPage {
     /// No indexer of the library has Interactive Search on, so an empty
     /// list says where to add one rather than that nothing was found.
     no_indexers: bool,
+    /// The query box's action (D191): the main series' searches only.
+    query_action: Option<String>,
+    /// The words searched, when they were the user's.
+    query: String,
+}
+
+/// A series search's decisions as the page's rows, each from the API's
+/// release resource (episodes read once for all of them); the decisions
+/// go to the release cache first, for Grab and Blocklist.
+async fn series_rows(ui: &UiState, decisions: &[ReleaseDecision]) -> Vec<ReleaseRow> {
+    ui.api().releases().store(decisions).await;
+    let mut ids: Vec<i32> = decisions
+        .iter()
+        .flat_map(|decision| decision.episode_ids.clone())
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let views = if ids.is_empty() {
+        Vec::new()
+    } else {
+        denkeeper_db::library::episode_views(
+            &ui.pool,
+            &denkeeper_db::library::EpisodeFilter {
+                episode_ids: Some(ids),
+                ..denkeeper_db::library::EpisodeFilter::default()
+            },
+        )
+        .await
+        .unwrap_or_default()
+    };
+    decisions
+        .iter()
+        .enumerate()
+        .filter_map(|(weight, decision)| {
+            let weight = i32::try_from(weight).unwrap_or(i32::MAX);
+            serde_json::to_value(release_routes::resource(decision, &views, weight)).ok()
+        })
+        .map(|item| release_row(&item))
+        .collect()
 }
 
 /// Whether any of the library's indexers (`api`, its indexer list) has
@@ -256,6 +300,8 @@ pub async fn show_album(
         rows,
         error,
         no_indexers,
+        query_action: None,
+        query: String::new(),
     };
     page_frame::render(&page, StatusCode::OK)
 }
@@ -343,6 +389,8 @@ pub async fn show_movie(
         rows,
         error,
         no_indexers,
+        query_action: None,
+        query: String::new(),
     };
     page_frame::render(&page, StatusCode::OK)
 }
@@ -420,6 +468,8 @@ pub async fn show_movie_version(
         rows,
         error,
         no_indexers,
+        query_action: None,
+        query: String::new(),
     };
     page_frame::render(&page, StatusCode::OK)
 }
@@ -497,6 +547,12 @@ pub async fn show(
         Err(error) => return page_frame::server_error(&error),
     };
     let api = ui.api();
+    let words = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|words| !words.is_empty())
+        .map(str::to_owned);
     let (path, subject) = match (query.episode, query.season) {
         (Some(episode), _) => {
             let found: Value = match api.get(&format!("/api/v5/episode/{episode}")).await {
@@ -527,9 +583,26 @@ pub async fn show(
         ),
         (None, None) => return other_pages::not_found_page(&ui, &viewer, &here),
     };
-    let (rows, error) = match api.get::<Vec<Value>>(&path).await {
-        Ok(found) => (found.iter().map(release_row).collect(), None),
-        Err(error) => (Vec::new(), Some(error.summary())),
+    let (rows, error) = match &words {
+        // The user's own words (D191): API v5 has no such search, so it
+        // runs here, its results kept in the API's release cache.
+        Some(words) => {
+            let target = match (query.episode, query.season) {
+                (Some(episode), _) => SearchTarget::Episode(episode),
+                (None, season) => SearchTarget::Season {
+                    series_id: series.id,
+                    season_number: season.unwrap_or_default(),
+                },
+            };
+            match interactive_search_text(&ui.pool, target, words).await {
+                Ok(decisions) => (series_rows(&ui, &decisions).await, None),
+                Err(error) => (Vec::new(), Some(error.to_string())),
+            }
+        }
+        None => match api.get::<Vec<Value>>(&path).await {
+            Ok(found) => (found.iter().map(release_row).collect(), None),
+            Err(error) => (Vec::new(), Some(error.summary())),
+        },
     };
     let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v5/indexer").await;
     let page = SearchPage {
@@ -549,6 +622,8 @@ pub async fn show(
         rows,
         error,
         no_indexers,
+        query_action: Some(format!("{}{here}", ui.url_base)),
+        query: words.unwrap_or_default(),
     };
     page_frame::render(&page, StatusCode::OK)
 }
@@ -634,38 +709,7 @@ pub async fn show_series_version(
     };
     let name = version.name.clone();
     let (rows, error) = match interactive_search_for(&ui.pool, target, Some(version)).await {
-        Ok(decisions) => {
-            ui.api().releases().store(&decisions).await;
-            let mut ids: Vec<i32> = decisions
-                .iter()
-                .flat_map(|decision| decision.episode_ids.clone())
-                .collect();
-            ids.sort_unstable();
-            ids.dedup();
-            let views = if ids.is_empty() {
-                Vec::new()
-            } else {
-                denkeeper_db::library::episode_views(
-                    &ui.pool,
-                    &denkeeper_db::library::EpisodeFilter {
-                        episode_ids: Some(ids),
-                        ..denkeeper_db::library::EpisodeFilter::default()
-                    },
-                )
-                .await
-                .unwrap_or_default()
-            };
-            let rows = decisions
-                .iter()
-                .enumerate()
-                .filter_map(|(weight, decision)| {
-                    let weight = i32::try_from(weight).unwrap_or(i32::MAX);
-                    serde_json::to_value(release_routes::resource(decision, &views, weight)).ok()
-                })
-                .map(|item| release_row(&item))
-                .collect();
-            (rows, None)
-        }
+        Ok(decisions) => (series_rows(&ui, &decisions).await, None),
         Err(error) => (Vec::new(), Some(error.to_string())),
     };
     let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v5/indexer").await;
@@ -686,6 +730,8 @@ pub async fn show_series_version(
         rows,
         error,
         no_indexers,
+        query_action: None,
+        query: String::new(),
     };
     page_frame::render(&page, StatusCode::OK)
 }

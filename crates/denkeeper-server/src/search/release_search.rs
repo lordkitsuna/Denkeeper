@@ -200,6 +200,33 @@ pub async fn interactive_search_for(
     target: SearchTarget,
     version: Option<library::SeriesVersionRow>,
 ) -> Result<Vec<ReleaseDecision>, SearchError> {
+    interactive_search_with(pool, target, version, None).await
+}
+
+/// [`interactive_search`] by the user's own words (D191; Sonarr forum
+/// 41230): one text search on each indexer instead of the series' ids
+/// and titles, its releases judged for the episode or season as usual.
+///
+/// # Errors
+/// As [`interactive_search`].
+pub async fn interactive_search_text(
+    pool: &PgPool,
+    target: SearchTarget,
+    query: &str,
+) -> Result<Vec<ReleaseDecision>, SearchError> {
+    interactive_search_with(pool, target, None, Some(query)).await
+}
+
+async fn interactive_search_with(
+    pool: &PgPool,
+    target: SearchTarget,
+    version: Option<library::SeriesVersionRow>,
+    query: Option<&str>,
+) -> Result<Vec<ReleaseDecision>, SearchError> {
+    let searched_season = match target {
+        SearchTarget::Season { season_number, .. } => Some(season_number),
+        SearchTarget::Episode(_) => None,
+    };
     let (series_id, episodes, season_search) = match target {
         SearchTarget::Episode(id) => {
             let filter = EpisodeFilter {
@@ -247,7 +274,18 @@ pub async fn interactive_search_for(
     if episodes.is_empty() {
         return Ok(Vec::new());
     }
-    let searches = if season_search {
+    let searches = if let Some(query) = query {
+        vec![Search {
+            criteria: criteria(
+                &judge.info,
+                SearchKind::Text {
+                    query: query.to_owned(),
+                },
+            ),
+            episode_ids: episodes.iter().map(|episode| episode.id).collect(),
+            season: searched_season,
+        }]
+    } else if season_search {
         season_searches(&judge.info, &episodes)
     } else {
         episode_searches(&judge.info, &episodes[0])?

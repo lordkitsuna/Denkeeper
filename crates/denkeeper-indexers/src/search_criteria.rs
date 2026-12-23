@@ -55,6 +55,11 @@ pub enum SearchKind {
     Special {
         episode_query_titles: Vec<String>,
     },
+    /// The user's own words for an interactive search (D191): one text
+    /// search, no ids or titles of the series.
+    Text {
+        query: String,
+    },
 }
 
 impl SearchCriteria {

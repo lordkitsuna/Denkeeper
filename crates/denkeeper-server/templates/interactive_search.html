@@ -3,6 +3,18 @@
 <div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span><span class="toolbar-gap"></span><a class="tool-button" href="{{ back }}">{{ back_label }}</a></div>
 <div class="content">
   <h2>{{ subject }}</h2>
+  {% if let Some(action) = query_action %}
+  <form class="inline-form" action="{{ action }}" method="get" role="search">
+    {% if let Some(episode) = episode %}<input type="hidden" name="episode" value="{{ episode }}">{% endif %}
+    {% if let Some(season) = season %}<input type="hidden" name="season" value="{{ season }}">{% endif %}
+    <div class="field grow">
+      <label for="q">Search with your own words</label>
+      <input id="q" type="search" name="q" value="{{ query }}" placeholder="eg. a title the indexers use">
+    </div>
+    <button class="button" type="submit">Search</button>
+    {% if !query.is_empty() %}<a class="button" href="{{ action }}?{% if let Some(episode) = episode %}episode={{ episode }}{% else if let Some(season) = season %}season={{ season }}{% endif %}">Back to the usual search</a>{% endif %}
+  </form>
+  {% endif %}
   {% if let Some(error) = error %}
   <div class="alert danger" role="alert">{{ error }}</div>
   {% else if rows.is_empty() %}
