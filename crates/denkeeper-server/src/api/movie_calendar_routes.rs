@@ -103,8 +103,7 @@ pub async fn feed(
     let tags = tag_ids(&api, query.text("tags").unwrap_or_default()).await?;
     let types = release_types(&query)?;
     let now = Utc::now();
-    let start = today() - TimeDelta::days(i64::from(past_days));
-    let end = today() + TimeDelta::days(i64::from(future_days));
+    let (start, end) = crate::api::calendar_feed::feed_window(today(), past_days, future_days)?;
     let mut rows: Vec<MovieRow> =
         movies::movies_released_between(&api.pool, start, end, unmonitored)
             .await?

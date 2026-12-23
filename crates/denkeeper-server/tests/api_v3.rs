@@ -4703,6 +4703,19 @@ async fn movie_calendar_feed_and_wanted(pool: PgPool) {
             String::from_utf8(bytes.to_vec()).unwrap()
         }
     };
+    // D182: days past chrono's dates are refused, not a panic.
+    let far = app
+        .clone()
+        .oneshot(
+            Request::get(format!(
+                "/feed/v3/calendar/Radarr.ics?apikey={KEY}&futureDays=999999999"
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(far.status(), StatusCode::BAD_REQUEST);
     let text = feed("pastDays=4000&unmonitored=true").await;
     assert!(
         text.starts_with("BEGIN:VCALENDAR\r\nPRODID:-//radarr.video//Radarr//EN\r\nVERSION:2.0\r\nNAME:Radarr Movies Calendar\r\nX-WR-CALNAME:Radarr Movies Calendar\r\n"),

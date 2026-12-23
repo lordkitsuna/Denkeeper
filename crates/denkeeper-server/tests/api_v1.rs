@@ -6585,6 +6585,18 @@ async fn the_music_calendar_is_lidarrs(pool: PgPool) {
     assert_eq!(response.status(), StatusCode::OK);
     let bytes = body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
     let feed = String::from_utf8(bytes.to_vec()).unwrap();
+    // D182: days past chrono's dates are refused, not a panic.
+    let far = app
+        .clone()
+        .oneshot(
+            Request::get("/feed/v1/calendar/Lidarr.ics?pastDays=999999999")
+                .header("X-Api-Key", KEY)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(far.status(), StatusCode::BAD_REQUEST);
     assert!(
         feed.starts_with("BEGIN:VCALENDAR\r\nPRODID:-//lidarr.audio//Lidarr//EN\r\n"),
         "{feed}"

@@ -289,8 +289,11 @@ fn movie_status(movie: &Value, downloading: bool) -> &'static str {
     }
 }
 
+/// A `YYYY-MM-DD` day in years 1 to 9999: the views add and subtract
+/// days and months, which near chrono's last dates would panic.
 fn parse_day(text: Option<&str>) -> Option<NaiveDate> {
     text.and_then(|day| NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
+        .filter(|day| (1..=9999).contains(&day.year()))
 }
 
 /// The view and filter asked for, else remembered, else upstream's defaults

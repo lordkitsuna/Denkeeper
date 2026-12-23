@@ -137,8 +137,7 @@ pub async fn feed(
     let future_days = query.int("futureDays")?.unwrap_or(28);
     let unmonitored = query.bool("unmonitored", false)?;
     let tags = tag_ids(&api, query.text("tags").unwrap_or_default()).await?;
-    let start = today() - TimeDelta::days(i64::from(past_days));
-    let end = today() + TimeDelta::days(i64::from(future_days));
+    let (start, end) = crate::api::calendar_feed::feed_window(today(), past_days, future_days)?;
     let albums = albums_between(&api, start, end, unmonitored, &tags).await?;
     let names: HashMap<i32, String> = music::artist_briefs(&api.pool)
         .await?

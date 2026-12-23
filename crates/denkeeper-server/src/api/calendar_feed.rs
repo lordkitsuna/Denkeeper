@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use axum::extract::{RawQuery, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
-use chrono::{NaiveTime, TimeDelta, Utc};
+use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
 use denkeeper_db::library::{self, EpisodeFilter, SeriesType};
 
 use crate::api::api_error::ApiError;
@@ -41,6 +41,23 @@ pub(crate) async fn tag_ids(api: &ApiState, text: &str) -> Result<Vec<i32>, ApiE
         .collect())
 }
 
+/// The feed's days, `past_days` before `today` to `future_days` after:
+/// 400 when a count runs past the dates there are, rather than a panic.
+///
+/// # Errors
+/// A day count out of range.
+pub fn feed_window(
+    today: DateTime<Utc>,
+    past_days: i32,
+    future_days: i32,
+) -> Result<(DateTime<Utc>, DateTime<Utc>), ApiError> {
+    let start = today.checked_sub_signed(TimeDelta::days(i64::from(past_days)));
+    let end = today.checked_add_signed(TimeDelta::days(i64::from(future_days)));
+    start
+        .zip(end)
+        .ok_or_else(|| ApiError::BadRequest("pastDays or futureDays is out of range".to_owned()))
+}
+
 /// Upstream's defaults: a week back, four weeks on, monitored only,
 /// specials in. TMDB has dates without air times, so an episode with no
 /// time is an all-day event on its air date (upstream's `asAllDay` for
@@ -59,8 +76,7 @@ pub async fn get(
     let tags = tag_ids(&api, query.text("tags").unwrap_or_default()).await?;
     let now = Utc::now();
     let today = now.date_naive().and_time(NaiveTime::MIN).and_utc();
-    let start = today - TimeDelta::days(i64::from(past_days));
-    let end = today + TimeDelta::days(i64::from(future_days));
+    let (start, end) = feed_window(today, past_days, future_days)?;
 
     let entries: Vec<_> = library::calendar_entries(&api.pool, start, end)
         .await?

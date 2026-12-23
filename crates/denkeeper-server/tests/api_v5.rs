@@ -10944,6 +10944,11 @@ async fn calendar_feed_is_icalendar_behind_the_api_key(pool: PgPool) {
     assert_eq!(premieres.matches("BEGIN:VEVENT").count(), 1, "{premieres}");
     let (_, _, tagged) = feed("&tags=nosuchtag").await;
     assert_eq!(tagged.matches("BEGIN:VEVENT").count(), 0, "{tagged}");
+    // D182: days past chrono's dates are refused, not a panic.
+    for days in ["&pastDays=999999999", "&futureDays=999999999"] {
+        let (status, _, _) = feed(days).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{days}");
+    }
 
     let refused = app
         .clone()

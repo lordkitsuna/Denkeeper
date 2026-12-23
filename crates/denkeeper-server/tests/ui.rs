@@ -3689,6 +3689,16 @@ async fn system_and_calendar_pages(pool: PgPool) {
         page.body.contains("view=month&#38;date=2002-07-20"),
         "next month"
     );
+    // D182: a date at chrono's end is ignored, not a panic.
+    let far = signed_in(
+        &app,
+        "GET",
+        "/calendar?view=month&date=%2B262142-12-31",
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(far.status, StatusCode::OK);
     let page = signed_in(
         &app,
         "GET",

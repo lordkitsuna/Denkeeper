@@ -5900,3 +5900,9 @@ performance. What it found and what changed:
   scan and each tag sync now holds the lock for its own series, movie,
   artist or album, not for the whole refresh. The retag's copy is named
   `.retag.partial~`, apart from an import's `.partial~`.
+- **Calendar dates stay inside chrono's.** The three iCal feeds added
+  `pastDays` and `futureDays` to today with chrono's operators, which
+  panic past its last dates: `futureDays=999999999` dropped the
+  connection instead of answering. They answer 400 now. Calendar's
+  `date` is read in years 1 to 9999 (others are ignored), since a view
+  around chrono's last day panicked the same way.

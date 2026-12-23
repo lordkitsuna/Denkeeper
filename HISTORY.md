@@ -3305,3 +3305,4 @@ D180. The findings D179 left, fixed one commit each.
 - `library::new_items_monitored`, `sync_ordering_seasons(…, new_seasons)`, `monitor_added_episodes`; `a_refresh_monitors_new_seasons_and_episodes_as_the_series_says`; api_v5's show monitors its special itself.
 - `movie_disk_scan::better_than`, `record_found` replacing with `ManualOverride`; `rescan_movies` goes on past a movie's error; `finished_movie_downloads_are_imported` checks both copies.
 - `commands::scan_movie_locked` and `scan_series_locked` in the refreshes; `music_artists` holds `DISK_ACCESS` around `sync_tags`; `track_retag` copies to `.retag.partial~`; `movie_collections_are_kept_refreshed_and_edited` checks the wait.
+- `calendar_feed::feed_window` for the three feeds; `calendar_page::parse_day` in years 1 to 9999; each feed test and the UI calendar test check it.
