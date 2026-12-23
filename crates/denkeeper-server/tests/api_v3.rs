@@ -4067,7 +4067,17 @@ async fn movie_collections_are_kept_refreshed_and_edited(pool: PgPool) {
 
     // Kept again by the next refresh, and removed with its last movie.
     tmdb.serve("/collection/920001", collection);
-    refresh_movie(movie_id).await.unwrap();
+    // D182: its scan waits for the disk lock, as a move or rename holds.
+    let disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
+    let mut refreshing = tokio::spawn(refresh_movie(movie_id));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut refreshing)
+            .await
+            .is_err(),
+        "waits for the disk"
+    );
+    drop(disk);
+    refreshing.await.unwrap().unwrap();
     let again = send(&app, "GET", "/api/v3/collection", None).await;
     assert_eq!(
         again.body[0]["monitored"], false,

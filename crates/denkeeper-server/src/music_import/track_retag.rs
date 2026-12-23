@@ -183,7 +183,14 @@ fn rewrite_file(
     // flushed (D181): a crash or a full disk mid-write leaves the original
     // whole, and a hardlink shared with the download client's copy is
     // broken off instead of the seeding file being rewritten.
-    let copy = crate::import::transfer::temporary_path(path);
+    // Its own name, not an import's `.partial~` of the same file
+    // (D182); the scans skip both.
+    let mut name = path
+        .file_name()
+        .map(std::ffi::OsStr::to_os_string)
+        .unwrap_or_default();
+    name.push(".retag.partial~");
+    let copy = path.with_file_name(name);
     if let Err(error) = std::fs::copy(path, &copy) {
         tracing::warn!(path = %path.display(), %error, "tag writing failed: the file can't be copied");
         let _ = std::fs::remove_file(&copy);

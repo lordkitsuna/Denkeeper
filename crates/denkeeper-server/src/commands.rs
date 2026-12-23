@@ -678,7 +678,7 @@ async fn refresh_movies(
             tracing::warn!(%error, "auto tags not applied");
         }
         for id in skipped.iter().filter(|_| rescan) {
-            if let Err(error) = crate::import::movie_disk_scan::scan_movie(pool, *id).await {
+            if let Err(error) = scan_movie_locked(pool, *id).await {
                 tracing::warn!(movie_id = id, %error, "movie rescan failed");
             }
         }
@@ -725,7 +725,7 @@ async fn refresh_movies(
                 .is_ok_and(|media| {
                     rescan_after_refresh(&media.rescan_after_refresh, command.trigger)
                 });
-        if rescan && let Err(error) = crate::import::movie_disk_scan::scan_movie(pool, *id).await {
+        if rescan && let Err(error) = scan_movie_locked(pool, *id).await {
             tracing::warn!(movie_id = id, %error, "movie rescan failed");
             continue;
         }
@@ -957,6 +957,27 @@ async fn rename_artist(pool: &PgPool, command: &Command) -> HandlerResult {
     Ok(message)
 }
 
+/// A refresh's scan of one movie, holding the disk lock for it: a
+/// refresh isn't a disk command, and its scan beside a move or rename
+/// half done would forget a file it can't see at its recorded place
+/// (D182). Not for a handler that holds the lock already.
+async fn scan_movie_locked(
+    pool: &PgPool,
+    movie_id: i32,
+) -> Result<crate::import::movie_disk_scan::MovieScanResult, denkeeper_db::sqlx::Error> {
+    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
+    crate::import::movie_disk_scan::scan_movie(pool, movie_id).await
+}
+
+/// [`scan_movie_locked`] for a series.
+async fn scan_series_locked(
+    pool: &PgPool,
+    series_id: i32,
+) -> Result<crate::import::disk_scan::ScanResult, denkeeper_db::sqlx::Error> {
+    let _disk = denkeeper_db::commands::DISK_ACCESS.lock().await;
+    crate::import::disk_scan::scan_series(pool, series_id).await
+}
+
 /// `RescanMovieCommand`'s arguments.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1087,7 +1108,7 @@ async fn refresh(
         let rescan = crate::media_settings::media_management(pool)
             .await
             .is_ok_and(|media| rescan_after_refresh(&media.rescan_after_refresh, command.trigger));
-        if rescan && let Err(error) = crate::import::disk_scan::scan_series(pool, *id).await {
+        if rescan && let Err(error) = scan_series_locked(pool, *id).await {
             tracing::warn!(series_id = id, %error, "series scan failed");
         }
     }
@@ -1139,7 +1160,7 @@ async fn refresh(
                 series_id = id,
                 "rescan after refresh skipped by the settings"
             );
-        } else if let Err(error) = crate::import::disk_scan::scan_series(pool, *id).await {
+        } else if let Err(error) = scan_series_locked(pool, *id).await {
             tracing::warn!(series_id = id, %error, "series scan failed");
         }
         // The add's searches, after the scan as upstream's

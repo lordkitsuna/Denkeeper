@@ -5889,3 +5889,14 @@ performance. What it found and what changed:
   Radarr's `ManualOverride` history and the old file stays on disk.
   `RescanMovie` over every movie goes on past one movie's error and
   names the failures at the end, as the refreshes do.
+- **A refresh's scans and tag writes take the disk lock.** D181's lock
+  kept the imports and `RescanSeries`/`RescanMovie` apart from moves and
+  renames, but `RefreshSeries` and `RefreshMovie` scan each series or
+  movie they refresh (by "rescan after refresh", always by default) and
+  aren't disk commands: a scan beside a move mid-copy forgot the file it
+  couldn't see at its recorded place, with its history, and could
+  unmonitor the movie. `RefreshArtist` and `RefreshAlbum` rewrite track
+  tags under "sync", which could meet an import of the same name. Each
+  scan and each tag sync now holds the lock for its own series, movie,
+  artist or album, not for the whole refresh. The retag's copy is named
+  `.retag.partial~`, apart from an import's `.partial~`.
