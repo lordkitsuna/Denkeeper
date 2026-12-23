@@ -152,7 +152,9 @@ set, the paths start with it.
 - Forgot the password: `denkeeper --reset-password`.
 - A download that won't import: the queue says why. Symbolic links inside
   a download are left out of its import (one could point anywhere);
-  Manual Import and library scans still follow them. A download whose
+  Manual Import and library scans still follow them, into linked folders
+  too (a folder on another disk linked into a root folder is scanned
+  with the rest). A download whose
   import hit a database error shows "Import failed" and is tried again
   at the next poll.
 - Writing tags into music files (Settings > Music) writes a copy and puts
