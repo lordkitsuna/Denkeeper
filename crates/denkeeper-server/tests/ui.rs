@@ -127,6 +127,7 @@ fn app_with_all(
         "MoviesSearch",
         "MovieVersionsSearch",
         "SeriesVersionsSearch",
+        "RemoveDeletedDownloads",
         "MissingMoviesSearch",
         "CutoffUnmetMoviesSearch",
         "RenameMovie",
@@ -5788,6 +5789,12 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
             .await
             .unwrap(),
         90
+    );
+    assert!(
+        !denkeeper_db::downloads::remove_deleted_downloads(&pool)
+            .await
+            .unwrap(),
+        "unticked: deleted items' downloads are kept"
     );
     let shown = signed_in(
         &app,

@@ -311,6 +311,12 @@ pub fn registry(
         let pool = movies_pool.clone();
         async move { crate::movie_search::movie_search_commands::movies_search(&pool, &command).await }
     });
+    // Denkeeper's removal of a deleted item's downloads (D188).
+    let deleted_downloads_pool = pool.clone();
+    registry.register("RemoveDeletedDownloads", CommandFlags::default(), move |command| {
+        let pool = deleted_downloads_pool.clone();
+        async move { crate::downloads::cleanup::remove_deleted_downloads(&pool, &command).await }
+    });
     // Denkeeper's search for a series' extra versions (D186).
     let series_versions_pool = pool.clone();
     registry.register(

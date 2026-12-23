@@ -1332,7 +1332,7 @@ In the owner's order, each its own commit:
 - 21a: stalled downloads (D187): a download Denkeeper grabbed that
   hasn't moved for the set minutes is failed as a failed download is.
 - 21b: a deleted movie's download removed through Activity > Cleanup's
-  removal.
+  removal (D188; series' and artists' too).
 - 21c: custom filters with OR; dismissable and snoozable health
   warnings.
 - 21d: the small wins listed in D184.

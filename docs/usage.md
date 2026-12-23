@@ -119,6 +119,15 @@ would be. Queued and paused downloads don't count, and the clock
 starts again when they resume. 0 (the default) leaves stalled
 downloads alone.
 
+## Deleting a series, movie or artist
+
+Deleting one also removes its downloads from the download client, with
+their data, finished or not, as Activity > Cleanup would remove them.
+A download with a file still hardlinked into the library stays. To
+keep seeding them (private trackers' seeding rules), turn off
+Settings > Download Clients > Options > Remove Downloads of Deleted
+Items; they then wait on Activity > Cleanup's list.
+
 ## Several versions of a series or movie
 
 A series or movie can keep extra versions beside the main one, such as

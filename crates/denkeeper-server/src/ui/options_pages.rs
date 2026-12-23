@@ -193,14 +193,24 @@ const DOWNLOAD_CLIENT_OPTIONS: Section = Section {
                 Kind::Number("minutes"),
             )],
         },
+        Group {
+            title: "Deleted Items",
+            settings: &[setting(
+                REMOVE_DELETED,
+                "Remove Downloads of Deleted Items",
+                "Deleting a series, movie or artist removes its downloads from the client with their data, as Activity > Cleanup does, finished or not. A download with a file still hardlinked into the library stays. Turn off to keep seeding them.",
+                Kind::Toggle,
+            )],
+        },
     ],
 };
 
-/// Denkeeper's own setting on the download client options (D187): not
-/// in Sonarr's resource, so read and saved beside it.
+/// Denkeeper's own settings on the download client options (D187,
+/// D188): not in Sonarr's resource, so read and saved beside it.
 const STALLED_MINUTES: &str = "stalledDownloadMinutes";
+const REMOVE_DELETED: &str = "removeDeletedDownloads";
 
-/// Whether `section` holds [`STALLED_MINUTES`].
+/// Whether `section` holds [`STALLED_MINUTES`] and [`REMOVE_DELETED`].
 fn holds_stalled(section: &Section) -> bool {
     section.page == DOWNLOAD_CLIENT_OPTIONS.page
 }
@@ -648,6 +658,10 @@ async fn show(ui: &UiState, viewer: &Viewer, section: &Section, query: &OptionsQ
             Ok(minutes) => saved[STALLED_MINUTES] = json!(minutes),
             Err(error) => return page_frame::server_error(&error),
         }
+        match denkeeper_db::downloads::remove_deleted_downloads(&ui.pool).await {
+            Ok(remove) => saved[REMOVE_DELETED] = json!(remove),
+            Err(error) => return page_frame::server_error(&error),
+        }
     }
     let notice = (query.notice.as_deref() == Some("saved")).then_some("Settings saved.");
     render(ui, viewer, section, &saved, notice, &[], None).await
@@ -694,8 +708,15 @@ async fn save(
     };
     let id = saved["id"].as_i64().unwrap_or(1);
     let changed = merged(section, saved, &posted(body));
-    // Denkeeper's own setting goes beside the API's resource.
+    // Denkeeper's own settings go beside the API's resource.
     let mut sent = changed.clone();
+    let remove_deleted = if holds_stalled(section) {
+        sent.as_object_mut()
+            .and_then(|object| object.remove(REMOVE_DELETED))
+            .and_then(|value| value.as_bool())
+    } else {
+        None
+    };
     let stalled = if holds_stalled(section) {
         let value = sent
             .as_object_mut()
@@ -733,6 +754,12 @@ async fn save(
             if let Some(minutes) = stalled
                 && let Err(error) =
                     denkeeper_db::downloads::save_stalled_download_minutes(&ui.pool, minutes).await
+            {
+                return page_frame::server_error(&error);
+            }
+            if let Some(remove) = remove_deleted
+                && let Err(error) =
+                    denkeeper_db::downloads::save_remove_deleted_downloads(&ui.pool, remove).await
             {
                 return page_frame::server_error(&error);
             }

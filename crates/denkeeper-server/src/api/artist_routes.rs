@@ -830,8 +830,11 @@ pub(crate) async fn remove_artist(
         if notice.artist.is_some() {
             notice.deleted_files = delete_files;
             crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
-            transaction.commit().await?;
         }
+        // Its downloads, removed from the client after (D188); only once
+        // the artist is gone, should the delete below fail.
+        crate::downloads::cleanup::queue_deleted_downloads(&mut transaction, "music", id).await?;
+        transaction.commit().await?;
     }
     if let Some(path) = music::delete_artist(&api.pool, id).await? {
         tracing::info!(artist_id = id, delete_files, "artist deleted");

@@ -17,6 +17,8 @@ use denkeeper_db::downloads::{self, DownloadOutcome};
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{ClientFolders, DownloadClientItem, RemoveData};
 
+use denkeeper_db::commands::{Command, CommandError, HandlerResult};
+
 use crate::client_cache;
 
 /// Why an item is on the list.
@@ -137,6 +139,16 @@ async fn all_clients(
 /// Builds the list from every enabled download client of every library
 /// (D181: the movies' and music's downloads too, not as strangers).
 pub async fn cleanup_list(pool: &PgPool) -> Result<CleanupList, denkeeper_db::sqlx::Error> {
+    cleanup_list_for(pool, HashSet::new()).await
+}
+
+/// [`cleanup_list`], with the downloads of a just deleted item (client
+/// ids, upper case) listed as removed from the library even while they
+/// download or wait for an import (D188).
+async fn cleanup_list_for(
+    pool: &PgPool,
+    deleted: HashSet<String>,
+) -> Result<CleanupList, denkeeper_db::sqlx::Error> {
     let mut list = CleanupList::default();
     let mut found = Vec::new();
     let mappings = crate::downloads::path_mappings::path_mappings(pool).await?;
@@ -179,7 +191,7 @@ pub async fn cleanup_list(pool: &PgPool) -> Result<CleanupList, denkeeper_db::sq
         return Ok(list);
     }
     let library = downloads::library_file_paths(pool).await?;
-    let checked = tokio::task::spawn_blocking(move || check_on_disk(&found, &library))
+    let checked = tokio::task::spawn_blocking(move || check_on_disk(&found, &library, &deleted))
         .await
         .unwrap_or_else(|error| CleanupList {
             items: Vec::new(),
@@ -208,6 +220,84 @@ pub async fn remove_items(
     keys: &[String],
 ) -> Result<RemoveReport, denkeeper_db::sqlx::Error> {
     let list = cleanup_list(pool).await?;
+    remove_listed(pool, &list, keys).await
+}
+
+/// `RemoveDeletedDownloads` (D188), queued when a series, movie or artist
+/// is deleted with `downloadIds`, its downloads: those the cleanup list
+/// then holds are removed with their data, as Activity > Cleanup removes
+/// them. One still hardlinked into the library stays.
+pub async fn remove_deleted_downloads(pool: &PgPool, command: &Command) -> HandlerResult {
+    let database = |error: denkeeper_db::sqlx::Error| {
+        CommandError::new(format!("Database error while removing downloads: {error}"))
+    };
+    let deleted: HashSet<String> = command.body["downloadIds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .map(str::to_uppercase)
+        .collect();
+    if deleted.is_empty() {
+        return Ok(Some("No downloads to remove".to_owned()));
+    }
+    let list = cleanup_list_for(pool, deleted.clone())
+        .await
+        .map_err(database)?;
+    let keys: Vec<String> = list
+        .items
+        .iter()
+        .filter(|item| {
+            item.download_id
+                .as_ref()
+                .is_some_and(|id| deleted.contains(&id.to_uppercase()))
+        })
+        .map(CleanupItem::key)
+        .collect();
+    let report = remove_listed(pool, &list, &keys).await.map_err(database)?;
+    for problem in &list.problems {
+        tracing::warn!(%problem, "removing a deleted item's downloads");
+    }
+    let mut message = format!("Removed {} download(s)", report.removed.len());
+    if !report.failed.is_empty() {
+        message.push_str(&format!("; not removed: {}", report.failed.join("; ")));
+    }
+    Ok(Some(message))
+}
+
+/// Queues `RemoveDeletedDownloads` for the downloads of the series, movie
+/// or artist `id` (`library`: `series`, `movies` or `music`), in the
+/// transaction that deletes it and before the delete clears their link;
+/// nothing when the setting is off or it has none (D188).
+///
+/// # Errors
+/// The database's.
+pub(crate) async fn queue_deleted_downloads(
+    connection: &mut denkeeper_db::sqlx::PgConnection,
+    library: &str,
+    id: i32,
+) -> Result<(), denkeeper_db::sqlx::Error> {
+    if !downloads::remove_deleted_downloads(&mut *connection).await? {
+        return Ok(());
+    }
+    let ids = downloads::item_download_ids(&mut *connection, library, id).await?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let command = crate::movie_collections::queued(
+        "RemoveDeletedDownloads",
+        serde_json::json!({ "downloadIds": ids }),
+    );
+    denkeeper_db::commands::push_in(connection, &command).await?;
+    Ok(())
+}
+
+/// Removes the items of `list` whose key is in `keys`.
+async fn remove_listed(
+    pool: &PgPool,
+    list: &CleanupList,
+    keys: &[String],
+) -> Result<RemoveReport, denkeeper_db::sqlx::Error> {
     let mut report = RemoveReport::default();
     let chosen: Vec<&CleanupItem> = list
         .items
@@ -307,7 +397,11 @@ struct ClientFindings {
 
 /// The blocking part: drops items hardlinked into the library and lists
 /// the leftovers in each client's folders.
-fn check_on_disk(found: &[ClientFindings], library: &[String]) -> CleanupList {
+fn check_on_disk(
+    found: &[ClientFindings],
+    library: &[String],
+    deleted: &HashSet<String>,
+) -> CleanupList {
     let linked = library_inodes(library);
     let mut list = CleanupList::default();
     // A download as whichever library's copy of its client tracked it:
@@ -330,7 +424,14 @@ fn check_on_disk(found: &[ClientFindings], library: &[String]) -> CleanupList {
             let outcome = outcomes
                 .get(&(client.link_id, item.download_id.as_str()))
                 .copied();
-            let Some(reason) = reason_for(item, outcome) else {
+            // A just deleted item's downloads go whatever their state.
+            let of_deleted = || {
+                deleted.contains(&item.download_id.to_uppercase())
+                    && outcome.is_some_and(|outcome| !outcome.has_item)
+            };
+            let Some(reason) = reason_for(item, outcome)
+                .or_else(|| of_deleted().then_some(CleanupReason::RemovedFromLibrary))
+            else {
                 continue;
             };
             if any_in(Path::new(&item.output_path), &linked) {
@@ -598,7 +699,7 @@ mod tests {
             ],
         }];
         let library = [library.join("e01.mkv").to_string_lossy().into_owned()];
-        let list = check_on_disk(&found, &library);
+        let list = check_on_disk(&found, &library, &HashSet::new());
         assert!(list.problems.is_empty(), "{:?}", list.problems);
         let mut shown: Vec<_> = list
             .items
@@ -672,7 +773,7 @@ mod tests {
             copy(1, Vec::new()),
             copy(2, vec![outcome("M", "imported", true, 1, 1)]),
         ];
-        let list = check_on_disk(&found, &[]);
+        let list = check_on_disk(&found, &[], &HashSet::new());
         let listed: Vec<(&str, CleanupReason)> = list
             .items
             .iter()
@@ -698,7 +799,7 @@ mod tests {
             },
             outcomes: Vec::new(),
         }];
-        let list = check_on_disk(&found, &[]);
+        let list = check_on_disk(&found, &[], &HashSet::new());
         assert!(list.items.is_empty());
         assert_eq!(list.problems.len(), 1);
         assert!(

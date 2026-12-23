@@ -3415,3 +3415,11 @@ D180. The findings D179 left, fixed one commit each.
 - `downloads/stalled.rs`: `fail_stalled` after each poll, through each library's failed download handling.
 - Settings > Download Clients > Options: Stalled Download Handling, saved beside Sonarr's resource.
 - Tests: `stalled_downloads_are_failed_once_the_setting_allows` (off by default, the clock kept by unchanged polls, queued ones left, blocklist and redownload); the options page test saves, shows and refuses the setting.
+
+## 2026-12-23: A deleted item's downloads removed (21b, D188)
+
+- Migration 108: `download_client_config.remove_deleted_downloads` (default on).
+- `denkeeper-db` `downloads/deleted_downloads.rs`: the setting, `item_download_ids`.
+- `downloads/cleanup.rs`: `queue_deleted_downloads` in the deletes' transactions (`remove_movie`, `delete_series`, `remove_artist`); `RemoveDeletedDownloads` builds the cleanup list with those downloads counted as removed from the library in any state and removes them through the cleanup's removal.
+- Settings > Download Clients > Options: Remove Downloads of Deleted Items.
+- Tests: `a_deleted_series_downloads_leave_the_client` (downloading and finished ones removed with their data, a stranger kept, nothing queued when off); the movie import test deletes its movie and checks the blackhole download is gone and the unknown one kept; the options page saves the toggle.

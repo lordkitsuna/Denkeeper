@@ -866,6 +866,8 @@ pub(crate) async fn remove_movie(
             .map(|file| file.size);
     }
     crate::notifications::notice_builder::queue(&mut transaction, &notice).await?;
+    // Its downloads, removed from the client after (D188).
+    crate::downloads::cleanup::queue_deleted_downloads(&mut transaction, "movies", id).await?;
     if !movies::delete_movie_in(&mut transaction, id).await? {
         return Ok(false);
     }

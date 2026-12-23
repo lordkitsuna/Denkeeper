@@ -2,6 +2,7 @@
 //! (docs/DECISIONS.md D8, D22, D41).
 
 mod cleanup;
+mod deleted_downloads;
 mod download_client;
 mod download_file;
 mod pending_release;
@@ -10,6 +11,9 @@ mod stalled;
 mod tracked_download;
 
 pub use cleanup::{DownloadOutcome, download_outcomes, library_file_paths};
+pub use deleted_downloads::{
+    item_download_ids, remove_deleted_downloads, save_remove_deleted_downloads,
+};
 pub use download_client::{
     DownloadClientDefinition, DownloadClientRow, client_folders, delete_download_clients,
     download_client, download_clients, folders_due, insert_download_client, record_folders,

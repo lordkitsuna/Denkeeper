@@ -4010,6 +4010,32 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
         queue.body["records"][0]["statusMessages"][0]["messages"],
         json!(["Unable to parse download, automatic import is not possible."])
     );
+
+    // Deleting the movie removes its downloads from the client, as
+    // Activity > Cleanup would (D188); the unknown one stays.
+    let waiting = "Possible.Heist.2021.720p.WEB-DL.x264-NEW";
+    let (_, _, waiting_folder) = finish(waiting).await;
+    let deleted = send(&app, "DELETE", &format!("/api/v3/movie/{movie_id}"), None).await;
+    assert_eq!(deleted.status, StatusCode::OK, "{}", deleted.body);
+    let body: Value = sqlx::query_scalar(
+        "SELECT body FROM commands WHERE name = 'RemoveDeletedDownloads' AND status = 'queued'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let message = denkeeper_server::downloads::cleanup::remove_deleted_downloads(
+        &pool,
+        &command("RemoveDeletedDownloads", body),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(message.starts_with("Removed "), "{message}");
+    assert!(!waiting_folder.exists(), "{message}");
+    assert!(
+        watch_folder.path().join(unknown).exists(),
+        "not the movie's"
+    );
 }
 
 /// A movie PUT with `moveFiles` (D145): the path changes once `MoveMovie`

@@ -6200,3 +6200,36 @@ After** (minutes, 0 to 10,080; 0, the default, leaves them alone).
   rather than no progress, and torrents with no peers that never
   started (they count once the client says downloading). Asked for in
   the trackers, left until someone needs them.
+
+## D188. A deleted item's downloads removed as Cleanup removes them (2026-12-23)
+
+Step 21b, the owner's third feature (D184; Radarr #3918): "removing
+the download when the movie is deleted. It can just trigger the same
+path that cleanup does."
+
+- **When**: deleting a series, movie or artist from anywhere (the
+  pages, the three APIs and their editors, the movie lists' clean
+  library) reads its
+  downloads still in a client (`tracked_downloads` with its id, not
+  gone) inside the delete's transaction, before the delete clears the
+  link, and queues `RemoveDeletedDownloads` with their client ids in
+  that transaction. A restart in between keeps the command; a delete
+  that rolls back takes it with it. The artist's delete commits in its
+  own transaction, so its command is queued just before; the removal
+  only counts downloads whose item is gone, so a failed artist delete
+  removes nothing.
+- **How**: the command builds Activity > Cleanup's list with those
+  downloads counted as "Removed from the library" whatever their state
+  (downloading, waiting for an import or blocked too: nothing of the
+  deleted item needs them), then removes the ones on it through the
+  cleanup's own removal: the client deletes them with their data, dry
+  run plans instead, and one with a file still hardlinked into the
+  library stays. Downloads it doesn't list (another item's, unknown
+  ones) are never touched.
+- **Setting**: Settings > Download Clients > Options > Remove Downloads
+  of Deleted Items, on by default as the owner asked for the behaviour;
+  off keeps seeding them (private trackers' seeding rules), and they
+  stay on Activity > Cleanup's list as before. Like D187's setting it
+  sits beside Sonarr's resource, not in it.
+- **All three libraries**: the owner named movies; the path is the
+  same for series and artists, so they share it.

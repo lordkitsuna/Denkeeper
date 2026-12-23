@@ -4560,6 +4560,117 @@ async fn stalled_downloads_are_failed_once_the_setting_allows(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_deleted_series_downloads_leave_the_client(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            magnet_item("two", "Possible.Agents.S01E02.1080p.WEB-DL-GRP", 3),
+            magnet_item("three", "Possible.Agents.S01E03.1080p.WEB-DL-GRP", 4),
+        ]);
+    });
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    let hash = |n: u128| format!("{n:040x}");
+    transmission.with(|state| {
+        state.torrents = vec![
+            // Still downloading, and finished but blocked from importing.
+            torrent(
+                &hash(3),
+                "Possible.Agents.S01E02.1080p.WEB-DL-GRP",
+                "tv-sonarr",
+                500,
+            ),
+            torrent(
+                &hash(4),
+                "Possible.Agents.S01E03.1080p.WEB-DL-GRP",
+                "tv-sonarr",
+                0,
+            ),
+            // Not Denkeeper's: left alone.
+            torrent(&hash(9), "Someone.Elses.Download", "tv-sonarr", 500),
+        ];
+    });
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+
+    let deleted = send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/series/{}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    let queued = queued_commands(&pool).await;
+    let (_, body) = queued
+        .iter()
+        .find(|(name, _)| name == "RemoveDeletedDownloads")
+        .expect("queued with the delete");
+    let message = denkeeper_server::downloads::cleanup::remove_deleted_downloads(
+        &pool,
+        &command("RemoveDeletedDownloads", body.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(message.as_deref(), Some("Removed 2 download(s)"));
+    let removed: Vec<Value> = transmission
+        .calls("torrent-remove")
+        .iter()
+        .map(|call| call["ids"][0].clone())
+        .collect();
+    assert_eq!(removed.len(), 2, "{removed:?}");
+    for call in transmission.calls("torrent-remove") {
+        assert_eq!(call["delete-local-data"], true, "with their data");
+    }
+    let stranger = hash(9).to_uppercase();
+    assert!(
+        !removed.iter().any(|id| id
+            .as_str()
+            .is_some_and(|id| id.eq_ignore_ascii_case(&stranger))),
+        "{removed:?}"
+    );
+
+    // Off: a delete queues nothing.
+    denkeeper_db::downloads::save_remove_deleted_downloads(&pool, false)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM commands")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let other = library_with_show(&pool).await;
+    // The stranger, as if it were the other series'.
+    sqlx::query("UPDATE tracked_downloads SET series_id = $1 WHERE upper(download_id) = $2")
+        .bind(other.series)
+        .bind(&stranger)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        denkeeper_db::downloads::item_download_ids(&pool, "series", other.series)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    send(
+        &app,
+        "DELETE",
+        &format!("/api/v5/series/{}", other.series),
+        None,
+    )
+    .await;
+    assert!(
+        queued_commands(&pool)
+            .await
+            .iter()
+            .all(|(name, _)| name != "RemoveDeletedDownloads")
+    );
+}
+
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_failing_indexer_rests_then_recovers(pool: PgPool) {
     let (_show, _app, _transmission, fake) = automatic_setup(&pool).await;
     fake.with(|state| state.status = Some(503));

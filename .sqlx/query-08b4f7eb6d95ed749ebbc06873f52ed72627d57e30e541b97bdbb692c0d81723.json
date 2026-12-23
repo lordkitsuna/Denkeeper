@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE download_client_config SET remove_deleted_downloads = $1 WHERE id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "08b4f7eb6d95ed749ebbc06873f52ed72627d57e30e541b97bdbb692c0d81723"
+}

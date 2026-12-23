@@ -504,6 +504,8 @@ pub(crate) async fn delete_series(
     if exclude {
         denkeeper_db::import_lists::exclude_series(&mut transaction, id).await?;
     }
+    // Its downloads, removed from the client after (D188).
+    crate::downloads::cleanup::queue_deleted_downloads(&mut transaction, "series", id).await?;
     if !library::delete_series_in(&mut transaction, id).await? {
         return Ok(false);
     }

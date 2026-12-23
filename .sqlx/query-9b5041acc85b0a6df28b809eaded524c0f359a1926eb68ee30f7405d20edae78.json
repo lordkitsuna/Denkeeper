@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT DISTINCT download_id AS \"download_id!\" FROM tracked_downloads\n        WHERE gone_at IS NULL\n          AND CASE $1::text WHEN 'series' THEN series_id = $2\n                            WHEN 'movies' THEN movie_id = $2\n                            WHEN 'music' THEN artist_id = $2\n                            ELSE false END\n        ORDER BY 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "download_id!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tracked_downloads",
+            "name": "download_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9b5041acc85b0a6df28b809eaded524c0f359a1926eb68ee30f7405d20edae78"
+}
