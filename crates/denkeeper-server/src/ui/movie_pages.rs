@@ -480,6 +480,9 @@ struct MovieDetailsPage {
     import_link: String,
     file: Option<FileRow>,
     extras: Vec<ExtraRow>,
+    /// Extra versions (D186), and the profiles their forms offer.
+    versions: Vec<crate::ui::movie_version_pages::VersionRow>,
+    profile_choices: Vec<(i32, String)>,
 }
 
 /// The movie's file as its page shows it.
@@ -555,6 +558,9 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
         "MoviesSearch" => Some("Search queued."),
         "RenameMovie" => Some("Rename queued."),
         "fileDeleted" => Some("Movie file deleted."),
+        "versionAdded" => Some("Version added."),
+        "versionSaved" => Some("Version saved."),
+        "versionDeleted" => Some("Version removed."),
         _ => None,
     }
 }
@@ -598,7 +604,18 @@ pub async fn details(
         Err(error) => return page_frame::server_error(&error),
     };
     let import_link = format!("{}/movies/import?movieId={}", ui.url_base, movie.id);
+    let profile_choices: Vec<(i32, String)> = profiles
+        .iter()
+        .map(|profile| (profile.id, profile.name.clone()))
+        .collect();
+    let versions =
+        match crate::ui::movie_version_pages::versions_of(&ui, movie.id, &profile_choices).await {
+            Ok(versions) => versions,
+            Err(error) => return page_frame::server_error(&error),
+        };
     let page = MovieDetailsPage {
+        versions,
+        profile_choices,
         import_link,
         file: files.first().map(file_row),
         extras: extras.iter().map(extra_row).collect(),

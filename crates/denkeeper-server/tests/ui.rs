@@ -5874,6 +5874,95 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     assert_eq!(stale.status, StatusCode::BAD_REQUEST);
     assert!(stale.body.contains("try searching again"), "{}", stale.body);
 
+    // Versions (D186): added, refused when the name is taken or bad,
+    // changed and removed; the Radarr API never shows them.
+    let profile = api_json(&app, "/api/v3/qualityprofile").await[0]["id"].clone();
+    let add_version = |form: String| {
+        let (app, cookie, slug) = (app.clone(), cookie.clone(), slug.clone());
+        async move {
+            signed_in(
+                &app,
+                "POST",
+                &format!("/movies/{slug}/versions"),
+                &cookie,
+                Some(&form),
+            )
+            .await
+        }
+    };
+    let added = add_version(format!(
+        "name=2160p&qualityProfileId={profile}&monitored=on"
+    ))
+    .await;
+    assert_eq!(
+        added.location.as_deref(),
+        Some(format!("/movies/{slug}?notice=versionAdded").as_str())
+    );
+    let taken = add_version(format!("name=2160P&qualityProfileId={profile}")).await;
+    assert_eq!(taken.status, StatusCode::BAD_REQUEST);
+    assert!(
+        taken.body.contains("already has a version"),
+        "{}",
+        taken.body
+    );
+    let bad = add_version(format!("name=a%2Fb&qualityProfileId={profile}")).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert!(bad.body.contains("1 to 32 letters"), "{}", bad.body);
+    let page = signed_in(&app, "GET", &format!("/movies/{slug}"), &cookie, None).await;
+    assert!(
+        page.body.contains("<td>2160p</td>")
+            && page
+                .body
+                .contains(r#"<span class="episode-state missing">Missing</span>"#),
+        "{}",
+        page.body
+    );
+    let version: i32 = denkeeper_db::sqlx::query_scalar("SELECT id FROM movie_versions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(
+        page.body
+            .contains(&format!("/movies/{slug}/versions/{version}/delete"))
+    );
+    let saved = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/versions/{version}"),
+        &cookie,
+        Some(&format!("name=4K+HDR&qualityProfileId={profile}")),
+    )
+    .await;
+    assert_eq!(
+        saved.location.as_deref(),
+        Some(format!("/movies/{slug}?notice=versionSaved").as_str())
+    );
+    let page = signed_in(&app, "GET", &format!("/movies/{slug}"), &cookie, None).await;
+    assert!(
+        page.body.contains("4K HDR") && page.body.contains("Unmonitored"),
+        "{}",
+        page.body
+    );
+    let listed = api_json(&app, "/api/v3/movie").await;
+    assert!(!listed.to_string().contains("4K HDR"), "{listed}");
+    let removed = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/versions/{version}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        removed.location.as_deref(),
+        Some(format!("/movies/{slug}?notice=versionDeleted").as_str())
+    );
+    let left: i64 = denkeeper_db::sqlx::query_scalar("SELECT count(*) FROM movie_versions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+
     // The list's filter, sorting and select mode.
     let id = api_json(&app, "/api/v3/movie").await[0]["id"].clone();
     let downloaded = signed_in(&app, "GET", "/movies?filter=downloaded", &cookie, None).await;

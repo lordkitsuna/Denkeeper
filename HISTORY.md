@@ -3334,3 +3334,11 @@ D180. The findings D179 left, fixed one commit each.
 - `movie_pages::index`: `sort`, `dir`, `filter` and `select` (`MOVIE_SORTS`, `MOVIE_FILTERS`); `movie_select_pages` (`POST /movies/select` and `/movies/select/apply`, `movie_select.html`); `a_movie_is_added_viewed_edited_and_deleted_through_the_pages` checks the filter, sorting, a search and an edit.
 - `denkeeper.css`: failed posters as a plain panel.
 - `series_select_pages::reopen` and `movie_select_pages::reopen` answer a GET of the select pages with the list in select mode; `select_mode_edits_tags_monitors_renames_and_deletes` checks it.
+
+## 2026-12-23: Movie versions stored (20a)
+
+- Migration `20261223000104_movie_versions.sql`: `movie_versions` (name by the D186 rule, unique per movie ignoring case; profile; monitored) and `movie_version_files` (`movie_files`' columns, one per version).
+- `denkeeper_db::movies::movie_version`: `movie_versions`, `add_movie_version`, `update_movie_version`, `delete_movie_version`, `movie_version_files`, `SaveMovieVersionError`.
+- `denkeeper_organizer::versions`: `valid_version_name`, `versioned_stem`, `version_in_stem`, with unit tests.
+- `movie_disk_scan::belongs_to_version`: the main scan leaves version files alone; `finished_movie_downloads_are_imported` checks a better file named for a version is left, then taken once the version goes.
+- `ui::movie_version_pages` (`POST /movies/{slug}/versions`, `/versions/{id}`, `/versions/{id}/delete`) and the Versions section of `movie_details.html`; `a_movie_is_added_viewed_edited_and_deleted_through_the_pages` checks adding, a taken and a bad name, editing, the API not showing it, and removing.

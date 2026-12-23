@@ -151,6 +151,19 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
         }
     }
 
+    // A version's file (D186), recorded or named so, is never the main
+    // one: it is left out of what the main file may be chosen from.
+    let versions = movies::movie_versions(pool, Some(&[movie_id])).await?;
+    let version_files = movies::movie_version_files(pool, &[movie_id]).await?;
+    let found: Vec<FoundFile> = found
+        .into_iter()
+        .filter(|file| {
+            stored
+                .iter()
+                .any(|known| known.relative_path == file.relative_path)
+                || !belongs_to_version(file, &versions, &version_files)
+        })
+        .collect();
     let unmapped: Vec<FoundFile> = found
         .iter()
         .filter(|file| {
@@ -244,6 +257,30 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
         "movie scanned"
     );
     Ok(result)
+}
+
+/// Whether a found file is one of the movie's versions': recorded as
+/// one, or named with a version's ending.
+fn belongs_to_version(
+    file: &FoundFile,
+    versions: &[movies::MovieVersionRow],
+    version_files: &[movies::MovieVersionFile],
+) -> bool {
+    if version_files
+        .iter()
+        .any(|known| known.file.relative_path == file.relative_path)
+    {
+        return true;
+    }
+    let names: Vec<&str> = versions
+        .iter()
+        .map(|version| version.name.as_str())
+        .collect();
+    file.path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .and_then(|stem| denkeeper_organizer::versions::version_in_stem(stem, &names))
+        .is_some()
 }
 
 /// Whether a found file's quality is above the recorded file's: by the

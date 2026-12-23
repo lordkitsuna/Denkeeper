@@ -5,7 +5,8 @@
 //! files and Radarr's naming settings (D141), their extra files (D146),
 //! cast and crew (D147), Radarr's metadata settings (D155), collections
 //! (D157), import list exclusions (D159), import lists (D160) and
-//! what their sync keeps (D161, D162).
+//! what their sync keeps (D161, D162), and extra versions with their
+//! files (D186).
 
 mod movie;
 mod movie_blocklist;
@@ -23,6 +24,7 @@ mod movie_naming;
 mod movie_pending;
 mod movie_quality;
 mod movie_release_profile;
+mod movie_version;
 
 pub use movie::{
     MovieMetadata, MovieRow, MovieSettings, MovieTranslation, NewMovie, alternative_title,
@@ -95,4 +97,8 @@ pub use movie_quality::{
 pub use movie_release_profile::{
     MovieReleaseProfile, delete_movie_release_profile, insert_movie_release_profile,
     movie_release_profile, movie_release_profiles, update_movie_release_profile,
+};
+pub use movie_version::{
+    MovieVersionFile, MovieVersionRow, SaveMovieVersionError, add_movie_version,
+    delete_movie_version, movie_version_files, movie_versions, update_movie_version,
 };

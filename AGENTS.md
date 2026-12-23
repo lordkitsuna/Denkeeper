@@ -303,7 +303,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_profile_pages.rs` (Settings > Music's metadata profiles;
     D177), `movie_pages.rs` (Movies: index with sorting and filters, details, add, edit,
     delete, Settings > Movies; D102; the movie's file and commands,
-    D152), `movie_select_pages.rs` (the Movies list's select mode; D185), `movie_import_page.rs` (Movies > Manual Import; D152),
+    D152), `movie_select_pages.rs` (the Movies list's select mode; D185),
+    `movie_version_pages.rs` (a movie's extra versions on its page; D186), `movie_import_page.rs` (Movies > Manual Import; D152),
     `movie_naming_page.rs` (Settings > Movies > Naming; D152),
     `music_naming_page.rs` (Settings > Music > Naming; D177),
     `music_import_page.rs` (Music > Manual Import; D177),
@@ -635,7 +636,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   validation), `src/naming_input.rs` (what names are built from),
   `src/movie_file_name_builder.rs` (Radarr's builder, samples and format
   rules; D141), `src/track_file_name_builder.rs` (Lidarr's track names,
-  artist folders, samples and format rules; D177);
+  artist folders, samples and format rules; D177), `src/versions.rs`
+  (extra versions' names in file names; D186);
   `tests/movie_naming.rs` (Radarr's naming fixtures).
 - `crates/denkeeper-importlists/`: import lists (D45):
   `src/implementation.rs` (what `schema` lists), `src/import_list.rs`
@@ -731,7 +733,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `movie_import_list.rs` (import lists, the sync level; D160),
     `movie_list_sync.rs` (their items and statuses, D161; the listed
     movies' TMDB details, D162),
-    `movie_credit.rs` (cast and crew; D147).
+    `movie_credit.rs` (cast and crew; D147), `movie_version.rs` (extra
+    versions and their files, beside `movie_files`; D186).
   - `src/music/`: the music library (D177): `music_profile.rs` (Lidarr's
     quality definitions, quality and metadata profiles),
     `music_artist.rs` (artists, their metadata, albums, releases and

@@ -3711,6 +3711,39 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
         Some("0 file(s) found, 0 removed"),
         "settled"
     );
+    // D186: a file named for one of the movie's versions is never taken
+    // as the main file, better or not; without the version it would be.
+    let extra = movie_folder.join("Possible.Heist.2021.1080p.BluRay.PROPER.x264-BIG - Extra.mkv");
+    std::fs::write(&extra, vec![7_u8; 1024]).unwrap();
+    let version = denkeeper_db::movies::add_movie_version(
+        &pool,
+        i32::try_from(movie_id).unwrap(),
+        "extra",
+        1,
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        rescan(json!({"movieId": movie_id})).await.as_deref(),
+        Some("0 file(s) found, 0 removed"),
+        "the version's file left alone"
+    );
+    assert!(
+        denkeeper_db::movies::delete_movie_version(
+            &pool,
+            i32::try_from(movie_id).unwrap(),
+            version
+        )
+        .await
+        .unwrap()
+    );
+    assert_eq!(
+        rescan(json!({"movieId": movie_id})).await.as_deref(),
+        Some("1 file(s) found, 0 removed"),
+        "with the version gone, the better file is the movie's"
+    );
+    std::fs::remove_file(&extra).unwrap();
     std::fs::remove_file(&twin).unwrap();
     std::fs::remove_file(&better).unwrap();
 

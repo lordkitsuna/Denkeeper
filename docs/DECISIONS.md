@@ -6045,3 +6045,31 @@ The gaps D183 left, built first in D184's order:
   for an image that failed.
 - **Reloading a select-mode page**, which was reached by a POST, now
   redirects to the list in select mode rather than answering 405.
+
+## D186. Versions: their own tables beside the main ones (2026-12-23)
+
+An extra version of a movie is a `movie_versions` row (name, quality
+profile, monitored) and its file a `movie_version_files` row, a table
+beside `movie_files` rather than a version column on it. The owner
+chose that the Sonarr and Radarr APIs show only the main version
+(D184): with separate tables every existing read of `movie_files`, and
+everything built on them (the API, the judge, health, statistics,
+cleanup), stays the main version's by construction, where a column
+would need a filter in each of them and one missed filter would leak a
+version's file into Overseerr or Bazarr. The cost is a handful of
+duplicated queries for the version files.
+
+- **Names.** A version's name goes into file names, so it is 1 to 32
+  letters, digits, spaces and `+ - . _ ( )`, not starting or ending
+  with a space, unique per movie ignoring case. The file is the main
+  file's name by the naming settings with ` - {name}` before the
+  extension (Plex's and Jellyfin's convention for versions).
+- **Scans.** The movie's own scan leaves alone files recorded as a
+  version's and files whose name ends with ` - {name}` of one of its
+  versions, so a version's file never becomes the main one.
+- **Downloads, history and pending releases** (20b) carry a nullable
+  version id; the main's reads take the rows without one. The
+  blocklist is shared: a bad release is bad for every version.
+- **Deleting a version** is refused while it has a download in the
+  queue; its file is deleted (to the recycle bin) when asked.
+- **Music** has no versions (D184).

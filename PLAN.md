@@ -1292,3 +1292,23 @@ naming, profiles, lists). Each part is its own commit, in this order:
   clients, connections, path mappings, import lists, metadata
   consumers, auto tagging; 19l4 the page and `ImportLidarr`.
 
+
+## Step 20: several versions of a movie or series (D186)
+The owner (2026-12-23, D184): the most asked-for feature across
+Sonarr's and Radarr's trackers. An item keeps its main version, which
+is all the Sonarr and Radarr APIs show, and may have extra versions,
+each with its own name and quality profile, whose files sit in the
+item's folder with the version's name after the main file name
+(`Movie (2020) - 2160p.mkv`). Movies first, then series. Each part is
+its own commit:
+- 20a: movie versions stored (`movie_versions`, `movie_version_files`),
+  added, edited and removed on the movie's page; their file names; the
+  movie's scans leaving version files alone.
+- 20b: a version's judge (its profile, its file, its downloads and
+  history), interactive search and grabbing for a version; downloads
+  and history carry the version, the main's reads leave it out.
+- 20c: a version's downloads imported into its file (upgrades within
+  the version), its files found by scans, renamed with the movie's.
+- 20d: automatic searches, missing and cutoff searches and RSS sync
+  judging each monitored version.
+- 20e: series versions, the same steps for episodes.

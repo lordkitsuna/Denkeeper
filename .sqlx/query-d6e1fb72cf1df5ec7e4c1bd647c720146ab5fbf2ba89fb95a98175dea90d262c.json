@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE movie_versions SET name = $3, quality_profile_id = $4, monitored = $5\n         WHERE id = $2 AND movie_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Text",
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d6e1fb72cf1df5ec7e4c1bd647c720146ab5fbf2ba89fb95a98175dea90d262c"
+}

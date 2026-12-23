@@ -96,5 +96,47 @@
     </div>
     {% endif %}
   </section>
+  <section class="settings-section" id="versions">
+    <h2>Versions{% if !versions.is_empty() %} <span class="count">{{ versions.len() }}</span>{% endif %}</h2>
+    <p class="muted">An extra version keeps its own file beside the main one, by its own profile, named like the main file with &ldquo; - name&rdquo; at the end. Programs using the Radarr API see only the main version.</p>
+    {% if !versions.is_empty() %}
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>Version</th><th>Quality Profile</th><th>File</th><th></th></tr></thead>
+      <tbody>
+        {% for version in versions %}
+        <tr{% if !version.monitored %} class="unmonitored"{% endif %}>
+          <td>{{ version.name }}{% if !version.monitored %} <span class="badge muted">Unmonitored</span>{% endif %}</td>
+          <td>{{ version.quality_profile }}</td>
+          <td>{% if let Some((file_path, file_quality, file_size)) = version.file %}<span class="episode-state downloaded">{{ file_quality }}</span> <span class="release-title">{{ file_path }}</span> <span class="muted nowrap">{{ file_size }}</span>{% else %}<span class="episode-state missing">Missing</span>{% endif %}</td>
+          <td class="narrow">
+            <details class="row-menu">
+              <summary class="tool-button">Edit</summary>
+              <div class="popover">
+                <form class="version-form" action="{{ here }}/versions/{{ version.id }}" method="post">
+                  <label>Name <input type="text" name="name" value="{{ version.name }}" required maxlength="32"></label>
+                  <label>Quality Profile <select name="qualityProfileId">{% for (profile_id, profile_name) in profile_choices %}<option value="{{ profile_id }}"{% if *profile_id == version.quality_profile_id %} selected{% endif %}>{{ profile_name }}</option>{% endfor %}</select></label>
+                  <label class="checkbox"><input type="checkbox" name="monitored"{% if version.monitored %} checked{% endif %}> Monitored</label>
+                  <button class="button primary" type="submit">Save</button>
+                </form>
+                <form action="{{ here }}/versions/{{ version.id }}/delete" method="post">
+                  <button class="button danger" type="submit">Remove Version</button>
+                </form>
+              </div>
+            </details>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% endif %}
+    <form class="inline-form version-add" action="{{ here }}/versions" method="post">
+      <input type="text" name="name" placeholder="Name, e.g. 2160p" aria-label="Version name" required maxlength="32">
+      <select name="qualityProfileId" aria-label="Quality profile">{% for (profile_id, profile_name) in profile_choices %}<option value="{{ profile_id }}">{{ profile_name }}</option>{% endfor %}</select>
+      <input type="hidden" name="monitored" value="on">
+      <button class="button" type="submit">Add Version</button>
+    </form>
+  </section>
 </div>
 {% endblock %}
