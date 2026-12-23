@@ -3445,3 +3445,9 @@ D180. The findings D179 left, fixed one commit each.
 - `health_checks::visible_health` for the three APIs' `/health`; `CheckHealth` passes the hidden checks to `health_announce::announce` as quiet sources.
 - System > Status: every library's issues with Hide (a day, a week, for good), Hidden issues with Restore; `POST /system/health/dismiss`, `/system/health/{id}/restore`.
 - Tests: `health_lists_failing_checks` hides, snoozes and restores, and checks quiet sources aren't announced; `system_and_calendar_pages` hides and restores on the page.
+
+## 2026-12-23: RSS sync up to once a day (21d1, D191)
+
+- Migration 110: `indexer_config.rss_sync_interval` checked 10 to 1,440 (or 0).
+- The indexer settings' validator allows up to 1,440; Settings > Indexers > Options says so and why past 120 is a trade.
+- Test: `indexer_and_download_client_settings_are_kept_and_used` saves 720 and refuses 1,441.

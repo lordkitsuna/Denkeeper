@@ -31,7 +31,7 @@ them; I did not re-check every link.
 - Discover for TV: #5481, forum 16848 (11.9k views). Medium (movies have it).
 - Pause/cancel all tasks ("panic button"): #1194 (8). Small.
 - Health message says why a provider was disabled: #6836 (8). Small.
-- RSS sync interval above 120 minutes: forums 5900 (11.7k views), 40433. Small.
+- RSS sync interval above 120 minutes: forums 5900 (11.7k views), 40433. Small. Done (D191).
 - Override the query in interactive search: forum 41230, #332. Small–medium.
 - Next/previous episode in interactive search: forum 39837. Small.
 - Warn before leaving an unsaved form: #6102. Small.

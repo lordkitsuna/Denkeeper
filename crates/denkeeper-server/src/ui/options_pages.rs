@@ -107,7 +107,7 @@ const INDEXER_OPTIONS: Section = Section {
                 setting(
                     "rssSyncInterval",
                     "RSS Sync Interval",
-                    "Interval in minutes. Set to zero to disable (this will stop all automatic release grabbing)",
+                    "Interval in minutes, 10 to 1440 (a day). Set to zero to disable (this will stop all automatic release grabbing). Over 120 minutes, a busy indexer's feed may roll past releases between syncs; searches still find them.",
                     Kind::Number("minutes"),
                 ),
             ],

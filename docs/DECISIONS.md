@@ -6291,3 +6291,15 @@ below, folded, with Restore.
   already recorded isn't announced a second time, as upstream.
 - Denkeeper's own; no upstream API has it, so it lives on the page
   rather than in an API resource.
+
+## D191. The small wins (2026-12-23)
+
+Step 21d: the small requests D184 picked from `docs/feature-research.md`,
+one commit each, recorded here as they land.
+
+- **RSS sync up to once a day** (21d1; Sonarr forums 5900, 40433).
+  Upstream's validator and Denkeeper's table stopped at 120 minutes;
+  both now allow 10 to 1,440. Upstream's reason for the cap stands as
+  the setting's help: past two hours a busy indexer's feed can roll
+  past releases between syncs (searches still find them), which is the
+  user's trade to make on a quiet library or a rate-limited indexer.

@@ -91,11 +91,12 @@ fn validate_indexer(settings: &IndexerSettings) -> Result<(), ApiError> {
     .flatten()
     .collect();
     let interval = settings.rss_sync_interval;
-    if interval != 0 && !(10..=120).contains(&interval) {
+    // Upstream stops at 120 minutes; Denkeeper allows up to a day (D191).
+    if interval != 0 && !(10..=1440).contains(&interval) {
         failures.push(ValidationFailure::rule(
             "RssSyncInterval",
             "RssSyncIntervalValidator",
-            "Must be between 10 and 120 or 0 to disable".to_owned(),
+            "Must be between 10 and 1440 or 0 to disable".to_owned(),
             json!(interval),
         ));
     }

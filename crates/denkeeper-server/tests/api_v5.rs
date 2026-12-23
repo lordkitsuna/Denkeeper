@@ -7662,9 +7662,20 @@ async fn indexer_and_download_client_settings_are_kept_and_used(pool: PgPool) {
         messages,
         [
             "'Minimum Age' must be greater than or equal to '0'.",
-            "Must be between 10 and 120 or 0 to disable"
+            "Must be between 10 and 1440 or 0 to disable"
         ]
     );
+    // Up to a day (D191).
+    for (interval, status) in [(720, StatusCode::ACCEPTED), (1441, StatusCode::BAD_REQUEST)] {
+        let reply = send(
+            &app,
+            "PUT",
+            "/api/v5/settings/indexer/1",
+            Some(json!({"id": 1, "minimumAge": 0, "retention": 0, "maximumSize": 0, "rssSyncInterval": interval})),
+        )
+        .await;
+        assert_eq!(reply.status, status, "{interval}: {}", reply.body);
+    }
     let saved = send(
         &app,
         "PUT",
