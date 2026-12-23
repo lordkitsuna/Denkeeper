@@ -6233,3 +6233,23 @@ path that cleanup does."
   sits beside Sonarr's resource, not in it.
 - **All three libraries**: the owner named movies; the path is the
   same for series and artists, so they share it.
+
+## D189. OR in custom filters: groups of rows (2026-12-23)
+
+Step 21c1 (D184; Sonarr #4987, #5044, Radarr #9365). Upstream's custom
+filter is a list of rows that must all match. Denkeeper's builder
+joins each row to the one before with "and" or "or"; "or" starts a new
+group, and an item matches when every row of any one group does, so
+"A and B or C" is (A and B) or C, as people read it.
+
+- **Stored** as an optional `group` number on each row of the
+  `filters` list (`/api/v5/customfilter` keeps rows as given). Only
+  rows after an "or" carry one, so a filter without OR keeps upstream's
+  exact shape, and every filter saved before reads as one group.
+- **Why groups and not a filter-wide "match any"**: "any" alone can't
+  say "(monitored and continuing) or tagged anime", the shape the
+  requests describe; nested brackets would need a tree editor the
+  server-rendered form can't offer simply. One level of grouping is
+  disjunctive normal form, which expresses any condition.
+- Sonarr's own frontend, if pointed at these filters, ignores `group`
+  and ANDs every row; Denkeeper doesn't serve that frontend.

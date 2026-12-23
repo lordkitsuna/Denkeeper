@@ -16,10 +16,31 @@ use serde_json::Value;
 /// `seriesEditor`).
 pub const SERIES_TYPE: &str = "series";
 
-/// Whether `series` (a series resource as JSON) passes every filter of a
-/// custom filter's `filters` list; filters that aren't objects reject.
+/// Whether `series` (a series resource as JSON) passes a custom filter's
+/// `filters` list; filters that aren't objects reject.
+///
+/// Upstream keeps a series that passes every filter. Denkeeper's OR
+/// (D189): a filter may carry a `group` number (0 when absent); the
+/// series passes when it passes every filter of any one group, so a list
+/// without groups is upstream's.
 pub fn keeps(filters: &[Value], series: &Value, now: DateTime<Utc>) -> bool {
-    filters.iter().all(|filter| passes(filter, series, now))
+    let mut groups: Vec<u64> = filters.iter().map(group_of).collect();
+    groups.sort_unstable();
+    groups.dedup();
+    if groups.is_empty() {
+        return true;
+    }
+    groups.into_iter().any(|group| {
+        filters
+            .iter()
+            .filter(|filter| group_of(filter) == group)
+            .all(|filter| passes(filter, series, now))
+    })
+}
+
+/// A filter's OR group (D189); 0 without one.
+pub fn group_of(filter: &Value) -> u64 {
+    filter.get("group").and_then(Value::as_u64).unwrap_or(0)
 }
 
 fn passes(filter: &Value, series: &Value, now: DateTime<Utc>) -> bool {
@@ -386,6 +407,35 @@ impl Span {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn groups_are_ored_and_their_rows_anded() {
+        let now = Utc::now();
+        let row = |key: &str, value: Value, group: Option<u64>| {
+            let mut row = json!({"key": key, "value": value, "type": "equal"});
+            if let Some(group) = group {
+                row["group"] = json!(group);
+            }
+            row
+        };
+        let show = series();
+        let bbc = row("network", json!(["BBC"]), None);
+        let itv = row("network", json!(["ITV"]), None);
+        let monitored = row("monitored", json!([true]), None);
+        assert!(keeps(&[], &show, now), "no rows: all");
+        assert!(keeps(&[bbc, monitored.clone()], &show, now));
+        assert!(!keeps(&[itv.clone(), monitored.clone()], &show, now), "and");
+        let itv_or_bbc = [itv.clone(), row("network", json!(["BBC"]), Some(1))];
+        assert!(keeps(&itv_or_bbc, &show, now), "or");
+        // (ITV and monitored) or (BBC and unmonitored): neither group.
+        let neither = [
+            itv,
+            monitored,
+            row("network", json!(["BBC"]), Some(2)),
+            row("monitored", json!([false]), Some(2)),
+        ];
+        assert!(!keeps(&neither, &show, now));
+    }
 
     fn series() -> Value {
         json!({

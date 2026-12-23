@@ -3423,3 +3423,9 @@ D180. The findings D179 left, fixed one commit each.
 - `downloads/cleanup.rs`: `queue_deleted_downloads` in the deletes' transactions (`remove_movie`, `delete_series`, `remove_artist`); `RemoveDeletedDownloads` builds the cleanup list with those downloads counted as removed from the library in any state and removes them through the cleanup's removal.
 - Settings > Download Clients > Options: Remove Downloads of Deleted Items.
 - Tests: `a_deleted_series_downloads_leave_the_client` (downloading and finished ones removed with their data, a stranger kept, nothing queued when off); the movie import test deletes its movie and checks the blackhole download is gone and the unknown one kept; the options page saves the toggle.
+
+## 2026-12-23: OR in the series' custom filters (21c1, D189)
+
+- `series_custom_filter::keeps`: rows grouped by their optional `group`; an item passes every row of any one group.
+- `/series/filters`: an and/or select before each row after the first, "or" starting a new group; stored `group` only on rows after an "or"; the list shows "or" before a group's first row.
+- Tests: `groups_are_ored_and_their_rows_anded`, `a_new_group_reads_back_as_or`; `series_custom_filters_are_built_and_applied` saves and applies an OR filter.

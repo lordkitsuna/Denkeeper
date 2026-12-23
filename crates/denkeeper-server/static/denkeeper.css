@@ -315,7 +315,7 @@ table.list .title a { color: var(--ink); font-weight: 500; }
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
 .field label { font-weight: 600; color: var(--ink); }
 .field input[type=text], .field input[type=password], .field input[type=number], .field select,
-.filter-row input[type=text], .filter-row select {
+.filter-row input[type=text], .filter-row select, .filter-join select {
   height: 38px;
   padding: 0 10px;
   border: 1px solid var(--inputBorderColor);
@@ -337,7 +337,7 @@ fieldset.field { border: 0; padding: 0; margin: 0 0 16px; min-width: 0; }
 fieldset.field legend { padding: 0; margin-bottom: 6px; font-weight: 600; color: var(--ink); }
 fieldset.field .checkbox { margin-bottom: 4px; font-weight: normal; }
 .field input:focus-visible, .field select:focus-visible, .field textarea:focus-visible,
-.filter-row input:focus-visible, .filter-row select:focus-visible {
+.filter-row input:focus-visible, .filter-row select:focus-visible, .filter-join select:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }

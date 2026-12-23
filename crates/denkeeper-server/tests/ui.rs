@@ -1981,6 +1981,44 @@ async fn series_custom_filters_are_built_and_applied(pool: PgPool) {
         page.body.contains("Alpha Show") && page.body.contains("Filter: All"),
         "a deleted filter falls back to all"
     );
+
+    // OR (D189): (title contains zebra and monitored) or title contains
+    // alpha keeps both; rows after an "or" carry its group.
+    let form = "id=0&label=Either&key_0=title&type_0=contains&value_0=zebra\
+                &join_1=and&key_1=monitored&type_1=equal&value_1=true\
+                &join_2=or&key_2=title&type_2=contains&value_2=alpha\
+                &join_3=and&key_3=&type_3=equal&value_3=&action=save";
+    let reply = signed_in(&app, "POST", "/series/filters/save", &cookie, Some(form)).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    let saved = api_json(&app, "/api/v5/customfilter").await;
+    assert_eq!(
+        saved[0]["filters"],
+        json!([
+            {"key": "title", "value": ["zebra"], "type": "contains"},
+            {"key": "monitored", "value": [true], "type": "equal"},
+            {"key": "title", "value": ["alpha"], "type": "contains", "group": 1}
+        ])
+    );
+    let shown = reply.location.unwrap();
+    let page = signed_in(&app, "GET", &shown, &cookie, None).await;
+    assert!(
+        page.body.contains("Zebra Show") && page.body.contains("Alpha Show"),
+        "either group"
+    );
+    let page = signed_in(&app, "GET", "/series/filters", &cookie, None).await;
+    assert!(
+        page.body.contains("or Title contains alpha"),
+        "{}",
+        page.body
+    );
+    let id = saved[0]["id"].as_i64().unwrap();
+    let page = signed_in(&app, "GET", &format!("/series/filters/{id}"), &cookie, None).await;
+    assert!(
+        page.body
+            .contains(r#"<option value="or" selected>or (starts a new group)</option>"#),
+        "{}",
+        page.body
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

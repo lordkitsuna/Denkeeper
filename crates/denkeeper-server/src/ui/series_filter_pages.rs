@@ -19,7 +19,7 @@ use crate::ui::api_client::ApiCallError;
 use crate::ui::delay_profile_pages::{field, number, posted};
 use crate::ui::other_pages;
 use crate::ui::page_frame::{self, PageFrame};
-use crate::ui::series_custom_filter::SERIES_TYPE;
+use crate::ui::series_custom_filter::{self, SERIES_TYPE};
 use crate::ui::ui_access::Viewer;
 use crate::ui::ui_state::UiState;
 
@@ -242,17 +242,42 @@ pub struct RowView {
     key: String,
     kind: String,
     value: String,
+    /// Starts a new OR group (D189): "or" before it rather than "and".
+    or: bool,
 }
 
-/// A stored filter object as a form row.
-fn row_view(filter: &Value, names: &Names) -> RowView {
+/// A stored filter object as a form row; `or` when its group differs
+/// from the row before's.
+fn row_view(filter: &Value, names: &Names, or: bool) -> RowView {
     let key = filter["key"].as_str().unwrap_or_default().to_owned();
     let kind = filter["type"].as_str().unwrap_or("equal").to_owned();
     let value = match builder_field_for(&key) {
         Some(field) => value_text(field, &filter["value"], names),
         None => filter["value"].to_string(),
     };
-    RowView { key, kind, value }
+    RowView {
+        key,
+        kind,
+        value,
+        or,
+    }
+}
+
+/// A stored `filters` list as form rows, each group's first row after
+/// the first group marked `or`.
+fn row_views(filters: &Value, names: &Names) -> Vec<RowView> {
+    let mut previous = None;
+    filters
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|one| {
+            let group = series_custom_filter::group_of(one);
+            let or = previous.is_some_and(|previous| previous != group);
+            previous = Some(group);
+            row_view(one, names, or)
+        })
+        .collect()
 }
 
 /// A stored value as typed text.
@@ -400,7 +425,8 @@ fn row_summary(row: &RowView) -> String {
     let (label, date) = builder_field_for(&row.key).map_or((row.key.as_str(), false), |field| {
         (field.label, field.builder == BuilderType::Date)
     });
-    format!("{label} {} {}", type_label(&row.kind, date), row.value)
+    let or = if row.or { "or " } else { "" };
+    format!("{or}{label} {} {}", type_label(&row.kind, date), row.value)
 }
 
 #[derive(Template)]
@@ -420,12 +446,9 @@ pub async fn list(State(ui): State<UiState>, Extension(viewer): Extension<Viewer
     let rows = saved
         .into_iter()
         .map(|filter| {
-            let rows = filter
-                .filters
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|one| row_summary(&row_view(one, &names)))
+            let rows = row_views(&filter.filters, &names)
+                .iter()
+                .map(row_summary)
                 .collect();
             (filter.id, filter.label, rows)
         })
@@ -479,6 +502,7 @@ fn form(
         key: String::new(),
         kind: "equal".to_owned(),
         value: String::new(),
+        or: false,
     });
     let page = FilterFormPage {
         frame: PageFrame::new(
@@ -549,17 +573,12 @@ pub async fn edit_filter(
     let Some(filter) = saved.into_iter().find(|filter| filter.id == id) else {
         return other_pages::not_found_page(&ui, &viewer, "/series");
     };
-    let rows = filter
-        .filters
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|one| row_view(one, &names))
-        .collect();
+    let rows = row_views(&filter.filters, &names);
     form(&ui, &viewer, id, filter.label, rows, &names, Vec::new())
 }
 
-/// `POST /series/filters/save`: rows `key_N`, `type_N`, `value_N`; rows
+/// `POST /series/filters/save`: rows `key_N`, `type_N`, `value_N` and
+/// `join_N` (`and` or `or` before the row, D189); rows
 /// without a field are dropped. `add` keeps the form open with another
 /// row; saving goes to the index with the filter chosen.
 pub async fn save_filter(
@@ -594,13 +613,23 @@ pub async fn save_filter(
             value: field(&posted, &format!("value_{index}"))
                 .unwrap_or_default()
                 .to_owned(),
+            or: !rows.is_empty() && field(&posted, &format!("join_{index}")) == Some("or"),
         });
     }
     let mut errors = Vec::new();
     let mut filters = Vec::new();
+    let mut group = 0_u64;
     for row in &rows {
+        group += u64::from(row.or);
         match read_row(&row.key, &row.kind, &row.value, &names) {
-            Ok(filter) => filters.push(filter),
+            // Only OR rows carry a group, so an all-AND filter keeps
+            // upstream's shape.
+            Ok(mut filter) => {
+                if group > 0 {
+                    filter["group"] = json!(group);
+                }
+                filters.push(filter);
+            }
             Err(error) => errors.push(error),
         }
     }
@@ -715,13 +744,32 @@ mod tests {
         let view = row_view(
             &json!({"key": "qualityProfileId", "value": [4, 9], "type": "equal"}),
             &names,
+            false,
         );
         assert_eq!(view.value, "HD-1080p, 9");
         let view = row_view(
             &json!({"key": "added", "value": {"time": "days", "value": 30}, "type": "inLast"}),
             &names,
+            false,
         );
         assert_eq!(view.value, "30 days");
         assert_eq!(row_summary(&view), "Added in the last 30 days");
+    }
+
+    #[test]
+    fn a_new_group_reads_back_as_or() {
+        let names = names();
+        let rows = row_views(
+            &json!([
+                {"key": "title", "value": ["a"], "type": "contains"},
+                {"key": "title", "value": ["b"], "type": "contains"},
+                {"key": "title", "value": ["c"], "type": "contains", "group": 1},
+                {"key": "title", "value": ["d"], "type": "contains", "group": 1}
+            ]),
+            &names,
+        );
+        let joins: Vec<bool> = rows.iter().map(|row| row.or).collect();
+        assert_eq!(joins, [false, false, true, false]);
+        assert_eq!(row_summary(&rows[2]), "or Title contains c");
     }
 }
