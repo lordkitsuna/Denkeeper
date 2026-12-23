@@ -3506,3 +3506,8 @@ D180. The findings D179 left, fixed one commit each.
 
 - `MusicSearchCriteria.aliases`, `alias_queries`, `MAX_ALIAS_SEARCHES`; `music_search_requests` adds the alias tier; `map_release` takes the searched artist by an alias.
 - Tests: `aliases_are_a_last_tier` (music_requests), `an_alias_maps_to_the_searched_artist` (music_matching).
+
+## 2026-12-23: Monitoring by release type (21d11, D191)
+
+- `music_pages::monitor_album_type`, `POST /music/{mbid}/albums/monitor`; Monitor All and Unmonitor All per group on the artist page.
+- Test: `an_artist_is_looked_up_and_added_through_the_music_pages` unmonitors the EPs and leaves the album.

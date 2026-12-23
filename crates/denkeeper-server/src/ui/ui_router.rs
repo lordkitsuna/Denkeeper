@@ -271,6 +271,10 @@ pub fn router(ui: UiState) -> Router {
             routing::post(music_pages::monitor_album),
         )
         .route(
+            "/music/{mbid}/albums/monitor",
+            routing::post(music_pages::monitor_album_type),
+        )
+        .route(
             "/music/{mbid}/edit",
             routing::get(music_pages::show_edit).post(music_pages::save_edit),
         )

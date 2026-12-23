@@ -6400,3 +6400,8 @@ one commit each, recorded here as they land.
   alias maps to the searched artist: Lidarr's `Map` takes the searched
   artist only when the names clean alike; Denkeeper also when an alias
   does, since aliases are what these searches asked for.
+- **Albums monitored by release type** (21d11; Lidarr #5409). Each
+  release-type group on the artist's page (Album, EP, Single, ...) has
+  Monitor All and Unmonitor All, sending that group's album ids to
+  `PUT /api/v1/album/monitor` at once. The group is the one the page
+  lists the album under (its primary type, unknown types as Other).

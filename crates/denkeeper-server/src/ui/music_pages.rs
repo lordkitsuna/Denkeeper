@@ -305,16 +305,18 @@ fn album_row(base: &str, album: &Value) -> AlbumRow {
     }
 }
 
+/// The group an album is listed in: its primary type, or Other.
+fn type_of(album: &Value) -> &str {
+    let kind = album["albumType"].as_str().unwrap_or("Other");
+    if ALBUM_TYPES.contains(&kind) {
+        kind
+    } else {
+        "Other"
+    }
+}
+
 /// Albums by Lidarr's primary types, newest first within each.
 fn album_groups(base: &str, albums: &[Value]) -> Vec<AlbumGroup> {
-    let type_of = |album: &Value| {
-        let kind = album["albumType"].as_str().unwrap_or("Other");
-        if ALBUM_TYPES.contains(&kind) {
-            kind.to_owned()
-        } else {
-            "Other".to_owned()
-        }
-    };
     ALBUM_TYPES
         .iter()
         .filter_map(|kind| {
@@ -437,6 +439,55 @@ pub async fn monitor(
 #[derive(Debug, Deserialize)]
 pub struct AlbumMonitorForm {
     monitored: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TypeMonitorForm {
+    album_type: String,
+    monitored: String,
+}
+
+/// `POST /music/{mbid}/albums/monitor`: monitors or unmonitors every one
+/// of the artist's albums listed under one type (D191; Lidarr #5409).
+pub async fn monitor_album_type(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(mbid): Path<String>,
+    Form(form): Form<TypeMonitorForm>,
+) -> Response {
+    let artist = match artist_by_mbid(&ui, &mbid).await {
+        Ok(Some((artist, _))) => artist,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let albums: Vec<Value> = match ui
+        .api()
+        .get(&format!("/api/v1/album?artistId={}", artist.id))
+        .await
+    {
+        Ok(albums) => albums,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let ids: Vec<i64> = albums
+        .iter()
+        .filter(|album| type_of(album) == form.album_type)
+        .filter_map(|album| album["id"].as_i64())
+        .collect();
+    if ids.is_empty() {
+        return back(&ui, &mbid, Ok(Value::Null), "monitor");
+    }
+    let body = json!({"albumIds": ids, "monitored": form.monitored == "true"});
+    let sent = ui
+        .api()
+        .send(
+            Method::PUT,
+            "/api/v1/album/monitor",
+            Some(&body),
+            Some(&client),
+        )
+        .await;
+    back(&ui, &mbid, sent, "monitor")
 }
 
 /// `POST /music/{mbid}/album/{id}/monitor`: sets one of the artist's

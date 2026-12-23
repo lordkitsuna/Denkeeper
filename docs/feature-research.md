@@ -56,7 +56,7 @@ them; I did not re-check every link.
 - Soulseek (slskd) client: #444 (27, 99 comments). Large.
 - Full artist credit ("feat.") in tags: #1580 (20). Medium.
 - Unmonitor singles already on an album: #1025 (13). Medium.
-- Bulk monitor/unmonitor by release type on the artist page: #5409. Small.
+- Bulk monitor/unmonitor by release type on the artist page: #5409. Small. Done (D191).
 - Paste a MusicBrainz URL into Add New: #5689 (11). Small.
 - DSD quality (.dsf/.dff): #4655 (12). Small (tags already read).
 - Unknown/Cancelled/Withdrawn release statuses in metadata profiles: #3731, #3741. Small.

@@ -8903,6 +8903,52 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     );
     let albums = api_json(&app, "/api/v1/album").await;
     assert_eq!(albums[0]["monitored"], true);
+    // A whole type at once (D191): the EPs, not the albums.
+    denkeeper_db::sqlx::query(
+        "INSERT INTO albums (artist_metadata_id, foreign_album_id, title, clean_title, album_type,
+                             release_date, monitored)
+         SELECT artist_metadata_id, 'a2', 'Other EP', 'otherep', 'EP', DATE '2005-05-06', true
+         FROM artists UNION ALL
+         SELECT artist_metadata_id, 'a3', 'Long Player', 'longplayer', 'Album', DATE '2006-05-06', true
+         FROM artists",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let page = signed_in(&app, "GET", &format!("/music/{ARTIST}"), &cookie, None).await;
+    assert!(
+        page.body
+            .contains(&format!(r#"action="/music/{ARTIST}/albums/monitor""#))
+            && page.body.contains(r#"name="albumType" value="EP""#),
+        "{}",
+        page.body
+    );
+    let unmonitored = signed_in(
+        &app,
+        "POST",
+        &format!("/music/{ARTIST}/albums/monitor"),
+        &cookie,
+        Some("albumType=EP&monitored=false"),
+    )
+    .await;
+    assert_eq!(
+        unmonitored.location,
+        Some(format!("/music/{ARTIST}?notice=monitor"))
+    );
+    let monitored_titles: Vec<String> =
+        denkeeper_db::sqlx::query_scalar("SELECT title FROM albums WHERE monitored ORDER BY title")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(monitored_titles, ["Long Player"]);
+    denkeeper_db::sqlx::query("DELETE FROM albums WHERE foreign_album_id IN ('a2', 'a3')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    denkeeper_db::sqlx::query("UPDATE albums SET monitored = true WHERE foreign_album_id = 'a1'")
+        .execute(&pool)
+        .await
+        .unwrap();
     // The album's page: its releases, the monitored one's tracks.
     denkeeper_db::sqlx::query(
         "WITH r AS (

@@ -49,6 +49,11 @@
   {% for group in groups %}
   <section class="settings-section">
     <h2>{{ group.album_type }} <span class="count">{{ group.albums.len() }}</span></h2>
+    <form class="inline-form" action="{{ here }}/albums/monitor" method="post">
+      <input type="hidden" name="albumType" value="{{ group.album_type }}">
+      <button class="button" type="submit" name="monitored" value="true">Monitor All</button>
+      <button class="button" type="submit" name="monitored" value="false">Unmonitor All</button>
+    </form>
     <div class="table-scroll">
     <table class="list">
       <thead><tr><th class="narrow"></th><th>Title</th><th>Release Date</th><th class="hide-small">Secondary Types</th><th class="numeric">Tracks</th></tr></thead>
