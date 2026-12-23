@@ -6432,8 +6432,9 @@ one commit each, recorded here as they land.
   wherever a profile doesn't say: migration 115 adds the four to every
   profile with Unknown allowed exactly where Official is, and the same
   rule (`with_every_status`) fills in profiles from the Lidarr import
-  and from clients that send only Lidarr's four. Nothing a refresh
-  keeps today is dropped by the change.
+  and from clients that send only Lidarr's four. Lists keep Lidarr's
+  order, by name descending. Nothing a refresh keeps today is dropped by
+  the change.
 - **A self-hosted MusicBrainz mirror** (21d15; Lidarr #5546). The
   config file's `[metadata] musicbrainz_url` (or
   `DENKEEPER_MUSICBRAINZ_URL`) names a mirror's web service, such as

@@ -590,20 +590,22 @@ pub const UNKNOWN_STATUS: i32 = 7;
 
 /// `statuses` with every status it doesn't list added (D191): Unknown
 /// as Official is (a release without a status counted as Official
-/// before Unknown existed), the others not allowed. For profiles from
-/// Lidarr and from clients that know only Lidarr's four.
+/// before Unknown existed), the others not allowed; in Lidarr's order,
+/// by name descending. For profiles from Lidarr and from clients that
+/// know only Lidarr's four.
 #[must_use]
-pub fn with_every_status(mut statuses: Vec<MetadataItem>) -> Vec<MetadataItem> {
+pub fn with_every_status(statuses: Vec<MetadataItem>) -> Vec<MetadataItem> {
     let official = statuses.iter().any(|item| item.id == 0 && item.allowed);
-    for status in RELEASE_STATUSES.iter().rev() {
-        if !statuses.iter().any(|item| item.id == status.id) {
-            statuses.push(MetadataItem {
-                id: status.id,
-                allowed: status.id == UNKNOWN_STATUS && official,
-            });
-        }
-    }
-    statuses
+    metadata_items(&RELEASE_STATUSES, &[])
+        .into_iter()
+        .map(|status| MetadataItem {
+            id: status.id,
+            allowed: statuses
+                .iter()
+                .find(|item| item.id == status.id)
+                .map_or(status.id == UNKNOWN_STATUS && official, |item| item.allowed),
+        })
+        .collect()
 }
 
 /// One entry of a metadata profile list, as stored: the type's or
@@ -737,6 +739,11 @@ mod tests {
         assert_eq!(
             allowed_names(&standard.release_statuses, &RELEASE_STATUSES),
             ["Official", "Unknown"]
+        );
+        assert_eq!(
+            with_every_status(vec![item(0, true)]),
+            standard.release_statuses,
+            "Lidarr's order, as the defaults"
         );
     }
 
