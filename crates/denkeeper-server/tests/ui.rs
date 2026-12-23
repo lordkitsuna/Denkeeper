@@ -2062,6 +2062,21 @@ async fn the_pages_render(pool: PgPool) {
         response.headers()[header::CACHE_CONTROL],
         "public, max-age=31536000, immutable"
     );
+    // The script, with the unsaved-form warning (D191).
+    let script = page
+        .body
+        .split('"')
+        .find(|part| part.starts_with("/static/denkeeper.js?v="))
+        .unwrap()
+        .to_owned();
+    let request = Request::get(&script).body(Body::empty()).unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert!(text.contains("beforeunload") && text.contains(".form-actions"));
 }
 
 /// A fictional show; nothing here is real TMDB data.

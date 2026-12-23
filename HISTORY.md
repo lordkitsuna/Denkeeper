@@ -3458,3 +3458,8 @@ D180. The findings D179 left, fixed one commit each.
 - `media_settings::hardlinks_only` (`hardlinksOnly` in the media management JSON), applied where the series', movies' and music's imports and manual imports choose their mode.
 - Settings > Media Management > Options: Hardlinks Only, saved beside Sonarr's resource.
 - Tests: `hardlinks_only_refuses_a_copy`; `options_pages_save_through_the_settings_api` saves and shows it.
+
+## 2026-12-23: Unsaved-form warning (21d3, D191)
+
+- `static/denkeeper.js`: edit forms (POST, with a `.form-actions` bar) changed and not submitted make the browser ask before leaving.
+- Test: `the_pages_render` fetches the script and checks it carries the warning.

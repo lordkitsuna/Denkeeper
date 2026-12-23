@@ -34,7 +34,7 @@ them; I did not re-check every link.
 - RSS sync interval above 120 minutes: forums 5900 (11.7k views), 40433. Small. Done (D191).
 - Override the query in interactive search: forum 41230, #332. Small–medium.
 - Next/previous episode in interactive search: forum 39837. Small.
-- Warn before leaving an unsaved form: #6102. Small.
+- Warn before leaving an unsaved form: #6102. Small. Done (D191).
 
 ## Radarr
 - Choose an alternate/original title for display and folder: #1447 (67). Small–medium.

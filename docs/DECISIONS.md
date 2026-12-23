@@ -6315,3 +6315,9 @@ one commit each, recorded here as they land.
   chooses its mode rather than through a process-wide flag, which
   parallel imports and tests would share. An import script sees
   `HardLink` as the transfer mode, Sonarr's name for it.
+- **Unsaved forms** (21d3; Sonarr #6102). The page script marks an
+  edit form (a POST form with a Save bar, `.form-actions`) changed on
+  any input, and the browser asks before the page is left while one
+  is; submitting clears it. Keyed to the Save bar so menus, filters and
+  one-button forms never ask. Checked by the served script's content
+  and a syntax check, not in a browser.

@@ -61,5 +61,29 @@
         }
       });
     }
+
+    // Unsaved changes (D191; Sonarr #6102): an edit form (one with a
+    // Save bar) that was changed asks before the page is left; saving
+    // or submitting it doesn't.
+    const unsaved = new Set();
+    for (const form of document.querySelectorAll("form")) {
+      if (form.method.toLowerCase() !== "post" || !form.querySelector(".form-actions")) {
+        continue;
+      }
+      const mark = function () {
+        unsaved.add(form);
+      };
+      form.addEventListener("input", mark);
+      form.addEventListener("change", mark);
+      form.addEventListener("submit", function () {
+        unsaved.clear();
+      });
+    }
+    window.addEventListener("beforeunload", function (event) {
+      if (unsaved.size > 0) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    });
   });
 })();
