@@ -192,7 +192,16 @@ pub async fn import_download(
     else {
         return Ok(false);
     };
-    let Some(judge) = SeriesJudge::load(pool, series_id, &[]).await? else {
+    // A version's download goes to the version's files, judged by its
+    // judge (D186).
+    let version = match library::series_download_versions(pool, &[tracked.id])
+        .await?
+        .first()
+    {
+        Some((_, version_id)) => library::series_version(pool, series_id, *version_id).await?,
+        None => None,
+    };
+    let Some(judge) = SeriesJudge::load_for(pool, series_id, &[], version.clone()).await? else {
         return Ok(false);
     };
     let naming = denkeeper_db::naming_settings::naming_config(pool).await?;
@@ -250,7 +259,7 @@ pub async fn import_download(
             .as_deref()
             .unwrap_or(&tracked.view.title),
     );
-    let mut stored = library::series_files(pool, series_id).await?;
+    let mut stored = stored_files(pool, series_id, version.as_ref()).await?;
     let free_space = free_space(&series_path);
     let single_file = found.len() == 1;
 
@@ -333,6 +342,7 @@ pub async fn import_download(
                     download: download.as_ref(),
                     single_file,
                     extras_recursive: Path::new(&tracked.view.output_path).is_dir(),
+                    version: version.as_ref(),
                 };
                 if crate::dry_run::active() {
                     let _ = place.import(pool, &decision, &stored).await?;
@@ -343,7 +353,7 @@ pub async fn import_download(
                 match place.import(pool, &decision, &stored).await? {
                     Ok(file_id) => {
                         taken.extend(decision.episode_ids());
-                        stored = library::series_files(pool, series_id).await?;
+                        stored = stored_files(pool, series_id, version.as_ref()).await?;
                         tracing::info!(file = %decision.file.relative_path, file_id, "imported");
                     }
                     Err(reason) => {
@@ -504,6 +514,32 @@ pub(crate) fn download_mode(tracked: &TrackedDownload, copy_using_hardlinks: boo
     }
 }
 
+/// The files an import replaces or counts as present: the main
+/// version's, or an extra version's in the same shape (D186).
+async fn stored_files(
+    pool: &PgPool,
+    series_id: i32,
+    version: Option<&library::SeriesVersionRow>,
+) -> Result<Vec<StoredFile>, sqlx::Error> {
+    let Some(version) = version else {
+        return library::series_files(pool, series_id).await;
+    };
+    Ok(
+        library::episode_version_files(pool, series_id, Some(version.id))
+            .await?
+            .into_iter()
+            .map(|file| StoredFile {
+                id: file.id,
+                relative_path: file.relative_path,
+                size: file.size,
+                release_group: file.release_group,
+                quality: file.quality,
+                episode_ids: file.episode_ids,
+            })
+            .collect(),
+    )
+}
+
 /// Where and how an approved file goes.
 pub(crate) struct Placement<'a> {
     /// The download it comes from; `None` for a manual import of files no
@@ -524,6 +560,10 @@ pub(crate) struct Placement<'a> {
     /// Extras are looked for in the source's subfolders too: the file came
     /// from a folder of its own (D69).
     pub extras_recursive: bool,
+    /// The extra version imported for (D186): its own files, named as the
+    /// main ones with its ending, without extras, metadata files, the
+    /// import script or connections' notices; `None` for the main one.
+    pub version: Option<&'a library::SeriesVersionRow>,
 }
 
 impl Placement<'_> {
@@ -537,7 +577,10 @@ impl Placement<'_> {
     ) -> Result<Result<i32, String>, sqlx::Error> {
         let episode_ids = decision.episode_ids();
         let relative_path = match self.relative_path(decision, &episode_ids) {
-            Ok(path) => path,
+            Ok(path) => match self.version {
+                Some(version) => crate::import::movie_rename::versioned_path(&path, &version.name),
+                None => path,
+            },
             Err(error) => return Ok(Err(error.to_string())),
         };
         let destination = Path::new(self.series_path).join(&relative_path);
@@ -575,6 +618,7 @@ impl Placement<'_> {
             .script_import_path
             .as_deref()
             .filter(|path| media.use_script_import && !path.trim().is_empty())
+            .filter(|_| self.version.is_none())
         {
             None => None,
             Some(script) => {
@@ -624,7 +668,7 @@ impl Placement<'_> {
         // The replaced files' extras go with them (D69); their rows go
         // with the files' rows.
         let replaced_ids: Vec<i32> = replaced.iter().map(|file| file.id).collect();
-        let old_extras = if replaced_ids.is_empty() {
+        let old_extras = if replaced_ids.is_empty() || self.version.is_some() {
             Vec::new()
         } else {
             library::episode_files_extras(pool, &replaced_ids).await?
@@ -728,6 +772,9 @@ impl Placement<'_> {
                 );
             })
             .await;
+        }
+        if self.version.is_some() {
+            return Ok(Ok(file_id));
         }
         let season_number = decision
             .episode_ids()
@@ -1268,7 +1315,20 @@ impl Placement<'_> {
         let client_type = client.clone();
         let mut transaction = pool.begin().await?;
         let replaced_ids: Vec<i32> = replaced.iter().map(|file| file.id).collect();
-        let file_id = library::replace_episode_files(&mut transaction, &replaced_ids, &new).await?;
+        let file_id = match self.version {
+            None => library::replace_episode_files(&mut transaction, &replaced_ids, &new).await?,
+            Some(version) => {
+                library::replace_episode_version_files(
+                    &mut transaction,
+                    version.id,
+                    &replaced_ids,
+                    &new,
+                )
+                .await?
+            }
+        };
+        // A version's history is linked to it (D186).
+        let mut history_ids: Vec<i32> = Vec::new();
         for old in replaced {
             let mut data = Map::new();
             data.insert("reason".to_owned(), json!("Upgrade"));
@@ -1276,7 +1336,7 @@ impl Placement<'_> {
                 data.insert("releaseGroup".to_owned(), json!(group));
             }
             data.insert("size".to_owned(), json!(old.size.to_string()));
-            NewHistory {
+            let ids = NewHistory {
                 series_id: self.judge.info.id,
                 episode_ids: old.episode_ids.clone(),
                 source_title: old.relative_path.clone(),
@@ -1286,8 +1346,9 @@ impl Placement<'_> {
                 download_id: None,
                 data: Value::Object(data),
             }
-            .insert(&mut transaction)
+            .insert_ids(&mut transaction)
             .await?;
+            history_ids.extend(ids);
         }
         let mut data = Map::new();
         let mut put = |key: &str, value: Option<String>| {
@@ -1319,7 +1380,7 @@ impl Placement<'_> {
         put("size", Some(decision.file.size.to_string()));
         put("indexerFlags", Some(decision.indexer_flags.to_string()));
         put("releaseType", Some(release_type.to_owned()));
-        NewHistory {
+        let imported = NewHistory {
             series_id: self.judge.info.id,
             episode_ids: decision.episode_ids(),
             source_title: self.source_title.clone(),
@@ -1329,20 +1390,23 @@ impl Placement<'_> {
             download_id: tracked.map(|tracked| tracked.view.download_id.clone()),
             data: Value::Object(data),
         }
-        .insert(&mut transaction)
+        .insert_ids(&mut transaction)
         .await?;
+        history_ids.extend(imported);
         if let Some(tracked) = tracked {
+            // A version's file isn't an `episode_files` row.
+            let main_file = self.version.is_none().then_some(file_id);
             downloads::set_download_file(
                 &mut transaction,
-                &file_row(
-                    tracked,
-                    &decision.file,
-                    "imported",
-                    Some(file_id),
-                    Vec::new(),
-                ),
+                &file_row(tracked, &decision.file, "imported", main_file, Vec::new()),
             )
             .await?;
+        }
+        if let Some(version) = self.version {
+            library::link_series_history_version(&mut *transaction, &history_ids, version.id)
+                .await?;
+            // Connections follow the main version's files.
+            return Ok((file_id, transaction));
         }
         let mut notice = notice_builder::series_notice(
             &mut transaction,

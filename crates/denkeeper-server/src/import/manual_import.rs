@@ -923,6 +923,7 @@ impl ManualImport<'_> {
                 .folder_name
                 .as_deref()
                 .is_some_and(|name| !name.trim().is_empty()),
+            version: None,
         };
         let stored = state.stored.clone();
         placement.import(pool, &decision, &stored).await

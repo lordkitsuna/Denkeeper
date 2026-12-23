@@ -12257,10 +12257,62 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(refused, 1, "the version is refused deletion meanwhile");
-    sqlx::query("DELETE FROM tracked_downloads")
-        .execute(&pool)
+
+    // 20e3: the finished download is imported into the version's file,
+    // named as the main one with the version's ending.
+    let mut naming = send(&app, "GET", "/api/v5/settings/naming", None)
+        .await
+        .body;
+    naming["renameEpisodes"] = json!(true);
+    naming["standardEpisodeFormat"] = json!("{Series Title} - S{season:00}E{episode:00}");
+    naming["seasonFolderFormat"] = json!("Season {season}");
+    let saved = send(&app, "PUT", "/api/v5/settings/naming/1", Some(naming)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    write_file(&folders.downloads.join(format!("{name}.mkv")), 4096);
+    transmission.with(|state| {
+        state.torrents = vec![finished_torrent(
+            &format!("{:040x}", 9),
+            &format!("{name}.mkv"),
+            &folders.downloads,
+        )];
+    });
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
         .await
         .unwrap();
+    let imported = denkeeper_db::library::episode_version_files(&pool, show.series, Some(version))
+        .await
+        .unwrap();
+    assert_eq!(imported.len(), 1, "the version's file");
+    assert_eq!(
+        imported[0].relative_path,
+        "Season 1/Possible Agents - S01E03 - 2160p.mkv"
+    );
+    assert_eq!(imported[0].episode_ids, [episode]);
+    assert!(versioned.exists());
+    assert!(
+        !episode_has_file(&app, show.series, 1, 3).await,
+        "the main version still misses it"
+    );
+    let imported_history: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM history h JOIN history_series_versions v ON v.history_id = h.id
+         WHERE v.version_id = $1 AND h.event_type = 'downloadFolderImported'",
+    )
+    .bind(version)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(imported_history, 1);
+    assert_eq!(
+        denkeeper_db::library::series_version_downloads_in_queue(&pool, version)
+            .await
+            .unwrap(),
+        0,
+        "imported"
+    );
+    let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
+        .await
+        .unwrap();
+    assert_eq!((scanned.added, scanned.removed), (0, 0), "settled");
     assert!(
         denkeeper_db::library::delete_series_version(&pool, show.series, version)
             .await

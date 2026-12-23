@@ -3388,3 +3388,8 @@ D180. The findings D179 left, fixed one commit each.
 - `release_search::interactive_search_for`; `GrabRequest.version_id` links the tracked download and the grab's history rows (`NewHistory::insert_ids`).
 - UI: `/series/{slug}/versions/{id}/search?season=|episode=` and its grab; the series page's version rows pick a season to search.
 - Tests: `series_versions_keep_their_files_apart` searches and grabs for a version (fake indexer and Transmission), checks the judges and history apart; the series page test opens a version's search.
+
+## 2026-12-23: A series version's downloads imported into its files (20e3)
+
+- `import_download`: a download linked to a version loads the version's judge and files (`stored_files`), and `Placement.version` names the file with the version's ending (`movie_rename::versioned_path`), records it with `replace_episode_version_files` and linked history, and skips the script, extras, metadata files and notices.
+- `series_versions_keep_their_files_apart` imports the version's finished download and checks the file, its name, the linked history and a settled scan.

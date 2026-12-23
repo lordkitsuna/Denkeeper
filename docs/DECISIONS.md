@@ -6140,4 +6140,10 @@ duplicated queries for the version files.
   history out. A version's interactive search (by season or episode)
   runs in the UI's handler, its results kept in the API's release
   cache for the grab, as the movies' does.
+  A version's download (20e3) is imported by the version's judge into
+  its own files, named as the main ones with its ending, replacing only
+  the version's; no extras, metadata files, import script or
+  connection notices (they follow the main files), and its
+  `download_files` rows name no episode file. Manual import stays the
+  main version's.
 - **Music** has no versions (D184).

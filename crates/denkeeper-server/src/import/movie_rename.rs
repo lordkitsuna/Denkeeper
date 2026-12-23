@@ -331,7 +331,7 @@ async fn record(
 
 /// `path` (a file's path in the movie folder) with ` - {version}` before
 /// its extension.
-fn versioned_path(path: &str, version: &str) -> String {
+pub(crate) fn versioned_path(path: &str, version: &str) -> String {
     let name_start = path.rfind('/').map_or(0, |slash| slash + 1);
     match path[name_start..].rfind('.') {
         Some(dot) => {
