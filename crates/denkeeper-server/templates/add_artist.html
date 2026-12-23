@@ -3,14 +3,14 @@
 <div class="toolbar"><h1>Add New Artist</h1></div>
 <div class="content">
   <form class="lookup-form" action="{{ action }}" method="get" role="search">
-    <input type="search" name="term" value="{{ term }}" placeholder="eg. an artist's or album's name, or mbid:" aria-label="Artist or album to look up" autofocus>
+    <input type="search" name="term" value="{{ term }}" placeholder="eg. an artist's or album's name, mbid: or a MusicBrainz link" aria-label="Artist or album to look up" autofocus>
     <button class="button primary" type="submit">Search</button>
   </form>
   {% if let Some(message) = message %}
   <div class="alert info" role="status">{{ message }}</div>
   {% endif %}
   {% if term.is_empty() %}
-  <p class="muted">Search MusicBrainz by name, or by id with <code>mbid:</code> or <code>lidarr:</code>.</p>
+  <p class="muted">Search MusicBrainz by name, by id with <code>mbid:</code> or <code>lidarr:</code>, or paste an artist's or release group's MusicBrainz link.</p>
   {% endif %}
   {% for result in results %}
   <article class="lookup-result">

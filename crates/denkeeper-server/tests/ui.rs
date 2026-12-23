@@ -8821,6 +8821,20 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     );
 
     // Look up: the form starts on the root folder's defaults; then add.
+    // A link pasted from MusicBrainz looks its artist up (D191).
+    let linked = signed_in(
+        &app,
+        "GET",
+        &format!("/music/add?term=https%3A%2F%2Fmusicbrainz.org%2Fartist%2F{ARTIST}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        linked.body.contains("Made Up Band") && linked.body.contains(ARTIST),
+        "{}",
+        linked.body
+    );
     let page = signed_in(&app, "GET", "/music/add?term=made+up+band", &cookie, None).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Made Up Band"), "{}", page.body);

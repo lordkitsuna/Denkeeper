@@ -6405,3 +6405,11 @@ one commit each, recorded here as they land.
   Monitor All and Unmonitor All, sending that group's album ids to
   `PUT /api/v1/album/monitor` at once. The group is the one the page
   lists the album under (its primary type, unknown types as Other).
+- **MusicBrainz links in Add New** (21d12; Lidarr #5689). A lookup
+  term holding `musicbrainz.org/artist/<id>` or
+  `musicbrainz.org/release-group/<id>` (any scheme or subdomain, with
+  more path or a query after it) reads as that id, as `mbid:` does, in
+  Add New and the `lookup` and `search` routes. Another MusicBrainz
+  page (a release's, a recording's) finds nothing rather than being
+  searched as text: a release would need its release group looked up
+  first, which no lookup here does yet.

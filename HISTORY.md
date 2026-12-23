@@ -3511,3 +3511,8 @@ D180. The findings D179 left, fixed one commit each.
 
 - `music_pages::monitor_album_type`, `POST /music/{mbid}/albums/monitor`; Monitor All and Unmonitor All per group on the artist page.
 - Test: `an_artist_is_looked_up_and_added_through_the_music_pages` unmonitors the EPs and leaves the album.
+
+## 2026-12-23: MusicBrainz links in Add New (21d12, D191)
+
+- `parse_artist_term` reads artist and release group links as ids; Add New's hint says so.
+- Tests: `terms_are_ids_or_text` (links and other pages), the music pages test looks an artist up by its link.

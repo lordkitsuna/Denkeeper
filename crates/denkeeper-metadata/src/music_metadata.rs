@@ -460,7 +460,8 @@ fn note_credits(release: &MbRelease, artist_id: &str, credited: &mut Vec<MusicAr
 }
 
 /// What a lookup term asks for (Lidarr's `IsMbidQuery`): an id after
-/// `lidarr:`, `lidarrid:` or `mbid:`, or search text.
+/// `lidarr:`, `lidarrid:` or `mbid:`, or in a MusicBrainz artist or
+/// release group link (D191; Lidarr #5689), or search text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ArtistTerm {
     Id(String),
@@ -472,6 +473,18 @@ pub enum ArtistTerm {
 #[must_use]
 pub fn parse_artist_term(term: &str) -> ArtistTerm {
     let lower = term.trim().to_lowercase();
+    if let Some((_, path)) = lower.split_once("musicbrainz.org/") {
+        // `artist/<id>` or `release-group/<id>`, maybe with more after
+        // it; any other page (a release's, a recording's) is no id here.
+        let mut parts = path.split(['/', '?', '#']);
+        let kind = parts.next().unwrap_or_default();
+        let id = parts.next().unwrap_or_default();
+        return if matches!(kind, "artist" | "release-group") && is_mbid(id) {
+            ArtistTerm::Id(id.to_owned())
+        } else {
+            ArtistTerm::BadId
+        };
+    }
     for prefix in ["lidarr:", "lidarrid:", "mbid:"] {
         if let Some(rest) = lower.strip_prefix(prefix) {
             let id = rest.trim();
@@ -859,6 +872,23 @@ mod tests {
             ArtistTerm::Id("b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d".to_owned())
         );
         assert_eq!(parse_artist_term("mbid: nope"), ArtistTerm::BadId);
+        // Links pasted from MusicBrainz (D191).
+        let id = ArtistTerm::Id("b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d".to_owned());
+        for link in [
+            "https://musicbrainz.org/artist/b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
+            " https://beta.musicbrainz.org/artist/B10BBBFC-CF9E-42E0-BE17-E2C3E1D2600D/releases ",
+            "musicbrainz.org/release-group/b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d?tab=1",
+            "http://www.musicbrainz.org/release-group/b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d#x",
+        ] {
+            assert_eq!(parse_artist_term(link), id, "{link}");
+        }
+        for link in [
+            "https://musicbrainz.org/release/b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
+            "https://musicbrainz.org/artist/nope",
+            "https://musicbrainz.org/",
+        ] {
+            assert_eq!(parse_artist_term(link), ArtistTerm::BadId, "{link}");
+        }
         assert_eq!(
             parse_artist_term(" The Band "),
             ArtistTerm::Text("the band".to_owned())
