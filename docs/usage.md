@@ -109,6 +109,14 @@ System > Dry Run says which applies:
 - **System:** status and health, scheduled tasks, backups, events, dry
   run's plans, log files.
 
+## Custom filters
+
+The Series and Movies lists' Filter menus end in Custom Filters…,
+where a filter is built from rows (a field, a test, a value). Rows
+joined by "and" must all match; "or" starts a new group, and an item
+matches when every row of any one group does: *A and B or C* means
+(A and B) or C. Saved filters appear in the Filter menu.
+
 ## Stalled downloads
 
 Settings > Download Clients > Options > Fail Stalled Downloads After

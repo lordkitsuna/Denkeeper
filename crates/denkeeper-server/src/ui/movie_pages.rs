@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::page_frame::{self, PageFrame};
+use crate::ui::series_custom_filter;
 use crate::ui::series_edit_page::{self, Choice};
 use crate::ui::series_index_page::format_bytes;
 use crate::ui::series_summary::{self, NamedItem};
@@ -154,7 +155,9 @@ struct MovieIndexPage {
     headers: Vec<SortHeader>,
     sorts: Vec<MenuLink>,
     filters: Vec<MenuLink>,
-    filter_label: &'static str,
+    /// Saved custom filters (D189).
+    custom_filters: Vec<CustomLink>,
+    filter_label: String,
     select: bool,
     select_all: bool,
     select_toggle: String,
@@ -172,6 +175,12 @@ struct SortHeader {
 
 struct MenuLink {
     label: &'static str,
+    href: String,
+    active: bool,
+}
+
+struct CustomLink {
+    label: String,
     href: String,
     active: bool,
 }
@@ -236,6 +245,11 @@ impl IndexQuery {
 
     fn descending(&self) -> bool {
         self.dir.as_deref() == Some("desc")
+    }
+
+    /// A saved custom filter's id, when `filter` is one (D189).
+    fn custom_filter(&self) -> Option<i32> {
+        self.filter.as_deref()?.parse().ok()
     }
 
     fn filter_key(&self) -> &'static str {
@@ -320,7 +334,7 @@ pub async fn index(
     Extension(viewer): Extension<Viewer>,
     Query(query): Query<IndexQuery>,
 ) -> Response {
-    let movies: Vec<MovieSummary> = match ui.api().get("/api/v3/movie").await {
+    let raw: Vec<Value> = match ui.api().get("/api/v3/movie").await {
         Ok(movies) => movies,
         Err(error) => return page_frame::server_error(&error),
     };
@@ -328,12 +342,39 @@ pub async fn index(
         Ok(profiles) => profiles,
         Err(error) => return page_frame::server_error(&error),
     };
+    let saved: Vec<_> = match denkeeper_db::custom_filter::custom_filters(&ui.pool).await {
+        Ok(saved) => saved
+            .into_iter()
+            .filter(|filter| filter.kind == series_custom_filter::MOVIE_TYPE)
+            .collect(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    // A custom filter that was deleted falls back to all.
+    let custom = query
+        .custom_filter()
+        .and_then(|id| saved.iter().find(|filter| filter.id == id));
+    let custom_rules = custom
+        .and_then(|filter| filter.filters.as_array())
+        .map_or(&[][..], Vec::as_slice);
+    let now = chrono::Utc::now();
     let search = query.q.clone().unwrap_or_default().trim().to_owned();
     let needle = search.to_lowercase();
-    let total = movies.len();
-    let (sort, descending, filter) = (query.sort_key(), query.descending(), query.filter_key());
-    let mut movies: Vec<MovieSummary> = movies
+    let total = raw.len();
+    let (sort, descending) = (query.sort_key(), query.descending());
+    let filter_id = custom.map(|filter| filter.id.to_string());
+    let filter: &str = filter_id.as_deref().unwrap_or_else(|| query.filter_key());
+    let mut movies: Vec<MovieSummary> = raw
         .into_iter()
+        .filter(|movie| {
+            custom.is_none()
+                || series_custom_filter::keeps_as(
+                    series_custom_filter::Subject::Movie,
+                    custom_rules,
+                    movie,
+                    now,
+                )
+        })
+        .filter_map(|movie| serde_json::from_value::<MovieSummary>(movie).ok())
         .filter(|movie| needle.is_empty() || movie.title.to_lowercase().contains(&needle))
         .filter(|movie| passes(movie, filter))
         .collect();
@@ -396,10 +437,24 @@ pub async fn index(
             active: *key == filter,
         })
         .collect();
-    let filter_label = MOVIE_FILTERS
+    let custom_filters = saved
         .iter()
-        .find(|(key, _)| *key == filter)
-        .map_or("All", |(_, label)| label);
+        .map(|saved| CustomLink {
+            label: saved.label.clone(),
+            href: query.href(&base, sort, descending, &saved.id.to_string(), select),
+            active: custom.is_some_and(|custom| custom.id == saved.id),
+        })
+        .collect();
+    let filter_label = custom.map_or_else(
+        || {
+            MOVIE_FILTERS
+                .iter()
+                .find(|(key, _)| *key == filter)
+                .map_or("All", |(_, label)| label)
+                .to_owned()
+        },
+        |custom| custom.label.clone(),
+    );
     let rows = movies
         .iter()
         .map(|movie| MovieRowView {
@@ -438,6 +493,7 @@ pub async fn index(
         headers,
         sorts,
         filters,
+        custom_filters,
         filter_label,
         select,
         select_all: select && query.all.as_deref() == Some("1"),

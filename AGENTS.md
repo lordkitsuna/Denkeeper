@@ -299,7 +299,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     sidebar, rendering with security headers), `assets.rs` (compiled-in
     static files), `api_client.rs` (the API v5 router in process, D30),
     `series_summary.rs` (series fields the pages read, lookup by slug),
-    `series_index_page.rs` with `series_index_options.rs` (views, filters, sorting, columns; D109, D111) and `series_custom_filter.rs` (custom filters applied; D110; OR groups, D189), `series_select_pages.rs` (select mode's actions; D116), `series_filter_pages.rs` (the filter builder; D110), `series_details_page.rs` (details, files,
+    `series_index_page.rs` with `series_index_options.rs` (views, filters, sorting, columns; D109, D111) and `series_custom_filter.rs` (custom filters applied; D110; OR groups, D189), `series_select_pages.rs` (select mode's actions; D116), `series_filter_pages.rs` (the filter builder; D110; the movies' too, D189), `series_details_page.rs` (details, files,
     folding seasons, links, monitor toggles, refresh and search buttons; D112),
     `episode_details_page.rs` (episode details, Delete File, series
     history; D113), `interactive_search_page.rs` (interactive search and
@@ -310,7 +310,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_organize_page.rs` (the artist's Preview Rename and Preview
     Retag; D177),
     `music_profile_pages.rs` (Settings > Music's metadata profiles;
-    D177), `movie_pages.rs` (Movies: index with sorting and filters, details, add, edit,
+    D177), `movie_pages.rs` (Movies: index with sorting, filters and custom filters (D189), details, add, edit,
     delete, Settings > Movies; D102; the movie's file and commands,
     D152), `movie_select_pages.rs` (the Movies list's select mode; D185),
     `movie_version_pages.rs` (a movie's extra versions on its page; D186),

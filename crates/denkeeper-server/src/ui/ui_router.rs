@@ -184,22 +184,45 @@ pub fn router(ui: UiState) -> Router {
             "/series/select/apply",
             routing::get(series_select_pages::reopen).post(series_select_pages::apply),
         )
-        .route("/series/filters", routing::get(series_filter_pages::list))
+        .route(
+            "/series/filters",
+            routing::get(series_filter_pages::series_list),
+        )
         .route(
             "/series/filters/new",
-            routing::get(series_filter_pages::new_filter),
+            routing::get(series_filter_pages::series_new),
         )
         .route(
             "/series/filters/save",
-            routing::post(series_filter_pages::save_filter),
+            routing::post(series_filter_pages::series_save),
         )
         .route(
             "/series/filters/{id}",
-            routing::get(series_filter_pages::edit_filter),
+            routing::get(series_filter_pages::series_edit),
         )
         .route(
             "/series/filters/{id}/delete",
-            routing::post(series_filter_pages::delete_filter),
+            routing::post(series_filter_pages::series_delete),
+        )
+        .route(
+            "/movies/filters",
+            routing::get(series_filter_pages::movie_list),
+        )
+        .route(
+            "/movies/filters/new",
+            routing::get(series_filter_pages::movie_new),
+        )
+        .route(
+            "/movies/filters/save",
+            routing::post(series_filter_pages::movie_save),
+        )
+        .route(
+            "/movies/filters/{id}",
+            routing::get(series_filter_pages::movie_edit),
+        )
+        .route(
+            "/movies/filters/{id}/delete",
+            routing::post(series_filter_pages::movie_delete),
         )
         .route("/movies", routing::get(movie_pages::index))
         .route("/music", routing::get(music_pages::index))

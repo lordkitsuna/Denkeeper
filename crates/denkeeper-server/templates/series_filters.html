@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span><span class="toolbar-gap"></span><a class="tool-button" href="{{ frame.base }}/series">Back to Series</a><a class="tool-button" href="{{ here }}/new">Add Custom Filter</a></div>
+<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span><span class="toolbar-gap"></span><a class="tool-button" href="{{ index }}">Back to {{ noun }}</a><a class="tool-button" href="{{ here }}/new">Add Custom Filter</a></div>
 <div class="content">
   {% if rows.is_empty() %}
-  <p class="muted">No custom filters yet. A custom filter keeps the series that match every one of its rows, or of any one group when rows are joined by &ldquo;or&rdquo;; it then shows in the series index's Filter menu.</p>
+  <p class="muted">No custom filters yet. A custom filter keeps the {{ noun|lower }} that match every one of its rows, or of any one group when rows are joined by &ldquo;or&rdquo;; it then shows in the {{ noun|lower }} list's Filter menu.</p>
   {% else %}
   <div class="table-scroll">
   <table class="list">
@@ -14,7 +14,7 @@
         <td class="title"><a href="{{ here }}/{{ filter_id }}">{{ filter_label }}</a></td>
         <td>{% for row in filter_rows %}<span class="badge info">{{ row }}</span> {% endfor %}</td>
         <td class="narrow">
-          <a class="tool-button" href="{{ frame.base }}/series?filter={{ filter_id }}">Show</a>
+          <a class="tool-button" href="{{ index }}?filter={{ filter_id }}">Show</a>
         </td>
         <td class="narrow">
           <form action="{{ here }}/{{ filter_id }}/delete" method="post">

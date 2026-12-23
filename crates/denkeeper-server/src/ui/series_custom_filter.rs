@@ -16,6 +16,18 @@ use serde_json::Value;
 /// `seriesEditor`).
 pub const SERIES_TYPE: &str = "series";
 
+/// Radarr's custom filter type for the movie index (its `movieIndex`
+/// section; D189).
+pub const MOVIE_TYPE: &str = "movieIndex";
+
+/// What a custom filter is applied to: each has its own special keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Subject {
+    Series,
+    /// Radarr's `filterPredicates` (`movieActions.js`, GPLv3).
+    Movie,
+}
+
 /// Whether `series` (a series resource as JSON) passes a custom filter's
 /// `filters` list; filters that aren't objects reject.
 ///
@@ -24,6 +36,11 @@ pub const SERIES_TYPE: &str = "series";
 /// series passes when it passes every filter of any one group, so a list
 /// without groups is upstream's.
 pub fn keeps(filters: &[Value], series: &Value, now: DateTime<Utc>) -> bool {
+    keeps_as(Subject::Series, filters, series, now)
+}
+
+/// [`keeps`] for an item of `subject` (a movie resource for movies).
+pub fn keeps_as(subject: Subject, filters: &[Value], item: &Value, now: DateTime<Utc>) -> bool {
     let mut groups: Vec<u64> = filters.iter().map(group_of).collect();
     groups.sort_unstable();
     groups.dedup();
@@ -34,7 +51,7 @@ pub fn keeps(filters: &[Value], series: &Value, now: DateTime<Utc>) -> bool {
         filters
             .iter()
             .filter(|filter| group_of(filter) == group)
-            .all(|filter| passes(filter, series, now))
+            .all(|filter| passes(subject, filter, item, now))
     })
 }
 
@@ -43,7 +60,7 @@ pub fn group_of(filter: &Value) -> u64 {
     filter.get("group").and_then(Value::as_u64).unwrap_or(0)
 }
 
-fn passes(filter: &Value, series: &Value, now: DateTime<Utc>) -> bool {
+fn passes(subject: Subject, filter: &Value, series: &Value, now: DateTime<Utc>) -> bool {
     let Some(key) = filter.get("key").and_then(Value::as_str) else {
         return false;
     };
@@ -53,14 +70,22 @@ fn passes(filter: &Value, series: &Value, now: DateTime<Utc>) -> bool {
         .and_then(Value::as_str)
         .unwrap_or("equal");
     let test = |one: &Value| -> bool {
-        match special(key, series, one, kind, now) {
+        let special = match subject {
+            Subject::Series => special(key, series, one, kind, now),
+            Subject::Movie => movie_special(key, series, one, kind, now),
+        };
+        match special {
             Some(result) => result,
             None => series
                 .get(key)
                 .is_some_and(|item| predicate(kind, item, one)),
         }
     };
-    if !is_special(key) && series.get(key).is_none() {
+    let is_special = match subject {
+        Subject::Series => SPECIAL.contains(&key),
+        Subject::Movie => MOVIE_SPECIAL.contains(&key),
+    };
+    if !is_special && series.get(key).is_none() {
         // "Default to false if the filter can't be tested."
         return false;
     }
@@ -93,8 +118,97 @@ const SPECIAL: [&str; 17] = [
     "episodesMonitoredStatus",
 ];
 
-fn is_special(key: &str) -> bool {
-    SPECIAL.contains(&key)
+const MOVIE_SPECIAL: [&str; 17] = [
+    "added",
+    "collection",
+    "originalLanguage",
+    "releaseGroups",
+    "sizeOnDisk",
+    "inCinemas",
+    "physicalRelease",
+    "digitalRelease",
+    "releaseDate",
+    "tmdbRating",
+    "tmdbVotes",
+    "imdbRating",
+    "imdbVotes",
+    "rottenTomatoesRating",
+    "traktRating",
+    "traktVotes",
+    "qualityCutoffNotMet",
+];
+
+/// Radarr's `filterPredicates` for the movies; `None` for other keys.
+///
+/// Radarr's `qualityCutoffNotMet` returns the movie file's flag whatever
+/// the filter says, so "is false" kept the same movies as "is true";
+/// here the flag is compared with the value.
+fn movie_special(
+    key: &str,
+    movie: &Value,
+    value: &Value,
+    kind: &str,
+    now: DateTime<Utc>,
+) -> Option<bool> {
+    let number = |n: f64| serde_json::Number::from_f64(n).map_or(Value::Null, Value::Number);
+    let statistics = movie.get("statistics").unwrap_or(&Value::Null);
+    let rating = |source: &str, field: &str| {
+        movie
+            .get("ratings")
+            .and_then(|ratings| ratings.get(source))
+            .and_then(|rating| rating.get(field))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+    };
+    let name_of = |object: &str, field: &str| {
+        movie
+            .get(object)
+            .and_then(|inner| inner.get(field))
+            .and_then(Value::as_str)
+            .map_or_else(
+                || Value::String(String::new()),
+                |name| Value::String(name.to_owned()),
+            )
+    };
+    Some(match key {
+        "added" | "inCinemas" | "physicalRelease" | "digitalRelease" | "releaseDate" => {
+            date_predicate(movie.get(key).unwrap_or(&Value::Null), value, kind, now)
+        }
+        "collection" => predicate(kind, &name_of("collection", "title"), value),
+        "originalLanguage" => predicate(kind, &name_of("originalLanguage", "name"), value),
+        "releaseGroups" => {
+            let groups = statistics
+                .get("releaseGroups")
+                .cloned()
+                .unwrap_or(Value::Array(Vec::new()));
+            predicate(kind, &groups, value)
+        }
+        "sizeOnDisk" => {
+            let size = statistics
+                .get("sizeOnDisk")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            predicate(kind, &number(size), value)
+        }
+        "tmdbRating" => predicate(kind, &number(rating("tmdb", "value") * 10.0), value),
+        "traktRating" => predicate(kind, &number(rating("trakt", "value") * 10.0), value),
+        "imdbRating" => predicate(kind, &number(rating("imdb", "value")), value),
+        "rottenTomatoesRating" => {
+            predicate(kind, &number(rating("rottenTomatoes", "value")), value)
+        }
+        "tmdbVotes" => predicate(kind, &number(rating("tmdb", "votes")), value),
+        "imdbVotes" => predicate(kind, &number(rating("imdb", "votes")), value),
+        "traktVotes" => predicate(kind, &number(rating("trakt", "votes")), value),
+        "qualityCutoffNotMet" => {
+            let flag = movie
+                .get("movieFile")
+                .and_then(|file| file.get("qualityCutoffNotMet"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            predicate(kind, &Value::Bool(flag), value)
+        }
+        _ => return None,
+    })
 }
 
 /// Upstream's `FILTER_PREDICATES` for the series; `None` for other keys.
@@ -407,6 +521,42 @@ impl Span {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn movies_use_radarrs_predicates() {
+        let now = Utc::now();
+        let movie = json!({
+            "title": "A Film",
+            "year": 2020,
+            "added": "2026-01-01T00:00:00Z",
+            "collection": {"title": "The Films"},
+            "ratings": {"tmdb": {"value": 7.2, "votes": 900}, "imdb": {"value": 7.5, "votes": 12000}},
+            "statistics": {"sizeOnDisk": 5000, "releaseGroups": ["GRP"]},
+            "movieFile": {"qualityCutoffNotMet": true}
+        });
+        let keeps = |key: &str, kind: &str, value: Value| {
+            keeps_as(
+                Subject::Movie,
+                &[json!({"key": key, "value": value, "type": kind})],
+                &movie,
+                now,
+            )
+        };
+        assert!(keeps("tmdbRating", "greaterThan", json!([70])), "×10");
+        assert!(!keeps("imdbRating", "greaterThan", json!([7.5])));
+        assert!(keeps("imdbRating", "greaterThanOrEqual", json!([7.5])));
+        assert!(keeps("collection", "contains", json!(["films"])));
+        assert!(keeps("releaseGroups", "contains", json!(["GRP"])));
+        assert!(keeps("sizeOnDisk", "lessThan", json!([6000])));
+        assert!(keeps("qualityCutoffNotMet", "equal", json!([true])));
+        assert!(
+            !keeps("qualityCutoffNotMet", "equal", json!([false])),
+            "compared, unlike Radarr"
+        );
+        assert!(keeps("added", "greaterThan", json!("2025-06-01")));
+        assert!(!keeps("traktRating", "greaterThan", json!([0])), "none: 0");
+        assert!(!keeps("studio", "equal", json!(["X"])), "a key it lacks");
+    }
 
     #[test]
     fn groups_are_ored_and_their_rows_anded() {

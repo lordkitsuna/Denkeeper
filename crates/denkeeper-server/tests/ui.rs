@@ -6328,6 +6328,63 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
         "{}",
         downloaded.body
     );
+    // Custom filters with OR (D189), the movies' own.
+    let filters = signed_in(&app, "GET", "/movies/filters", &cookie, None).await;
+    assert!(
+        filters.body.contains("No custom filters yet") && filters.body.contains("Back to Movies"),
+        "{}",
+        filters.body
+    );
+    let form = signed_in(&app, "GET", "/movies/filters/new", &cookie, None).await;
+    assert!(
+        form.body
+            .contains(r#"<option value="imdbRating">IMDb Rating</option>"#),
+        "Radarr's fields: {}",
+        form.body
+    );
+    let nope = signed_in(
+        &app,
+        "POST",
+        "/movies/filters/save",
+        &cookie,
+        Some("id=0&label=Nope&key_0=title&type_0=contains&value_0=zzz&action=save"),
+    )
+    .await;
+    let nope_page = nope.location.clone().unwrap();
+    let shown = signed_in(&app, "GET", &nope_page, &cookie, None).await;
+    assert!(
+        shown.body.contains("Filter: Nope") && shown.body.contains("No movies match the filter"),
+        "{}",
+        shown.body
+    );
+    let either = signed_in(
+        &app,
+        "POST",
+        "/movies/filters/save",
+        &cookie,
+        Some(
+            "id=0&label=Either&key_0=title&type_0=contains&value_0=zzz\
+             &join_1=or&key_1=year&type_1=greaterThan&value_1=1900&action=save",
+        ),
+    )
+    .await;
+    let shown = signed_in(&app, "GET", &either.location.unwrap(), &cookie, None).await;
+    assert!(
+        shown.body.contains("Filter: Either")
+            && shown.body.contains(r#"href="/movies/possible-heist"#),
+        "either group: {}",
+        shown.body
+    );
+    assert!(shown.body.contains(">Nope</a>"), "saved ones in the menu");
+    let saved = api_json(&app, "/api/v3/customfilter").await;
+    assert_eq!(saved[1]["type"], "movieIndex");
+    assert_eq!(saved[1]["filters"][1]["group"], 1);
+    let series_filters = signed_in(&app, "GET", "/series/filters", &cookie, None).await;
+    assert!(
+        series_filters.body.contains("No custom filters yet"),
+        "the series' list keeps its own"
+    );
+
     let sorted = signed_in(&app, "GET", "/movies?sort=year&dir=desc", &cookie, None).await;
     assert!(
         sorted.body.contains("Possible Heist")

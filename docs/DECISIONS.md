@@ -6253,3 +6253,14 @@ group, and an item matches when every row of any one group does, so
   disjunctive normal form, which expresses any condition.
 - Sonarr's own frontend, if pointed at these filters, ignores `group`
   and ANDs every row; Denkeeper doesn't serve that frontend.
+- **The Movies list** (21c2; D185 left its custom filters for this
+  step) gets the same builder at `/movies/filters`, with Radarr's
+  `movieIndex` fields and `filterPredicates` (ratings from TMDb, IMDb,
+  Rotten Tomatoes and Trakt, collection, release dates, keywords and
+  the rest), stored as Radarr's `movieIndex` type through
+  `/api/v3/customfilter`; the series' and the movies' lists each show
+  only their own. One builder serves both, by a scope (type, fields,
+  API, list). Left out: `movieFileQualities` (the movie resource's
+  statistics don't carry it here) and `popularity`. Radarr's
+  `qualityCutoffNotMet` ignores the value it is given (true and false
+  keep the same movies); here it is compared.

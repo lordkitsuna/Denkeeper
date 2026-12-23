@@ -1,6 +1,8 @@
 //! `/series/filters`: the series index's custom filters (upstream's
 //! `CustomFiltersModal` and `FilterBuilderModalContent` with `useSeries.ts`'
-//! `FILTER_BUILDER`; D110), kept through `/api/v5/customfilter`.
+//! `FILTER_BUILDER`; D110), kept through `/api/v5/customfilter`; and
+//! `/movies/filters`, the Movies list's (Radarr's `movieIndex` builder,
+//! through `/api/v3/customfilter`; D189).
 //!
 //! A filter is rows of field, type and value. Values are typed as text:
 //! lists comma-separated, sizes with upstream's units (`10G`), dates as
@@ -75,6 +77,8 @@ enum ValueKind {
     Text,
     Bool,
     Integer,
+    /// A number with decimals (IMDb's ratings).
+    Decimal,
     /// Upstream's `BYTES`: a number with an optional `k`/`m`/`g`/`t` unit.
     Bytes,
     QualityProfile,
@@ -158,8 +162,107 @@ const FIELDS: [BuilderField; 26] = {
     ]
 };
 
-fn builder_field_for(key: &str) -> Option<&'static BuilderField> {
-    FIELDS.iter().find(|field| field.key == key)
+/// Radarr's `movieIndex` `filterBuilderProps`, without
+/// `movieFileQualities` (the movie resource's statistics leave it out
+/// here) and `popularity`.
+const MOVIE_FIELDS: [BuilderField; 33] = {
+    use BuilderType::{Array, Date, Exact, Number, Text};
+    use ValueKind as V;
+    [
+        builder_field("monitored", "Monitored", Exact, V::Bool),
+        builder_field("isAvailable", "Considered Available", Exact, V::Bool),
+        builder_field(
+            "minimumAvailability",
+            "Minimum Availability",
+            Exact,
+            V::Text,
+        ),
+        builder_field("title", "Title", Text, V::Text),
+        builder_field("originalTitle", "Original Title", Text, V::Text),
+        builder_field("originalLanguage", "Original Language", Exact, V::Text),
+        builder_field("releaseGroups", "Release Groups", Array, V::Text),
+        builder_field("status", "Release Status", Exact, V::Text),
+        builder_field("studio", "Studio", Exact, V::Text),
+        builder_field("collection", "Collection", Text, V::Text),
+        builder_field(
+            "qualityProfileId",
+            "Quality Profile",
+            Exact,
+            V::QualityProfile,
+        ),
+        builder_field("added", "Added", Date, V::Text),
+        builder_field("year", "Year", Number, V::Integer),
+        builder_field("inCinemas", "In Cinemas", Date, V::Text),
+        builder_field("physicalRelease", "Physical Release", Date, V::Text),
+        builder_field("digitalRelease", "Digital Release", Date, V::Text),
+        builder_field("releaseDate", "Release Date", Date, V::Text),
+        builder_field("runtime", "Runtime", Number, V::Integer),
+        builder_field("path", "Path", Text, V::Text),
+        builder_field("rootFolderPath", "Root Folder", Exact, V::Text),
+        builder_field("sizeOnDisk", "Size on Disk", Number, V::Bytes),
+        builder_field("hasFile", "Has File", Exact, V::Bool),
+        builder_field(
+            "qualityCutoffNotMet",
+            "Quality Cutoff Not Met",
+            Exact,
+            V::Bool,
+        ),
+        builder_field("genres", "Genres", Array, V::Text),
+        builder_field("keywords", "Keywords", Array, V::Text),
+        builder_field("certification", "Certification", Exact, V::Text),
+        builder_field("tmdbRating", "TMDb Rating (×10)", Number, V::Integer),
+        builder_field("tmdbVotes", "TMDb Votes", Number, V::Integer),
+        builder_field("imdbRating", "IMDb Rating", Number, V::Decimal),
+        builder_field("imdbVotes", "IMDb Votes", Number, V::Integer),
+        builder_field(
+            "rottenTomatoesRating",
+            "Rotten Tomatoes Rating",
+            Number,
+            V::Integer,
+        ),
+        builder_field("traktRating", "Trakt Rating (×10)", Number, V::Integer),
+        builder_field("tags", "Tags", Array, V::Tag),
+    ]
+};
+
+/// Which list a builder serves (D189).
+pub(crate) struct Scope {
+    /// The custom filter `type` it keeps.
+    kind: &'static str,
+    /// The list, under the URL base.
+    index: &'static str,
+    /// The custom filter API.
+    api: &'static str,
+    /// The list's name, capitalised.
+    noun: &'static str,
+    fields: &'static [BuilderField],
+    /// What the fields' values look like (HTML).
+    field_help: &'static str,
+    movies: bool,
+}
+
+const SERIES_SCOPE: Scope = Scope {
+    kind: SERIES_TYPE,
+    index: "/series",
+    api: "/api/v5/customfilter",
+    noun: "Series",
+    fields: &FIELDS,
+    field_help: "Yes/no fields: <code>true</code> or <code>false</code>. Sizes: <code>500M</code>, <code>10G</code>, <code>1T</code>. Dates: <code>2024-05-01</code> for before and after, <code>7 days</code> (or hours, weeks, months) for in the last and in the next. Status: <code>continuing</code>, <code>ended</code>, <code>upcoming</code>. Type: <code>standard</code>, <code>daily</code>, <code>anime</code>. Seasons and episodes monitored: <code>all</code>, <code>partial</code>, <code>none</code>. Episodes (%) is the share of episodes with a file.",
+    movies: false,
+};
+
+const MOVIE_SCOPE: Scope = Scope {
+    kind: series_custom_filter::MOVIE_TYPE,
+    index: "/movies",
+    api: "/api/v3/customfilter",
+    noun: "Movies",
+    fields: &MOVIE_FIELDS,
+    field_help: "Yes/no fields: <code>true</code> or <code>false</code>. Sizes: <code>500M</code>, <code>10G</code>, <code>1T</code>. Dates: <code>2024-05-01</code> for before and after, <code>7 days</code> (or hours, weeks, months) for in the last and in the next. Release status: <code>tba</code>, <code>announced</code>, <code>inCinemas</code>, <code>released</code>, <code>deleted</code>. Minimum availability: <code>announced</code>, <code>inCinemas</code>, <code>released</code>. Ratings: TMDb and Trakt out of 100, IMDb out of 10 (<code>7.5</code>), Rotten Tomatoes in percent. Runtime in minutes.",
+    movies: true,
+};
+
+fn builder_field_for(scope: &Scope, key: &str) -> Option<&'static BuilderField> {
+    scope.fields.iter().find(|field| field.key == key)
 }
 
 /// Upstream's filter type names, dates' wording where they differ.
@@ -214,12 +317,20 @@ struct Names {
 }
 
 impl Names {
-    async fn load(ui: &UiState) -> Result<Self, denkeeper_db::sqlx::Error> {
-        let profiles = denkeeper_db::profiles::quality_profiles(&ui.pool)
-            .await?
-            .into_iter()
-            .map(|profile| (i64::from(profile.id), profile.name))
-            .collect();
+    async fn load(ui: &UiState, scope: &Scope) -> Result<Self, denkeeper_db::sqlx::Error> {
+        let profiles = if scope.movies {
+            denkeeper_db::movies::movie_quality_profiles(&ui.pool)
+                .await?
+                .into_iter()
+                .map(|profile| (i64::from(profile.id), profile.name))
+                .collect()
+        } else {
+            denkeeper_db::profiles::quality_profiles(&ui.pool)
+                .await?
+                .into_iter()
+                .map(|profile| (i64::from(profile.id), profile.name))
+                .collect()
+        };
         let tags = denkeeper_db::library::tags(&ui.pool)
             .await?
             .into_iter()
@@ -248,10 +359,10 @@ pub struct RowView {
 
 /// A stored filter object as a form row; `or` when its group differs
 /// from the row before's.
-fn row_view(filter: &Value, names: &Names, or: bool) -> RowView {
+fn row_view(scope: &Scope, filter: &Value, names: &Names, or: bool) -> RowView {
     let key = filter["key"].as_str().unwrap_or_default().to_owned();
     let kind = filter["type"].as_str().unwrap_or("equal").to_owned();
-    let value = match builder_field_for(&key) {
+    let value = match builder_field_for(scope, &key) {
         Some(field) => value_text(field, &filter["value"], names),
         None => filter["value"].to_string(),
     };
@@ -265,7 +376,7 @@ fn row_view(filter: &Value, names: &Names, or: bool) -> RowView {
 
 /// A stored `filters` list as form rows, each group's first row after
 /// the first group marked `or`.
-fn row_views(filters: &Value, names: &Names) -> Vec<RowView> {
+fn row_views(scope: &Scope, filters: &Value, names: &Names) -> Vec<RowView> {
     let mut previous = None;
     filters
         .as_array()
@@ -275,7 +386,7 @@ fn row_views(filters: &Value, names: &Names) -> Vec<RowView> {
             let group = series_custom_filter::group_of(one);
             let or = previous.is_some_and(|previous| previous != group);
             previous = Some(group);
-            row_view(one, names, or)
+            row_view(scope, one, names, or)
         })
         .collect()
 }
@@ -306,8 +417,14 @@ fn value_text(field: &BuilderField, value: &Value, names: &Names) -> String {
 }
 
 /// The filter object for a form row; the message to show otherwise.
-fn read_row(key: &str, kind: &str, text: &str, names: &Names) -> Result<Value, String> {
-    let field = builder_field_for(key).ok_or_else(|| format!("Unknown field {key}."))?;
+fn read_row(
+    scope: &Scope,
+    key: &str,
+    kind: &str,
+    text: &str,
+    names: &Names,
+) -> Result<Value, String> {
+    let field = builder_field_for(scope, key).ok_or_else(|| format!("Unknown field {key}."))?;
     if !field.builder.types().contains(&kind) {
         return Err(format!(
             "{} can't use \u{201c}{}\u{201d}.",
@@ -361,6 +478,12 @@ fn read_value(field: &BuilderField, part: &str, names: &Names) -> Result<Value, 
             _ => Err(wrong()),
         },
         ValueKind::Integer => int_prefix(part).map(|n| json!(n)).ok_or_else(wrong),
+        ValueKind::Decimal => part
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite())
+            .map(|n| json!(n))
+            .ok_or_else(wrong),
         ValueKind::Bytes => bytes(part).map(|n| json!(n)).ok_or_else(wrong),
         ValueKind::QualityProfile | ValueKind::Tag => names
             .list(field.value)
@@ -421,10 +544,11 @@ fn span(text: &str) -> Option<Value> {
 }
 
 /// A row in plain words for the list.
-fn row_summary(row: &RowView) -> String {
-    let (label, date) = builder_field_for(&row.key).map_or((row.key.as_str(), false), |field| {
-        (field.label, field.builder == BuilderType::Date)
-    });
+fn row_summary(scope: &Scope, row: &RowView) -> String {
+    let (label, date) = builder_field_for(scope, &row.key)
+        .map_or((row.key.as_str(), false), |field| {
+            (field.label, field.builder == BuilderType::Date)
+        });
     let or = if row.or { "or " } else { "" };
     format!("{or}{label} {} {}", type_label(&row.kind, date), row.value)
 }
@@ -434,28 +558,31 @@ fn row_summary(row: &RowView) -> String {
 struct FilterListPage {
     frame: PageFrame,
     here: String,
+    index: String,
+    noun: &'static str,
     rows: Vec<(i32, String, Vec<String>)>,
 }
 
-/// `GET /series/filters`: the saved series filters.
-pub async fn list(State(ui): State<UiState>, Extension(viewer): Extension<Viewer>) -> Response {
-    let (saved, names) = match load(&ui).await {
+async fn list(ui: &UiState, viewer: &Viewer, scope: &Scope) -> Response {
+    let (saved, names) = match load(ui, scope).await {
         Ok(loaded) => loaded,
         Err(error) => return page_frame::server_error(&error),
     };
     let rows = saved
         .into_iter()
         .map(|filter| {
-            let rows = row_views(&filter.filters, &names)
+            let rows = row_views(scope, &filter.filters, &names)
                 .iter()
-                .map(row_summary)
+                .map(|row| row_summary(scope, row))
                 .collect();
             (filter.id, filter.label, rows)
         })
         .collect();
     let page = FilterListPage {
-        frame: PageFrame::new(&ui, &viewer, "Custom Filters", "/series"),
-        here: format!("{}/series/filters", ui.url_base),
+        frame: PageFrame::new(ui, viewer, "Custom Filters", scope.index),
+        here: format!("{}{}/filters", ui.url_base, scope.index),
+        index: format!("{}{}", ui.url_base, scope.index),
+        noun: scope.noun,
         rows,
     };
     page_frame::render(&page, StatusCode::OK)
@@ -463,13 +590,14 @@ pub async fn list(State(ui): State<UiState>, Extension(viewer): Extension<Viewer
 
 async fn load(
     ui: &UiState,
+    scope: &Scope,
 ) -> Result<(Vec<denkeeper_db::custom_filter::CustomFilterRow>, Names), denkeeper_db::sqlx::Error> {
     let saved = denkeeper_db::custom_filter::custom_filters(&ui.pool)
         .await?
         .into_iter()
-        .filter(|filter| filter.kind == SERIES_TYPE)
+        .filter(|filter| filter.kind == scope.kind)
         .collect();
-    Ok((saved, Names::load(ui).await?))
+    Ok((saved, Names::load(ui, scope).await?))
 }
 
 #[derive(Template)]
@@ -478,6 +606,8 @@ struct FilterFormPage {
     frame: PageFrame,
     back: String,
     action: String,
+    noun: &'static str,
+    field_help: &'static str,
     id: i32,
     label: String,
     rows: Vec<RowView>,
@@ -488,15 +618,27 @@ struct FilterFormPage {
     errors: Vec<String>,
 }
 
+/// A filter as the form shows it: its id (0 for a new one), label and
+/// rows.
+struct Draft {
+    id: i32,
+    label: String,
+    rows: Vec<RowView>,
+}
+
 fn form(
     ui: &UiState,
     viewer: &Viewer,
-    id: i32,
-    label: String,
-    mut rows: Vec<RowView>,
+    scope: &Scope,
+    draft: Draft,
     names: &Names,
     errors: Vec<String>,
 ) -> Response {
+    let Draft {
+        id,
+        label,
+        mut rows,
+    } = draft;
     // Upstream starts a new filter with one row; a blank row adds one.
     rows.push(RowView {
         key: String::new(),
@@ -513,14 +655,17 @@ fn form(
             } else {
                 "Add Custom Filter"
             },
-            "/series",
+            scope.index,
         ),
-        back: format!("{}/series/filters", ui.url_base),
-        action: format!("{}/series/filters/save", ui.url_base),
+        back: format!("{}{}/filters", ui.url_base, scope.index),
+        action: format!("{}{}/filters/save", ui.url_base, scope.index),
+        noun: scope.noun,
+        field_help: scope.field_help,
         id,
         label,
         rows,
-        fields: FIELDS
+        fields: scope
+            .fields
             .iter()
             .map(|field| (field.key, field.label))
             .collect(),
@@ -541,54 +686,50 @@ fn form(
     page_frame::render(&page, status)
 }
 
-/// `GET /series/filters/new`.
-pub async fn new_filter(
-    State(ui): State<UiState>,
-    Extension(viewer): Extension<Viewer>,
-) -> Response {
-    match Names::load(&ui).await {
-        Ok(names) => form(
-            &ui,
-            &viewer,
-            0,
-            String::new(),
-            Vec::new(),
-            &names,
-            Vec::new(),
-        ),
+async fn new_filter(ui: &UiState, viewer: &Viewer, scope: &Scope) -> Response {
+    match Names::load(ui, scope).await {
+        Ok(names) => {
+            let draft = Draft {
+                id: 0,
+                label: String::new(),
+                rows: Vec::new(),
+            };
+            form(ui, viewer, scope, draft, &names, Vec::new())
+        }
         Err(error) => page_frame::server_error(&error),
     }
 }
 
-/// `GET /series/filters/{id}`.
-pub async fn edit_filter(
-    State(ui): State<UiState>,
-    Extension(viewer): Extension<Viewer>,
-    Path(id): Path<i32>,
-) -> Response {
-    let (saved, names) = match load(&ui).await {
+async fn edit_filter(ui: &UiState, viewer: &Viewer, scope: &Scope, id: i32) -> Response {
+    let (saved, names) = match load(ui, scope).await {
         Ok(loaded) => loaded,
         Err(error) => return page_frame::server_error(&error),
     };
     let Some(filter) = saved.into_iter().find(|filter| filter.id == id) else {
-        return other_pages::not_found_page(&ui, &viewer, "/series");
+        return other_pages::not_found_page(ui, viewer, scope.index);
     };
-    let rows = row_views(&filter.filters, &names);
-    form(&ui, &viewer, id, filter.label, rows, &names, Vec::new())
+    let rows = row_views(scope, &filter.filters, &names);
+    let draft = Draft {
+        id,
+        label: filter.label,
+        rows,
+    };
+    form(ui, viewer, scope, draft, &names, Vec::new())
 }
 
-/// `POST /series/filters/save`: rows `key_N`, `type_N`, `value_N` and
-/// `join_N` (`and` or `or` before the row, D189); rows
-/// without a field are dropped. `add` keeps the form open with another
-/// row; saving goes to the index with the filter chosen.
-pub async fn save_filter(
-    State(ui): State<UiState>,
-    Extension(viewer): Extension<Viewer>,
-    Extension(client): Extension<ClientInfo>,
-    body: Bytes,
+/// Saves the posted filter: rows `key_N`, `type_N`, `value_N` and
+/// `join_N` (`and` or `or` before the row, D189); rows without a field
+/// are dropped. `add` keeps the form open with another row; saving goes
+/// to the list with the filter chosen.
+async fn save_filter(
+    ui: &UiState,
+    viewer: &Viewer,
+    client: &ClientInfo,
+    scope: &Scope,
+    body: &Bytes,
 ) -> Response {
-    let posted = posted(&body);
-    let names = match Names::load(&ui).await {
+    let posted = posted(body);
+    let names = match Names::load(ui, scope).await {
         Ok(names) => names,
         Err(error) => return page_frame::server_error(&error),
     };
@@ -621,7 +762,7 @@ pub async fn save_filter(
     let mut group = 0_u64;
     for row in &rows {
         group += u64::from(row.or);
-        match read_row(&row.key, &row.kind, &row.value, &names) {
+        match read_row(scope, &row.key, &row.kind, &row.value, &names) {
             // Only OR rows carry a group, so an all-AND filter keeps
             // upstream's shape.
             Ok(mut filter) => {
@@ -634,7 +775,8 @@ pub async fn save_filter(
         }
     }
     if field(&posted, "action") == Some("add") {
-        return form(&ui, &viewer, id, label, rows, &names, Vec::new());
+        let draft = Draft { id, label, rows };
+        return form(ui, viewer, scope, draft, &names, Vec::new());
     }
     if label.is_empty() {
         errors.insert(0, "Give the filter a label.".to_owned());
@@ -643,44 +785,110 @@ pub async fn save_filter(
         errors.push("Add at least one row.".to_owned());
     }
     if !errors.is_empty() {
-        return form(&ui, &viewer, id, label, rows, &names, errors);
+        let draft = Draft { id, label, rows };
+        return form(ui, viewer, scope, draft, &names, errors);
     }
-    let body = json!({"id": id, "type": SERIES_TYPE, "label": label, "filters": filters});
+    let body = json!({"id": id, "type": scope.kind, "label": label, "filters": filters});
     let (method, path) = if id > 0 {
-        (Method::PUT, format!("/api/v5/customfilter/{id}"))
+        (Method::PUT, format!("{}/{id}", scope.api))
     } else {
-        (Method::POST, "/api/v5/customfilter".to_owned())
+        (Method::POST, scope.api.to_owned())
     };
     match ui
         .api()
-        .send(method, &path, Some(&body), Some(&client))
+        .send(method, &path, Some(&body), Some(client))
         .await
     {
         Ok(saved) => {
             let id = saved["id"].as_i64().unwrap_or(i64::from(id));
-            Redirect::to(&format!("{}/series?filter={id}", ui.url_base)).into_response()
+            Redirect::to(&format!("{}{}?filter={id}", ui.url_base, scope.index)).into_response()
         }
-        Err(ApiCallError::NotFound) => other_pages::not_found_page(&ui, &viewer, "/series"),
-        Err(error) => form(&ui, &viewer, id, label, rows, &names, vec![error.summary()]),
+        Err(ApiCallError::NotFound) => other_pages::not_found_page(ui, viewer, scope.index),
+        Err(error) => {
+            let draft = Draft { id, label, rows };
+            form(ui, viewer, scope, draft, &names, vec![error.summary()])
+        }
     }
 }
 
-/// `POST /series/filters/{id}/delete`.
-pub async fn delete_filter(
-    State(ui): State<UiState>,
-    Extension(client): Extension<ClientInfo>,
-    Path(id): Path<i32>,
-) -> Response {
-    let path = format!("/api/v5/customfilter/{id}");
+async fn delete_filter(ui: &UiState, client: &ClientInfo, scope: &Scope, id: i32) -> Response {
+    let path = format!("{}/{id}", scope.api);
     if let Err(error) = ui
         .api()
-        .send(Method::DELETE, &path, None, Some(&client))
+        .send(Method::DELETE, &path, None, Some(client))
         .await
     {
         return page_frame::server_error(&error);
     }
-    Redirect::to(&format!("{}/series/filters", ui.url_base)).into_response()
+    Redirect::to(&format!("{}{}/filters", ui.url_base, scope.index)).into_response()
 }
+
+macro_rules! filter_routes {
+    ($scope:expr, $path:literal, $list:ident, $new:ident, $edit:ident, $save:ident, $delete:ident) => {
+        #[doc = concat!("`GET ", $path, "`: the saved filters.")]
+        pub async fn $list(
+            State(ui): State<UiState>,
+            Extension(viewer): Extension<Viewer>,
+        ) -> Response {
+            list(&ui, &viewer, &$scope).await
+        }
+
+        #[doc = concat!("`GET ", $path, "/new`.")]
+        pub async fn $new(
+            State(ui): State<UiState>,
+            Extension(viewer): Extension<Viewer>,
+        ) -> Response {
+            new_filter(&ui, &viewer, &$scope).await
+        }
+
+        #[doc = concat!("`GET ", $path, "/{id}`.")]
+        pub async fn $edit(
+            State(ui): State<UiState>,
+            Extension(viewer): Extension<Viewer>,
+            Path(id): Path<i32>,
+        ) -> Response {
+            edit_filter(&ui, &viewer, &$scope, id).await
+        }
+
+        #[doc = concat!("`POST ", $path, "/save`.")]
+        pub async fn $save(
+            State(ui): State<UiState>,
+            Extension(viewer): Extension<Viewer>,
+            Extension(client): Extension<ClientInfo>,
+            body: Bytes,
+        ) -> Response {
+            save_filter(&ui, &viewer, &client, &$scope, &body).await
+        }
+
+        #[doc = concat!("`POST ", $path, "/{id}/delete`.")]
+        pub async fn $delete(
+            State(ui): State<UiState>,
+            Extension(client): Extension<ClientInfo>,
+            Path(id): Path<i32>,
+        ) -> Response {
+            delete_filter(&ui, &client, &$scope, id).await
+        }
+    };
+}
+
+filter_routes!(
+    SERIES_SCOPE,
+    "/series/filters",
+    series_list,
+    series_new,
+    series_edit,
+    series_save,
+    series_delete
+);
+filter_routes!(
+    MOVIE_SCOPE,
+    "/movies/filters",
+    movie_list,
+    movie_new,
+    movie_edit,
+    movie_save,
+    movie_delete
+);
 
 #[cfg(test)]
 mod tests {
@@ -696,7 +904,7 @@ mod tests {
     #[test]
     fn rows_are_read_as_upstream_stores_them() {
         let names = names();
-        let read = |key, kind, text| read_row(key, kind, text, &names);
+        let read = |key, kind, text| read_row(&SERIES_SCOPE, key, kind, text, &names);
         assert_eq!(
             read("monitored", "equal", "yes").unwrap(),
             json!({"key": "monitored", "value": [true], "type": "equal"})
@@ -742,24 +950,30 @@ mod tests {
     fn stored_rows_read_back_as_typed() {
         let names = names();
         let view = row_view(
+            &SERIES_SCOPE,
             &json!({"key": "qualityProfileId", "value": [4, 9], "type": "equal"}),
             &names,
             false,
         );
         assert_eq!(view.value, "HD-1080p, 9");
         let view = row_view(
+            &SERIES_SCOPE,
             &json!({"key": "added", "value": {"time": "days", "value": 30}, "type": "inLast"}),
             &names,
             false,
         );
         assert_eq!(view.value, "30 days");
-        assert_eq!(row_summary(&view), "Added in the last 30 days");
+        assert_eq!(
+            row_summary(&SERIES_SCOPE, &view),
+            "Added in the last 30 days"
+        );
     }
 
     #[test]
     fn a_new_group_reads_back_as_or() {
         let names = names();
         let rows = row_views(
+            &SERIES_SCOPE,
             &json!([
                 {"key": "title", "value": ["a"], "type": "contains"},
                 {"key": "title", "value": ["b"], "type": "contains"},
@@ -770,6 +984,6 @@ mod tests {
         );
         let joins: Vec<bool> = rows.iter().map(|row| row.or).collect();
         assert_eq!(joins, [false, false, true, false]);
-        assert_eq!(row_summary(&rows[2]), "or Title contains c");
+        assert_eq!(row_summary(&SERIES_SCOPE, &rows[2]), "or Title contains c");
     }
 }

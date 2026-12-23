@@ -13,7 +13,7 @@
         <input id="label" type="text" name="label" value="{{ label }}">
       </div>
       <fieldset class="filter-rows">
-        <legend>Series that match every row, or every row of another group</legend>
+        <legend>{{ noun }} that match every row, or every row of another group</legend>
         {% for row in rows %}
         {% if !loop.first %}
         <div class="filter-join">
@@ -37,9 +37,9 @@
         <button class="button" type="submit" name="action" value="add">Add Row</button>
       </fieldset>
       <div class="help">
-        <p>Rows joined by &ldquo;and&rdquo; must all match; &ldquo;or&rdquo; starts a new group, and a series matches when every row of any one group does. So <em>A and B or C</em> means (A and B) or C.</p>
+        <p>Rows joined by &ldquo;and&rdquo; must all match; &ldquo;or&rdquo; starts a new group, and an item matches when every row of any one group does. So <em>A and B or C</em> means (A and B) or C.</p>
         <p>Several values: separate them with commas; a row matches any of them (all of them for &ldquo;is not&rdquo; and &ldquo;does not contain&rdquo;).</p>
-        <p>Yes/no fields: <code>true</code> or <code>false</code>. Sizes: <code>500M</code>, <code>10G</code>, <code>1T</code>. Dates: <code>2024-05-01</code> for before and after, <code>7 days</code> (or hours, weeks, months) for in the last and in the next. Status: <code>continuing</code>, <code>ended</code>, <code>upcoming</code>. Type: <code>standard</code>, <code>daily</code>, <code>anime</code>. Seasons and episodes monitored: <code>all</code>, <code>partial</code>, <code>none</code>. Episodes (%) is the share of episodes with a file.</p>
+        <p>{{ field_help|safe }}</p>
         {% if !profiles.is_empty() %}<p>Quality profiles: {% for name in profiles %}<code>{{ name }}</code>{% if !loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
         {% if !tags.is_empty() %}<p>Tags: {% for name in tags %}<code>{{ name }}</code>{% if !loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
       </div>

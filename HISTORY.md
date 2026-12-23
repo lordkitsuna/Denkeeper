@@ -3429,3 +3429,11 @@ D180. The findings D179 left, fixed one commit each.
 - `series_custom_filter::keeps`: rows grouped by their optional `group`; an item passes every row of any one group.
 - `/series/filters`: an and/or select before each row after the first, "or" starting a new group; stored `group` only on rows after an "or"; the list shows "or" before a group's first row.
 - Tests: `groups_are_ored_and_their_rows_anded`, `a_new_group_reads_back_as_or`; `series_custom_filters_are_built_and_applied` saves and applies an OR filter.
+
+## 2026-12-23: The Movies list's custom filters (21c2, D189)
+
+- `series_custom_filter`: `Subject` and `keeps_as`; Radarr's `filterPredicates` for movies (`movie_special`), `MOVIE_TYPE` (`movieIndex`).
+- `series_filter_pages`: one builder over a `Scope` (type, fields, API, list); Radarr's `movieIndex` fields; a decimal value kind; `/movies/filters` routes; the form's id, label and rows as a `Draft`.
+- `/movies`: saved movie filters in the Filter menu, `?filter=<id>` applied to the movie resources.
+- `docs/usage.md`: custom filters.
+- Tests: `movies_use_radarrs_predicates`; the movie page test builds, saves and applies movie filters with OR.
