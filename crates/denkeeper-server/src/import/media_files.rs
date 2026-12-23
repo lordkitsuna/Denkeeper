@@ -2,8 +2,10 @@
 //! `MediaFileExtensions` and `DiskScanService` exclusions), samples by name
 //! (D28).
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -118,7 +120,7 @@ pub fn list_downloaded_audio_files(root: &Path) -> io::Result<Vec<FoundFile>> {
     list_files_where(root, is_audio, &MUSIC_EXCLUDED_FOLDERS, Links::Skip)
 }
 
-/// Whether a listing follows symbolic links to files.
+/// Whether a listing follows symbolic links, to files and to folders.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Links {
     Follow,
@@ -160,6 +162,9 @@ fn list_files_where(
         });
     }
     let mut files = Vec::new();
+    // Folders walked, by device and inode: a link back up the tree is
+    // walked once.
+    let mut walked = HashSet::from([(metadata.dev(), metadata.ino())]);
     let mut folders = vec![(root.to_path_buf(), String::new())];
     while let Some((folder, prefix)) = folders.pop() {
         for entry in fs::read_dir(&folder)? {
@@ -171,18 +176,35 @@ fn list_files_where(
                 format!("{prefix}/{name}")
             };
             let kind = entry.file_type()?;
-            if kind.is_dir() {
-                if !excluded_folder(&name, excluded) {
+            if kind.is_symlink() && links == Links::Skip {
+                continue;
+            }
+            let is_folder = if kind.is_symlink() {
+                // Read as what it points at; a link pointing nowhere is
+                // passed over rather than failing the listing.
+                match fs::metadata(entry.path()) {
+                    Ok(target) => target.is_dir(),
+                    Err(_) => continue,
+                }
+            } else {
+                kind.is_dir()
+            };
+            if is_folder {
+                if excluded_folder(&name, excluded) {
+                    continue;
+                }
+                let Ok(target) = fs::metadata(entry.path()) else {
+                    continue;
+                };
+                if walked.insert((target.dev(), target.ino())) {
                     folders.push((entry.path(), relative));
                 }
-            } else if !(links == Links::Skip && kind.is_symlink())
-                && !excluded_file(&name)
+            } else if !excluded_file(&name)
                 && keep(&entry.path())
+                && let Ok(metadata) = fs::metadata(entry.path())
+                && metadata.is_file()
             {
-                let metadata = fs::metadata(entry.path())?;
-                if metadata.is_file() {
-                    files.push(found(entry.path(), relative, &metadata));
-                }
+                files.push(found(entry.path(), relative, &metadata));
             }
         }
     }
@@ -295,6 +317,34 @@ mod tests {
             names(list_video_files(folder.path()).unwrap()),
             ["Show.S01E01.mkv", "Show.S01E02.mkv"],
             "a library's links are followed"
+        );
+    }
+
+    #[test]
+    fn library_scans_walk_linked_folders_once_and_pass_dangling_links() {
+        // D182: an artist folder on another disk, linked into the root.
+        let root = tempfile::tempdir().unwrap();
+        let other_disk = tempfile::tempdir().unwrap();
+        let artist = other_disk.path().join("Artist");
+        fs::create_dir_all(artist.join("Album")).unwrap();
+        fs::write(artist.join("Album/01 One.flac"), b"audio").unwrap();
+        std::os::unix::fs::symlink(&artist, root.path().join("Artist")).unwrap();
+        // A link back up the tree, and one pointing nowhere.
+        std::os::unix::fs::symlink(root.path(), artist.join("Album/loop")).unwrap();
+        std::os::unix::fs::symlink(
+            root.path().join("gone.flac"),
+            root.path().join("02 Two.flac"),
+        )
+        .unwrap();
+        let names: Vec<String> = list_audio_files(root.path())
+            .unwrap()
+            .into_iter()
+            .map(|file| file.relative_path)
+            .collect();
+        assert_eq!(names, ["Artist/Album/01 One.flac"]);
+        assert!(
+            list_downloaded_audio_files(root.path()).unwrap().is_empty(),
+            "a download's linked folder isn't walked"
         );
     }
 

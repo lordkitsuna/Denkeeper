@@ -5906,3 +5906,12 @@ performance. What it found and what changed:
   connection instead of answering. They answer 400 now. Calendar's
   `date` is read in years 1 to 9999 (others are ignored), since a view
   around chrono's last day panicked the same way.
+- **Library scans walk linked folders.** A scan followed links to files
+  but not links to folders, which it read as neither, so an artist
+  folder linked into a music root from another disk was left out and
+  the daily `RescanFolders` forgot every track file in it, with history,
+  and set its albums searching. One link pointing nowhere failed the
+  whole listing, so the root was skipped as empty. A library scan now
+  walks a linked folder (once, by device and inode, so a link back up
+  the tree doesn't loop) and passes a dangling link over. Download
+  folders still leave every link out (D181).

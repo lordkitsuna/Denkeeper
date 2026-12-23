@@ -3306,3 +3306,4 @@ D180. The findings D179 left, fixed one commit each.
 - `movie_disk_scan::better_than`, `record_found` replacing with `ManualOverride`; `rescan_movies` goes on past a movie's error; `finished_movie_downloads_are_imported` checks both copies.
 - `commands::scan_movie_locked` and `scan_series_locked` in the refreshes; `music_artists` holds `DISK_ACCESS` around `sync_tags`; `track_retag` copies to `.retag.partial~`; `movie_collections_are_kept_refreshed_and_edited` checks the wait.
 - `calendar_feed::feed_window` for the three feeds; `calendar_page::parse_day` in years 1 to 9999; each feed test and the UI calendar test check it.
+- `media_files::list_files_where` follows linked folders by device and inode and passes dangling links; `library_scans_walk_linked_folders_once_and_pass_dangling_links`.
