@@ -3393,3 +3393,10 @@ D180. The findings D179 left, fixed one commit each.
 
 - `import_download`: a download linked to a version loads the version's judge and files (`stored_files`), and `Placement.version` names the file with the version's ending (`movie_rename::versioned_path`), records it with `replace_episode_version_files` and linked history, and skips the script, extras, metadata files and notices.
 - `series_versions_keep_their_files_apart` imports the version's finished download and checks the file, its name, the linked history and a settled scan.
+
+## 2026-12-23: Series version files scanned, renamed and failed (20e4)
+
+- `RescanSeries` adds files named for a version as the version's (`replace_episode_version_files`) when the version holds none of their episodes.
+- `rename_series_files` renames version files (`versioned_path`, `record_version` with linked `episodeFileRenamed` history) when the whole series is renamed.
+- `mark_failed` links a version's failure (`series_history_versions`) and queues no main search.
+- `series_versions_keep_their_files_apart` checks the adoption, a rename and a failed version grab.

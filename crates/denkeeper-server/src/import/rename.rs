@@ -47,6 +47,9 @@ struct SeriesFiles {
     coverage: HashMap<i32, Vec<i32>>,
     profile: QualityProfile,
     formats: Vec<CustomFormat>,
+    /// Extra versions' files (D186): the version's id and name, the file
+    /// and the episodes it holds.
+    version_files: Vec<(i32, String, FileQuality, Vec<i32>)>,
 }
 
 impl SeriesFiles {
@@ -76,7 +79,36 @@ impl SeriesFiles {
             .iter()
             .map(|file| (file.id, file.episode_ids.clone()))
             .collect();
+        let versions = library::series_versions(pool, Some(&[series_id])).await?;
+        let version_files = library::episode_version_files(pool, series_id, None)
+            .await?
+            .into_iter()
+            .filter_map(|file| {
+                let name = versions
+                    .iter()
+                    .find(|version| version.id == file.version_id)?
+                    .name
+                    .clone();
+                Some((
+                    file.version_id,
+                    name,
+                    FileQuality {
+                        id: file.id,
+                        quality: file.quality,
+                        release_group: file.release_group,
+                        scene_name: file.scene_name,
+                        original_file_path: file.original_file_path,
+                        relative_path: file.relative_path,
+                        size: file.size,
+                        languages: file.languages,
+                        indexer_flags: file.indexer_flags,
+                    },
+                    file.episode_ids,
+                ))
+            })
+            .collect();
         Ok(Some(Self {
+            version_files,
             info,
             path,
             season_folders,
@@ -365,14 +397,68 @@ pub async fn rename_series_files(
             previous_relative_path: file.relative_path.clone(),
         });
     }
-    if !renamed.is_empty() {
+    // Extra versions' files, when the whole series is renamed: named as
+    // the main file would be, with the version's ending (D186).
+    let mut versions_renamed = 0;
+    for (version, name, file, ids) in series.version_files.iter().filter(|_| only.is_none()) {
+        let mut episodes: Vec<&EpisodeView> = ids
+            .iter()
+            .filter_map(|id| series.episodes.get(id))
+            .collect();
+        episodes.sort_by_key(|episode| (episode.season_number, episode.episode_number));
+        if episodes.is_empty() {
+            continue;
+        }
+        let Some(main_path) = series.new_path(&config, &titles, file, &episodes) else {
+            continue;
+        };
+        let new_path = crate::import::movie_rename::versioned_path(&main_path, name);
+        if new_path == file.relative_path {
+            continue;
+        }
+        let (from, to) = (root.join(&file.relative_path), root.join(&new_path));
+        if crate::dry_run::active() {
+            crate::dry_run::plan_paths(
+                pool,
+                denkeeper_profiles::Library::Series,
+                crate::dry_run::PlannedKind::Rename,
+                &series.info.title,
+                &from,
+                &to,
+            )
+            .await;
+            continue;
+        }
+        let moved = {
+            let (from, to) = (from.clone(), to.clone());
+            tokio::task::spawn_blocking(move || move_file(&from, &to))
+                .await
+                .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+        };
+        if let Err(error) = moved {
+            tracing::warn!(from = %from.display(), to = %to.display(), %error, "version file not renamed");
+            continue;
+        }
+        if let Err(error) =
+            record_version(pool, &series, *version, file, &episodes, &new_path).await
+        {
+            if let Err(back) = std::fs::rename(&to, &from) {
+                tracing::error!(from = %to.display(), to = %from.display(), %back, "renamed file not moved back");
+            }
+            return Err(error);
+        }
+        versions_renamed += 1;
+    }
+    if !renamed.is_empty() || versions_renamed > 0 {
         let folder = root.clone();
         let _ = tokio::task::spawn_blocking(move || remove_empty_subfolders(&folder)).await;
+    }
+    if !renamed.is_empty() {
         notify(pool, &series, &renamed).await?;
     }
     Ok(Some(RenameResult {
         title: series.info.title.clone(),
-        renamed: renamed.len(),
+        renamed: renamed.len() + versions_renamed,
     }))
 }
 
@@ -432,6 +518,48 @@ pub(crate) fn remove_empty_subfolders(root: &Path) {
             }
         }
     }
+}
+
+/// A version file's new path and its `EpisodeFileRenamed` history,
+/// linked to the version (D186).
+async fn record_version(
+    pool: &PgPool,
+    series: &SeriesFiles,
+    version: i32,
+    file: &FileQuality,
+    episodes: &[&EpisodeView],
+    new_path: &str,
+) -> Result<(), sqlx::Error> {
+    let root = Path::new(&series.path);
+    let mut connection = pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
+    library::set_episode_version_file_path(&mut *transaction, file.id, new_path).await?;
+    let source_path = root
+        .join(&file.relative_path)
+        .to_string_lossy()
+        .into_owned();
+    let mut data = Map::new();
+    data.insert("sourcePath".to_owned(), json!(source_path));
+    data.insert("sourceRelativePath".to_owned(), json!(file.relative_path));
+    data.insert(
+        "path".to_owned(),
+        json!(root.join(new_path).to_string_lossy()),
+    );
+    data.insert("relativePath".to_owned(), json!(new_path));
+    let ids = NewHistory {
+        series_id: series.info.id,
+        episode_ids: episodes.iter().map(|episode| episode.id).collect(),
+        source_title: source_path,
+        quality: file.quality.clone(),
+        languages: file.languages.clone(),
+        event_type: "episodeFileRenamed",
+        download_id: None,
+        data: Value::Object(data),
+    }
+    .insert_ids(&mut transaction)
+    .await?;
+    library::link_series_history_version(&mut *transaction, &ids, version).await?;
+    transaction.commit().await
 }
 
 /// The new path and upstream's `EpisodeFileRenamed` history, one row per

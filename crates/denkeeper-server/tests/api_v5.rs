@@ -12096,7 +12096,11 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
     let scanned = denkeeper_server::commands::rescan_series(&pool, show.series)
         .await
         .unwrap();
-    assert_eq!((scanned.added, scanned.unmatched), (0, 0), "not the main's");
+    assert_eq!(
+        (scanned.added, scanned.unmatched),
+        (1, 0),
+        "the version's, not the main's (20e4)"
+    );
 
     let episode: i32 = sqlx::query_scalar(
         "SELECT id FROM episodes WHERE series_id = $1
@@ -12107,29 +12111,6 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
     .await
     .unwrap();
     let mut connection = pool.acquire().await.unwrap();
-    denkeeper_db::library::replace_episode_version_files(
-        &mut connection,
-        version,
-        &[],
-        &denkeeper_db::library::ImportedFile {
-            series_id: show.series,
-            relative_path: "Season 1/Possible Agents - S01E03 - 2160p.mkv".to_owned(),
-            size: 2048,
-            scene_name: None,
-            release_group: Some("UHD".to_owned()),
-            original_file_path: None,
-            release_type: "singleEpisode".to_owned(),
-            indexer_flags: 0,
-            quality: json!({"quality": {"id": 19}, "revision": {"version": 1, "real": 0, "isRepack": false}}),
-            languages: json!([]),
-            coverage: vec![denkeeper_db::library::Coverage {
-                episode_id: episode,
-                part: 0,
-            }],
-        },
-    )
-    .await
-    .unwrap();
     let kept = denkeeper_db::library::delete_episodes_without_files(&mut connection, &[episode])
         .await
         .unwrap();
@@ -12313,6 +12294,82 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!((scanned.added, scanned.removed), (0, 0), "settled");
+
+    // 20e4: renaming the series renames the version's file with the
+    // main's format and its ending, its history linked.
+    let mut naming = send(&app, "GET", "/api/v5/settings/naming", None)
+        .await
+        .body;
+    naming["standardEpisodeFormat"] = json!("{Series Title} {season:0}x{episode:00}");
+    let saved = send(&app, "PUT", "/api/v5/settings/naming/1", Some(naming)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    denkeeper_server::import::rename::rename_series_files(&pool, show.series, None)
+        .await
+        .unwrap();
+    let renamed = denkeeper_db::library::episode_version_files(&pool, show.series, Some(version))
+        .await
+        .unwrap();
+    assert_eq!(
+        renamed[0].relative_path,
+        "Season 1/Possible Agents 1x03 - 2160p.mkv"
+    );
+    assert!(
+        folders
+            .series
+            .join("Season 1/Possible Agents 1x03 - 2160p.mkv")
+            .exists()
+    );
+    let renamed_history: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM history h JOIN history_series_versions v ON v.history_id = h.id
+         WHERE v.version_id = $1 AND h.event_type = 'episodeFileRenamed'",
+    )
+    .bind(version)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(renamed_history, 1);
+
+    // A failed grab of the version fails as the version's, with no
+    // search for the main one.
+    let grab = denkeeper_db::history::grabbed_history(&pool, &format!("{:040x}", 9))
+        .await
+        .unwrap();
+    assert_eq!(grab.len(), 1, "the version's grab");
+    let searches_before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM commands WHERE name IN ('EpisodeSearch', 'SeasonSearch')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    denkeeper_server::downloads::failed::mark_failed(
+        &pool,
+        &denkeeper_server::downloads::failed::FailedDownload {
+            grabbed: &grab,
+            tracked: None,
+            message: "Failed download detected".to_owned(),
+            source: None,
+            skip_redownload: false,
+            remove_from_client: false,
+        },
+    )
+    .await
+    .unwrap();
+    let searches_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM commands WHERE name IN ('EpisodeSearch', 'SeasonSearch')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(searches_after, searches_before, "not the main's search");
+    let failed_linked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM history h JOIN history_series_versions v ON v.history_id = h.id
+         WHERE v.version_id = $1 AND h.event_type = 'downloadFailed'",
+    )
+    .bind(version)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(failed_linked, 1);
     assert!(
         denkeeper_db::library::delete_series_version(&pool, show.series, version)
             .await

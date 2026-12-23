@@ -214,13 +214,23 @@ pub async fn mark_failed(pool: &PgPool, failed: &FailedDownload<'_>) -> Result<(
         })
         .collect();
 
+    // A version's grab fails as the version's (D186): its history linked,
+    // the blocklist shared.
+    let grab_ids: Vec<i32> = failed.grabbed.iter().map(|row| row.id).collect();
+    let version = library::series_history_versions(pool, &grab_ids)
+        .await?
+        .first()
+        .map(|(_, version)| *version);
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
     if let Some(row) = blocklist_row(failed, &episode_ids) {
         row.insert(&mut transaction).await?;
     }
     if let Some(history) = history_rows(failed, &episode_ids) {
-        history.insert(&mut transaction).await?;
+        let ids = history.insert_ids(&mut transaction).await?;
+        if let Some(version) = version {
+            library::link_series_history_version(&mut *transaction, &ids, version).await?;
+        }
     }
     if let Some(tracked) = failed.tracked {
         downloads::set_tracked_state(&mut *transaction, tracked.id, "failed").await?;
@@ -237,7 +247,13 @@ pub async fn mark_failed(pool: &PgPool, failed: &FailedDownload<'_>) -> Result<(
     let redownload = settings.auto_redownload_failed
         && (!interactive || settings.auto_redownload_failed_from_interactive_search);
     if !failed.skip_redownload && redownload {
-        for (name, body) in redownload_commands(first.series_id, &with_seasons, &season_sizes) {
+        // A version's redownload searches for the version (20e5), never
+        // the main one.
+        let commands = match version {
+            None => redownload_commands(first.series_id, &with_seasons, &season_sizes),
+            Some(_) => Vec::new(),
+        };
+        for (name, body) in commands {
             let command = NewCommand {
                 name: name.to_owned(),
                 body,

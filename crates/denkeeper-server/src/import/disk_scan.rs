@@ -207,26 +207,42 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         .filter(|file| !gone.contains(&file.id))
         .flat_map(|file| file.episode_ids.iter().copied())
         .collect();
+    // What each version's files hold: a file named for a version is
+    // added as the version's when its episodes are free there (D186).
+    let mut version_held: Vec<(i32, i32)> = version_files
+        .iter()
+        .flat_map(|file| {
+            file.episode_ids
+                .iter()
+                .map(move |episode| (file.version_id, *episode))
+        })
+        .collect();
     for file in found {
         if stored
             .iter()
             .any(|known| known.relative_path == file.relative_path)
-            || crate::import::episode_version_files::version_of_found(
-                &file.relative_path,
-                &versions,
-                &version_files,
-            )
-            .is_some()
+            || version_files
+                .iter()
+                .any(|known| known.relative_path == file.relative_path)
         {
             continue;
         }
+        let for_version = crate::import::episode_version_files::version_of_found(
+            &file.relative_path,
+            &versions,
+            &[],
+        );
         let Some(parsed) = parse_path(&file.path.to_string_lossy()) else {
             result.unmatched += 1;
             continue;
         };
         let matched = match_episodes(&series_library, &parsed);
         let ids = matched.episode_ids();
-        if ids.is_empty() || matched.is_ambiguous() || ids.iter().any(|id| held.contains(id)) {
+        let taken = match for_version {
+            None => ids.iter().any(|id| held.contains(id)),
+            Some(version) => ids.iter().any(|id| version_held.contains(&(version, *id))),
+        };
+        if ids.is_empty() || matched.is_ambiguous() || taken {
             result.unmatched += 1;
             continue;
         }
@@ -252,9 +268,18 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
         };
         let mut connection = pool.acquire().await?;
         let mut transaction = connection.begin().await?;
-        library::replace_episode_files(&mut transaction, &[], &new).await?;
+        match for_version {
+            None => {
+                library::replace_episode_files(&mut transaction, &[], &new).await?;
+                held.extend(ids);
+            }
+            Some(version) => {
+                library::replace_episode_version_files(&mut transaction, version, &[], &new)
+                    .await?;
+                version_held.extend(ids.into_iter().map(|id| (version, id)));
+            }
+        }
         transaction.commit().await?;
-        held.extend(ids);
         result.added += 1;
     }
     if folder.is_dir() {

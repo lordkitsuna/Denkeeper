@@ -6146,4 +6146,10 @@ duplicated queries for the version files.
   connection notices (they follow the main files), and its
   `download_files` rows name no episode file. Manual import stays the
   main version's.
+  Scans (20e4) add a file named for a version as the version's when
+  its episodes are free there, as they add the main's (unjudged, as
+  upstream's scans); renaming a whole series renames version files
+  with the main format and the version's ending, with linked history;
+  a failed grab of a version is linked to it and searches nothing for
+  the main version.
 - **Music** has no versions (D184).
