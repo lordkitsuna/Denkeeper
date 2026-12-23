@@ -5850,3 +5850,8 @@ performance. What it found and what changed:
   modification and change times and its folders' change times in the
   bin (a move into the bin sets the change time; a folder recycled whole
   changes only the folder's).
+- **System > Backup's restore is refused in dry run mode.** D178
+  refuses a restore, and the API's routes and the page's upload did, but
+  the page's Restore of a listed backup staged it: without Landlock it
+  would put the config file back and stage the dump. It answers with
+  the dry run message now, as the others.

@@ -419,6 +419,24 @@ async fn every_page_says_so_and_the_page_lists_the_plans(pool: PgPool) {
         "{}",
         series.body
     );
+    // D182: the page's restore of a listed backup is refused too, as
+    // the API's.
+    let mut request = Request::builder()
+        .method("POST")
+        .uri("/system/backup/1/restore")
+        .header(header::HOST, "denkeeper.test")
+        .header(header::ORIGIN, "http://denkeeper.test")
+        .body(Body::empty())
+        .unwrap();
+    request.extensions_mut().insert(ConnectInfo(Peer::Unix));
+    let restore = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(restore.status(), StatusCode::BAD_REQUEST);
+    let restore = body::to_bytes(restore.into_body(), 1 << 20).await.unwrap();
+    let restore = String::from_utf8(restore.to_vec()).unwrap();
+    assert!(
+        restore.contains("Dry run: not done; see System &#62; Dry Run"),
+        "{restore}"
+    );
     let page = send(&app, "GET", "/system/dryrun", None).await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(

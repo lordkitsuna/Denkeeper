@@ -3299,3 +3299,4 @@ D180. The findings D179 left, fixed one commit each.
 
 - `torrent_info::skip_value` as a loop, `deep_nesting_is_an_error_not_a_crash`; `torrent_fetch::MAX_TORRENT_BYTES`.
 - `recycle_bin::touch` best-effort; `clean_up` by `recycled_at` (modification, change and folder change times); `a_file_whose_time_cant_be_set_is_recycled_and_kept`.
+- `backup_page::restore` refuses in dry run mode; `every_page_says_so_and_the_page_lists_the_plans` checks it.

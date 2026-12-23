@@ -259,6 +259,16 @@ pub async fn restore(
     Extension(client): Extension<ClientInfo>,
     Path(id): Path<i32>,
 ) -> Response {
+    // Dry run (D178): a restore can't be staged, as the API's.
+    if crate::dry_run::active() {
+        return restored(
+            &ui,
+            &viewer,
+            &client,
+            Err(crate::dry_run::NOT_DONE.to_owned()),
+        )
+        .await;
+    }
     let settings = match backup::settings(&ui.pool).await {
         Ok(settings) => settings,
         Err(error) => return page_frame::server_error(&error),
