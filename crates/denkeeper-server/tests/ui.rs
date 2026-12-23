@@ -134,6 +134,7 @@ fn app_with_all(
         "AlbumSearch",
         "MissingAlbumSearch",
         "CutoffUnmetAlbumSearch",
+        "ArtistSearch",
         "RetagFiles",
     ] {
         registry.register(name, CommandFlags::default(), |_| async { Ok(None) });
@@ -2314,6 +2315,20 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
     )
     .await
     .unwrap();
+    let unsearched = signed_in(
+        &app,
+        "GET",
+        &format!("/series/possible-agents/search?episode={first}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        unsearched.body.contains("No indexers to search")
+            && unsearched.body.contains(r#"href="/settings/indexers""#),
+        "says where to add one: {}",
+        unsearched.body
+    );
     let indexer = indexer_support::FakeIndexer::start().await;
     let item = |guid: &str, title: &str| {
         format!(
@@ -4543,13 +4558,16 @@ async fn an_indexer_is_kept_for_all_three_libraries_from_one_form(pool: PgPool) 
     .unwrap();
     assert_eq!(stored.definition.settings["apiKey"], "secret");
 
+    // A bare add link, with no implementation, goes back to the list.
+    let bare = signed_in(&app, "GET", "/settings/indexers/new", &cookie, None).await;
+    assert_eq!(bare.location.as_deref(), Some("/settings/indexers"));
     // Listed once with three libraries; Add offers each library; the
     // music copy's form ticks and links the other two.
     let page = signed_in(&app, "GET", "/settings/indexers", &cookie, None).await;
     assert_eq!(page.body.matches(">Tracker<").count(), 1, "{}", page.body);
     assert!(
         page.body.contains(r#"<span class="badge">Music</span>"#)
-            && page.body.contains("library=music\">for Music</a>"),
+            && page.body.contains("library=music\">Music</a>"),
         "{}",
         page.body
     );
@@ -5127,6 +5145,20 @@ async fn manual_import_lists_rechecks_and_queues(pool: PgPool) {
     let empty = signed_in(&app, "GET", "/wanted/import", &cookie, None).await;
     assert_eq!(empty.status, StatusCode::OK);
     assert!(empty.body.contains(r#"name="folder""#), "{}", empty.body);
+    assert!(!empty.body.contains("Folder not found"), "{}", empty.body);
+    let gone = signed_in(
+        &app,
+        "GET",
+        "/wanted/import?folder=%2Fno%2Fsuch%2Ffolder",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        gone.body.contains("Folder not found") && !gone.body.contains("No video files found"),
+        "{}",
+        gone.body
+    );
     let encoded: String = url::form_urlencoded::byte_serialize(root.as_bytes()).collect();
     let page = signed_in(
         &app,
@@ -5764,6 +5796,11 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     let index = signed_in(&app, "GET", "/movies", &cookie, None).await;
     assert!(index.body.contains("Possible Heist"));
     assert!(index.body.contains("HD-1080p"));
+    assert!(
+        index.body.contains(r#"class="episode-state "#) && !index.body.contains(">Downloaded<"),
+        "the index shows the movie has no file: {}",
+        index.body
+    );
 
     // Monitoring, refresh, edit.
     let toggled = signed_in(
@@ -5821,7 +5858,7 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     assert_eq!(search.status, StatusCode::OK, "{}", search.body);
     assert!(search.body.contains("Interactive Search: Possible Heist"));
     assert!(search.body.contains("Possible Heist (2021)"));
-    assert!(search.body.contains("No results found."));
+    assert!(search.body.contains("No indexers to search"));
     assert!(search.body.contains("Back to Movie"));
     let stale = signed_in(
         &app,
@@ -6907,6 +6944,14 @@ async fn a_movie_file_is_imported_shown_and_named_through_the_pages(pool: PgPool
         details.body
     );
     assert!(details.body.contains("GROUP"), "{}", details.body);
+    let index = signed_in(&app, "GET", "/movies", &cookie, None).await;
+    assert!(
+        index
+            .body
+            .contains(r#"<span class="episode-state downloaded">Downloaded</span>"#),
+        "the index shows the file: {}",
+        index.body
+    );
     let file_id = api_json(&app, &format!("/api/v3/moviefile?movieId={movie_id}")).await[0]["id"]
         .as_i64()
         .unwrap();
@@ -7890,6 +7935,20 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
         page.body.contains("No tracks"),
         "the chosen release has none"
     );
+    let searched = signed_in(&app, "POST", "/music/album/a1/search", &cookie, Some("")).await;
+    assert_eq!(
+        searched.location.as_deref(),
+        Some("/music/album/a1?notice=AlbumSearch")
+    );
+    let search = api_json(&app, "/api/v1/command").await;
+    let search = search
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|command| command["name"] == "AlbumSearch")
+        .expect("AlbumSearch queued")
+        .clone();
+    assert_eq!(search["body"]["albumIds"], json!([album]));
     let flipped = signed_in(&app, "POST", "/music/album/a1/monitor", &cookie, Some("")).await;
     assert_eq!(
         flipped.location.as_deref(),
@@ -7946,6 +8005,33 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
     .await
     .unwrap();
     assert_eq!(queued, 2, "the add's and this one");
+    let searched = signed_in(
+        &app,
+        "POST",
+        &format!("/music/{ARTIST}/search"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        searched.location,
+        Some(format!("/music/{ARTIST}?notice=ArtistSearch")),
+        "{:?} {}",
+        searched.status,
+        searched.body
+    );
+    let search = api_json(&app, "/api/v1/command").await;
+    let search = search
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|command| command["name"] == "ArtistSearch")
+        .expect("ArtistSearch queued")
+        .clone();
+    assert_eq!(
+        search["body"]["artistId"],
+        api_json(&app, "/api/v1/artist").await[0]["id"]
+    );
 
     // Music > Manual Import: a folder's files matched to the album's
     // tracks; Import queues Lidarr's `ManualImport`, refused for a row

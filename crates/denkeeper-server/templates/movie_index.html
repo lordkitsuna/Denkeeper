@@ -24,6 +24,7 @@
         <th class="numeric">Year</th>
         <th class="hide-small">Studio</th>
         <th class="hide-small">Quality Profile</th>
+        <th class="numeric hide-small">Size</th>
         <th>Status</th>
       </tr>
     </thead>
@@ -34,7 +35,8 @@
         <td class="numeric">{{ row.year }}</td>
         <td class="hide-small">{{ row.studio }}</td>
         <td class="hide-small">{{ row.quality_profile }}</td>
-        <td>{{ row.status }}{% if row.monitored && !row.available %} <span class="muted">(not available yet)</span>{% endif %}</td>
+        <td class="numeric hide-small">{{ row.size }}</td>
+        <td><span class="episode-state {{ row.file_state.1 }}">{{ row.file_state.0 }}</span></td>
       </tr>
       {% endfor %}
     </tbody>

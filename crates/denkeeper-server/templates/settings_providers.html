@@ -36,7 +36,11 @@
     <h2>Add {{ singular }}</h2>
     <ul class="settings-index">
       {% for (implementation, name) in implementations %}
-      <li><a href="{{ here }}/new?implementation={{ implementation }}"><strong>{{ name }}</strong></a>{% for (key, label) in add_for %} <a class="muted" href="{{ here }}/new?implementation={{ implementation }}&amp;library={{ key }}">for {{ label }}</a>{% endfor %}</li>
+      {% if add_for.is_empty() %}
+      <li><a href="{{ here }}/new?implementation={{ implementation }}"><strong>{{ name }}</strong></a></li>
+      {% else %}
+      <li class="provider-add"><strong>{{ name }}</strong><span class="muted">Add for <a href="{{ here }}/new?implementation={{ implementation }}">{{ default_for }}</a>{% for (key, label) in add_for %} &middot; <a href="{{ here }}/new?implementation={{ implementation }}&amp;library={{ key }}">{{ label }}</a>{% endfor %}</span></li>
+      {% endif %}
       {% endfor %}
     </ul>
   </section>

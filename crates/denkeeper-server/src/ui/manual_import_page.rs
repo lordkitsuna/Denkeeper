@@ -69,6 +69,15 @@ struct ImportPage {
     qualities: Vec<Choice>,
     languages: Vec<Choice>,
     mode: String,
+    /// The folder asked for isn't there, so the page says so rather than
+    /// that it holds no files.
+    folder_missing: bool,
+}
+
+/// Whether `folder` was asked for and doesn't exist; a folder that can't
+/// be checked counts as there, and the import's own answer stands.
+pub(crate) async fn folder_missing(folder: &str) -> bool {
+    !folder.is_empty() && !tokio::fs::try_exists(folder).await.unwrap_or(true)
 }
 
 fn encode(text: &str) -> String {
@@ -162,6 +171,7 @@ async fn render(
         here: format!("{}{PATH}", ui.url_base),
         folder: query.folder.clone().unwrap_or_default(),
         download_id: query.download_id.clone().unwrap_or_default(),
+        folder_missing: folder_missing(query.folder.as_deref().unwrap_or_default()).await,
         error,
         rows,
         series,

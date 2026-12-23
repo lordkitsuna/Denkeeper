@@ -36,8 +36,8 @@
         <td class="hide-small">{{ row.artist_type }}</td>
         <td class="hide-small">{{ row.quality_profile }}</td>
         <td class="hide-small">{{ row.metadata_profile }}</td>
-        <td>{{ row.last_album }}</td>
-        <td class="hide-small">{{ row.next_album }}</td>
+        <td>{{ row.last_album.title }}{% if !row.last_album.date.is_empty() %} <span class="nowrap">({{ row.last_album.date }})</span>{% endif %}</td>
+        <td class="hide-small">{{ row.next_album.title }}{% if !row.next_album.date.is_empty() %} <span class="nowrap">({{ row.next_album.date }})</span>{% endif %}</td>
         <td class="numeric">{{ row.tracks }}</td>
       </tr>
       {% endfor %}

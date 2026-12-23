@@ -10,9 +10,7 @@
   <div class="alert info" role="status">{{ message }}</div>
   {% endif %}
   {% if term.is_empty() %}
-  <div class="empty">
-    <p>Search MusicBrainz by name, or by id with <code>mbid:</code> or <code>lidarr:</code>.</p>
-  </div>
+  <p class="muted">Search MusicBrainz by name, or by id with <code>mbid:</code> or <code>lidarr:</code>.</p>
   {% endif %}
   {% for result in results %}
   <article class="lookup-result">

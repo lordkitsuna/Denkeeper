@@ -17,6 +17,7 @@ use crate::client_info::ClientInfo;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::page_frame::{self, PageFrame};
 use crate::ui::series_edit_page::{self, Choice};
+use crate::ui::series_index_page::format_bytes;
 use crate::ui::series_summary::{self, NamedItem};
 use crate::ui::ui_access::{self, Viewer};
 use crate::ui::ui_state::UiState;
@@ -57,12 +58,33 @@ pub(crate) struct MovieSummary {
     quality_profile_id: i32,
     is_available: bool,
     #[serde(default)]
+    has_file: bool,
+    #[serde(default)]
+    size_on_disk: i64,
+    #[serde(default)]
     remote_poster: Option<String>,
     #[serde(default)]
     imdb_id: Option<String>,
     tmdb_id: i32,
     #[serde(default)]
     collection: Option<Value>,
+}
+
+/// A movie's file state as the index shows it: downloaded, unmonitored,
+/// not available yet (by its release status), or missing.
+fn file_state(movie: &MovieSummary) -> (&'static str, &'static str) {
+    if movie.has_file {
+        ("Downloaded", "downloaded")
+    } else if !movie.monitored {
+        ("Unmonitored", "unmonitored")
+    } else if !movie.is_available && movie.status == "released" {
+        // Released, but not yet by the movie's minimum availability.
+        ("Not Available", "unaired")
+    } else if !movie.is_available {
+        (status_label(&movie.status), "unaired")
+    } else {
+        ("Missing", "missing")
+    }
 }
 
 /// Radarr's `MovieStatusType` labels.
@@ -139,7 +161,10 @@ struct MovieRowView {
     status: &'static str,
     status_class: &'static str,
     monitored: bool,
-    available: bool,
+    /// The file state shown in the Status column: its label and its
+    /// `episode-state` class, as Radarr's index colours a movie.
+    file_state: (&'static str, &'static str),
+    size: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -189,7 +214,12 @@ pub async fn index(
                 "upcoming"
             },
             monitored: movie.monitored,
-            available: movie.is_available,
+            file_state: file_state(movie),
+            size: if movie.has_file {
+                format_bytes(movie.size_on_disk)
+            } else {
+                String::new()
+            },
         })
         .collect();
     let mut frame = PageFrame::new(&ui, &viewer, "Movies", "/movies");

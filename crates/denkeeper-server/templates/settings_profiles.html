@@ -13,7 +13,7 @@
       <tr>
         <td class="title"><a href="{{ here }}/{{ row.id }}">{{ row.name }}</a></td>
         <td>{% for quality in row.allowed %}<span class="badge info">{{ quality }}</span> {% endfor %}</td>
-        <td>{% if row.upgrades %}{{ row.cutoff }}{% else %}<span class="muted">No upgrades</span>{% endif %}</td>
+        <td class="nowrap">{% if row.upgrades %}{{ row.cutoff }}{% else %}<span class="muted">No upgrades</span>{% endif %}</td>
         <td class="narrow">
           <form action="{{ here }}/{{ row.id }}/delete" method="post">
             <button class="icon-button" type="submit" title="Remove" aria-label="Remove {{ row.name }}">&#10005;</button>

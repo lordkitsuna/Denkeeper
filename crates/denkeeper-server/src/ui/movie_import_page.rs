@@ -69,6 +69,9 @@ struct ImportPage {
     qualities: Vec<Choice>,
     languages: Vec<Choice>,
     mode: String,
+    /// The folder asked for isn't there, so the page says so rather than
+    /// that it holds no files.
+    folder_missing: bool,
 }
 
 fn encode(text: &str) -> String {
@@ -154,6 +157,10 @@ async fn render(
         folder: query.folder.clone().unwrap_or_default(),
         download_id: query.download_id.clone().unwrap_or_default(),
         movie_id: query.movie_id.unwrap_or_default(),
+        folder_missing: crate::ui::manual_import_page::folder_missing(
+            query.folder.as_deref().unwrap_or_default(),
+        )
+        .await,
         error,
         rows,
         movies,

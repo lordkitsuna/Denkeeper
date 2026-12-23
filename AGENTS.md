@@ -297,7 +297,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     grabbing; D114), `series_edit_page.rs` (edit,
     delete), `add_series_page.rs` (lookup and add), `add_import_page.rs` (Library
     Import; D66), `music_pages.rs` (Music: index, Add New (artists and
-    albums), the artist's and album's pages, edit, delete, Settings > Music; D177),
+    albums), the artist's and album's pages with their searches, edit, delete, Settings > Music; D177, D183),
     `music_organize_page.rs` (the artist's Preview Rename and Preview
     Retag; D177),
     `music_profile_pages.rs` (Settings > Music's metadata profiles;

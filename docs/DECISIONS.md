@@ -5934,3 +5934,60 @@ performance. What it found and what changed:
   and the cover cleanup after a refresh each read every artist with
   their statistics, which D181 took out of the Lidarr routes. They read
   the files' artists, the artists' paths and the artists' ids now.
+
+## D183. A UX pass over the web UI (2026-12-23)
+
+The common workflows walked through in a browser, at phone (390 px),
+tablet (820 px) and desktop (1440 px) widths, on a copy of the owner's
+library with movies from the Radarr database and a few made-up artists,
+run without network access. What it found and what changed:
+
+- **Toolbars wrap instead of running off the screen.** A toolbar was
+  one row that never wrapped, and its buttons broke their labels over
+  two lines, so on a phone most pages scrolled sideways and their last
+  actions (Edit, Delete, the iCal feeds) were off the screen. Toolbars
+  wrap now and labels stay on one line; season headers wrap too, and a
+  season's size no longer sits above the line. The series index's
+  totals, System > Status's details, the log files table and the
+  Discover filters fit a phone as well: no page scrolls sideways at any
+  of the three widths.
+- **Menus fit a phone's screen.** A toolbar menu opens right-aligned to
+  its button and 300 px wide, so a button on the left of a wrapped row
+  opened its menu partly off the screen (View, Filter, Search All). On a
+  phone a menu spans the screen under its button.
+- **The calendar's three iCal feed buttons are one menu**, so its
+  toolbar fits one row on a desktop.
+- **The Movies list shows each movie's file.** Its Status column showed
+  the release status, Released for nearly all, and nothing said which
+  movies were downloaded. It shows Downloaded, Missing, Unmonitored, or
+  the release status (Not Available when released but short of the
+  minimum availability), coloured as the episodes are, with a Size
+  column.
+- **The music pages can search.** The artist page had no search and
+  the album page no actions at all, so a search meant the Wanted lists.
+  The artist page has Search Monitored (`ArtistSearch`) and the album
+  page Search (`AlbumSearch`), as Lidarr's pages do.
+- **Empty answers say why.** Interactive search with no indexer that
+  has Interactive Search on said "No results found."; it says there is
+  none and links Settings > Indexers. Manual import of a folder that
+  doesn't exist said "No video files found"; it says the folder isn't
+  there, as Denkeeper sees paths. A bare add link with no implementation
+  (`/settings/indexers/new`) showed a plain-text error and goes back to
+  the list now.
+- **Smaller fixes.** The Add Indexer, Download Client and Connection
+  cards read "Newznab" over "for Movies", "for Music", each a card of
+  its own, as if they were three choices of which only the first was
+  named; one card per implementation says "Add for Shows · Movies ·
+  Music". The movie and music settings' links to their profiles,
+  naming and lists sat in a section heading at the bottom of the page;
+  they are the page's toolbar. The music list's album dates broke over
+  two lines at their hyphens, quality profile cutoffs over two lines,
+  and an artist's album groups read "Album 3" with the count unstyled.
+  The Add New pages' hint was centred under a search box on the left.
+
+Found and left: a series or movie with no local poster shows the
+browser's broken image while its cover can't be fetched (here, without
+network); the album page has no interactive search, track files or
+manual import, which Lidarr's has; a reload of a page reached by a POST
+(select mode) shows the browser's 405 page.
+

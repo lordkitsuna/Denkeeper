@@ -377,6 +377,8 @@ struct ProvidersPage {
     linked: bool,
     /// The other libraries' add links: (query value, label).
     add_for: Vec<(&'static str, &'static str)>,
+    /// The library a plain add link adds for, named beside `add_for`.
+    default_for: &'static str,
     here: String,
     singular: &'static str,
     /// No adding or removing.
@@ -530,6 +532,10 @@ async fn list(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: ListQuer
             .filter(|_| kind.linked())
             .map(|&library| (library_key(library), library_label(library)))
             .collect(),
+        default_for: kind
+            .libraries()
+            .first()
+            .map_or("", |&library| library_label(library)),
         here: format!("{}{}", ui.url_base, kind.page()),
         singular: kind.singular(),
         fixed: kind.fixed(),
@@ -1172,6 +1178,8 @@ async fn template(
 
 #[derive(Debug, Deserialize)]
 pub struct NewQuery {
+    /// Missing on a bare `/new` link: the list, whose Add cards name one.
+    #[serde(default)]
     implementation: String,
     /// `movies` or `music` for that library's copy; the shows' otherwise.
     library: Option<String>,
@@ -1188,6 +1196,9 @@ fn posted_library(kind: ProviderKind, value: Option<&str>) -> Library {
 }
 
 async fn new(ui: &UiState, viewer: &Viewer, kind: ProviderKind, query: &NewQuery) -> Response {
+    if query.implementation.is_empty() {
+        return Redirect::to(&format!("{}{}", ui.url_base, kind.page())).into_response();
+    }
     let library = posted_library(kind, query.library.as_deref());
     match template(ui, kind, library, &query.implementation).await {
         Ok(Some(mut resource)) => {

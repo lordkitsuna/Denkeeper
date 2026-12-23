@@ -13,7 +13,7 @@
   <div class="alert danger" role="alert">{{ error }}</div>
   {% endif %}
   {% if rows.is_empty() %}
-  {% if !folder.is_empty() || !download_id.is_empty() || movie_id > 0 %}<div class="empty"><h2>No video files found</h2></div>{% endif %}
+  {% if folder_missing %}<div class="empty"><h2>Folder not found</h2><p>Denkeeper can't find {{ folder }}. Check the path as Denkeeper sees it, on its own machine or in its container.</p></div>{% else if !folder.is_empty() || !download_id.is_empty() || movie_id > 0 %}<div class="empty"><h2>No video files found</h2></div>{% endif %}
   {% else %}
   <form method="post" action="{{ here }}">
     <input type="hidden" name="folder" value="{{ folder }}">

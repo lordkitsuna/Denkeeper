@@ -3310,3 +3310,15 @@ D180. The findings D179 left, fixed one commit each.
 - `music_import_approved::import_approved_tracks` ranks by artist, then quality and size.
 - `MediaInfo::from_json`; `music_import_decision::additional_file` keeps the row's media info; `finished_music_downloads_are_imported_as_lidarrs` checks it after `RescanFolders`.
 - `track_file_deletion::delete_track_files` on `artist_views_of`, `downloaded_albums_scan::process_folder` on `artist_paths`, `music_covers::remove_gone_covers` on `artist_briefs`.
+
+## 2026-12-23: The UX pass
+
+- `denkeeper.css`: toolbars and season headers wrap, tool buttons stay on one line, phone menus span the screen; the series index totals, status details and Discover filters fit a phone; `system_log_files.html` scrolls its table.
+- `calendar.html`: the iCal feeds in one menu.
+- `movie_pages::file_state` and a Size column on the Movies list; `a_movie_is_added_viewed_edited_and_deleted_through_the_pages` and `a_movie_file_is_imported_shown_and_named_through_the_pages` check both states.
+- `music_pages::search` (`POST /music/{mbid}/search`, `ArtistSearch`) and `search_album` (`POST /music/album/{mbid}/search`, `AlbumSearch`); `an_artist_is_looked_up_and_added_through_the_music_pages` checks both.
+- `interactive_search_page::has_search_indexer`; `interactive_search_lists_judges_and_grabs` checks the message before an indexer exists.
+- `manual_import_page::folder_missing` for the three Manual Import pages; `manual_import_lists_rechecks_and_queues` checks it.
+- `provider_pages::new` sends a bare add link to the list; one add card per implementation (`default_for`); `an_indexer_is_kept_for_all_three_libraries_from_one_form` checks both.
+- `music_pages::AlbumLabel` keeps dates on one line; settings toolbars for the movie and music settings; profile cutoffs on one line; count styling in section headings; the Add New hints left-aligned.
+

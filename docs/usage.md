@@ -93,7 +93,7 @@ System > Dry Run says which applies:
   pages, editing, Add New and Manual Import; Movies also has Collections
   and Discover.
 - **Calendar:** episodes, movies and albums by date; an iCal feed per
-  library for calendar programs (`/feed/v5/calendar/sonarr.ics`,
+  library for calendar programs, in the calendar's iCal Feeds menu (`/feed/v5/calendar/sonarr.ics`,
   `/feed/v3/calendar/radarr.ics`, `/feed/v1/calendar/lidarr.ics`, with
   `?apikey=`).
 - **Activity:** the queue (with removal, blocklisting, manual import of

@@ -44,6 +44,21 @@ struct SearchPage {
     season: Option<i32>,
     rows: Vec<ReleaseRow>,
     error: Option<String>,
+    /// No indexer of the library has Interactive Search on, so an empty
+    /// list says where to add one rather than that nothing was found.
+    no_indexers: bool,
+}
+
+/// Whether any of the library's indexers (`api`, its indexer list) has
+/// Interactive Search on; true when the list can't be read, so the page
+/// falls back to its plain empty message.
+async fn has_search_indexer(ui: &UiState, api: &str) -> bool {
+    match ui.api().get::<Vec<Value>>(api).await {
+        Ok(indexers) => indexers
+            .iter()
+            .any(|indexer| indexer["enableInteractiveSearch"].as_bool() == Some(true)),
+        Err(_) => true,
+    }
 }
 
 struct ReleaseRow {
@@ -199,6 +214,7 @@ pub async fn show_movie(
         Ok(found) => (found.iter().map(movie_release_row).collect(), None),
         Err(error) => (Vec::new(), Some(error.summary())),
     };
+    let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v3/indexer").await;
     let page = SearchPage {
         frame: PageFrame::new(
             &ui,
@@ -218,6 +234,7 @@ pub async fn show_movie(
         season: None,
         rows,
         error,
+        no_indexers,
     };
     page_frame::render(&page, StatusCode::OK)
 }
@@ -271,6 +288,7 @@ pub async fn show(
         Ok(found) => (found.iter().map(release_row).collect(), None),
         Err(error) => (Vec::new(), Some(error.summary())),
     };
+    let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v5/indexer").await;
     let page = SearchPage {
         frame: PageFrame::new(
             &ui,
@@ -286,6 +304,7 @@ pub async fn show(
         season: query.season,
         rows,
         error,
+        no_indexers,
     };
     page_frame::render(&page, StatusCode::OK)
 }

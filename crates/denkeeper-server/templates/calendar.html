@@ -19,9 +19,14 @@
     </div>
   </details>
   <a class="tool-button{% if unmonitored %} filtered{% endif %}" href="{{ unmonitored_href }}">{% if unmonitored %}Hide Unmonitored{% else %}Show Unmonitored{% endif %}</a>
-  <a class="tool-button" href="{{ feed }}" title="Copy this link into a calendar app">iCal feed</a>
-  <a class="tool-button" href="{{ movie_feed }}" title="Copy this link into a calendar app">Movies iCal feed</a>
-  <a class="tool-button" href="{{ music_feed }}" title="Copy this link into a calendar app">Music iCal feed</a>
+  <details class="row-menu">
+    <summary class="tool-button" title="Copy a link into a calendar app">iCal Feeds</summary>
+    <div class="popover menu-list">
+      <a href="{{ feed }}" title="Copy this link into a calendar app">Series iCal feed</a>
+      <a href="{{ movie_feed }}" title="Copy this link into a calendar app">Movies iCal feed</a>
+      <a href="{{ music_feed }}" title="Copy this link into a calendar app">Music iCal feed</a>
+    </div>
+  </details>
 </div>
 <div class="content">
   {% if let Some(notice) = notice %}

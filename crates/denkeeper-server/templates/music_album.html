@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="toolbar">
+  <form action="{{ here }}/search" method="post">
+    <button class="tool-button" type="submit">Search</button>
+  </form>
+  <span class="toolbar-gap"></span>
   <a class="tool-button" href="{{ artist_link }}">{{ artist_name }}</a>
 </div>
 <div class="content">

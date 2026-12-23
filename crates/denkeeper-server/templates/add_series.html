@@ -10,9 +10,7 @@
   <div class="alert info" role="status">{{ message }}</div>
   {% endif %}
   {% if term.is_empty() %}
-  <div class="empty">
-    <p>Search TMDB by name, or by id with <code>tmdb:</code>, <code>tvdb:</code> or <code>imdb:</code>.</p>
-  </div>
+  <p class="muted">Search TMDB by name, or by id with <code>tmdb:</code>, <code>tvdb:</code> or <code>imdb:</code>.</p>
   {% endif %}
   {% for result in results %}
   <article class="lookup-result">

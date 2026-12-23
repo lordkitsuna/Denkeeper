@@ -85,18 +85,35 @@ pub(crate) fn profile_name(profiles: &[NamedItem], id: i32) -> String {
         .unwrap_or_default()
 }
 
-/// An album's title and date, as the index shows next and last albums.
-fn album_label(album: Option<&Value>) -> String {
+/// An album's title and date, as the index shows next and last albums;
+/// the page keeps the date on one line.
+#[derive(Debug, Default, PartialEq)]
+struct AlbumLabel {
+    title: String,
+    date: String,
+}
+
+impl std::fmt::Display for AlbumLabel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.date.is_empty() {
+            f.write_str(&self.title)
+        } else {
+            write!(f, "{} ({})", self.title, self.date)
+        }
+    }
+}
+
+fn album_label(album: Option<&Value>) -> AlbumLabel {
     let Some(album) = album else {
-        return String::new();
+        return AlbumLabel::default();
     };
-    let title = album["title"].as_str().unwrap_or_default();
-    match album["releaseDate"]
-        .as_str()
-        .and_then(|date| date.get(..10))
-    {
-        Some(date) => format!("{title} ({date})"),
-        None => title.to_owned(),
+    AlbumLabel {
+        title: album["title"].as_str().unwrap_or_default().to_owned(),
+        date: album["releaseDate"]
+            .as_str()
+            .and_then(|date| date.get(..10))
+            .unwrap_or_default()
+            .to_owned(),
     }
 }
 
@@ -117,8 +134,8 @@ struct ArtistRowView {
     artist_type: String,
     quality_profile: String,
     metadata_profile: String,
-    last_album: String,
-    next_album: String,
+    last_album: AlbumLabel,
+    next_album: AlbumLabel,
     tracks: String,
     ended: bool,
     monitored: bool,
@@ -248,6 +265,7 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
         "added" => Some("Artist added; its albums arrive with the refresh."),
         "saved" => Some("Artist saved."),
         "RefreshArtist" => Some("Refresh queued."),
+        "ArtistSearch" => Some("Search queued."),
         "RenameFiles" => Some("Rename queued."),
         "RetagFiles" => Some("Retag queued."),
         "monitor" => Some("Monitoring changed."),
@@ -468,6 +486,26 @@ pub async fn refresh(
     back(&ui, &mbid, sent, "RefreshArtist")
 }
 
+/// `POST /music/{mbid}/search`: Lidarr's Search Monitored, an
+/// `ArtistSearch` for the artist's monitored albums.
+pub async fn search(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(mbid): Path<String>,
+) -> Response {
+    let artist = match artist_by_mbid(&ui, &mbid).await {
+        Ok(Some((artist, _))) => artist,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let body = json!({"name": "ArtistSearch", "artistId": artist.id});
+    let sent = ui
+        .api()
+        .send(Method::POST, "/api/v1/command", Some(&body), Some(&client))
+        .await;
+    back(&ui, &mbid, sent, "ArtistSearch")
+}
+
 // ---- An album ----
 
 #[derive(Template)]
@@ -613,6 +651,7 @@ fn album_notice(key: Option<&str>) -> Option<&'static str> {
         "monitor" => Some("Monitoring changed."),
         "release" => Some("Release saved."),
         "added" => Some("Album added."),
+        "AlbumSearch" => Some("Search queued."),
         _ => None,
     }
 }
@@ -742,6 +781,25 @@ pub async fn monitor_album_page(
         )
         .await;
     back_to_album(&ui, &mbid, sent, "monitor")
+}
+
+/// `POST /music/album/{mbid}/search`: an `AlbumSearch` for the album.
+pub async fn search_album(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(mbid): Path<String>,
+) -> Response {
+    let album = match album_by_mbid(&ui, &mbid).await {
+        Ok(Some(album)) => album,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let body = json!({"name": "AlbumSearch", "albumIds": [album["id"]]});
+    let sent = ui
+        .api()
+        .send(Method::POST, "/api/v1/command", Some(&body), Some(&client))
+        .await;
+    back_to_album(&ui, &mbid, sent, "AlbumSearch")
 }
 
 #[derive(Debug, Deserialize)]
@@ -1656,11 +1714,15 @@ mod tests {
         assert_eq!(
             album_label(Some(
                 &json!({"title": "Second", "releaseDate": "2005-06-01T00:00:00Z"})
-            )),
+            ))
+            .to_string(),
             "Second (2005-06-01)"
         );
-        assert_eq!(album_label(Some(&json!({"title": "Undated"}))), "Undated");
-        assert_eq!(album_label(None), "");
+        assert_eq!(
+            album_label(Some(&json!({"title": "Undated"}))).to_string(),
+            "Undated"
+        );
+        assert_eq!(album_label(None).to_string(), "");
         assert_eq!(label(MONITOR, "latest"), "Latest Album");
     }
 

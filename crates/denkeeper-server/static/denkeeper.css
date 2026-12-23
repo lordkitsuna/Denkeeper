@@ -242,13 +242,16 @@ a:hover { color: var(--linkHoverColor); text-decoration: underline; }
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
+  row-gap: 4px;
   min-height: 52px;
-  padding: 0 20px;
+  padding: 8px 20px;
   background: var(--toolbarBackgroundColor);
   border-bottom: 1px solid var(--hairline);
 }
-.toolbar h1 { margin: 0; font-size: 18px; font-weight: 650; color: var(--ink); }
+.toolbar h1 { margin: 0; white-space: nowrap; font-size: 18px; font-weight: 650; color: var(--ink); }
 .toolbar .count { color: var(--inkMuted); }
+h2 .count { margin-left: 4px; color: var(--inkMuted); font-size: 14px; font-weight: 500; }
 
 .content { padding: 20px; }
 
@@ -395,6 +398,7 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
   background: transparent;
   color: var(--ink);
   font: inherit;
+  white-space: nowrap;
   cursor: pointer;
   transition: background 0.15s var(--ease);
 }
@@ -433,7 +437,8 @@ form.inline { display: inline; }
 .overview { max-width: 900px; }
 
 .season { margin-bottom: 20px; border-radius: var(--radius); background: var(--paperCard); }
-.season-header { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
+.season-header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 14px; }
+.season-header .count { white-space: nowrap; }
 .season-header form { margin: 0; }
 .season-header h2 { margin: 0; font-size: 18px; color: var(--ink); font-weight: 650; }
 .season .muted { padding: 0 14px 12px; margin: 0; }
@@ -507,10 +512,18 @@ a.button { line-height: 34px; }
   background: var(--bg-raised);
   box-shadow: var(--shadow);
 }
+/* On a phone a menu right-aligned to its button can start off the screen:
+   it spans the screen under the button instead. */
+@media (max-width: 768px) {
+  .popover { position: fixed; left: 12px; right: 12px; width: auto; min-width: 0; max-width: none; max-height: 70vh; overflow-y: auto; }
+}
 
 /* Settings */
 .settings-index { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .settings-index a { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: var(--radius); background: var(--paperCard); color: var(--ink); transition: background 0.15s var(--ease), transform 0.25s var(--ease), box-shadow 0.25s var(--ease); }
+.settings-index .provider-add { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: var(--radius); background: var(--paperCard); color: var(--ink); }
+.settings-index .provider-add a { display: inline; padding: 0; background: none; color: var(--accent-ink); transform: none; box-shadow: none; }
+.settings-index .provider-add a:hover { text-decoration: underline; }
 .settings-index a:hover { text-decoration: none; background: var(--bg-hover); transform: translateY(-4px); box-shadow: var(--shadow); }
 .settings-section { margin-bottom: 32px; }
 .settings-section h2 { font-size: 18px; font-weight: 650; color: var(--ink); margin: 0 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--hairline); }
@@ -532,7 +545,7 @@ table.list td input[type=text] { width: 100%; height: 30px; padding: 0 8px; bord
 /* System */
 .about { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 0; }
 .about dt { color: var(--inkMuted); }
-.about dd { margin: 0; color: var(--ink); }
+.about dd { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
 
 /* Calendar */
 .agenda { display: grid; gap: 12px; }
@@ -550,6 +563,7 @@ table.list td input[type=text] { width: 100%; height: 30px; padding: 0 8px; bord
 .log-text { margin: 0; padding: 12px; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--bg-sunken); color: var(--ink); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
 /* Manual import (D64): the folder field grows; selects in table rows. */
 .inline-form .grow { flex: 1; }
+.toolbar .inline-form { flex-wrap: wrap; align-items: center; margin-top: 0; }
 table.list td select { height: 30px; max-width: 220px; padding: 0 6px; border: 1px solid var(--inputBorderColor); border-radius: 4px; background: var(--inputBackgroundColor); color: var(--ink); font: inherit; }
 
 /* Series index: menus, sortable headers, posters, overview, footer */
@@ -647,6 +661,7 @@ table.list td select { height: 30px; max-width: 220px; padding: 0 6px; border: 1
 .index-footer .totals div { display: flex; gap: 8px; }
 .index-footer .totals dt { color: var(--inkMuted); }
 .index-footer .totals dd { margin: 0; color: var(--ink); }
+@media (max-width: 768px) { .index-footer .totals { grid-template-columns: repeat(2, auto); } }
 
 /* Series custom filters (D110). */
 .menu-list hr { border: 0; border-top: 1px solid var(--line); margin: 0.25rem 0; }
@@ -673,7 +688,7 @@ details.season[open] > summary.season-header::before { transform: rotate(90deg);
 .alternate-titles summary { cursor: pointer; color: var(--inkMuted); }
 .alternate-titles ul { margin: 6px 0 0; padding-left: 18px; columns: 2; }
 .season-header .push-right { margin-left: auto; }
-.season-header .muted { margin: 0; font-size: 13px; }
+.season-header .muted { margin: 0; padding: 0; font-size: 13px; }
 
 /* Interactive search (D114). */
 table.releases tr.rejected .release-title > a, table.releases tr.rejected .release-title { color: var(--inkMuted); }

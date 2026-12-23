@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="toolbar"><h1>Movies</h1></div>
+<div class="toolbar"><h1>Movies</h1><span class="toolbar-gap"></span><a class="tool-button" href="{{ frame.base }}/settings/movies/profiles">Profiles</a><a class="tool-button" href="{{ frame.base }}/settings/movies/quality">Quality Sizes</a><a class="tool-button" href="{{ frame.base }}/settings/movies/customformats">Custom Formats</a><a class="tool-button" href="{{ frame.base }}/settings/movies/naming">Naming</a><a class="tool-button" href="{{ frame.base }}/settings/movies/importlists">Import Lists</a></div>
 <div class="content">
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
   {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
@@ -52,7 +52,7 @@
     <p class="help">The country whose certification and release dates movies show, after their next refresh.</p>
   </section>
   <section class="settings-section">
-    <div class="toolbar"><h2>Movie Quality</h2><span class="toolbar-gap"></span><a class="tool-button" href="{{ frame.base }}/settings/movies/profiles">Profiles</a><a class="tool-button" href="{{ frame.base }}/settings/movies/quality">Quality Sizes</a><a class="tool-button" href="{{ frame.base }}/settings/movies/customformats">Custom Formats</a><a class="tool-button" href="{{ frame.base }}/settings/movies/naming">Naming</a><a class="tool-button" href="{{ frame.base }}/settings/movies/importlists">Import Lists</a></div>
+    <h2>Movie Quality</h2>
     <p class="muted">Separate from the series profiles: {{ profiles.join(", ") }}.</p>
   </section>
 </div>
