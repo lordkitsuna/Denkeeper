@@ -3303,3 +3303,4 @@ D180. The findings D179 left, fixed one commit each.
 - `script_import::kept_from_scripts`, removed from the script's environment; `denkeepers_settings_are_kept_from_scripts`.
 - `MissingSearchArguments` defaults `monitored` to true; `a_missing_search_is_of_monitored_episodes_unless_asked`.
 - `library::new_items_monitored`, `sync_ordering_seasons(…, new_seasons)`, `monitor_added_episodes`; `a_refresh_monitors_new_seasons_and_episodes_as_the_series_says`; api_v5's show monitors its special itself.
+- `movie_disk_scan::better_than`, `record_found` replacing with `ManualOverride`; `rescan_movies` goes on past a movie's error; `finished_movie_downloads_are_imported` checks both copies.

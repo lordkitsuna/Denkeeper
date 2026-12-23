@@ -5879,3 +5879,13 @@ performance. What it found and what changed:
   display ordering, an episode 0 outside season 1 never). Seasons and
   episodes already there keep their flags, and a series whose add
   choices are still pending gets them from the add, as before.
+- **A movie folder's second video file doesn't take the movie's place
+  unless it is better.** A scan recorded any approved video file it
+  didn't know as the movie's, replacing the record of the one still
+  there without history. With two copies of equal quality the record
+  changed at every scan, its extras following. A file still on disk now
+  stays the movie's unless a found one has a better quality (by the
+  profile, then the revision); that one replaces the record with
+  Radarr's `ManualOverride` history and the old file stays on disk.
+  `RescanMovie` over every movie goes on past one movie's error and
+  names the failures at the end, as the refreshes do.

@@ -200,9 +200,26 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
                 profile.compare_qualities(b.quality.quality.id, a.quality.quality.id, false)
             })
         });
-        if let Some(decision) = approved.first() {
-            record_found(pool, movie_id, decision).await?;
+        // A movie has one file. One still on disk stays the movie's unless
+        // the found file is better: Radarr makes a found file the movie's,
+        // but two equal copies would then trade places at every scan.
+        let kept = stored.iter().find(|file| {
+            found
+                .iter()
+                .any(|found| found.relative_path == file.relative_path)
+        });
+        let chosen = approved
+            .iter()
+            .find(|decision| kept.is_none_or(|old| better_than(profile, decision, old)));
+        if let Some(decision) = chosen {
+            record_found(pool, &loaded.row.path, movie_id, decision, kept).await?;
             result.added += 1;
+        } else if let (Some(old), false) = (kept, approved.is_empty()) {
+            tracing::info!(
+                movie_id,
+                kept = %old.relative_path,
+                "other video files in the movie's folder; the recorded one kept"
+            );
         }
     }
 
@@ -229,12 +246,35 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
     Ok(result)
 }
 
+/// Whether a found file's quality is above the recorded file's: by the
+/// profile's order, then the revision.
+fn better_than(
+    profile: &denkeeper_profiles::QualityProfile,
+    decision: &MovieFileDecision,
+    old: &movies::MovieFileRow,
+) -> bool {
+    let revision = decision.quality.revision;
+    profile
+        .compare_qualities(decision.quality.quality.id, old.quality_id, false)
+        .then_with(|| {
+            (revision.version, revision.real).cmp(&(
+                i32::from(old.revision_version),
+                i32::from(old.revision_real),
+            ))
+        })
+        .is_gt()
+}
+
 /// A file found in place becomes the movie's (Radarr's `ImportApprovedMovie`
-/// with `newDownload` false: no history, the file isn't moved).
+/// with `newDownload` false: no history, the file isn't moved). A file
+/// it `replaces` is forgotten in the same transaction, with Radarr's
+/// `ManualOverride` history; it stays on disk.
 async fn record_found(
     pool: &PgPool,
+    movie_path: &str,
     movie_id: i32,
     decision: &MovieFileDecision,
+    replaces: Option<&movies::MovieFileRow>,
 ) -> Result<(), sqlx::Error> {
     let revision = decision.quality.revision;
     // Radarr's `GetOriginalFilePath` without a folder reading: relative to
@@ -248,6 +288,17 @@ async fn record_found(
         .map(|relative| relative.to_string_lossy().into_owned());
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
+    if let Some(old) = replaces
+        && movies::delete_movie_files(&mut *transaction, &[old.id]).await? > 0
+    {
+        crate::api::movie_file_routes::deleted_history(
+            &mut transaction,
+            movie_path,
+            old,
+            "ManualOverride",
+        )
+        .await?;
+    }
     NewMovieFile {
         movie_id,
         relative_path: decision.file.relative_path.clone(),

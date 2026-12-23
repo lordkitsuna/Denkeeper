@@ -981,12 +981,26 @@ async fn rescan_movies(pool: &PgPool, command: &Command) -> HandlerResult {
             .collect(),
     };
     let (mut added, mut removed) = (0, 0);
+    // One movie failing doesn't stop the others; the command fails at the
+    // end if any did, naming them.
+    let mut failures = Vec::new();
     for id in ids {
-        let result = crate::import::movie_disk_scan::scan_movie(pool, id)
-            .await
-            .map_err(database)?;
-        added += result.added;
-        removed += result.removed;
+        match crate::import::movie_disk_scan::scan_movie(pool, id).await {
+            Ok(result) => {
+                added += result.added;
+                removed += result.removed;
+            }
+            Err(error) => {
+                tracing::warn!(movie_id = id, %error, "movie rescan failed");
+                failures.push(format!("movie {id}: {error}"));
+            }
+        }
+    }
+    if !failures.is_empty() {
+        return Err(CommandError::new(format!(
+            "Rescan failed for {}",
+            failures.join("; ")
+        )));
     }
     Ok(Some(format!("{added} file(s) found, {removed} removed")))
 }

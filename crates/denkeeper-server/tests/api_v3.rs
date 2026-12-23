@@ -3675,6 +3675,44 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
         Some("0 file(s) found, 0 removed"),
         "known now"
     );
+    // D182: a second copy as good isn't recorded (the movie has one
+    // file); the scan of every movie goes on. A better one replaces the
+    // record, and the old file stays on disk.
+    let twin = movie_folder.join("Possible.Heist.2021.720p.BluRay.x264-TWIN.mkv");
+    std::fs::write(&twin, vec![7_u8; 2048]).unwrap();
+    assert_eq!(
+        rescan(json!({})).await.as_deref(),
+        Some("0 file(s) found, 0 removed"),
+        "the recorded one kept"
+    );
+    let better = movie_folder.join("Possible.Heist.2021.1080p.BluRay.x264-BIG.mkv");
+    std::fs::write(&better, vec![7_u8; 1024]).unwrap();
+    assert_eq!(
+        rescan(json!({"movieId": movie_id})).await.as_deref(),
+        Some("1 file(s) found, 0 removed")
+    );
+    let shown = send(&app, "GET", &format!("/api/v3/movie/{movie_id}"), None).await;
+    assert_eq!(
+        shown.body["movieFile"]["relativePath"], "Possible.Heist.2021.1080p.BluRay.x264-BIG.mkv",
+        "{}",
+        shown.body
+    );
+    let replaced: String = sqlx::query_scalar(
+        "SELECT data->>'reason' FROM movie_history WHERE event_type = 'movieFileDeleted'
+         ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(replaced, "ManualOverride");
+    assert!(by_hand.exists() && twin.exists(), "files stay put");
+    assert_eq!(
+        rescan(json!({"movieId": movie_id})).await.as_deref(),
+        Some("0 file(s) found, 0 removed"),
+        "settled"
+    );
+    std::fs::remove_file(&twin).unwrap();
+    std::fs::remove_file(&better).unwrap();
 
     // A download no movie matches needs the user.
     let unknown = "Some.Other.Film.1999.1080p.BluRay.x264-GRP";
