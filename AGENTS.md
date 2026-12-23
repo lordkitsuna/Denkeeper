@@ -303,7 +303,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     folding seasons, links, monitor toggles, refresh and search buttons; D112),
     `episode_details_page.rs` (episode details, Delete File, series
     history; D113), `interactive_search_page.rs` (interactive search and
-    grabbing; D114; a movie or series version's, D186), `series_edit_page.rs` (edit,
+    grabbing; D114; a movie or series version's, D186; blocklisting a
+    result, D191), `series_edit_page.rs` (edit,
     delete), `add_series_page.rs` (lookup and add), `add_import_page.rs` (Library
     Import; D66), `music_pages.rs` (Music: index, Add New (artists and
     albums), the artist's and album's pages with their searches, edit, delete, Settings > Music; D177, D183),

@@ -3484,3 +3484,8 @@ D180. The findings D179 left, fixed one commit each.
 - Migration 112: `indexer` on `episode_files`, `episode_version_files`, `movie_files`, `movie_version_files`, written at import from the tracked download (series) or the grab (movies).
 - Scored with the indexer: releases, queue items, history and blocklist rows, stored files, incoming files.
 - Tests: `the_indexer_condition_reads_the_indexer_name`, `an_indexer_format_scores_its_releases_grabs_and_files`; the import tests check the file keeps its indexer; the schema tests expect it.
+
+## 2026-12-23: Blocklisting from search results (21d7, D191)
+
+- `interactive_search_page::blocklist` and `blocklist_movie`: a cached result written to the series' or movie's blocklist; `POST /series/{slug}/search/blocklist`, `/movies/{slug}/search/blocklist`; a Blocklist button beside Grab.
+- Tests: `interactive_search_lists_judges_and_grabs` and the movie page test blocklist a result and see it rejected on the next search.

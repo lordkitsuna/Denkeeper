@@ -48,6 +48,9 @@ struct SearchPage {
     back_label: &'static str,
     /// Where grabs post.
     grab: Option<String>,
+    /// Where blocklisting a release posts (D191); the main series' and
+    /// movies' searches only.
+    blocklist: Option<String>,
     /// What was searched, as the heading says it.
     subject: String,
     episode: Option<i32>,
@@ -242,6 +245,7 @@ pub async fn show_album(
         back: format!("{}/music/album/{mbid}", ui.url_base),
         back_label: "Back to Album",
         grab: Some(format!("{}{here}/grab", ui.url_base)),
+        blocklist: None,
         subject: if artist.is_empty() {
             title.to_owned()
         } else {
@@ -328,6 +332,7 @@ pub async fn show_movie(
         back: format!("{}/movies/{slug}", ui.url_base),
         back_label: "Back to Movie",
         grab: Some(format!("{}{here}/grab", ui.url_base)),
+        blocklist: Some(format!("{}{here}/blocklist", ui.url_base)),
         subject: if movie.year > 0 {
             format!("{} ({})", movie.title, movie.year)
         } else {
@@ -401,6 +406,7 @@ pub async fn show_movie_version(
         back: format!("{}/movies/{slug}", ui.url_base),
         back_label: "Back to Movie",
         grab: Some(format!("{}{here}/grab", ui.url_base)),
+        blocklist: None,
         subject: if movie.year > 0 {
             format!(
                 "{} ({}) \u{2013} version {version}",
@@ -536,6 +542,7 @@ pub async fn show(
         back: format!("{}/series/{slug}", ui.url_base),
         back_label: "Back to Series",
         grab: Some(format!("{}{here}/grab", ui.url_base)),
+        blocklist: Some(format!("{}{here}/blocklist", ui.url_base)),
         subject,
         episode: query.episode,
         season: query.season,
@@ -672,6 +679,7 @@ pub async fn show_series_version(
         back: format!("{}/series/{slug}", ui.url_base),
         back_label: "Back to Series",
         grab: Some(format!("{}{here}/grab", ui.url_base)),
+        blocklist: None,
         subject: format!("{subject} \u{2013} version {name}"),
         episode: query.episode,
         season: query.season,
@@ -847,6 +855,133 @@ pub async fn grab_movie(
         )
             .into_response(),
         Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
+    }
+}
+
+/// The message a release blocklisted from search results keeps (D191).
+const BLOCKLISTED_FROM_SEARCH: &str = "Blocklisted from search results";
+
+/// `POST /series/{slug}/search/blocklist` (D191; Radarr #5911 for both
+/// libraries): the release from the last search (`guid`, `indexerId`)
+/// goes on the series' blocklist for the episodes it holds, so no search
+/// or RSS sync grabs it again; then back to the series.
+pub async fn blocklist(
+    State(ui): State<UiState>,
+    Path(slug): Path<String>,
+    body: Bytes,
+) -> Response {
+    let series = match series_summary::series_by_slug(&ui, &slug).await {
+        Ok(Some((series, _))) => series,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let posted = posted(&body);
+    let guid = field(&posted, "guid").unwrap_or_default();
+    let indexer_id = field(&posted, "indexerId")
+        .and_then(|id| id.parse().ok())
+        .unwrap_or_default();
+    let Some(decision) = ui.api().releases().find(indexer_id, guid).await else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Couldn't find requested release in cache, try searching again",
+        )
+            .into_response();
+    };
+    let release = &decision.release;
+    let parsed = decision.parsed.as_ref();
+    let row = denkeeper_db::blocklist::NewBlocklist {
+        series_id: series.id,
+        episode_ids: decision.episode_ids.clone(),
+        source_title: release.title.clone(),
+        quality: parsed.map_or_else(|| json!({}), |parsed| json!(parsed.quality)),
+        languages: if decision.languages.is_empty() {
+            json!([denkeeper_parser::language::Language::UNKNOWN])
+        } else {
+            json!(decision.languages)
+        },
+        published_date: Some(release.publish_date),
+        size: Some(release.size),
+        protocol: release.protocol.as_str().to_owned(),
+        indexer: Some(decision.indexer.clone()),
+        indexer_flags: release.indexer_flags.0,
+        release_type: parsed.map(|parsed| {
+            crate::import::import_download::release_type_name(parsed.release_type()).to_owned()
+        }),
+        message: Some(BLOCKLISTED_FROM_SEARCH.to_owned()),
+        source: Some("InteractiveSearch".to_owned()),
+        torrent_info_hash: release.info_hash.clone(),
+    };
+    let inserted = match ui.pool.acquire().await {
+        Ok(mut connection) => row.insert(&mut connection).await,
+        Err(error) => Err(error),
+    };
+    match inserted {
+        Ok(_) => {
+            tracing::info!(title = %release.title, "release blocklisted from search results");
+            Redirect::to(&format!("{}/series/{slug}?notice=blocklisted", ui.url_base))
+                .into_response()
+        }
+        Err(error) => page_frame::server_error(&error),
+    }
+}
+
+/// `POST /movies/{slug}/search/blocklist` (D191; Radarr #5911): the
+/// release from the movie's last search goes on its blocklist, then back
+/// to the movie.
+pub async fn blocklist_movie(
+    State(ui): State<UiState>,
+    Path(slug): Path<String>,
+    body: Bytes,
+) -> Response {
+    let movie = match crate::ui::movie_pages::movie_by_slug(&ui, &slug).await {
+        Ok(Some((movie, _))) => movie,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let posted = posted(&body);
+    let guid = field(&posted, "guid").unwrap_or_default();
+    let indexer_id = field(&posted, "indexerId")
+        .and_then(|id| id.parse().ok())
+        .unwrap_or_default();
+    let Some(decision) = ui.api().releases().find_movie(indexer_id, guid).await else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Couldn't find requested release in cache, try searching again",
+        )
+            .into_response();
+    };
+    let release = &decision.release;
+    let quality = decision
+        .parsed
+        .as_ref()
+        .map_or_else(Default::default, |parsed| parsed.quality);
+    let row = movies::NewMovieBlocklist {
+        movie_id: movie.id,
+        source_title: release.title.clone(),
+        quality_id: quality.quality.id,
+        revision_version: i16::try_from(quality.revision.version).unwrap_or(1),
+        revision_real: i16::try_from(quality.revision.real).unwrap_or(0),
+        revision_is_repack: quality.revision.is_repack,
+        languages: decision.languages.clone(),
+        published_date: Some(release.publish_date),
+        size: Some(release.size),
+        protocol: release.protocol.as_str().to_owned(),
+        indexer: Some(decision.source.name.clone()).filter(|name| !name.is_empty()),
+        indexer_flags: release.indexer_flags.radarr_bits(),
+        message: Some(BLOCKLISTED_FROM_SEARCH.to_owned()),
+        torrent_info_hash: release.info_hash.clone(),
+    };
+    let inserted = match ui.pool.acquire().await {
+        Ok(mut connection) => row.insert(&mut connection).await,
+        Err(error) => Err(error),
+    };
+    match inserted {
+        Ok(_) => {
+            tracing::info!(title = %release.title, "release blocklisted from search results");
+            Redirect::to(&format!("{}/movies/{slug}?notice=blocklisted", ui.url_base))
+                .into_response()
+        }
+        Err(error) => page_frame::server_error(&error),
     }
 }
 

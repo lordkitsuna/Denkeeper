@@ -177,6 +177,7 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
         "RenameFiles" => "Renaming queued.",
         "saved" => "Changes saved.",
         "grabbed" => "Release sent to the download client.",
+        "blocklisted" => "Release blocklisted: it won't be grabbed.",
         "added" => "Series added.",
         "versionAdded" => "Version added.",
         "versionSaved" => "Version saved.",

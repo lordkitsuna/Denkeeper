@@ -610,6 +610,7 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
         "RefreshMovie" => Some("Refresh queued."),
         "monitor" => Some("Monitoring changed."),
         "grabbed" => Some("Release sent to the download client."),
+        "blocklisted" => Some("Release blocklisted: it won't be grabbed."),
         "RescanMovie" => Some("Rescan queued."),
         "MoviesSearch" => Some("Search queued."),
         "RenameMovie" => Some("Rename queued."),

@@ -42,6 +42,13 @@
             {% if let Some(season) = season %}<input type="hidden" name="season" value="{{ season }}">{% endif %}
             <button class="icon-button" type="submit" title="{% if row.approved %}Grab{% else %}Grab anyway{% endif %}" aria-label="Grab {{ row.title }}">&#8681;</button>
           </form>
+          {% if let Some(blocklist) = blocklist %}
+          <form action="{{ blocklist }}" method="post">
+            <input type="hidden" name="guid" value="{{ row.guid }}">
+            <input type="hidden" name="indexerId" value="{{ row.indexer_id }}">
+            <button class="icon-button" type="submit" title="Blocklist: never grab this release" aria-label="Blocklist {{ row.title }}">&#8856;</button>
+          </form>
+          {% endif %}
         </td>
         {% endif %}
       </tr>

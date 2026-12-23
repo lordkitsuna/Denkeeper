@@ -377,6 +377,10 @@ pub fn router(ui: UiState) -> Router {
             routing::post(interactive_search_page::grab_movie),
         )
         .route(
+            "/movies/{slug}/search/blocklist",
+            routing::post(interactive_search_page::blocklist_movie),
+        )
+        .route(
             "/movies/{slug}/monitor",
             routing::post(movie_pages::monitor),
         )
@@ -445,6 +449,10 @@ pub fn router(ui: UiState) -> Router {
         .route(
             "/series/{slug}/search/grab",
             routing::post(interactive_search_page::grab),
+        )
+        .route(
+            "/series/{slug}/search/blocklist",
+            routing::post(interactive_search_page::blocklist),
         )
         .route(
             "/series/{slug}/history",

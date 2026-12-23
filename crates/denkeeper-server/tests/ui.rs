@@ -2468,6 +2468,48 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
     assert_eq!(nothing.status, StatusCode::NOT_FOUND);
 
     let indexer_id = created["id"].as_i64().unwrap();
+    // Blocklisted straight from the results (D191).
+    assert!(
+        page.body
+            .contains("/series/possible-agents/search/blocklist")
+    );
+    let blocked = signed_in(
+        &app,
+        "POST",
+        "/series/possible-agents/search/blocklist",
+        &cookie,
+        Some(&format!("guid=uhd&indexerId={indexer_id}")),
+    )
+    .await;
+    assert_eq!(
+        blocked.location.as_deref(),
+        Some("/series/possible-agents?notice=blocklisted"),
+        "{}",
+        blocked.body
+    );
+    let blocklist = api_json(&app, "/api/v5/blocklist?page=1&pageSize=10").await;
+    assert_eq!(
+        blocklist["records"][0]["sourceTitle"], "Possible.Agents.S01E01.2160p.WEB-DL-GRP",
+        "{blocklist}"
+    );
+    assert_eq!(blocklist["records"][0]["episodeIds"], json!([first]));
+    assert_eq!(
+        blocklist["records"][0]["message"],
+        "Blocklisted from search results"
+    );
+    let again = signed_in(
+        &app,
+        "GET",
+        &format!("/series/possible-agents/search?episode={first}"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        again.body.contains("Release is blocklisted"),
+        "{}",
+        again.body
+    );
     let reply = signed_in(
         &app,
         "POST",
@@ -6263,6 +6305,96 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     .await;
     assert_eq!(stale.status, StatusCode::BAD_REQUEST);
     assert!(stale.body.contains("try searching again"), "{}", stale.body);
+
+    // A release blocklisted from the results (D191).
+    let indexer = indexer_support::FakeIndexer::start().await;
+    indexer.with(|state| {
+        state.feed = format!(
+            r#"<rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><item><title>Possible.Heist.2021.1080p.WEB-DL-GRP</title><guid>heist</guid>
+<pubDate>Sat, 14 Mar 2015 17:10:42 -0400</pubDate>
+<enclosure url="{}/download/heist.torrent" length="1073741824" type="application/x-bittorrent"/>
+<torznab:attr name="seeders" value="9"/><torznab:attr name="tmdbid" value="{MOVIE}"/></item></channel></rss>"#,
+            indexer.base_url()
+        );
+    });
+    let (status, created) = api_post(
+        &app,
+        "/api/v3/indexer?skipTesting=true",
+        &json!({
+            "name": "Fake movie tracker", "implementation": "Torznab", "configContract": "TorznabSettings",
+            "enableRss": true, "enableAutomaticSearch": true, "enableInteractiveSearch": true,
+            "priority": 25, "downloadClientId": 0, "tags": [],
+            "fields": [{"name": "baseUrl", "value": indexer.base_url()}, {"name": "apiPath", "value": "/api"},
+                       {"name": "apiKey", "value": "key"}, {"name": "categories", "value": [2000]}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let search = signed_in(
+        &app,
+        "GET",
+        &format!("/movies/{slug}/search"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        search.body.contains("Possible.Heist.2021.1080p.WEB-DL-GRP")
+            && search
+                .body
+                .contains(&format!("/movies/{slug}/search/blocklist")),
+        "{}",
+        search.body
+    );
+    let blocked = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/search/blocklist"),
+        &cookie,
+        Some(&format!("guid=heist&indexerId={}", created["id"])),
+    )
+    .await;
+    assert_eq!(
+        blocked.location.as_deref(),
+        Some(format!("/movies/{slug}?notice=blocklisted").as_str()),
+        "{}",
+        blocked.body
+    );
+    let blocklist = api_json(&app, "/api/v3/blocklist?page=1&pageSize=10").await;
+    assert_eq!(
+        blocklist["records"][0]["sourceTitle"], "Possible.Heist.2021.1080p.WEB-DL-GRP",
+        "{blocklist}"
+    );
+    assert_eq!(blocklist["records"][0]["indexer"], "Fake movie tracker");
+    let search = signed_in(
+        &app,
+        "GET",
+        &format!("/movies/{slug}/search"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        search.body.contains("Release is blocklisted"),
+        "{}",
+        search.body
+    );
+    let shown = signed_in(
+        &app,
+        "GET",
+        &format!("/movies/{slug}?notice=blocklisted"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(shown.body.contains("Release blocklisted"), "{}", shown.body);
+    // The rest of the test searches with no indexer.
+    let request = Request::delete(format!("/api/v3/indexer/{}", created["id"]))
+        .header("X-Api-Key", "k".repeat(32))
+        .body(Body::empty())
+        .unwrap();
+    let removed = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(removed.status(), StatusCode::OK);
 
     // Versions (D186): added, refused when the name is taken or bad,
     // changed and removed; the Radarr API never shows them.

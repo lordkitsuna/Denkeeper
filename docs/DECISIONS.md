@@ -6364,3 +6364,13 @@ one commit each, recorded here as they land.
   explain, so it says what the condition reads. Matching by name, not
   id: the linked copies of one indexer (D129) share a name, not an id,
   and a renamed indexer is the user's to follow in the format.
+- **Blocklist from search results** (21d7; Radarr #5911). A series' or
+  movie's Interactive Search lists a Blocklist button beside Grab: the
+  release, from the 30-minute search cache, goes on the item's
+  blocklist (for the episodes it holds, for a series) with the message
+  "Blocklisted from search results", so no search or RSS sync takes it
+  again; Activity > Blocklist removes it. Written by the page, not an
+  API route: neither upstream API has one, and the blocklist rows are
+  the ones a failed download writes. Extra versions' and albums'
+  searches don't offer it; the blocklist is the item's, shared by its
+  versions.
