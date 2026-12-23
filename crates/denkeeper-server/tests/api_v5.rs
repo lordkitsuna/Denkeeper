@@ -12076,7 +12076,7 @@ async fn an_import_script_places_the_file_and_can_refuse(pool: PgPool) {
 /// episode a version's file holds isn't deleted by a refresh.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn series_versions_keep_their_files_apart(pool: PgPool) {
-    let (show, app, _transmission, _fake) = automatic_setup(&pool).await;
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
     let folders = import_folders(&pool, show.series).await;
     let version = denkeeper_db::library::add_series_version(&pool, show.series, "2160p", 1, true)
         .await
@@ -12171,6 +12171,96 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
             "MissingFromDisk".to_owned()
         )]
     );
+
+    // 20e2: the version's own search and grab; its download and history
+    // are the version's, left out of the main judge.
+    let name = "Possible.Agents.S01E03.1080p.WEB-DL-VER";
+    fake.with(|state| state.feed = torznab_feed(&[magnet_item("ver", name, 9)]));
+    let row = denkeeper_db::library::series_version(&pool, show.series, version)
+        .await
+        .unwrap()
+        .unwrap();
+    let decisions = denkeeper_server::search::release_search::interactive_search_for(
+        &pool,
+        denkeeper_server::search::release_search::SearchTarget::Episode(episode),
+        Some(row.clone()),
+    )
+    .await
+    .unwrap();
+    let approved = decisions
+        .iter()
+        .find(|decision| decision.release.title == name)
+        .unwrap();
+    assert!(approved.approved(), "{:?}", approved.rejections);
+    denkeeper_server::search::grab::grab(
+        &pool,
+        &denkeeper_server::search::grab::GrabRequest {
+            decision: approved.clone(),
+            series_id: show.series,
+            episode_ids: vec![episode],
+            declared: false,
+            download_client_id: None,
+            series_tags: Vec::new(),
+            recent: false,
+            source: denkeeper_server::search::grab::ReleaseSource::InteractiveSearch,
+            version_id: Some(version),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(transmission.calls("torrent-add").len(), 1);
+    let linked_downloads: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM tracked_download_series_versions WHERE version_id = $1",
+    )
+    .bind(version)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(linked_downloads, 1);
+    let queue = denkeeper_db::downloads::queue_downloads(&pool)
+        .await
+        .unwrap();
+    let main =
+        denkeeper_server::search::series_judge::SeriesJudge::load(&pool, show.series, &queue)
+            .await
+            .unwrap()
+            .unwrap();
+    let extra = denkeeper_server::search::series_judge::SeriesJudge::load_for(
+        &pool,
+        show.series,
+        &queue,
+        Some(row),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!main.is_queued(episode), "not the main's download");
+    assert!(extra.is_queued(episode), "the version's");
+    assert!(
+        denkeeper_db::history::latest_events(&pool, show.series)
+            .await
+            .unwrap()
+            .iter()
+            .all(|event| event.source_title != name),
+        "nor the main's history"
+    );
+    assert_eq!(
+        denkeeper_db::history::latest_events_for(&pool, show.series, Some(version))
+            .await
+            .unwrap()
+            .iter()
+            .filter(|event| event.event_type == "grabbed")
+            .count(),
+        1
+    );
+    let refused = denkeeper_db::library::series_version_downloads_in_queue(&pool, version)
+        .await
+        .unwrap();
+    assert_eq!(refused, 1, "the version is refused deletion meanwhile");
+    sqlx::query("DELETE FROM tracked_downloads")
+        .execute(&pool)
+        .await
+        .unwrap();
     assert!(
         denkeeper_db::library::delete_series_version(&pool, show.series, version)
             .await

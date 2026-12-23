@@ -181,6 +181,7 @@ fn notice(key: Option<&str>) -> Option<&'static str> {
         "versionAdded" => "Version added.",
         "versionSaved" => "Version saved.",
         "versionDeleted" => "Version removed.",
+        "grabbedVersion" => "Release sent to the download client for the version.",
         _ => return None,
     })
 }

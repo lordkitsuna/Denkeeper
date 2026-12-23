@@ -2642,6 +2642,49 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
         "{}",
         with_version.body
     );
+    assert!(
+        with_version.body.contains(&format!(
+            r#"action="/series/possible-agents/versions/{version}/search" method="get""#
+        )),
+        "{}",
+        with_version.body
+    );
+    let search = signed_in(
+        &app,
+        "GET",
+        &format!("/series/possible-agents/versions/{version}/search?season=1"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(search.status, StatusCode::OK, "{}", search.body);
+    assert!(
+        search.body.contains("Season 1 \u{2013} version Remux"),
+        "{}",
+        search.body
+    );
+    let stale = signed_in(
+        &app,
+        "POST",
+        &format!("/series/possible-agents/versions/{version}/search/grab"),
+        &cookie,
+        Some("guid=gone&indexerId=1&season=1"),
+    )
+    .await;
+    assert_eq!(stale.status, StatusCode::BAD_REQUEST);
+    assert!(stale.body.contains("try searching again"), "{}", stale.body);
+    let unknown = signed_in(
+        &app,
+        "GET",
+        &format!(
+            "/series/possible-agents/versions/{}/search?season=1",
+            version + 1
+        ),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
     let removed = signed_in(
         &app,
         "POST",

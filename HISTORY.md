@@ -3381,3 +3381,10 @@ D180. The findings D179 left, fixed one commit each.
 - `import/episode_version_files.rs`: deleting a version's files to the recycle bin with linked history, `version_of_found`; `RescanSeries` leaves version files out of the main's and forgets vanished ones.
 - `ui/series_version_pages.rs` and the series page's Versions section (add, edit, remove).
 - Tests: `series_versions_keep_their_files_apart` (api_v5), the series page test's versions, unit tests.
+
+## 2026-12-23: A series version searched and grabbed on its own (20e2)
+
+- `SeriesJudge::load_for` with a version: its profile, files (episodes' file ids replaced), linked queue and history (`history::latest_events_for`), no pending; the main judge leaves version-linked downloads and history out.
+- `release_search::interactive_search_for`; `GrabRequest.version_id` links the tracked download and the grab's history rows (`NewHistory::insert_ids`).
+- UI: `/series/{slug}/versions/{id}/search?season=|episode=` and its grab; the series page's version rows pick a season to search.
+- Tests: `series_versions_keep_their_files_apart` searches and grabs for a version (fake indexer and Transmission), checks the judges and history apart; the series page test opens a version's search.

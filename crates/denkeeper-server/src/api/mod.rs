@@ -89,7 +89,7 @@ mod queue_routes;
 mod radarr_routes;
 mod release_profile_routes;
 mod release_push;
-mod release_routes;
+pub(crate) mod release_routes;
 mod remote_path_mapping_routes;
 mod rename_routes;
 mod root_folder_routes;

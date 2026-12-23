@@ -6133,4 +6133,11 @@ duplicated queries for the version files.
   version's file deleted (by hand or missing from disk) records
   linked history but doesn't unmonitor episodes or tell connections:
   they follow the main files. Removing a version recycles its files.
+  A version's judge (20e2) reads the version's profile, its files in
+  place of the main ones, its linked downloads and history, and no
+  pending releases; its episodes count as monitored only while the
+  version is. The main judge now leaves version-linked downloads and
+  history out. A version's interactive search (by season or episode)
+  runs in the UI's handler, its results kept in the API's release
+  cache for the grab, as the movies' does.
 - **Music** has no versions (D184).

@@ -11,6 +11,7 @@ use denkeeper_db::blocklist::NewBlocklist;
 use denkeeper_db::downloads::{self, DownloadClientRow, Grab};
 use denkeeper_db::history::NewHistory;
 use denkeeper_db::indexers;
+use denkeeper_db::library;
 use denkeeper_db::sqlx::PgPool;
 use denkeeper_download::{
     AddRequest, DownloadSource, SeedGoal, fetch_nzb, fetch_torrent, file_names_from_torrent,
@@ -44,6 +45,8 @@ pub struct GrabRequest {
     /// Any episode aired in the last 14 days (the client's recent priority).
     pub recent: bool,
     pub source: ReleaseSource,
+    /// The extra version grabbed for (D186); `None` for the main one.
+    pub version_id: Option<i32>,
 }
 
 /// Upstream's `ReleaseSourceType`, kept in the grab's history data.
@@ -525,7 +528,7 @@ async fn record(
     // folder shows the result (upstream records the grab only; D82).
     let tracked = !download_id.is_empty();
     if tracked {
-        downloads::record_grab(
+        let tracked_id = downloads::record_grab(
             &mut transaction,
             &Grab {
                 download_client_id: client.id,
@@ -539,6 +542,10 @@ async fn record(
             },
         )
         .await?;
+        if request.version_id.is_some() {
+            library::link_series_download_version(&mut transaction, tracked_id, request.version_id)
+                .await?;
+        }
     }
     let parsed = decision.parsed.as_ref();
     let quality = parsed.map_or_else(|| json!({}), |parsed| json!(parsed.quality));
@@ -547,7 +554,7 @@ async fn record(
     } else {
         json!(decision.languages)
     };
-    NewHistory {
+    let history_ids = NewHistory {
         series_id: request.series_id,
         episode_ids: request.episode_ids.clone(),
         source_title: release.title.clone(),
@@ -557,8 +564,11 @@ async fn record(
         download_id: tracked.then(|| download_id.to_owned()),
         data: Value::Object(history_data(request, client)),
     }
-    .insert(&mut transaction)
+    .insert_ids(&mut transaction)
     .await?;
+    if let Some(version) = request.version_id {
+        library::link_series_history_version(&mut *transaction, &history_ids, version).await?;
+    }
     let notice = grab_notice(&mut transaction, request, client, download_id).await?;
     notice_builder::queue(&mut transaction, &notice).await?;
     transaction.commit().await?;

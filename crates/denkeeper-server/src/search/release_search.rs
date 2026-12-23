@@ -187,6 +187,19 @@ pub async fn interactive_search(
     pool: &PgPool,
     target: SearchTarget,
 ) -> Result<Vec<ReleaseDecision>, SearchError> {
+    interactive_search_for(pool, target, None).await
+}
+
+/// [`interactive_search`] for an extra version of the series (D186),
+/// judged by the version's judge; `None` for the main version.
+///
+/// # Errors
+/// As [`interactive_search`]; a version that isn't the series'.
+pub async fn interactive_search_for(
+    pool: &PgPool,
+    target: SearchTarget,
+    version: Option<library::SeriesVersionRow>,
+) -> Result<Vec<ReleaseDecision>, SearchError> {
     let (series_id, episodes, season_search) = match target {
         SearchTarget::Episode(id) => {
             let filter = EpisodeFilter {
@@ -217,8 +230,16 @@ pub async fn interactive_search(
             )
         }
     };
+    if version
+        .as_ref()
+        .is_some_and(|version| version.series_id != series_id)
+    {
+        return Err(SearchError::Failed(
+            "The version isn't the series'".to_owned(),
+        ));
+    }
     let queue = downloads::queue_downloads(pool).await?;
-    let Some(judge) = SeriesJudge::load(pool, series_id, &queue).await? else {
+    let Some(judge) = SeriesJudge::load_for(pool, series_id, &queue, version).await? else {
         return Err(SearchError::Failed(format!(
             "Series with ID {series_id} does not exist"
         )));

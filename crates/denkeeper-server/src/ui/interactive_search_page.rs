@@ -17,11 +17,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::api::movie_release_routes;
+use crate::api::release_routes;
 use crate::client_info::ClientInfo;
 use crate::movie_search::movie_decision::prioritize_movies;
 use crate::movie_search::movie_grab::{self, MovieGrabRequest, is_recent_movie};
 use crate::movie_search::movie_release_search::{load_movie_version, search_movie};
-use crate::search::grab::{GrabError, ReleaseSource};
+use crate::search::grab::{GrabError, GrabRequest, ReleaseSource};
+use crate::search::release_search::{SearchTarget, interactive_search_for};
 use crate::search::release_specs::Mode;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::delay_profile_pages::{field, number, posted};
@@ -542,6 +544,224 @@ pub async fn show(
         no_indexers,
     };
     page_frame::render(&page, StatusCode::OK)
+}
+
+/// The series and version of `/series/{slug}/versions/{id}/...`.
+async fn series_version(
+    ui: &UiState,
+    slug: &str,
+    version_id: i32,
+) -> Result<Option<(i32, denkeeper_db::library::SeriesVersionRow)>, Response> {
+    let Some(series_id) = denkeeper_db::library::series_id_by_slug(&ui.pool, slug)
+        .await
+        .map_err(|error| page_frame::server_error(&error))?
+    else {
+        return Ok(None);
+    };
+    Ok(
+        denkeeper_db::library::series_version(&ui.pool, series_id, version_id)
+            .await
+            .map_err(|error| page_frame::server_error(&error))?
+            .map(|version| (series_id, version)),
+    )
+}
+
+/// `GET /series/{slug}/versions/{id}/search?episode=` or `?season=`:
+/// searches for an extra version of the series (D186), judged by the
+/// version's profile against its files and downloads. API v5 doesn't
+/// show versions, so the search runs here and keeps its results in the
+/// API's release cache for the grab.
+pub async fn show_series_version(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path((slug, version_id)): Path<(String, i32)>,
+    Query(query): Query<SearchQuery>,
+) -> Response {
+    let here = format!("/series/{slug}/versions/{version_id}/search");
+    let (series_id, version) = match series_version(&ui, &slug, version_id).await {
+        Ok(Some(found)) => found,
+        Ok(None) => return other_pages::not_found_page(&ui, &viewer, &here),
+        Err(response) => return response,
+    };
+    let title = match denkeeper_db::library::series_search_info(&ui.pool, series_id).await {
+        Ok(Some(info)) => info.title,
+        Ok(None) => return other_pages::not_found_page(&ui, &viewer, &here),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let (target, subject) = match (query.episode, query.season) {
+        (Some(episode), _) => {
+            let filter = denkeeper_db::library::EpisodeFilter {
+                series_ids: Some(vec![series_id]),
+                episode_ids: Some(vec![episode]),
+                ..denkeeper_db::library::EpisodeFilter::default()
+            };
+            let Some(view) = denkeeper_db::library::episode_views(&ui.pool, &filter)
+                .await
+                .ok()
+                .and_then(|views| views.into_iter().next())
+            else {
+                return other_pages::not_found_page(&ui, &viewer, &here);
+            };
+            (
+                SearchTarget::Episode(episode),
+                format!(
+                    "{}x{:02} - {}",
+                    view.season_number,
+                    view.episode_number,
+                    view.title.as_deref().unwrap_or("TBA")
+                ),
+            )
+        }
+        (None, Some(season)) => (
+            SearchTarget::Season {
+                series_id,
+                season_number: season,
+            },
+            if season == 0 {
+                "Specials".to_owned()
+            } else {
+                format!("Season {season}")
+            },
+        ),
+        (None, None) => return other_pages::not_found_page(&ui, &viewer, &here),
+    };
+    let name = version.name.clone();
+    let (rows, error) = match interactive_search_for(&ui.pool, target, Some(version)).await {
+        Ok(decisions) => {
+            ui.api().releases().store(&decisions).await;
+            let mut ids: Vec<i32> = decisions
+                .iter()
+                .flat_map(|decision| decision.episode_ids.clone())
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            let views = if ids.is_empty() {
+                Vec::new()
+            } else {
+                denkeeper_db::library::episode_views(
+                    &ui.pool,
+                    &denkeeper_db::library::EpisodeFilter {
+                        episode_ids: Some(ids),
+                        ..denkeeper_db::library::EpisodeFilter::default()
+                    },
+                )
+                .await
+                .unwrap_or_default()
+            };
+            let rows = decisions
+                .iter()
+                .enumerate()
+                .filter_map(|(weight, decision)| {
+                    let weight = i32::try_from(weight).unwrap_or(i32::MAX);
+                    serde_json::to_value(release_routes::resource(decision, &views, weight)).ok()
+                })
+                .map(|item| release_row(&item))
+                .collect();
+            (rows, None)
+        }
+        Err(error) => (Vec::new(), Some(error.to_string())),
+    };
+    let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v5/indexer").await;
+    let page = SearchPage {
+        frame: PageFrame::new(
+            &ui,
+            &viewer,
+            &format!("Interactive Search: {title} \u{2013} {name}"),
+            "/series",
+        ),
+        back: format!("{}/series/{slug}", ui.url_base),
+        back_label: "Back to Series",
+        grab: Some(format!("{}{here}/grab", ui.url_base)),
+        subject: format!("{subject} \u{2013} version {name}"),
+        episode: query.episode,
+        season: query.season,
+        rows,
+        error,
+        no_indexers,
+    };
+    page_frame::render(&page, StatusCode::OK)
+}
+
+/// `POST /series/{slug}/versions/{id}/search/grab`: grabs a release of
+/// the version's last search for the version (`guid`, `indexerId`, and
+/// the `episode` searched, for a release whose episodes weren't parsed).
+pub async fn grab_series_version(
+    State(ui): State<UiState>,
+    Path((slug, version_id)): Path<(String, i32)>,
+    body: Bytes,
+) -> Response {
+    let (series_id, _) = match series_version(&ui, &slug, version_id).await {
+        Ok(Some(found)) => found,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(response) => return response,
+    };
+    let posted = posted(&body);
+    let guid = field(&posted, "guid").unwrap_or_default();
+    let indexer_id = field(&posted, "indexerId")
+        .and_then(|id| id.parse().ok())
+        .unwrap_or_default();
+    let Some(decision) = ui.api().releases().find(indexer_id, guid).await else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Couldn't find requested release in cache, try searching again",
+        )
+            .into_response();
+    };
+    let searched: Option<i32> = field(&posted, "episode").and_then(|id| id.parse().ok());
+    let episode_ids = if decision.series_id == Some(series_id) && !decision.episode_ids.is_empty() {
+        decision.episode_ids.clone()
+    } else if let Some(episode) = searched {
+        vec![episode]
+    } else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Unable to parse episodes in the release",
+        )
+            .into_response();
+    };
+    let filter = denkeeper_db::library::EpisodeFilter {
+        series_ids: Some(vec![series_id]),
+        episode_ids: Some(episode_ids.clone()),
+        ..denkeeper_db::library::EpisodeFilter::default()
+    };
+    let views = match denkeeper_db::library::episode_views(&ui.pool, &filter).await {
+        Ok(views) => views,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    if views.len() != episode_ids.len() {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Episodes must belong to the series",
+        )
+            .into_response();
+    }
+    let recent_since = Utc::now() - chrono::Duration::days(14);
+    let series_tags = match denkeeper_db::library::series_search_info(&ui.pool, series_id).await {
+        Ok(info) => info.map(|info| info.tags).unwrap_or_default(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let request = GrabRequest {
+        decision,
+        series_id,
+        episode_ids,
+        declared: false,
+        download_client_id: None,
+        series_tags,
+        recent: views
+            .iter()
+            .any(|view| view.air_date_utc.is_some_and(|aired| aired >= recent_since)),
+        source: ReleaseSource::InteractiveSearch,
+        version_id: Some(version_id),
+    };
+    match crate::search::grab::grab(&ui.pool, &request).await {
+        Ok(_) => Redirect::to(&format!(
+            "{}/series/{slug}?notice=grabbedVersion#versions",
+            ui.url_base
+        ))
+        .into_response(),
+        Err(GrabError::Database(error)) => page_frame::server_error(&error),
+        Err(error) => (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    }
 }
 
 /// `POST /series/{slug}/search/grab`: grabs a release from the last

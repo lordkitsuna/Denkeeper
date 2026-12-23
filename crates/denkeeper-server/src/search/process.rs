@@ -128,6 +128,7 @@ pub async fn process_decisions(
             series_tags: judge.info.tags.clone(),
             recent,
             source,
+            version_id: None,
         };
         match grab(pool, &request).await {
             Ok(_) => {

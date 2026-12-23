@@ -52,6 +52,9 @@ pub struct SeriesJudge {
     /// "Episode Title Required" with the naming settings it reads; `None`
     /// when it is "never" (D94).
     pub episode_title: Option<EpisodeTitleRule>,
+    /// The extra version judged for (D186): its profile, files,
+    /// downloads and history; `None` for the main version.
+    pub version: Option<library::SeriesVersionRow>,
 }
 
 /// Upstream's `EpisodeTitleSpecification` settings.
@@ -87,15 +90,34 @@ impl SeriesJudge {
         series_id: i32,
         queue: &[TrackedDownload],
     ) -> Result<Option<Self>, denkeeper_db::sqlx::Error> {
-        let Some(info) = library::series_search_info(pool, series_id).await? else {
+        Self::load_for(pool, series_id, queue, None).await
+    }
+
+    /// [`Self::load`] for one version (D186): an extra version's profile,
+    /// files, downloads and history, its episodes monitored only while it
+    /// is, and no pending releases (they are the main version's); for
+    /// `None`, the main version's, leaving the extras' out.
+    ///
+    /// # Errors
+    /// The database's; `RowNotFound` for a profile that's gone.
+    pub async fn load_for(
+        pool: &PgPool,
+        series_id: i32,
+        queue: &[TrackedDownload],
+        version: Option<library::SeriesVersionRow>,
+    ) -> Result<Option<Self>, denkeeper_db::sqlx::Error> {
+        let Some(mut info) = library::series_search_info(pool, series_id).await? else {
             return Ok(None);
         };
+        if let Some(version) = &version {
+            info.quality_profile_id = version.quality_profile_id;
+        }
         let library = library::series_library(pool, series_id).await?;
         let original = original_language(info.original_language.as_deref());
         let Some(profile) = profiles::quality_profile(pool, info.quality_profile_id).await? else {
             return Err(denkeeper_db::sqlx::Error::RowNotFound);
         };
-        let episodes = library::episode_views(
+        let mut episodes = library::episode_views(
             pool,
             &EpisodeFilter {
                 series_ids: Some(vec![series_id]),
@@ -105,12 +127,42 @@ impl SeriesJudge {
         .await?
         .into_iter()
         .map(|episode| (episode.id, episode))
-        .collect();
+        .collect::<HashMap<i32, EpisodeView>>();
         let formats = profiles::custom_formats(pool).await?;
+        let files = match &version {
+            None => library::episode_file_qualities(pool, series_id).await?,
+            Some(version) => {
+                let own = library::episode_version_files(pool, series_id, Some(version.id)).await?;
+                // The version's files stand where the main ones would.
+                let mut held: HashMap<i32, i32> = HashMap::new();
+                for file in &own {
+                    for episode in &file.episode_ids {
+                        held.insert(*episode, file.id);
+                    }
+                }
+                for episode in episodes.values_mut() {
+                    episode.episode_file_id = held.get(&episode.id).copied();
+                    episode.monitored &= version.monitored;
+                }
+                own.into_iter()
+                    .map(|file| FileQuality {
+                        id: file.id,
+                        quality: file.quality,
+                        release_group: file.release_group,
+                        scene_name: file.scene_name,
+                        original_file_path: file.original_file_path,
+                        relative_path: file.relative_path,
+                        size: file.size,
+                        languages: file.languages,
+                        indexer_flags: file.indexer_flags,
+                    })
+                    .collect()
+            }
+        };
         let mut file_qualities = HashMap::new();
         let mut file_release_groups = HashMap::new();
         let mut file_scores = HashMap::new();
-        for file in library::episode_file_qualities(pool, series_id).await? {
+        for file in files {
             let quality = profile_specs::file_quality(&file.quality);
             let (_, score) = file_formats(&profile, &formats, &file, quality.as_ref(), original);
             file_scores.insert(file.id, score);
@@ -121,11 +173,26 @@ impl SeriesJudge {
                 file_release_groups.insert(file.id, group);
             }
         }
+        let own_queue: Vec<i32> = queue
+            .iter()
+            .filter(|tracked| tracked.series_id == Some(series_id))
+            .map(|tracked| tracked.id)
+            .collect();
+        let linked: HashMap<i32, i32> = if own_queue.is_empty() {
+            HashMap::new()
+        } else {
+            library::series_download_versions(pool, &own_queue)
+                .await?
+                .into_iter()
+                .collect()
+        };
+        let version_id = version.as_ref().map(|version| version.id);
         let queued = queue
             .iter()
             .filter(|tracked| {
                 tracked.series_id == Some(series_id) && !tracked.episode_ids.is_empty()
             })
+            .filter(|tracked| linked.get(&tracked.id).copied() == version_id)
             .filter_map(|tracked| {
                 let title = tracked
                     .matched_title
@@ -146,7 +213,7 @@ impl SeriesJudge {
                 })
             })
             .collect();
-        let history = history::latest_events(pool, series_id)
+        let history = history::latest_events_for(pool, series_id, version_id)
             .await?
             .into_iter()
             .filter_map(|event| {
@@ -168,7 +235,11 @@ impl SeriesJudge {
         let delay_profile = profiles::DelayProfile::best_for(&delay_profiles, &info.tags)
             .cloned()
             .ok_or(denkeeper_db::sqlx::Error::RowNotFound)?;
-        let pending = denkeeper_db::downloads::series_pending_releases(pool, series_id).await?;
+        let pending = if version.is_some() {
+            Vec::new()
+        } else {
+            denkeeper_db::downloads::series_pending_releases(pool, series_id).await?
+        };
         let release_profiles = profiles::release_profiles(pool).await?;
         let media = crate::media_settings::media_management(pool).await?;
         let propers = crate::media_settings::propers(&media);
@@ -215,6 +286,7 @@ impl SeriesJudge {
             file_release_groups,
             queued,
             history,
+            version,
         }))
     }
 

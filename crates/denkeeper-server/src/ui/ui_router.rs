@@ -139,6 +139,14 @@ pub fn router(ui: UiState) -> Router {
             routing::post(series_version_pages::delete),
         )
         .route(
+            "/series/{slug}/versions/{id}/search",
+            routing::get(interactive_search_page::show_series_version),
+        )
+        .route(
+            "/series/{slug}/versions/{id}/search/grab",
+            routing::post(interactive_search_page::grab_series_version),
+        )
+        .route(
             "/movies/{slug}/versions",
             routing::post(movie_version_pages::add),
         )

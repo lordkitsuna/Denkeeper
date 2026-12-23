@@ -545,6 +545,16 @@ pub struct LatestEvent {
 /// Each episode of the series with history, by its latest event, archived
 /// events included.
 pub async fn latest_events(pool: &PgPool, series_id: i32) -> Result<Vec<LatestEvent>, sqlx::Error> {
+    latest_events_for(pool, series_id, None).await
+}
+
+/// [`latest_events`] of one version (D186): the main version's (rows
+/// linked to no version) for `None`, else the rows linked to it.
+pub async fn latest_events_for(
+    pool: &PgPool,
+    series_id: i32,
+    version_id: Option<i32>,
+) -> Result<Vec<LatestEvent>, sqlx::Error> {
     sqlx::query_as!(
         LatestEvent,
         r#"
@@ -564,9 +574,16 @@ pub async fn latest_events(pool: &PgPool, series_id: i32) -> Result<Vec<LatestEv
             CROSS JOIN LATERAL history_archive_entries(a.series_id, a.rows) r
             WHERE a.series_id = $1
         ) events
+        WHERE CASE WHEN $2::integer IS NULL
+                   THEN NOT EXISTS (SELECT 1 FROM history_series_versions v
+                                    WHERE v.history_id = events.id)
+                   ELSE EXISTS (SELECT 1 FROM history_series_versions v
+                                WHERE v.history_id = events.id AND v.version_id = $2)
+              END
         ORDER BY episode_id, date DESC, id DESC
         "#,
-        series_id
+        series_id,
+        version_id,
     )
     .fetch_all(pool)
     .await

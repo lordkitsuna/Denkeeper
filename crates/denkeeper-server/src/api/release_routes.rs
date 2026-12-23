@@ -266,6 +266,7 @@ pub async fn grab_release(
         series_tags,
         recent,
         source: ReleaseSource::InteractiveSearch,
+        version_id: None,
     };
     match grab(&api.pool, &grab_request).await {
         Ok(_) => Ok(Json(request)),

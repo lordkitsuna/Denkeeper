@@ -398,6 +398,7 @@ pub async fn grab_now(pool: &PgPool, pending: &PendingRelease) -> Result<(), Gra
         series_tags: judge.info.tags.clone(),
         recent,
         source: ReleaseSource::Rss,
+        version_id: None,
     };
     grab(pool, &request).await.map_err(GrabNowError::Grab)?;
     downloads::delete_pending_releases(pool, &[pending.id]).await?;

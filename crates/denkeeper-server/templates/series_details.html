@@ -131,6 +131,10 @@
           <td>{{ version.quality_profile }}</td>
           <td>{{ version.files }} {% if version.files == 1 %}file{% else %}files{% endif %} <span class="muted nowrap">{{ version.size }}</span></td>
           <td class="narrow nowrap">
+            <form class="inline" action="{{ here }}/versions/{{ version.id }}/search" method="get">
+              <select name="season" aria-label="Season to search for {{ version.name }}">{% for season in seasons %}<option value="{{ season.number }}">{% if season.number == 0 %}Specials{% else %}Season {{ season.number }}{% endif %}</option>{% endfor %}</select>
+              <button class="tool-button" type="submit">Interactive</button>
+            </form>
             <details class="row-menu">
               <summary class="tool-button">Edit</summary>
               <div class="popover">
