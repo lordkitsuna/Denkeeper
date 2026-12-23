@@ -51,7 +51,7 @@ them; I did not re-check every link.
 ## Lidarr
 - Single-file albums with a .cue sheet: #515 (58). Large.
 - Track/song mode: #3047 (45). Large; fights the album model.
-- Artist aliases used in indexer searches: #3481 (39), #804 (29). Medium; partial (matching uses aliases, searches don't).
+- Artist aliases used in indexer searches: #3481 (39), #804 (29). Medium; partial (matching uses aliases, searches don't). Done (D191): a last tier of up to three alias searches.
 - YouTube Music / Apple Music import lists: #1543 (28), #1766. Medium.
 - Soulseek (slskd) client: #444 (27, 99 comments). Large.
 - Full artist credit ("feat.") in tags: #1580 (20). Medium.

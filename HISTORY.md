@@ -3501,3 +3501,8 @@ D180. The findings D179 left, fixed one commit each.
 - Migration 113: `movies.title_choice`, `movies.tmdb_title`; `movies::title_choices`, `set_title_choice`; refreshes keep the choice.
 - The movie edit page's Title select; searches add TMDB's title.
 - Tests: `movies_are_looked_up_added_and_refreshed` (a refresh keeps the choice; clearing it), the movie page test (choosing, refusing an unknown title, clearing).
+
+## 2026-12-23: Artist aliases in searches (21d10, D191)
+
+- `MusicSearchCriteria.aliases`, `alias_queries`, `MAX_ALIAS_SEARCHES`; `music_search_requests` adds the alias tier; `map_release` takes the searched artist by an alias.
+- Tests: `aliases_are_a_last_tier` (music_requests), `an_alias_maps_to_the_searched_artist` (music_matching).

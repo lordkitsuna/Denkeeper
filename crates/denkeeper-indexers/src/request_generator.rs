@@ -607,19 +607,33 @@ pub fn music_search_requests(
         chain.add_tier();
         chain.add(generator.paged(categories, "music", &format!("&q={parameters}")));
     }
+    let text = |artist: String, album: Option<String>| match album {
+        Some(album) if artist == album => format!("{artist}+{album}+{year}"),
+        Some(album) => format!("{artist}+{album}"),
+        None => artist,
+    };
     if capabilities.supports_search("q") {
         chain.add_tier();
-        let (artist, album) = query(capabilities.text_search_engine == "raw");
-        let text = match album {
-            Some(album) if artist == album => format!("{artist}+{album}+{year}"),
-            Some(album) => format!("{artist}+{album}"),
-            None => artist,
-        };
+        let raw = capabilities.text_search_engine == "raw";
+        let (artist, album) = query(raw);
         chain.add(generator.paged(
             categories,
             "search",
-            &format!("&q={}", newznabify_title(&text)),
+            &format!("&q={}", newznabify_title(&text(artist, album))),
         ));
+        // The artist's other names, when the name found nothing (D191).
+        let (_, album) = query(raw);
+        let aliases = criteria.alias_queries(raw);
+        if !aliases.is_empty() {
+            chain.add_tier();
+        }
+        for alias in aliases {
+            chain.add(generator.paged(
+                categories,
+                "search",
+                &format!("&q={}", newznabify_title(&text(alias, album.clone()))),
+            ));
+        }
     }
     chain
 }

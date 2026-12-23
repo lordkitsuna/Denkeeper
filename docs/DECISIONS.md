@@ -6391,3 +6391,12 @@ one commit each, recorded here as they land.
   list's order don't move; searches send TMDB's title as well as the
   chosen one. Only titles the movie already has can be chosen (a free
   title would be one more thing matching doesn't know).
+- **Artist aliases searched** (21d10; Lidarr #3481, #804). An album or
+  artist search adds a last tier of text searches by the artist's
+  MusicBrainz aliases, run only when the name's own searches found
+  nothing on that indexer: three aliases at most (MusicBrainz lists
+  sort names and misspellings too, and each is a request), skipping
+  any that cleans to the name or an earlier alias. A result under an
+  alias maps to the searched artist: Lidarr's `Map` takes the searched
+  artist only when the names clean alike; Denkeeper also when an alias
+  does, since aliases are what these searches asked for.

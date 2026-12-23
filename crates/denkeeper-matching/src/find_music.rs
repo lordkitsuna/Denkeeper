@@ -545,7 +545,8 @@ pub fn get_artist<'a>(
 }
 
 /// Upstream's `ParsingService.Map`: the searched artist when the names
-/// clean alike, else by name; then [`get_albums`] from the artist's
+/// clean alike (or one of its aliases does, for the alias searches; D191),
+/// else by name; then [`get_albums`] from the artist's
 /// albums, which `albums_of` loads.
 ///
 /// # Errors
@@ -557,9 +558,10 @@ pub fn map_release(
     criteria: Option<MusicSearchCriteria<'_>>,
     albums_of: impl FnOnce(&MusicArtistIdentity) -> Vec<MusicAlbumIdentity>,
 ) -> Result<MusicMapping, MultipleArtistsFound> {
-    let searched = criteria
-        .map(|criteria| criteria.artist)
-        .filter(|artist| artist.clean_name == clean_artist_name(&parsed.artist_name));
+    let parsed_clean = clean_artist_name(&parsed.artist_name);
+    let searched = criteria.map(|criteria| criteria.artist).filter(|artist| {
+        artist.clean_name == parsed_clean || artist.clean_names.contains(&parsed_clean)
+    });
     let artist = match searched {
         Some(artist) => Some(artist),
         None => find_artist_by_name(artists, &parsed.artist_name)?

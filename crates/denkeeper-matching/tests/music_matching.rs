@@ -13,8 +13,8 @@ use chrono::NaiveDate;
 use denkeeper_matching::find_music::{
     MusicAlbumIdentity, MusicArtistIdentity, MusicSearchCriteria, YearConfidence, album_candidates,
     album_year_match, find_album_by_title_and_year, find_album_by_title_and_year_inexact,
-    find_album_by_title_inexact, find_artist_by_name_inexact, get_albums, get_artist, year_match,
-    year_options,
+    find_album_by_title_inexact, find_artist_by_name_inexact, get_albums, get_artist, map_release,
+    year_match, year_options,
 };
 use denkeeper_matching::fuzzy::{
     fuzzy_contains, fuzzy_find, fuzzy_match, levenshtein_distance, levenshtein_distance_clean,
@@ -572,4 +572,29 @@ fn get_albums_with_year_fixture() {
         )),
         [1]
     );
+}
+
+/// A release found by an alias search (D191) maps to the searched artist
+/// when its name is one of the artist's aliases.
+#[test]
+fn an_alias_maps_to_the_searched_artist() {
+    let searched = MusicArtistIdentity::new(
+        1,
+        "Possible Band".to_owned(),
+        clean_artist_name("Possible Band"),
+        vec!["Posible Banda".to_owned()],
+        true,
+    );
+    let albums = vec![album(1, "First Light", "firstlight", None)];
+    let criteria = MusicSearchCriteria {
+        artist: &searched,
+        albums: &albums,
+    };
+    let parsed = parse_album_title("Posible Banda - First Light (2020) FLAC").unwrap();
+    let mapped = map_release(&parsed, &[], Some(criteria), |_| albums.clone()).unwrap();
+    assert_eq!(mapped.artist.map(|artist| artist.id), Some(1));
+    assert_eq!(mapped.albums.iter().map(|a| a.id).collect::<Vec<_>>(), [1]);
+    let other = parse_album_title("Someone Else - First Light (2020) FLAC").unwrap();
+    let mapped = map_release(&other, &[], Some(criteria), |_| albums.clone()).unwrap();
+    assert!(mapped.artist.is_none());
 }

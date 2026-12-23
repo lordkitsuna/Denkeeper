@@ -536,6 +536,7 @@ pub async fn search_music_in(
     };
     let criteria = MusicSearchCriteria {
         artist_name: artist.row.name.clone(),
+        aliases: artist.identity.aliases.clone(),
         album: match (target, searched_albums.first()) {
             (MusicTarget::Album(_), Some(album)) => Some(AlbumQuery {
                 title: album.identity.title.clone(),

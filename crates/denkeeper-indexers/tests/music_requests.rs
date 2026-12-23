@@ -24,6 +24,7 @@ fn settings(categories: &[i32]) -> NewznabSettings {
 
 fn album(artist: &str, title: &str, year: i32) -> MusicSearchCriteria {
     MusicSearchCriteria {
+        aliases: Vec::new(),
         artist_name: artist.to_owned(),
         album: Some(AlbumQuery {
             title: title.to_owned(),
@@ -56,6 +57,7 @@ fn artist_queries_replace_special_characters() {
     for (artist, expected) in [("Mötley Crüe", "Motley+Crue"), ("방탄소년단", "방탄소년단")]
     {
         let criteria = MusicSearchCriteria {
+            aliases: Vec::new(),
             artist_name: artist.to_owned(),
             album: None,
         };
@@ -96,6 +98,7 @@ fn album_queries_replace_special_characters() {
 fn various_artists_are_searched_as_va() {
     assert_eq!(music_query_title("Various Artists"), "VA");
     let criteria = MusicSearchCriteria {
+        aliases: Vec::new(),
         artist_name: "Alien Ant Farm".to_owned(),
         album: Some(AlbumQuery {
             title: "ANThology".to_owned(),
@@ -167,6 +170,7 @@ fn self_titled_albums_add_the_year() {
 #[test]
 fn artists_are_searched_by_name_and_without_audio_search_by_text() {
     let artist = MusicSearchCriteria {
+        aliases: Vec::new(),
         artist_name: "The Beatles".to_owned(),
         album: None,
     };
@@ -231,4 +235,41 @@ fn caps_say_whether_audio_search_is_there() {
     )
     .expect("caps");
     assert_eq!(none.audio_search_parameters, None);
+}
+
+/// The artist's other names, tried in a last tier when the name found
+/// nothing (D191): three at most, none that reads as the name or an
+/// earlier alias.
+#[test]
+fn aliases_are_a_last_tier() {
+    let mut criteria = album("Possible Band", "First Light", 2020);
+    criteria.aliases = vec![
+        "possible band".to_owned(),
+        "Posible Banda".to_owned(),
+        "POSIBLE BANDA".to_owned(),
+        "Band, Possible".to_owned(),
+        "PB".to_owned(),
+        "Fourth".to_owned(),
+    ];
+    let chain = music_search_requests(&settings(&[3000]), &Capabilities::default(), 100, &criteria);
+    assert_eq!(chain.tiers.len(), 3);
+    let aliases: Vec<String> = chain.tiers[2]
+        .iter()
+        .map(|request| request.urls()[0].clone())
+        .collect();
+    assert_eq!(aliases.len(), 3, "{aliases:?}");
+    assert!(
+        aliases[0].ends_with("&q=Posible%20Banda%20First%20Light"),
+        "{}",
+        aliases[0]
+    );
+    assert!(aliases[1].contains("&q=Band%20Possible"), "{}", aliases[1]);
+    assert!(
+        aliases[2].ends_with("&q=PB%20First%20Light"),
+        "{}",
+        aliases[2]
+    );
+    criteria.aliases.clear();
+    let chain = music_search_requests(&settings(&[3000]), &Capabilities::default(), 100, &criteria);
+    assert_eq!(chain.tiers.len(), 2, "no empty tier without aliases");
 }

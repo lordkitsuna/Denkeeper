@@ -127,6 +127,10 @@ impl MovieSearchCriteria {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MusicSearchCriteria {
     pub artist_name: String,
+    /// The artist's other names (MusicBrainz's aliases): the first
+    /// [`MAX_ALIAS_SEARCHES`] that read differently are searched in a last
+    /// tier, when the name found nothing (D191; Lidarr #3481).
+    pub aliases: Vec<String>,
     /// `None` for an artist search.
     pub album: Option<AlbumQuery>,
 }
@@ -141,7 +145,32 @@ pub struct AlbumQuery {
     pub year: i32,
 }
 
+/// How many of an artist's aliases a search tries: MusicBrainz lists
+/// sort names and misspellings too, and each one is a request per indexer.
+pub const MAX_ALIAS_SEARCHES: usize = 3;
+
 impl MusicSearchCriteria {
+    /// The aliases a search tries, as [`Self::artist_query`] or
+    /// [`Self::clean_artist_query`] (`raw`) would give them: those whose
+    /// clean query differs from the name's and from each earlier one's.
+    #[must_use]
+    pub fn alias_queries(&self, raw: bool) -> Vec<String> {
+        let mut seen = vec![self.clean_artist_query().to_lowercase()];
+        let mut queries = Vec::new();
+        for alias in &self.aliases {
+            let clean = music_query_title(alias);
+            if alias.trim().is_empty() || seen.contains(&clean.to_lowercase()) {
+                continue;
+            }
+            seen.push(clean.to_lowercase());
+            queries.push(if raw { alias.clone() } else { clean });
+            if queries.len() == MAX_ALIAS_SEARCHES {
+                break;
+            }
+        }
+        queries
+    }
+
     /// Lidarr's `ArtistQuery`.
     #[must_use]
     pub fn artist_query(&self) -> &str {
