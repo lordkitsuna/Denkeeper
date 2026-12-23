@@ -14,12 +14,57 @@ use denkeeper_db::sqlx::PgPool;
 use crate::import::series_folder::move_folder;
 use crate::media_settings;
 
-/// Marks a file as recycled now: the cleanup counts from this time.
-fn touch(path: &Path) -> io::Result<()> {
-    fs::File::options()
+/// Marks a file as recycled now: the cleanup counts from this time. Only
+/// a file's owner may set its time, and a library file is often the
+/// download client's, so failing is logged, not an error: the file is in
+/// the bin already, and the cleanup also reads its change time, which the
+/// move set.
+fn touch(path: &Path) {
+    let touched = fs::File::options()
         .write(true)
-        .open(path)?
-        .set_modified(SystemTime::now())
+        .open(path)
+        .and_then(|file| file.set_modified(SystemTime::now()));
+    if let Err(error) = touched {
+        tracing::debug!(path = %path.display(), %error, "recycled file's time not set");
+    }
+}
+
+/// When a file under the bin was recycled, at the latest: its own
+/// modification and change times, and the change times of the folders
+/// between it and the bin (`folders`), since a folder recycled whole is
+/// renamed into the bin without changing the files in it.
+fn recycled_at(file: &Path, folders: SystemTime) -> io::Result<SystemTime> {
+    let meta = fs::metadata(file)?;
+    Ok(meta.modified()?.max(changed_at(&meta)).max(folders))
+}
+
+/// A file's or folder's change time (ctime): set by a rename or link too.
+fn changed_at(meta: &fs::Metadata) -> SystemTime {
+    use std::os::unix::fs::MetadataExt;
+    let seconds = u64::try_from(meta.ctime()).unwrap_or(0);
+    let nanos = u32::try_from(meta.ctime_nsec()).unwrap_or(0);
+    SystemTime::UNIX_EPOCH + Duration::new(seconds, nanos)
+}
+
+/// The files below `folder` with the latest change time of the folders
+/// they are in, from `folder` down.
+fn files_with_folder_times(
+    folder: &Path,
+    above: SystemTime,
+    found: &mut Vec<(PathBuf, SystemTime)>,
+) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            let here =
+                fs::metadata(entry.path()).map_or(above, |meta| changed_at(&meta).max(above));
+            files_with_folder_times(&entry.path(), here, found)?;
+        } else if kind.is_file() {
+            found.push((entry.path(), above));
+        }
+    }
+    Ok(())
 }
 
 fn files_under(folder: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
@@ -53,7 +98,7 @@ pub fn recycle_folder(bin: &str, path: &Path) -> io::Result<()> {
     let mut files = Vec::new();
     files_under(&destination, &mut files)?;
     for file in files {
-        touch(&file)?;
+        touch(&file);
     }
     Ok(())
 }
@@ -108,7 +153,7 @@ pub fn recycle_file_to(bin: &str, path: &Path, subfolder: &str) -> io::Result<Op
         path,
         crate::import::transfer::Mode::Move,
     )?;
-    touch(&destination)?;
+    touch(&destination);
     Ok(Some(destination))
 }
 
@@ -139,10 +184,10 @@ pub fn clean_up(bin: &Path, days: u32, now: SystemTime) -> io::Result<usize> {
     crate::dry_run::writes_allowed()?;
     let keep = Duration::from_secs(u64::from(days) * 24 * 60 * 60);
     let mut files = Vec::new();
-    files_under(bin, &mut files)?;
+    files_with_folder_times(bin, SystemTime::UNIX_EPOCH, &mut files)?;
     let mut removed = 0;
-    for file in files {
-        let recycled = fs::metadata(&file).and_then(|meta| meta.modified());
+    for (file, folders) in files {
+        let recycled = recycled_at(&file, folders);
         let old = recycled.is_ok_and(|at| at + keep <= now);
         if old && fs::remove_file(&file).is_ok() {
             removed += 1;
@@ -276,5 +321,53 @@ mod tests {
         recycle_file("", &series.join("Season 1/e3.mkv"), "").expect("deleted");
         recycle_folder(" ", &series).expect("deleted");
         assert!(!series.exists());
+    }
+
+    #[test]
+    fn a_file_whose_time_cant_be_set_is_recycled_and_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let disk = tempfile::tempdir().expect("a temporary folder");
+        let bin = disk.path().join("bin");
+        let bin_text = bin.to_string_lossy().into_owned();
+        let series = disk.path().join("tv/Show");
+        fs::create_dir_all(&series).expect("made");
+        let file = series.join("e1.mkv");
+        fs::write(&file, b"video").expect("written");
+        let year_ago = SystemTime::now() - Duration::from_secs(365 * 24 * 60 * 60);
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .and_then(|open| open.set_modified(year_ago))
+            .expect("dated");
+        // Not writable: opening it to set the time fails, as for a file
+        // another user owns.
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).expect("read-only");
+        let recycled = recycle_file_to(&bin_text, &file, "Show")
+            .expect("recycled, though its time isn't set")
+            .expect("into the bin");
+        assert!(recycled.is_file() && !file.exists());
+        let tomorrow = SystemTime::now() + Duration::from_secs(24 * 60 * 60);
+        assert_eq!(
+            clean_up(&bin, 7, tomorrow).expect("cleaned"),
+            0,
+            "kept by the time it was moved in, not its old one"
+        );
+
+        // A folder recycled whole: its files' times aren't changed by
+        // the rename, the folder's is.
+        let other = disk.path().join("tv/Other");
+        fs::create_dir_all(&other).expect("made");
+        fs::write(other.join("e1.mkv"), b"video").expect("written");
+        fs::File::options()
+            .write(true)
+            .open(other.join("e1.mkv"))
+            .and_then(|open| open.set_modified(year_ago))
+            .expect("dated");
+        fs::set_permissions(other.join("e1.mkv"), fs::Permissions::from_mode(0o444))
+            .expect("read-only");
+        recycle_folder(&bin_text, &other).expect("recycled");
+        assert_eq!(clean_up(&bin, 7, tomorrow).expect("cleaned"), 0, "kept");
+        let later = SystemTime::now() + Duration::from_secs(8 * 24 * 60 * 60);
+        assert_eq!(clean_up(&bin, 7, later).expect("cleaned"), 2, "then gone");
     }
 }

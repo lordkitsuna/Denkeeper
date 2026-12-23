@@ -5839,3 +5839,14 @@ performance. What it found and what changed:
   that approved it. It walks in a loop with a count of what is open now,
   and a torrent download over 64 MiB is refused (real ones are far
   smaller: a piece is 20 bytes of hash).
+- **Recycling doesn't depend on setting the file's time.** A recycled
+  file was given the current modification time, so the cleanup counts
+  from then; only a file's owner may set that, and with the guide's
+  shared group a library file is often the download client's. The move
+  had already happened, so the delete answered 500 and kept the file's
+  row, an upgrade logged its replaced file as not deleted, and the next
+  cleanup deleted the file by its old time. Setting the time is now
+  only tried, and the cleanup counts from the latest of the file's
+  modification and change times and its folders' change times in the
+  bin (a move into the bin sets the change time; a folder recycled whole
+  changes only the folder's).
