@@ -44,10 +44,46 @@ fn local_time(value: &Value) -> String {
 #[template(path = "system_status.html")]
 struct StatusPage {
     frame: PageFrame,
-    /// Badge class, message and wiki link of each failing health check.
-    health: Vec<(&'static str, String, String)>,
+    health: Vec<HealthRow>,
+    /// Dismissed and snoozed issues (D190).
+    dismissed: Vec<DismissedRow>,
+    action: String,
     about: Vec<(&'static str, String)>,
     disks: Vec<(String, String, String)>,
+}
+
+/// A failing health check as the Status page shows it.
+struct HealthRow {
+    /// `danger` or `warning`.
+    kind: &'static str,
+    /// `series`, `movies` or `music`, and its label.
+    library: &'static str,
+    library_label: &'static str,
+    source: String,
+    message: String,
+    wiki: String,
+}
+
+struct DismissedRow {
+    id: i32,
+    library_label: &'static str,
+    message: String,
+    /// "Dismissed" or "Snoozed until …".
+    state: String,
+}
+
+/// Each library's health resource route, its key and label.
+const HEALTH_ROUTES: [(&str, &str, &str); 3] = [
+    ("/api/v5/health", "series", "Series"),
+    ("/api/v3/health", "movies", "Movies"),
+    ("/api/v1/health", "music", "Music"),
+];
+
+fn library_label(key: &str) -> &'static str {
+    HEALTH_ROUTES
+        .iter()
+        .find(|(_, library, _)| *library == key)
+        .map_or("", |(_, _, label)| label)
 }
 
 pub async fn status(State(ui): State<UiState>, Extension(viewer): Extension<Viewer>) -> Response {
@@ -59,24 +95,46 @@ pub async fn status(State(ui): State<UiState>, Extension(viewer): Extension<View
         Ok(folders) => folders,
         Err(error) => return page_frame::server_error(&error),
     };
-    let checks: Vec<Value> = match ui.api().get("/api/v5/health").await {
-        Ok(checks) => checks,
+    // Every library's report, without what was dismissed (D190).
+    let mut health = Vec::new();
+    for (route, library, label) in HEALTH_ROUTES {
+        let checks: Vec<Value> = match ui.api().get(route).await {
+            Ok(checks) => checks,
+            Err(error) => return page_frame::server_error(&error),
+        };
+        health.extend(checks.iter().map(|check| HealthRow {
+            kind: if check["type"] == "error" {
+                "danger"
+            } else {
+                "warning"
+            },
+            library,
+            library_label: label,
+            source: text(&check["source"]),
+            message: text(&check["message"]),
+            wiki: text(&check["wikiUrl"]),
+        }));
+    }
+    let dismissed = match denkeeper_db::health_dismissals::health_dismissals(&ui.pool).await {
+        Ok(dismissed) => dismissed
+            .into_iter()
+            .map(|dismissal| DismissedRow {
+                id: dismissal.id,
+                library_label: library_label(&dismissal.library),
+                message: dismissal.message,
+                state: dismissal.until.map_or_else(
+                    || "Dismissed".to_owned(),
+                    |until| {
+                        format!(
+                            "Snoozed until {}",
+                            until.with_timezone(&Local).format("%b %-d %Y %H:%M")
+                        )
+                    },
+                ),
+            })
+            .collect(),
         Err(error) => return page_frame::server_error(&error),
     };
-    let health = checks
-        .iter()
-        .map(|check| {
-            (
-                if check["type"] == "error" {
-                    "danger"
-                } else {
-                    "warning"
-                },
-                text(&check["message"]),
-                text(&check["wikiUrl"]),
-            )
-        })
-        .collect();
     let about = vec![
         (
             "Version",
@@ -129,10 +187,60 @@ pub async fn status(State(ui): State<UiState>, Extension(viewer): Extension<View
     let page = StatusPage {
         frame: PageFrame::new(&ui, &viewer, "Status", "/system/status"),
         health,
+        dismissed,
+        action: format!("{}/system/health", ui.url_base),
         about,
         disks,
     };
     page_frame::render(&page, StatusCode::OK)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DismissForm {
+    library: String,
+    source: String,
+    message: String,
+    /// `forever`, `day` or `week`.
+    #[serde(rename = "for")]
+    span: String,
+}
+
+/// `POST /system/health/dismiss`: hides an issue for good (`forever`)
+/// or for a day or a week (D190).
+pub async fn dismiss_health(State(ui): State<UiState>, Form(form): Form<DismissForm>) -> Response {
+    if library_label(&form.library).is_empty() || form.source.trim().is_empty() {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let until = match form.span.as_str() {
+        "forever" => None,
+        "day" => Some(Utc::now() + chrono::Duration::days(1)),
+        "week" => Some(Utc::now() + chrono::Duration::weeks(1)),
+        _ => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    match denkeeper_db::health_dismissals::dismiss_health_issue(
+        &ui.pool,
+        &form.library,
+        &form.source,
+        &form.message,
+        until,
+    )
+    .await
+    {
+        Ok(()) => Redirect::to(&format!("{}/system/status", ui.url_base)).into_response(),
+        Err(error) => page_frame::server_error(&error),
+    }
+}
+
+/// `POST /system/health/{id}/restore`: shows a dismissed issue again.
+pub async fn restore_health(
+    State(ui): State<UiState>,
+    axum::extract::Path(id): axum::extract::Path<i32>,
+) -> Response {
+    match denkeeper_db::health_dismissals::restore_health_issue(&ui.pool, id).await {
+        Ok(true) => Redirect::to(&format!("{}/system/status", ui.url_base)).into_response(),
+        Ok(false) => StatusCode::NOT_FOUND.into_response(),
+        Err(error) => page_frame::server_error(&error),
+    }
 }
 
 // ---- Tasks ----

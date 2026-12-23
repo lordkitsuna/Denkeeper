@@ -545,8 +545,14 @@ pub fn register_health_check(registry: &mut Registry, pool: PgPool, api_key_leng
             );
             let in_grace = chrono::Utc::now() - crate::api::system_routes::started()
                 < chrono::Duration::minutes(crate::notifications::health_announce::GRACE_MINUTES);
+            let quiet = denkeeper_db::health_dismissals::health_dismissals(&pool)
+                .await
+                .map_err(database)?
+                .into_iter()
+                .map(|dismissal| dismissal.source)
+                .collect();
             let (started, ended) =
-                crate::notifications::health_announce::announce(&pool, &issues, in_grace)
+                crate::notifications::health_announce::announce(&pool, &issues, in_grace, &quiet)
                     .await
                     .map_err(database)?;
             for issue in &issues {

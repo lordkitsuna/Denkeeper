@@ -6264,3 +6264,30 @@ group, and an item matches when every row of any one group does, so
   statistics don't carry it here) and `popularity`. Radarr's
   `qualityCutoffNotMet` ignores the value it is given (true and false
   keep the same movies); here it is compared.
+
+## D190. Health issues dismissed or snoozed (2026-12-23)
+
+Step 21c3 (D184; Radarr #7570, #11387). System > Status now lists every
+library's health issues (it showed the series' only), each with a Hide
+button: snooze a day, snooze a week, or dismiss. Hidden ones are listed
+below, folded, with Restore.
+
+- **Kept** in `health_dismissals` by library, check (`source`) and
+  exact message, with an optional `until`. A changed message is a new
+  issue and shows again (a dismissed "Indexers unavailable: A" doesn't
+  hide "Indexers unavailable: A, B"). Dismissals outlive the issue, so
+  one that comes and goes stays hidden, which is what the requests
+  describe; a run-out snooze is deleted when the dismissals are next
+  read.
+- **Hidden everywhere it's shown**: `visible_health` filters the
+  report for the three APIs' `/health` (dashboards such as Homepage
+  count them) and the Status page. The full report still feeds the
+  checks' own logic.
+- **Announcements**: `CheckHealth` still records every issue, but
+  queues no started or resolved notice for a check with a hidden issue
+  (matched by source, as announcements are kept per source), so hiding
+  isn't announced as resolved and a hidden issue's return isn't
+  announced either. Restoring it makes the check loud again; an issue
+  already recorded isn't announced a second time, as upstream.
+- Denkeeper's own; no upstream API has it, so it lives on the page
+  rather than in an API resource.

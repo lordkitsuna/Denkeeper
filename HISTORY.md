@@ -3437,3 +3437,11 @@ D180. The findings D179 left, fixed one commit each.
 - `/movies`: saved movie filters in the Filter menu, `?filter=<id>` applied to the movie resources.
 - `docs/usage.md`: custom filters.
 - Tests: `movies_use_radarrs_predicates`; the movie page test builds, saves and applies movie filters with OR.
+
+## 2026-12-23: Health issues dismissed or snoozed (21c3, D190)
+
+- Migration 109: `health_dismissals` (library, source, message, `until`).
+- `denkeeper-db` `health_dismissals.rs`: read (run-out snoozes deleted), dismiss or snooze, restore.
+- `health_checks::visible_health` for the three APIs' `/health`; `CheckHealth` passes the hidden checks to `health_announce::announce` as quiet sources.
+- System > Status: every library's issues with Hide (a day, a week, for good), Hidden issues with Restore; `POST /system/health/dismiss`, `/system/health/{id}/restore`.
+- Tests: `health_lists_failing_checks` hides, snoozes and restores, and checks quiet sources aren't announced; `system_and_calendar_pages` hides and restores on the page.

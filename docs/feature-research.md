@@ -17,7 +17,7 @@ them; I did not re-check every link.
 | Handle stalled downloads (fail, blocklist, search again) | Sonarr #958 (50), Radarr #5407 (29); Decluttarr, Cleanuparr, Swaparr exist only for this | medium | yes (D187) |
 | Remove the download when its item is deleted | Radarr #3918 (54) | medium | yes, every library (D188) |
 | Custom filters with OR, combined, as quick tabs | Sonarr #4987, #5044; Radarr #9365 | small–medium | OR yes (D189); one filter at a time |
-| Dismiss or snooze health warnings | Radarr #7570, #11387 | small | no |
+| Dismiss or snooze health warnings | Radarr #7570, #11387 | small | yes (D190) |
 | SSO / LDAP sign-in | Radarr #7047 (42) | medium–large | partial (trusted-proxy sign-in) |
 | Prometheus `/metrics` | Radarr #4253 | small–medium | no |
 

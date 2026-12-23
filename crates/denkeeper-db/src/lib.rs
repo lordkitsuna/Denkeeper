@@ -9,6 +9,7 @@ pub mod connections;
 pub mod custom_filter;
 mod database;
 pub mod downloads;
+pub mod health_dismissals;
 pub mod history;
 pub mod host_settings;
 pub mod import_lists;

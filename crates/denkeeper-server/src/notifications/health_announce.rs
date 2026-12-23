@@ -61,17 +61,23 @@ fn notice(event: Event, issue: AnnouncedIssue) -> Notice {
 }
 
 /// Records `issues` as the current ones and, outside the grace period,
-/// queues a notice for each that started or ended. Returns how many
-/// started and ended.
+/// queues a notice for each that started or ended, except those of
+/// `quiet` sources (a check with an issue the user dismissed or snoozed,
+/// D190: dismissing isn't announced as resolved, nor its return as a new
+/// issue). Returns how many started and ended.
 pub async fn announce(
     pool: &PgPool,
     issues: &[HealthIssue],
     in_grace: bool,
+    quiet: &std::collections::HashSet<String>,
 ) -> Result<(usize, usize), sqlx::Error> {
     let current: Vec<AnnouncedIssue> = issues.iter().map(announced).collect();
     let mut transaction = pool.begin().await?;
     let previous = connections::announced_issues(&mut transaction).await?;
     let (started, ended) = changes(&previous, &current);
+    let loud = |issue: &AnnouncedIssue| !quiet.contains(&issue.source);
+    let started: Vec<_> = started.into_iter().filter(loud).collect();
+    let ended: Vec<_> = ended.into_iter().filter(loud).collect();
     let counts = (started.len(), ended.len());
     if !in_grace {
         for issue in started {

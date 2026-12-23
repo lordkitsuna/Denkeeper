@@ -534,6 +534,7 @@ a.button { line-height: 34px; }
 .settings-section h2 { font-size: 18px; font-weight: 650; color: var(--ink); margin: 0 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--hairline); }
 .inline-form { display: flex; align-items: flex-end; gap: 8px; max-width: 640px; margin-top: 16px; }
 .inline-form .field { margin-bottom: 0; }
+.list .inline-form { margin-top: 0; align-items: center; }
 .grow { flex: 1; }
 .field input[readonly] { font-family: ui-monospace, monospace; }
 .add-provider { margin-top: 32px; }

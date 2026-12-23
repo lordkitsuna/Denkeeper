@@ -6282,6 +6282,91 @@ async fn health_lists_failing_checks(pool: PgPool) {
         missing["wikiUrl"],
         "https://wiki.servarr.com/sonarr/system#missing-root-folder"
     );
+
+    // Dismissed (D190): gone from the report until restored; a snooze
+    // that has run out shows it again; the movies' report is its own.
+    use denkeeper_db::health_dismissals as dismissals;
+    let reasons = |app: Router| async move {
+        let health = send(&app, "GET", "/api/v5/health", None).await;
+        health
+            .body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|check| check["reason"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    dismissals::dismiss_health_issue(
+        &pool,
+        "series",
+        "RootFolderCheck",
+        "Missing root folder: /tv",
+        None,
+    )
+    .await
+    .unwrap();
+    dismissals::dismiss_health_issue(&pool, "movies", "IndexerRssCheck", "anything", None)
+        .await
+        .unwrap();
+    assert!(
+        !reasons(app.clone())
+            .await
+            .contains(&"rootFolderMissing".to_owned())
+    );
+    assert_eq!(reasons(app.clone()).await.len(), 3, "the others stay");
+    dismissals::dismiss_health_issue(
+        &pool,
+        "series",
+        "RootFolderCheck",
+        "Missing root folder: /tv",
+        Some(chrono::Utc::now() - chrono::Duration::minutes(1)),
+    )
+    .await
+    .unwrap();
+    assert!(
+        reasons(app.clone())
+            .await
+            .contains(&"rootFolderMissing".to_owned()),
+        "the snooze ran out"
+    );
+    let left = dismissals::health_dismissals(&pool).await.unwrap();
+    assert_eq!(left.len(), 1, "run-out snoozes are deleted");
+    assert!(
+        dismissals::restore_health_issue(&pool, left[0].id)
+            .await
+            .unwrap()
+    );
+
+    // A quiet source's start and end aren't announced.
+    use denkeeper_server::notifications::health_announce;
+    let issue = denkeeper_server::health::health_checks::HealthIssue {
+        source: "RootFolderCheck",
+        kind: denkeeper_server::health::health_checks::IssueKind::Error,
+        reason: "rootFolderMissing",
+        message: "Missing root folder: /tv".to_owned(),
+        wiki_fragment: "#missing-root-folder",
+        wiki_app: "sonarr",
+    };
+    let quiet = std::collections::HashSet::from(["RootFolderCheck".to_owned()]);
+    assert_eq!(
+        health_announce::announce(&pool, std::slice::from_ref(&issue), false, &quiet)
+            .await
+            .unwrap(),
+        (0, 0)
+    );
+    assert_eq!(
+        health_announce::announce(&pool, &[], false, &quiet)
+            .await
+            .unwrap(),
+        (0, 0)
+    );
+    assert_eq!(
+        health_announce::announce(&pool, &[issue], false, &Default::default())
+            .await
+            .unwrap(),
+        (1, 0),
+        "restored: announced again"
+    );
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
@@ -6782,28 +6867,47 @@ async fn connections_hear_about_grabs_health_and_deletes(pool: PgPool) {
         wiki_app: "sonarr",
     };
     use denkeeper_server::health::health_checks::IssueKind;
-    health_announce::announce(&pool, &[issue(IssueKind::Error)], true)
+    health_announce::announce(&pool, &[issue(IssueKind::Error)], true, &Default::default())
         .await
         .unwrap();
-    health_announce::announce(&pool, &[], true).await.unwrap();
+    health_announce::announce(&pool, &[], true, &Default::default())
+        .await
+        .unwrap();
     assert_eq!(delivery::deliver_due(&pool).await.unwrap(), 0, "grace");
     assert_eq!(
-        health_announce::announce(&pool, &[issue(IssueKind::Error)], false)
-            .await
-            .unwrap(),
+        health_announce::announce(
+            &pool,
+            &[issue(IssueKind::Error)],
+            false,
+            &Default::default()
+        )
+        .await
+        .unwrap(),
         (1, 0)
     );
     assert_eq!(
-        health_announce::announce(&pool, &[issue(IssueKind::Error)], false)
-            .await
-            .unwrap(),
+        health_announce::announce(
+            &pool,
+            &[issue(IssueKind::Error)],
+            false,
+            &Default::default()
+        )
+        .await
+        .unwrap(),
         (0, 0),
         "still failing: not again"
     );
-    health_announce::announce(&pool, &[], false).await.unwrap();
-    health_announce::announce(&pool, &[issue(IssueKind::Warning)], false)
+    health_announce::announce(&pool, &[], false, &Default::default())
         .await
         .unwrap();
+    health_announce::announce(
+        &pool,
+        &[issue(IssueKind::Warning)],
+        false,
+        &Default::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(delivery::deliver_due(&pool).await.unwrap(), 2);
     let titles: Vec<String> = receiver.received()[2..]
         .iter()
@@ -6853,7 +6957,9 @@ async fn connections_hear_about_grabs_health_and_deletes(pool: PgPool) {
     let created = send(&app, "POST", "/api/v5/connection", Some(answering)).await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     // The warning ends (only the first connection hears of it).
-    health_announce::announce(&pool, &[], false).await.unwrap();
+    health_announce::announce(&pool, &[], false, &Default::default())
+        .await
+        .unwrap();
     delivery::deliver_due(&pool).await.unwrap();
     let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let moved = sqlx::query(
@@ -6867,9 +6973,14 @@ async fn connections_hear_about_grabs_health_and_deletes(pool: PgPool) {
     assert_eq!(moved.rows_affected(), 1);
     let before = receiver.received().len();
     assert_eq!(
-        health_announce::announce(&pool, &[issue(IssueKind::Error)], false)
-            .await
-            .unwrap(),
+        health_announce::announce(
+            &pool,
+            &[issue(IssueKind::Error)],
+            false,
+            &Default::default()
+        )
+        .await
+        .unwrap(),
         (1, 0)
     );
     let pending = tokio::spawn({

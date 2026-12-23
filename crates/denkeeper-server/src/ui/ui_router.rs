@@ -1047,6 +1047,14 @@ pub fn router(ui: UiState) -> Router {
             routing::post(release_profile_pages::delete_music_release_profile),
         )
         .route("/system/status", routing::get(system_pages::status))
+        .route(
+            "/system/health/dismiss",
+            routing::post(system_pages::dismiss_health),
+        )
+        .route(
+            "/system/health/{id}/restore",
+            routing::post(system_pages::restore_health),
+        )
         .route("/system/tasks", routing::get(system_pages::tasks))
         .route("/system/tasks/run", routing::post(system_pages::run))
         .route("/system/backup", routing::get(backup_page::page))

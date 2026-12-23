@@ -8,8 +8,40 @@
     <p class="muted">No issues with your configuration.</p>
     {% else %}
     <table class="list form-page">
-      <tbody>{% for (kind, message, wiki) in health %}<tr><td class="narrow"><span class="badge {{ kind }}">{% if kind == &"danger" %}Error{% else %}Warning{% endif %}</span></td><td>{{ message }}</td><td class="narrow"><a href="{{ wiki }}" rel="noreferrer" target="_blank">Wiki</a></td></tr>{% endfor %}</tbody>
+      <tbody>{% for row in health %}<tr>
+        <td class="narrow"><span class="badge {{ row.kind }}">{% if row.kind == "danger" %}Error{% else %}Warning{% endif %}</span></td>
+        <td class="narrow">{{ row.library_label }}</td>
+        <td>{{ row.message }}</td>
+        <td class="narrow"><a href="{{ row.wiki }}" rel="noreferrer" target="_blank">Wiki</a></td>
+        <td class="narrow">
+          <form action="{{ action }}/dismiss" method="post" class="inline-form">
+            <input type="hidden" name="library" value="{{ row.library }}">
+            <input type="hidden" name="source" value="{{ row.source }}">
+            <input type="hidden" name="message" value="{{ row.message }}">
+            <select name="for" aria-label="How long">
+              <option value="day">Snooze a day</option>
+              <option value="week">Snooze a week</option>
+              <option value="forever">Dismiss</option>
+            </select>
+            <button class="tool-button" type="submit">Hide</button>
+          </form>
+        </td>
+      </tr>{% endfor %}</tbody>
     </table>
+    {% endif %}
+    {% if !dismissed.is_empty() %}
+    <details>
+      <summary>Hidden issues ({{ dismissed.len() }})</summary>
+      <p class="muted">Hidden here, in the API and from connections' health notices until restored, or until the snooze runs out. A dismissed issue whose message changes shows again.</p>
+      <table class="list form-page">
+        <tbody>{% for row in dismissed %}<tr>
+          <td class="narrow">{{ row.library_label }}</td>
+          <td>{{ row.message }}</td>
+          <td class="narrow">{{ row.state }}</td>
+          <td class="narrow"><form action="{{ action }}/{{ row.id }}/restore" method="post"><button class="tool-button" type="submit">Restore</button></form></td>
+        </tr>{% endfor %}</tbody>
+      </table>
+    </details>
     {% endif %}
   </section>
   <section class="settings-section">

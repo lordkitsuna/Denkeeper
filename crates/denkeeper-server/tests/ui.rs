@@ -3792,6 +3792,74 @@ async fn system_and_calendar_pages(pool: PgPool) {
         "{}",
         page.body
     );
+    // Every library's issues, each hidden on its own (D190).
+    assert!(
+        page.body
+            .contains("https://wiki.servarr.com/radarr/system#no-download-client-is-available"),
+        "the movies' report too"
+    );
+    let message = "No download client is available";
+    let hidden = signed_in(
+        &app,
+        "POST",
+        "/system/health/dismiss",
+        &cookie,
+        Some(&format!(
+            "library=series&source=DownloadClientCheck&message={}&for=forever",
+            message.replace(' ', "+")
+        )),
+    )
+    .await;
+    assert_eq!(
+        hidden.location.as_deref(),
+        Some("/system/status"),
+        "{}",
+        hidden.body
+    );
+    let page = signed_in(&app, "GET", "/system/status", &cookie, None).await;
+    assert!(
+        page.body.contains("Hidden issues (1)")
+            && page.body.contains("Dismissed")
+            && !page
+                .body
+                .contains("https://wiki.servarr.com/sonarr/system#no-download-client-is-available")
+            && page
+                .body
+                .contains("https://wiki.servarr.com/radarr/system#no-download-client-is-available"),
+        "{}",
+        page.body
+    );
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/system/health/dismiss",
+        &cookie,
+        Some("library=books&source=X&message=y&for=forever"),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let id = denkeeper_db::health_dismissals::health_dismissals(&pool)
+        .await
+        .unwrap()[0]
+        .id;
+    let restored = signed_in(
+        &app,
+        "POST",
+        &format!("/system/health/{id}/restore"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(restored.location.as_deref(), Some("/system/status"));
+    let page = signed_in(&app, "GET", "/system/status", &cookie, None).await;
+    assert!(
+        !page.body.contains("Hidden issues")
+            && page
+                .body
+                .contains("https://wiki.servarr.com/sonarr/system#no-download-client-is-available"),
+        "{}",
+        page.body
+    );
 
     let page = signed_in(&app, "GET", "/system/tasks", &cookie, None).await;
     assert!(

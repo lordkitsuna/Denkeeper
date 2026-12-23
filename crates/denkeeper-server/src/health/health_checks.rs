@@ -775,6 +775,38 @@ pub async fn health_report(
     Ok(issues)
 }
 
+/// `library`'s name in [`denkeeper_db::health_dismissals`].
+#[must_use]
+pub fn library_key(library: Library) -> &'static str {
+    match library {
+        Library::Series => "series",
+        Library::Movies => "movies",
+        Library::Music => "music",
+    }
+}
+
+/// [`health_report`] without the issues the user dismissed or snoozed
+/// (D190): what the APIs and pages show.
+pub async fn visible_health(
+    pool: &PgPool,
+    api_key_length: usize,
+    library: Library,
+) -> Result<Vec<HealthIssue>, denkeeper_db::sqlx::Error> {
+    let issues = health_report(pool, api_key_length, library).await?;
+    let dismissed = denkeeper_db::health_dismissals::health_dismissals(pool).await?;
+    let key = library_key(library);
+    Ok(issues
+        .into_iter()
+        .filter(|issue| {
+            !dismissed.iter().any(|dismissal| {
+                dismissal.library == key
+                    && dismissal.source == issue.source
+                    && dismissal.message == issue.message
+            })
+        })
+        .collect())
+}
+
 /// Two libraries' issues as one list, for the announcements (which are
 /// kept per source): a source failing in both is one issue, its messages
 /// joined by ` | ` when they differ, an error if either is.

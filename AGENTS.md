@@ -355,8 +355,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `dry_run_page.rs` (System > Dry Run and Settings > General's switch;
     D178),
     `field_form.rs` (controls from API field lists and reading them back,
-    shared by provider and condition forms), `system_pages.rs` (status,
-    tasks, log files), `calendar_page.rs` (the calendar's views; D117; movies, D175; albums, D177), `events_page.rs` (System > Events; D124),
+    shared by provider and condition forms), `system_pages.rs` (status
+    with every library's health and hiding issues, D190; tasks, log files), `calendar_page.rs` (the calendar's views; D117; movies, D175; albums, D177), `events_page.rs` (System > Events; D124),
     `tag_settings_page.rs` (Settings > Tags; D121), `auto_tag_pages.rs`
     (its Auto Tagging rules and their form; D123; the movies', D174;
     the music's, D177), `backup_page.rs` (System > Backup; D60),
@@ -790,6 +790,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     the sync keeps: items, statuses, the clean library settings (D47); `src/connections/`: connection rows (one copy per library, linked;
     D131), the notification outbox, notice data and announced health issues (D37); `src/metadata/`: metadata
     consumer rows, per library (D70, D148); `src/log_events.rs`: the database log (D124);
+    `src/health_dismissals.rs`: health issues hidden (D190);
     `src/save_provider_error.rs`.
   - `lib.rs` and `commands/mod.rs` only declare modules and re-export (STYLE.md).
   - `migrations/`: embedded SQL migrations.

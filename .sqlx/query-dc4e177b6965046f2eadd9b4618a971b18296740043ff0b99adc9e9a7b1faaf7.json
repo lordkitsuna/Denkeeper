@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM health_dismissals WHERE until <= now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "dc4e177b6965046f2eadd9b4618a971b18296740043ff0b99adc9e9a7b1faaf7"
+}

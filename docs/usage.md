@@ -109,6 +109,13 @@ System > Dry Run says which applies:
 - **System:** status and health, scheduled tasks, backups, events, dry
   run's plans, log files.
 
+## Health issues
+
+System > Status lists every library's health issues. Hide one with
+Snooze a day, Snooze a week or Dismiss: it leaves the page, the APIs'
+health lists and the connections' health notices until it is restored
+from Hidden issues below, the snooze runs out, or its message changes.
+
 ## Custom filters
 
 The Series and Movies lists' Filter menus end in Custom Filters…,
