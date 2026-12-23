@@ -49,6 +49,7 @@ pub enum MovieSearchError {
 }
 
 /// A movie with what deciding on its releases reads.
+#[derive(Clone)]
 pub struct LoadedMovie {
     pub row: MovieRow,
     pub judge: MovieJudge,
@@ -186,6 +187,19 @@ pub async fn load_movie_version(
         &MovieShared::load(pool).await?,
     )
     .await
+}
+
+/// [`load_movie_version`] for a version already read, with the shared
+/// parts already loaded.
+///
+/// # Errors
+/// The database's; `RowNotFound` for a version without its profile.
+pub async fn load_version_in(
+    pool: &PgPool,
+    version: movies::MovieVersionRow,
+    shared: &MovieShared,
+) -> Result<Option<LoadedMovie>, sqlx::Error> {
+    load_judge_in(pool, version.movie_id, Some(version), shared).await
 }
 
 async fn load_judge_in(
@@ -610,7 +624,7 @@ pub async fn search_movie(
 pub struct MovieBulk {
     pub shared: MovieShared,
     identities: Vec<MovieIdentity>,
-    settings: MovieDecisionSettings,
+    pub(crate) settings: MovieDecisionSettings,
 }
 
 impl MovieBulk {

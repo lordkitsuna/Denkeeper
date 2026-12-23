@@ -6083,8 +6083,8 @@ duplicated queries for the version files.
   queue. Its file goes to the recycle bin first: left behind, a file
   named for a version that no longer exists could be taken as the main
   one. The blocklist is shared: a bad release is
-  bad for every version. Held releases stay the main version's until
-  20d searches versions on their own.
+  bad for every version. Held releases stay the main version's (see
+  automatic searches below).
 - **Importing for a version** (20c1): a download linked to a version
   is judged by the version's judge and placed as the main file would
   be, its name ending with the version's, recording a
@@ -6100,8 +6100,22 @@ duplicated queries for the version files.
   file as the main file would be named, with the version's ending,
   while the Radarr API's rename previews stay the main file's. A failed
   grab of a version is blocklisted for the movie, its history linked
-  to the version, and no main search follows (the version's own
-  search comes with 20d).
+  to the version, and the version's own search follows
+  (`MovieVersionsSearch`), never the main one's.
+- **Automatic searches** (20d): a movie's search (`MoviesSearch`, the
+  missing and cutoff unmet searches) and the RSS sync judge the
+  releases they found again for each monitored version of the movie,
+  by its judge, and grab the best approved one for it: one indexer
+  search per movie, not one per version. A release grabbed in the same
+  run, for the movie or another version, isn't grabbed again. The
+  missing and cutoff unmet searches also take a monitored movie whose
+  main file is fine but a monitored version is missing or below its
+  cutoff, searching it for its versions only. `MovieVersionsSearch`
+  (Denkeeper's own command, `versionIds`) searches versions on their
+  own: the version page's Search button, a failed version download's
+  redownload. Releases a delay holds back are not kept as pending for
+  a version: Radarr's pending table is per movie, and the next search
+  or sync judges them again, which a delay then lets through.
 - **Searching for a version** runs in the UI's handler (the API has no
   versions), with the API's release cache shared through the UI's API
   client so the grab finds what the search found.

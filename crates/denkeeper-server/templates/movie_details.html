@@ -111,7 +111,8 @@
           <td>{% if let Some((file_path, file_quality, file_size)) = version.file %}<span class="episode-state downloaded">{{ file_quality }}</span> <span class="release-title">{{ file_path }}</span> <span class="muted nowrap">{{ file_size }}</span>
             <form class="inline" action="{{ here }}/versions/{{ version.id }}/file/delete" method="post"><button class="icon-button" type="submit" title="Delete file" aria-label="Delete {{ file_path }}">&#10005;</button></form>{% else %}<span class="episode-state missing">Missing</span>{% endif %}</td>
           <td class="narrow nowrap">
-            <a class="tool-button" href="{{ here }}/versions/{{ version.id }}/search">Search</a>
+            <form class="inline" action="{{ here }}/versions/{{ version.id }}/search" method="post"><button class="tool-button" type="submit">Search</button></form>
+            <a class="tool-button" href="{{ here }}/versions/{{ version.id }}/search">Interactive</a>
             <details class="row-menu">
               <summary class="tool-button">Edit</summary>
               <div class="popover">

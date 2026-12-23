@@ -3955,6 +3955,17 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(searches().await, searches_before, "not the main's search");
+    let version_search: serde_json::Value = sqlx::query_scalar(
+        "SELECT body FROM commands WHERE name = 'MovieVersionsSearch' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        version_search["versionIds"],
+        json!([version]),
+        "its own search"
+    );
     assert!(
         denkeeper_db::movies::movie_version_history(&pool, version)
             .await
@@ -6952,6 +6963,67 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
     );
 
     // MissingMoviesSearch: monitored movies without a file, not queued.
+    let message = denkeeper_server::movie_search::movie_search_commands::missing_movies_search(
+        &pool,
+        &command("MissingMoviesSearch", json!({})),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        message.starts_with("Completed search for 1 movies."),
+        "{message}"
+    );
+
+    // D186 (20d): a version's own search grabs for it, its history
+    // linked; the missing search takes a movie wanted for a version.
+    let any_profile: i32 =
+        sqlx::query_scalar("SELECT id FROM movie_quality_profiles ORDER BY id LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let movie = i32::try_from(movie_id).unwrap();
+    let version = denkeeper_db::movies::add_movie_version(&pool, movie, "Cut", any_profile, true)
+        .await
+        .unwrap();
+    let grabs_of_version = || {
+        let pool = pool.clone();
+        async move {
+            denkeeper_db::movies::movie_version_history(&pool, version)
+                .await
+                .unwrap()
+                .iter()
+                .filter(|row| row.event_type == "grabbed")
+                .count()
+        }
+    };
+    let main_grabs = || {
+        let pool = pool.clone();
+        async move {
+            denkeeper_db::movies::movie_history_of(&pool, movie, Some("grabbed"))
+                .await
+                .unwrap()
+                .len()
+        }
+    };
+    let main_before = main_grabs().await;
+    let message = denkeeper_server::movie_search::movie_version_search::movie_versions_search(
+        &pool,
+        &command("MovieVersionsSearch", json!({"versionIds": [version]})),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        message,
+        "Completed search for 1 versions. 1 reports downloaded."
+    );
+    assert_eq!(grabs_of_version().await, 1);
+    assert_eq!(
+        main_grabs().await,
+        main_before,
+        "the main's history unchanged"
+    );
     let message = denkeeper_server::movie_search::movie_search_commands::missing_movies_search(
         &pool,
         &command("MissingMoviesSearch", json!({})),

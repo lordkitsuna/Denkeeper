@@ -140,6 +140,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `DownloadedMoviesScan` (D151), `DownloadedAlbumsScan` and `RescanFolders` (D177),
     `RenameMovie` (D143), `RenameArtist`, `RetagFiles` and `RetagArtist` (D177), `RescanMovie`
     (D144), `MoveMovie` (D145), `MoveArtist` (D177), `RefreshCollections` (D157),
+    `MovieVersionsSearch` (D186),
     `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
     `ClearLog`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
@@ -228,7 +229,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     movie's blocklist and history, D136), `movie_process.rs` (Radarr's
     `ProcessDecisions`, pending releases; D137), `movie_search_commands.rs`
     (`MoviesSearch`, D139; `MissingMoviesSearch`, D140;
-    `CutoffUnmetMoviesSearch`, D141), `movie_rss_sync.rs`
+    `CutoffUnmetMoviesSearch`, D141), `movie_version_search.rs`
+    (extra versions judged on a movie's search and RSS results,
+    `MovieVersionsSearch`; D186), `movie_rss_sync.rs`
     (RSS sync for movies; D140).
   - `src/downloads/`: `monitor.rs` (the `RefreshMonitoredDownloads` poll),
     `movie_poll.rs` (a movie client's poll; D138; its imports, D142),

@@ -10,3 +10,4 @@ pub mod movie_release_search;
 pub mod movie_rss_sync;
 pub mod movie_search_commands;
 pub mod movie_specs;
+pub mod movie_version_search;

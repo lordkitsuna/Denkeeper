@@ -152,9 +152,8 @@ pub async fn mark_movie_failed(
         .first()
         .map(|(_, version)| *version);
     // Radarr's `RedownloadFailedDownloadService`; a version's search is
-    // its own (D186, 20d), never the main one's.
-    let redownload = version.is_none()
-        && !failed.skip_redownload
+    // its own (D186), never the main one's.
+    let redownload = !failed.skip_redownload
         && settings.auto_redownload_failed
         && (!interactive || settings.auto_redownload_failed_from_interactive_search)
         && failed.event.movie_id != 0;
@@ -169,9 +168,16 @@ pub async fn mark_movie_failed(
         downloads::set_tracked_state(&mut *transaction, id, "failed").await?;
     }
     if redownload {
+        let (name, body) = match version {
+            None => (
+                "MoviesSearch",
+                json!({ "movieIds": [failed.event.movie_id] }),
+            ),
+            Some(version) => ("MovieVersionsSearch", json!({ "versionIds": [version] })),
+        };
         let command = NewCommand {
-            name: "MoviesSearch".to_owned(),
-            body: json!({ "movieIds": [failed.event.movie_id] }),
+            name: name.to_owned(),
+            body,
             priority: Priority::Normal,
             trigger: Trigger::Unspecified,
             flags: CommandFlags::default(),

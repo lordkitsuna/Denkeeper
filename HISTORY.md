@@ -3366,3 +3366,10 @@ D180. The findings D179 left, fixed one commit each.
 - `movie_rename::rename_movie_files` renames version files (`versioned_path`, unit tested) with linked `movieFileRenamed` history; previews stay the main file's.
 - `movie_failed::mark_movie_failed` links a version's failure and doesn't queue the main search.
 - `finished_movie_downloads_are_imported` checks a found version file, the rename, a settled scan and a failed version grab.
+
+## 2026-12-23: Movie versions searched automatically (20d)
+
+- `movie_search/movie_version_search.rs`: `process_versions` judges a movie's search or RSS decisions again per monitored version and grabs the best for it, skipping guids already grabbed in the run (`MovieProcessed.grabbed_guids`); `movies_with_wanted_versions` for the missing and cutoff unmet searches; `MovieVersionsSearch` (`versionIds`).
+- `MoviesSearch`, `MissingMoviesSearch`, `CutoffUnmetMoviesSearch` and the movie RSS sync process versions after the movie; movies wanted only for a version are searched for their versions alone.
+- A failed version download queues `MovieVersionsSearch`; the version's row on the movie page has an automatic Search beside Interactive.
+- Tests: the movie search test runs a version's search (linked grab, main history unchanged); the import test checks the failed version's redownload; the UI test the Search button.

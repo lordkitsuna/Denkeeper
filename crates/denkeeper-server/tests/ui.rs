@@ -125,6 +125,7 @@ fn app_with_all(
         "RefreshMovie",
         "RescanMovie",
         "MoviesSearch",
+        "MovieVersionsSearch",
         "MissingMoviesSearch",
         "CutoffUnmetMoviesSearch",
         "RenameMovie",
@@ -6029,6 +6030,36 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     .await;
     assert_eq!(stale.status, StatusCode::BAD_REQUEST);
     assert!(stale.body.contains("try searching again"), "{}", stale.body);
+    let automatic = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/versions/{version}/search"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        automatic.location.as_deref(),
+        Some(format!("/movies/{slug}?notice=MoviesSearch").as_str()),
+        "{}",
+        automatic.body
+    );
+    let queued: serde_json::Value = sqlx::query_scalar(
+        "SELECT body FROM commands WHERE name = 'MovieVersionsSearch' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(queued["versionIds"], serde_json::json!([version]));
+    let unknown = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/versions/{}/search", version + 1),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
     let missing = signed_in(
         &app,
         "GET",

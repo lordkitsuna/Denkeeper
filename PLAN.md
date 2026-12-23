@@ -1313,5 +1313,6 @@ its own commit:
 - 20c2: a version's files found by scans, renamed with the movie's;
   failed downloads of a version recorded as its own.
 - 20d: automatic searches, missing and cutoff searches and RSS sync
-  judging each monitored version.
+  judging each monitored version; `MovieVersionsSearch` for a
+  version's own search and its failed downloads.
 - 20e: series versions, the same steps for episodes.

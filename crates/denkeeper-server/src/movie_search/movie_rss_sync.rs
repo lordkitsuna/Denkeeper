@@ -153,8 +153,30 @@ pub async fn movie_rss_sync(pool: &PgPool) -> Result<MovieRssSynced, sqlx::Error
     releases.extend(pending_sources(pool).await?);
     let found = releases.len();
     let (decisions, judges) = rss_decisions(pool, releases).await?;
-    let processed =
+    let for_versions = decisions.clone();
+    let mut processed =
         process_movie_decisions(pool, decisions, &judges, ReleaseSource::Rss, None).await?;
+    // The same releases for the movies' monitored versions (D186).
+    let context = MovieContext {
+        mode: Mode::Rss,
+        searched_movie: None,
+        pushed: false,
+        settings: movie_decision_settings(pool).await?,
+        now: Utc::now(),
+    };
+    let shared = crate::movie_search::movie_release_search::MovieShared::load(pool).await?;
+    let mut grabbed_guids = std::mem::take(&mut processed.grabbed_guids);
+    processed.grabbed += crate::movie_search::movie_version_search::process_versions(
+        pool,
+        &for_versions,
+        &context,
+        &shared,
+        &mut grabbed_guids,
+        ReleaseSource::Rss,
+        None,
+    )
+    .await?;
+    processed.grabbed_guids = grabbed_guids;
     tracing::info!(
         found,
         grabbed = processed.grabbed,

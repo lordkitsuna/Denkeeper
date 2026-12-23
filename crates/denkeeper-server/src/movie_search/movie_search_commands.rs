@@ -2,6 +2,8 @@
 //! the missing movies' D140, the cutoff unmet ones' D141):
 //! search each movie's indexers, judge, and process the decisions.
 
+use std::collections::HashSet;
+
 use chrono::{DateTime, Utc};
 use denkeeper_db::commands::{Command, CommandError, HandlerResult, Trigger};
 use denkeeper_db::downloads;
@@ -15,6 +17,9 @@ use crate::movie_search::movie_decision::stored_quality;
 use crate::movie_search::movie_process::process_movie_decisions;
 use crate::movie_search::movie_release_search::{
     MovieBulk, load_movie_in, movie_facts, movie_profile, search_movie_in,
+};
+use crate::movie_search::movie_version_search::{
+    movies_with_wanted_versions, process_versions, search_context,
 };
 use crate::search::grab::ReleaseSource;
 use crate::search::release_specs::Mode;
@@ -50,7 +55,7 @@ pub async fn movies_search(pool: &PgPool, command: &Command) -> HandlerResult {
         .filter(|row| user_invoked || (row.monitored && movie_facts(row).is_available(0, now)))
         .collect();
     let searched = movies.len();
-    let grabbed = search_movies(pool, movies, user_invoked).await?;
+    let grabbed = search_movies(pool, movies, user_invoked, &HashSet::new()).await?;
     Ok(Some(format!(
         "Completed search for {searched} movies. {grabbed} reports downloaded."
     )))
@@ -80,9 +85,16 @@ pub async fn missing_movies_search(pool: &PgPool, command: &Command) -> HandlerR
         .into_iter()
         .filter(|row| !queued.contains(&row.id))
         .collect();
+    let versions_only = with_wanted_versions(pool, &mut movies, false).await?;
     movies.sort_by_key(|row| row.id);
     let searched = movies.len();
-    let grabbed = search_movies(pool, movies, command.trigger == Trigger::Manual).await?;
+    let grabbed = search_movies(
+        pool,
+        movies,
+        command.trigger == Trigger::Manual,
+        &versions_only,
+    )
+    .await?;
     Ok(Some(format!(
         "Completed search for {searched} movies. {grabbed} reports downloaded."
     )))
@@ -102,9 +114,16 @@ pub async fn cutoff_unmet_movies_search(pool: &PgPool, command: &Command) -> Han
         .into_iter()
         .filter(|row| !queued.contains(&row.id))
         .collect();
+    let versions_only = with_wanted_versions(pool, &mut movies, true).await?;
     movies.sort_by_key(|row| row.id);
     let searched = movies.len();
-    let grabbed = search_movies(pool, movies, command.trigger == Trigger::Manual).await?;
+    let grabbed = search_movies(
+        pool,
+        movies,
+        command.trigger == Trigger::Manual,
+        &versions_only,
+    )
+    .await?;
     Ok(Some(format!(
         "Completed search for {searched} movies. {grabbed} reports downloaded."
     )))
@@ -167,13 +186,42 @@ pub(crate) async fn movies_below_cutoff(
         .collect())
 }
 
+/// Adds to `movies` those wanted only for their extra versions (D186):
+/// missing ones, or with `cutoff` below their cutoff. Returns their ids,
+/// whose main version the search then leaves alone.
+async fn with_wanted_versions(
+    pool: &PgPool,
+    movies: &mut Vec<MovieRow>,
+    cutoff: bool,
+) -> Result<HashSet<i32>, CommandError> {
+    let wanted = movies_with_wanted_versions(pool, cutoff)
+        .await
+        .map_err(database)?;
+    let extra: Vec<i32> = wanted
+        .into_iter()
+        .filter(|id| !movies.iter().any(|row| row.id == *id))
+        .collect();
+    if extra.is_empty() {
+        return Ok(HashSet::new());
+    }
+    movies.extend(
+        movies::movies_by_ids(pool, &extra)
+            .await
+            .map_err(database)?,
+    );
+    Ok(extra.into_iter().collect())
+}
+
 /// Radarr's `SearchForBulkMovies`: each movie in turn, least recently
 /// searched first (a stable sort: ties keep the caller's order); a failed
-/// search is logged and skipped. The grabs.
+/// search is logged and skipped. The same releases are then judged for
+/// each monitored extra version (D186); `versions_only` names movies
+/// searched for their versions alone. The grabs.
 async fn search_movies(
     pool: &PgPool,
     mut movies: Vec<MovieRow>,
     user_invoked: bool,
+    versions_only: &HashSet<i32>,
 ) -> Result<usize, CommandError> {
     movies.sort_by_key(|row| row.last_search_time.unwrap_or(DateTime::<Utc>::MIN_UTC));
     let source = if user_invoked {
@@ -190,7 +238,7 @@ async fn search_movies(
     // all the movies, not per movie.
     let bulk = MovieBulk::load(pool).await.map_err(database)?;
     for row in movies {
-        let title = row.title;
+        let (movie_id, title) = (row.id, row.title);
         let Some(movie) = load_movie_in(pool, row.id, &bulk.shared)
             .await
             .map_err(database)?
@@ -204,10 +252,32 @@ async fn search_movies(
                 continue;
             }
         };
-        let processed = process_movie_decisions(pool, decisions, &judges, source, None)
-            .await
-            .map_err(database)?;
-        grabbed += processed.grabbed;
+        // The searched movie's releases, for its versions.
+        let for_versions: Vec<_> = decisions
+            .iter()
+            .filter(|decision| decision.movie_id == Some(movie_id))
+            .cloned()
+            .collect();
+        let mut grabbed_guids = HashSet::new();
+        if !versions_only.contains(&movie_id) {
+            let processed = process_movie_decisions(pool, decisions, &judges, source, None)
+                .await
+                .map_err(database)?;
+            grabbed += processed.grabbed;
+            grabbed_guids = processed.grabbed_guids;
+        }
+        let context = search_context(movie_id, mode, &bulk);
+        grabbed += process_versions(
+            pool,
+            &for_versions,
+            &context,
+            &bulk.shared,
+            &mut grabbed_guids,
+            source,
+            None,
+        )
+        .await
+        .map_err(database)?;
     }
     Ok(grabbed)
 }

@@ -3,13 +3,15 @@
 //! Radarr API shows only the main version, so these read and write the
 //! database directly.
 
+use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use denkeeper_db::movies::{self, MovieVersionFile, MovieVersionRow, SaveMovieVersionError};
 
 use crate::api::api_error::ApiError;
+use crate::client_info::ClientInfo;
 use crate::ui::delay_profile_pages::{field, posted};
 use crate::ui::movie_pages::movie_by_slug;
 use crate::ui::page_frame;
@@ -221,6 +223,33 @@ pub async fn delete_file(
     match delete_version_file(&ui, id, version).await {
         Ok(()) => back(&ui, &slug, "fileDeleted"),
         Err(response) => response,
+    }
+}
+
+/// `POST /movies/{slug}/versions/{id}/search`: the version's automatic
+/// search (`MovieVersionsSearch`).
+pub async fn search(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path((slug, version)): Path<(String, i32)>,
+) -> Response {
+    let id = match movie_id(&ui, &slug).await {
+        Ok(id) => id,
+        Err(response) => return response,
+    };
+    match movies::movie_version(&ui.pool, id, version).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    }
+    let body = serde_json::json!({"name": "MovieVersionsSearch", "versionIds": [version]});
+    match ui
+        .api()
+        .send(Method::POST, "/api/v3/command", Some(&body), Some(&client))
+        .await
+    {
+        Ok(_) => back(&ui, &slug, "MoviesSearch"),
+        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
     }
 }
 

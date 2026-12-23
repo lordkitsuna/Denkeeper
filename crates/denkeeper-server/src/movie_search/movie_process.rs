@@ -30,6 +30,9 @@ use crate::search::release_specs::Mode;
 pub struct MovieProcessed {
     /// Movies grabbed.
     pub grabbed_movies: HashSet<i32>,
+    /// The releases grabbed (guids), which a movie's versions then leave
+    /// alone (D186).
+    pub grabbed_guids: HashSet<String>,
     pub grabbed: usize,
     /// Approved but not grabbed: a client failed or the release was gone.
     pub failed: usize,
@@ -128,6 +131,9 @@ pub async fn process_movie_decisions(
             Ok(_) => {
                 processed.grabbed += 1;
                 processed.grabbed_movies.insert(movie_id);
+                processed
+                    .grabbed_guids
+                    .insert(request.decision.release.guid.clone());
                 if let Some(quality) = quality {
                     drop_grabbed(pool, judge, &quality).await?;
                 }
