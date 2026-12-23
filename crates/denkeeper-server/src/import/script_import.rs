@@ -108,7 +108,13 @@ pub fn run(
     environment: &[(String, String)],
 ) -> Result<ScriptOutput, String> {
     tracing::debug!(script = %script.display(), "executing import script");
-    let ran = Command::new(script)
+    let mut command = Command::new(script);
+    for (name, _) in std::env::vars_os() {
+        if kept_from_scripts(&name) {
+            command.env_remove(name);
+        }
+    }
+    let ran = command
         .arg(source)
         .arg(destination)
         .envs(environment.iter().map(|(name, value)| (name, value)))
@@ -126,9 +132,38 @@ pub fn run(
     read_output(stdout.lines().chain(stderr.lines()))
 }
 
+/// Whether the variable `name` of Denkeeper's own environment is kept
+/// from an import script (D182): its settings (`DENKEEPER_*`, and the
+/// names from before the rename) hold the database's connection string
+/// and the API keys, and PostgreSQL's `PG*` variables may hold a
+/// password. A script gets the rest, as upstream's do.
+fn kept_from_scripts(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    name.starts_with("DENKEEPER_")
+        || name.starts_with("SONARR_RS_")
+        || name.starts_with("PG")
+        || name == "DATABASE_URL"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn denkeepers_settings_are_kept_from_scripts() {
+        for name in [
+            "DENKEEPER_DATABASE_URL",
+            "DENKEEPER_API_KEY",
+            "SONARR_RS_TMDB_API_KEY",
+            "PGPASSWORD",
+            "DATABASE_URL",
+        ] {
+            assert!(kept_from_scripts(name.as_ref()), "{name}");
+        }
+        for name in ["PATH", "HOME", "LANG", "Sonarr_EventType"] {
+            assert!(!kept_from_scripts(name.as_ref()), "{name}");
+        }
+    }
 
     #[test]
     fn output_lines_set_the_decision_and_files() {

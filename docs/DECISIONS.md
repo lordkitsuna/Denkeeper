@@ -5855,3 +5855,10 @@ performance. What it found and what changed:
   the page's Restore of a listed backup staged it: without Landlock it
   would put the config file back and stage the dump. It answers with
   the dry run message now, as the others.
+- **An import script doesn't get Denkeeper's settings.** The script ran
+  with Denkeeper's whole environment, which the install guide fills with
+  the database's connection string and the API keys; anything the script
+  ran got them too. The `DENKEEPER_*` variables, the names from before
+  the rename, `DATABASE_URL` and PostgreSQL's `PG*` variables are
+  removed from its environment; it gets the rest and the `Sonarr_*`
+  variables, as upstream's.
