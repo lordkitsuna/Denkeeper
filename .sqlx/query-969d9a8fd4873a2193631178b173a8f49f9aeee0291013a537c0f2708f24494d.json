@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE episodes e\n        SET monitored = NOT (oe.episode_number = 0 AND oe.season_number <> 1)\n                        AND COALESCE(os.monitored, true)\n        FROM orderings o\n        JOIN ordering_entries oe ON oe.ordering_id = o.id\n        LEFT JOIN ordering_seasons os\n            ON os.ordering_id = o.id AND os.season_number = oe.season_number\n        WHERE o.series_id = $1 AND o.is_display\n          AND oe.episode_id = e.id AND e.id = ANY($2)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "969d9a8fd4873a2193631178b173a8f49f9aeee0291013a537c0f2708f24494d"
+}

@@ -773,6 +773,11 @@ async fn library_with_show(pool: &PgPool) -> Library {
     denkeeper_metadata::refresh_series(pool, &tmdb_client(&fake), series)
         .await
         .unwrap();
+    // A refresh leaves new specials unmonitored, as upstream (D182); the
+    // tests here read the show with its special monitored.
+    library::set_season_monitored(&mut connection, series, 0, true)
+        .await
+        .unwrap();
     let first = library::episodes_by_external_id(&mut connection, series, "tmdb")
         .await
         .unwrap()["1101"];

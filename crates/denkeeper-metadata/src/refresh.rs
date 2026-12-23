@@ -122,6 +122,12 @@ async fn write(
     }
     write_external_ids(connection, series_id, details, &mut report).await?;
 
+    // New seasons and episodes are monitored by the series' choice
+    // (upstream's `UpdateSeasons` and `GetMonitoredStatus`), unless its add
+    // choices are pending, which set them all below.
+    let new_items = library::new_items_monitored(connection, series_id).await?;
+    let mut added = Vec::new();
+
     // Episodes, matched on TMDB's episode id.
     let known = library::episodes_by_external_id(connection, series_id, "tmdb").await?;
     let is_ended = metadata.status == Some(SeriesStatus::Ended);
@@ -146,6 +152,7 @@ async fn write(
                     )
                     .await?;
                     report.episodes_added += 1;
+                    added.push(id);
                     id
                 }
             };
@@ -216,7 +223,7 @@ async fn write(
                 .collect(),
         });
     }
-    library::sync_ordering_seasons(connection, official, &seasons).await?;
+    library::sync_ordering_seasons(connection, official, &seasons, new_items).await?;
 
     for group in &fetched.groups {
         let ordering_id = library::upsert_ordering(
@@ -233,7 +240,7 @@ async fn write(
         current.insert(ordering_id);
         let (entries, seasons) = group_entries(ordering_id, group, &ours);
         library::replace_entries(connection, ordering_id, &entries).await?;
-        library::sync_ordering_seasons(connection, ordering_id, &seasons).await?;
+        library::sync_ordering_seasons(connection, ordering_id, &seasons, new_items).await?;
     }
 
     let mut has_display = false;
@@ -248,6 +255,9 @@ async fn write(
         library::set_display_ordering(connection, series_id, official).await?;
     }
     report.orderings = current.len();
+    if new_items.is_some() {
+        library::monitor_added_episodes(connection, series_id, &added).await?;
+    }
 
     // A new series: the user's choices now that its episodes exist (D18).
     let today = chrono::Utc::now().date_naive();

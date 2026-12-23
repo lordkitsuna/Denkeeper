@@ -5869,3 +5869,13 @@ performance. What it found and what changed:
   and grabbed the aired episodes its monitoring had left out, and never
   the ones it monitored; an API client's search without the field did
   the same. Absent means monitored now.
+- **A refresh monitors what it adds as the series says.** New seasons
+  and episodes came in monitored whatever the series' "monitor new
+  items" and the season's flag, so an unmonitored specials season or old
+  season gained monitored episodes, and a series set to monitor nothing
+  new got whole seasons to search. A refresh now follows upstream's
+  `UpdateSeasons` (a new season is monitored when new items are, season
+  0 never) and `GetMonitoredStatus` (a new episode as its season of the
+  display ordering, an episode 0 outside season 1 never). Seasons and
+  episodes already there keep their flags, and a series whose add
+  choices are still pending gets them from the add, as before.

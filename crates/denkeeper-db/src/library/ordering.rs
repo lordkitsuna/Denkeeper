@@ -224,11 +224,15 @@ pub async fn replace_entries(
 }
 
 /// Makes the ordering's seasons exactly `seasons`, keeping the user's
-/// `monitored` choice on seasons that stay.
+/// `monitored` choice on seasons that stay. A new season is monitored
+/// by `new_seasons` (upstream's `UpdateSeasons`: the series' "monitor new
+/// items", season 0 never), or monitored when `None` (a series whose add
+/// choices are still to be applied, which set every season).
 pub async fn sync_ordering_seasons(
     connection: &mut PgConnection,
     ordering_id: i32,
     seasons: &[OrderingSeason],
+    new_seasons: Option<bool>,
 ) -> Result<(), sqlx::Error> {
     let mut numbers = Vec::with_capacity(seasons.len());
     let mut titles = Vec::with_capacity(seasons.len());
@@ -247,8 +251,9 @@ pub async fn sync_ordering_seasons(
     .await?;
     sqlx::query!(
         r#"
-        INSERT INTO ordering_seasons (ordering_id, season_number, title, images)
-        SELECT $1, s.season_number, s.title, s.images
+        INSERT INTO ordering_seasons (ordering_id, season_number, title, images, monitored)
+        SELECT $1, s.season_number, s.title, s.images,
+               CASE WHEN $5::bool IS NULL THEN true ELSE $5 AND s.season_number <> 0 END
         FROM unnest($2::int4[], $3::text[], $4::jsonb[]) AS s(season_number, title, images)
         ON CONFLICT (ordering_id, season_number)
             DO UPDATE SET title = EXCLUDED.title, images = EXCLUDED.images
@@ -257,6 +262,7 @@ pub async fn sync_ordering_seasons(
         &numbers,
         &titles as &[Option<String>],
         &images,
+        new_seasons,
     )
     .execute(connection)
     .await?;

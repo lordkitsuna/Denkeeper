@@ -88,6 +88,55 @@ pub async fn set_episodes_monitored(
     Ok(updated.rows_affected())
 }
 
+/// How a refresh monitors the seasons it adds: `None` while the series'
+/// add choices are pending (they set every season and episode once the
+/// episodes exist), else whether the series monitors new items.
+pub async fn new_items_monitored(
+    connection: &mut PgConnection,
+    series_id: i32,
+) -> Result<Option<bool>, sqlx::Error> {
+    let row = sqlx::query!(
+        "SELECT pending_add IS NOT NULL AS \"pending!\", monitor_new_items FROM series WHERE id = $1",
+        series_id
+    )
+    .fetch_optional(connection)
+    .await?;
+    Ok(row
+        .filter(|row| !row.pending)
+        .map(|row| row.monitor_new_items == "all"))
+}
+
+/// Upstream's `GetMonitoredStatus` for episodes a refresh added: monitored
+/// as their season of the display ordering (when it has none, monitored),
+/// and never an episode 0 outside season 1.
+pub async fn monitor_added_episodes(
+    connection: &mut PgConnection,
+    series_id: i32,
+    episode_ids: &[i32],
+) -> Result<(), sqlx::Error> {
+    if episode_ids.is_empty() {
+        return Ok(());
+    }
+    sqlx::query!(
+        r#"
+        UPDATE episodes e
+        SET monitored = NOT (oe.episode_number = 0 AND oe.season_number <> 1)
+                        AND COALESCE(os.monitored, true)
+        FROM orderings o
+        JOIN ordering_entries oe ON oe.ordering_id = o.id
+        LEFT JOIN ordering_seasons os
+            ON os.ordering_id = o.id AND os.season_number = oe.season_number
+        WHERE o.series_id = $1 AND o.is_display
+          AND oe.episode_id = e.id AND e.id = ANY($2)
+        "#,
+        series_id,
+        episode_ids,
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 /// The kinds of ordering the series has, each once, in id order.
 pub async fn ordering_kinds(
     connection: &mut PgConnection,

@@ -430,6 +430,114 @@ async fn monitored(pool: &PgPool, series: i32) -> Vec<i32> {
         .unwrap()
 }
 
+/// The display ordering's season flags, by season number.
+async fn season_flags(pool: &PgPool, series: i32) -> Vec<(i32, bool)> {
+    sqlx::query_as(
+        "SELECT s.season_number, s.monitored FROM ordering_seasons s \
+         JOIN orderings o ON o.id = s.ordering_id AND o.is_display \
+         WHERE o.series_id = $1 ORDER BY s.season_number",
+    )
+    .bind(series)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// D182: what a refresh adds is monitored as upstream's `UpdateSeasons`
+/// and `GetMonitoredStatus`: new seasons by "monitor new items" (season 0
+/// never), new episodes by their season (an episode 0 outside season 1
+/// never).
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_refresh_monitors_new_seasons_and_episodes_as_the_series_says(pool: PgPool) {
+    let fake = FakeTmdb::start().await;
+    serve_first_version(&fake);
+    let series = add_series(&pool, "Placeholder", &SHOW.to_string()).await;
+    let tmdb = client(&fake);
+    refresh_series(&pool, &tmdb, series).await.unwrap();
+    assert_eq!(
+        season_flags(&pool, series).await,
+        vec![(0, false), (1, true), (2, true)],
+        "new items: all, but not the specials"
+    );
+    let special = ours(&pool, series, 1000).await;
+    assert!(!monitored(&pool, series).await.contains(&special));
+
+    // The user unmonitors season 1 and new items.
+    let mut connection = pool.acquire().await.unwrap();
+    library::set_season_monitored(&mut connection, series, 1, false)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE series SET monitor_new_items = 'none' WHERE id = $1")
+        .bind(series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // TMDB adds 1x05, a second special and a season 3.
+    let mut later = details(&[("grp-dvd", "DVD Order", 3), ("grp-abs", "Absolute", 2)]);
+    later["seasons"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"season_number": 3, "name": "Season 3"}));
+    fake.serve(&format!("/tv/{SHOW}"), later.clone());
+    fake.serve(
+        &format!("/tv/{SHOW}/season/0"),
+        json!({"season_number": 0, "episodes": [episode(1000, 0, 1, "Special"), episode(1001, 0, 2, "More")]}),
+    );
+    fake.serve(
+        &format!("/tv/{SHOW}/season/1"),
+        json!({"season_number": 1, "episodes": [episode(1101, 1, 1, "One"), episode(1102, 1, 2, "Two"),
+                                                 episode(1103, 1, 3, "Three"), episode(1104, 1, 4, "Four"),
+                                                 episode(1105, 1, 5, "Five")]}),
+    );
+    fake.serve(
+        &format!("/tv/{SHOW}/season/3"),
+        json!({"season_number": 3, "episodes": [episode(1301, 3, 1, "New")]}),
+    );
+    let report = refresh_series(&pool, &tmdb, series).await.unwrap();
+    assert_eq!(report.episodes_added, 3);
+    assert_eq!(
+        season_flags(&pool, series).await,
+        vec![(0, false), (1, false), (2, true), (3, false)],
+        "new items: none"
+    );
+    let now = monitored(&pool, series).await;
+    for tmdb_episode in [1001, 1105, 1301] {
+        let id = ours(&pool, series, tmdb_episode).await;
+        assert!(!now.contains(&id), "{tmdb_episode} follows its season");
+    }
+
+    // With new items monitored again, a season 4 and 2x03 are.
+    sqlx::query("UPDATE series SET monitor_new_items = 'all' WHERE id = $1")
+        .bind(series)
+        .execute(&pool)
+        .await
+        .unwrap();
+    later["seasons"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"season_number": 4, "name": "Season 4"}));
+    fake.serve(&format!("/tv/{SHOW}"), later);
+    fake.serve(
+        &format!("/tv/{SHOW}/season/2"),
+        json!({"season_number": 2, "episodes": [episode(1201, 2, 1, "Five"), episode(1202, 2, 2, "Last"),
+                                                 episode(1203, 2, 3, "Bonus")]}),
+    );
+    fake.serve(
+        &format!("/tv/{SHOW}/season/4"),
+        json!({"season_number": 4, "episodes": [episode(1401, 4, 1, "Newer")]}),
+    );
+    refresh_series(&pool, &tmdb, series).await.unwrap();
+    assert_eq!(
+        season_flags(&pool, series).await,
+        vec![(0, false), (1, false), (2, true), (3, false), (4, true)]
+    );
+    let now = monitored(&pool, series).await;
+    for tmdb_episode in [1203, 1401] {
+        let id = ours(&pool, series, tmdb_episode).await;
+        assert!(now.contains(&id), "{tmdb_episode} follows its season");
+    }
+}
+
 /// D18: the first refresh applies the add choices with the episodes, over the
 /// chosen display ordering, and clears them.
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

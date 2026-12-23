@@ -128,7 +128,7 @@ pub async fn update_scene_numbering(
             images: Vec::new(),
         })
         .collect();
-    library::sync_ordering_seasons(&mut transaction, ordering_id, &seasons).await?;
+    library::sync_ordering_seasons(&mut transaction, ordering_id, &seasons, None).await?;
     library::set_use_scene_numbering(&mut *transaction, series_id, true).await?;
     transaction.commit().await?;
     tracing::debug!(series_id, entries = entries.len(), "XEM mapping updated");

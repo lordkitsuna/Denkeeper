@@ -3302,3 +3302,4 @@ D180. The findings D179 left, fixed one commit each.
 - `backup_page::restore` refuses in dry run mode; `every_page_says_so_and_the_page_lists_the_plans` checks it.
 - `script_import::kept_from_scripts`, removed from the script's environment; `denkeepers_settings_are_kept_from_scripts`.
 - `MissingSearchArguments` defaults `monitored` to true; `a_missing_search_is_of_monitored_episodes_unless_asked`.
+- `library::new_items_monitored`, `sync_ordering_seasons(…, new_seasons)`, `monitor_added_episodes`; `a_refresh_monitors_new_seasons_and_episodes_as_the_series_says`; api_v5's show monitors its special itself.
