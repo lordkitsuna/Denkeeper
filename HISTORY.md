@@ -3561,3 +3561,8 @@ D180. The findings D179 left, fixed one commit each.
 
 - `denkeeper-parser::cue_sheet`: `parse_cue_sheet` (album and track titles and performers, `REM GENRE`/`DATE`/`DISCNUMBER`, each audio track's `INDEX 01` in CD frames, data tracks left out, errors by line), `decode_cue_text` (UTF-8, else Windows-1252).
 - Tests: five unit tests (a sheet, times, broken sheets, a file per track, encodings).
+
+## 2026-12-23: An image cut into FLAC tracks (21e2, D191)
+
+- `music_import::cue_split`: `find_cue_images` (a sheet's FILE by name or stem, two or more tracks, a lossless kind), `split_image` (cut under `.denkeeper-split/`, tagged; nothing left on failure), `TrackWriter` (flacenc a frame at a time). New dependency: `flacenc` 0.5.1.
+- Tests: `an_image_is_cut_losslessly` (16-bit WAV: every sample, the cut points, tags), `a_24_bit_flac_image_is_cut_losslessly`, `images_are_found_by_name_or_stem`, `a_track_past_the_end_fails_cleanly`. The cut files also pass `flac -t`, checked by hand.

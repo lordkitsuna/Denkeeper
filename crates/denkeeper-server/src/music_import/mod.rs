@@ -1,9 +1,10 @@
 //! Importing tracks (19h; D177): reading audio tags, identifying files
 //! as library releases, judging them for import, importing them with their extra files,
-//! deleting track files.
+//! deleting track files; cue sheet images cut into tracks (D191).
 
 pub mod audio_tag;
 pub mod audio_tag_write;
+pub mod cue_split;
 pub mod downloaded_albums_scan;
 pub mod fingerprint;
 pub mod identification;

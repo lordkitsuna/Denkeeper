@@ -6485,3 +6485,20 @@ one commit each, recorded here as they land.
   there is none), in artist folder and track formats; Lidarr's artist
   folder rule (an artist name token) takes it too. Existing folders
   move only through Move or the editor, as for any naming change.
+- **Cutting cue sheet images** (21e2; Lidarr #515, the owner's choice
+  of per-track FLAC). `music_import::cue_split` cuts a single-file
+  album (FLAC, WAV or AIFF, 8 to 24 bits) into one FLAC file a track,
+  losslessly: symphonia decodes, and `flacenc` 0.5 (pure Rust,
+  Apache-2.0, default features off: no threads, no logging) encodes a
+  frame at a time straight to disk, so memory stays one block deep
+  whatever the track's length. The header is written first and
+  rewritten with the totals and MD5 at the end, min and max block size
+  equal, as libFLAC writes it (flacenc's own put the last frame's in,
+  which symphonia then fails to read). A track runs from its INDEX 01
+  to the next one's, so pregaps go with the track before them; audio
+  before the first track (a hidden track) is left out. Each file takes
+  the sheet's title, performers, album, track and disc numbers, date
+  and genre as Vorbis comments. The tracks are cut into
+  `.denkeeper-split/<image>/` beside the image, on the download's disk,
+  and the listings skip that folder. Monkey's Audio, WavPack and TTA
+  images, which symphonia can't decode, and lossy ones are left whole.
