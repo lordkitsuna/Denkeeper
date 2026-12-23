@@ -5922,3 +5922,10 @@ performance. What it found and what changed:
   artist's files to one import, so it could fail before recording
   anything, again each day. Files are ranked by artist first now, then
   quality and size, as Lidarr groups them by artist.
+- **A rescan keeps an album's other files' media info.** When a scan
+  matched new files to an album, the album's files already recorded
+  came back in the match and were recorded again with empty media info
+  (no format, 0 kbps), so their `mediaInfo` went blank and the naming's
+  audio tokens with it, and a rename preview proposed renaming correct
+  files. They keep the media info their rows hold now, which their tags
+  gave, as Lidarr's `ToLocalTrack` reads it from the tags again.

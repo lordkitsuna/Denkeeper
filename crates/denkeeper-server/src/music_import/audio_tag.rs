@@ -53,6 +53,25 @@ impl MediaInfo {
         }
         model
     }
+
+    /// [`MediaInfo::to_json`]'s model read back, as a track file's row
+    /// keeps it; what's missing is empty.
+    #[must_use]
+    pub fn from_json(model: &serde_json::Value) -> Self {
+        let number = |key: &str| {
+            model[key]
+                .as_i64()
+                .and_then(|number| i32::try_from(number).ok())
+                .unwrap_or(0)
+        };
+        Self {
+            audio_format: model["audioFormat"].as_str().map(str::to_owned),
+            audio_bitrate: number("audioBitrate"),
+            audio_channels: number("audioChannels"),
+            audio_bits: number("audioBits"),
+            audio_sample_rate: number("audioSampleRate"),
+        }
+    }
 }
 
 /// What Lidarr's `AudioTag.Read` keeps of a file. Text fields are `None`
@@ -576,6 +595,11 @@ mod tests {
         assert_eq!(read.publisher.as_deref(), Some("Made Up Records"));
         assert!((read.duration - 30.0).abs() < 0.01, "{}", read.duration);
         assert_eq!(read.media_info.audio_format.as_deref(), Some("Flac Audio"));
+        // D182: as a track file's row keeps it, read back whole.
+        assert_eq!(
+            MediaInfo::from_json(&read.media_info.to_json()),
+            read.media_info
+        );
         assert_eq!(
             (
                 read.media_info.audio_bits,

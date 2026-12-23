@@ -642,7 +642,8 @@ pub async fn music_import_decisions(
 }
 
 /// A library file identification added, from its row (Lidarr's
-/// `ToLocalTrack`: the stored quality).
+/// `ToLocalTrack`: the stored quality, and the media info its tags
+/// give, kept with the row).
 fn additional_file(judge: Option<&AlbumJudge>, track: &LocalTrack) -> MusicImportFile {
     let stored = judge.and_then(|judge| judge.files.iter().find(|file| file.path == track.path));
     MusicImportFile {
@@ -651,7 +652,9 @@ fn additional_file(judge: Option<&AlbumJudge>, track: &LocalTrack) -> MusicImpor
         modified: stored.map_or_else(Utc::now, |file| file.modified),
         info: track.info.clone(),
         quality: stored.map(stored_quality).unwrap_or_default(),
-        media_info: MediaInfo::default(),
+        media_info: stored.map_or_else(MediaInfo::default, |file| {
+            MediaInfo::from_json(&file.media_info)
+        }),
         release_group: stored.and_then(|file| file.release_group.clone()),
         scene_name: stored.and_then(|file| file.scene_name.clone()),
         existing: true,

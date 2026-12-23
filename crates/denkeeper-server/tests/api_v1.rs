@@ -8172,6 +8172,15 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
             ("/Stray.mp3".to_owned(), false),
         ]
     );
+    // D182: the album's other file, matched again with the new one,
+    // keeps the media info its tags gave.
+    let kept: Option<String> = sqlx::query_scalar(
+        "SELECT media_info->>'audioFormat' FROM track_files WHERE path LIKE '%First (2001)/01 One.flac'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(kept.as_deref(), Some("Flac Audio"));
     let missing: Vec<String> = sqlx::query_scalar(
         "SELECT data->>'reason' FROM music_history WHERE event_type = 'trackFileDeleted'
          AND source_title LIKE '%Second (2005)/02 Two.flac'",

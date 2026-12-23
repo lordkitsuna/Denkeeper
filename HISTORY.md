@@ -3308,3 +3308,4 @@ D180. The findings D179 left, fixed one commit each.
 - `calendar_feed::feed_window` for the three feeds; `calendar_page::parse_day` in years 1 to 9999; each feed test and the UI calendar test check it.
 - `media_files::list_files_where` follows linked folders by device and inode and passes dangling links; `library_scans_walk_linked_folders_once_and_pass_dangling_links`.
 - `music_import_approved::import_approved_tracks` ranks by artist, then quality and size.
+- `MediaInfo::from_json`; `music_import_decision::additional_file` keeps the row's media info; `finished_music_downloads_are_imported_as_lidarrs` checks it after `RescanFolders`.
