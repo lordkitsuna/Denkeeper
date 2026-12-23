@@ -3309,3 +3309,4 @@ D180. The findings D179 left, fixed one commit each.
 - `media_files::list_files_where` follows linked folders by device and inode and passes dangling links; `library_scans_walk_linked_folders_once_and_pass_dangling_links`.
 - `music_import_approved::import_approved_tracks` ranks by artist, then quality and size.
 - `MediaInfo::from_json`; `music_import_decision::additional_file` keeps the row's media info; `finished_music_downloads_are_imported_as_lidarrs` checks it after `RescanFolders`.
+- `track_file_deletion::delete_track_files` on `artist_views_of`, `downloaded_albums_scan::process_folder` on `artist_paths`, `music_covers::remove_gone_covers` on `artist_briefs`.

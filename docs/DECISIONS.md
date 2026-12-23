@@ -5929,3 +5929,8 @@ performance. What it found and what changed:
   audio tokens with it, and a rename preview proposed renaming correct
   files. They keep the media info their rows hold now, which their tags
   gave, as Lidarr's `ToLocalTrack` reads it from the tags again.
+- **Three music paths read only the artists they use.** Deleting track
+  files, `DownloadedAlbumsScan`'s check that a folder isn't an artist's
+  and the cover cleanup after a refresh each read every artist with
+  their statistics, which D181 took out of the Lidarr routes. They read
+  the files' artists, the artists' paths and the artists' ids now.

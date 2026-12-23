@@ -299,7 +299,7 @@ pub fn remove_gone(folder_root: &Path, keep: &[i32]) {
 /// After a `RefreshArtist`: drops the folders of artists and albums
 /// that are gone.
 pub async fn remove_gone_covers(pool: &PgPool, root: &Path) {
-    let artists = music::artist_views(pool, None).await;
+    let artists = music::artist_briefs(pool).await;
     let albums = music::album_ids(pool).await;
     let (Ok(artists), Ok(albums)) = (artists, albums) else {
         return;

@@ -47,7 +47,11 @@ pub async fn delete_track_files(
     files: &[TrackFileRow],
 ) -> Result<(), DeleteTrackFileError> {
     let media = crate::media_settings::media_management(pool).await?;
-    let artists = music::artist_views(pool, None).await?;
+    // Only the files' artists (D182), not the library's with statistics.
+    let mut ids: Vec<i32> = files.iter().filter_map(|file| file.artist_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let artists = music::artist_views_of(pool, &ids).await?;
     for file in files {
         let artist = file
             .album_id

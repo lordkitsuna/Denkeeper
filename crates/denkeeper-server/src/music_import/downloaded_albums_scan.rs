@@ -306,11 +306,8 @@ async fn process_folder(
     artist_id: i32,
     tracked: Option<&TrackedDownload>,
 ) -> Result<ProcessedPath, sqlx::Error> {
-    let artists = music::artist_views(pool, None).await?;
-    if artists
-        .iter()
-        .any(|artist| Path::new(&artist.path) == folder)
-    {
+    let artist_paths = music::artist_paths(pool).await?;
+    if artist_paths.iter().any(|path| Path::new(path) == folder) {
         tracing::warn!(folder = %folder.display(), "unable to process folder that is mapped to an existing artist");
         return Ok(ProcessedPath::rejected(
             "Import path is mapped to an artist folder",
