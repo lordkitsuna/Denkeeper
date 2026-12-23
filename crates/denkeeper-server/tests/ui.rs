@@ -106,6 +106,7 @@ fn app_with_all(
     let mut registry = Registry::new();
     for name in [
         "RefreshSeries",
+        "RescanSeries",
         "SeriesSearch",
         "SeasonSearch",
         "EpisodeSearch",
@@ -9315,4 +9316,153 @@ fn tagged_flac(path: &std::path::Path, album: &str, title: &str, track: u32) {
     tag.set_disk(1);
     tag.insert_text(ItemKey::RecordingDate, "2004".to_owned());
     tag.save_to_path(path, WriteOptions::default()).unwrap();
+}
+
+/// System > Recycle Bin (D191): a series' file restored to its folder,
+/// another deleted, the rest emptied.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn the_recycle_bin_page_restores_deletes_and_empties(pool: PgPool) {
+    setup(&pool).await;
+    let fake = FakeTmdb::start().await;
+    serve_show(&fake);
+    let tmdb = tmdb_client(&fake);
+    let app = app_with_tmdb(&pool, "", Some(tmdb));
+    let disk = tempfile::tempdir().unwrap();
+    let root = disk.path().join("tv");
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.to_str().unwrap().to_owned();
+    denkeeper_db::library::insert_root_folder(&pool, &root)
+        .await
+        .unwrap();
+    let cookie = sign_in(&app, false).await;
+
+    let page = signed_in(&app, "GET", "/system/recyclebin", &cookie, None).await;
+    assert!(page.body.contains("No recycle bin"), "{}", page.body);
+
+    let form = format!(
+        "term=possible&tmdbId={SHOW}&title=Possible+Agents&rootFolderPath={}&monitor=all&qualityProfileId=1&seriesType=standard&seasonFolder=on",
+        root.replace('/', "%2F")
+    );
+    signed_in(&app, "POST", "/add/new", &cookie, Some(&form)).await;
+    let series_path = api_json(&app, "/api/v5/series").await[0]["path"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let folder = std::path::Path::new(&series_path)
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let bin = disk.path().join("bin");
+    std::fs::create_dir_all(bin.join(&folder).join("Season 1")).unwrap();
+    std::fs::create_dir_all(bin.join("Gone Show")).unwrap();
+    let kept = format!("{folder}/Season 1/Possible Agents - S01E01.mkv");
+    let dropped = format!("{folder}/Season 1/Possible Agents - S01E02.mkv");
+    std::fs::write(bin.join(&kept), b"one").unwrap();
+    std::fs::write(bin.join(&dropped), b"two").unwrap();
+    std::fs::write(bin.join("Gone Show/old.mkv"), b"old").unwrap();
+    denkeeper_db::client_settings::save_media_management_settings(
+        &pool,
+        &json!({"recycleBin": bin.to_str().unwrap()}),
+    )
+    .await
+    .unwrap();
+
+    let page = signed_in(&app, "GET", "/system/recyclebin", &cookie, None).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains("Possible Agents - S01E01.mkv")
+            && page.body.contains("Gone Show/old.mkv")
+            && page.body.contains(&format!(
+                "Restores to {series_path}/Season 1/Possible Agents - S01E01.mkv"
+            )),
+        "{}",
+        page.body
+    );
+    let encode =
+        |text: &str| -> String { form_urlencoded::byte_serialize(text.as_bytes()).collect() };
+
+    let restored = signed_in(
+        &app,
+        "POST",
+        "/system/recyclebin/restore",
+        &cookie,
+        Some(&format!("path={}", encode(&kept))),
+    )
+    .await;
+    assert_eq!(
+        restored.location.as_deref(),
+        Some("/system/recyclebin?done=restored"),
+        "{}",
+        restored.body
+    );
+    let back = std::path::Path::new(&series_path).join("Season 1/Possible Agents - S01E01.mkv");
+    assert_eq!(std::fs::read(&back).unwrap(), b"one");
+    let commands = api_json(&app, "/api/v5/command").await;
+    assert!(
+        commands
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|command| command["name"] == "RescanSeries"),
+        "{commands}"
+    );
+    // A deleted item's folder can't be restored; a path out of the bin is refused.
+    let refused = signed_in(
+        &app,
+        "POST",
+        "/system/recyclebin/restore",
+        &cookie,
+        Some(&format!("path={}", encode("Gone Show/old.mkv"))),
+    )
+    .await;
+    assert!(
+        refused.location.as_deref().unwrap().contains("error="),
+        "{:?}",
+        refused.location
+    );
+    let outside = signed_in(
+        &app,
+        "POST",
+        "/system/recyclebin/delete",
+        &cookie,
+        Some(&format!("path={}", encode("../tv"))),
+    )
+    .await;
+    assert!(outside.location.as_deref().unwrap().contains("error="));
+    assert!(std::path::Path::new(&root).is_dir());
+
+    let deleted = signed_in(
+        &app,
+        "POST",
+        "/system/recyclebin/delete",
+        &cookie,
+        Some(&format!("path={}", encode(&dropped))),
+    )
+    .await;
+    assert_eq!(
+        deleted.location.as_deref(),
+        Some("/system/recyclebin?done=deleted")
+    );
+    assert!(!bin.join(&dropped).exists());
+
+    let emptied = signed_in(&app, "POST", "/system/recyclebin/empty", &cookie, Some("")).await;
+    assert_eq!(
+        emptied.location.as_deref(),
+        Some("/system/recyclebin?done=emptied&count=1")
+    );
+    let page = signed_in(
+        &app,
+        "GET",
+        "/system/recyclebin?done=emptied&count=1",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(
+        page.body.contains("Removed 1 file(s)") && page.body.contains("The recycle bin is empty"),
+        "{}",
+        page.body
+    );
 }

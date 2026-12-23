@@ -6333,3 +6333,18 @@ one commit each, recorded here as they land.
   report carries `TasksPausedCheck`, so a forgotten pause shows on
   Status and to dashboards; `CheckHealth` itself is paused, so it isn't
   announced. Page-only, as no upstream API has it.
+- **System > Recycle Bin** (21d5; Sonarr #1984). Lists the bin's files,
+  most recently recycled first (500 shown, all counted), with Restore,
+  Delete and Empty Recycle Bin. The bin keeps a file under its item
+  folder's name and its folders below it (upstream's subfolder), so
+  Restore puts it back under the one series, movie or artist whose
+  folder has that name, then queues that item's rescan (RescanSeries,
+  RescanMovie, RescanFolders) to take it into the library. No restore
+  when no item or several have the name (a deleted item's folder, or
+  a movie and a series both named "Twins"), or a file is already
+  there: no record of where each file came from is kept, so the page
+  doesn't guess. Paths posted are plain names below the bin (no `..`,
+  no root) and must be regular files. Delete and Empty refuse a bin
+  that holds a library folder, as the daily cleanup does (D181);
+  restores take the disk lock beside rescans and imports; in dry run
+  mode all three are kept as planned actions.

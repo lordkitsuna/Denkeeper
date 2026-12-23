@@ -3470,3 +3470,10 @@ D180. The findings D179 left, fixed one commit each.
 - Health: `TasksPausedCheck` in every library's report while paused.
 - System > Tasks: Pause Tasks / Resume Tasks, Cancel Queued (N); `POST /system/tasks/pause`, `/resume`, `/cancel`.
 - Tests: `a_paused_queue_starts_nothing_and_queued_commands_cancel_together` (denkeeper-db), `paused_tasks_are_a_warning_in_every_library`, `system_and_calendar_pages` pauses, cancels and resumes.
+
+## 2026-12-23: System > Recycle Bin (21d5, D191)
+
+- `recycle_bin.rs`: `bin_files`, `restore`, `delete`, `library_folder_in` (the cleanup's check, shared).
+- `denkeeper-db` `item_folders`: every series', movie's and artist's folder with its library and id.
+- `ui/recycle_bin_page.rs` and `system_recycle_bin.html`: the list, Restore (then the item's rescan), Delete, Empty; in the System menu.
+- Tests: `bin_files_are_listed_restored_and_deleted`, `a_file_goes_back_to_the_one_item_with_its_folder_name`, `the_recycle_bin_page_restores_deletes_and_empties`.

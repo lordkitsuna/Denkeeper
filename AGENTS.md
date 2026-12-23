@@ -265,7 +265,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     (`MoveSeries`, `MoveMovie` and `MoveArtist`, D49, D145, D177;
     deleting a deleted series', movie's or artist's folder; `move_refused`
     keeps moves out of other folders, D181), `recycle_bin.rs` (the recycle bin and
-    `CleanUpRecycleBin`; D54), `rename.rs` (rename
+    `CleanUpRecycleBin`; D54; listing, restoring and deleting its files, D191), `rename.rs` (rename
     previews and the rename commands; D44), `import_decision.rs` (upstream's import
     specifications per file), `transfer.rs` (hardlink or copy, move, via a
     `.partial~` name, named before the import's record commits; D180;
@@ -361,6 +361,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `tag_settings_page.rs` (Settings > Tags; D121), `auto_tag_pages.rs`
     (its Auto Tagging rules and their form; D123; the movies', D174;
     the music's, D177), `backup_page.rs` (System > Backup; D60),
+    `recycle_bin_page.rs` (System > Recycle Bin; D191),
     `appearance.rs` (the UI settings' theme, header colour and
     colour-impaired mode on every page; D125),
     `other_pages.rs`

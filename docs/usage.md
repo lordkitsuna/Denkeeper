@@ -109,6 +109,15 @@ System > Dry Run says which applies:
 - **System:** status and health, scheduled tasks, backups, events, dry
   run's plans, log files.
 
+## Recycle bin
+
+With a recycle bin set (Settings > Media Management > Options), deleted
+and replaced files wait there. System > Recycle Bin lists them: Restore
+puts a file back in its series', movie's or artist's folder and rescans
+it, Delete removes one for good, and Empty Recycle Bin removes them all.
+Files of a deleted series, movie or artist can't be restored there, as
+nothing in the library has their folder any more.
+
 ## Health issues
 
 System > Status lists every library's health issues. Hide one with

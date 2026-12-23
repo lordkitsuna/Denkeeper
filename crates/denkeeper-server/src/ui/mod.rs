@@ -46,6 +46,7 @@ pub mod other_pages;
 pub mod page_frame;
 pub mod profile_pages;
 pub mod provider_pages;
+pub mod recycle_bin_page;
 pub mod release_profile_pages;
 pub mod remote_path_pages;
 pub mod series_custom_filter;

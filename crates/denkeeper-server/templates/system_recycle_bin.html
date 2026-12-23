@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>Recycle Bin</h1><span class="count">{{ total }}</span>
+  <span class="toolbar-gap"></span>
+  {% if total > 0 %}
+  <form method="post" action="{{ here }}/empty"><button class="button danger" type="submit">Empty Recycle Bin ({{ total_size }})</button></form>
+  {% endif %}
+</div>
+<div class="content">
+  {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if let Some(error) = error %}<div class="alert danger" role="alert">{{ error }}</div>{% endif %}
+  {% if bin.is_empty() %}
+  <div class="empty"><h2>No recycle bin</h2><p>Deleted files are removed for good. Set a recycle bin in Settings &gt; Media Management &gt; Options to keep them here.</p></div>
+  {% else %}
+  <p class="help">Deleted and replaced files wait in <code>{{ bin }}</code>. Restore puts a file back in its series', movie's or artist's folder and rescans it; the daily cleanup removes files older than the cleanup days.</p>
+  {% if rows.is_empty() %}
+  <div class="empty"><h2>The recycle bin is empty</h2></div>
+  {% else %}
+  {% if total > rows.len() %}<p class="muted">The {{ rows.len() }} most recent of {{ total }} files.</p>{% endif %}
+  <div class="table-scroll">
+  <table class="list">
+    <thead><tr><th>File</th><th>Size</th><th>Recycled</th><th></th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td>{{ row.relative }}{% if let Some(to) = row.restore_to %}<div class="row-message">Restores to {{ to }}</div>{% endif %}</td>
+        <td class="nowrap">{{ row.size }}</td>
+        <td class="nowrap">{{ row.recycled }}</td>
+        <td class="narrow nowrap">
+          {% if row.restore_to.is_some() %}
+          <form class="inline" method="post" action="{{ here }}/restore"><input type="hidden" name="path" value="{{ row.relative }}"><button class="tool-button" type="submit">Restore</button></form>
+          {% endif %}
+          <form class="inline" method="post" action="{{ here }}/delete"><input type="hidden" name="path" value="{{ row.relative }}"><button class="tool-button" type="submit">Delete</button></form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

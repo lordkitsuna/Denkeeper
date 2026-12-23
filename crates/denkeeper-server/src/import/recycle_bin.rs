@@ -175,6 +175,121 @@ pub fn subfolder(series_path: &Path, relative_path: &str) -> String {
     }
 }
 
+/// A file in the recycle bin, for System > Recycle Bin (D191).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BinFile {
+    /// Below the bin, `/`-separated.
+    pub relative: String,
+    pub size: u64,
+    pub recycled: SystemTime,
+}
+
+/// Every file in `bin`, most recently recycled first. Blocking.
+///
+/// # Errors
+/// The bin can't be read (`NotFound` when it doesn't exist yet).
+pub fn bin_files(bin: &Path) -> io::Result<Vec<BinFile>> {
+    let mut found = Vec::new();
+    files_with_folder_times(bin, SystemTime::UNIX_EPOCH, &mut found)?;
+    let mut files: Vec<BinFile> = found
+        .into_iter()
+        .filter_map(|(path, folders)| {
+            let relative = path.strip_prefix(bin).ok()?.to_string_lossy().into_owned();
+            let size = fs::symlink_metadata(&path).ok()?.len();
+            let recycled = recycled_at(&path, folders).ok()?;
+            Some(BinFile {
+                relative,
+                size,
+                recycled,
+            })
+        })
+        .collect();
+    files.sort_by(|a, b| {
+        b.recycled
+            .cmp(&a.recycled)
+            .then_with(|| a.relative.cmp(&b.relative))
+    });
+    Ok(files)
+}
+
+/// The bin file at `relative`: plain names only (no `..`, no root), and
+/// a regular file, not a link or folder.
+fn bin_file(bin: &Path, relative: &str) -> io::Result<PathBuf> {
+    let path = Path::new(relative);
+    if relative.is_empty()
+        || !path
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a path in the recycle bin",
+        ));
+    }
+    let file = bin.join(path);
+    if !fs::symlink_metadata(&file)?.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a file in the recycle bin",
+        ));
+    }
+    Ok(file)
+}
+
+/// Moves the bin file at `relative` to `target` (folders made as needed),
+/// never over a file there; emptied bin folders go. Blocking.
+///
+/// # Errors
+/// Not a bin file, `target` taken, or the move failing.
+pub fn restore(bin: &Path, relative: &str, target: &Path) -> io::Result<()> {
+    crate::dry_run::writes_allowed()?;
+    let file = bin_file(bin, relative)?;
+    if fs::symlink_metadata(target).is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} already exists", target.display()),
+        ));
+    }
+    let mode = crate::import::transfer::Mode::Move;
+    let temporary = crate::import::transfer::place(&file, target, mode)?;
+    if let Err(error) = crate::import::transfer::finish(&temporary, target, &file, mode) {
+        crate::import::transfer::abandon(&temporary);
+        return Err(error);
+    }
+    remove_empty_folders(bin, true)?;
+    Ok(())
+}
+
+/// Deletes the bin file at `relative`; emptied bin folders go. Blocking.
+///
+/// # Errors
+/// Not a bin file, or the delete failing.
+pub fn delete(bin: &Path, relative: &str) -> io::Result<()> {
+    crate::dry_run::writes_allowed()?;
+    fs::remove_file(bin_file(bin, relative)?)?;
+    remove_empty_folders(bin, true)?;
+    Ok(())
+}
+
+/// A library or item folder at or inside `bin`, if any: a bin saved
+/// before the validators knew every library (D181) may hold one, and
+/// nothing may empty it then.
+///
+/// # Errors
+/// The database's.
+pub async fn library_folder_in(
+    pool: &PgPool,
+    bin: &str,
+) -> Result<Option<String>, denkeeper_db::sqlx::Error> {
+    let clean_bin = crate::disk::clean_path(bin);
+    let mut library_folders = crate::import::series_folder::all_root_folders(pool).await?;
+    library_folders.extend(crate::import::series_folder::folders_in_use(pool).await?);
+    Ok(library_folders.into_iter().find(|folder| {
+        let folder = crate::disk::clean_path(folder);
+        folder == clean_bin || crate::disk::is_parent_path(&clean_bin, &folder)
+    }))
+}
+
 /// Upstream's `Cleanup`: files recycled more than `days` ago go, then
 /// emptied folders. Returns how many files went. Blocking.
 ///
@@ -245,21 +360,10 @@ pub async fn clean_up_recycle_bin(pool: &PgPool) -> HandlerResult {
     }
     // A bin saved before the validators knew every library (D181) may
     // hold one: never clean that.
-    let clean_bin = crate::disk::clean_path(&bin);
-    let database =
-        |error: denkeeper_db::sqlx::Error| CommandError::new(format!("Database error: {error}"));
-    let mut library_folders = crate::import::series_folder::all_root_folders(pool)
+    if let Some(folder) = library_folder_in(pool, &bin)
         .await
-        .map_err(database)?;
-    library_folders.extend(
-        crate::import::series_folder::folders_in_use(pool)
-            .await
-            .map_err(database)?,
-    );
-    if let Some(folder) = library_folders.iter().find(|folder| {
-        let folder = crate::disk::clean_path(folder);
-        folder == clean_bin || crate::disk::is_parent_path(&clean_bin, &folder)
-    }) {
+        .map_err(|error| CommandError::new(format!("Database error: {error}")))?
+    {
         return Err(CommandError::new(format!(
             "The recycle bin {bin} holds the library folder {folder}: not cleaning it up. Choose another recycle bin."
         )));
@@ -321,6 +425,45 @@ mod tests {
         recycle_file("", &series.join("Season 1/e3.mkv"), "").expect("deleted");
         recycle_folder(" ", &series).expect("deleted");
         assert!(!series.exists());
+    }
+
+    #[test]
+    fn bin_files_are_listed_restored_and_deleted() {
+        let root = tempfile::tempdir().expect("temp");
+        let bin = root.path().join("bin");
+        fs::create_dir_all(bin.join("Show/Season 1")).expect("bin");
+        fs::write(bin.join("Show/Season 1/Show - S01E01.mkv"), b"one").expect("file");
+        fs::write(bin.join("Show/Season 1/Show - S01E02.mkv"), b"two!").expect("file");
+        let files = bin_files(&bin).expect("listed");
+        let mut names: Vec<(&str, u64)> = files
+            .iter()
+            .map(|file| (file.relative.as_str(), file.size))
+            .collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                ("Show/Season 1/Show - S01E01.mkv", 3),
+                ("Show/Season 1/Show - S01E02.mkv", 4)
+            ]
+        );
+
+        let target = root.path().join("tv/Show/Season 1/Show - S01E01.mkv");
+        restore(&bin, "Show/Season 1/Show - S01E01.mkv", &target).expect("restored");
+        assert_eq!(fs::read(&target).expect("back"), b"one");
+        let taken = restore(&bin, "Show/Season 1/Show - S01E02.mkv", &target);
+        assert_eq!(
+            taken.expect_err("taken").kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        for bad in ["../outside.mkv", "/etc/passwd", "Show", ""] {
+            assert!(delete(&bin, bad).is_err(), "{bad}");
+        }
+        delete(&bin, "Show/Season 1/Show - S01E02.mkv").expect("deleted");
+        assert!(
+            bin.is_dir() && !bin.join("Show").exists(),
+            "emptied folders go, the bin stays"
+        );
     }
 
     #[test]

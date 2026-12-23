@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT 'series' AS \"library!\", id AS \"id!\", path AS \"path!\" FROM series\n        UNION ALL SELECT 'movies', id, path FROM movies\n        UNION ALL SELECT 'music', id, path FROM artists\n        ORDER BY 3\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "library!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "id!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "path!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "33501678526ce3c40902b6a8f34ab83848fcd5dc1a9fad253190e5e8d2ca4b98"
+}

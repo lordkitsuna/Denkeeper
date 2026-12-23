@@ -135,6 +135,26 @@ pub async fn series_paths(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
         .await
 }
 
+/// Every series', movie's and artist's folder with its library
+/// (`series`, `movies`, `music`) and id: where System > Recycle Bin puts
+/// a file back (D191).
+pub async fn item_folders(pool: &PgPool) -> Result<Vec<(String, i32, String)>, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT 'series' AS "library!", id AS "id!", path AS "path!" FROM series
+        UNION ALL SELECT 'movies', id, path FROM movies
+        UNION ALL SELECT 'music', id, path FROM artists
+        ORDER BY 3
+        "#
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.library, row.id, row.path))
+        .collect())
+}
+
 /// Every movie folder, for telling movie folders from unmapped ones.
 pub async fn movie_paths(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar!("SELECT path FROM movies ORDER BY path")

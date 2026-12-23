@@ -47,6 +47,7 @@ use crate::ui::other_pages;
 use crate::ui::page_frame;
 use crate::ui::profile_pages;
 use crate::ui::provider_pages;
+use crate::ui::recycle_bin_page;
 use crate::ui::release_profile_pages;
 use crate::ui::remote_path_pages;
 use crate::ui::series_details_page;
@@ -103,6 +104,7 @@ const BUILT: &[&str] = &[
     "/system/status",
     "/system/tasks",
     "/system/backup",
+    "/system/recyclebin",
     "/system/events",
     "/system/dryrun",
     "/calendar",
@@ -1070,6 +1072,19 @@ pub fn router(ui: UiState) -> Router {
             routing::post(system_pages::cancel_queued),
         )
         .route("/system/backup", routing::get(backup_page::page))
+        .route("/system/recyclebin", routing::get(recycle_bin_page::page))
+        .route(
+            "/system/recyclebin/restore",
+            routing::post(recycle_bin_page::restore),
+        )
+        .route(
+            "/system/recyclebin/delete",
+            routing::post(recycle_bin_page::delete),
+        )
+        .route(
+            "/system/recyclebin/empty",
+            routing::post(recycle_bin_page::empty),
+        )
         .route("/system/backup/run", routing::post(backup_page::run))
         .route(
             "/system/backup/{id}/delete",
