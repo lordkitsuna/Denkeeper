@@ -460,7 +460,9 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
         {
             // MusicBrainz needs no key (D177).
             let musicbrainz =
-                denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient::new().ok();
+                denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient::configured(
+                    config.metadata.musicbrainz_url.as_deref(),
+                ).ok();
             let report = denkeeper_server::lidarr_import::lidarr_run::run_lidarr_import(
                 database.pool(),
                 musicbrainz.as_ref(),
@@ -506,8 +508,11 @@ fn run(config_path: Option<PathBuf>, mode: Mode) -> anyhow::Result<Ending> {
         );
         // MusicBrainz needs no key (D177); a client that can't be set up
         // leaves music unrefreshed, as TMDB's absence does the rest.
-        let musicbrainz = match denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient::new()
-        {
+        // A self-hosted mirror when configured (D191).
+        let client = denkeeper_metadata::musicbrainz::mb_client::MusicBrainzClient::configured(
+            config.metadata.musicbrainz_url.as_deref(),
+        );
+        let musicbrainz = match client {
             Ok(client) => Some(Arc::new(client)),
             Err(error) => {
                 tracing::warn!(%error, "MusicBrainz: client not set up; no music metadata");

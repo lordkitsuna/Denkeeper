@@ -3526,3 +3526,8 @@ D180. The findings D179 left, fixed one commit each.
 
 - `RELEASE_STATUSES` gains Withdrawn, Expunged, Cancelled and Unknown; `with_every_status` (Unknown as Official); a release without a status is Unknown; migration 115 fills stored profiles.
 - Tests: `missing_statuses_are_added`, `a_release_without_a_status_is_unknown`, the metadata profile order, api_v1's Standard profile, the Lidarr import's filled profile.
+
+## 2026-12-23: A MusicBrainz mirror (21d15, D191)
+
+- `MetadataConfig.musicbrainz_url` (`DENKEEPER_MUSICBRAINZ_URL`), checked as an http(s) URL; `MusicBrainzClient::configured` (a mirror unpaced, musicbrainz.org paced); `docs/config.example.toml`.
+- Tests: `a_musicbrainz_mirror_comes_from_file_or_environment`, `mirrors_are_unpaced_and_musicbrainz_org_is_not`.

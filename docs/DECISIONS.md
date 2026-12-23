@@ -6434,3 +6434,14 @@ one commit each, recorded here as they land.
   rule (`with_every_status`) fills in profiles from the Lidarr import
   and from clients that send only Lidarr's four. Nothing a refresh
   keeps today is dropped by the change.
+- **A self-hosted MusicBrainz mirror** (21d15; Lidarr #5546). The
+  config file's `[metadata] musicbrainz_url` (or
+  `DENKEEPER_MUSICBRAINZ_URL`) names a mirror's web service, such as
+  `http://mirror:5000/ws/2`; every MusicBrainz request (refreshes,
+  lookups, list syncs, the Lidarr import) goes there, without the
+  one-request-a-second pacing, which is musicbrainz.org's rule and the
+  reason to run a mirror. A URL naming musicbrainz.org (or a URL that
+  can't be read) keeps the pacing. A config setting, not a UI one: the
+  client is built at start, as the other metadata keys are. Lidarr's
+  own `metadataSource` names a Lidarr metadata server, a different API,
+  so it isn't reused.

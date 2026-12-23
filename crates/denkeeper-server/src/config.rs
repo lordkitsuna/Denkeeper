@@ -95,6 +95,11 @@ pub struct MetadataConfig {
     /// files by their fingerprints (D177, 19k). Without one, files are
     /// identified by their tags and names only.
     pub acoustid_api_key: Option<Secret>,
+    /// A self-hosted MusicBrainz mirror's web service, such as
+    /// `http://mirror:5000/ws/2` (D191; Lidarr #5546): asked instead of
+    /// musicbrainz.org, without its one-request-a-second pacing. An
+    /// http(s) URL.
+    pub musicbrainz_url: Option<String>,
 }
 
 /// API and UI authentication.
@@ -247,6 +252,7 @@ struct FileMetadata {
     tmdb_api_key: Option<String>,
     fanart_api_key: Option<String>,
     acoustid_api_key: Option<String>,
+    musicbrainz_url: Option<String>,
 }
 
 // By hand so the key can't reach a log through `{:?}`.
@@ -265,6 +271,7 @@ impl fmt::Debug for FileMetadata {
                 "acoustid_api_key",
                 &self.acoustid_api_key.as_ref().map(|_| "[redacted]"),
             )
+            .field("musicbrainz_url", &self.musicbrainz_url)
             .finish()
     }
 }
@@ -438,6 +445,20 @@ impl Config {
             .or(file.metadata.acoustid_api_key)
             .map(|key| Secret::new(key.trim().to_owned()))
             .filter(|key| !key.expose().is_empty());
+        let musicbrainz_url = env("DENKEEPER_MUSICBRAINZ_URL")
+            .or(file.metadata.musicbrainz_url)
+            .map(|url| url.trim().to_owned())
+            .filter(|url| !url.is_empty());
+        if let Some(value) = &musicbrainz_url
+            && !url::Url::parse(value)
+                .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+        {
+            return Err(ConfigError::Invalid {
+                field: "musicbrainz_url",
+                value: value.clone(),
+                reason: "not an http or https URL".to_owned(),
+            });
+        }
 
         let url = env("DENKEEPER_DATABASE_URL")
             .or(file.database.url)
@@ -558,6 +579,7 @@ impl Config {
                 tmdb_api_key,
                 fanart_api_key,
                 acoustid_api_key,
+                musicbrainz_url,
             },
             log: LogConfig {
                 level,
@@ -947,6 +969,42 @@ mod tests {
             !shown.contains("envfanart"),
             "fanart.tv key leaked into {shown}"
         );
+    }
+
+    #[test]
+    fn a_musicbrainz_mirror_comes_from_file_or_environment() {
+        assert_eq!(load(None, &[]).unwrap().metadata.musicbrainz_url, None);
+        let file = "[metadata]\nmusicbrainz_url = \" http://mirror:5000/ws/2 \"\n";
+        assert_eq!(
+            load(Some(file), &[])
+                .unwrap()
+                .metadata
+                .musicbrainz_url
+                .as_deref(),
+            Some("http://mirror:5000/ws/2")
+        );
+        let env = [("DENKEEPER_MUSICBRAINZ_URL", "https://mb.lan/ws/2")];
+        assert_eq!(
+            load(Some(file), &env)
+                .unwrap()
+                .metadata
+                .musicbrainz_url
+                .as_deref(),
+            Some("https://mb.lan/ws/2")
+        );
+        for bad in ["mirror:5000", "ftp://mirror/ws/2", "/ws/2"] {
+            let file = format!("[metadata]\nmusicbrainz_url = \"{bad}\"\n");
+            assert!(
+                matches!(
+                    load(Some(&file), &[]),
+                    Err(ConfigError::Invalid {
+                        field: "musicbrainz_url",
+                        ..
+                    })
+                ),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

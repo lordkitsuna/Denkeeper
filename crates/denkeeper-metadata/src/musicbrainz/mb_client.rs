@@ -62,6 +62,15 @@ pub enum MusicBrainzError {
     Setup(reqwest::Error),
 }
 
+/// Whether `url`'s host is musicbrainz.org or one of its subdomains,
+/// whose rate limit applies; an unreadable URL counts as one, to be safe.
+fn is_musicbrainz_org(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_lowercase))
+        .is_none_or(|host| host == "musicbrainz.org" || host.ends_with(".musicbrainz.org"))
+}
+
 /// A paced, retrying MusicBrainz client. Cheap to share behind an `Arc`.
 #[derive(Debug)]
 pub struct MusicBrainzClient {
@@ -76,6 +85,20 @@ impl MusicBrainzClient {
     /// A client for MusicBrainz itself, one request a second.
     pub fn new() -> Result<Self, MusicBrainzError> {
         Self::with_base_url(MUSICBRAINZ_API_BASE.to_owned(), DEFAULT_SPACING)
+    }
+
+    /// A client for the configured web service (D191; Lidarr #5546): a
+    /// self-hosted mirror at `base_url` (its `/ws/2`), asked without
+    /// pacing since a mirror has no rate limit; MusicBrainz itself, one
+    /// request a second, without one or when it names musicbrainz.org.
+    pub fn configured(base_url: Option<&str>) -> Result<Self, MusicBrainzError> {
+        match base_url.map(str::trim).filter(|url| !url.is_empty()) {
+            Some(url) if !is_musicbrainz_org(url) => {
+                Self::with_base_url(url.to_owned(), Duration::ZERO)
+            }
+            Some(url) => Self::with_base_url(url.to_owned(), DEFAULT_SPACING),
+            None => Self::new(),
+        }
     }
 
     /// A client for another base URL (tests use a local fake).
@@ -301,6 +324,26 @@ mod tests {
         assert!(USER_AGENT.starts_with("Denkeeper/"));
         assert!(USER_AGENT.contains(" ( https://"), "{USER_AGENT}");
         assert!(USER_AGENT.ends_with(" )"));
+    }
+
+    /// A mirror is unpaced; MusicBrainz itself never is (D191).
+    #[test]
+    fn mirrors_are_unpaced_and_musicbrainz_org_is_not() {
+        let spacing = |url: Option<&str>| MusicBrainzClient::configured(url).unwrap().spacing;
+        assert_eq!(spacing(None), DEFAULT_SPACING);
+        assert_eq!(spacing(Some(" ")), DEFAULT_SPACING);
+        assert_eq!(spacing(Some("http://mirror.lan:5000/ws/2")), Duration::ZERO);
+        assert_eq!(
+            spacing(Some("https://beta.MusicBrainz.org/ws/2")),
+            DEFAULT_SPACING
+        );
+        assert_eq!(
+            spacing(Some("https://musicbrainz.org/ws/2/")),
+            DEFAULT_SPACING
+        );
+        assert_eq!(spacing(Some("not a url")), DEFAULT_SPACING);
+        let mirror = MusicBrainzClient::configured(Some("http://mirror.lan:5000/ws/2/")).unwrap();
+        assert_eq!(mirror.base_url, "http://mirror.lan:5000/ws/2");
     }
 
     #[test]

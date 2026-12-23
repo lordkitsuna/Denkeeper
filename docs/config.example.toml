@@ -70,6 +70,11 @@ max_connections = 10
 # as Lidarr does. Without one, files are matched by their tags and names.
 # DENKEEPER_ACOUSTID_API_KEY
 # acoustid_api_key = ""
+# A self-hosted MusicBrainz mirror's web service, asked instead of
+# musicbrainz.org and without its one-request-a-second limit, so large
+# libraries refresh faster. Leave it out to use musicbrainz.org.
+# DENKEEPER_MUSICBRAINZ_URL
+# musicbrainz_url = "http://musicbrainz-mirror:5000/ws/2"
 
 [log]
 # tracing filter, such as "info" or "denkeeper_server=debug". RUST_LOG wins.
