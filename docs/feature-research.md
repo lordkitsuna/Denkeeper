@@ -61,7 +61,7 @@ them; I did not re-check every link.
 - DSD quality (.dsf/.dff): #4655 (12). Small (tags already read). Done (D191): quality 38, in no profile by default.
 - Unknown/Cancelled/Withdrawn release statuses in metadata profiles: #3731, #3741. Small. Done (D191), with Expunged.
 - Self-hosted MusicBrainz base URL: #5546. Small (`mb_client::with_base_url` exists, not in config). Done (D191): `musicbrainz_url`.
-- Separate primary/secondary album type naming tokens: #1024, #3520. Small.
+- Separate primary/secondary album type naming tokens: #1024, #3520. Small. Done (D191).
 - Album-art grid for the artist index: #3708. Medium.
 - Add artist/album from unmapped files; an Unmapped Files page: #2286, #2548. Medium.
 - Artist folders by sort name: #590. Small.

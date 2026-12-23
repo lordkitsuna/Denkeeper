@@ -6473,3 +6473,10 @@ one commit each, recorded here as they land.
   another without going back to the series. Specials step among
   specials, the other seasons into each other. The links run a fresh
   search; the query box's words don't carry over.
+- **Album type tokens** (21d19; Lidarr #1024, #3520). Track formats
+  gain `{Album PrimaryType}` (Album, EP, Single, ...; the same as
+  Lidarr's `{Album Type}`, named to pair with the next) and
+  `{Album SecondaryTypes}` (Live, Compilation, ..., joined by ", ";
+  empty for an album with none), so live albums and compilations can be
+  put in folders of their own. Lidarr has only `{Album Type}`; both are
+  Denkeeper's.

@@ -334,7 +334,7 @@ pub async fn release_naming(
     let Some(row) = sqlx::query!(
         r#"
         SELECT r.id, r.media, al.id AS album_id, al.title, al.disambiguation, al.album_type,
-               al.foreign_album_id, al.release_date, ar.id AS artist_id, ar.path,
+               al.secondary_types, al.foreign_album_id, al.release_date, ar.id AS artist_id, ar.path,
                m.name, m.disambiguation AS artist_disambiguation, m.genres, m.foreign_artist_id
         FROM album_releases r
         JOIN albums al ON al.id = r.album_id
@@ -397,6 +397,7 @@ pub async fn release_naming(
             title: row.title,
             disambiguation: Some(row.disambiguation),
             album_type: row.album_type,
+            secondary_types: row.secondary_types,
             genres: Vec::new(),
             foreign_album_id: row.foreign_album_id,
             release_year: row.release_date.map(|date| date.year()),

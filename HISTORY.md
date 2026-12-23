@@ -3546,3 +3546,8 @@ D180. The findings D179 left, fixed one commit each.
 
 - `interactive_search_page::neighbours`; the episode search's previous and next links.
 - Tests: `neighbours_by_season_and_number`, `interactive_search_lists_judges_and_grabs` (the first episode links 1x02, no previous).
+
+## 2026-12-23: Album type tokens (21d19, D191)
+
+- `NamingAlbum.secondary_types` (read by `release_naming`); `{Album PrimaryType}`, `{Album SecondaryTypes}`; Settings > Music > Naming lists them.
+- Test: `album_types_have_their_own_tokens`.

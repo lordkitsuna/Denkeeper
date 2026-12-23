@@ -24,7 +24,7 @@
         {% if let Some(example) = format.example %}<span class="help">Example: <code>{{ example }}</code></span>{% else %}<span class="help danger-text">No valid example</span>{% endif %}
       </div>
       {% endfor %}
-      <p class="help">Tokens as Lidarr's: <code>{Artist Name}</code>, <code>{Artist CleanName}</code>, <code>{Album Title}</code>, <code>{Album Type}</code>, <code>{Release Year}</code>, <code>{Medium Name}</code>, <code>{medium:00}</code>, <code>{track:00}</code>, <code>{Track Title}</code>, <code>{Track ArtistName}</code>, <code>{Quality Full}</code>, <code>{MediaInfo AudioCodec}</code>, <code>{MediaInfo AudioBitRate}</code>, <code>{Release Group}</code>, <code>{Custom Formats}</code>. A <code>/</code> in a track format makes folders under the artist's.</p>
+      <p class="help">Tokens as Lidarr's: <code>{Artist Name}</code>, <code>{Artist CleanName}</code>, <code>{Album Title}</code>, <code>{Album Type}</code>, <code>{Album PrimaryType}</code>, <code>{Album SecondaryTypes}</code>, <code>{Release Year}</code>, <code>{Medium Name}</code>, <code>{medium:00}</code>, <code>{track:00}</code>, <code>{Track Title}</code>, <code>{Track ArtistName}</code>, <code>{Quality Full}</code>, <code>{MediaInfo AudioCodec}</code>, <code>{MediaInfo AudioBitRate}</code>, <code>{Release Group}</code>, <code>{Custom Formats}</code>. A <code>/</code> in a track format makes folders under the artist's.</p>
     </div>
     <div class="form-actions form-page">
       <button class="button primary" type="submit">Save Naming</button>

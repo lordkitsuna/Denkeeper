@@ -104,6 +104,9 @@ pub struct NamingAlbum {
     pub disambiguation: Option<String>,
     /// Lidarr's primary type name (`Album`, `EP`).
     pub album_type: String,
+    /// Its secondary type names (`Live`, `Compilation`), for
+    /// `{Album SecondaryTypes}` (D191).
+    pub secondary_types: Vec<String>,
     pub genres: Vec<String>,
     pub foreign_album_id: String,
     /// `None` when the release date is unknown.
@@ -395,6 +398,10 @@ fn add_album_tokens<'a>(tokens: &mut Tokens<'a>, album: &'a NamingAlbum) {
         Some(truncate(&title_forms::clean_title_the(title), m))
     });
     tokens.text("{Album Type}", album.album_type.clone());
+    // Denkeeper's own (D191; Lidarr #1024, #3520): the primary type by
+    // its name, the secondary ones joined; empty for an album with none.
+    tokens.text("{Album PrimaryType}", album.album_type.clone());
+    tokens.text("{Album SecondaryTypes}", album.secondary_types.join(", "));
     tokens.text(
         "{Album Genre}",
         album.genres.first().cloned().unwrap_or_default(),
@@ -643,6 +650,7 @@ fn sample(year: i32) -> Sample {
             title: "The Album Title".to_owned(),
             disambiguation: Some("The Best Album".to_owned()),
             album_type: "Album".to_owned(),
+            secondary_types: vec!["Live".to_owned()],
             genres: vec!["Rock".to_owned()],
             foreign_album_id: "082c6aff-a7cc-36e0-a960-35a578ecd937".to_owned(),
             release_year: Some(year),
@@ -783,6 +791,22 @@ mod tests {
             track_sample(&original, false, 2026),
             "Artist.Name.Album.Name.TrackNum.Track.Title.MP3256"
         );
+    }
+
+    /// The album's primary and secondary types as their own tokens
+    /// (D191).
+    #[test]
+    fn album_types_have_their_own_tokens() {
+        let config = MusicNamingConfig {
+            standard_track_format:
+                "{Album PrimaryType} - {Album SecondaryTypes} - {track:00} {Track Title}".to_owned(),
+            ..renaming()
+        };
+        assert_eq!(
+            track_sample(&config, false, 2026),
+            "Album - Live - 03 Track Title (1)"
+        );
+        assert!(is_valid_track_format(&config.standard_track_format));
     }
 
     #[test]
