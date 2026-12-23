@@ -6424,3 +6424,13 @@ one commit each, recorded here as they land.
   the user allows it. AcoustID fingerprints can't be taken (no pure-Rust
   DSD decoder); identification falls back on tags and names, as for
   APE and WavPack.
+- **More release statuses** (21d14; Lidarr #3731, #3741). Metadata
+  profiles list MusicBrainz's Withdrawn (4), Expunged (5) and Cancelled
+  (6), and Unknown (7) for a release with no status, after Lidarr's
+  four ids. A release with no status used to count as Official (so its
+  album wasn't lost); it is Unknown now, and Unknown follows Official
+  wherever a profile doesn't say: migration 115 adds the four to every
+  profile with Unknown allowed exactly where Official is, and the same
+  rule (`with_every_status`) fills in profiles from the Lidarr import
+  and from clients that send only Lidarr's four. Nothing a refresh
+  keeps today is dropped by the change.

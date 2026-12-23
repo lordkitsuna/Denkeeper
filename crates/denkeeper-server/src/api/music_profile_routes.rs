@@ -17,7 +17,7 @@ use denkeeper_parser::music_quality::MusicQuality;
 use denkeeper_profiles::custom_format::CustomFormat;
 use denkeeper_profiles::music_profiles::{
     AUDIOBOOK, AlbumKind, MetadataItem, NONE_PROFILE_NAME, PRIMARY_ALBUM_TYPES, RELEASE_STATUSES,
-    SECONDARY_ALBUM_TYPES, music_default_profile, validate_music_profile,
+    SECONDARY_ALBUM_TYPES, music_default_profile, validate_music_profile, with_every_status,
 };
 use serde_json::{Value, json};
 
@@ -285,11 +285,11 @@ fn read_metadata_profile(value: &Value) -> Result<MusicMetadataProfileInput, Api
             &PRIMARY_ALBUM_TYPES,
         ),
         secondary_album_types: read_kinds(&value["secondaryAlbumTypes"], "albumType", &secondary),
-        release_statuses: read_kinds(
+        release_statuses: with_every_status(read_kinds(
             &value["releaseStatuses"],
             "releaseStatus",
             &RELEASE_STATUSES,
-        ),
+        )),
     };
     let mut failures = Vec::new();
     if profile.name == NONE_PROFILE_NAME {

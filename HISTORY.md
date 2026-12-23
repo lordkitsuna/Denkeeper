@@ -3521,3 +3521,8 @@ D180. The findings D179 left, fixed one commit each.
 
 - `MusicQuality::DSD` (38), `Codec::Dsd`, `.dsf` and `.dff`, its definition above WAV; migration 114 (its definition row, an unallowed item in every music profile).
 - Tests: `dsd_is_its_own_quality` (music_quality_parser), the profile and quality id tests, api_v1's definitions list, the Lidarr import's profile fill.
+
+## 2026-12-23: More release statuses (21d14, D191)
+
+- `RELEASE_STATUSES` gains Withdrawn, Expunged, Cancelled and Unknown; `with_every_status` (Unknown as Official); a release without a status is Unknown; migration 115 fills stored profiles.
+- Tests: `missing_statuses_are_added`, `a_release_without_a_status_is_unknown`, the metadata profile order, api_v1's Standard profile, the Lidarr import's filled profile.

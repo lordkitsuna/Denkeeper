@@ -552,7 +552,11 @@ async fn status_says_lidarr_and_the_profiles_are_lidarrs(pool: PgPool) {
     };
     assert_eq!(allowed("primaryAlbumTypes", "albumType"), ["Album"]);
     assert_eq!(allowed("secondaryAlbumTypes", "albumType"), ["Studio"]);
-    assert_eq!(allowed("releaseStatuses", "releaseStatus"), ["Official"]);
+    assert_eq!(
+        allowed("releaseStatuses", "releaseStatus"),
+        ["Official", "Unknown"],
+        "Unknown as Official (D191)"
+    );
     assert_eq!(
         standard.body["primaryAlbumTypes"][0]["albumType"]["name"], "Single",
         "Lidarr's order: by name descending"

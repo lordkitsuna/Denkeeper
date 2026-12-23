@@ -74,7 +74,8 @@ pub struct MusicAlbum {
 pub struct MusicRelease {
     pub foreign_release_id: String,
     pub title: String,
-    /// `Official`, `Promotion`, `Bootleg`, `Pseudo-Release`.
+    /// `Official`, `Promotion`, `Bootleg`, `Pseudo-Release`, `Withdrawn`,
+    /// `Expunged`, `Cancelled`, or `Unknown` for none (D191).
     pub status: String,
     pub labels: Vec<String>,
     /// ISO 3166-1 codes of its release events.
@@ -279,10 +280,11 @@ pub fn map_release(release: &MbRelease, artist_id: &str) -> Option<MusicRelease>
     })
 }
 
-/// MusicBrainz leaves the status out only on incomplete entries; they
-/// count as Official so their albums aren't lost.
+/// MusicBrainz leaves the status out only on incomplete entries: Unknown,
+/// which profiles allow as they allow Official unless told otherwise
+/// (D191).
 fn release_status(status: Option<&str>) -> String {
-    status.unwrap_or("Official").to_owned()
+    status.unwrap_or("Unknown").to_owned()
 }
 
 /// Lidarr's `MapAlbum` over a release group and its releases: the release
@@ -863,6 +865,12 @@ mod tests {
             "no secondary type needs Studio"
         );
         assert!(live.wants_types("Album", &["Live".to_owned(), "Remix".to_owned()]));
+    }
+
+    #[test]
+    fn a_release_without_a_status_is_unknown() {
+        assert_eq!(release_status(None), "Unknown");
+        assert_eq!(release_status(Some("Withdrawn")), "Withdrawn");
     }
 
     #[test]

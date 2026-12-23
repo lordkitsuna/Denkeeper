@@ -571,13 +571,40 @@ pub const SECONDARY_ALBUM_TYPES: [AlbumKind; 11] = [
 /// `SecondaryAlbumType.Audiobook`.
 pub const AUDIOBOOK: AlbumKind = kind(5, "Audiobook");
 
-/// `ReleaseStatus.All`.
-pub const RELEASE_STATUSES: [AlbumKind; 4] = [
+/// `ReleaseStatus.All`, then MusicBrainz's other statuses and Unknown
+/// for a release with none (D191; Lidarr #3731, #3741): Denkeeper's own
+/// ids, after Lidarr's.
+pub const RELEASE_STATUSES: [AlbumKind; 8] = [
     kind(0, "Official"),
     kind(1, "Promotion"),
     kind(2, "Bootleg"),
     kind(3, "Pseudo-Release"),
+    kind(4, "Withdrawn"),
+    kind(5, "Expunged"),
+    kind(6, "Cancelled"),
+    kind(UNKNOWN_STATUS, "Unknown"),
 ];
+
+/// The status of a release MusicBrainz gives none (D191).
+pub const UNKNOWN_STATUS: i32 = 7;
+
+/// `statuses` with every status it doesn't list added (D191): Unknown
+/// as Official is (a release without a status counted as Official
+/// before Unknown existed), the others not allowed. For profiles from
+/// Lidarr and from clients that know only Lidarr's four.
+#[must_use]
+pub fn with_every_status(mut statuses: Vec<MetadataItem>) -> Vec<MetadataItem> {
+    let official = statuses.iter().any(|item| item.id == 0 && item.allowed);
+    for status in RELEASE_STATUSES.iter().rev() {
+        if !statuses.iter().any(|item| item.id == status.id) {
+            statuses.push(MetadataItem {
+                id: status.id,
+                allowed: status.id == UNKNOWN_STATUS && official,
+            });
+        }
+    }
+    statuses
+}
 
 /// One entry of a metadata profile list, as stored: the type's or
 /// status's id and whether albums of it are wanted.
@@ -640,7 +667,7 @@ pub fn metadata_default_profiles() -> Vec<MetadataDefaultProfile> {
             name: "Standard",
             primary_album_types: metadata_items(&PRIMARY_ALBUM_TYPES, &[0]),
             secondary_album_types: metadata_items(&SECONDARY_ALBUM_TYPES, &[0]),
-            release_statuses: metadata_items(&RELEASE_STATUSES, &[0]),
+            release_statuses: metadata_items(&RELEASE_STATUSES, &[0, UNKNOWN_STATUS]),
         },
         MetadataDefaultProfile {
             name: NONE_PROFILE_NAME,
@@ -683,6 +710,33 @@ mod tests {
         assert!(
             validate_music_profile(&missing, default.cutoff)
                 .contains(&("Items", "Must contain all qualities"))
+        );
+    }
+
+    /// Unknown follows Official; MusicBrainz's other statuses come
+    /// unallowed (D191).
+    #[test]
+    fn missing_statuses_are_added() {
+        let item = |id, allowed| MetadataItem { id, allowed };
+        let lidarrs = vec![item(0, true), item(1, false), item(2, true), item(3, false)];
+        let full = with_every_status(lidarrs);
+        assert_eq!(full.len(), RELEASE_STATUSES.len());
+        assert_eq!(
+            allowed_names(&full, &RELEASE_STATUSES),
+            ["Official", "Bootleg", "Unknown"]
+        );
+        let unofficial = with_every_status(vec![item(0, false), item(2, true)]);
+        assert_eq!(allowed_names(&unofficial, &RELEASE_STATUSES), ["Bootleg"]);
+        let chosen = with_every_status(vec![item(0, true), item(UNKNOWN_STATUS, false)]);
+        assert_eq!(
+            allowed_names(&chosen, &RELEASE_STATUSES),
+            ["Official"],
+            "a listed Unknown stays as listed"
+        );
+        let standard = &metadata_default_profiles()[0];
+        assert_eq!(
+            allowed_names(&standard.release_statuses, &RELEASE_STATUSES),
+            ["Official", "Unknown"]
         );
     }
 
@@ -746,7 +800,9 @@ mod tests {
             ids(&standard.secondary_album_types),
             [0, 3, 2, 7, 9, 6, 4, 8, 10, 1, 11]
         );
-        assert_eq!(ids(&standard.release_statuses), [3, 1, 0, 2]);
+        // Withdrawn, Unknown, Pseudo-Release, Promotion, Official,
+        // Expunged, Cancelled, Bootleg (D191's four among Lidarr's).
+        assert_eq!(ids(&standard.release_statuses), [4, 7, 3, 1, 0, 5, 6, 2]);
         let allowed = |items: &[MetadataItem]| {
             items
                 .iter()
@@ -756,7 +812,7 @@ mod tests {
         };
         assert_eq!(allowed(&standard.primary_album_types), [0]);
         assert_eq!(allowed(&standard.secondary_album_types), [0]);
-        assert_eq!(allowed(&standard.release_statuses), [0]);
+        assert_eq!(allowed(&standard.release_statuses), [UNKNOWN_STATUS, 0]);
         let none = &profiles[1];
         assert_eq!(none.name, "None");
         assert!(none.primary_album_types.iter().all(|item| !item.allowed));

@@ -85,7 +85,15 @@ async fn lidarrs_settings_come_over_into_the_music_library(pool: PgPool) {
         .iter()
         .find(|profile| profile.name == "Albums only")
         .unwrap();
-    assert_eq!(albums_only.release_statuses.len(), 2);
+    // Lidarr's two listed, the rest added; Unknown as Official (D191).
+    assert_eq!(albums_only.release_statuses.len(), 8);
+    assert_eq!(
+        denkeeper_profiles::music_profiles::allowed_names(
+            &albums_only.release_statuses,
+            &denkeeper_profiles::music_profiles::RELEASE_STATUSES
+        ),
+        ["Official", "Unknown"]
+    );
     assert!(
         !metadata
             .iter()

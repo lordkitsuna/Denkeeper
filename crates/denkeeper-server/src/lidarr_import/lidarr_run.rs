@@ -576,7 +576,10 @@ async fn apply_metadata_profiles(
             name: profile.name.trim().to_owned(),
             primary_album_types: primary.clone(),
             secondary_album_types: secondary.clone(),
-            release_statuses: statuses.clone(),
+            // Lidarr has four statuses; Unknown follows Official (D191).
+            release_statuses: denkeeper_profiles::music_profiles::with_every_status(
+                statuses.clone(),
+            ),
         };
         let saved = match existing {
             Some(id) => music::update_music_metadata_profile(pool, id, &ours)
