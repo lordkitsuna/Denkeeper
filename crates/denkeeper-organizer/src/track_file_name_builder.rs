@@ -27,9 +27,10 @@ static TRACK: LazyLock<UpstreamRegex> =
     LazyLock::new(|| UpstreamRegex::fixed(r"(?<track>\{track(?:\:0+)?})", Options::IGNORE_CASE));
 static MEDIUM: LazyLock<UpstreamRegex> =
     LazyLock::new(|| UpstreamRegex::fixed(r"(?<medium>\{medium(?:\:0+)?})", Options::IGNORE_CASE));
+// Lidarr's, with `SortName` beside `CleanName` (D191).
 static ARTIST_NAME: LazyLock<UpstreamRegex> = LazyLock::new(|| {
     UpstreamRegex::fixed(
-        r"(?<token>\{(?:Artist)(?<separator>[- ._])(Clean)?Name(The)?(?::(?<customFormat>[0-9-]+))?\})",
+        r"(?<token>\{(?:Artist)(?<separator>[- ._])(Clean|Sort)?Name(The)?(?::(?<customFormat>[0-9-]+))?\})",
         Options::IGNORE_CASE,
     )
 });
@@ -92,6 +93,9 @@ impl MusicNamingConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NamingArtist {
     pub name: String,
+    /// MusicBrainz's sort name (`Beatles, The`), for `{Artist SortName}`
+    /// (D191); empty reads as the name.
+    pub sort_name: String,
     pub disambiguation: Option<String>,
     pub genres: Vec<String>,
     pub foreign_artist_id: String,
@@ -361,6 +365,13 @@ fn add_artist_tokens<'a>(tokens: &mut Tokens<'a>, artist: &'a NamingArtist) {
     tokens.set("{Artist CleanNameThe}", move |m| {
         Some(truncate(&title_forms::clean_title_the(name), m))
     });
+    // Denkeeper's own (D191; Lidarr #590): folders by sort name.
+    let sort_name = if artist.sort_name.trim().is_empty() {
+        name
+    } else {
+        artist.sort_name.as_str()
+    };
+    tokens.set("{Artist SortName}", move |m| Some(truncate(sort_name, m)));
     tokens.text(
         "{Artist Genre}",
         artist.genres.first().cloned().unwrap_or_default(),
@@ -640,6 +651,7 @@ struct Sample {
 fn sample(year: i32) -> Sample {
     let artist = NamingArtist {
         name: "The Artist Name".to_owned(),
+        sort_name: "Artist Name, The".to_owned(),
         disambiguation: Some("US Rock Band".to_owned()),
         genres: vec!["Pop".to_owned()],
         foreign_artist_id: "db92a151-1ac2-438b-bc43-b82e149ddd50".to_owned(),
@@ -790,6 +802,27 @@ mod tests {
         assert_eq!(
             track_sample(&original, false, 2026),
             "Artist.Name.Album.Name.TrackNum.Track.Title.MP3256"
+        );
+    }
+
+    /// Artist folders by sort name (D191): the token, and the folder
+    /// rule taking it.
+    #[test]
+    fn artist_folders_by_sort_name() {
+        let config = MusicNamingConfig {
+            artist_folder_format: "{Artist SortName}".to_owned(),
+            ..renaming()
+        };
+        assert!(is_valid_artist_folder_format(&config.artist_folder_format));
+        assert_eq!(artist_folder_sample(&config), "Artist Name, The");
+        let unsorted = NamingArtist {
+            name: "Solo".to_owned(),
+            ..NamingArtist::default()
+        };
+        assert_eq!(
+            artist_folder(&config, &unsorted),
+            "Solo",
+            "no sort name: the name"
         );
     }
 

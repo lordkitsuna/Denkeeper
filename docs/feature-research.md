@@ -64,7 +64,7 @@ them; I did not re-check every link.
 - Separate primary/secondary album type naming tokens: #1024, #3520. Small. Done (D191).
 - Album-art grid for the artist index: #3708. Medium.
 - Add artist/album from unmapped files; an Unmapped Files page: #2286, #2548. Medium.
-- Artist folders by sort name: #590. Small.
+- Artist folders by sort name: #590. Small. Done (D191): `{Artist SortName}`.
 
 ## Gaps in Denkeeper's own UI found by the D183 UX pass
 - The album page has no interactive search, track file list or manual import (Lidarr's has all three).

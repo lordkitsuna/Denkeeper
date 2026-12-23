@@ -150,6 +150,7 @@ pub fn artist_folder(config: &MusicNamingConfig, artist: &MusicArtist) -> String
         config,
         &NamingArtist {
             name: artist.name.clone(),
+            sort_name: artist.sort_name.clone(),
             disambiguation: Some(artist.disambiguation.clone()),
             genres: artist.genres.clone(),
             foreign_artist_id: artist.foreign_artist_id.clone(),

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT r.id, r.media, al.id AS album_id, al.title, al.disambiguation, al.album_type,\n               al.secondary_types, al.foreign_album_id, al.release_date, ar.id AS artist_id, ar.path,\n               m.name, m.disambiguation AS artist_disambiguation, m.genres, m.foreign_artist_id\n        FROM album_releases r\n        JOIN albums al ON al.id = r.album_id\n        JOIN artist_metadata m ON m.id = al.artist_metadata_id\n        JOIN artists ar ON ar.artist_metadata_id = m.id\n        WHERE r.id = $1\n        ",
+  "query": "\n        SELECT r.id, r.media, al.id AS album_id, al.title, al.disambiguation, al.album_type,\n               al.secondary_types, al.foreign_album_id, al.release_date, ar.id AS artist_id, ar.path,\n               m.name, m.sort_name, m.disambiguation AS artist_disambiguation, m.genres,\n               m.foreign_artist_id\n        FROM album_releases r\n        JOIN albums al ON al.id = r.album_id\n        JOIN artist_metadata m ON m.id = al.artist_metadata_id\n        JOIN artists ar ON ar.artist_metadata_id = m.id\n        WHERE r.id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -137,6 +137,17 @@
       },
       {
         "ordinal": 12,
+        "name": "sort_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "artist_metadata",
+            "name": "sort_name"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
         "name": "artist_disambiguation",
         "type_info": "Text",
         "origin": {
@@ -147,7 +158,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "genres",
         "type_info": "TextArray",
         "origin": {
@@ -158,7 +169,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "foreign_artist_id",
         "type_info": "Text",
         "origin": {
@@ -189,8 +200,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "4976d333e54dc2c4393e3c8bfebb9ed4a0f86493664c268babe5098e174b3c0e"
+  "hash": "f8bb40e101996ee6bf5e75636e8ed9902560ae396672cc017f4336fd0877c87b"
 }

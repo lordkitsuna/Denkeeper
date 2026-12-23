@@ -3551,3 +3551,8 @@ D180. The findings D179 left, fixed one commit each.
 
 - `NamingAlbum.secondary_types` (read by `release_naming`); `{Album PrimaryType}`, `{Album SecondaryTypes}`; Settings > Music > Naming lists them.
 - Test: `album_types_have_their_own_tokens`.
+
+## 2026-12-23: Artist folders by sort name (21d20, D191)
+
+- `NamingArtist.sort_name` (the release naming inputs, adds and moves); `{Artist SortName}`; the artist folder rule takes it.
+- Test: `artist_folders_by_sort_name`.

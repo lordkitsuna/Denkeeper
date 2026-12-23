@@ -6480,3 +6480,8 @@ one commit each, recorded here as they land.
   empty for an album with none), so live albums and compilations can be
   put in folders of their own. Lidarr has only `{Album Type}`; both are
   Denkeeper's.
+- **Artist folders by sort name** (21d20; Lidarr #590). `{Artist
+  SortName}` is MusicBrainz's sort name ("Beatles, The"; the name when
+  there is none), in artist folder and track formats; Lidarr's artist
+  folder rule (an artist name token) takes it too. Existing folders
+  move only through Move or the editor, as for any naming change.

@@ -335,7 +335,8 @@ pub async fn release_naming(
         r#"
         SELECT r.id, r.media, al.id AS album_id, al.title, al.disambiguation, al.album_type,
                al.secondary_types, al.foreign_album_id, al.release_date, ar.id AS artist_id, ar.path,
-               m.name, m.disambiguation AS artist_disambiguation, m.genres, m.foreign_artist_id
+               m.name, m.sort_name, m.disambiguation AS artist_disambiguation, m.genres,
+               m.foreign_artist_id
         FROM album_releases r
         JOIN albums al ON al.id = r.album_id
         JOIN artist_metadata m ON m.id = al.artist_metadata_id
@@ -351,7 +352,7 @@ pub async fn release_naming(
     };
     let tracks = sqlx::query!(
         r#"
-        SELECT t.id, t.title, t.absolute_track_number, t.medium_number, m.name,
+        SELECT t.id, t.title, t.absolute_track_number, t.medium_number, m.name, m.sort_name,
                m.disambiguation, m.genres, m.foreign_artist_id
         FROM tracks t JOIN artist_metadata m ON m.id = t.artist_metadata_id
         WHERE t.album_release_id = $1
@@ -389,6 +390,7 @@ pub async fn release_naming(
         release_date: row.release_date,
         artist: NamingArtist {
             name: row.name,
+            sort_name: row.sort_name,
             disambiguation: Some(row.artist_disambiguation),
             genres: row.genres,
             foreign_artist_id: row.foreign_artist_id,
@@ -414,6 +416,7 @@ pub async fn release_naming(
                         medium_number: track.medium_number,
                         artist: Some(NamingArtist {
                             name: track.name,
+                            sort_name: track.sort_name,
                             disambiguation: Some(track.disambiguation),
                             genres: track.genres,
                             foreign_artist_id: track.foreign_artist_id,

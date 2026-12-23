@@ -1359,4 +1359,5 @@ In the owner's order, each its own commit:
   - 21d17: your own words in a series' interactive search.
   - 21d18: previous and next episode on an episode's search.
   - 21d19: album primary and secondary type naming tokens.
+  - 21d20: artist folders by sort name.
 - 21e: single-file albums with a cue sheet, split into per-track FLAC.
