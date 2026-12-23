@@ -12,6 +12,7 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 use crate::client_info::ClientInfo;
+use crate::search::release_cache::ReleaseCache;
 
 /// Largest API answer read (a big library's series list is well under it).
 const MAX_BODY: usize = 64 * 1024 * 1024;
@@ -20,6 +21,10 @@ const MAX_BODY: usize = 64 * 1024 * 1024;
 pub struct ApiClient {
     router: Router,
     key: Arc<Secret>,
+    /// The API's release cache: the pages that search for what the API
+    /// doesn't show (a movie's extra versions, D186) keep their results
+    /// where grabs look for them.
+    releases: Arc<ReleaseCache>,
 }
 
 impl fmt::Debug for ApiClient {
@@ -68,8 +73,16 @@ impl ApiCallError {
 }
 
 impl ApiClient {
-    pub fn new(router: Router, key: Arc<Secret>) -> Self {
-        Self { router, key }
+    pub fn new(router: Router, key: Arc<Secret>, releases: Arc<ReleaseCache>) -> Self {
+        Self {
+            router,
+            key,
+            releases,
+        }
+    }
+
+    pub fn releases(&self) -> &ReleaseCache {
+        &self.releases
     }
 
     /// The key the API accepts (stored or configured), for the general

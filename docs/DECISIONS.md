@@ -6067,9 +6067,22 @@ duplicated queries for the version files.
 - **Scans.** The movie's own scan leaves alone files recorded as a
   version's and files whose name ends with ` - {name}` of one of its
   versions, so a version's file never becomes the main one.
-- **Downloads, history and pending releases** (20b) carry a nullable
-  version id; the main's reads take the rows without one. The
-  blocklist is shared: a bad release is bad for every version.
+- **Downloads and history** (20b) are linked to their version by two
+  small tables, `tracked_download_versions` and `movie_history_versions`,
+  rather than a column on rows that dozens of queries read: a row
+  without a link is the main version's. The judge tells them apart: a
+  version's judge reads only its own downloads and history, the main's
+  leave the versions' out (`movie_history_of` is the main's). The
+  Radarr queue and the paged history still list a version's downloads
+  and events under the movie, since they are real activity a client
+  watching the queue should see. Removing a version removes its
+  history and tracked downloads with it, so none of it reads as the
+  main version's afterwards. The blocklist is shared: a bad release is
+  bad for every version. Held releases stay the main version's until
+  20d searches versions on their own.
+- **Searching for a version** runs in the UI's handler (the API has no
+  versions), with the API's release cache shared through the UI's API
+  client so the grab finds what the search found.
 - **Deleting a version** is refused while it has a download in the
   queue; its file is deleted (to the recycle bin) when asked.
 - **Music** has no versions (D184).

@@ -225,6 +225,7 @@ pub async fn grab(
     decision.movie_id = Some(movie_id);
     let grab_request = MovieGrabRequest {
         decision,
+        version_id: None,
         movie_id,
         download_client_id: request.download_client_id,
         movie_tags: movie.tags,

@@ -5945,6 +5945,39 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     );
     let listed = api_json(&app, "/api/v3/movie").await;
     assert!(!listed.to_string().contains("4K HDR"), "{listed}");
+    let search = signed_in(
+        &app,
+        "GET",
+        &format!("/movies/{slug}/versions/{version}/search"),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(search.status, StatusCode::OK, "{}", search.body);
+    assert!(
+        search.body.contains("version 4K HDR") && search.body.contains("No indexers to search"),
+        "{}",
+        search.body
+    );
+    let stale = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/versions/{version}/search/grab"),
+        &cookie,
+        Some("guid=gone&indexerId=1"),
+    )
+    .await;
+    assert_eq!(stale.status, StatusCode::BAD_REQUEST);
+    assert!(stale.body.contains("try searching again"), "{}", stale.body);
+    let missing = signed_in(
+        &app,
+        "GET",
+        &format!("/movies/{slug}/versions/{}/search", version + 1),
+        &cookie,
+        None,
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
     let removed = signed_in(
         &app,
         "POST",

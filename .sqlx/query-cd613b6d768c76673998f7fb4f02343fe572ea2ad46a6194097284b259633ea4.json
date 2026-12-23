@@ -1,0 +1,155 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT h.id, h.movie_id, h.event_type::text AS \"event_type!\", h.date, h.quality_id,\n               h.revision_version, h.revision_real, h.revision_is_repack, h.source_title,\n               h.download_id, h.languages, h.data\n        FROM movie_history h JOIN movie_history_versions v ON v.history_id = h.id\n        WHERE v.version_id = $1\n        ORDER BY h.date DESC, h.id DESC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "movie_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "movie_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "event_type!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "date",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "date"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "quality_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "quality_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "revision_version",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "revision_version"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "revision_real",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "revision_real"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "revision_is_repack",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "revision_is_repack"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "source_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "source_title"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "download_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "download_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "languages",
+        "type_info": "Int4Array",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "languages"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "data",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "movie_history",
+            "name": "data"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "cd613b6d768c76673998f7fb4f02343fe572ea2ad46a6194097284b259633ea4"
+}

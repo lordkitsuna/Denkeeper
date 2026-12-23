@@ -138,6 +138,14 @@ pub fn router(ui: UiState) -> Router {
             routing::post(movie_version_pages::delete),
         )
         .route(
+            "/movies/{slug}/versions/{id}/search",
+            routing::get(interactive_search_page::show_movie_version),
+        )
+        .route(
+            "/movies/{slug}/versions/{id}/search/grab",
+            routing::post(interactive_search_page::grab_movie_version),
+        )
+        .route(
             "/movies/select",
             routing::get(movie_select_pages::reopen).post(movie_select_pages::choose),
         )

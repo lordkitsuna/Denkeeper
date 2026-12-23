@@ -22,8 +22,11 @@ pub fn router(config: &ServerConfig, state: AppState) -> Router {
     use tower::Layer;
 
     let trusted = Arc::new(TrustedProxies::new(config.trusted_networks.clone()));
-    let api_client =
-        ui::api_client::ApiClient::new(api::router(state.api.clone()), state.api.api_key.clone());
+    let api_client = ui::api_client::ApiClient::new(
+        api::router(state.api.clone()),
+        state.api.api_key.clone(),
+        state.api.releases.clone(),
+    );
     let log_files = state.api.log_files.clone();
     let routes = Router::new()
         .route("/ping", routing::get(ping::ping))

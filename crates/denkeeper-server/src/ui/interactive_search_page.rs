@@ -11,10 +11,18 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use chrono::Utc;
+use denkeeper_db::movies;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::api::movie_release_routes;
 use crate::client_info::ClientInfo;
+use crate::movie_search::movie_decision::prioritize_movies;
+use crate::movie_search::movie_grab::{self, MovieGrabRequest, is_recent_movie};
+use crate::movie_search::movie_release_search::{load_movie_version, search_movie};
+use crate::search::grab::{GrabError, ReleaseSource};
+use crate::search::release_specs::Mode;
 use crate::ui::api_client::ApiCallError;
 use crate::ui::delay_profile_pages::{field, number, posted};
 use crate::ui::other_pages;
@@ -330,6 +338,140 @@ pub async fn show_movie(
         no_indexers,
     };
     page_frame::render(&page, StatusCode::OK)
+}
+
+/// `GET /movies/{slug}/versions/{id}/search`: searches for an extra
+/// version of the movie (D186), judged by the version's profile against
+/// its file and downloads. The Radarr API doesn't show versions, so the
+/// search runs here and keeps its results in the API's release cache
+/// for the grab.
+pub async fn show_movie_version(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path((slug, version_id)): Path<(String, i32)>,
+) -> Response {
+    let here = format!("/movies/{slug}/versions/{version_id}/search");
+    let movie = match crate::ui::movie_pages::movie_by_slug(&ui, &slug).await {
+        Ok(Some((movie, _))) => movie,
+        Ok(None) => return other_pages::not_found_page(&ui, &viewer, &here),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let loaded = match load_movie_version(&ui.pool, movie.id, version_id).await {
+        Ok(Some(loaded)) => loaded,
+        Ok(None) => return other_pages::not_found_page(&ui, &viewer, &here),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let version = loaded
+        .version
+        .as_ref()
+        .map(|version| version.name.clone())
+        .unwrap_or_default();
+    let (rows, error) = match search_movie(&ui.pool, loaded, Mode::Interactive).await {
+        Ok((mut decisions, _)) => {
+            prioritize_movies(&mut decisions, Utc::now());
+            ui.api().releases().store_movies(&decisions).await;
+            let rows = decisions
+                .iter()
+                .enumerate()
+                .filter_map(|(weight, decision)| {
+                    let weight = i32::try_from(weight).unwrap_or(i32::MAX);
+                    serde_json::to_value(movie_release_routes::resource(
+                        decision,
+                        Some(movie.id),
+                        weight,
+                    ))
+                    .ok()
+                })
+                .map(|item| movie_release_row(&item))
+                .collect();
+            (rows, None)
+        }
+        Err(error) => (Vec::new(), Some(error.to_string())),
+    };
+    let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v3/indexer").await;
+    let page = SearchPage {
+        frame: PageFrame::new(
+            &ui,
+            &viewer,
+            &format!("Interactive Search: {} \u{2013} {version}", movie.title),
+            "/movies",
+        ),
+        back: format!("{}/movies/{slug}", ui.url_base),
+        back_label: "Back to Movie",
+        grab: Some(format!("{}{here}/grab", ui.url_base)),
+        subject: if movie.year > 0 {
+            format!(
+                "{} ({}) \u{2013} version {version}",
+                movie.title, movie.year
+            )
+        } else {
+            format!("{} \u{2013} version {version}", movie.title)
+        },
+        episode: None,
+        season: None,
+        rows,
+        error,
+        no_indexers,
+    };
+    page_frame::render(&page, StatusCode::OK)
+}
+
+/// `POST /movies/{slug}/versions/{id}/search/grab`: grabs a release of
+/// the version's last search for the version (`guid`, `indexerId`).
+pub async fn grab_movie_version(
+    State(ui): State<UiState>,
+    Path((slug, version_id)): Path<(String, i32)>,
+    body: Bytes,
+) -> Response {
+    let movie = match crate::ui::movie_pages::movie_by_slug(&ui, &slug).await {
+        Ok(Some((movie, _))) => movie,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let row = match movies::movie(&ui.pool, movie.id).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    match movies::movie_version(&ui.pool, movie.id, version_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    }
+    let posted = posted(&body);
+    let guid = field(&posted, "guid").unwrap_or_default();
+    let indexer_id = field(&posted, "indexerId")
+        .and_then(|id| id.parse().ok())
+        .unwrap_or_default();
+    let Some(mut decision) = ui.api().releases().find_movie(indexer_id, guid).await else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Couldn't find requested release in cache, try searching again",
+        )
+            .into_response();
+    };
+    decision.movie_id = Some(movie.id);
+    let request = MovieGrabRequest {
+        decision,
+        movie_id: movie.id,
+        version_id: Some(version_id),
+        download_client_id: None,
+        movie_tags: row.tags,
+        recent: is_recent_movie(
+            row.in_cinemas,
+            row.physical_release,
+            row.digital_release,
+            Utc::now(),
+        ),
+        source: ReleaseSource::InteractiveSearch,
+    };
+    match movie_grab::grab_movie(&ui.pool, &request).await {
+        Ok(_) => {
+            Redirect::to(&format!("{}/movies/{slug}?notice=grabbed", ui.url_base)).into_response()
+        }
+        Err(GrabError::Database(error)) => page_frame::server_error(&error),
+        Err(error) => (StatusCode::BAD_REQUEST, error.to_string()).into_response(),
+    }
 }
 
 /// `GET /series/{slug}/search?episode=` or `?season=`: searches the

@@ -55,23 +55,34 @@ pub struct LoadedMovie {
     /// Radarr's `GetAcceptableLanguages`: languages of the profile's
     /// positively scored language formats, then the profile's own.
     pub wanted_languages: Vec<i32>,
-    /// The movie's history, newest first (Radarr's `FindByMovieId`).
+    /// The movie's history, newest first (Radarr's `FindByMovieId`); a
+    /// version's own for a version.
     pub history: Vec<MovieHistoryRow>,
+    /// The extra version judged for (D186); `None` for the main one.
+    pub version: Option<movies::MovieVersionRow>,
 }
 
-/// The movie's file as the upgrade specifications read it; `None` when it
-/// has none.
+/// The movie's file, or the version's, as the upgrade specifications read
+/// it; `None` when it has none.
 async fn movie_file_facts(
     pool: &PgPool,
     row: &MovieRow,
+    version: Option<&movies::MovieVersionRow>,
     profile: &QualityProfile,
     formats: &[CustomFormat],
 ) -> Result<Option<MovieFileFacts>, sqlx::Error> {
-    let Some(file) = movies::movie_files(pool, Some(&[row.id]), None)
-        .await?
-        .into_iter()
-        .next()
-    else {
+    let file = match version {
+        None => movies::movie_files(pool, Some(&[row.id]), None)
+            .await?
+            .into_iter()
+            .next(),
+        Some(version) => movies::movie_version_files(pool, &[row.id])
+            .await?
+            .into_iter()
+            .find(|found| found.version_id == version.id)
+            .map(|found| found.file),
+    };
+    let Some(file) = file else {
         return Ok(None);
     };
     let (found, format_score) = file_formats(profile, formats, &movie_facts(row), &file);
@@ -151,13 +162,48 @@ pub async fn load_movie_in(
     movie_id: i32,
     shared: &MovieShared,
 ) -> Result<Option<LoadedMovie>, sqlx::Error> {
+    load_judge_in(pool, movie_id, None, shared).await
+}
+
+/// The judge of an extra version of `movie_id` (D186): the movie judged
+/// by the version's profile against the version's file, downloads and
+/// history; `None` when the movie has no such version.
+///
+/// # Errors
+/// The database's; `RowNotFound` for a version without its profile.
+pub async fn load_movie_version(
+    pool: &PgPool,
+    movie_id: i32,
+    version_id: i32,
+) -> Result<Option<LoadedMovie>, sqlx::Error> {
+    let Some(version) = movies::movie_version(pool, movie_id, version_id).await? else {
+        return Ok(None);
+    };
+    load_judge_in(
+        pool,
+        movie_id,
+        Some(version),
+        &MovieShared::load(pool).await?,
+    )
+    .await
+}
+
+async fn load_judge_in(
+    pool: &PgPool,
+    movie_id: i32,
+    version: Option<movies::MovieVersionRow>,
+    shared: &MovieShared,
+) -> Result<Option<LoadedMovie>, sqlx::Error> {
     let Some(row) = movies::movie(pool, movie_id).await? else {
         return Ok(None);
     };
+    let profile_id = version
+        .as_ref()
+        .map_or(row.quality_profile_id, |version| version.quality_profile_id);
     let profile_row = shared
         .profiles
         .iter()
-        .find(|profile| profile.id == row.quality_profile_id)
+        .find(|profile| profile.id == profile_id)
         .ok_or(sqlx::Error::RowNotFound)?;
     let profile = movie_profile(profile_row, &shared.definitions);
     let formats = shared.formats.clone();
@@ -184,10 +230,17 @@ pub async fn load_movie_in(
         })
     };
     let blocklist = movies::movie_blocklist_of(pool, movie_id).await?;
-    let history = movies::movie_history_of(pool, movie_id, None).await?;
-    let file = movie_file_facts(pool, &row, &profile, &formats).await?;
+    let history = match &version {
+        None => movies::movie_history_of(pool, movie_id, None).await?,
+        Some(version) => movies::movie_version_history(pool, version.id).await?,
+    };
+    let file = movie_file_facts(pool, &row, version.as_ref(), &profile, &formats).await?;
+    let mut facts = movie_facts(&row);
+    if let Some(version) = &version {
+        facts.monitored = row.monitored && version.monitored;
+    }
     let mut judge = MovieJudge {
-        movie: movie_facts(&row),
+        movie: facts,
         profile,
         profile_language: profile_row.language,
         formats,
@@ -204,15 +257,35 @@ pub async fn load_movie_in(
         blocklist,
         last_event: None,
         delay,
-        pending: movies::movie_pending_of(pool, movie_id).await?,
+        // Held releases are the main version's until versions are
+        // searched on their own (D186, 20d).
+        pending: if version.is_some() {
+            Vec::new()
+        } else {
+            movies::movie_pending_of(pool, movie_id).await?
+        },
         imported_grab: imported_grab(&history),
         queued: Vec::new(),
     };
     judge.last_event = history.first().map(|event| last_event(&judge, event));
-    let in_clients = denkeeper_db::downloads::movie_queue_downloads(pool).await?;
+    let in_clients: Vec<_> = denkeeper_db::downloads::movie_queue_downloads(pool)
+        .await?
+        .into_iter()
+        .filter(|row| row.movie_id == Some(movie_id))
+        .collect();
+    // Each version judges its own downloads only (D186).
+    let ids: Vec<i32> = in_clients.iter().map(|row| row.id).collect();
+    let linked = movies::download_versions(pool, &ids).await?;
+    let wanted_version = version.as_ref().map(|version| version.id);
     judge.queued = in_clients
         .iter()
-        .filter(|row| row.movie_id == Some(movie_id))
+        .filter(|row| {
+            linked
+                .iter()
+                .find(|(tracked, _)| *tracked == row.id)
+                .map(|(_, version)| *version)
+                == wanted_version
+        })
         .filter_map(|row| queued_movie(&judge, &history, row))
         .collect();
     Ok(Some(LoadedMovie {
@@ -220,6 +293,7 @@ pub async fn load_movie_in(
         judge,
         wanted_languages,
         history,
+        version,
     }))
 }
 

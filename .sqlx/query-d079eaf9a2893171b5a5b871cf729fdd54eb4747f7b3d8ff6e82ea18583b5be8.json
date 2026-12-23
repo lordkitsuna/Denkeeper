@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT count(*) AS \"count!\"\n        FROM tracked_download_versions v JOIN tracked_downloads d ON d.id = v.tracked_download_id\n        WHERE v.version_id = $1 AND d.gone_at IS NULL\n          AND d.state NOT IN ('imported', 'failed', 'ignored')\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d079eaf9a2893171b5a5b871cf729fdd54eb4747f7b3d8ff6e82ea18583b5be8"
+}

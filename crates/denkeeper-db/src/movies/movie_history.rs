@@ -201,7 +201,8 @@ pub async fn movie_history_since(
 }
 
 /// One movie's rows, newest first (Radarr's `GetByMovieId` and
-/// `FindByMovieId`); its first is Radarr's `MostRecentForMovie`.
+/// `FindByMovieId`); its first is Radarr's `MostRecentForMovie`. The main
+/// version's only: an extra version's rows (D186) are left out.
 pub async fn movie_history_of(
     pool: &PgPool,
     movie_id: i32,
@@ -215,6 +216,7 @@ pub async fn movie_history_of(
                languages, data
         FROM movie_history
         WHERE movie_id = $1 AND ($2::text IS NULL OR event_type::text = $2)
+          AND NOT EXISTS (SELECT 1 FROM movie_history_versions v WHERE v.history_id = movie_history.id)
         ORDER BY date DESC, id DESC
         "#,
         movie_id,

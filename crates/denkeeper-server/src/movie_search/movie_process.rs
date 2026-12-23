@@ -112,6 +112,7 @@ pub async fn process_movie_decisions(
         let title = decision.release.title.clone();
         let request = MovieGrabRequest {
             decision: decision.clone(),
+            version_id: None,
             movie_id,
             download_client_id,
             movie_tags: movie.tags.clone(),
@@ -294,6 +295,7 @@ pub async fn grab_pending_movie(
     let movie = &judge.movie;
     let request = MovieGrabRequest {
         decision,
+        version_id: None,
         movie_id: pending.movie_id,
         download_client_id: None,
         movie_tags: movie.tags.clone(),

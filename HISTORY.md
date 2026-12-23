@@ -3342,3 +3342,11 @@ D180. The findings D179 left, fixed one commit each.
 - `denkeeper_organizer::versions`: `valid_version_name`, `versioned_stem`, `version_in_stem`, with unit tests.
 - `movie_disk_scan::belongs_to_version`: the main scan leaves version files alone; `finished_movie_downloads_are_imported` checks a better file named for a version is left, then taken once the version goes.
 - `ui::movie_version_pages` (`POST /movies/{slug}/versions`, `/versions/{id}`, `/versions/{id}/delete`) and the Versions section of `movie_details.html`; `a_movie_is_added_viewed_edited_and_deleted_through_the_pages` checks adding, a taken and a bad name, editing, the API not showing it, and removing.
+
+## 2026-12-23: A movie version searched and grabbed (20b)
+
+- Migration `20261223000105_movie_version_downloads.sql`: `tracked_download_versions`, `movie_history_versions`.
+- `denkeeper_db::movies::movie_version`: `movie_version`, `link_download_version`, `link_history_version`, `download_versions`, `version_downloads_in_queue`, `movie_version_history`; `delete_movie_version` removes the version's history and downloads; `movie_history_of` is the main version's.
+- `movie_release_search::load_movie_version` (`load_judge_in`): the version's profile, file, downloads and history; `MovieGrabRequest::version_id` links the grab's download and history row.
+- `ui::api_client::ApiClient::releases`: the API's release cache; `interactive_search_page::show_movie_version` and `grab_movie_version` (`/movies/{slug}/versions/{id}/search`, `/grab`); removing a version is refused while it has downloads in the queue.
+- `a_movie_is_searched_as_radarr_searches` checks each judge's downloads and history and a version's removal; `a_movie_is_added_viewed_edited_and_deleted_through_the_pages` checks the version's search page and a stale grab.

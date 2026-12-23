@@ -3,9 +3,9 @@
 //! `movie_files`, which these never touch.
 
 use chrono::{DateTime, Utc};
-use sqlx::PgExecutor;
+use sqlx::{PgConnection, PgExecutor, PgPool};
 
-use super::MovieFileRow;
+use super::{MovieFileRow, MovieHistoryRow};
 
 /// A stored extra version.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,21 +135,45 @@ pub async fn update_movie_version(
     Ok(())
 }
 
-/// Deletes a version of `movie_id` with its file's record; false when
-/// there was none.
+/// Deletes a version of `movie_id` with its file's record, and its
+/// history and tracked downloads, which would otherwise read as the main
+/// version's; false when there was none.
 pub async fn delete_movie_version(
-    executor: impl PgExecutor<'_>,
+    pool: &PgPool,
     movie_id: i32,
     id: i32,
 ) -> Result<bool, sqlx::Error> {
-    let done = sqlx::query!(
-        "DELETE FROM movie_versions WHERE id = $2 AND movie_id = $1",
+    let mut transaction = pool.begin().await?;
+    let found = sqlx::query_scalar!(
+        "SELECT id FROM movie_versions WHERE id = $2 AND movie_id = $1 FOR UPDATE",
         movie_id,
         id,
     )
-    .execute(executor)
+    .fetch_optional(&mut *transaction)
     .await?;
-    Ok(done.rows_affected() > 0)
+    if found.is_none() {
+        return Ok(false);
+    }
+    sqlx::query!(
+        "DELETE FROM movie_history
+         WHERE id IN (SELECT history_id FROM movie_history_versions WHERE version_id = $1)",
+        id,
+    )
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query!(
+        "DELETE FROM tracked_downloads
+         WHERE id IN (SELECT tracked_download_id FROM tracked_download_versions
+                      WHERE version_id = $1)",
+        id,
+    )
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query!("DELETE FROM movie_versions WHERE id = $1", id)
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(true)
 }
 
 /// The version files of `movie_ids`, ordered by id.
@@ -194,4 +218,122 @@ pub async fn movie_version_files(
             },
         })
         .collect())
+}
+
+/// A version of `movie_id`.
+pub async fn movie_version(
+    executor: impl PgExecutor<'_>,
+    movie_id: i32,
+    id: i32,
+) -> Result<Option<MovieVersionRow>, sqlx::Error> {
+    sqlx::query_as!(
+        MovieVersionRow,
+        "SELECT id, movie_id, name, quality_profile_id, monitored, added
+         FROM movie_versions WHERE id = $2 AND movie_id = $1",
+        movie_id,
+        id,
+    )
+    .fetch_optional(executor)
+    .await
+}
+
+/// Records which version a tracked download is for; `None` makes it the
+/// main version's.
+pub async fn link_download_version(
+    connection: &mut PgConnection,
+    tracked_download_id: i32,
+    version_id: Option<i32>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "DELETE FROM tracked_download_versions WHERE tracked_download_id = $1",
+        tracked_download_id
+    )
+    .execute(&mut *connection)
+    .await?;
+    if let Some(version_id) = version_id {
+        sqlx::query!(
+            "INSERT INTO tracked_download_versions (tracked_download_id, version_id)
+             VALUES ($1, $2)",
+            tracked_download_id,
+            version_id,
+        )
+        .execute(&mut *connection)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Records that a history row is a version's.
+pub async fn link_history_version(
+    executor: impl PgExecutor<'_>,
+    history_id: i32,
+    version_id: i32,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO movie_history_versions (history_id, version_id) VALUES ($1, $2)",
+        history_id,
+        version_id,
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+/// The versions of the tracked downloads among `tracked_download_ids`
+/// that are a version's: (tracked download id, version id).
+pub async fn download_versions(
+    executor: impl PgExecutor<'_>,
+    tracked_download_ids: &[i32],
+) -> Result<Vec<(i32, i32)>, sqlx::Error> {
+    let rows = sqlx::query!(
+        "SELECT tracked_download_id, version_id FROM tracked_download_versions
+         WHERE tracked_download_id = ANY($1)",
+        tracked_download_ids,
+    )
+    .fetch_all(executor)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.tracked_download_id, row.version_id))
+        .collect())
+}
+
+/// How many of a version's downloads are still in the queue.
+pub async fn version_downloads_in_queue(
+    executor: impl PgExecutor<'_>,
+    version_id: i32,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        SELECT count(*) AS "count!"
+        FROM tracked_download_versions v JOIN tracked_downloads d ON d.id = v.tracked_download_id
+        WHERE v.version_id = $1 AND d.gone_at IS NULL
+          AND d.state NOT IN ('imported', 'failed', 'ignored')
+        "#,
+        version_id,
+    )
+    .fetch_one(executor)
+    .await
+}
+
+/// A version's history, newest first: the version's rows of
+/// [`super::movie_history_of`].
+pub async fn movie_version_history(
+    executor: impl PgExecutor<'_>,
+    version_id: i32,
+) -> Result<Vec<MovieHistoryRow>, sqlx::Error> {
+    sqlx::query_as!(
+        MovieHistoryRow,
+        r#"
+        SELECT h.id, h.movie_id, h.event_type::text AS "event_type!", h.date, h.quality_id,
+               h.revision_version, h.revision_real, h.revision_is_repack, h.source_title,
+               h.download_id, h.languages, h.data
+        FROM movie_history h JOIN movie_history_versions v ON v.history_id = h.id
+        WHERE v.version_id = $1
+        ORDER BY h.date DESC, h.id DESC
+        "#,
+        version_id,
+    )
+    .fetch_all(executor)
+    .await
 }

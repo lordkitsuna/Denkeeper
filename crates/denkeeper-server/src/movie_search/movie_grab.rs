@@ -30,6 +30,8 @@ use crate::search::grab::{
 pub struct MovieGrabRequest {
     pub decision: MovieDecision,
     pub movie_id: i32,
+    /// The extra version grabbed for (D186); `None` for the main one.
+    pub version_id: Option<i32>,
     /// The client the user picked, else chosen as Radarr.
     pub download_client_id: Option<i32>,
     /// The movie's tags, for choosing a client.
@@ -136,7 +138,7 @@ async fn record(
     let mut transaction = pool.begin().await?;
     let tracked = !download_id.is_empty();
     if tracked {
-        downloads::record_movie_grab(
+        let tracked_id = downloads::record_movie_grab(
             &mut transaction,
             &MovieGrab {
                 download_client_id: client.id,
@@ -148,9 +150,15 @@ async fn record(
             },
         )
         .await?;
+        denkeeper_db::movies::link_download_version(
+            &mut transaction,
+            tracked_id,
+            request.version_id,
+        )
+        .await?;
     }
     let quality = decision.parsed.as_ref().map(|parsed| parsed.quality);
-    NewMovieHistory {
+    let history_id = NewMovieHistory {
         movie_id: request.movie_id,
         event_type: "grabbed",
         quality_id: quality.map_or(0, |quality| quality.quality.id),
@@ -164,6 +172,10 @@ async fn record(
     }
     .insert(&mut transaction)
     .await?;
+    if let Some(version_id) = request.version_id {
+        denkeeper_db::movies::link_history_version(&mut *transaction, history_id, version_id)
+            .await?;
+    }
     // Radarr's `MovieGrabbedEvent` message.
     let mut notice =
         notice_builder::movie_notice(&mut transaction, Event::Grab, request.movie_id).await?;

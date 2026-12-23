@@ -161,6 +161,18 @@ pub async fn delete(
         Ok(id) => id,
         Err(response) => return response,
     };
+    // A download in the queue would lose where it goes (D186).
+    match movies::version_downloads_in_queue(&ui.pool, version).await {
+        Ok(0) => {}
+        Ok(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                "The version has downloads in the queue; remove them first.",
+            )
+                .into_response();
+        }
+        Err(error) => return page_frame::server_error(&error),
+    }
     match movies::delete_movie_version(&ui.pool, id, version).await {
         Ok(true) => back(&ui, &slug, "versionDeleted"),
         Ok(false) => StatusCode::NOT_FOUND.into_response(),

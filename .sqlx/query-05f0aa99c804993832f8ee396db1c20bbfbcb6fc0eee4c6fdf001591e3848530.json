@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM movie_versions WHERE id = $2 AND movie_id = $1",
+  "query": "INSERT INTO movie_history_versions (history_id, version_id) VALUES ($1, $2)",
   "describe": {
     "columns": [],
     "parameters": {
@@ -11,5 +11,5 @@
     },
     "nullable": []
   },
-  "hash": "81c405fde2bae441583d686701a49c87455244a5316638c00e3bcb732c769aee"
+  "hash": "05f0aa99c804993832f8ee396db1c20bbfbcb6fc0eee4c6fdf001591e3848530"
 }

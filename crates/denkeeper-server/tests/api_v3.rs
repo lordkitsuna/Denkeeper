@@ -5979,6 +5979,113 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(tracked, 0, "a blackhole gives no download to track");
+
+    // D186: an extra version is judged on its own: its profile, its
+    // downloads and its history, which the main judge leaves out.
+    {
+        use denkeeper_server::movie_search::movie_release_search::{
+            load_movie, load_movie_version,
+        };
+        let id = i32::try_from(movie_id).unwrap();
+        let profile: i32 =
+            sqlx::query_scalar("SELECT id FROM movie_quality_profiles ORDER BY id DESC LIMIT 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let version = denkeeper_db::movies::add_movie_version(&pool, id, "2160p", profile, true)
+            .await
+            .unwrap();
+        let client: i32 =
+            sqlx::query_scalar("SELECT id FROM download_clients WHERE library = 'movies' LIMIT 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let mut connection = pool.acquire().await.unwrap();
+        for (download, linked) in [("main-dl", None), ("version-dl", Some(version))] {
+            let tracked = denkeeper_db::downloads::record_movie_grab(
+                &mut connection,
+                &denkeeper_db::downloads::MovieGrab {
+                    download_client_id: client,
+                    download_id: download.to_owned(),
+                    protocol: "usenet".to_owned(),
+                    title: "Possible.Heist.2021.2160p.BluRay.x265-UHD".to_owned(),
+                    indexer: "Usenet films".to_owned(),
+                    movie_id: id,
+                },
+            )
+            .await
+            .unwrap();
+            denkeeper_db::movies::link_download_version(&mut connection, tracked, linked)
+                .await
+                .unwrap();
+        }
+        let grab_row: i32 = sqlx::query_scalar(
+            "INSERT INTO movie_history (movie_id, event_type, quality_id, source_title, data)
+             VALUES ($1, 'grabbed', 19, 'Possible.Heist.2021.2160p.BluRay.x265-UHD', '{}')
+             RETURNING id",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        denkeeper_db::movies::link_history_version(&pool, grab_row, version)
+            .await
+            .unwrap();
+        drop(connection);
+        let main = load_movie(&pool, id).await.unwrap().unwrap();
+        let extra = load_movie_version(&pool, id, version)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(main.judge.queued.len(), 1, "the main download only");
+        assert_eq!(extra.judge.queued.len(), 1, "the version's download only");
+        assert!(
+            main.history.iter().all(|row| row.id != grab_row),
+            "not the main's"
+        );
+        assert_eq!(
+            extra.history.iter().map(|row| row.id).collect::<Vec<_>>(),
+            [grab_row]
+        );
+        assert_eq!(extra.judge.profile.id, profile);
+        assert_eq!(extra.version.as_ref().unwrap().name, "2160p");
+        assert!(
+            load_movie_version(&pool, id, version + 1)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            denkeeper_db::movies::version_downloads_in_queue(&pool, version)
+                .await
+                .unwrap(),
+            1
+        );
+        // Removing the version takes its history and downloads along, so
+        // nothing of it reads as the main's afterwards.
+        assert!(
+            denkeeper_db::movies::delete_movie_version(&pool, id, version)
+                .await
+                .unwrap()
+        );
+        let left: Vec<String> = sqlx::query_scalar(
+            "SELECT download_id FROM tracked_downloads WHERE download_id LIKE '%-dl'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(left, ["main-dl"]);
+        let history: i64 = sqlx::query_scalar("SELECT count(*) FROM movie_history WHERE id = $1")
+            .bind(grab_row)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(history, 0);
+        sqlx::query("DELETE FROM tracked_downloads WHERE download_id = 'main-dl'")
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
     let unknown_movie = send(
         &app,
         "POST",
