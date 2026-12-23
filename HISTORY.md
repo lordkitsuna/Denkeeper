@@ -3541,3 +3541,8 @@ D180. The findings D179 left, fixed one commit each.
 
 - `SearchKind::Text` (one `t=search&q=` request); `release_search::interactive_search_text`; the series search page's query box (`q`), its results cached for Grab and Blocklist (`series_rows`, shared with the versions' page).
 - Tests: `a_text_search_sends_the_users_words` (requests), `interactive_search_lists_judges_and_grabs` searches by its own words.
+
+## 2026-12-23: Previous and next episode (21d18, D191)
+
+- `interactive_search_page::neighbours`; the episode search's previous and next links.
+- Tests: `neighbours_by_season_and_number`, `interactive_search_lists_judges_and_grabs` (the first episode links 1x02, no previous).

@@ -33,7 +33,7 @@ them; I did not re-check every link.
 - Health message says why a provider was disabled: #6836 (8). Small. Done (D191), indexers.
 - RSS sync interval above 120 minutes: forums 5900 (11.7k views), 40433. Small. Done (D191).
 - Override the query in interactive search: forum 41230, #332. Small–medium. Done (D191), series.
-- Next/previous episode in interactive search: forum 39837. Small.
+- Next/previous episode in interactive search: forum 39837. Small. Done (D191).
 - Warn before leaving an unsaved form: #6102. Small. Done (D191).
 
 ## Radarr

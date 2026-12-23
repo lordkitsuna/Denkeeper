@@ -2523,6 +2523,21 @@ async fn interactive_search_lists_judges_and_grabs(pool: PgPool) {
     // The user's own words (D191): one text search, its results judged
     // for the episode and grabbable from the cache.
     assert!(again.body.contains(r#"name="q""#), "{}", again.body);
+    // The next episode, one step away (D191).
+    let next_id = episodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["seasonNumber"] == 1 && e["episodeNumber"] == 2)
+        .expect("the show has a second episode")["id"]
+        .clone();
+    assert!(
+        again.body.contains(&format!(
+            r#"href="/series/possible-agents/search?episode={next_id}" rel="next""#
+        )) && !again.body.contains(r#"rel="prev""#),
+        "{}",
+        again.body
+    );
     let worded = signed_in(
         &app,
         "GET",

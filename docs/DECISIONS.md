@@ -6467,3 +6467,9 @@ one commit each, recorded here as they land.
   page runs it and keeps the results in the API's release cache for
   Grab and Blocklist. The main series only: versions' and movies'
   searches keep their generated queries for now.
+- **Previous and next episode** (21d18; Sonarr forum 39837). An
+  episode's Interactive Search links the episodes before and after it,
+  by season and number, so a run of episodes can be searched one after
+  another without going back to the series. Specials step among
+  specials, the other seasons into each other. The links run a fresh
+  search; the query box's words don't carry over.

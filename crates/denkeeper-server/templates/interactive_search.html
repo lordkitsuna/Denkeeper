@@ -3,6 +3,12 @@
 <div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ rows.len() }}</span><span class="toolbar-gap"></span><a class="tool-button" href="{{ back }}">{{ back_label }}</a></div>
 <div class="content">
   <h2>{{ subject }}</h2>
+  {% if previous.is_some() || next.is_some() %}
+  <nav class="episode-steps" aria-label="Other episodes">
+    {% if let Some((link, label)) = previous %}<a class="button" href="{{ link }}" rel="prev">&larr; {{ label }}</a>{% endif %}
+    {% if let Some((link, label)) = next %}<a class="button" href="{{ link }}" rel="next">{{ label }} &rarr;</a>{% endif %}
+  </nav>
+  {% endif %}
   {% if let Some(action) = query_action %}
   <form class="inline-form" action="{{ action }}" method="get" role="search">
     {% if let Some(episode) = episode %}<input type="hidden" name="episode" value="{{ episode }}">{% endif %}

@@ -69,6 +69,52 @@ struct SearchPage {
     query_action: Option<String>,
     /// The words searched, when they were the user's.
     query: String,
+    /// An episode search's neighbours (D191): (link, label).
+    previous: Option<(String, String)>,
+    next: Option<(String, String)>,
+}
+
+/// The episodes before and after `episode` in the series (`episodes`,
+/// API v5's episode resources), by season and number; specials step
+/// among specials only, the other seasons among themselves (D191).
+fn neighbours(episodes: &[Value], episode: i64) -> (Option<&Value>, Option<&Value>) {
+    let key = |item: &Value| {
+        (
+            item["seasonNumber"].as_i64().unwrap_or_default(),
+            item["episodeNumber"].as_i64().unwrap_or_default(),
+        )
+    };
+    let Some(current) = episodes
+        .iter()
+        .find(|item| item["id"].as_i64() == Some(episode))
+    else {
+        return (None, None);
+    };
+    let special = key(current).0 == 0;
+    let mut alike: Vec<&Value> = episodes
+        .iter()
+        .filter(|item| (key(item).0 == 0) == special)
+        .collect();
+    alike.sort_by_key(|item| key(item));
+    let at = alike
+        .iter()
+        .position(|item| item["id"].as_i64() == Some(episode))
+        .unwrap_or_default();
+    let previous = at
+        .checked_sub(1)
+        .and_then(|before| alike.get(before))
+        .copied();
+    (previous, alike.get(at + 1).copied())
+}
+
+/// An episode's label as the search page's heading gives it.
+fn episode_label(episode: &Value) -> String {
+    format!(
+        "{}x{:02} - {}",
+        episode["seasonNumber"].as_i64().unwrap_or_default(),
+        episode["episodeNumber"].as_i64().unwrap_or_default(),
+        episode["title"].as_str().unwrap_or("TBA")
+    )
 }
 
 /// A series search's decisions as the page's rows, each from the API's
@@ -302,6 +348,8 @@ pub async fn show_album(
         no_indexers,
         query_action: None,
         query: String::new(),
+        previous: None,
+        next: None,
     };
     page_frame::render(&page, StatusCode::OK)
 }
@@ -391,6 +439,8 @@ pub async fn show_movie(
         no_indexers,
         query_action: None,
         query: String::new(),
+        previous: None,
+        next: None,
     };
     page_frame::render(&page, StatusCode::OK)
 }
@@ -470,6 +520,8 @@ pub async fn show_movie_version(
         no_indexers,
         query_action: None,
         query: String::new(),
+        previous: None,
+        next: None,
     };
     page_frame::render(&page, StatusCode::OK)
 }
@@ -562,13 +614,10 @@ pub async fn show(
             if found["seriesId"].as_i64() != Some(i64::from(series.id)) {
                 return other_pages::not_found_page(&ui, &viewer, &here);
             }
-            let label = format!(
-                "{}x{:02} - {}",
-                found["seasonNumber"].as_i64().unwrap_or_default(),
-                found["episodeNumber"].as_i64().unwrap_or_default(),
-                found["title"].as_str().unwrap_or("TBA")
-            );
-            (format!("/api/v5/release?episodeId={episode}"), label)
+            (
+                format!("/api/v5/release?episodeId={episode}"),
+                episode_label(&found),
+            )
         }
         (None, Some(season)) => (
             format!(
@@ -605,6 +654,27 @@ pub async fn show(
         },
     };
     let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v5/indexer").await;
+    let (previous, next) = match query.episode {
+        Some(episode) => {
+            let episodes: Vec<Value> = api
+                .get(&format!("/api/v5/episode?seriesId={}", series.id))
+                .await
+                .unwrap_or_default();
+            let link = |item: &Value| {
+                (
+                    format!(
+                        "{}{here}?episode={}",
+                        ui.url_base,
+                        item["id"].as_i64().unwrap_or_default()
+                    ),
+                    episode_label(item),
+                )
+            };
+            let (before, after) = neighbours(&episodes, i64::from(episode));
+            (before.map(link), after.map(link))
+        }
+        None => (None, None),
+    };
     let page = SearchPage {
         frame: PageFrame::new(
             &ui,
@@ -624,6 +694,8 @@ pub async fn show(
         no_indexers,
         query_action: Some(format!("{}{here}", ui.url_base)),
         query: words.unwrap_or_default(),
+        previous,
+        next,
     };
     page_frame::render(&page, StatusCode::OK)
 }
@@ -732,6 +804,8 @@ pub async fn show_series_version(
         no_indexers,
         query_action: None,
         query: String::new(),
+        previous: None,
+        next: None,
     };
     page_frame::render(&page, StatusCode::OK)
 }
@@ -1034,6 +1108,30 @@ pub async fn blocklist_movie(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Seasons step into each other; specials only among themselves.
+    #[test]
+    fn neighbours_by_season_and_number() {
+        let episode = |id: i64, season: i64, number: i64| json!({"id": id, "seasonNumber": season, "episodeNumber": number});
+        let episodes = [
+            episode(4, 2, 1),
+            episode(1, 1, 1),
+            episode(9, 0, 1),
+            episode(2, 1, 2),
+            episode(8, 0, 2),
+        ];
+        let ids = |(before, after): (Option<&Value>, Option<&Value>)| {
+            (
+                before.and_then(|e| e["id"].as_i64()),
+                after.and_then(|e| e["id"].as_i64()),
+            )
+        };
+        assert_eq!(ids(neighbours(&episodes, 1)), (None, Some(2)));
+        assert_eq!(ids(neighbours(&episodes, 2)), (Some(1), Some(4)));
+        assert_eq!(ids(neighbours(&episodes, 4)), (Some(2), None));
+        assert_eq!(ids(neighbours(&episodes, 9)), (None, Some(8)));
+        assert_eq!(ids(neighbours(&episodes, 77)), (None, None));
+    }
 
     #[test]
     fn ages_as_upstream_formats_them() {
