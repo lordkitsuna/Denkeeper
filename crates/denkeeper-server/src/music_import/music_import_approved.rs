@@ -92,6 +92,16 @@ pub struct ImportOptions<'a> {
     pub folder: Option<&'a ParsedAlbumInfo>,
 }
 
+/// The import's mode for `source`; a track cut from a cue sheet image
+/// is Denkeeper's own, so moved whatever the mode (D191).
+fn transfer_mode(context: &Context<'_>, source: &Path) -> Mode {
+    if crate::music_import::cue_import::is_cut_track(source) {
+        Mode::Move
+    } else {
+        context.options.mode
+    }
+}
+
 /// Lidarr's `Import`: the approved decisions imported (by track number,
 /// the larger file first), the others returned with their rejections.
 ///
@@ -477,7 +487,7 @@ async fn import_one(
     let placed = {
         let (source, destination, artist_path) =
             (source.clone(), destination.clone(), artist_path.clone());
-        let mode = context.options.mode;
+        let mode = transfer_mode(context, &source);
         tokio::task::spawn_blocking(move || {
             let made = missing_folders(&artist_path, &destination);
             transfer::place(&source, &destination, mode).map(|temporary| (temporary, made))
@@ -524,7 +534,7 @@ async fn import_one(
         .iter()
         .map(|old| PathBuf::from(&old.path))
         .partition(|old| *old == destination);
-    let mode = context.options.mode;
+    let mode = transfer_mode(context, &source);
     // The file takes its name before the record is committed, so an
     // import is never recorded without its file in place. One of the same
     // name is set aside first, so it isn't overwritten, and recycled after

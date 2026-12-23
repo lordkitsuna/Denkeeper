@@ -111,6 +111,8 @@ pub enum PlannedKind {
     Backup,
     DeleteBackup,
     EmptyRecycleBin,
+    /// A cue sheet image cut into tracks (D191).
+    CutImage,
 }
 
 impl PlannedKind {
@@ -132,6 +134,7 @@ impl PlannedKind {
             Self::Backup => "Back up",
             Self::DeleteBackup => "Delete backup",
             Self::EmptyRecycleBin => "Empty recycle bin",
+            Self::CutImage => "Cut cue sheet image",
         }
     }
 }

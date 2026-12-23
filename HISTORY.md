@@ -3566,3 +3566,8 @@ D180. The findings D179 left, fixed one commit each.
 
 - `music_import::cue_split`: `find_cue_images` (a sheet's FILE by name or stem, two or more tracks, a lossless kind), `split_image` (cut under `.denkeeper-split/`, tagged; nothing left on failure), `TrackWriter` (flacenc a frame at a time). New dependency: `flacenc` 0.5.1.
 - Tests: `an_image_is_cut_losslessly` (16-bit WAV: every sample, the cut points, tags), `a_24_bit_flac_image_is_cut_losslessly`, `images_are_found_by_name_or_stem`, `a_track_past_the_end_fails_cleanly`. The cut files also pass `flac -t`, checked by hand.
+
+## 2026-12-23: Cue sheet images imported (21e3, D191)
+
+- `music_import::cue_import` (`cut_images`, `CutImages`, `is_cut_track`); `media_files::list_cue_sheets`; `PlannedKind::CutImage`; cut tracks always moved (`music_import_approved::transfer_mode`); the poll's import and `process_folder` cut images, the image's `download_files` row from its tracks' outcomes.
+- Tests: `a_cue_sheet_image_is_cut_and_imported` (api_v1: a WAV image by Downloaded Albums Scan and by a finished download), `cut_tracks_replace_their_image_and_are_always_moved`.

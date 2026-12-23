@@ -120,6 +120,24 @@ pub fn list_downloaded_audio_files(root: &Path) -> io::Result<Vec<FoundFile>> {
     list_files_where(root, is_audio, &MUSIC_EXCLUDED_FOLDERS, Links::Skip)
 }
 
+/// The cue sheets (`.cue`) under `root`, as [`list_downloaded_audio_files`]
+/// walks it (D191, 21e).
+///
+/// # Errors
+/// `root` can't be read.
+pub fn list_cue_sheets(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let is_cue = |path: &Path| {
+        path.extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("cue"))
+    };
+    Ok(
+        list_files_where(root, is_cue, &MUSIC_EXCLUDED_FOLDERS, Links::Skip)?
+            .into_iter()
+            .map(|file| file.path)
+            .collect(),
+    )
+}
+
 /// Whether a listing follows symbolic links, to files and to folders.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Links {

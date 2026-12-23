@@ -49,7 +49,7 @@ them; I did not re-check every link.
 - Download trailers: #494 (32, won't fix upstream). Medium.
 
 ## Lidarr
-- Single-file albums with a .cue sheet: #515 (58). Large.
+- Single-file albums with a .cue sheet: #515 (58). Large. Done (D191): cut into per-track FLAC by downloads and Downloaded Albums Scan.
 - Track/song mode: #3047 (45). Large; fights the album model.
 - Artist aliases used in indexer searches: #3481 (39), #804 (29). Medium; partial (matching uses aliases, searches don't). Done (D191): a last tier of up to three alias searches.
 - YouTube Music / Apple Music import lists: #1543 (28), #1766. Medium.

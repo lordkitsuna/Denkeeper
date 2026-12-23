@@ -15,6 +15,7 @@ use denkeeper_parser::music_title_parser::parse_album_title;
 use serde::Deserialize;
 
 use crate::import::transfer::Mode;
+use crate::music_import::cue_import::{self, CutImages};
 use crate::music_import::identification::IdentificationOverrides;
 use crate::music_import::music_import_approved::{
     ImportOptions, ImportedDownload, MusicImportResult, MusicImportResultType,
@@ -319,19 +320,28 @@ async fn process_folder(
             .await
             .unwrap_or_else(|error| Err(std::io::Error::other(error)))
     };
-    let files: Vec<PathBuf> = match listed {
-        Ok(found) => found.into_iter().map(|file| file.path).collect(),
+    let found = match listed {
+        Ok(found) => found,
         Err(error) => {
             tracing::warn!(folder = %folder.display(), %error, "unable to list the folder's audio files");
             Vec::new()
         }
     };
+    // Cue sheet images cut into their tracks first (D191).
+    let cut = if found.is_empty() {
+        CutImages::default()
+    } else {
+        cue_import::cut_images(pool, folder, &found, name).await
+    };
+    let files = cut.files(found.into_iter().map(|file| file.path).collect());
     let folder_info = parse_album_title(name);
     let results = if files.is_empty() {
-        Vec::new()
+        Ok(Vec::new())
     } else {
-        decide_and_import(pool, files, folder_info, mode, artist_id, tracked).await?
+        decide_and_import(pool, files, folder_info, mode, artist_id, tracked).await
     };
+    cut.clean_up().await;
+    let results = results?;
     let moving = mode.transfer(tracked, false) == Mode::Move;
     let imported = results
         .iter()

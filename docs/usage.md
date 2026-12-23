@@ -117,6 +117,20 @@ indexer's name. A file remembers the indexer it was grabbed from, so it
 scores as its release did; files found by a scan or imported from
 another program don't know theirs and never match.
 
+## Albums in one file with a cue sheet
+
+A download (or a folder given to Downloaded Albums Scan) holding a
+whole album in one FLAC, WAV or AIFF file, with the `.cue` sheet that
+says where each track starts, is cut into one FLAC file per track
+before the import. Nothing is lost (the tracks hold exactly the image's
+audio), and each track is tagged from the sheet so the album is
+identified as usual. The cut tracks are made in a `.denkeeper-split`
+folder beside the image and moved into the library. The image and its
+sheet stay where they were, so a torrent can keep seeding. Images in
+Monkey's Audio (`.ape`), WavPack or TTA, or in a lossy format, are left
+whole. Manual Import doesn't cut images yet. In dry run mode the cuts
+are only planned.
+
 ## Recycle bin
 
 With a recycle bin set (Settings > Media Management > Options), deleted

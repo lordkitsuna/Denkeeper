@@ -6502,3 +6502,20 @@ one commit each, recorded here as they land.
   `.denkeeper-split/<image>/` beside the image, on the download's disk,
   and the listings skip that folder. Monkey's Audio, WavPack and TTA
   images, which symphonia can't decode, and lossy ones are left whole.
+- **Importing cue sheet images** (21e3). Before a music download's or a
+  Downloaded Albums Scan folder's files are decided, each image a cue
+  sheet under it cuts is replaced by its tracks (`cue_import`), so
+  identification and the import treat them as any album's files. Cut
+  tracks are Denkeeper's own: they are always moved into the library,
+  whatever the import's mode, which also keeps Hardlinks Only from
+  refusing them. The image and its sheet are left as they were (a
+  torrent keeps seeding, and a move-mode folder with them in it isn't
+  deleted). The staging folder goes after each attempt. A download
+  records the image in `download_files` by its tracks' outcomes:
+  imported when none was rejected (with a track file, for the cleanup),
+  else rejected with each rejected track's reasons. So a failed album is
+  cut again only when it is retried. An image that can't be cut is
+  logged and goes through whole, as before. Dry run plans each cut
+  ("Cut cue sheet image") without making files. Manual Import's listing
+  doesn't cut images yet: its rows are files on disk, and a cut track
+  would be gone by the time the user picks it.

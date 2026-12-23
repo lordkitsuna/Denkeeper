@@ -8548,6 +8548,201 @@ async fn finished_music_downloads_are_imported_as_lidarrs(pool: PgPool) {
 
 /// D181: a music import's leftover folder check (no audio left) never
 /// deletes another library's folder, which holds no audio either.
+/// A single-file album with its cue sheet (D191, 21e): the image cut
+/// into FLAC tracks, imported as the album's, the cut files' folder gone
+/// and the image left where it was.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_cue_sheet_image_is_cut_and_imported(pool: PgPool) {
+    use denkeeper_server::music_import::downloaded_albums_scan::run_downloaded_albums_scan;
+    let fake = FakeMusicBrainz::start().await;
+    serve_artist(&fake);
+    let client =
+        Arc::new(MusicBrainzClient::with_base_url(fake.base_url.clone(), Duration::ZERO).unwrap());
+    let mut registry = Registry::new();
+    denkeeper_server::music_artists::register(
+        &mut registry,
+        pool.clone(),
+        Some(client.clone()),
+        None,
+    );
+    let app = app_with(pool.clone(), Some(client));
+    let music = tempfile::tempdir().unwrap();
+    let root = music.path().to_str().unwrap().to_owned();
+    let metadata = send(&app, "GET", "/api/v1/metadataprofile", None)
+        .await
+        .body[0]["id"]
+        .clone();
+    let quality = send(&app, "GET", "/api/v1/qualityprofile", None).await.body[0]["id"].clone();
+    send(
+        &app,
+        "POST",
+        "/api/v1/rootfolder",
+        Some(
+            json!({"name": "Music", "path": root, "defaultMetadataProfileId": metadata,
+                    "defaultQualityProfileId": quality}),
+        ),
+    )
+    .await;
+    let added = send(
+        &app,
+        "POST",
+        "/api/v1/artist",
+        Some(json!({
+            "artistName": "Made Up Band", "foreignArtistId": ARTIST, "rootFolderPath": root,
+            "qualityProfileId": quality, "metadataProfileId": metadata,
+            "addOptions": {"monitor": "all"},
+        })),
+    )
+    .await;
+    let artist = added.body["id"].as_i64().unwrap();
+    let artist_path = std::path::PathBuf::from(added.body["path"].as_str().unwrap());
+    registry
+        .get("RefreshArtist")
+        .unwrap()
+        .start(command(
+            "RefreshArtist",
+            json!({"artistIds": [artist], "isNewArtist": true}),
+        ))
+        .await
+        .unwrap();
+    let mut naming = send(&app, "GET", "/api/v1/config/naming", None).await.body;
+    naming["renameTracks"] = json!(true);
+    send(&app, "PUT", "/api/v1/config/naming/1", Some(naming)).await;
+
+    // Two seconds of 16-bit stereo cut into "One" and "Two", a second
+    // each, as the fake's releases have them.
+    let image = |folder: &std::path::Path, album: &str| {
+        std::fs::create_dir_all(folder).unwrap();
+        let frames: u32 = 44_100 * 2;
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + frames * 4).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(44_100u32.to_le_bytes());
+        wav.extend((44_100u32 * 4).to_le_bytes());
+        wav.extend(4u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend((frames * 4).to_le_bytes());
+        for index in 0..frames * 2 {
+            let sample = i16::try_from((index * 37) % 20_000).unwrap() - 10_000;
+            wav.extend(sample.to_le_bytes());
+        }
+        std::fs::write(folder.join(format!("{album}.wav")), wav).unwrap();
+        std::fs::write(
+            folder.join(format!("{album}.cue")),
+            format!(
+                "PERFORMER \"Made Up Band\"\nTITLE \"{album}\"\nFILE \"{album}.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"One\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Two\"\n    INDEX 01 00:01:00\n"
+            ),
+        )
+        .unwrap();
+    };
+    let outside = tempfile::tempdir().unwrap();
+    let scanned = outside.path().join("Made Up Band - First (2001) [FLAC]");
+    image(&scanned, "First");
+    let done = run_downloaded_albums_scan(
+        &pool,
+        &command(
+            "DownloadedAlbumsScan",
+            json!({"path": scanned.display().to_string()}),
+        ),
+    )
+    .await;
+    assert_eq!(done.unwrap().as_deref(), Some("Imported 2 track file(s)"));
+    for name in [
+        "Made Up Band - First - 01 - One.flac",
+        "Made Up Band - First - 02 - Two.flac",
+    ] {
+        let path = artist_path.join("First (2001)").join(name);
+        let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(bytes.starts_with(b"fLaC"), "{name}");
+    }
+    let files = send(
+        &app,
+        "GET",
+        &format!("/api/v1/trackfile?artistId={artist}"),
+        None,
+    )
+    .await
+    .body;
+    assert_eq!(files.as_array().unwrap().len(), 2, "{files}");
+    assert_eq!(files[0]["quality"]["quality"]["name"], "FLAC", "{files}");
+    assert!(
+        !scanned.join(".denkeeper-split").exists(),
+        "the cut files' folder is gone"
+    );
+    assert!(scanned.join("First.wav").is_file(), "the image is left");
+
+    // A finished download holding an image: cut by the poll's import,
+    // the image's row in `download_files` imported with a track file.
+    use denkeeper_server::music_import::music_import_download::process_music_imports;
+    let nzb_folder = tempfile::tempdir().unwrap();
+    let watch_folder = tempfile::tempdir().unwrap();
+    let blackhole = json!({"nzbFolder": nzb_folder.path().display().to_string(),
+                           "watchFolder": watch_folder.path().display().to_string()});
+    let client_id = denkeeper_db::downloads::insert_download_client(
+        &pool,
+        denkeeper_profiles::Library::Music,
+        &denkeeper_db::downloads::DownloadClientDefinition {
+            name: "Music drop".to_owned(),
+            implementation: "UsenetBlackhole".to_owned(),
+            config_contract: "UsenetBlackholeSettings".to_owned(),
+            settings: blackhole.as_object().unwrap().clone(),
+            enable: true,
+            protocol: "usenet".to_owned(),
+            priority: 1,
+            remove_completed_downloads: false,
+            remove_failed_downloads: false,
+            tags: Vec::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let title = "Made Up Band - Second (2005) [FLAC]";
+    let downloaded = watch_folder.path().join(title);
+    image(&downloaded, "Second");
+    denkeeper_server::downloads::monitor::refresh_monitored_downloads(&pool)
+        .await
+        .unwrap();
+    let tracked_id: i32 = sqlx::query_scalar(
+        "UPDATE tracked_downloads SET state = 'importPending' WHERE title = $1 RETURNING id",
+    )
+    .bind(title)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(process_music_imports(&pool, client_id).await.unwrap(), 1);
+    let state: String = sqlx::query_scalar("SELECT state FROM tracked_downloads WHERE id = $1")
+        .bind(tracked_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(state, "imported");
+    assert!(
+        artist_path
+            .join("Second (2005)/Made Up Band - Second - 02 - Two.flac")
+            .is_file()
+    );
+    let settled: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT relative_path, state, track_file_id IS NOT NULL FROM download_files
+         WHERE tracked_download_id = $1",
+    )
+    .bind(tracked_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        settled,
+        [("Second.wav".to_owned(), "imported".to_owned(), true)]
+    );
+    assert!(!downloaded.join(".denkeeper-split").exists());
+    assert!(downloaded.join("Second.wav").is_file(), "the image is left");
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn a_music_import_never_deletes_another_librarys_folder(pool: PgPool) {
     use denkeeper_server::import::source_folder::{delete_if_done, delete_music_folder_if_done};

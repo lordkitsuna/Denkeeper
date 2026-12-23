@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 
 use crate::import::import_download::{block, download_mode};
 use crate::import::media_files::{FoundFile, list_downloaded_audio_files};
+use crate::music_import::cue_import::{self, CutImages};
 use crate::music_import::fingerprint::{AllowFingerprinting, Fingerprinting, acoustid_client};
 use crate::music_import::identification::IdentificationOverrides;
 use crate::music_import::music_import_approved::{
@@ -144,13 +145,21 @@ pub async fn import_music_download(
             })
         })
         .collect();
+    // Cue sheet images cut into their tracks first (D191).
+    let cut = if is_folder && !pending.is_empty() {
+        let owned: Vec<FoundFile> = pending.iter().map(|file| (*file).clone()).collect();
+        cue_import::cut_images(pool, &root, &owned, &tracked.view.title).await
+    } else {
+        CutImages::default()
+    };
     let folder: Option<ParsedAlbumInfo> = is_folder
         .then(|| root.file_name())
         .flatten()
         .and_then(|name| parse_album_title(&cleaned_folder_name(&name.to_string_lossy())));
-    let results = if pending.is_empty() {
-        Vec::new()
-    } else {
+    let outcome: Result<Vec<MusicImportResult>, sqlx::Error> = async {
+        if pending.is_empty() {
+            return Ok(Vec::new());
+        }
         let request = MusicImportRequest {
             download: Some(DownloadSource {
                 title: tracked.view.title.clone(),
@@ -165,7 +174,7 @@ pub async fn import_music_download(
             ..MusicImportRequest::default()
         };
         let settings = import_settings(pool).await?;
-        let paths = pending.iter().map(|file| file.path.clone()).collect();
+        let paths = cut.files(pending.iter().map(|file| file.path.clone()).collect());
         let decisions = music_import_decisions(
             pool,
             paths,
@@ -190,14 +199,25 @@ pub async fn import_music_download(
                 .strict(crate::media_settings::hardlinks_only(pool).await?),
             folder: folder.as_ref(),
         };
-        import_approved_tracks(pool, decisions, &options).await?
+        import_approved_tracks(pool, decisions, &options).await
+    }
+    .await;
+    let results = match outcome {
+        Ok(results) => results,
+        Err(error) => {
+            cut.clean_up().await;
+            return Err(error);
+        }
     };
     // Dry run (D178): the imports were planned; the download stays
     // pending, its files unrecorded.
     if crate::dry_run::active() {
+        cut.clean_up().await;
         return Ok(false);
     }
-    record_files(pool, tracked, &found, &results).await?;
+    let recorded = record_files(pool, tracked, &found, &results, &cut).await;
+    cut.clean_up().await;
+    recorded?;
 
     if verify_import(pool, tracked, &results).await? {
         return Ok(true);
@@ -275,33 +295,75 @@ fn file_name(path: &str) -> String {
     )
 }
 
-/// Each result's outcome in `download_files`: imported; a track another
+/// A result's outcome in `download_files`: imported; a track another
 /// file brought skipped; else rejected with its reasons.
+fn file_outcome(result: &MusicImportResult) -> (&'static str, Vec<String>) {
+    match result.result_type() {
+        MusicImportResultType::Imported => ("imported", Vec::new()),
+        MusicImportResultType::Skipped if result.errors == ["Track has already been imported"] => {
+            ("skipped", result.errors.clone())
+        }
+        _ if result.errors.is_empty() => ("rejected", vec!["Not imported".to_owned()]),
+        _ => ("rejected", result.errors.clone()),
+    }
+}
+
+/// Each file's outcome in `download_files` ([`file_outcome`]). A cue
+/// sheet image's is its tracks' (D191): imported when none was
+/// rejected, else rejected with each rejected track's reasons.
 async fn record_files(
     pool: &PgPool,
     tracked: &TrackedDownload,
     found: &[FoundFile],
     results: &[MusicImportResult],
+    cut: &CutImages,
 ) -> Result<(), sqlx::Error> {
-    let mut connection = pool.acquire().await?;
-    let mut transaction = connection.begin().await?;
+    let mut groups: Vec<(&FoundFile, Vec<&MusicImportResult>)> = Vec::new();
     for result in results {
-        let Some(file) = found
-            .iter()
-            .find(|file| file.path == Path::new(&result.decision.file.path))
-        else {
+        let path = Path::new(&result.decision.file.path);
+        let source = cut
+            .image_of(path)
+            .map_or(path, |image| image.image.path.as_path());
+        let Some(file) = found.iter().find(|file| file.path == source) else {
             continue;
         };
-        let (state, reasons) = match result.result_type() {
-            MusicImportResultType::Imported => ("imported", Vec::new()),
-            MusicImportResultType::Skipped
-                if result.errors == ["Track has already been imported"] =>
-            {
-                ("skipped", result.errors.clone())
-            }
-            _ if result.errors.is_empty() => ("rejected", vec!["Not imported".to_owned()]),
-            _ => ("rejected", result.errors.clone()),
+        match groups.iter_mut().find(|(known, _)| known.path == file.path) {
+            Some((_, group)) => group.push(result),
+            None => groups.push((file, vec![result])),
+        }
+    }
+    let mut connection = pool.acquire().await?;
+    let mut transaction = connection.begin().await?;
+    for (file, group) in groups {
+        let outcomes: Vec<(&str, Vec<String>)> =
+            group.iter().map(|result| file_outcome(result)).collect();
+        let (state, reasons) = if let [only] = outcomes.as_slice() {
+            only.clone()
+        } else if outcomes.iter().all(|(state, _)| *state != "rejected") {
+            let any_imported = outcomes.iter().any(|(state, _)| *state == "imported");
+            (
+                if any_imported { "imported" } else { "skipped" },
+                Vec::new(),
+            )
+        } else {
+            let reasons = group
+                .iter()
+                .zip(&outcomes)
+                .filter(|(_, (state, _))| *state == "rejected")
+                .flat_map(|(result, (_, reasons))| {
+                    let track = file_name(&result.decision.file.path);
+                    reasons
+                        .iter()
+                        .map(move |reason| format!("{track}: {reason}"))
+                })
+                .collect();
+            ("rejected", reasons)
         };
+        let track_file_id = group
+            .iter()
+            .zip(&outcomes)
+            .find(|(_, (state, _))| *state == "imported")
+            .and_then(|(result, _)| result.track_file_id);
         downloads::set_download_file(
             &mut transaction,
             &DownloadFile {
@@ -314,7 +376,7 @@ async fn record_files(
                 movie_file_id: None,
                 // The track file it became, for the download folder
                 // cleanup (D181).
-                track_file_id: result.track_file_id.filter(|_| state == "imported"),
+                track_file_id: track_file_id.filter(|_| state == "imported"),
                 reasons,
             },
         )

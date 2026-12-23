@@ -1364,3 +1364,4 @@ In the owner's order, each its own commit:
   - 21e1: the cue sheet parser (`denkeeper-parser::cue_sheet`).
   - 21e2: cutting an image into FLAC tracks, tagged from the sheet.
   - 21e3: the download import and DownloadedAlbumsScan cut images.
+    Done; step 21 is done.

@@ -208,6 +208,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     file's place by the naming settings, for imports and renames),
     `track_rename.rs` (Lidarr's `RenameTrackFileService`: previews,
     `RenameFiles` with an `artistId`, `RenameArtist`),
+    `cue_split.rs` (a cue sheet image cut into FLAC tracks with
+    `flacenc`, tagged from the sheet; D191), `cue_import.rs` (the
+    images cut before a download's or scanned folder's import),
     `music_disk_scan.rs` (Lidarr's `DiskScanService`: `RescanFolders`),
     `music_manual_import.rs` (Lidarr's manual import: listing,
     reprocessing, `ManualImport` with an artist), `music_extras.rs`
@@ -592,6 +595,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     extensions; `src/music_title_parser.rs`: Lidarr's album, track and
     release group parser;
     `src/music_title.rs`: Lidarr's `CleanArtistName` and `NormalizeTitle`;
+    `src/cue_sheet.rs`: cue sheets read for their tracks (D191);
     `src/movie_quality_parser.rs`: Radarr's quality parser (D106);
     `src/movie_title_parser.rs`: Radarr's title parser, clean titles,
     slugs, scene names; `src/movie_release_group_parser.rs`;

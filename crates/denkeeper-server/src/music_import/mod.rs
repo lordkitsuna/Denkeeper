@@ -4,6 +4,7 @@
 
 pub mod audio_tag;
 pub mod audio_tag_write;
+pub mod cue_import;
 pub mod cue_split;
 pub mod downloaded_albums_scan;
 pub mod fingerprint;
