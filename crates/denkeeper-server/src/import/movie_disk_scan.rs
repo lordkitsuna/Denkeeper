@@ -155,6 +155,36 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
     // one: it is left out of what the main file may be chosen from.
     let versions = movies::movie_versions(pool, Some(&[movie_id])).await?;
     let version_files = movies::movie_version_files(pool, &[movie_id]).await?;
+    // A version's file gone from disk loses its record, as the main's.
+    for known in &version_files {
+        match found
+            .iter()
+            .find(|found| found.relative_path == known.file.relative_path)
+        {
+            None => {
+                let mut connection = pool.acquire().await?;
+                let mut transaction = connection.begin().await?;
+                if movies::delete_movie_version_files(&mut *transaction, &[known.file.id]).await?
+                    > 0
+                {
+                    crate::api::movie_file_routes::deleted_history_of(
+                        &mut transaction,
+                        &loaded.row.path,
+                        &known.file,
+                        "MissingFromDisk",
+                        Some(known.version_id),
+                    )
+                    .await?;
+                    result.removed += 1;
+                }
+                transaction.commit().await?;
+            }
+            Some(found) if found.size != known.file.size => {
+                movies::set_movie_version_file_size(pool, known.file.id, found.size).await?;
+            }
+            Some(_) => {}
+        }
+    }
     let found: Vec<FoundFile> = found
         .into_iter()
         .filter(|file| {

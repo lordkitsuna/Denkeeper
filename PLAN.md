@@ -1307,8 +1307,11 @@ its own commit:
 - 20b: a version's judge (its profile, its file, its downloads and
   history), interactive search and grabbing for a version; downloads
   and history carry the version, the main's reads leave it out.
-- 20c: a version's downloads imported into its file (upgrades within
-  the version), its files found by scans, renamed with the movie's.
+- 20c1: a version's downloads imported into its file (upgrades within
+  the version); its file deleted from the page and with the version;
+  scans dropping a vanished version file.
+- 20c2: a version's files found by scans, renamed with the movie's;
+  failed downloads of a version recorded as its own.
 - 20d: automatic searches, missing and cutoff searches and RSS sync
   judging each monitored version.
 - 20e: series versions, the same steps for episodes.

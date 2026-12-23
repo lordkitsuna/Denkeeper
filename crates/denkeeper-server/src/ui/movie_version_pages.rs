@@ -9,6 +9,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use denkeeper_db::movies::{self, MovieVersionFile, MovieVersionRow, SaveMovieVersionError};
 
+use crate::api::api_error::ApiError;
 use crate::ui::delay_profile_pages::{field, posted};
 use crate::ui::movie_pages::movie_by_slug;
 use crate::ui::page_frame;
@@ -173,10 +174,53 @@ pub async fn delete(
         }
         Err(error) => return page_frame::server_error(&error),
     }
+    // Its file goes to the recycle bin first: left behind, a file named
+    // for a version that's gone could be taken as the main one.
+    if let Err(response) = delete_version_file(&ui, id, version).await {
+        return response;
+    }
     match movies::delete_movie_version(&ui.pool, id, version).await {
         Ok(true) => back(&ui, &slug, "versionDeleted"),
         Ok(false) => StatusCode::NOT_FOUND.into_response(),
         Err(error) => page_frame::server_error(&error),
+    }
+}
+
+/// Deletes the version's file, if it has one, to the recycle bin.
+async fn delete_version_file(ui: &UiState, movie_id: i32, version: i32) -> Result<(), Response> {
+    let files = movies::movie_version_files(&ui.pool, &[movie_id])
+        .await
+        .map_err(|error| page_frame::server_error(&error))?;
+    let Some(found) = files.into_iter().find(|found| found.version_id == version) else {
+        return Ok(());
+    };
+    match crate::api::movie_file_routes::delete_files_of(&ui.pool, &[found.file], Some(version))
+        .await
+    {
+        Ok(()) => Ok(()),
+        Err(ApiError::Conflict(message)) => Err((StatusCode::BAD_REQUEST, message).into_response()),
+        Err(error) => Err(page_frame::server_error(&format!("{error:?}"))),
+    }
+}
+
+/// `POST /movies/{slug}/versions/{id}/file/delete`: the version's file
+/// to the recycle bin, its record gone.
+pub async fn delete_file(
+    State(ui): State<UiState>,
+    Path((slug, version)): Path<(String, i32)>,
+) -> Response {
+    let id = match movie_id(&ui, &slug).await {
+        Ok(id) => id,
+        Err(response) => return response,
+    };
+    match movies::movie_version(&ui.pool, id, version).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    }
+    match delete_version_file(&ui, id, version).await {
+        Ok(()) => back(&ui, &slug, "fileDeleted"),
+        Err(response) => response,
     }
 }
 

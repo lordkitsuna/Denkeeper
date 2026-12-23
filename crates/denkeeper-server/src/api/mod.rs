@@ -4,7 +4,7 @@
 
 mod album_routes;
 mod album_studio_routes;
-mod api_error;
+pub(crate) mod api_error;
 mod api_info;
 mod api_key;
 mod api_state;

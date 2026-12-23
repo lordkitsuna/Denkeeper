@@ -108,7 +108,8 @@
         <tr{% if !version.monitored %} class="unmonitored"{% endif %}>
           <td>{{ version.name }}{% if !version.monitored %} <span class="badge muted">Unmonitored</span>{% endif %}</td>
           <td>{{ version.quality_profile }}</td>
-          <td>{% if let Some((file_path, file_quality, file_size)) = version.file %}<span class="episode-state downloaded">{{ file_quality }}</span> <span class="release-title">{{ file_path }}</span> <span class="muted nowrap">{{ file_size }}</span>{% else %}<span class="episode-state missing">Missing</span>{% endif %}</td>
+          <td>{% if let Some((file_path, file_quality, file_size)) = version.file %}<span class="episode-state downloaded">{{ file_quality }}</span> <span class="release-title">{{ file_path }}</span> <span class="muted nowrap">{{ file_size }}</span>
+            <form class="inline" action="{{ here }}/versions/{{ version.id }}/file/delete" method="post"><button class="icon-button" type="submit" title="Delete file" aria-label="Delete {{ file_path }}">&#10005;</button></form>{% else %}<span class="episode-state missing">Missing</span>{% endif %}</td>
           <td class="narrow nowrap">
             <a class="tool-button" href="{{ here }}/versions/{{ version.id }}/search">Search</a>
             <details class="row-menu">
@@ -121,7 +122,7 @@
                   <button class="button primary" type="submit">Save</button>
                 </form>
                 <form action="{{ here }}/versions/{{ version.id }}/delete" method="post">
-                  <button class="button danger" type="submit">Remove Version</button>
+                  <button class="button danger" type="submit" title="Its file goes to the recycle bin">Remove Version</button>
                 </form>
               </div>
             </details>

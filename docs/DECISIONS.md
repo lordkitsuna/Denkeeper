@@ -6076,10 +6076,23 @@ duplicated queries for the version files.
   Radarr queue and the paged history still list a version's downloads
   and events under the movie, since they are real activity a client
   watching the queue should see. Removing a version removes its
-  history and tracked downloads with it, so none of it reads as the
-  main version's afterwards. The blocklist is shared: a bad release is
+  history with it, so none of it reads as the main version's
+  afterwards; its finished downloads stay, unlinked (deleted, the next
+  poll would find one still in the client as a new download and import
+  it into the main version), and it is refused while one is in the
+  queue. Its file goes to the recycle bin first: left behind, a file
+  named for a version that no longer exists could be taken as the main
+  one. The blocklist is shared: a bad release is
   bad for every version. Held releases stay the main version's until
   20d searches versions on their own.
+- **Importing for a version** (20c1): a download linked to a version
+  is judged by the version's judge and placed as the main file would
+  be, its name ending with the version's, recording a
+  `movie_version_files` row and linked history; an upgrade replaces
+  only the version's own file. Extras and metadata files (NFOs,
+  images) stay the main file's: a version's file gets neither, and a
+  version's file deleted (by hand or missing from disk) doesn't
+  unmonitor the movie.
 - **Searching for a version** runs in the UI's handler (the API has no
   versions), with the API's release cache shared through the UI's API
   client so the grab finds what the search found.

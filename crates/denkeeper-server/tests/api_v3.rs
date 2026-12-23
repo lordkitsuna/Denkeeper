@@ -3746,6 +3746,111 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     std::fs::remove_file(&extra).unwrap();
     std::fs::remove_file(&twin).unwrap();
     std::fs::remove_file(&better).unwrap();
+    // D186: a download grabbed for a version is imported into the
+    // version's own file, named with the version's ending, beside the
+    // main one; scans keep it, and drop its record once it's gone.
+    rescan(json!({"movieId": movie_id})).await;
+    rescan(json!({"movieId": movie_id})).await;
+    let main_before = denkeeper_db::movies::movie_files(&pool, None, None)
+        .await
+        .unwrap();
+    let version = denkeeper_db::movies::add_movie_version(
+        &pool,
+        i32::try_from(movie_id).unwrap(),
+        "Extra Cut",
+        1,
+        true,
+    )
+    .await
+    .unwrap();
+    let versioned = "Possible.Heist.2021.720p.BluRay.x264-VER";
+    let (version_download, _, version_folder) = finish(versioned).await;
+    let mut connection = pool.acquire().await.unwrap();
+    denkeeper_db::movies::link_download_version(&mut connection, version_download, Some(version))
+        .await
+        .unwrap();
+    drop(connection);
+    assert_eq!(
+        denkeeper_server::import::movie_import_download::process_movie_imports(&pool, client_id)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(state(version_download).await, "imported");
+    let version_files =
+        denkeeper_db::movies::movie_version_files(&pool, &[i32::try_from(movie_id).unwrap()])
+            .await
+            .unwrap();
+    assert_eq!(version_files.len(), 1);
+    assert_eq!(version_files[0].version_id, version);
+    let version_path = movie_folder.join(&version_files[0].file.relative_path);
+    assert!(
+        version_files[0]
+            .file
+            .relative_path
+            .ends_with(" - Extra Cut.mkv")
+            && version_path.exists(),
+        "{}",
+        version_files[0].file.relative_path
+    );
+    assert!(!version_folder.join(format!("{versioned}.mkv")).exists());
+    assert_eq!(
+        denkeeper_db::movies::movie_files(&pool, None, None)
+            .await
+            .unwrap(),
+        main_before,
+        "the main file as it was"
+    );
+    let imported_rows: Vec<i32> = sqlx::query_scalar(
+        "SELECT id FROM movie_history WHERE event_type = 'downloadFolderImported'
+         AND source_title = $1",
+    )
+    .bind(versioned)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let version_history = denkeeper_db::movies::movie_version_history(&pool, version)
+        .await
+        .unwrap();
+    assert_eq!(
+        version_history.iter().map(|row| row.id).collect::<Vec<_>>(),
+        imported_rows
+    );
+    assert_eq!(
+        rescan(json!({"movieId": movie_id})).await.as_deref(),
+        Some("0 file(s) found, 0 removed"),
+        "the version's file stays the version's"
+    );
+    std::fs::remove_file(&version_path).unwrap();
+    assert_eq!(
+        rescan(json!({"movieId": movie_id})).await.as_deref(),
+        Some("0 file(s) found, 1 removed")
+    );
+    assert!(
+        denkeeper_db::movies::movie_version_files(&pool, &[i32::try_from(movie_id).unwrap()])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let missing: String = sqlx::query_scalar(
+        "SELECT h.data->>'reason' FROM movie_history h
+         JOIN movie_history_versions v ON v.history_id = h.id
+         WHERE h.event_type = 'movieFileDeleted' AND v.version_id = $1",
+    )
+    .bind(version)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(missing, "MissingFromDisk");
+    assert!(
+        denkeeper_db::movies::delete_movie_version(
+            &pool,
+            i32::try_from(movie_id).unwrap(),
+            version
+        )
+        .await
+        .unwrap()
+    );
 
     // A download no movie matches needs the user.
     let unknown = "Some.Other.Film.1999.1080p.BluRay.x264-GRP";
@@ -6061,8 +6166,8 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
                 .unwrap(),
             1
         );
-        // Removing the version takes its history and downloads along, so
-        // nothing of it reads as the main's afterwards.
+        // Removing the version takes its history along, so nothing of it
+        // reads as the main's afterwards; its downloads stay, unlinked.
         assert!(
             denkeeper_db::movies::delete_movie_version(&pool, id, version)
                 .await
@@ -6074,14 +6179,19 @@ async fn a_movie_is_searched_as_radarr_searches(pool: PgPool) {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(left, ["main-dl"]);
+        assert_eq!(left, ["main-dl", "version-dl"]);
+        let links: i64 = sqlx::query_scalar("SELECT count(*) FROM tracked_download_versions")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(links, 0, "unlinked");
         let history: i64 = sqlx::query_scalar("SELECT count(*) FROM movie_history WHERE id = $1")
             .bind(grab_row)
             .fetch_one(&pool)
             .await
             .unwrap();
         assert_eq!(history, 0);
-        sqlx::query("DELETE FROM tracked_downloads WHERE download_id = 'main-dl'")
+        sqlx::query("DELETE FROM tracked_downloads WHERE download_id IN ('main-dl', 'version-dl')")
             .execute(&pool)
             .await
             .unwrap();

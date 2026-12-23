@@ -100,7 +100,8 @@ pub use movie_release_profile::{
 };
 pub use movie_version::{
     MovieVersionFile, MovieVersionRow, SaveMovieVersionError, add_movie_version,
-    delete_movie_version, download_versions, link_download_version, link_history_version,
-    movie_version, movie_version_files, movie_version_history, movie_versions,
-    update_movie_version, version_downloads_in_queue,
+    delete_movie_version, delete_movie_version_files, download_versions, insert_movie_version_file,
+    link_download_version, link_history_version, movie_version, movie_version_files,
+    movie_version_history, movie_versions, set_movie_version_file_path,
+    set_movie_version_file_size, update_movie_version, version_downloads_in_queue,
 };

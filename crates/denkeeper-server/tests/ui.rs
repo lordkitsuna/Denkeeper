@@ -5945,6 +5945,66 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     );
     let listed = api_json(&app, "/api/v3/movie").await;
     assert!(!listed.to_string().contains("4K HDR"), "{listed}");
+    // The version's file: shown, and deleted to the recycle bin.
+    let movie_id: i32 = listed[0]["id"].as_i64().unwrap().try_into().unwrap();
+    let movie_folder = std::path::PathBuf::from(listed[0]["path"].as_str().unwrap());
+    std::fs::create_dir_all(&movie_folder).unwrap();
+    let version_file = movie_folder.join("Possible Heist (2021) - 4K HDR.mkv");
+    std::fs::write(&version_file, vec![1_u8; 4096]).unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    denkeeper_db::movies::insert_movie_version_file(
+        &mut connection,
+        version,
+        &denkeeper_db::movies::NewMovieFile {
+            movie_id,
+            relative_path: "Possible Heist (2021) - 4K HDR.mkv".to_owned(),
+            size: 4096,
+            scene_name: None,
+            release_group: None,
+            edition: None,
+            original_file_path: None,
+            indexer_flags: 0,
+            quality_id: 19,
+            revision_version: 1,
+            revision_real: 0,
+            revision_is_repack: false,
+            languages: vec![1],
+        },
+    )
+    .await
+    .unwrap();
+    drop(connection);
+    let page = signed_in(&app, "GET", &format!("/movies/{slug}"), &cookie, None).await;
+    assert!(
+        page.body.contains("Possible Heist (2021) - 4K HDR.mkv")
+            && page.body.contains("4 KiB")
+            && page
+                .body
+                .contains(&format!("/versions/{version}/file/delete")),
+        "{}",
+        page.body
+    );
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/versions/{version}/file/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        deleted.location.as_deref(),
+        Some(format!("/movies/{slug}?notice=fileDeleted").as_str()),
+        "{}",
+        deleted.body
+    );
+    assert!(!version_file.exists());
+    assert!(
+        denkeeper_db::movies::movie_version_files(&pool, &[movie_id])
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let search = signed_in(
         &app,
         "GET",

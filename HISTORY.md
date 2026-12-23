@@ -3350,3 +3350,12 @@ D180. The findings D179 left, fixed one commit each.
 - `movie_release_search::load_movie_version` (`load_judge_in`): the version's profile, file, downloads and history; `MovieGrabRequest::version_id` links the grab's download and history row.
 - `ui::api_client::ApiClient::releases`: the API's release cache; `interactive_search_page::show_movie_version` and `grab_movie_version` (`/movies/{slug}/versions/{id}/search`, `/grab`); removing a version is refused while it has downloads in the queue.
 - `a_movie_is_searched_as_radarr_searches` checks each judge's downloads and history and a version's removal; `a_movie_is_added_viewed_edited_and_deleted_through_the_pages` checks the version's search page and a stale grab.
+
+## 2026-12-23: A movie version's downloads imported (20c1)
+
+- `movie_import_download::import_movie_download` loads the version's judge for a linked download; `Placement` names the file with `versioned_stem`, replaces only the version's file and records it with `insert_movie_version_file`, linked history, and no extras or metadata files.
+- `denkeeper_db::movies`: `insert_movie_version_file`, `delete_movie_version_files`, `set_movie_version_file_path`, `set_movie_version_file_size`; `delete_movie_version` keeps the version's tracked downloads, unlinked.
+- `movie_file_routes::deleted_history_of`, `delete_files_of` and `forget_of` for a version's file (no auto unmonitoring); `api_error` visible in the crate.
+- `movie_disk_scan`: a version's file missing from disk loses its record (`MissingFromDisk`, linked); sizes kept up to date.
+- `movie_version_pages::delete_file` (`POST /movies/{slug}/versions/{id}/file/delete`); removing a version deletes its file first.
+- `finished_movie_downloads_are_imported` checks a version's import, the main file untouched, the version's history, a scan keeping then dropping it; `a_movie_is_added_viewed_edited_and_deleted_through_the_pages` checks the file shown and deleted.

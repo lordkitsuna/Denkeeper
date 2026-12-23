@@ -318,6 +318,16 @@ pub async fn delete_bulk(
 /// then from the database either way, with history (reason `Manual`);
 /// folders left empty go when the settings say so.
 pub(crate) async fn delete_files(pool: &PgPool, files: &[MovieFileRow]) -> Result<(), ApiError> {
+    delete_files_of(pool, files, None).await
+}
+
+/// [`delete_files`] for the main files (`version` `None`) or an extra
+/// version's file (D186), which has no extras and its own history.
+pub(crate) async fn delete_files_of(
+    pool: &PgPool,
+    files: &[MovieFileRow],
+    version: Option<i32>,
+) -> Result<(), ApiError> {
     let media = crate::media_settings::media_management(pool).await?;
     for file in files {
         let Some(movie) = movies::movie(pool, file.movie_id).await? else {
@@ -357,7 +367,11 @@ pub(crate) async fn delete_files(pool: &PgPool, files: &[MovieFileRow]) -> Resul
         let subfolder = crate::import::recycle_bin::subfolder(&movie_path, &file.relative_path);
         // Radarr's `MovieFileDeletedEvent`: the file's extras go to the
         // recycle bin too; their rows go with its row (D146).
-        let extras = crate::import::movie_extras::extras_to_recycle(pool, &[file.id]).await?;
+        let extras = if version.is_none() {
+            crate::import::movie_extras::extras_to_recycle(pool, &[file.id]).await?
+        } else {
+            Vec::new()
+        };
         let extras_folder = movie_path.clone();
         let removed = tokio::task::spawn_blocking(move || {
             crate::import::movie_extras::recycle_movie_extras(&bin, &extras_folder, &extras);
@@ -377,7 +391,7 @@ pub(crate) async fn delete_files(pool: &PgPool, files: &[MovieFileRow]) -> Resul
                 return Err(ApiError::Internal("Unable to delete movie file".to_owned()));
             }
         }
-        forget(pool, &movie, file, "Manual").await?;
+        forget_of(pool, &movie, file, "Manual", version).await?;
         // Radarr's `MediaFileDeletionService` on `MovieFileDeletedEvent`.
         if media.delete_empty_folders {
             let folder = movie_path.clone();
@@ -406,19 +420,25 @@ fn root_folder_problem(root: &str) -> Option<&'static str> {
 }
 
 /// The file's record goes with Radarr's `movieFileDeleted` history, in one
-/// transaction; `reason` is its `DeleteMediaFileReason`.
-pub(crate) async fn forget(
+/// transaction; `reason` is its `DeleteMediaFileReason`. `version` names
+/// an extra version's file (D186).
+async fn forget_of(
     pool: &PgPool,
     movie: &MovieRow,
     file: &MovieFileRow,
     reason: &str,
+    version: Option<i32>,
 ) -> Result<(), ApiError> {
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
-    if movies::delete_movie_files(&mut *transaction, &[file.id]).await? == 0 {
+    let gone = match version {
+        None => movies::delete_movie_files(&mut *transaction, &[file.id]).await?,
+        Some(_) => movies::delete_movie_version_files(&mut *transaction, &[file.id]).await?,
+    };
+    if gone == 0 {
         return Ok(());
     }
-    deleted_history(&mut transaction, &movie.path, file, reason).await?;
+    deleted_history_of(&mut transaction, &movie.path, file, reason, version).await?;
     transaction.commit().await?;
     Ok(())
 }
@@ -432,7 +452,20 @@ pub(crate) async fn deleted_history(
     movie_path: &str,
     file: &MovieFileRow,
     reason: &str,
-) -> Result<(), sqlx::Error> {
+) -> Result<i32, sqlx::Error> {
+    deleted_history_of(connection, movie_path, file, reason, None).await
+}
+
+/// [`deleted_history`] for the main file (`version` `None`) or an extra
+/// version's (D186): a version's row is linked to it, and a version's
+/// file going doesn't unmonitor the movie.
+pub(crate) async fn deleted_history_of(
+    connection: &mut PgConnection,
+    movie_path: &str,
+    file: &MovieFileRow,
+    reason: &str,
+    version: Option<i32>,
+) -> Result<i32, sqlx::Error> {
     let path = FilePath::new(movie_path).join(&file.relative_path);
     let mut data = serde_json::Map::new();
     data.insert("reason".to_owned(), json!(reason));
@@ -444,7 +477,7 @@ pub(crate) async fn deleted_history(
         "indexerFlags".to_owned(),
         json!(flag_names(file.indexer_flags)),
     );
-    NewMovieHistory {
+    let history_id = NewMovieHistory {
         movie_id: file.movie_id,
         event_type: "movieFileDeleted",
         quality_id: file.quality_id,
@@ -458,6 +491,9 @@ pub(crate) async fn deleted_history(
     }
     .insert(&mut *connection)
     .await?;
+    if let Some(version) = version {
+        movies::link_history_version(&mut *connection, history_id, version).await?;
+    }
     let event = if reason == "Upgrade" {
         denkeeper_notifications::Event::MovieFileDeleteForUpgrade
     } else {
@@ -472,11 +508,12 @@ pub(crate) async fn deleted_history(
     notice.delete_reason = Some(reason.to_owned());
     crate::notifications::notice_builder::queue(connection, &notice).await?;
     if reason != "Upgrade"
+        && version.is_none()
         && crate::media_settings::movie_media_management(&mut *connection)
             .await?
             .auto_unmonitor_previously_downloaded_movies
     {
         movies::set_movie_monitored(&mut *connection, file.movie_id, false).await?;
     }
-    Ok(())
+    Ok(history_id)
 }

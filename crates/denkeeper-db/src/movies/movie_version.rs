@@ -5,7 +5,7 @@
 use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, PgExecutor, PgPool};
 
-use super::{MovieFileRow, MovieHistoryRow};
+use super::{MovieFileRow, MovieHistoryRow, NewMovieFile};
 
 /// A stored extra version.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,9 +135,12 @@ pub async fn update_movie_version(
     Ok(())
 }
 
-/// Deletes a version of `movie_id` with its file's record, and its
-/// history and tracked downloads, which would otherwise read as the main
-/// version's; false when there was none.
+/// Deletes a version of `movie_id` with its file's record and its
+/// history, which would otherwise read as the main version's; false when
+/// there was none. Its tracked downloads stay, unlinked: deleted, the
+/// next poll would find a finished one in the client again as a new
+/// download to import, and the finished ones nothing judges or imports
+/// again. (Ones still in the queue are refused by the caller.)
 pub async fn delete_movie_version(
     pool: &PgPool,
     movie_id: i32,
@@ -157,14 +160,6 @@ pub async fn delete_movie_version(
     sqlx::query!(
         "DELETE FROM movie_history
          WHERE id IN (SELECT history_id FROM movie_history_versions WHERE version_id = $1)",
-        id,
-    )
-    .execute(&mut *transaction)
-    .await?;
-    sqlx::query!(
-        "DELETE FROM tracked_downloads
-         WHERE id IN (SELECT tracked_download_id FROM tracked_download_versions
-                      WHERE version_id = $1)",
         id,
     )
     .execute(&mut *transaction)
@@ -336,4 +331,89 @@ pub async fn movie_version_history(
     )
     .fetch_all(executor)
     .await
+}
+
+/// Stores `file` as version `version_id`'s, replacing the record of any
+/// file it had; returns the new id. `file.movie_id` is the version's
+/// movie.
+pub async fn insert_movie_version_file(
+    connection: &mut PgConnection,
+    version_id: i32,
+    file: &NewMovieFile,
+) -> Result<i32, sqlx::Error> {
+    sqlx::query!(
+        "DELETE FROM movie_version_files WHERE version_id = $1",
+        version_id
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query_scalar!(
+        r#"
+        INSERT INTO movie_version_files (version_id, movie_id, relative_path, size, scene_name,
+                                         release_group, edition, original_file_path,
+                                         indexer_flags, quality_id, revision_version,
+                                         revision_real, revision_is_repack, languages)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        RETURNING id
+        "#,
+        version_id,
+        file.movie_id,
+        file.relative_path,
+        file.size,
+        file.scene_name,
+        file.release_group,
+        file.edition,
+        file.original_file_path,
+        file.indexer_flags,
+        file.quality_id,
+        file.revision_version,
+        file.revision_real,
+        file.revision_is_repack,
+        &file.languages,
+    )
+    .fetch_one(connection)
+    .await
+}
+
+/// Deletes version files' records; returns how many there were.
+pub async fn delete_movie_version_files(
+    executor: impl PgExecutor<'_>,
+    ids: &[i32],
+) -> Result<u64, sqlx::Error> {
+    let deleted = sqlx::query!("DELETE FROM movie_version_files WHERE id = ANY($1)", ids)
+        .execute(executor)
+        .await?;
+    Ok(deleted.rows_affected())
+}
+
+/// A version file's new place, relative to the movie's folder.
+pub async fn set_movie_version_file_path(
+    executor: impl PgExecutor<'_>,
+    id: i32,
+    relative_path: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE movie_version_files SET relative_path = $2 WHERE id = $1",
+        id,
+        relative_path
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
+/// A version file's size in bytes, as found on disk.
+pub async fn set_movie_version_file_size(
+    executor: impl PgExecutor<'_>,
+    id: i32,
+    size: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE movie_version_files SET size = $2 WHERE id = $1",
+        id,
+        size
+    )
+    .execute(executor)
+    .await?;
+    Ok(())
 }

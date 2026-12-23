@@ -29,7 +29,7 @@ use crate::import::movie_import_decision::{
     MovieFileDecision, MovieImportContext, decide_movie_file, is_movie_sample,
 };
 use crate::import::transfer;
-use crate::movie_search::movie_release_search::{LoadedMovie, load_movie};
+use crate::movie_search::movie_release_search::{LoadedMovie, load_movie, load_movie_version};
 use crate::movie_search::movie_specs::flag_names;
 use crate::notifications::notice_builder;
 use denkeeper_notifications::{Event, NoticeDownload, NoticeRelease};
@@ -163,7 +163,16 @@ pub async fn import_movie_download(
     let Some(movie_id) = tracked.movie_id else {
         return block(pool, tracked, unparsed()).await;
     };
-    let Some(loaded) = load_movie(pool, movie_id).await? else {
+    // A download grabbed for an extra version goes to the version (D186).
+    let version = movies::download_versions(pool, &[tracked.id])
+        .await?
+        .first()
+        .map(|(_, version)| *version);
+    let loaded = match version {
+        Some(version) => load_movie_version(pool, movie_id, version).await?,
+        None => load_movie(pool, movie_id).await?,
+    };
+    let Some(loaded) = loaded else {
         return block(pool, tracked, unparsed()).await;
     };
     let root = PathBuf::from(&tracked.view.output_path);
@@ -449,8 +458,12 @@ impl Placement<'_> {
             revision_version: decision.quality.revision.version,
             revision_real: decision.quality.revision.real,
         };
-        let name = build_movie_file_name(self.naming, self.naming_movie, &file, &formats)
+        let mut name = build_movie_file_name(self.naming, self.naming_movie, &file, &formats)
             .map_err(|error| error.to_string())?;
+        // An extra version's file: the main name with the version's (D186).
+        if let Some(version) = &self.loaded.version {
+            name = denkeeper_organizer::versions::versioned_stem(&name, &version.name);
+        }
         let extension = decision
             .file
             .path
@@ -482,10 +495,18 @@ impl Placement<'_> {
             ));
         }
         let destination = movie_path.join(&relative_path);
-        let old: Option<MovieFileRow> = movies::movie_files(pool, Some(&[movie.id]), None)
-            .await?
-            .into_iter()
-            .next();
+        let version = self.loaded.version.as_ref().map(|version| version.id);
+        let old: Option<MovieFileRow> = match version {
+            None => movies::movie_files(pool, Some(&[movie.id]), None)
+                .await?
+                .into_iter()
+                .next(),
+            Some(version) => movies::movie_version_files(pool, &[movie.id])
+                .await?
+                .into_iter()
+                .find(|found| found.version_id == version)
+                .map(|found| found.file),
+        };
         let replaced_here = old
             .as_ref()
             .is_some_and(|old| movie_path.join(&old.relative_path) == destination);
@@ -527,11 +548,13 @@ impl Placement<'_> {
         };
         // The replaced file's extras go to the recycle bin with it; their
         // rows go with its row.
-        let old_extras = crate::import::movie_extras::extras_to_recycle(
-            pool,
-            &old.iter().map(|old| old.id).collect::<Vec<_>>(),
-        )
-        .await?;
+        // A version's file has no extras of its own (D186).
+        let old_ids: Vec<i32> = old
+            .iter()
+            .filter(|_| version.is_none())
+            .map(|old| old.id)
+            .collect();
+        let old_extras = crate::import::movie_extras::extras_to_recycle(pool, &old_ids).await?;
         let (file_id, transaction) = match self
             .record(pool, decision, &relative_path, old.as_ref())
             .await
@@ -610,6 +633,10 @@ impl Placement<'_> {
             );
         })
         .await;
+        // Extras and metadata files are the main file's (D186).
+        if version.is_some() {
+            return Ok(Ok(file_id));
+        }
         let extras = crate::import::movie_extras::MovieExtrasSource {
             movie_id: movie.id,
             movie_path: extras_folder,
@@ -655,21 +682,27 @@ impl Placement<'_> {
             None => Some(original_path(&decision.file.path, self.folder_name)),
         };
         let revision = decision.quality.revision;
+        let version = self.loaded.version.as_ref().map(|version| version.id);
         let mut transaction = pool.begin().await?;
         let mut replaced = None;
-        if let Some(old) = old
-            && movies::delete_movie_files(&mut *transaction, &[old.id]).await? > 0
-        {
-            crate::api::movie_file_routes::deleted_history(
-                &mut transaction,
-                &movie.path,
-                old,
-                "Upgrade",
-            )
-            .await?;
-            replaced = Some(old);
+        if let Some(old) = old {
+            let gone = match version {
+                None => movies::delete_movie_files(&mut *transaction, &[old.id]).await?,
+                Some(_) => movies::delete_movie_version_files(&mut *transaction, &[old.id]).await?,
+            };
+            if gone > 0 {
+                crate::api::movie_file_routes::deleted_history_of(
+                    &mut transaction,
+                    &movie.path,
+                    old,
+                    "Upgrade",
+                    version,
+                )
+                .await?;
+                replaced = Some(old);
+            }
         }
-        let file_id = NewMovieFile {
+        let new_file = NewMovieFile {
             movie_id: movie.id,
             relative_path: relative_path.to_owned(),
             size: decision.file.size,
@@ -683,9 +716,13 @@ impl Placement<'_> {
             revision_real: i16::try_from(revision.real).unwrap_or(0),
             revision_is_repack: revision.is_repack,
             languages: decision.languages.clone(),
-        }
-        .insert(&mut transaction)
-        .await?;
+        };
+        let file_id = match version {
+            None => new_file.insert(&mut transaction).await?,
+            Some(version) => {
+                movies::insert_movie_version_file(&mut transaction, version, &new_file).await?
+            }
+        };
         let mut data = Map::new();
         data.insert("fileId".to_owned(), json!(file_id.to_string()));
         data.insert(
@@ -720,7 +757,7 @@ impl Placement<'_> {
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_default()
         });
-        NewMovieHistory {
+        let history_id = NewMovieHistory {
             movie_id: movie.id,
             event_type: "downloadFolderImported",
             quality_id: decision.quality.quality.id,
@@ -734,14 +771,18 @@ impl Placement<'_> {
         }
         .insert(&mut transaction)
         .await?;
+        if let Some(version) = version {
+            movies::link_history_version(&mut *transaction, history_id, version).await?;
+        }
         if let Some(tracked) = self.tracked {
+            // A version's file isn't a `movie_files` row to point at.
             downloads::set_download_file(
                 &mut transaction,
                 &file_row(
                     tracked,
                     &decision.file,
                     "imported",
-                    Some(file_id),
+                    version.is_none().then_some(file_id),
                     Vec::new(),
                 ),
             )

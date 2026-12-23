@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM movie_version_files WHERE version_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2de0f9f866170ee7d785a3d2ad205d41373d81d7b51b9c4ebbc1cd0e038f829c"
+}
