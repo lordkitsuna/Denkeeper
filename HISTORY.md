@@ -3495,3 +3495,9 @@ D180. The findings D179 left, fixed one commit each.
 - `series_select_pages::rename_previews`: the planned renames of the checked items, shown on both lists' Rename Files confirmation.
 - The Movies list's select mode: Rename Files, queuing `RenameMovie` with `movieIds`.
 - Tests: the movie page test previews a misnamed file and queues the rename; the series select test sees "nothing to rename".
+
+## 2026-12-23: A movie's chosen title (21d9, D191)
+
+- Migration 113: `movies.title_choice`, `movies.tmdb_title`; `movies::title_choices`, `set_title_choice`; refreshes keep the choice.
+- The movie edit page's Title select; searches add TMDB's title.
+- Tests: `movies_are_looked_up_added_and_refreshed` (a refresh keeps the choice; clearing it), the movie page test (choosing, refusing an unknown title, clearing).

@@ -174,7 +174,9 @@ async fn write_metadata(
     let done = sqlx::query!(
         r#"
         UPDATE movies SET
-            imdb_id = $2, title = $3, original_title = $4, sort_title = $5, clean_title = $6,
+            imdb_id = $2, title = COALESCE(title_choice, $3),
+            tmdb_title = CASE WHEN title_choice IS NULL THEN NULL ELSE $3 END,
+            original_title = $4, sort_title = $5, clean_title = $6,
             clean_original_title = $7, status = $8, overview = $9, year = $10, secondary_year = $11,
             in_cinemas = $12, physical_release = $13, digital_release = $14, runtime = $15,
             certification = $16, studio = $17, website = $18, youtube_trailer_id = $19,
@@ -426,6 +428,76 @@ pub async fn movie_by_slug(pool: &PgPool, slug: &str) -> Result<Option<MovieRow>
     movie_rows!("WHERE m.title_slug = $1", slug)
         .fetch_optional(pool)
         .await
+}
+
+/// The titles a movie can go by (D191): TMDB's, the one chosen if any,
+/// and the others (its original title, then its alternative titles).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TitleChoices {
+    pub tmdb_title: String,
+    pub chosen: Option<String>,
+    /// Without TMDB's title, each once.
+    pub others: Vec<String>,
+}
+
+/// A movie's [`TitleChoices`]; `None` for an unknown movie.
+pub async fn title_choices(
+    pool: &PgPool,
+    movie_id: i32,
+) -> Result<Option<TitleChoices>, sqlx::Error> {
+    let Some(row) = sqlx::query!(
+        r#"
+        SELECT COALESCE(m.tmdb_title, m.title) AS "tmdb_title!", m.title_choice, m.original_title,
+               array(SELECT a.title FROM movie_alternative_titles a
+                     WHERE a.movie_id = m.id ORDER BY a.id) AS "alternatives!"
+        FROM movies m WHERE m.id = $1
+        "#,
+        movie_id,
+    )
+    .fetch_optional(pool)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let mut others: Vec<String> = Vec::new();
+    for title in row.original_title.into_iter().chain(row.alternatives) {
+        if title != row.tmdb_title && !others.contains(&title) {
+            others.push(title);
+        }
+    }
+    Ok(Some(TitleChoices {
+        tmdb_title: row.tmdb_title,
+        chosen: row.title_choice,
+        others,
+    }))
+}
+
+/// Has the movie go by `choice` (D191; Radarr #1447), or by TMDB's
+/// title again with `None`; refreshes keep the choice. Only its original
+/// title or one of its alternative titles may be chosen: `false` for any
+/// other, and for an unknown movie.
+pub async fn set_title_choice(
+    pool: &PgPool,
+    movie_id: i32,
+    choice: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        r#"
+        UPDATE movies SET
+            title_choice = $2,
+            tmdb_title = CASE WHEN $2::text IS NULL THEN NULL ELSE COALESCE(tmdb_title, title) END,
+            title = COALESCE($2, tmdb_title, title)
+        WHERE id = $1
+          AND ($2::text IS NULL OR $2 = original_title
+               OR EXISTS (SELECT 1 FROM movie_alternative_titles a
+                          WHERE a.movie_id = $1 AND a.title = $2))
+        "#,
+        movie_id,
+        choice,
+    )
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 /// Alternative titles of the movies, as `(movie id, title id, title,

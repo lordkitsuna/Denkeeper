@@ -738,7 +738,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
   - `src/library/series_version.rs`: a series' extra versions, their
     episode files and the download and history links (D186).
   - `src/movies/`: the movie library (D98, D99): `movie.rs` (movie rows,
-    tags, alternative titles, translations; D127), `movie_match_data.rs`
+    tags, alternative titles, translations; D127; the chosen title,
+    D191), `movie_match_data.rs`
     (what movie matching loads; D128), `movie_quality.rs` (movie quality
     definitions and profiles; D100), `movie_history.rs` (D135),
     `movie_blocklist.rs` (D136), `movie_pending.rs` (D137),

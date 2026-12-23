@@ -822,11 +822,35 @@ struct MovieEditPage {
     path: String,
     profiles: Vec<Choice>,
     availability: Vec<Choice>,
+    /// The titles it can go by (D191); empty with only TMDB's. The
+    /// empty value is TMDB's.
+    titles: Vec<Choice>,
+}
+
+/// The Title select's choices: TMDB's (value "") first, then the others.
+fn title_options(choices: &denkeeper_db::movies::TitleChoices) -> Vec<Choice> {
+    if choices.others.is_empty() {
+        return Vec::new();
+    }
+    let chosen = choices.chosen.as_deref();
+    std::iter::once(Choice {
+        value: String::new(),
+        label: format!("{} (TMDB)", choices.tmdb_title),
+        selected: chosen.is_none(),
+    })
+    .chain(choices.others.iter().map(|title| Choice {
+        value: title.clone(),
+        label: title.clone(),
+        selected: chosen == Some(title.as_str()),
+    }))
+    .collect()
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditForm {
+    /// The title chosen (D191): "" for TMDB's; absent when not offered.
+    title: Option<String>,
     monitored: Option<String>,
     minimum_availability: String,
     quality_profile_id: i32,
@@ -844,6 +868,11 @@ async fn edit_page(
         Ok(profiles) => profiles,
         Err(error) => return page_frame::server_error(&error),
     };
+    let titles = match denkeeper_db::movies::title_choices(&ui.pool, movie.id).await {
+        Ok(Some(choices)) => title_options(&choices),
+        Ok(None) => Vec::new(),
+        Err(error) => return page_frame::server_error(&error),
+    };
     let status = if error.is_some() {
         StatusCode::BAD_REQUEST
     } else {
@@ -859,6 +888,7 @@ async fn edit_page(
         path: movie.path.clone().unwrap_or_default(),
         profiles: series_edit_page::profile_choices(profiles, movie.quality_profile_id),
         availability: series_edit_page::choices(AVAILABILITY, &movie.minimum_availability),
+        titles,
     };
     page_frame::render(&page, status)
 }
@@ -906,6 +936,17 @@ pub async fn save_edit(
         .await;
     match sent {
         Ok(_) => {
+            if let Some(title) = form.title.as_deref() {
+                let choice = Some(title.trim()).filter(|title| !title.is_empty());
+                match denkeeper_db::movies::set_title_choice(&ui.pool, movie.id, choice).await {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        let error = format!("'{title}' isn't one of this movie's titles");
+                        return edit_page(&ui, &viewer, &slug, &movie, Some(error)).await;
+                    }
+                    Err(error) => return page_frame::server_error(&error),
+                }
+            }
             Redirect::to(&format!("{}/movies/{slug}?notice=saved", ui.url_base)).into_response()
         }
         Err(error @ (ApiCallError::Validation(_) | ApiCallError::Refused { .. })) => {

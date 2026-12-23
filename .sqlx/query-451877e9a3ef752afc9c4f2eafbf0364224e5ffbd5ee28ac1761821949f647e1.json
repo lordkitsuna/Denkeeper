@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE movies SET\n            title_choice = $2,\n            tmdb_title = CASE WHEN $2::text IS NULL THEN NULL ELSE COALESCE(tmdb_title, title) END,\n            title = COALESCE($2, tmdb_title, title)\n        WHERE id = $1\n          AND ($2::text IS NULL OR $2 = original_title\n               OR EXISTS (SELECT 1 FROM movie_alternative_titles a\n                          WHERE a.movie_id = $1 AND a.title = $2))\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "451877e9a3ef752afc9c4f2eafbf0364224e5ffbd5ee28ac1761821949f647e1"
+}

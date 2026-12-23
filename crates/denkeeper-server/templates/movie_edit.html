@@ -6,6 +6,15 @@
     {% if let Some(error) = error %}
     <div class="alert danger" role="alert">{{ error }}</div>
     {% endif %}
+    {% if !titles.is_empty() %}
+    <div class="field">
+      <label for="title">Title</label>
+      <select id="title" name="title">
+        {% for choice in titles %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+      </select>
+      <span class="help">The title the movie goes by on these pages and in file names; refreshes keep it. Matching releases still uses all of its titles.</span>
+    </div>
+    {% endif %}
     <label class="checkbox"><input type="checkbox" name="monitored" value="on"{% if monitored %} checked{% endif %}> Monitored</label>
     <div class="field">
       <label for="minimumAvailability">Minimum Availability</label>

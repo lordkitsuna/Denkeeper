@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT COALESCE(m.tmdb_title, m.title) AS \"tmdb_title!\", m.title_choice, m.original_title,\n               array(SELECT a.title FROM movie_alternative_titles a\n                     WHERE a.movie_id = m.id ORDER BY a.id) AS \"alternatives!\"\n        FROM movies m WHERE m.id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tmdb_title!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "title_choice",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "title_choice"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "original_title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "movies",
+            "name": "original_title"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "alternatives!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "fbc090711ec7587a5636c016439061069934ef70e452df7197e1770e8aa84021"
+}

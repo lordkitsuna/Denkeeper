@@ -174,6 +174,38 @@ async fn movies_are_looked_up_added_and_refreshed(pool: PgPool) {
         ["oultimogolpe", "derletztecoup", "eincoup"]
     );
 
+    // A title chosen among its others is kept by refreshes (D191).
+    assert!(
+        !movies::set_title_choice(&pool, id, Some("Not Its Title"))
+            .await
+            .unwrap()
+    );
+    assert!(
+        movies::set_title_choice(&pool, id, Some("Der letzte Coup"))
+            .await
+            .unwrap()
+    );
+    let choices = movies::title_choices(&pool, id).await.unwrap().unwrap();
+    assert_eq!(choices.tmdb_title, "Possible Heist: Redux");
+    assert_eq!(choices.chosen.as_deref(), Some("Der letzte Coup"));
+    assert_eq!(choices.others, ["Possible Heist", "Der letzte Coup"]);
+    fake.serve(
+        &format!("/movie/{MOVIE}"),
+        details("Possible Heist: Reloaded"),
+    );
+    refresh_movie(&pool, &tmdb, id, "US").await.unwrap();
+    let kept = movies::movie(&pool, id).await.unwrap().unwrap();
+    assert_eq!(kept.title, "Der letzte Coup");
+    assert_eq!(
+        kept.clean_title, "possibleheistreloaded",
+        "matching keeps TMDB's"
+    );
+    let choices = movies::title_choices(&pool, id).await.unwrap().unwrap();
+    assert_eq!(choices.tmdb_title, "Possible Heist: Reloaded");
+    assert!(movies::set_title_choice(&pool, id, None).await.unwrap());
+    let back = movies::movie(&pool, id).await.unwrap().unwrap();
+    assert_eq!(back.title, "Possible Heist: Reloaded");
+
     // Gone from TMDB: kept, marked deleted.
     fake.forget(&format!("/movie/{MOVIE}"));
     refresh_movie(&pool, &tmdb, id, "US").await.unwrap();

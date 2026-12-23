@@ -1348,4 +1348,5 @@ In the owner's order, each its own commit:
   - 21d6: the Indexer custom format condition.
   - 21d7: blocklisting a release from search results.
   - 21d8: a mass rename previewed before it runs.
+  - 21d9: a movie's title chosen among its others.
 - 21e: single-file albums with a cue sheet, split into per-track FLAC.

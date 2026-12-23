@@ -6382,3 +6382,12 @@ one commit each, recorded here as they land.
   `/api/v5/rename`), or says there is nothing to rename. One preview
   request per item, as the API takes one id at a time; selections are
   a page's worth.
+- **A movie's title chosen** (21d9; Radarr #1447). Its edit page offers
+  TMDB's title, its original title and its alternative titles; the one
+  chosen becomes `title` (migration 113: `title_choice`, and
+  `tmdb_title` keeping TMDB's meanwhile), so the pages, file names and
+  both APIs show it, and refreshes write TMDB's changes to `tmdb_title`
+  only. Clean and sort titles stay TMDB's, so release matching and the
+  list's order don't move; searches send TMDB's title as well as the
+  chosen one. Only titles the movie already has can be chosen (a free
+  title would be one more thing matching doesn't know).

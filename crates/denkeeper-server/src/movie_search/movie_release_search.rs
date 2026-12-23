@@ -496,14 +496,18 @@ fn wanted_languages(
     wanted
 }
 
-/// Radarr's search criteria: the movie's ids and year; its title, original
-/// title and translations into wanted languages, blank ones and repeats
-/// (ignoring case) left out.
+/// Radarr's search criteria: the movie's ids and year; its title (TMDB's
+/// too when another was chosen, D191), original title and translations
+/// into wanted languages, blank ones and repeats (ignoring case) left out.
 async fn criteria(pool: &PgPool, movie: &LoadedMovie) -> Result<MovieSearchCriteria, sqlx::Error> {
     let translations = movies::translations(pool, &[movie.row.id]).await?;
+    let tmdb_title = movies::title_choices(pool, movie.row.id)
+        .await?
+        .map(|choices| choices.tmdb_title);
     let mut titles: Vec<String> = Vec::new();
     let candidates = [
         Some(movie.row.title.clone()),
+        tmdb_title,
         movie.row.original_title.clone(),
     ]
     .into_iter()

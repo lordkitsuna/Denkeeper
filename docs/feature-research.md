@@ -37,7 +37,7 @@ them; I did not re-check every link.
 - Warn before leaving an unsaved form: #6102. Small. Done (D191).
 
 ## Radarr
-- Choose an alternate/original title for display and folder: #1447 (67). Small–medium.
+- Choose an alternate/original title for display and folder: #1447 (67). Small–medium. Done (D191): pages, file names and new folders; an existing folder moves only through Edit's path or Move.
 - Multi-part movies (cd1/cd2): #145 (33, 81 comments). Medium–large.
 - Folder per collection: #153 (35, 292 comments). Medium; unsure whether a token covers it.
 - Custom format condition on the indexer: #6697 (22). Small. Done (D191), series and movies.

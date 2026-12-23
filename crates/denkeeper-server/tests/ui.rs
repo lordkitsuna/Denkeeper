@@ -6291,6 +6291,81 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     assert_eq!(movie[0]["qualityProfileId"], 5);
     assert_eq!(movie[0]["monitored"], true);
 
+    // The title it goes by, chosen among its others (D191).
+    assert!(
+        !edit.body.contains(r#"name="title""#),
+        "only TMDB's title yet"
+    );
+    sqlx::query(
+        "INSERT INTO movie_alternative_titles (movie_id, title, clean_title) \
+         SELECT id, 'Le Casse Possible', 'lecassepossible' FROM movies",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let edit = signed_in(&app, "GET", &format!("/movies/{slug}/edit"), &cookie, None).await;
+    assert!(
+        edit.body.contains(r#"<option value="Le Casse Possible">"#)
+            && edit.body.contains("Possible Heist (TMDB)"),
+        "{}",
+        edit.body
+    );
+    let form = |title: &str| {
+        format!(
+            "title={title}&monitored=on&minimumAvailability=announced&qualityProfileId=5&path={}",
+            format!("{root}/Possible Heist (2021)")
+                .replace('/', "%2F")
+                .replace(' ', "+")
+        )
+    };
+    let refused = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/edit"),
+        &cookie,
+        Some(&form("Nope")),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refused.body.contains("one of this movie&#39;s titles"),
+        "{}",
+        refused.body
+    );
+    let chosen = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/edit"),
+        &cookie,
+        Some(&form("Le+Casse+Possible")),
+    )
+    .await;
+    assert_eq!(chosen.status, StatusCode::SEE_OTHER, "{}", chosen.body);
+    assert_eq!(
+        api_json(&app, "/api/v3/movie").await[0]["title"],
+        "Le Casse Possible"
+    );
+    let edit = signed_in(&app, "GET", &format!("/movies/{slug}/edit"), &cookie, None).await;
+    assert!(
+        edit.body
+            .contains(r#"<option value="Le Casse Possible" selected>"#),
+        "{}",
+        edit.body
+    );
+    let cleared = signed_in(
+        &app,
+        "POST",
+        &format!("/movies/{slug}/edit"),
+        &cookie,
+        Some(&form("")),
+    )
+    .await;
+    assert_eq!(cleared.status, StatusCode::SEE_OTHER, "{}", cleared.body);
+    assert_eq!(
+        api_json(&app, "/api/v3/movie").await[0]["title"],
+        "Possible Heist"
+    );
+
     // Interactive search, with no movie indexers to ask.
     let search = signed_in(
         &app,
