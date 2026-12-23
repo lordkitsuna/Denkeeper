@@ -148,11 +148,34 @@ pub async fn rename_movie_files(
     let root = PathBuf::from(&loaded.row.path);
     let mut renamed = 0;
     let mut renamed_files = Vec::new();
+    // The main file, then each extra version's (D186) named as the main
+    // one would be with the version's ending; versions only in a rename
+    // of every file, since `only` names main files.
+    let mut targets: Vec<(MovieFileRow, Option<i32>, Option<String>)> = Vec::new();
     for file in movies::movie_files(pool, Some(&[movie_id]), None).await? {
         if only.is_some_and(|ids| !ids.contains(&file.id)) {
             continue;
         }
-        let Some(new_path) = naming.path_of(&loaded, &movie, &file) else {
+        let new_path = naming.path_of(&loaded, &movie, &file);
+        targets.push((file, None, new_path));
+    }
+    if only.is_none() {
+        let versions = movies::movie_versions(pool, Some(&[movie_id])).await?;
+        for found in movies::movie_version_files(pool, &[movie_id]).await? {
+            let Some(version) = versions
+                .iter()
+                .find(|version| version.id == found.version_id)
+            else {
+                continue;
+            };
+            let new_path = naming
+                .path_of(&loaded, &movie, &found.file)
+                .map(|path| versioned_path(&path, &version.name));
+            targets.push((found.file, Some(version.id), new_path));
+        }
+    }
+    for (file, version, new_path) in targets {
+        let Some(new_path) = new_path else {
             continue;
         };
         if new_path == file.relative_path {
@@ -188,7 +211,7 @@ pub async fn rename_movie_files(
                 continue;
             }
         };
-        if let Err(error) = record(pool, &root, &file, &new_path).await {
+        if let Err(error) = record(pool, &root, &file, &new_path, version).await {
             // The row still names the old path: put the file back.
             if let Err(back) = std::fs::rename(&to, &from) {
                 tracing::error!(from = %to.display(), to = %from.display(), %back, "renamed file not moved back");
@@ -202,15 +225,18 @@ pub async fn rename_movie_files(
             crate::import::file_attributes::after_placing(&settings, &to, None, &made_folders);
         })
         .await;
-        // Radarr's `MoveFilesAfterRename`: the extras follow (D146).
-        crate::import::movie_extras::move_movie_extras_after_rename(
-            pool, &root, file.id, &new_path,
-        )
-        .await?;
-        crate::metadata_files::move_movie_metadata_after_rename(
-            pool, &root, movie_id, file.id, &new_path,
-        )
-        .await?;
+        // Radarr's `MoveFilesAfterRename`: the extras follow (D146); a
+        // version's file has none.
+        if version.is_none() {
+            crate::import::movie_extras::move_movie_extras_after_rename(
+                pool, &root, file.id, &new_path,
+            )
+            .await?;
+            crate::metadata_files::move_movie_metadata_after_rename(
+                pool, &root, movie_id, file.id, &new_path,
+            )
+            .await?;
+        }
         renamed += 1;
         let mut notice_file = notice_builder::movie_notice_file(
             &loaded.row.path,
@@ -251,10 +277,18 @@ async fn record(
     root: &Path,
     file: &MovieFileRow,
     new_path: &str,
+    version: Option<i32>,
 ) -> Result<(), sqlx::Error> {
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
-    movies::set_movie_file_path(&mut *transaction, file.id, new_path).await?;
+    match version {
+        None => {
+            movies::set_movie_file_path(&mut *transaction, file.id, new_path).await?;
+        }
+        Some(_) => {
+            movies::set_movie_version_file_path(&mut *transaction, file.id, new_path).await?;
+        }
+    }
     let source_path = root
         .join(&file.relative_path)
         .to_string_lossy()
@@ -275,7 +309,7 @@ async fn record(
         "indexerFlags".to_owned(),
         json!(flag_names(file.indexer_flags)),
     );
-    NewMovieHistory {
+    let history_id = NewMovieHistory {
         movie_id: file.movie_id,
         event_type: "movieFileRenamed",
         quality_id: file.quality_id,
@@ -289,5 +323,41 @@ async fn record(
     }
     .insert(&mut transaction)
     .await?;
+    if let Some(version) = version {
+        movies::link_history_version(&mut *transaction, history_id, version).await?;
+    }
     transaction.commit().await
+}
+
+/// `path` (a file's path in the movie folder) with ` - {version}` before
+/// its extension.
+fn versioned_path(path: &str, version: &str) -> String {
+    let name_start = path.rfind('/').map_or(0, |slash| slash + 1);
+    match path[name_start..].rfind('.') {
+        Some(dot) => {
+            let (stem, extension) = path.split_at(name_start + dot);
+            format!(
+                "{}{extension}",
+                denkeeper_organizer::versions::versioned_stem(stem, version)
+            )
+        }
+        None => denkeeper_organizer::versions::versioned_stem(path, version),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_versions_ending_goes_before_the_extension() {
+        assert_eq!(
+            versioned_path("Possible Heist (2021) Bluray-2160p.mkv", "4K"),
+            "Possible Heist (2021) Bluray-2160p - 4K.mkv"
+        );
+        assert_eq!(
+            versioned_path("Extras.v2/Possible Heist", "Cut"),
+            "Extras.v2/Possible Heist - Cut"
+        );
+    }
 }

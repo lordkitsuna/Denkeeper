@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT history_id, version_id FROM movie_history_versions\n         WHERE history_id = ANY($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "history_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_history_versions",
+            "name": "history_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_history_versions",
+            "name": "version_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "6d98921a17fc56bffd58f7035238e6f424e874d7d75a30c541c8cc3cf4a702ff"
+}

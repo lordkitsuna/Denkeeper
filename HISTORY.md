@@ -3359,3 +3359,10 @@ D180. The findings D179 left, fixed one commit each.
 - `movie_disk_scan`: a version's file missing from disk loses its record (`MissingFromDisk`, linked); sizes kept up to date.
 - `movie_version_pages::delete_file` (`POST /movies/{slug}/versions/{id}/file/delete`); removing a version deletes its file first.
 - `finished_movie_downloads_are_imported` checks a version's import, the main file untouched, the version's history, a scan keeping then dropping it; `a_movie_is_added_viewed_edited_and_deleted_through_the_pages` checks the file shown and deleted.
+
+## 2026-12-23: Movie version files scanned, renamed and failed (20c2)
+
+- `movie_disk_scan::adopt_version_files`: files named for a version judged by its judge and recorded (`record_found` takes the version); `denkeeper_db::movies::history_versions`.
+- `movie_rename::rename_movie_files` renames version files (`versioned_path`, unit tested) with linked `movieFileRenamed` history; previews stay the main file's.
+- `movie_failed::mark_movie_failed` links a version's failure and doesn't queue the main search.
+- `finished_movie_downloads_are_imported` checks a found version file, the rename, a settled scan and a failed version grab.

@@ -146,15 +146,25 @@ pub async fn mark_movie_failed(
 ) -> Result<(), sqlx::Error> {
     let settings = denkeeper_db::client_settings::download_client_settings(pool).await?;
     let interactive = failed.event.data["releaseSource"] == "InteractiveSearch";
-    // Radarr's `RedownloadFailedDownloadService`.
-    let redownload = !failed.skip_redownload
+    // A version's grab fails as the version's (D186).
+    let version = movies::history_versions(pool, &[failed.event.id])
+        .await?
+        .first()
+        .map(|(_, version)| *version);
+    // Radarr's `RedownloadFailedDownloadService`; a version's search is
+    // its own (D186, 20d), never the main one's.
+    let redownload = version.is_none()
+        && !failed.skip_redownload
         && settings.auto_redownload_failed
         && (!interactive || settings.auto_redownload_failed_from_interactive_search)
         && failed.event.movie_id != 0;
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
     movie_blocklist_row(failed).insert(&mut transaction).await?;
-    failed_history(failed).insert(&mut transaction).await?;
+    let history_id = failed_history(failed).insert(&mut transaction).await?;
+    if let Some(version) = version {
+        movies::link_history_version(&mut *transaction, history_id, version).await?;
+    }
     if let Some(id) = failed.failed_row {
         downloads::set_tracked_state(&mut *transaction, id, "failed").await?;
     }

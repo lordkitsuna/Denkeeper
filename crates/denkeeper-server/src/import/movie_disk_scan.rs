@@ -15,7 +15,7 @@ use crate::import::movie_import_decision::{
     MovieFileDecision, MovieImportContext, decide_movie_file, is_movie_sample,
 };
 use crate::import::movie_import_download::{movie_quality_titles, naming_movie_of};
-use crate::movie_search::movie_release_search::load_movie;
+use crate::movie_search::movie_release_search::{load_movie, load_movie_version};
 
 /// What a scan changed.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -155,6 +155,7 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
     // one: it is left out of what the main file may be chosen from.
     let versions = movies::movie_versions(pool, Some(&[movie_id])).await?;
     let version_files = movies::movie_version_files(pool, &[movie_id]).await?;
+    let all_found = found.clone();
     // A version's file gone from disk loses its record, as the main's.
     for known in &version_files {
         match found
@@ -255,7 +256,7 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
             .iter()
             .find(|decision| kept.is_none_or(|old| better_than(profile, decision, old)));
         if let Some(decision) = chosen {
-            record_found(pool, &loaded.row.path, movie_id, decision, kept).await?;
+            record_found(pool, &loaded.row.path, movie_id, decision, kept, None).await?;
             result.added += 1;
         } else if let (Some(old), false) = (kept, approved.is_empty()) {
             tracing::info!(
@@ -264,6 +265,12 @@ pub async fn scan_movie(pool: &PgPool, movie_id: i32) -> Result<MovieScanResult,
                 "other video files in the movie's folder; the recorded one kept"
             );
         }
+    }
+
+    // A file named for a version becomes the version's when it has none
+    // still on disk, or when the found one is better (D186).
+    if !versions.is_empty() {
+        result.added += adopt_version_files(pool, &loaded.row, &versions, &all_found).await?;
     }
 
     // Radarr's `MovieScannedEvent`: the extras already in the folder.
@@ -313,6 +320,112 @@ fn belongs_to_version(
         .is_some()
 }
 
+/// The scan's step for extra versions: each version's unrecorded files
+/// (named with its ending) judged by the version's judge, the best
+/// recorded as the version's file. Returns how many were recorded.
+async fn adopt_version_files(
+    pool: &PgPool,
+    movie: &movies::MovieRow,
+    versions: &[movies::MovieVersionRow],
+    found: &[FoundFile],
+) -> Result<usize, sqlx::Error> {
+    let main = movies::movie_files(pool, Some(&[movie.id]), None).await?;
+    let recorded = movies::movie_version_files(pool, &[movie.id]).await?;
+    let names: Vec<&str> = versions
+        .iter()
+        .map(|version| version.name.as_str())
+        .collect();
+    let media = crate::media_settings::media_management(pool).await?;
+    let naming = movies::movie_naming_config(pool).await?;
+    let naming_movie = naming_movie_of(pool, movie).await?;
+    let quality_titles = movie_quality_titles(pool).await?;
+    let siblings: Vec<PathBuf> = found.iter().map(|file| file.path.clone()).collect();
+    let folder = PathBuf::from(&movie.path);
+    let mut added = 0;
+    for version in versions {
+        let candidates: Vec<FoundFile> = found
+            .iter()
+            .filter(|file| {
+                !main
+                    .iter()
+                    .any(|known| known.relative_path == file.relative_path)
+                    && !recorded
+                        .iter()
+                        .any(|known| known.file.relative_path == file.relative_path)
+                    && file
+                        .path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .and_then(|stem| {
+                            denkeeper_organizer::versions::version_in_stem(stem, &names)
+                        })
+                        == Some(version.name.as_str())
+            })
+            .cloned()
+            .collect();
+        if candidates.is_empty() {
+            continue;
+        }
+        let Some(loaded) = load_movie_version(pool, movie.id, version.id).await? else {
+            continue;
+        };
+        let context = MovieImportContext {
+            judge: &loaded.judge,
+            movie_path: &folder,
+            download: None,
+            folder: None,
+            grabs: &[],
+            history: &loaded.history,
+            download_id: None,
+            other_video_files: false,
+            siblings: &siblings,
+            free_space: None,
+            minimum_free_space: None,
+            working_folders: &[],
+            propers: crate::media_settings::propers(&media),
+            naming: &naming,
+            naming_movie: &naming_movie,
+            quality_titles: &quality_titles,
+        };
+        let mut approved: Vec<MovieFileDecision> = candidates
+            .into_iter()
+            .map(|file| decide_movie_file(&context, file))
+            .filter(|decision| decision.outcome == Outcome::Approved)
+            .collect();
+        let profile = &loaded.judge.profile;
+        approved.sort_by(|a, b| {
+            b.file.size.cmp(&a.file.size).then_with(|| {
+                profile.compare_qualities(b.quality.quality.id, a.quality.quality.id, false)
+            })
+        });
+        let kept = recorded
+            .iter()
+            .filter(|known| known.version_id == version.id)
+            .map(|known| &known.file)
+            .find(|file| {
+                found
+                    .iter()
+                    .any(|found| found.relative_path == file.relative_path)
+            });
+        let chosen = approved
+            .iter()
+            .find(|decision| kept.is_none_or(|old| better_than(profile, decision, old)));
+        if let Some(decision) = chosen {
+            record_found(
+                pool,
+                &movie.path,
+                movie.id,
+                decision,
+                kept,
+                Some(version.id),
+            )
+            .await?;
+            added += 1;
+        }
+    }
+    Ok(added)
+}
+
 /// Whether a found file's quality is above the recorded file's: by the
 /// profile's order, then the revision.
 fn better_than(
@@ -342,6 +455,7 @@ async fn record_found(
     movie_id: i32,
     decision: &MovieFileDecision,
     replaces: Option<&movies::MovieFileRow>,
+    version: Option<i32>,
 ) -> Result<(), sqlx::Error> {
     let revision = decision.quality.revision;
     // Radarr's `GetOriginalFilePath` without a folder reading: relative to
@@ -355,18 +469,23 @@ async fn record_found(
         .map(|relative| relative.to_string_lossy().into_owned());
     let mut connection = pool.acquire().await?;
     let mut transaction = connection.begin().await?;
-    if let Some(old) = replaces
-        && movies::delete_movie_files(&mut *transaction, &[old.id]).await? > 0
-    {
-        crate::api::movie_file_routes::deleted_history(
-            &mut transaction,
-            movie_path,
-            old,
-            "ManualOverride",
-        )
-        .await?;
+    if let Some(old) = replaces {
+        let gone = match version {
+            None => movies::delete_movie_files(&mut *transaction, &[old.id]).await?,
+            Some(_) => movies::delete_movie_version_files(&mut *transaction, &[old.id]).await?,
+        };
+        if gone > 0 {
+            crate::api::movie_file_routes::deleted_history_of(
+                &mut transaction,
+                movie_path,
+                old,
+                "ManualOverride",
+                version,
+            )
+            .await?;
+        }
     }
-    NewMovieFile {
+    let file = NewMovieFile {
         movie_id,
         relative_path: decision.file.relative_path.clone(),
         size: decision.file.size,
@@ -380,9 +499,13 @@ async fn record_found(
         revision_real: i16::try_from(revision.real).unwrap_or(0),
         revision_is_repack: revision.is_repack,
         languages: decision.languages.clone(),
-    }
-    .insert(&mut transaction)
-    .await?;
+    };
+    match version {
+        None => file.insert(&mut transaction).await?,
+        Some(version) => {
+            movies::insert_movie_version_file(&mut transaction, version, &file).await?
+        }
+    };
     transaction.commit().await
 }
 

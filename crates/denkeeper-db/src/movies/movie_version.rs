@@ -417,3 +417,22 @@ pub async fn set_movie_version_file_size(
     .await?;
     Ok(())
 }
+
+/// The versions of the history rows among `history_ids` that are a
+/// version's: (history id, version id).
+pub async fn history_versions(
+    executor: impl PgExecutor<'_>,
+    history_ids: &[i32],
+) -> Result<Vec<(i32, i32)>, sqlx::Error> {
+    let rows = sqlx::query!(
+        "SELECT history_id, version_id FROM movie_history_versions
+         WHERE history_id = ANY($1)",
+        history_ids,
+    )
+    .fetch_all(executor)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.history_id, row.version_id))
+        .collect())
+}

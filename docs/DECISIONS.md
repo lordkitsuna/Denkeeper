@@ -6093,6 +6093,15 @@ duplicated queries for the version files.
   images) stay the main file's: a version's file gets neither, and a
   version's file deleted (by hand or missing from disk) doesn't
   unmonitor the movie.
+- **Scans, renames and failures** (20c2): a scan judges a file named
+  for a version by the version's judge and records it as the version's
+  file when the version has none on disk or it is better (no history,
+  as Radarr's found files); a rename of every file names a version's
+  file as the main file would be named, with the version's ending,
+  while the Radarr API's rename previews stay the main file's. A failed
+  grab of a version is blocklisted for the movie, its history linked
+  to the version, and no main search follows (the version's own
+  search comes with 20d).
 - **Searching for a version** runs in the UI's handler (the API has no
   versions), with the API's release cache shared through the UI's API
   client so the grab finds what the search found.

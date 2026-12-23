@@ -3724,10 +3724,20 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     )
     .await
     .unwrap();
+    let main_kept = denkeeper_db::movies::movie_files(&pool, None, None)
+        .await
+        .unwrap();
     assert_eq!(
         rescan(json!({"movieId": movie_id})).await.as_deref(),
-        Some("0 file(s) found, 0 removed"),
-        "the version's file left alone"
+        Some("1 file(s) found, 0 removed"),
+        "found as the version's file (20c2)"
+    );
+    assert_eq!(
+        denkeeper_db::movies::movie_files(&pool, None, None)
+            .await
+            .unwrap(),
+        main_kept,
+        "not the main's"
     );
     assert!(
         denkeeper_db::movies::delete_movie_version(
@@ -3842,6 +3852,124 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(missing, "MissingFromDisk");
+    // 20c2: a file named for the version is found by a scan and becomes
+    // its file; a rename names it as the main file with the version's
+    // ending; a failed grab of the version fails as the version's and
+    // doesn't search for the main one.
+    let movie = i32::try_from(movie_id).unwrap();
+    let by_hand_version =
+        movie_folder.join("Possible.Heist.2021.1080p.BluRay.x264-NEW - Extra Cut.mkv");
+    std::fs::write(&by_hand_version, vec![7_u8; 1536]).unwrap();
+    assert_eq!(
+        rescan(json!({"movieId": movie_id})).await.as_deref(),
+        Some("1 file(s) found, 0 removed")
+    );
+    let adopted = denkeeper_db::movies::movie_version_files(&pool, &[movie])
+        .await
+        .unwrap();
+    assert_eq!(adopted.len(), 1);
+    assert_eq!(
+        adopted[0].file.relative_path,
+        "Possible.Heist.2021.1080p.BluRay.x264-NEW - Extra Cut.mkv"
+    );
+    assert_eq!(adopted[0].file.quality_id, 7, "Bluray-1080p");
+    assert_eq!(
+        denkeeper_db::movies::movie_files(&pool, None, None)
+            .await
+            .unwrap(),
+        main_before,
+        "the main file as it was"
+    );
+    registry
+        .get("RenameMovie")
+        .unwrap()
+        .start(command("RenameMovie", json!({"movieIds": [movie_id]})))
+        .await
+        .unwrap();
+    let renamed = denkeeper_db::movies::movie_version_files(&pool, &[movie])
+        .await
+        .unwrap();
+    assert_eq!(
+        renamed[0].file.relative_path,
+        "Possible.Heist - Extra Cut.mkv"
+    );
+    assert!(movie_folder.join("Possible.Heist - Extra Cut.mkv").exists());
+    assert!(!by_hand_version.exists());
+    let renamed_history: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM movie_history h JOIN movie_history_versions v ON v.history_id = h.id
+         WHERE h.event_type = 'movieFileRenamed' AND v.version_id = $1",
+    )
+    .bind(version)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(renamed_history, 1);
+    assert_eq!(
+        rescan(json!({"movieId": movie_id})).await.as_deref(),
+        Some("0 file(s) found, 0 removed"),
+        "settled"
+    );
+    let grab_id: i32 = sqlx::query_scalar(
+        r#"INSERT INTO movie_history (movie_id, event_type, quality_id, source_title,
+                                     download_id, data)
+           VALUES ($1, 'grabbed', 7, 'Possible.Heist.2021.1080p.BluRay.x264-BAD', 'ver-bad',
+                   '{"releaseSource": "Rss"}')
+           RETURNING id"#,
+    )
+    .bind(movie)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    denkeeper_db::movies::link_history_version(&pool, grab_id, version)
+        .await
+        .unwrap();
+    let grab = denkeeper_db::movies::movie_version_history(&pool, version)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == grab_id)
+        .unwrap();
+    let searches = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM commands WHERE name = 'MoviesSearch'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let searches_before = searches().await;
+    denkeeper_server::downloads::movie_failed::mark_movie_failed(
+        &pool,
+        &denkeeper_server::downloads::movie_failed::FailedMovieDownload {
+            event: &grab,
+            tracked: None,
+            failed_row: None,
+            message: "Failed download detected".to_owned(),
+            skip_redownload: false,
+            remove_from_client: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(searches().await, searches_before, "not the main's search");
+    assert!(
+        denkeeper_db::movies::movie_version_history(&pool, version)
+            .await
+            .unwrap()
+            .iter()
+            .any(|row| row.event_type == "downloadFailed"),
+        "the failure is the version's"
+    );
+    assert!(
+        denkeeper_db::movies::movie_history_of(&pool, movie, Some("downloadFailed"))
+            .await
+            .unwrap()
+            .iter()
+            .all(|row| row.source_title != "Possible.Heist.2021.1080p.BluRay.x264-BAD")
+    );
     assert!(
         denkeeper_db::movies::delete_movie_version(
             &pool,
