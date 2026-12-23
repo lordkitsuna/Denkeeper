@@ -3322,3 +3322,7 @@ D180. The findings D179 left, fixed one commit each.
 - `provider_pages::new` sends a bare add link to the list; one add card per implementation (`default_for`); `an_indexer_is_kept_for_all_three_libraries_from_one_form` checks both.
 - `music_pages::AlbumLabel` keeps dates on one line; settings toolbars for the movie and music settings; profile cutoffs on one line; count styling in section headings; the Add New hints left-aligned.
 
+## 2026-12-23: The feature research and the owner's order
+
+- `docs/feature-research.md`: upstream users' requests with links and votes, and the D183 pass's gaps; D184 records the owner's order and choices.
+

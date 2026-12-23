@@ -5991,3 +5991,30 @@ network); the album page has no interactive search, track files or
 manual import, which Lidarr's has; a reload of a page reached by a POST
 (select mode) shows the browser's 405 page.
 
+## D184. The feature program after the UX pass (2026-12-23)
+
+Three research agents read what Sonarr's, Radarr's and Lidarr's users ask
+for most (GitHub issues by votes, Sonarr's forums, Reddit through search
+summaries); the list, with links, is `docs/feature-research.md`. The
+owner chose the order: the D183 pass's own gaps first; then several
+versions of one item; stalled downloads; removing a deleted movie's
+download through the path Activity > Cleanup uses; custom filters with
+OR (and dismissing health warnings); the small wins listed there; and
+last single-file albums with a cue sheet.
+
+The owner's choices for the two large ones:
+
+- **Versions: series and movies, in the item's own folder.** An extra
+  version of a series or movie (a second quality profile, say 2160p
+  beside 1080p) keeps its files in the same folder as the main one,
+  with the version's name in the file name, the way Plex and Jellyfin
+  group a movie's versions. The Sonarr and Radarr APIs show only the
+  main version, so Overseerr, Bazarr and the other clients see what
+  they see today; extra versions are managed in Denkeeper's own pages.
+  Music is left out: Lidarr's request (#729) is for two editions of an
+  album, which is something else.
+- **Cue sheets: split on import.** A single-file album with a cue sheet
+  is decoded and written as one FLAC per track, losslessly and in pure
+  Rust, then tagged and named like any import; a single file that
+  players and media servers can't split isn't kept as the track files.
+

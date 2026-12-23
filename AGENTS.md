@@ -784,6 +784,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
 - `tools/compare/`: timing and memory scripts against upstream Sonarr
   (`docs/upstream-comparison.md`).
 - `.sqlx/`: offline query data for the sqlx macros; regenerate, never hand-edit.
+- `docs/feature-research.md`: what upstream users ask for, with links and
+  votes, and the gaps the D183 UX pass found (the owner's order: D184).
 - `docs/install.md` (installing, upgrading, backups) and `docs/usage.md`
   (using it: libraries, imports, dry run mode, sign-in, other programs).
 - `docs/config.example.toml`, `docs/nginx.example.conf`,
