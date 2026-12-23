@@ -6152,4 +6152,16 @@ duplicated queries for the version files.
   with the main format and the version's ending, with linked history;
   a failed grab of a version is linked to it and searches nothing for
   the main version.
+  Automatic searches (20e5): an episode, season or series search, and
+  the missing and cutoff unmet searches through it, judge what they
+  found again for each monitored version and grab the best for it;
+  the search memos answer the versions' queries, so no indexer is
+  asked twice. Anime season searches stay the main version's. RSS
+  sync does the same with the feeds' releases. `SeriesVersionsSearch`
+  (`versionIds`, `seasonNumber` or `episodeIds`) searches versions on
+  their own: the version row's Search, and a failed version
+  download's redownload. As with movies, a release grabbed in the run
+  isn't grabbed again for a version, and delayed releases aren't held
+  for one. The missing and cutoff unmet searches don't go looking for
+  episodes only a version misses: the version's Search and RSS do.
 - **Music** has no versions (D184).

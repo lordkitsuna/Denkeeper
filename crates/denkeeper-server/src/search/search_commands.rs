@@ -25,6 +25,7 @@ use crate::search::release_search::{
 };
 use crate::search::release_specs::Mode;
 use crate::search::series_judge::SeriesJudge;
+use crate::search::series_version_search;
 
 /// What a search run reads once: every series' identity and the queue.
 struct RunContext {
@@ -464,6 +465,36 @@ async fn search_group(
         }
         process(pool, decisions, &judges, run.source, &HashSet::new()).await?
     };
+    // The series' monitored versions, judged on the same results (the
+    // memos answer their queries; D186). Anime seasons' own searches
+    // stay the main version's.
+    let mut processed = processed;
+    if episodes.len() == 1 || judge.info.series_type != SeriesType::Anime {
+        let versions = series_version_search::monitored_versions(pool, series_id)
+            .await
+            .map_err(database)?;
+        if !versions.is_empty() {
+            let run = series_version_search::VersionRun {
+                identities: &run.identities,
+                queue: &run.queue,
+                indexers: &indexers,
+                memos: &memos,
+                mode,
+                source: run.source,
+            };
+            let mut grabbed = std::mem::take(&mut processed.grabbed_guids);
+            processed.grabbed += series_version_search::search_versions(
+                pool,
+                &run,
+                versions,
+                &episodes,
+                &mut grabbed,
+            )
+            .await
+            .map_err(database)?;
+            processed.grabbed_guids = grabbed;
+        }
+    }
     library::set_last_search_time(pool, &searched)
         .await
         .map_err(database)?;

@@ -109,6 +109,30 @@ System > Dry Run says which applies:
 - **System:** status and health, scheduled tasks, backups, events, dry
   run's plans, log files.
 
+## Several versions of a series or movie
+
+A series or movie can keep extra versions beside the main one, such as
+a 2160p copy next to a 1080p one, or a dub next to the original. Add
+them in the Versions section of the series' or movie's page: each has
+a name and its own quality profile, and can be monitored or not.
+
+- A version's files sit in the same folder as the main ones, named as
+  the main file would be with ` - name` at the end
+  (`Movie (2020) - 2160p.mkv`). Name a file so by hand and a rescan
+  takes it as the version's.
+- Automatic searches and RSS sync judge what they find for each
+  monitored version too, so one search serves them all; a version's
+  row also has its own Search and Interactive search (by season for a
+  series).
+- A version's downloads, history and failures are its own; the
+  blocklist is shared. Renaming the whole series or movie renames its
+  versions' files.
+- Versions get no extras or metadata files, and connections hear only
+  of the main version's files. Programs using the Sonarr or Radarr
+  API, and manual import, see only the main version.
+- Removing a version sends its files to the recycle bin. Music has no
+  versions.
+
 ## Signing in
 
 Settings > General > Security:

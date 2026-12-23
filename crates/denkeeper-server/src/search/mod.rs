@@ -14,3 +14,4 @@ pub mod release_specs;
 pub mod rss_sync;
 pub mod search_commands;
 pub mod series_judge;
+pub mod series_version_search;

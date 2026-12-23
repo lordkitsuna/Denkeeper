@@ -140,7 +140,8 @@ pub fn router(ui: UiState) -> Router {
         )
         .route(
             "/series/{slug}/versions/{id}/search",
-            routing::get(interactive_search_page::show_series_version),
+            routing::get(interactive_search_page::show_series_version)
+                .post(series_version_pages::search),
         )
         .route(
             "/series/{slug}/versions/{id}/search/grab",

@@ -311,6 +311,18 @@ pub fn registry(
         let pool = movies_pool.clone();
         async move { crate::movie_search::movie_search_commands::movies_search(&pool, &command).await }
     });
+    // Denkeeper's search for a series' extra versions (D186).
+    let series_versions_pool = pool.clone();
+    registry.register(
+        "SeriesVersionsSearch",
+        CommandFlags::default(),
+        move |command| {
+            let pool = series_versions_pool.clone();
+            async move {
+                crate::search::series_version_search::series_versions_search(&pool, &command).await
+            }
+        },
+    );
     // Denkeeper's search for a movie's extra versions (D186).
     let versions_pool = pool.clone();
     registry.register(

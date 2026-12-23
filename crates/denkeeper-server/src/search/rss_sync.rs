@@ -46,7 +46,7 @@ pub async fn rss_sync(pool: &PgPool) -> HandlerResult {
         .filter_map(|(_, release)| release_series(&identities, release))
         .collect();
     let mut loaded = Vec::new();
-    for series_id in series_ids {
+    for &series_id in &series_ids {
         if let Some(judge) = SeriesJudge::load(pool, series_id, &queue)
             .await
             .map_err(database)?
@@ -69,16 +69,28 @@ pub async fn rss_sync(pool: &PgPool) -> HandlerResult {
     };
     let mut found = releases.len();
     let decisions = releases
-        .into_iter()
-        .map(|(source, release)| decide(&context, source, release))
+        .iter()
+        .map(|(source, release)| decide(&context, source.clone(), release.clone()))
         .collect();
-    let processed = process_decisions(
+    let mut processed = process_decisions(
         pool,
         decisions,
         &judges,
         ReleaseSource::Rss,
         &HashSet::new(),
         None,
+    )
+    .await
+    .map_err(database)?;
+    // The same releases for the series' monitored versions (D186).
+    let mut grabbed_guids = std::mem::take(&mut processed.grabbed_guids);
+    processed.grabbed += crate::search::series_version_search::rss_versions(
+        pool,
+        &releases,
+        &series_ids,
+        &identities,
+        &queue,
+        &mut grabbed_guids,
     )
     .await
     .map_err(database)?;

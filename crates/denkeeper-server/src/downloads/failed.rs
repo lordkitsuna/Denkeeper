@@ -247,11 +247,14 @@ pub async fn mark_failed(pool: &PgPool, failed: &FailedDownload<'_>) -> Result<(
     let redownload = settings.auto_redownload_failed
         && (!interactive || settings.auto_redownload_failed_from_interactive_search);
     if !failed.skip_redownload && redownload {
-        // A version's redownload searches for the version (20e5), never
-        // the main one.
+        // A version's redownload searches for the version, never the
+        // main one.
         let commands = match version {
             None => redownload_commands(first.series_id, &with_seasons, &season_sizes),
-            Some(_) => Vec::new(),
+            Some(version) => vec![(
+                "SeriesVersionsSearch",
+                json!({ "versionIds": [version], "episodeIds": episode_ids }),
+            )],
         };
         for (name, body) in commands {
             let command = NewCommand {

@@ -140,7 +140,7 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `DownloadedMoviesScan` (D151), `DownloadedAlbumsScan` and `RescanFolders` (D177),
     `RenameMovie` (D143), `RenameArtist`, `RetagFiles` and `RetagArtist` (D177), `RescanMovie`
     (D144), `MoveMovie` (D145), `MoveArtist` (D177), `RefreshCollections` (D157),
-    `MovieVersionsSearch` (D186),
+    `MovieVersionsSearch` and `SeriesVersionsSearch` (D186),
     `CleanUpRecycleBin`, `Backup`, `ManualImport`, `DownloadedEpisodesScan`,
     `ClearLog`).
   - `src/scheduler.rs`: pushes scheduled commands when due (`scheduled_tasks`).
@@ -169,7 +169,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `ImportListSync` handler: TMDB matching, exclusions, adds),
     `list_tags.rs` (tags on existing series, `sync` tag removal),
     `library_clean.rs` (the clean library levels).
-  - `src/search/`: `release_search.rs` (criteria, dispatch, decisions by
+  - `src/search/`: `series_version_search.rs` (a series' extra versions
+    judged on its searches and RSS, `SeriesVersionsSearch`; D186),
+    `release_search.rs` (criteria, dispatch, decisions by
     mode, interactive search, upstream's ordering), `series_judge.rs` (what
     a series brings to decisions), `profile_specs.rs` and `release_specs.rs`
     (the specifications; D24, D25), `process.rs` (grabbing approved

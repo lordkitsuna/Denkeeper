@@ -12370,15 +12370,123 @@ async fn series_versions_keep_their_files_apart(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(failed_linked, 1);
+    let redownload: Value = sqlx::query_scalar(
+        "SELECT body FROM commands WHERE name = 'SeriesVersionsSearch' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        redownload["versionIds"],
+        json!([version]),
+        "the version's own search"
+    );
+    assert_eq!(redownload["episodeIds"], json!([episode]));
+
+    // 20e5: the version's own search grabs for it.
+    let episode_of = |number: i32| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i32>(
+                "SELECT id FROM episodes WHERE series_id = $1
+                 AND display_season_number = 1 AND display_episode_number = $2",
+            )
+            .bind(show.series)
+            .bind(number)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let first = episode_of(1).await;
+    let adds = || transmission.calls("torrent-add").len();
+    let before = adds();
+    fake.with(|state| {
+        state.feed = torznab_feed(&[magnet_item(
+            "v1",
+            "Possible.Agents.S01E01.1080p.WEB-DL-VER",
+            11,
+        )]);
+    });
+    let message = denkeeper_server::search::series_version_search::series_versions_search(
+        &pool,
+        &command(
+            "SeriesVersionsSearch",
+            json!({"versionIds": [version], "episodeIds": [first]}),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        message,
+        "Completed search for 1 versions. 1 reports downloaded."
+    );
+    assert_eq!(adds(), before + 1);
+    let version_grabs = || {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM history h JOIN history_series_versions v ON v.history_id = h.id
+                 WHERE v.version_id = $1 AND h.event_type = 'grabbed'",
+            )
+            .bind(version)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(version_grabs().await, 2);
+
+    // An episode search serves the main version and the version: the
+    // best release goes to the main one, the next to the version.
+    let second = episode_of(2).await;
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            magnet_item("a2", "Possible.Agents.S01E02.1080p.WEB-DL-AAA", 12),
+            magnet_item("b2", "Possible.Agents.S01E02.720p.HDTV-BBB", 13),
+        ]);
+    });
+    let before = adds();
+    denkeeper_server::search::search_commands::episode_search(
+        &pool,
+        &command("EpisodeSearch", json!({"episodeIds": [second]})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(adds(), before + 2, "one each");
+    assert_eq!(version_grabs().await, 3);
+
+    // RSS: the feed's releases for the version too.
+    fake.with(|state| {
+        state.feed = torznab_feed(&[
+            magnet_item("a4", "Possible.Agents.S01E04.1080p.WEB-DL-AAA", 14),
+            magnet_item("b4", "Possible.Agents.S01E04.720p.HDTV-BBB", 15),
+        ]);
+    });
+    let before = adds();
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(adds(), before + 2, "one each");
+    assert_eq!(version_grabs().await, 4);
     assert!(
         denkeeper_db::library::delete_series_version(&pool, show.series, version)
             .await
             .unwrap()
     );
-    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM history WHERE series_id = $1")
-        .bind(show.series)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(left, 0, "the version's history went with it");
+    let left: Vec<String> =
+        sqlx::query_scalar("SELECT source_title FROM history WHERE series_id = $1 ORDER BY id")
+            .bind(show.series)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        left,
+        [
+            "Possible.Agents.S01E02.1080p.WEB-DL-AAA",
+            "Possible.Agents.S01E04.1080p.WEB-DL-AAA"
+        ],
+        "the main version's grabs stay; the version's history went with it"
+    );
 }

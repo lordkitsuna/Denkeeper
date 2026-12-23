@@ -126,6 +126,7 @@ fn app_with_all(
         "RescanMovie",
         "MoviesSearch",
         "MovieVersionsSearch",
+        "SeriesVersionsSearch",
         "MissingMoviesSearch",
         "CutoffUnmetMoviesSearch",
         "RenameMovie",
@@ -2648,6 +2649,30 @@ async fn a_series_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgP
         )),
         "{}",
         with_version.body
+    );
+    let automatic = signed_in(
+        &app,
+        "POST",
+        &format!("/series/possible-agents/versions/{version}/search"),
+        &cookie,
+        Some("season=1"),
+    )
+    .await;
+    assert_eq!(
+        automatic.location.as_deref(),
+        Some("/series/possible-agents?notice=SeasonSearch#versions"),
+        "{}",
+        automatic.body
+    );
+    let queued: serde_json::Value = sqlx::query_scalar(
+        "SELECT body FROM commands WHERE name = 'SeriesVersionsSearch' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (&queued["versionIds"], &queued["seasonNumber"]),
+        (&serde_json::json!([version]), &serde_json::json!(1))
     );
     let search = signed_in(
         &app,

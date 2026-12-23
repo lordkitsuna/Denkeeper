@@ -23,6 +23,9 @@ pub struct Processed {
     pub failed: usize,
     /// Held as pending releases (delayed, or no client took them).
     pub pending: usize,
+    /// The releases grabbed (guids), which the series' versions then
+    /// leave alone (D186).
+    pub grabbed_guids: HashSet<String>,
 }
 
 fn overlaps(taken: &[&ReleaseDecision], decision: &ReleaseDecision) -> bool {
@@ -136,6 +139,9 @@ pub async fn process_decisions(
                 processed
                     .grabbed_episodes
                     .extend(episode_ids.iter().copied());
+                processed
+                    .grabbed_guids
+                    .insert(decision.release.guid.clone());
                 if let Some(quality) = quality {
                     pending::drop_grabbed(pool, judge, &episode_ids, &quality).await?;
                 }

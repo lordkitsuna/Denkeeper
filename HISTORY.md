@@ -3400,3 +3400,10 @@ D180. The findings D179 left, fixed one commit each.
 - `rename_series_files` renames version files (`versioned_path`, `record_version` with linked `episodeFileRenamed` history) when the whole series is renamed.
 - `mark_failed` links a version's failure (`series_history_versions`) and queues no main search.
 - `series_versions_keep_their_files_apart` checks the adoption, a rename and a failed version grab.
+
+## 2026-12-23: Series versions searched automatically (20e5); step 20 done
+
+- `search/series_version_search.rs`: `grab_for_version`, `search_versions` (the same searches with the version's judge, answered by the run's memos), `rss_versions`, `SeriesVersionsSearch` (`versionIds`, `seasonNumber`, `episodeIds`).
+- `search_group` (episode, season, series, missing and cutoff unmet searches) and `rss_sync` process monitored versions after the main version, skipping guids it grabbed (`Processed.grabbed_guids`); a failed version download queues `SeriesVersionsSearch`; the version row's Search button.
+- `docs/usage.md`: several versions of a series or movie.
+- Tests: `series_versions_keep_their_files_apart` runs the version's search, an episode search serving both versions and an RSS sync; the series page test the Search button.

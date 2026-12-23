@@ -1323,4 +1323,6 @@ its own commit:
     episode or season of a version.
   - 20e3: a version's downloads imported into its own files.
   - 20e4: scans adopting version-named files, renames, failures.
-  - 20e5: automatic searches and RSS for series versions.
+  - 20e5: automatic searches and RSS for series versions,
+    `SeriesVersionsSearch` for a version's own search and its failed
+    downloads.

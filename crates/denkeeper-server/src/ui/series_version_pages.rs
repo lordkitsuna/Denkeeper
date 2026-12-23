@@ -3,13 +3,15 @@
 //! v5 shows only the main version, so these read and write the database
 //! directly.
 
+use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use denkeeper_db::library::{self, EpisodeVersionFile, SaveSeriesVersionError, SeriesVersionRow};
 
 use crate::api::api_error::ApiError;
+use crate::client_info::ClientInfo;
 use crate::ui::delay_profile_pages::{field, posted};
 use crate::ui::page_frame;
 use crate::ui::series_index_page::format_bytes;
@@ -192,6 +194,40 @@ pub async fn delete(
         Ok(true) => back(&ui, &slug, "versionDeleted"),
         Ok(false) => StatusCode::NOT_FOUND.into_response(),
         Err(error) => page_frame::server_error(&error),
+    }
+}
+
+/// `POST /series/{slug}/versions/{id}/search`: the version's automatic
+/// search of a season (`season`; `SeriesVersionsSearch`).
+pub async fn search(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path((slug, version)): Path<(String, i32)>,
+    body: Bytes,
+) -> Response {
+    let id = match series_id(&ui, &slug).await {
+        Ok(id) => id,
+        Err(response) => return response,
+    };
+    match library::series_version(&ui.pool, id, version).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    }
+    let posted = posted(&body);
+    let season: Option<i32> = field(&posted, "season").and_then(|season| season.parse().ok());
+    let body = serde_json::json!({
+        "name": "SeriesVersionsSearch",
+        "versionIds": [version],
+        "seasonNumber": season,
+    });
+    match ui
+        .api()
+        .send(Method::POST, "/api/v5/command", Some(&body), Some(&client))
+        .await
+    {
+        Ok(_) => back(&ui, &slug, "SeasonSearch"),
+        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
     }
 }
 
