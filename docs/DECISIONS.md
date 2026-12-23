@@ -5862,3 +5862,10 @@ performance. What it found and what changed:
   the rename, `DATABASE_URL` and PostgreSQL's `PG*` variables are
   removed from its environment; it gets the rest and the `Sonarr_*`
   variables, as upstream's.
+- **A missing episode search is of monitored episodes unless asked.**
+  `MissingEpisodeSearch` read an absent `monitored` as false, though
+  upstream's command defaults to true. The search after an add sends
+  none, so adding a series with "search for missing episodes" searched
+  and grabbed the aired episodes its monitoring had left out, and never
+  the ones it monitored; an API client's search without the field did
+  the same. Absent means monitored now.

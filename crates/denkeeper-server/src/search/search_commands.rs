@@ -168,13 +168,24 @@ pub async fn series_search(pool: &PgPool, command: &Command) -> HandlerResult {
 }
 
 /// `MissingEpisodeSearchCommand`: aired episodes without a file, not in
-/// the queue, monitored or not as asked (upstream's default: not).
-#[derive(Debug, Default, Deserialize)]
+/// the queue, monitored or not as asked (upstream's default: monitored,
+/// which the search after an add relies on).
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct MissingSearchArguments {
     series_id: Option<i32>,
     series_ids: Vec<i32>,
     monitored: bool,
+}
+
+impl Default for MissingSearchArguments {
+    fn default() -> Self {
+        Self {
+            series_id: None,
+            series_ids: Vec::new(),
+            monitored: true,
+        }
+    }
 }
 
 pub async fn missing_episode_search(pool: &PgPool, command: &Command) -> HandlerResult {
@@ -597,6 +608,22 @@ mod tests {
     use denkeeper_db::library::SeriesSearchInfo;
 
     use super::*;
+
+    #[test]
+    fn a_missing_search_is_of_monitored_episodes_unless_asked() {
+        let plain: MissingSearchArguments =
+            arguments(&serde_json::json!({"seriesId": 3}), "MissingEpisodeSearch").unwrap();
+        assert!(
+            plain.monitored,
+            "upstream's default, as the add's search sends it"
+        );
+        let not: MissingSearchArguments = arguments(
+            &serde_json::json!({"monitored": false}),
+            "MissingEpisodeSearch",
+        )
+        .unwrap();
+        assert!(!not.monitored);
+    }
 
     fn episode(number: i32, aired_days_ago: Option<i64>) -> EpisodeView {
         EpisodeView {

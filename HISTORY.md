@@ -3301,3 +3301,4 @@ D180. The findings D179 left, fixed one commit each.
 - `recycle_bin::touch` best-effort; `clean_up` by `recycled_at` (modification, change and folder change times); `a_file_whose_time_cant_be_set_is_recycled_and_kept`.
 - `backup_page::restore` refuses in dry run mode; `every_page_says_so_and_the_page_lists_the_plans` checks it.
 - `script_import::kept_from_scripts`, removed from the script's environment; `denkeepers_settings_are_kept_from_scripts`.
+- `MissingSearchArguments` defaults `monitored` to true; `a_missing_search_is_of_monitored_episodes_unless_asked`.
