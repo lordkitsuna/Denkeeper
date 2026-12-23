@@ -5915,3 +5915,10 @@ performance. What it found and what changed:
   walks a linked folder (once, by device and inode, so a link back up
   the tree doesn't loop) and passes a dangling link over. Download
   folders still leave every link out (D181).
+- **The music import's quality order is total.** Approved files were
+  ranked by quality when two had the same artist and by size alone
+  when they didn't, which isn't an order across artists: Rust's sort may
+  panic on such a comparison, and a `RescanFolders` passes every
+  artist's files to one import, so it could fail before recording
+  anything, again each day. Files are ranked by artist first now, then
+  quality and size, as Lidarr groups them by artist.

@@ -159,7 +159,8 @@ pub async fn import_approved_tracks(
         ordered.push((first_track, Reverse(decision.file.size), index));
     }
     // Lidarr orders each artist's by quality first; the track number and
-    // size order over them is stable.
+    // size order over them is stable. By artist first, so the order is
+    // total across artists (a scan passes several), as `sort_by` needs.
     let mut by_quality: Vec<usize> = (0..approved.len()).collect();
     let mut artist_profiles: HashMap<i32, QualityProfile> = HashMap::new();
     for decision in &approved {
@@ -182,7 +183,10 @@ pub async fn import_approved_tracks(
             ),
             _ => Ordering::Equal,
         };
-        quality.then(right.file.size.cmp(&left.file.size))
+        left.artist_id
+            .cmp(&right.artist_id)
+            .then(quality)
+            .then(right.file.size.cmp(&left.file.size))
     });
     let rank: HashMap<usize, usize> = by_quality
         .iter()
