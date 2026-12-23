@@ -529,6 +529,9 @@ pub async fn run_music_manual_import(pool: &PgPool, command: &Command) -> Handle
     let media = crate::media_settings::media_management(pool)
         .await
         .map_err(database)?;
+    let hardlinks_only = crate::media_settings::hardlinks_only(pool)
+        .await
+        .map_err(database)?;
     let roots = music::music_root_folders(pool).await.map_err(database)?;
     // Lidarr's `GroupBy` on the album: first seen first.
     let mut albums: Vec<(i32, Vec<&CommandFile>)> = Vec::new();
@@ -582,7 +585,9 @@ pub async fn run_music_manual_import(pool: &PgPool, command: &Command) -> Handle
                 client_type: client.as_ref().map(|client| client.1.as_str()),
                 output_path: output.as_deref(),
             }),
-            mode: mode.transfer(tracked.as_ref(), media.copy_using_hardlinks),
+            mode: mode
+                .transfer(tracked.as_ref(), media.copy_using_hardlinks)
+                .strict(hardlinks_only),
             folder: None,
         };
         let results = import_approved_tracks(pool, decisions, &options)

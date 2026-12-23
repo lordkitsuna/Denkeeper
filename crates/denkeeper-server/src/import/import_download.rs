@@ -332,7 +332,8 @@ pub async fn import_download(
                 let media = crate::media_settings::media_management(pool).await?;
                 let place = Placement {
                     tracked: Some(tracked),
-                    mode: download_mode(tracked, media.copy_using_hardlinks),
+                    mode: download_mode(tracked, media.copy_using_hardlinks)
+                        .strict(crate::media_settings::hardlinks_only(pool).await?),
                     source_title: tracked.view.title.clone(),
                     judge: &judge,
                     series_path: &series_path,
@@ -993,6 +994,7 @@ impl Placement<'_> {
             Mode::Move => "Move",
             Mode::Copy => "Copy",
             Mode::HardlinkOrCopy => "HardLinkOrCopy",
+            Mode::Hardlink => "HardLink",
         };
         let mut environment = vec![
             ("Sonarr_SourcePath", source.to_string_lossy().into_owned()),

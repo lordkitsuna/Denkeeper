@@ -154,6 +154,7 @@ pub struct MovieManualImport<'a> {
     minimum_free_space: Option<i64>,
     propers: denkeeper_profiles::upgradable::ProperDownloadTypes,
     copy_using_hardlinks: bool,
+    hardlinks_only: bool,
     naming: MovieNamingConfig,
     quality_titles: HashMap<i32, String>,
     movies: HashMap<i32, MovieState>,
@@ -177,6 +178,7 @@ impl<'a> MovieManualImport<'a> {
                 .then(|| i64::from(media.minimum_free_space_when_importing) * 1024 * 1024),
             propers: crate::media_settings::propers(&media),
             copy_using_hardlinks: media.copy_using_hardlinks,
+            hardlinks_only: crate::media_settings::hardlinks_only(pool).await?,
             naming: movies::movie_naming_config(pool).await?,
             quality_titles: movie_quality_titles(pool).await?,
             movies: HashMap::new(),
@@ -883,7 +885,8 @@ impl MovieManualImport<'_> {
             None => tracked.map_or(Mode::Move, |tracked| {
                 download_mode(tracked, self.copy_using_hardlinks)
             }),
-        };
+        }
+        .strict(self.hardlinks_only);
         let client = match tracked {
             Some(tracked) => downloads::download_client(self.pool, tracked.download_client_id)
                 .await?

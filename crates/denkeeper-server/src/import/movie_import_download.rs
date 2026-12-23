@@ -249,7 +249,8 @@ pub async fn import_movie_download(
         naming: &naming,
         naming_movie: &naming_movie,
         quality_titles: &quality_titles,
-        mode: download_mode(tracked, media.copy_using_hardlinks),
+        mode: download_mode(tracked, media.copy_using_hardlinks)
+            .strict(crate::media_settings::hardlinks_only(pool).await?),
         client: downloads::download_client(pool, tracked.download_client_id)
             .await?
             .map(|client| (client.definition.implementation, client.definition.name)),

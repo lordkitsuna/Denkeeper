@@ -5957,6 +5957,42 @@ async fn options_pages_save_through_the_settings_api(pool: PgPool) {
     )
     .await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert!(
+        !denkeeper_server::media_settings::hardlinks_only(&pool)
+            .await
+            .unwrap(),
+        "refused: nothing saved, and off by default"
+    );
+    // Hardlinks Only (D191), kept beside upstream's options.
+    let saved = signed_in(
+        &app,
+        "POST",
+        "/settings/mediamanagement/options",
+        &cookie,
+        Some("copyUsingHardlinks=on&hardlinksOnly=on&recycleBinCleanupDays=7&minimumFreeSpaceWhenImporting=100"),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    assert!(
+        denkeeper_server::media_settings::hardlinks_only(&pool)
+            .await
+            .unwrap()
+    );
+    let stored = api_json(&app, "/api/v5/settings/mediamanagement").await;
+    assert!(
+        stored.get("hardlinksOnly").is_none(),
+        "not in Sonarr's resource"
+    );
+    assert_eq!(stored["copyUsingHardlinks"], true);
+    let shown = signed_in(
+        &app,
+        "GET",
+        "/settings/mediamanagement/options",
+        &cookie,
+        None,
+    )
+    .await;
+    assert!(shown.body.contains("Hardlinks Only"), "{}", shown.body);
 
     let ui = signed_in(&app, "GET", "/settings/ui", &cookie, None).await;
     assert_eq!(ui.status, StatusCode::OK);

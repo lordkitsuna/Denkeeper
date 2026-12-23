@@ -6303,3 +6303,15 @@ one commit each, recorded here as they land.
   the setting's help: past two hours a busy indexer's feed can roll
   past releases between syncs (searches still find them), which is the
   user's trade to make on a quiet library or a rate-limited indexer.
+- **Hardlinks Only** (21d2; Sonarr #6260). With Use Hardlinks instead
+  of Copy on, a torrent's file that can't be hardlinked (the library on
+  another filesystem) is copied; on a nearly full disk that copy is the
+  problem. Settings > Media Management > Options > Hardlinks Only makes
+  it `Mode::Hardlink`: the hardlink or a failed import that says why,
+  never a copy. Usenet downloads still move and an explicit Copy in
+  manual import still copies. Kept as `hardlinksOnly` in the media
+  management JSON beside upstream's options (as Radarr's and Lidarr's
+  own are, D171), out of Sonarr's resource; read where each import
+  chooses its mode rather than through a process-wide flag, which
+  parallel imports and tests would share. An import script sees
+  `HardLink` as the transfer mode, Sonarr's name for it.

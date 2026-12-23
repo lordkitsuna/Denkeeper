@@ -15,6 +15,21 @@ pub enum Mode {
     Move,
     /// Torrents with hardlinks turned off (D54): always a copy.
     Copy,
+    /// Torrents with Hardlinks Only on (D191): a hardlink, never a copy;
+    /// the import fails when the library is on another filesystem.
+    Hardlink,
+}
+
+impl Mode {
+    /// With Hardlinks Only on, a hardlink-or-copy becomes a hardlink.
+    #[must_use]
+    pub fn strict(self, hardlinks_only: bool) -> Self {
+        if hardlinks_only && self == Self::HardlinkOrCopy {
+            Self::Hardlink
+        } else {
+            self
+        }
+    }
 }
 
 /// The temporary name next to `destination`; the disk scan skips it.
@@ -41,6 +56,15 @@ pub fn place(source: &Path, destination: &Path, mode: Mode) -> io::Result<PathBu
     let temporary = temporary_path(destination);
     if temporary.exists() {
         fs::remove_file(&temporary)?;
+    }
+    if mode == Mode::Hardlink {
+        fs::hard_link(source, &temporary).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("not hardlinked, and Hardlinks Only forbids a copy: {error}"),
+            )
+        })?;
+        return Ok(temporary);
     }
     let linked = mode == Mode::HardlinkOrCopy && fs::hard_link(source, &temporary).is_ok();
     if !linked {
@@ -223,6 +247,26 @@ mod tests {
     }
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn hardlinks_only_refuses_a_copy() {
+        let root = tempfile::tempdir().expect("temp");
+        let source = root.path().join("dl/Show.S01E01.mkv");
+        fs::create_dir_all(source.parent().expect("parent")).expect("folder");
+        fs::write(&source, b"video").expect("source");
+        assert_eq!(Mode::HardlinkOrCopy.strict(true), Mode::Hardlink);
+        assert_eq!(Mode::Copy.strict(true), Mode::Copy);
+        assert_eq!(Mode::HardlinkOrCopy.strict(false), Mode::HardlinkOrCopy);
+        let destination = root.path().join("tv/Show/Show.S01E01.mkv");
+        let temporary = place(&source, &destination, Mode::Hardlink).expect("same filesystem");
+        finish(&temporary, &destination, &source, Mode::Hardlink).expect("named");
+        assert!(source.exists(), "kept seeding");
+        // A source that can't be linked (here: gone) isn't copied.
+        let missing = root.path().join("dl/gone.mkv");
+        let error =
+            place(&missing, &root.path().join("tv/x.mkv"), Mode::Hardlink).expect_err("no copy");
+        assert!(error.to_string().contains("Hardlinks Only"), "{error}");
+    }
 
     #[test]
     fn hardlinks_then_names_the_file() {

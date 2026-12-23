@@ -186,7 +186,8 @@ pub async fn import_music_download(
                 client_type: client.as_ref().map(|client| client.1.as_str()),
                 output_path: Some(&root),
             }),
-            mode: download_mode(tracked, media.copy_using_hardlinks),
+            mode: download_mode(tracked, media.copy_using_hardlinks)
+                .strict(crate::media_settings::hardlinks_only(pool).await?),
             folder: folder.as_ref(),
         };
         import_approved_tracks(pool, decisions, &options).await?

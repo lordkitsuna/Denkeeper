@@ -809,6 +809,7 @@ impl ManualImport<'_> {
         let naming = denkeeper_db::naming_settings::naming_config(pool).await?;
         let quality_titles = crate::naming_inputs::quality_titles(pool).await?;
         let media = crate::media_settings::media_management(pool).await?;
+        let hardlinks_only = crate::media_settings::hardlinks_only(pool).await?;
         let Some((_, season_folders)) = library::series_location(pool, file.series_id).await?
         else {
             return Ok(Err(format!("Series {} not found", file.series_id)));
@@ -894,6 +895,7 @@ impl ManualImport<'_> {
                     download_mode(tracked, media.copy_using_hardlinks)
                 }),
             }
+            .strict(hardlinks_only)
         };
         let source_title = tracked.map_or_else(
             || {

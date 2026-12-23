@@ -3451,3 +3451,10 @@ D180. The findings D179 left, fixed one commit each.
 - Migration 110: `indexer_config.rss_sync_interval` checked 10 to 1,440 (or 0).
 - The indexer settings' validator allows up to 1,440; Settings > Indexers > Options says so and why past 120 is a trade.
 - Test: `indexer_and_download_client_settings_are_kept_and_used` saves 720 and refuses 1,441.
+
+## 2026-12-23: Hardlinks Only (21d2, D191)
+
+- `transfer::Mode::Hardlink` and `Mode::strict`; `place` refuses to copy for it.
+- `media_settings::hardlinks_only` (`hardlinksOnly` in the media management JSON), applied where the series', movies' and music's imports and manual imports choose their mode.
+- Settings > Media Management > Options: Hardlinks Only, saved beside Sonarr's resource.
+- Tests: `hardlinks_only_refuses_a_copy`; `options_pages_save_through_the_settings_api` saves and shows it.

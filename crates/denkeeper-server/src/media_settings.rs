@@ -23,6 +23,20 @@ pub async fn media_management(
     )
 }
 
+/// Denkeeper's Hardlinks Only (D191): a torrent's files are hardlinked
+/// into the library or the import fails, never copied. Stored beside
+/// upstream's options as `hardlinksOnly`; off when unset.
+///
+/// # Errors
+/// The database's.
+pub async fn hardlinks_only(executor: impl sqlx::PgExecutor<'_>) -> Result<bool, sqlx::Error> {
+    let stored = client_settings::media_management_settings(executor).await?;
+    Ok(stored
+        .get("hardlinksOnly")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false))
+}
+
 /// Radarr's own media management options (D171), stored beside the
 /// shared ones; Radarr's defaults where unset.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

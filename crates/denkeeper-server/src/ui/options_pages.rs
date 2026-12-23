@@ -210,6 +210,15 @@ const DOWNLOAD_CLIENT_OPTIONS: Section = Section {
 const STALLED_MINUTES: &str = "stalledDownloadMinutes";
 const REMOVE_DELETED: &str = "removeDeletedDownloads";
 
+/// Denkeeper's own media management option (D191), stored beside
+/// upstream's in their JSON.
+const HARDLINKS_ONLY: &str = "hardlinksOnly";
+
+/// Whether `section` holds [`HARDLINKS_ONLY`].
+fn holds_hardlinks_only(section: &Section) -> bool {
+    section.page == MEDIA_MANAGEMENT_OPTIONS.page
+}
+
 /// Whether `section` holds [`STALLED_MINUTES`] and [`REMOVE_DELETED`].
 fn holds_stalled(section: &Section) -> bool {
     section.page == DOWNLOAD_CLIENT_OPTIONS.page
@@ -289,6 +298,12 @@ const MEDIA_MANAGEMENT_OPTIONS: Section = Section {
                     "copyUsingHardlinks",
                     "Use Hardlinks instead of Copy",
                     "Hardlinks let torrents keep seeding without taking extra space",
+                    Kind::Toggle,
+                ),
+                setting(
+                    HARDLINKS_ONLY,
+                    "Hardlinks Only",
+                    "Never copy a torrent's files: when a hardlink can't be made (the library is on another filesystem), the import fails and says why, instead of filling the disk with a copy. Needs Use Hardlinks instead of Copy.",
                     Kind::Toggle,
                 ),
                 setting(
@@ -663,6 +678,12 @@ async fn show(ui: &UiState, viewer: &Viewer, section: &Section, query: &OptionsQ
             Err(error) => return page_frame::server_error(&error),
         }
     }
+    if holds_hardlinks_only(section) {
+        match crate::media_settings::hardlinks_only(&ui.pool).await {
+            Ok(only) => saved[HARDLINKS_ONLY] = json!(only),
+            Err(error) => return page_frame::server_error(&error),
+        }
+    }
     let notice = (query.notice.as_deref() == Some("saved")).then_some("Settings saved.");
     render(ui, viewer, section, &saved, notice, &[], None).await
 }
@@ -710,6 +731,13 @@ async fn save(
     let changed = merged(section, saved, &posted(body));
     // Denkeeper's own settings go beside the API's resource.
     let mut sent = changed.clone();
+    let hardlinks_only = if holds_hardlinks_only(section) {
+        sent.as_object_mut()
+            .and_then(|object| object.remove(HARDLINKS_ONLY))
+            .and_then(|value| value.as_bool())
+    } else {
+        None
+    };
     let remove_deleted = if holds_stalled(section) {
         sent.as_object_mut()
             .and_then(|object| object.remove(REMOVE_DELETED))
@@ -760,6 +788,15 @@ async fn save(
             if let Some(remove) = remove_deleted
                 && let Err(error) =
                     denkeeper_db::downloads::save_remove_deleted_downloads(&ui.pool, remove).await
+            {
+                return page_frame::server_error(&error);
+            }
+            if let Some(only) = hardlinks_only
+                && let Err(error) = denkeeper_db::client_settings::save_media_management_settings(
+                    &ui.pool,
+                    &json!({ HARDLINKS_ONLY: only }),
+                )
+                .await
             {
                 return page_frame::server_error(&error);
             }

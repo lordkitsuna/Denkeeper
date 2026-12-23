@@ -23,7 +23,7 @@ them; I did not re-check every link.
 
 ## Sonarr
 - Keep last N episodes / delete after watching: #314 (29, 100 comments). Medium.
-- Hardlink-only import (fail instead of copying): #6260 (22). Small.
+- Hardlink-only import (fail instead of copying): #6260 (22). Small. Done (D191).
 - Recycle bin page (browse, restore, empty): #1984 (22). Small–medium.
 - Notification message templates: #328 (21). Medium.
 - Unpack RAR downloads: #784 (21). Medium–large; may clash with pure-Rust rule.
