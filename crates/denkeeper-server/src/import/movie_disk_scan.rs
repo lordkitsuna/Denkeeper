@@ -494,6 +494,7 @@ async fn record_found(
         edition: decision.edition.clone(),
         original_file_path,
         indexer_flags: decision.indexer_flags,
+        indexer: decision.indexer.clone(),
         quality_id: decision.quality.quality.id,
         revision_version: i16::try_from(revision.version).unwrap_or(1),
         revision_real: i16::try_from(revision.real).unwrap_or(0),

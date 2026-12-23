@@ -3477,3 +3477,10 @@ D180. The findings D179 left, fixed one commit each.
 - `denkeeper-db` `item_folders`: every series', movie's and artist's folder with its library and id.
 - `ui/recycle_bin_page.rs` and `system_recycle_bin.html`: the list, Restore (then the item's rescan), Delete, Empty; in the System menu.
 - Tests: `bin_files_are_listed_restored_and_deleted`, `a_file_goes_back_to_the_one_item_with_its_folder_name`, `the_recycle_bin_page_restores_deletes_and_empties`.
+
+## 2026-12-23: The Indexer custom format condition (21d6, D191)
+
+- `denkeeper-profiles`: `Condition::Indexer`, `IndexerSpecification` in the series' and movies' schema (`SERIES_IMPLEMENTATIONS`), `FormatInput::indexer`.
+- Migration 112: `indexer` on `episode_files`, `episode_version_files`, `movie_files`, `movie_version_files`, written at import from the tracked download (series) or the grab (movies).
+- Scored with the indexer: releases, queue items, history and blocklist rows, stored files, incoming files.
+- Tests: `the_indexer_condition_reads_the_indexer_name`, `an_indexer_format_scores_its_releases_grabs_and_files`; the import tests check the file keeps its indexer; the schema tests expect it.

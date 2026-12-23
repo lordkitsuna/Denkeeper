@@ -6354,6 +6354,7 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
             edition: None,
             original_file_path: None,
             indexer_flags: 0,
+            indexer: None,
             quality_id: 19,
             revision_version: 1,
             revision_real: 0,

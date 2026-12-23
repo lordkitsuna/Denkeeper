@@ -361,6 +361,7 @@ fn last_event(judge: &MovieJudge, event: &MovieHistoryRow) -> LastMovieEvent {
         &event.languages,
         history_size(event),
         history_flags(event),
+        event.data["indexer"].as_str(),
     );
     LastMovieEvent {
         grabbed: event.event_type == "grabbed",
@@ -385,19 +386,18 @@ fn queued_movie(
         .iter()
         .map(|language| language.id)
         .collect();
-    let flags = history
-        .iter()
-        .find(|event| {
-            event.event_type == "grabbed"
-                && event.download_id.as_deref() == Some(row.view.download_id.as_str())
-        })
-        .map_or(0, history_flags);
+    let grab = history.iter().find(|event| {
+        event.event_type == "grabbed"
+            && event.download_id.as_deref() == Some(row.view.download_id.as_str())
+    });
+    let flags = grab.map_or(0, history_flags);
     let (_, format_score) = judge.recorded_formats(
         &row.view.title,
         parsed.quality,
         &languages,
         row.view.total_size,
         flags,
+        row.indexer.as_deref(),
     );
     Some(QueuedMovie {
         quality: as_quality_model(&parsed.quality),

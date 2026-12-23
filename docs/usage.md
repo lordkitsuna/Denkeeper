@@ -109,6 +109,14 @@ System > Dry Run says which applies:
 - **System:** status and health, scheduled tasks, backups, events, dry
   run's plans, log files.
 
+## Custom formats by indexer
+
+Besides upstream's conditions, a series or movie custom format can test
+the indexer: the Indexer condition is a regular expression on the
+indexer's name. A file remembers the indexer it was grabbed from, so it
+scores as its release did; files found by a scan or imported from
+another program don't know theirs and never match.
+
 ## Recycle bin
 
 With a recycle bin set (Settings > Media Management > Options), deleted

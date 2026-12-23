@@ -155,6 +155,7 @@ impl SeriesJudge {
                         size: file.size,
                         languages: file.languages,
                         indexer_flags: file.indexer_flags,
+                        indexer: file.indexer,
                     })
                     .collect()
             }
@@ -204,6 +205,7 @@ impl SeriesJudge {
                 let mut input = FormatInput::from_parsed(&parsed, tracked.view.total_size);
                 input.languages = &languages;
                 input.original_language = Some(original);
+                input.indexer = tracked.indexer.as_deref();
                 let (_, format_score) = formats_of(&profile, &formats, &input);
                 Some(Queued {
                     episode_ids: tracked.episode_ids.clone(),
@@ -400,6 +402,7 @@ pub(crate) fn file_formats(
         languages: &languages,
         original_language: Some(original),
         indexer_flags: file.indexer_flags,
+        indexer: file.indexer.as_deref(),
         movie: None,
     };
     formats_of(profile, formats, &input)
@@ -439,6 +442,10 @@ fn history_score(
         .and_then(serde_json::Value::as_str)
         .and_then(indexer_flags_of)
         .unwrap_or(0);
+    input.indexer = event
+        .data
+        .get("indexer")
+        .and_then(serde_json::Value::as_str);
     formats_of(profile, formats, &input).1
 }
 

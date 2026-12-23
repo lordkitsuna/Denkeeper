@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        INSERT INTO episode_files (series_id, relative_path, size, scene_name, release_group,\n                                   original_file_path, release_type, indexer_flags, quality,\n                                   languages)\n        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)\n        RETURNING id\n        ",
+  "query": "\n        INSERT INTO episode_files (series_id, relative_path, size, scene_name, release_group,\n                                   original_file_path, release_type, indexer_flags, quality,\n                                   languages, indexer)\n        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)\n        RETURNING id\n        ",
   "describe": {
     "columns": [
       {
@@ -26,12 +26,13 @@
         "Text",
         "Int4",
         "Jsonb",
-        "Jsonb"
+        "Jsonb",
+        "Text"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "a5a064b6ecad0bc682fc702e220f9e82198f9b54331a48bfb3012029b73fe907"
+  "hash": "76483f856d2a50a987d53695f8ea75fd3bb78feaa8854490ddd58263fe44dcf9"
 }

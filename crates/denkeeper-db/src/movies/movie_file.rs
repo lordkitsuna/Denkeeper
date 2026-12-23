@@ -21,6 +21,8 @@ pub struct MovieFileRow {
     pub original_file_path: Option<String>,
     /// Radarr's `IndexerFlags` bits.
     pub indexer_flags: i32,
+    /// The indexer it was grabbed from, when known (D191).
+    pub indexer: Option<String>,
     /// Radarr's quality id.
     pub quality_id: i32,
     pub revision_version: i16,
@@ -42,6 +44,8 @@ pub struct NewMovieFile {
     pub edition: Option<String>,
     pub original_file_path: Option<String>,
     pub indexer_flags: i32,
+    /// The indexer it was grabbed from, when known (D191).
+    pub indexer: Option<String>,
     pub quality_id: i32,
     pub revision_version: i16,
     pub revision_real: i16,
@@ -61,8 +65,8 @@ impl NewMovieFile {
             INSERT INTO movie_files (movie_id, relative_path, size, scene_name, release_group,
                                      edition, original_file_path, indexer_flags, quality_id,
                                      revision_version, revision_real, revision_is_repack,
-                                     languages)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                                     languages, indexer)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
             RETURNING id
             "#,
             self.movie_id,
@@ -78,6 +82,7 @@ impl NewMovieFile {
             self.revision_real,
             self.revision_is_repack,
             &self.languages,
+            self.indexer,
         )
         .fetch_one(connection)
         .await
@@ -95,8 +100,8 @@ pub async fn movie_files(
         MovieFileRow,
         r#"
         SELECT id, movie_id, relative_path, size, date_added, scene_name, release_group,
-               edition, original_file_path, indexer_flags, quality_id, revision_version,
-               revision_real, revision_is_repack, languages, media_info
+               edition, original_file_path, indexer_flags, indexer, quality_id,
+               revision_version, revision_real, revision_is_repack, languages, media_info
         FROM movie_files
         WHERE ($1::integer[] IS NULL OR movie_id = ANY($1))
           AND ($2::integer[] IS NULL OR id = ANY($2))

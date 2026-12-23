@@ -421,6 +421,7 @@ async fn resources(
             row.matched_title.as_deref().unwrap_or(&row.view.title),
             None,
             row.view.total_size,
+            row.indexer.as_deref(),
         );
         resources.push(QueueResource {
             id: row.id,

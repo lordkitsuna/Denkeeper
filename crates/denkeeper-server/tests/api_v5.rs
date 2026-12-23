@@ -4759,7 +4759,9 @@ async fn custom_formats_are_validated_and_scored_in_profiles(pool: PgPool) {
             "ResolutionSpecification",
             "SizeSpecification",
             "ReleaseGroupSpecification",
-            "ReleaseTypeSpecification"
+            "ReleaseTypeSpecification",
+            // Denkeeper's own (D191).
+            "IndexerSpecification"
         ]
     );
     assert_eq!(schema.body[0]["presets"][0]["name"], "x264");
@@ -5042,6 +5044,94 @@ async fn preferred_groups_win_and_avoided_groups_are_rejected(pool: PgPool) {
     );
 }
 
+/// D191's Indexer condition: releases from the indexer score, and so do
+/// the grab's history and queue rows and a file grabbed from it, so the
+/// file doesn't look worse than the releases it came from.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn an_indexer_format_scores_its_releases_grabs_and_files(pool: PgPool) {
+    let (show, app, transmission, fake) = automatic_setup(&pool).await;
+    let format = send(
+        &app,
+        "POST",
+        "/api/v5/customformat",
+        Some(json!({
+            "name": "Trusted tracker",
+            "includeCustomFormatWhenRenaming": false,
+            "specifications": [{
+                "name": "Jackett",
+                "implementation": "IndexerSpecification",
+                "negate": false,
+                "required": false,
+                "fields": [{"name": "value", "value": "^jackett tracker$"}]
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(format.status, StatusCode::CREATED, "{}", format.body);
+    let mut profile = send(&app, "GET", "/api/v5/qualityprofile/1", None)
+        .await
+        .body;
+    profile["formatItems"][0]["score"] = json!(30);
+    let saved = send(&app, "PUT", "/api/v5/qualityprofile/1", Some(profile)).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+
+    let file = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episodefile/{}", show.file),
+        None,
+    )
+    .await;
+    assert_eq!(
+        file.body["customFormatScore"], 0,
+        "no indexer known: {}",
+        file.body
+    );
+    sqlx::query("UPDATE episode_files SET indexer = 'Jackett tracker' WHERE id = $1")
+        .bind(show.file)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let file = send(
+        &app,
+        "GET",
+        &format!("/api/v5/episodefile/{}", show.file),
+        None,
+    )
+    .await;
+    assert_eq!(file.body["customFormatScore"], 30, "{}", file.body);
+    assert_eq!(file.body["customFormats"][0]["name"], "Trusted tracker");
+
+    fake.with(|state| {
+        state.feed = torznab_feed(&[magnet_item(
+            "one",
+            "Possible.Agents.S01E03.1080p.WEB-DL-GRP",
+            1,
+        )]);
+    });
+    let episode = episode_id(&app, show.series, 1, 3).await;
+    let reply = send(
+        &app,
+        "GET",
+        &format!("/api/v5/release?episodeId={episode}"),
+        None,
+    )
+    .await;
+    assert_eq!(reply.body[0]["customFormatScore"], 30, "{}", reply.body);
+    denkeeper_server::search::rss_sync::rss_sync(&pool)
+        .await
+        .unwrap();
+    assert_eq!(transmission.calls("torrent-add").len(), 1);
+    let history = send(
+        &app,
+        "GET",
+        &format!("/api/v5/history/series?seriesId={}", show.series),
+        None,
+    )
+    .await;
+    assert_eq!(history.body[0]["customFormatScore"], 30, "{}", history.body);
+}
+
 /// A library folder and a download folder for import tests, the series
 /// pointed at the first.
 struct ImportFolders {
@@ -5308,6 +5398,14 @@ async fn imports_are_named_by_the_naming_settings(pool: PgPool) {
             .unwrap();
     assert_eq!(relative, format!("S01/{}", placed[0]));
     assert_eq!(scene.as_deref(), Some(name), "the download's title");
+    // The grab's indexer is kept on the file (D191).
+    let indexer: Option<String> =
+        sqlx::query_scalar("SELECT indexer FROM episode_files WHERE series_id = $1")
+            .bind(show.series)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(indexer.as_deref(), Some("Jackett tracker"));
 }
 
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]

@@ -318,6 +318,7 @@ fn resources(
                     languages: &entry.languages,
                     size: entry.size,
                     indexer_flags: entry.indexer_flags,
+                    indexer: entry.indexer.as_deref(),
                 },
             ),
             None => (Vec::<Value>::new(), 0),

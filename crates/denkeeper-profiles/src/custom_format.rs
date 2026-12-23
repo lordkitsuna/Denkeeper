@@ -85,6 +85,10 @@ pub enum Condition {
         min: i32,
         max: i32,
     },
+    /// Denkeeper's own (D191; Radarr #6697), series and movies: the
+    /// name of the indexer a release comes from, or a file was grabbed
+    /// from.
+    Indexer(Pattern),
 }
 
 /// The formats of each library differ: the shows' take Sonarr's
@@ -95,7 +99,7 @@ impl Library {
     #[must_use]
     pub fn implementations(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Self::Series => &IMPLEMENTATIONS,
+            Self::Series => &SERIES_IMPLEMENTATIONS,
             Self::Movies => &MOVIE_IMPLEMENTATIONS,
             Self::Music => &MUSIC_IMPLEMENTATIONS,
         }
@@ -111,8 +115,26 @@ pub const MUSIC_IMPLEMENTATIONS: [(&str, &str); 4] = [
     ("ReleaseGroupSpecification", "Release Group"),
 ];
 
-/// Radarr's implementations in its `schema` order (`Order`).
-pub const MOVIE_IMPLEMENTATIONS: [(&str, &str); 10] = [
+/// The shows' `schema`: upstream's, then Denkeeper's Indexer (D191).
+pub const SERIES_IMPLEMENTATIONS: [(&str, &str); 9] = [
+    ("ReleaseTitleSpecification", "Release Title"),
+    ("LanguageSpecification", "Language"),
+    ("IndexerFlagSpecification", "Indexer Flag"),
+    ("SourceSpecification", "Source"),
+    ("ResolutionSpecification", "Resolution"),
+    ("SizeSpecification", "Size"),
+    ("ReleaseGroupSpecification", "Release Group"),
+    ("ReleaseTypeSpecification", "Release Type"),
+    INDEXER_IMPLEMENTATION,
+];
+
+/// Denkeeper's own condition (D191), last in the series' and movies'
+/// `schema`.
+const INDEXER_IMPLEMENTATION: (&str, &str) = ("IndexerSpecification", "Indexer");
+
+/// Radarr's implementations in its `schema` order (`Order`), then
+/// Denkeeper's Indexer (D191).
+pub const MOVIE_IMPLEMENTATIONS: [(&str, &str); 11] = [
     ("ReleaseTitleSpecification", "Release Title"),
     ("EditionSpecification", "Edition"),
     ("LanguageSpecification", "Language"),
@@ -123,13 +145,15 @@ pub const MOVIE_IMPLEMENTATIONS: [(&str, &str); 10] = [
     ("SizeSpecification", "Size"),
     ("ReleaseGroupSpecification", "Release Group"),
     ("YearSpecification", "Year"),
+    INDEXER_IMPLEMENTATION,
 ];
 
-/// The movie-only kinds, after the shows' eight.
-const EXTRA_IMPLEMENTATIONS: [(&str, &str); 3] = [
+/// The kinds after upstream's eight: the movie-only ones, then Indexer.
+const EXTRA_IMPLEMENTATIONS: [(&str, &str); 4] = [
     ("EditionSpecification", "Edition"),
     ("QualityModifierSpecification", "Quality Modifier"),
     ("YearSpecification", "Year"),
+    INDEXER_IMPLEMENTATION,
 ];
 
 /// Radarr's `QualitySource` members.
@@ -270,6 +294,8 @@ pub struct FormatInput<'a> {
     pub original_language: Option<Language>,
     /// `IndexerFlags` bits.
     pub indexer_flags: i32,
+    /// The release's indexer, or the one a file was grabbed from (D191).
+    pub indexer: Option<&'a str>,
     /// A movie release's or file's own parts; its conditions then read
     /// these instead of the shows' source and languages (D133).
     pub movie: Option<MovieFormatInput<'a>>,
@@ -308,6 +334,7 @@ impl<'a> FormatInput<'a> {
             languages: &parsed.languages,
             original_language: None,
             indexer_flags: 0,
+            indexer: None,
             movie: None,
         }
     }
@@ -415,6 +442,7 @@ impl Specification {
             Condition::Edition(_) => 8,
             Condition::QualityModifier(_) => 9,
             Condition::Year { .. } => 10,
+            Condition::Indexer(_) => 11,
         }
     }
 
@@ -484,6 +512,7 @@ impl Specification {
                 .movie
                 .and_then(|movie| movie.year)
                 .is_some_and(|year| year >= *min && year <= *max),
+            Condition::Indexer(pattern) => pattern.matches(input.indexer),
         };
         matched != self.negate
     }
@@ -617,6 +646,7 @@ impl StoredSpecification {
             "ReleaseTitleSpecification" => Condition::ReleaseTitle(pattern()?),
             "ReleaseGroupSpecification" => Condition::ReleaseGroup(pattern()?),
             "EditionSpecification" => Condition::Edition(pattern()?),
+            "IndexerSpecification" => Condition::Indexer(pattern()?),
             "QualityModifierSpecification" => {
                 let value = int_field(fields, "value")?;
                 if !(0..6).contains(&value) {
@@ -728,7 +758,8 @@ impl From<&Specification> for StoredSpecification {
         let fields = match &specification.condition {
             Condition::ReleaseTitle(pattern)
             | Condition::ReleaseGroup(pattern)
-            | Condition::Edition(pattern) => {
+            | Condition::Edition(pattern)
+            | Condition::Indexer(pattern) => {
                 json!({ "value": pattern.raw() })
             }
             Condition::Source(value)
@@ -840,6 +871,16 @@ pub fn fields_of(implementation: &str) -> Vec<FieldShape> {
         options,
     };
     match implementation {
+        "IndexerSpecification" => vec![FieldShape {
+            name: "value",
+            label: "Indexer",
+            kind: "textbox",
+            unit: None,
+            help_text: Some(
+                "Regular expression on the indexer's name, case insensitive: the release's indexer, or the one a file was grabbed from",
+            ),
+            options: Vec::new(),
+        }],
         "ReleaseTitleSpecification" | "ReleaseGroupSpecification" => vec![FieldShape {
             name: "value",
             label: "Regular Expression",
@@ -1042,7 +1083,8 @@ mod tests {
             movie_fields_of("SourceSpecification")[0].options[9].1,
             "BLURAY"
         );
-        assert_eq!(Library::Movies.implementations().len(), 10);
+        assert_eq!(Library::Movies.implementations().len(), 11);
+        assert_eq!(Library::Series.implementations().len(), 9);
         assert_eq!(Library::Music.implementations().len(), 4);
     }
 
@@ -1055,6 +1097,37 @@ mod tests {
             fields: fields.as_object().cloned().unwrap_or_default(),
         }
         .to_specification()
+    }
+
+    #[test]
+    fn the_indexer_condition_reads_the_indexer_name() {
+        let format = CustomFormat {
+            id: 1,
+            name: "Trusted".to_owned(),
+            include_when_renaming: false,
+            specifications: vec![
+                stored("IndexerSpecification", json!({"value": "^nzb ?geek$"})).unwrap(),
+            ],
+        };
+        let from = |indexer: Option<&'static str>| FormatInput {
+            indexer,
+            ..FormatInput::default()
+        };
+        assert!(format.matches(&from(Some("NZB Geek"))), "case insensitive");
+        assert!(!format.matches(&from(Some("Other"))));
+        assert!(!format.matches(&from(None)), "unknown never matches");
+        let stored_back = StoredSpecification::from(&format.specifications[0]);
+        assert_eq!(stored_back.implementation, "IndexerSpecification");
+        assert_eq!(stored_back.fields["value"], json!("^nzb ?geek$"));
+        assert_eq!(fields_of("IndexerSpecification")[0].kind, "textbox");
+        assert_eq!(movie_fields_of("IndexerSpecification")[0].label, "Indexer");
+        assert!(
+            Library::Music
+                .implementations()
+                .iter()
+                .all(|(name, _)| *name != "IndexerSpecification"),
+            "series and movies only"
+        );
     }
 
     #[test]

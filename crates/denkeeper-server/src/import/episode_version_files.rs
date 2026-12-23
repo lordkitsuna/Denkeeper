@@ -192,6 +192,7 @@ mod tests {
             scene_name: None,
             original_file_path: None,
             indexer_flags: 0,
+            indexer: None,
             quality: json!({}),
             languages: json!([]),
             episode_ids: vec![1],

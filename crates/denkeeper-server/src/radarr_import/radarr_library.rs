@@ -278,6 +278,8 @@ async fn add_movie(
         edition: file.edition.clone(),
         original_file_path: file.original_file_path.clone(),
         indexer_flags: file.indexer_flags,
+        // Radarr doesn't keep a file's indexer.
+        indexer: None,
         quality_id: file.quality_id,
         revision_version: short(file.revision_version),
         revision_real: i16::try_from(file.revision_real).unwrap_or(0),

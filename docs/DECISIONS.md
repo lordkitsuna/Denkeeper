@@ -6348,3 +6348,19 @@ one commit each, recorded here as they land.
   that holds a library folder, as the daily cleanup does (D181);
   restores take the disk lock beside rescans and imports; in dry run
   mode all three are kept as planned actions.
+- **Indexer custom format condition** (21d6; Radarr #6697). A new
+  `IndexerSpecification` ("Indexer"), last in the series' and movies'
+  `schema`, matches a regular expression (case insensitive) against
+  the indexer's name. Not music: Lidarr's users haven't asked, and its
+  schema stays Lidarr's. A file must score as the release it came from,
+  or every release from that indexer would look like an upgrade of it
+  (the loop of Sonarr #5598), so `episode_files`, `movie_files` and
+  their versions' tables keep the grab's indexer (migration 112),
+  written at import from the tracked download or the grab's history;
+  history, queue and blocklist rows score with the indexer they
+  recorded. Files from disk scans, other programs' imports and older
+  imports have none and never match: a format that scores an indexer
+  positively makes those look worse, which the help text can't fully
+  explain, so it says what the condition reads. Matching by name, not
+  id: the linked copies of one indexer (D129) share a name, not an id,
+  and a renamed indexer is the user's to follow in the format.

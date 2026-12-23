@@ -283,6 +283,7 @@ mod tests {
                 edition: None,
                 original_file_path: None,
                 indexer_flags: 0,
+                indexer: None,
                 quality_id: 19,
                 revision_version: 1,
                 revision_real: 0,

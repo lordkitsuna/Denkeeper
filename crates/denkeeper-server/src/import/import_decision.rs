@@ -72,6 +72,8 @@ pub struct ImportContext<'a> {
     pub minimum_free_space: Option<i64>,
     /// The grab's `IndexerFlags` (0 when not grabbed here).
     pub indexer_flags: i32,
+    /// The download's indexer, when known (D191).
+    pub indexer: Option<&'a str>,
     /// Folder name prefixes a client is still writing in (the download
     /// client settings' working folders; D53).
     pub working_folders: &'a [String],
@@ -172,6 +174,7 @@ pub fn decide_file(context: &ImportContext<'_>, file: FoundFile) -> FileDecision
     input.languages = &languages;
     input.original_language = Some(original);
     input.indexer_flags = context.indexer_flags;
+    input.indexer = context.indexer;
     input.source = Some(quality.quality.source);
     input.resolution = quality.quality.resolution;
     input.filename = file_name.as_deref();
@@ -238,6 +241,7 @@ pub fn decide_chosen(
     input.languages = &languages;
     input.original_language = Some(original);
     input.indexer_flags = context.indexer_flags;
+    input.indexer = context.indexer;
     input.source = Some(quality.quality.source);
     input.resolution = quality.quality.resolution;
     input.filename = file_name.as_deref();

@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO movie_version_files (version_id, movie_id, relative_path, size, scene_name,\n                                         release_group, edition, original_file_path,\n                                         indexer_flags, quality_id, revision_version,\n                                         revision_real, revision_is_repack, languages, indexer)\n        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "movie_version_files",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4",
+        "Text",
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4",
+        "Int2",
+        "Int2",
+        "Bool",
+        "Int4Array",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1af1c5c7317a5cd56dec6bab84833de438b5ef644bd7149b0734499860bddaa2"
+}

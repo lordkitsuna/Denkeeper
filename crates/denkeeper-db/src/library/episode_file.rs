@@ -86,6 +86,8 @@ pub struct FileQuality {
     /// API v5 `Language` list.
     pub languages: Value,
     pub indexer_flags: i32,
+    /// The indexer it was grabbed from, when known (D191).
+    pub indexer: Option<String>,
 }
 
 /// Every file of a series with what decisions read of it.
@@ -95,7 +97,7 @@ pub async fn episode_file_qualities(
 ) -> Result<Vec<FileQuality>, sqlx::Error> {
     sqlx::query_as!(
         FileQuality,
-        "SELECT id, quality, release_group, scene_name, original_file_path, relative_path, size, languages, indexer_flags FROM episode_files WHERE series_id = $1",
+        "SELECT id, quality, release_group, scene_name, original_file_path, relative_path, size, languages, indexer_flags, indexer FROM episode_files WHERE series_id = $1",
         series_id
     )
     .fetch_all(pool)
@@ -118,6 +120,8 @@ pub struct ImportedFile {
     /// `multiSeasonPack`.
     pub release_type: String,
     pub indexer_flags: i32,
+    /// The indexer it was grabbed from, when known (D191).
+    pub indexer: Option<String>,
     /// API v5 `QualityModel` and `Language` list.
     pub quality: Value,
     pub languages: Value,
@@ -138,8 +142,8 @@ pub async fn replace_episode_files(
         r#"
         INSERT INTO episode_files (series_id, relative_path, size, scene_name, release_group,
                                    original_file_path, release_type, indexer_flags, quality,
-                                   languages)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                                   languages, indexer)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         RETURNING id
         "#,
         new.series_id,
@@ -152,6 +156,7 @@ pub async fn replace_episode_files(
         new.indexer_flags,
         new.quality,
         new.languages,
+        new.indexer,
     )
     .fetch_one(&mut *connection)
     .await?;
@@ -254,6 +259,8 @@ pub struct EpisodeFileRow {
     /// Upstream's `ReleaseType` name (`singleEpisode`).
     pub release_type: String,
     pub indexer_flags: i32,
+    /// The indexer it was grabbed from, when known (D191).
+    pub indexer: Option<String>,
     /// Sonarr's `QualityModel` JSON.
     pub quality: Value,
     /// API v5 `Language` list.
@@ -275,6 +282,7 @@ impl EpisodeFileRow {
             size: self.size,
             languages: self.languages.clone(),
             indexer_flags: self.indexer_flags,
+            indexer: self.indexer.clone(),
         }
     }
 }
@@ -291,7 +299,7 @@ pub async fn episode_file_rows(
         r#"
         SELECT f.id, f.series_id, f.relative_path, f.size, f.date_added, f.scene_name,
                f.release_group, f.original_file_path, f.release_type, f.indexer_flags,
-               f.quality, f.languages,
+               f.indexer, f.quality, f.languages,
                coalesce((SELECT min(e.display_season_number) FROM episode_file_coverage c
                          JOIN episodes e ON e.id = c.episode_id
                          WHERE c.episode_file_id = f.id), 0) AS "season_number!",

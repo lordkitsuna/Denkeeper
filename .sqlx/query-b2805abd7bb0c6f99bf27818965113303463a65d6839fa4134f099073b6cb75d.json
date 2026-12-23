@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT f.id, f.version_id, f.series_id, f.relative_path, f.size, f.release_group,\n               f.scene_name, f.original_file_path, f.indexer_flags, f.quality, f.languages,\n               COALESCE(array_agg(DISTINCT c.episode_id) FILTER (WHERE c.episode_id IS NOT NULL),\n                        '{}') AS \"episode_ids!\"\n        FROM episode_version_files f\n        LEFT JOIN episode_version_file_coverage c ON c.file_id = f.id\n        WHERE f.series_id = $1 AND ($2::integer IS NULL OR f.version_id = $2)\n        GROUP BY f.id\n        ORDER BY f.relative_path\n        ",
+  "query": "\n        SELECT f.id, f.version_id, f.series_id, f.relative_path, f.size, f.release_group,\n               f.scene_name, f.original_file_path, f.indexer_flags, f.indexer, f.quality,\n               f.languages,\n               COALESCE(array_agg(DISTINCT c.episode_id) FILTER (WHERE c.episode_id IS NOT NULL),\n                        '{}') AS \"episode_ids!\"\n        FROM episode_version_files f\n        LEFT JOIN episode_version_file_coverage c ON c.file_id = f.id\n        WHERE f.series_id = $1 AND ($2::integer IS NULL OR f.version_id = $2)\n        GROUP BY f.id\n        ORDER BY f.relative_path\n        ",
   "describe": {
     "columns": [
       {
@@ -104,6 +104,17 @@
       },
       {
         "ordinal": 9,
+        "name": "indexer",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episode_version_files",
+            "name": "indexer"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
         "name": "quality",
         "type_info": "Jsonb",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "languages",
         "type_info": "Jsonb",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "episode_ids!",
         "type_info": "Int4Array",
         "origin": "Expression"
@@ -147,10 +158,11 @@
       true,
       true,
       false,
+      true,
       false,
       false,
       null
     ]
   },
-  "hash": "3fda18d6731c43478c50c3eca1c115044b820f06ea33f8dc39229b7e3d0e4013"
+  "hash": "b2805abd7bb0c6f99bf27818965113303463a65d6839fa4134f099073b6cb75d"
 }

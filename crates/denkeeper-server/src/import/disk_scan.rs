@@ -255,6 +255,7 @@ pub async fn scan_series(pool: &PgPool, series_id: i32) -> Result<ScanResult, sq
             original_file_path: None,
             release_type: "unknown".to_owned(),
             indexer_flags: 0,
+            indexer: None,
             quality: json!(parsed.quality),
             languages: json!(file_languages(original, &[&parsed.languages], &[])),
             coverage: matched

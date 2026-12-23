@@ -497,6 +497,7 @@ impl<'a> ManualImport<'a> {
             free_space: state.free_space,
             minimum_free_space,
             indexer_flags: download.map_or(0, |facts| facts.indexer_flags),
+            indexer: download.and_then(|facts| facts.tracked.indexer.as_deref()),
             working_folders: &working_folders,
         };
         Ok(files
@@ -687,6 +688,9 @@ impl<'a> ManualImport<'a> {
                     free_space: state.free_space,
                     minimum_free_space,
                     indexer_flags: request.indexer_flags,
+                    indexer: facts
+                        .as_ref()
+                        .and_then(|facts| facts.tracked.indexer.as_deref()),
                     working_folders: &working_folders,
                 };
                 let relative = file.relative_path.clone();
@@ -704,6 +708,9 @@ impl<'a> ManualImport<'a> {
                 free_space: state.free_space,
                 minimum_free_space,
                 indexer_flags: request.indexer_flags,
+                indexer: facts
+                    .as_ref()
+                    .and_then(|facts| facts.tracked.indexer.as_deref()),
                 working_folders: &working_folders,
             };
             let relative = file.relative_path.clone();
@@ -861,6 +868,9 @@ impl ManualImport<'_> {
             free_space: None,
             minimum_free_space: None,
             indexer_flags: file.indexer_flags,
+            indexer: facts
+                .as_ref()
+                .and_then(|facts| facts.tracked.indexer.as_deref()),
             working_folders: &working_folders,
         };
         let found = FoundFile {

@@ -1345,4 +1345,5 @@ In the owner's order, each its own commit:
   - 21d3: a warning before leaving an unsaved form.
   - 21d4: pause tasks and cancel all queued ones.
   - 21d5: System > Recycle Bin: browse, restore, delete, empty.
+  - 21d6: the Indexer custom format condition.
 - 21e: single-file albums with a cue sheet, split into per-track FLAC.

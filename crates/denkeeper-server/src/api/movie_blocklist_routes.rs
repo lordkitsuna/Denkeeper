@@ -129,6 +129,7 @@ async fn resources(
                     languages: &row.languages,
                     size: row.size.unwrap_or(0),
                     indexer_flags: row.indexer_flags,
+                    indexer: row.indexer.as_deref(),
                 },
             );
             Some(MovieBlocklistResource {

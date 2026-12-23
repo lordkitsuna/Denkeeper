@@ -34,6 +34,8 @@ pub struct EpisodeVersionFile {
     pub scene_name: Option<String>,
     pub original_file_path: Option<String>,
     pub indexer_flags: i32,
+    /// The indexer it was grabbed from, when known (D191).
+    pub indexer: Option<String>,
     /// API v5 `QualityModel` and `Language` list, as `episode_files`.
     pub quality: Value,
     pub languages: Value,
@@ -214,7 +216,8 @@ pub async fn episode_version_files(
         EpisodeVersionFile,
         r#"
         SELECT f.id, f.version_id, f.series_id, f.relative_path, f.size, f.release_group,
-               f.scene_name, f.original_file_path, f.indexer_flags, f.quality, f.languages,
+               f.scene_name, f.original_file_path, f.indexer_flags, f.indexer, f.quality,
+               f.languages,
                COALESCE(array_agg(DISTINCT c.episode_id) FILTER (WHERE c.episode_id IS NOT NULL),
                         '{}') AS "episode_ids!"
         FROM episode_version_files f
@@ -250,8 +253,9 @@ pub async fn replace_episode_version_files(
         r#"
         INSERT INTO episode_version_files (version_id, series_id, relative_path, size,
                                            scene_name, release_group, original_file_path,
-                                           release_type, indexer_flags, quality, languages)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                                           release_type, indexer_flags, quality, languages,
+                                           indexer)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         RETURNING id
         "#,
         version_id,
@@ -265,6 +269,7 @@ pub async fn replace_episode_version_files(
         new.indexer_flags,
         new.quality,
         new.languages,
+        new.indexer,
     )
     .fetch_one(&mut *connection)
     .await?;

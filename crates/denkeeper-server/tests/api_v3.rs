@@ -971,7 +971,12 @@ async fn movie_custom_formats_are_their_own_and_score_in_movie_profiles(pool: Pg
         .iter()
         .map(|template| template["implementation"].as_str().unwrap())
         .collect();
-    assert_eq!(implementations.len(), 10);
+    assert_eq!(implementations.len(), 11);
+    assert_eq!(
+        implementations.last(),
+        Some(&"IndexerSpecification"),
+        "D191"
+    );
     assert!(implementations.contains(&"EditionSpecification"));
     assert!(implementations.contains(&"YearSpecification"));
     assert!(!implementations.contains(&"ReleaseTypeSpecification"));
@@ -2964,6 +2969,7 @@ async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
         edition: None,
         original_file_path: Some("Possible.Heist.2021.1080p.BluRay.x264-GRP.mkv".to_owned()),
         indexer_flags: 1,
+        indexer: None,
         quality_id: 7,
         revision_version: 1,
         revision_real: 0,
@@ -3193,6 +3199,7 @@ async fn movie_files_are_shown_edited_and_deleted(pool: PgPool) {
         edition: None,
         original_file_path: None,
         indexer_flags: 0,
+        indexer: None,
         quality_id: 7,
         revision_version: 1,
         revision_real: 0,
@@ -3413,6 +3420,12 @@ async fn finished_movie_downloads_are_imported(pool: PgPool) {
     assert_eq!(file["releaseGroup"], "GRP");
     assert_eq!(file["indexerFlags"], 1);
     assert_eq!(file["originalFilePath"], format!("{web}/{web}.mkv"));
+    // The grab's indexer is kept on the file (D191).
+    let indexer: Option<String> = sqlx::query_scalar("SELECT indexer FROM movie_files")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(indexer.as_deref(), Some("Usenet films"));
     let history: (String, Value) = sqlx::query_as(
         "SELECT source_title, data FROM movie_history
          WHERE event_type = 'downloadFolderImported'",
@@ -5076,6 +5089,7 @@ async fn movie_calendar_feed_and_wanted(pool: PgPool) {
         edition: None,
         original_file_path: None,
         indexer_flags: 0,
+        indexer: None,
         quality_id: 4,
         revision_version: 1,
         revision_real: 0,

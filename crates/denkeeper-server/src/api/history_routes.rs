@@ -216,6 +216,7 @@ async fn resources(
             &row.source_title,
             text("releaseGroup"),
             text("size").and_then(|size| size.parse().ok()).unwrap_or(0),
+            text("indexer"),
         );
         resources.push(HistoryResource {
             id: row.id,

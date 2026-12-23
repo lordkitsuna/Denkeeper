@@ -102,6 +102,7 @@ impl SeriesFiles {
                         size: file.size,
                         languages: file.languages,
                         indexer_flags: file.indexer_flags,
+                        indexer: file.indexer,
                     },
                     file.episode_ids,
                 ))

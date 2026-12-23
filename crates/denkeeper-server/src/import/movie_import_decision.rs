@@ -92,6 +92,9 @@ pub struct MovieFileDecision {
     pub scene_name: Option<String>,
     /// The grab's `IndexerFlags`.
     pub indexer_flags: i32,
+    /// The grab's indexer, kept on the file for the Indexer condition
+    /// (D191).
+    pub indexer: Option<String>,
     /// The formats (id, name) of the name it will have, and their score.
     pub custom_formats: Vec<(i32, String)>,
     pub format_score: i32,
@@ -469,6 +472,12 @@ fn decide(
         .first()
         .and_then(|grab| grab.data["indexerFlags"].as_str())
         .map_or(0, crate::movie_search::movie_specs::flag_bits);
+    let indexer = context
+        .grabs
+        .first()
+        .and_then(|grab| grab.data["indexer"].as_str())
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned);
     let readings = [file_info.as_ref(), context.folder, context.download];
     let mut decision = MovieFileDecision {
         quality: aggregate_quality(
@@ -488,6 +497,7 @@ fn decide(
         ),
         scene_name: scene_name(context, &file.path),
         indexer_flags,
+        indexer,
         custom_formats: Vec::new(),
         format_score: 0,
         outcome: Outcome::Approved,
@@ -603,6 +613,7 @@ fn local_formats(
         edition: decision.edition.clone(),
         original_file_path: None,
         indexer_flags: decision.indexer_flags,
+        indexer: decision.indexer.clone(),
         quality_id: decision.quality.quality.id,
         revision_version: i16::try_from(decision.quality.revision.version).unwrap_or(1),
         revision_real: i16::try_from(decision.quality.revision.real).unwrap_or(0),
@@ -670,6 +681,7 @@ fn local_formats(
         );
         input.filename = Some(file_name);
         input.indexer_flags = decision.indexer_flags;
+        input.indexer = decision.indexer.as_deref();
         formats_of(&judge.profile, &judge.formats, &input)
     };
     (score(&built), score(&current_name))

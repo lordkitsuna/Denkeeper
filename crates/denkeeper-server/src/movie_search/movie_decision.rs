@@ -84,6 +84,7 @@ impl MovieJudge {
         languages: &[i32],
         size: i64,
         indexer_flags: i32,
+        indexer: Option<&str>,
     ) -> (Vec<(i32, String)>, i32) {
         recorded_formats(
             &self.profile,
@@ -95,6 +96,7 @@ impl MovieJudge {
                 languages,
                 size,
                 indexer_flags,
+                indexer,
             },
         )
     }
@@ -112,6 +114,8 @@ pub struct Recording<'a> {
     pub size: i64,
     /// Radarr's bits.
     pub indexer_flags: i32,
+    /// The indexer it came from, when known (D191).
+    pub indexer: Option<&'a str>,
 }
 
 /// Radarr's `ParseCustomFormat` for a recorded release: the title parsed
@@ -151,6 +155,7 @@ pub fn recorded_formats(
         Some(movie.original_language),
     );
     input.indexer_flags = recording.indexer_flags;
+    input.indexer = recording.indexer;
     formats_of(profile, formats, &input)
 }
 
@@ -214,6 +219,7 @@ pub fn file_formats(
     );
     input.filename = Some(&file_name);
     input.indexer_flags = file.indexer_flags;
+    input.indexer = file.indexer.as_deref();
     formats_of(profile, formats, &input)
 }
 
@@ -400,6 +406,7 @@ pub fn decide_movie(
     );
     let flags = decision.release.indexer_flags.radarr_bits();
     input.indexer_flags = flags;
+    input.indexer = Some(decision.source.name.as_str()).filter(|name| !name.is_empty());
     let (custom_formats, custom_format_score) = formats_of(&judge.profile, &judge.formats, &input);
     let format_names: Vec<String> = custom_formats
         .iter()

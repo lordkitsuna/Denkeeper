@@ -308,6 +308,7 @@ async fn resources(
                 languages: &row.languages,
                 size: history_size(&row),
                 indexer_flags: history_flags(&row),
+                indexer: row.data["indexer"].as_str(),
             };
             let (custom_formats, custom_format_score) = movies.formats(row.movie_id, &recording);
             let quality_cutoff_not_met = movies.cutoff_not_met(row.movie_id, &recording);

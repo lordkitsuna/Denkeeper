@@ -301,6 +301,7 @@ pub async fn import_download(
                 .and_then(|grab| grab.data.get("indexerFlags")?.as_str())
                 .and_then(crate::search::series_judge::indexer_flags_of)
                 .unwrap_or(0),
+            indexer: tracked.indexer.as_deref(),
         };
         pending
             .into_iter()
@@ -1297,6 +1298,7 @@ impl Placement<'_> {
             original_file_path: Some(decision.file.path.to_string_lossy().into_owned()),
             release_type: release_type.to_owned(),
             indexer_flags: decision.indexer_flags,
+            indexer: self.tracked.and_then(|tracked| tracked.indexer.clone()),
             quality: quality.clone(),
             languages: languages.clone(),
             coverage: decision

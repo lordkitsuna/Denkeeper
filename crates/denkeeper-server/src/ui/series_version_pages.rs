@@ -255,6 +255,7 @@ mod tests {
             scene_name: None,
             original_file_path: None,
             indexer_flags: 0,
+            indexer: None,
             quality: serde_json::json!({}),
             languages: serde_json::json!([]),
             episode_ids: vec![id],

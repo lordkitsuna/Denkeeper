@@ -933,6 +933,7 @@ fn judge_release(
     input.languages = &decision.languages;
     input.original_language = Some(original_language(judge.info.original_language.as_deref()));
     input.indexer_flags = decision.release.indexer_flags.0;
+    input.indexer = Some(decision.indexer.as_str()).filter(|name| !name.is_empty());
     let (custom_formats, custom_format_score) =
         crate::search::series_judge::formats_of(&judge.profile, &judge.formats, &input);
     let format_names: Vec<String> = custom_formats

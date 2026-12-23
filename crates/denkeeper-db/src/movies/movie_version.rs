@@ -179,7 +179,7 @@ pub async fn movie_version_files(
     let rows = sqlx::query!(
         r#"
         SELECT id, version_id, movie_id, relative_path, size, date_added, scene_name,
-               release_group, edition, original_file_path, indexer_flags, quality_id,
+               release_group, edition, original_file_path, indexer_flags, indexer, quality_id,
                revision_version, revision_real, revision_is_repack, languages, media_info
         FROM movie_version_files
         WHERE movie_id = ANY($1)
@@ -204,6 +204,7 @@ pub async fn movie_version_files(
                 edition: row.edition,
                 original_file_path: row.original_file_path,
                 indexer_flags: row.indexer_flags,
+                indexer: row.indexer,
                 quality_id: row.quality_id,
                 revision_version: row.revision_version,
                 revision_real: row.revision_real,
@@ -352,8 +353,8 @@ pub async fn insert_movie_version_file(
         INSERT INTO movie_version_files (version_id, movie_id, relative_path, size, scene_name,
                                          release_group, edition, original_file_path,
                                          indexer_flags, quality_id, revision_version,
-                                         revision_real, revision_is_repack, languages)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                                         revision_real, revision_is_repack, languages, indexer)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
         RETURNING id
         "#,
         version_id,
@@ -370,6 +371,7 @@ pub async fn insert_movie_version_file(
         file.revision_real,
         file.revision_is_repack,
         &file.languages,
+        file.indexer,
     )
     .fetch_one(connection)
     .await

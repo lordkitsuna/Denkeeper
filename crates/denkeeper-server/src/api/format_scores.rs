@@ -63,6 +63,7 @@ impl FormatScores {
         title: &str,
         group: Option<&str>,
         size: i64,
+        indexer: Option<&str>,
     ) -> (Vec<Value>, i32) {
         if self.formats.is_empty() {
             return (Vec::new(), 0);
@@ -73,7 +74,8 @@ impl FormatScores {
         if let Some(group) = group.filter(|group| !group.trim().is_empty()) {
             parsed.release_group = Some(group.to_owned());
         }
-        let input = FormatInput::from_parsed(&parsed, size);
+        let mut input = FormatInput::from_parsed(&parsed, size);
+        input.indexer = indexer;
         let empty = QualityProfile {
             id: 0,
             name: String::new(),

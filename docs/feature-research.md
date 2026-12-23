@@ -40,7 +40,7 @@ them; I did not re-check every link.
 - Choose an alternate/original title for display and folder: #1447 (67). Small–medium.
 - Multi-part movies (cd1/cd2): #145 (33, 81 comments). Medium–large.
 - Folder per collection: #153 (35, 292 comments). Medium; unsure whether a token covers it.
-- Custom format condition on the indexer: #6697 (22). Small.
+- Custom format condition on the indexer: #6697 (22). Small. Done (D191), series and movies.
 - Skip movies on the user's streaming services (TMDB watch providers): #3333 (24). Medium.
 - Fix a wrong TMDB match without re-adding: #355 (10). Medium.
 - Blocklist a release straight from search results: #5911 (13). Small.
