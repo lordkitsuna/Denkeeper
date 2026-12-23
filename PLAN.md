@@ -1343,4 +1343,5 @@ In the owner's order, each its own commit:
   - 21d1: RSS sync up to once a day.
   - 21d2: Hardlinks Only: a torrent's import fails rather than copy.
   - 21d3: a warning before leaving an unsaved form.
+  - 21d4: pause tasks and cancel all queued ones.
 - 21e: single-file albums with a cue sheet, split into per-track FLAC.

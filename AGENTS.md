@@ -356,7 +356,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     D178),
     `field_form.rs` (controls from API field lists and reading them back,
     shared by provider and condition forms), `system_pages.rs` (status
-    with every library's health and hiding issues, D190; tasks, log files), `calendar_page.rs` (the calendar's views; D117; movies, D175; albums, D177), `events_page.rs` (System > Events; D124),
+    with every library's health and hiding issues, D190; tasks, paused or
+    cancelled, D191; log files), `calendar_page.rs` (the calendar's views; D117; movies, D175; albums, D177), `events_page.rs` (System > Events; D124),
     `tag_settings_page.rs` (Settings > Tags; D121), `auto_tag_pages.rs`
     (its Auto Tagging rules and their form; D123; the movies', D174;
     the music's, D177), `backup_page.rs` (System > Backup; D60),
@@ -769,7 +770,8 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_naming.rs` (Lidarr's naming
     settings row).
   - `src/commands/command.rs`: `Command` rows, status/priority/trigger enums, `NewCommand`.
-  - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim).
+  - `src/commands/queue.rs`: queue SQL (push, claim, lease, finish, recover, cancel, trim;
+    pausing and cancelling all, D191).
   - `src/commands/registry.rs`: `Registry` of command definitions and handlers.
   - `src/commands/worker.rs`: the `Worker` loop; `DISK_ACCESS`, held by
     disk commands, the poll's imports and the rescans (D181).

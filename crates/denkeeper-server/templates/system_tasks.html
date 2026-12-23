@@ -1,8 +1,17 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="toolbar"><h1>Tasks</h1></div>
+<div class="toolbar"><h1>Tasks</h1>
+  <span class="toolbar-gap"></span>
+  {% if paused %}
+  <form action="{{ here }}/resume" method="post"><button class="button primary" type="submit">Resume Tasks</button></form>
+  {% else %}
+  <form action="{{ here }}/pause" method="post"><button class="button" type="submit" title="No command starts until resumed; running ones finish">Pause Tasks</button></form>
+  {% endif %}
+  <form action="{{ here }}/cancel" method="post"><button class="button danger" type="submit"{% if queued == 0 %} disabled{% endif %}>Cancel Queued ({{ queued }})</button></form>
+</div>
 <div class="content">
   {% if let Some(notice) = notice %}<div class="alert info" role="status">{{ notice }}</div>{% endif %}
+  {% if paused %}<div class="alert warning" role="status">Tasks are paused: scheduled and manual commands wait in the queue until resumed.</div>{% endif %}
   <section class="settings-section">
     <h2>Scheduled</h2>
     <div class="table-scroll">
@@ -32,7 +41,7 @@
     <h2>Commands</h2>
     {% if commands.is_empty() %}
     <p class="muted">No commands yet.</p>
-    {% else %}
+  {% else %}
     <div class="table-scroll">
     <table class="list">
       <thead><tr><th>Command</th><th>Status</th><th class="hide-small">Trigger</th><th>Queued</th><th class="hide-small">Duration</th></tr></thead>
@@ -49,7 +58,7 @@
       </tbody>
     </table>
     </div>
-    {% endif %}
+  {% endif %}
   </section>
 </div>
 {% endblock %}

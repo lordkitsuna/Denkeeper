@@ -250,6 +250,12 @@ pub async fn restore_health(
 struct TasksPage {
     frame: PageFrame,
     action: String,
+    /// The pause, resume and cancel forms' base (`/system/tasks`).
+    here: String,
+    /// The queue paused (D191).
+    paused: bool,
+    /// Commands waiting to start.
+    queued: usize,
     notice: Option<String>,
     tasks: Vec<TaskRow>,
     commands: Vec<CommandRow>,
@@ -292,6 +298,9 @@ fn interval_label(minutes: i64) -> String {
 #[derive(Debug, Deserialize)]
 pub struct TasksQuery {
     queued: Option<String>,
+    /// After the panic buttons (D191): `paused`, `resumed` or `cancelled`.
+    done: Option<String>,
+    count: Option<u64>,
 }
 
 pub async fn tasks(
@@ -307,14 +316,32 @@ pub async fn tasks(
         Ok(commands) => commands,
         Err(error) => return page_frame::server_error(&error),
     };
+    let paused = match denkeeper_db::commands::paused(&ui.pool).await {
+        Ok(paused) => paused,
+        Err(error) => return page_frame::server_error(&error),
+    };
     let task_names: Vec<String> = tasks.iter().map(|task| text(&task["taskName"])).collect();
-    let notice = query
-        .queued
-        .filter(|name| task_names.contains(name))
-        .map(|name| format!("{name} queued."));
+    let notice = match query.done.as_deref() {
+        Some("paused") => Some("Tasks paused.".to_owned()),
+        Some("resumed") => Some("Tasks resumed.".to_owned()),
+        Some("cancelled") => Some(format!(
+            "{} queued command(s) cancelled.",
+            query.count.unwrap_or_default()
+        )),
+        _ => query
+            .queued
+            .filter(|name| task_names.contains(name))
+            .map(|name| format!("{name} queued.")),
+    };
     let page = TasksPage {
         frame: PageFrame::new(&ui, &viewer, "Tasks", "/system/tasks"),
         action: format!("{}/system/tasks/run", ui.url_base),
+        here: format!("{}/system/tasks", ui.url_base),
+        paused,
+        queued: commands
+            .iter()
+            .filter(|command| command["status"] == "queued")
+            .count(),
         notice,
         tasks: tasks
             .iter()
@@ -378,6 +405,45 @@ pub async fn run(
         ))
         .into_response(),
         Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
+    }
+}
+
+/// `POST /system/tasks/pause` (D191; Sonarr #1194's panic button): no
+/// command starts until resumed; running ones finish.
+pub async fn pause_tasks(State(ui): State<UiState>) -> Response {
+    set_paused(&ui, true).await
+}
+
+/// `POST /system/tasks/resume`.
+pub async fn resume_tasks(State(ui): State<UiState>) -> Response {
+    set_paused(&ui, false).await
+}
+
+async fn set_paused(ui: &UiState, paused: bool) -> Response {
+    if let Err(error) = denkeeper_db::commands::set_paused(&ui.pool, paused).await {
+        return page_frame::server_error(&error);
+    }
+    tracing::warn!(
+        paused,
+        "command queue paused or resumed from System > Tasks"
+    );
+    let done = if paused { "paused" } else { "resumed" };
+    Redirect::to(&format!("{}/system/tasks?done={done}", ui.url_base)).into_response()
+}
+
+/// `POST /system/tasks/cancel`: cancels every queued command (D191);
+/// started ones run on, as upstream's cancel leaves them.
+pub async fn cancel_queued(State(ui): State<UiState>) -> Response {
+    match denkeeper_db::commands::cancel_queued(&ui.pool).await {
+        Ok(count) => {
+            tracing::info!(count, "queued commands cancelled from System > Tasks");
+            Redirect::to(&format!(
+                "{}/system/tasks?done=cancelled&count={count}",
+                ui.url_base
+            ))
+            .into_response()
+        }
+        Err(error) => page_frame::server_error(&error),
     }
 }
 

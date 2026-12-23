@@ -135,6 +135,14 @@ pub async fn claim(
     if running.exclusive {
         return Ok(None);
     }
+    // Paused by the user (D191): nothing starts.
+    let paused = sqlx::query_scalar!("SELECT paused FROM command_queue_state WHERE id = 1")
+        .fetch_optional(&mut *tx)
+        .await?
+        .unwrap_or(false);
+    if paused {
+        return Ok(None);
+    }
 
     let candidate = sqlx::query!(
         r#"
@@ -321,6 +329,45 @@ pub async fn recover_expired(pool: &PgPool) -> Result<Recovered, sqlx::Error> {
         );
     }
     Ok(recovered)
+}
+
+/// Whether the user paused the queue (D191).
+pub async fn paused(pool: &PgPool) -> Result<bool, sqlx::Error> {
+    Ok(
+        sqlx::query_scalar!("SELECT paused FROM command_queue_state WHERE id = 1")
+            .fetch_optional(pool)
+            .await?
+            .unwrap_or(false),
+    )
+}
+
+/// Pauses the queue or resumes it (D191). Pausing stops new commands
+/// from starting; running ones finish. Resuming wakes the workers.
+pub async fn set_paused(pool: &PgPool, paused: bool) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO command_queue_state (id, paused) VALUES (1, $1)
+         ON CONFLICT (id) DO UPDATE SET paused = $1",
+        paused
+    )
+    .execute(pool)
+    .await?;
+    if !paused {
+        sqlx::query!("SELECT pg_notify($1, '')", NOTIFY_CHANNEL)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Cancels every queued command (D191's "cancel all"); started ones run
+/// on, as [`cancel`] leaves them. Returns how many were cancelled.
+pub async fn cancel_queued(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query!(
+        "UPDATE commands SET status = 'cancelled', ended_at = now() WHERE status = 'queued'"
+    )
+    .execute(pool)
+    .await?
+    .rows_affected())
 }
 
 /// Cancels a command that hasn't started (Sonarr only cancels queued ones).

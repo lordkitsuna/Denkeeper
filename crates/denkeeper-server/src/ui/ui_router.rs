@@ -1057,6 +1057,18 @@ pub fn router(ui: UiState) -> Router {
         )
         .route("/system/tasks", routing::get(system_pages::tasks))
         .route("/system/tasks/run", routing::post(system_pages::run))
+        .route(
+            "/system/tasks/pause",
+            routing::post(system_pages::pause_tasks),
+        )
+        .route(
+            "/system/tasks/resume",
+            routing::post(system_pages::resume_tasks),
+        )
+        .route(
+            "/system/tasks/cancel",
+            routing::post(system_pages::cancel_queued),
+        )
         .route("/system/backup", routing::get(backup_page::page))
         .route("/system/backup/run", routing::post(backup_page::run))
         .route(

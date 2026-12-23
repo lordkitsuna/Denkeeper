@@ -375,6 +375,35 @@ async fn only_queued_commands_can_be_cancelled(pool: PgPool) {
     ));
 }
 
+/// D191's panic buttons: a paused queue starts nothing; cancelling all
+/// leaves the started command alone.
+#[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
+async fn a_paused_queue_starts_nothing_and_queued_commands_cancel_together(pool: PgPool) {
+    let owner = Uuid::new_v4();
+    let running = push(&pool, &new("Running", json!({}))).await;
+    commands::claim(&pool, owner, LEASE).await.unwrap().unwrap();
+    let first = push(&pool, &new("First", json!({}))).await;
+    assert!(!commands::paused(&pool).await.unwrap());
+    commands::set_paused(&pool, true).await.unwrap();
+    assert!(commands::paused(&pool).await.unwrap());
+    assert!(
+        commands::claim(&pool, owner, LEASE)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    commands::set_paused(&pool, false).await.unwrap();
+    let claimed = commands::claim(&pool, owner, LEASE).await.unwrap().unwrap();
+    assert_eq!(claimed.id, first);
+
+    let second = push(&pool, &new("Second", json!({}))).await;
+    let third = push(&pool, &new("Third", json!({}))).await;
+    assert_eq!(commands::cancel_queued(&pool).await.unwrap(), 2);
+    assert_eq!(status(&pool, second).await, Status::Cancelled);
+    assert_eq!(status(&pool, third).await, Status::Cancelled);
+    assert_eq!(status(&pool, running).await, Status::Started);
+}
+
 #[sqlx::test(migrator = "denkeeper_db::MIGRATOR")]
 async fn trim_removes_only_old_finished_commands(pool: PgPool) {
     let owner = Uuid::new_v4();

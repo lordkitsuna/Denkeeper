@@ -29,7 +29,7 @@ them; I did not re-check every link.
 - Unpack RAR downloads: #784 (21). Medium–large; may clash with pure-Rust rule.
 - Custom formats compared reliably between release and file (upgrade loops): #5598 (22). Medium.
 - Discover for TV: #5481, forum 16848 (11.9k views). Medium (movies have it).
-- Pause/cancel all tasks ("panic button"): #1194 (8). Small.
+- Pause/cancel all tasks ("panic button"): #1194 (8). Small. Done (D191).
 - Health message says why a provider was disabled: #6836 (8). Small.
 - RSS sync interval above 120 minutes: forums 5900 (11.7k views), 40433. Small. Done (D191).
 - Override the query in interactive search: forum 41230, #332. Small–medium.

@@ -6321,3 +6321,15 @@ one commit each, recorded here as they land.
   is; submitting clears it. Keyed to the Save bar so menus, filters and
   one-button forms never ask. Checked by the served script's content
   and a syntax check, not in a browser.
+- **Pause tasks, cancel the queued ones** (21d4; Sonarr #1194's panic
+  button). System > Tasks has Pause Tasks (Resume Tasks while paused)
+  and Cancel Queued (N). Paused is a row in `command_queue_state`,
+  read by `claim` inside its lock, so it holds across restarts and for
+  every worker: nothing starts, scheduled or manual, and new commands
+  wait queued (pushes still de-duplicate by name). Running commands
+  finish: stopping one mid-import could leave files half-moved, and
+  upstream's cancel only takes queued ones too. Cancel Queued cancels
+  every queued command at once. While paused, every library's health
+  report carries `TasksPausedCheck`, so a forgotten pause shows on
+  Status and to dashboards; `CheckHealth` itself is paused, so it isn't
+  announced. Page-only, as no upstream API has it.

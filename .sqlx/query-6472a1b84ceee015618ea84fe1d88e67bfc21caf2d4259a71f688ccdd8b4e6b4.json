@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO command_queue_state (id, paused) VALUES (1, $1)\n         ON CONFLICT (id) DO UPDATE SET paused = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6472a1b84ceee015618ea84fe1d88e67bfc21caf2d4259a71f688ccdd8b4e6b4"
+}

@@ -3915,6 +3915,44 @@ async fn system_and_calendar_pages(pool: PgPool) {
         StatusCode::BAD_REQUEST,
         "only scheduled tasks"
     );
+    // The panic buttons (D191): pause, cancel the queued RssSync, resume.
+    assert!(page.body.contains("Cancel Queued (1)"), "{}", page.body);
+    let paused = signed_in(&app, "POST", "/system/tasks/pause", &cookie, Some("")).await;
+    assert_eq!(
+        paused.location.as_deref(),
+        Some("/system/tasks?done=paused")
+    );
+    let page = signed_in(&app, "GET", "/system/tasks?done=paused", &cookie, None).await;
+    assert!(
+        page.body.contains("Tasks are paused") && page.body.contains("Resume Tasks"),
+        "{}",
+        page.body
+    );
+    let health = api_json(&app, "/api/v3/health").await;
+    assert!(
+        health
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|issue| issue["source"] == "TasksPausedCheck"),
+        "{health}"
+    );
+    let cancelled = signed_in(&app, "POST", "/system/tasks/cancel", &cookie, Some("")).await;
+    assert_eq!(
+        cancelled.location.as_deref(),
+        Some("/system/tasks?done=cancelled&count=1")
+    );
+    let resumed = signed_in(&app, "POST", "/system/tasks/resume", &cookie, Some("")).await;
+    assert_eq!(
+        resumed.location.as_deref(),
+        Some("/system/tasks?done=resumed")
+    );
+    let page = signed_in(&app, "GET", "/system/tasks", &cookie, None).await;
+    assert!(
+        page.body.contains("Pause Tasks") && page.body.contains("Cancel Queued (0)"),
+        "{}",
+        page.body
+    );
 
     // The calendar's week of June 10 2002 holds both episodes (June 11, 12).
     let form = format!(

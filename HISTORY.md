@@ -3463,3 +3463,10 @@ D180. The findings D179 left, fixed one commit each.
 
 - `static/denkeeper.js`: edit forms (POST, with a `.form-actions` bar) changed and not submitted make the browser ask before leaving.
 - Test: `the_pages_render` fetches the script and checks it carries the warning.
+
+## 2026-12-23: Pause tasks, cancel the queued ones (21d4, D191)
+
+- Migration 111: `command_queue_state` (one row, `paused`); `queue::claim` starts nothing while paused; `paused`, `set_paused` (resuming wakes the workers), `cancel_queued`.
+- Health: `TasksPausedCheck` in every library's report while paused.
+- System > Tasks: Pause Tasks / Resume Tasks, Cancel Queued (N); `POST /system/tasks/pause`, `/resume`, `/cancel`.
+- Tests: `a_paused_queue_starts_nothing_and_queued_commands_cancel_together` (denkeeper-db), `paused_tasks_are_a_warning_in_every_library`, `system_and_calendar_pages` pauses, cancels and resumes.

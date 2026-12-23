@@ -177,6 +177,8 @@ pub struct HealthInput {
     /// Collections' root folders that are missing, unknown or invalid,
     /// with the collections' titles.
     pub missing_collection_roots: Vec<(String, Vec<String>)>,
+    /// The command queue paused on System > Tasks (D191).
+    pub tasks_paused: bool,
 }
 
 /// Every failing check, in upstream's order.
@@ -198,6 +200,7 @@ pub fn run_checks(input: &HealthInput) -> Vec<HealthIssue> {
         download_filesystem_check(input),
         backup_dump_check(input),
         backup_restore_check(input),
+        tasks_paused_check(input),
     ]
     .into_iter()
     .flatten()
@@ -610,6 +613,20 @@ pub fn series_root_folders(roots: &[String], series_paths: &[String]) -> Vec<Str
 /// Denkeeper's own: `backup.database_dump` is on but the dump can't be
 /// made. Backups still run, without it. API v5 has no reason for this, so
 /// the generic `serverNotification` is used.
+/// Denkeeper's own (D191): a paused queue stops every library's work,
+/// so each report says so until it is resumed.
+fn tasks_paused_check(input: &HealthInput) -> Option<HealthIssue> {
+    input.tasks_paused.then(|| {
+        HealthIssue::new(
+            "TasksPausedCheck",
+            IssueKind::Warning,
+            "serverNotification",
+            "Tasks are paused: no command, scheduled or manual, starts until they are resumed on System > Tasks".to_owned(),
+            "",
+        )
+    })
+}
+
 fn backup_dump_check(input: &HealthInput) -> Option<HealthIssue> {
     input.backup_dump_problem.as_ref().map(|problem| {
         HealthIssue::new(
@@ -763,6 +780,7 @@ pub async fn health_report(
         removed_movies,
         removed_artists,
         missing_collection_roots,
+        tasks_paused: denkeeper_db::commands::paused(pool).await?,
     });
     let wiki_app = match library {
         Library::Series => "sonarr",
@@ -930,6 +948,7 @@ mod tests {
             removed_movies: Vec::new(),
             removed_artists: Vec::new(),
             missing_collection_roots: Vec::new(),
+            tasks_paused: false,
         }
     }
 
@@ -968,6 +987,23 @@ mod tests {
             issues[0].message,
             "Restoring the database from the backup failed, the database is unchanged: psql failed (exit status: 3)"
         );
+    }
+
+    #[test]
+    fn paused_tasks_are_a_warning_in_every_library() {
+        for library in [Library::Series, Library::Movies, Library::Music] {
+            let mut input = healthy();
+            input.library = library;
+            input.tasks_paused = true;
+            let sources: Vec<&str> = run_checks(&input)
+                .iter()
+                .map(|issue| issue.source)
+                .collect();
+            assert!(
+                sources.contains(&"TasksPausedCheck"),
+                "{library:?}: {sources:?}"
+            );
+        }
     }
 
     #[test]

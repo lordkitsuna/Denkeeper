@@ -15,8 +15,8 @@ pub use command::{
     Command, CommandFlags, CommandResult, NewCommand, Outcome, Priority, Pushed, Status, Trigger,
 };
 pub use queue::{
-    CancelError, NOTIFY_CHANNEL, Recovered, cancel, claim, finish, get, heartbeat, list_recent,
-    push, push_in, recover_expired, release_owned, trim,
+    CancelError, NOTIFY_CHANNEL, Recovered, cancel, cancel_queued, claim, finish, get, heartbeat,
+    list_recent, paused, push, push_in, recover_expired, release_owned, set_paused, trim,
 };
 pub use registry::{CommandError, Definition, HandlerResult, Registry, UnknownCommand};
 pub use scheduled_task::{

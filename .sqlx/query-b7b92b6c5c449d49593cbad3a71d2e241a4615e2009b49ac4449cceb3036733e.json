@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE commands SET status = 'cancelled', ended_at = now() WHERE status = 'queued'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "b7b92b6c5c449d49593cbad3a71d2e241a4615e2009b49ac4449cceb3036733e"
+}
