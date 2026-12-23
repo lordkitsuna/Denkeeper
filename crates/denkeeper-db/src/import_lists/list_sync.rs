@@ -197,6 +197,7 @@ impl ListStatus {
             most_recent_failure: self.most_recent_failure,
             escalation_level: self.escalation_level,
             disabled_till: self.disabled_till,
+            last_failure: None,
         }
     }
 

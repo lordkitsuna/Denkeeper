@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT indexer_id, initial_failure, most_recent_failure, escalation_level, disabled_till\n        FROM indexer_status WHERE indexer_id = $1\n        ",
+  "query": "\n        SELECT indexer_id, initial_failure, most_recent_failure, escalation_level, disabled_till,\n               last_failure\n        FROM indexer_status WHERE indexer_id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,17 @@
             "name": "disabled_till"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "last_failure",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "indexer_status",
+            "name": "last_failure"
+          }
+        }
       }
     ],
     "parameters": {
@@ -69,8 +80,9 @@
       true,
       true,
       false,
+      true,
       true
     ]
   },
-  "hash": "ecbf65d5b5b7ca2bfc51c63d792dedacc1470b8f9b1dea814095ceff369f3f96"
+  "hash": "80e474d396aa8ae8a71eb90e0ff3081b878a9dd84372c9858b22150f5084335d"
 }

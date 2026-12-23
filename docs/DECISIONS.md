@@ -6446,3 +6446,14 @@ one commit each, recorded here as they land.
   client is built at start, as the other metadata keys are. Lidarr's
   own `metadataSource` names a Lidarr metadata server, a different API,
   so it isn't reused.
+- **Why an indexer rests** (21d16; Sonarr #6836). The indexer's status
+  keeps the last failed request's error (migration 116: `last_failure`,
+  300 characters at most; the errors already leave out request URLs,
+  so no API key), and `IndexerStatusCheck` names each resting indexer
+  with it: "Indexers unavailable due to failures: Jackett (HTTP 503:
+  ...)"; the all-indexers error lists them too. It is forgotten once
+  the indexer is usable again. Announcements are kept per check, so a
+  new reason doesn't notify again; a hidden issue (D190) is matched by
+  its message, so it comes back when the reason changes. Download
+  clients have no back-off state to explain; import lists keep theirs
+  without a reason for now.

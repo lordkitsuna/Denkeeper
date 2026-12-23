@@ -4689,6 +4689,29 @@ async fn a_failing_indexer_rests_then_recovers(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(level, 1, "one failure");
+    // Why it rests, kept and said by the health check (D191).
+    let reason: Option<String> = sqlx::query_scalar("SELECT last_failure FROM indexer_status")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("503")),
+        "{reason:?}"
+    );
+    let health = denkeeper_server::health::health_checks::health_report(
+        &pool,
+        32,
+        denkeeper_profiles::Library::Series,
+    )
+    .await
+    .unwrap();
+    let status = health
+        .iter()
+        .find(|issue| issue.source == "IndexerStatusCheck")
+        .expect("the indexer's issue");
+    assert!(status.message.contains("503"), "{}", status.message);
     denkeeper_server::search::rss_sync::rss_sync(&pool)
         .await
         .unwrap();
@@ -4713,6 +4736,11 @@ async fn a_failing_indexer_rests_then_recovers(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!((level, till), (0, None));
+    let reason: Option<String> = sqlx::query_scalar("SELECT last_failure FROM indexer_status")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(reason, None, "forgotten once usable again");
 }
 
 /// A custom format matching release groups by `pattern`.

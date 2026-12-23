@@ -81,13 +81,15 @@ pub async fn record<T>(
     let recorded = match outcome {
         Ok(_) => indexers::record_indexer_success(pool, indexer_id).await,
         Err(error) => match failure_of(error, Utc::now()) {
-            Some(failure) => indexers::record_indexer_failure(pool, indexer_id, failure)
-                .await
-                .map(|status| {
-                    if let Some(till) = status.and_then(|status| status.disabled_till) {
-                        tracing::warn!(indexer = %name, %till, "indexer backing off");
-                    }
-                }),
+            Some(failure) => {
+                indexers::record_indexer_failure(pool, indexer_id, failure, &error.to_string())
+                    .await
+                    .map(|status| {
+                        if let Some(till) = status.and_then(|status| status.disabled_till) {
+                            tracing::warn!(indexer = %name, %till, "indexer backing off");
+                        }
+                    })
+            }
             None => Ok(()),
         },
     };

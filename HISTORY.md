@@ -3531,3 +3531,8 @@ D180. The findings D179 left, fixed one commit each.
 
 - `MetadataConfig.musicbrainz_url` (`DENKEEPER_MUSICBRAINZ_URL`), checked as an http(s) URL; `MusicBrainzClient::configured` (a mirror unpaced, musicbrainz.org paced); `docs/config.example.toml`.
 - Tests: `a_musicbrainz_mirror_comes_from_file_or_environment`, `mirrors_are_unpaced_and_musicbrainz_org_is_not`.
+
+## 2026-12-23: Why an indexer rests (21d16, D191)
+
+- Migration 116 `indexer_status.last_failure`; `record_indexer_failure` takes the error; `IndexerStatusCheck` names each resting indexer with it.
+- Tests: `indexers_none_enabled_or_all_backed_off`, `a_failing_indexer_rests_then_recovers` (the 503 kept, in the health report, forgotten on recovery).

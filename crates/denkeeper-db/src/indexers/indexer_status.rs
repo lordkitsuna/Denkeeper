@@ -28,7 +28,13 @@ pub struct IndexerStatus {
     pub most_recent_failure: Option<DateTime<Utc>>,
     pub escalation_level: i32,
     pub disabled_till: Option<DateTime<Utc>>,
+    /// The last failed request's error (D191), kept while the indexer
+    /// rests; the health check says it.
+    pub last_failure: Option<String>,
 }
+
+/// How much of an error [`record_indexer_failure`] keeps.
+const MAX_FAILURE_LENGTH: usize = 300;
 
 /// How a failure counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +97,7 @@ impl IndexerStatus {
         if next.escalation_level > 0 {
             next.escalation_level -= 1;
             next.disabled_till = None;
+            next.last_failure = None;
         }
         next
     }
@@ -100,7 +107,8 @@ pub async fn indexer_statuses(pool: &PgPool) -> Result<Vec<IndexerStatus>, sqlx:
     sqlx::query_as!(
         IndexerStatus,
         r#"
-        SELECT indexer_id, initial_failure, most_recent_failure, escalation_level, disabled_till
+        SELECT indexer_id, initial_failure, most_recent_failure, escalation_level, disabled_till,
+               last_failure
         FROM indexer_status ORDER BY indexer_id
         "#
     )
@@ -129,7 +137,8 @@ async fn change_status(
     let current = sqlx::query_as!(
         IndexerStatus,
         r#"
-        SELECT indexer_id, initial_failure, most_recent_failure, escalation_level, disabled_till
+        SELECT indexer_id, initial_failure, most_recent_failure, escalation_level, disabled_till,
+               last_failure
         FROM indexer_status WHERE indexer_id = $1
         "#,
         indexer_id
@@ -145,19 +154,21 @@ async fn change_status(
         sqlx::query!(
             r#"
             INSERT INTO indexer_status (indexer_id, initial_failure, most_recent_failure,
-                                        escalation_level, disabled_till)
-            VALUES ($1, $2, $3, $4, $5)
+                                        escalation_level, disabled_till, last_failure)
+            VALUES ($1, $2, $3, $4, $5, $6)
             ON CONFLICT (indexer_id) DO UPDATE
             SET initial_failure = EXCLUDED.initial_failure,
                 most_recent_failure = EXCLUDED.most_recent_failure,
                 escalation_level = EXCLUDED.escalation_level,
-                disabled_till = EXCLUDED.disabled_till
+                disabled_till = EXCLUDED.disabled_till,
+                last_failure = EXCLUDED.last_failure
             "#,
             indexer_id,
             next.initial_failure,
             next.most_recent_failure,
             next.escalation_level,
             next.disabled_till,
+            next.last_failure,
         )
         .execute(&mut *transaction)
         .await?;
@@ -166,15 +177,19 @@ async fn change_status(
     Ok(Some(next))
 }
 
-/// Records a failed request; returns the new status.
+/// Records a failed request and its error (`reason`, cut to
+/// [`MAX_FAILURE_LENGTH`] characters); returns the new status.
 pub async fn record_indexer_failure(
     pool: &PgPool,
     indexer_id: i32,
     failure: Failure,
+    reason: &str,
 ) -> Result<Option<IndexerStatus>, sqlx::Error> {
     let now = Utc::now();
-    change_status(pool, indexer_id, |status| {
-        status.after_failure(now, failure)
+    let reason: String = reason.trim().chars().take(MAX_FAILURE_LENGTH).collect();
+    change_status(pool, indexer_id, |status| IndexerStatus {
+        last_failure: Some(reason).filter(|reason| !reason.is_empty()),
+        ..status.after_failure(now, failure)
     })
     .await
 }

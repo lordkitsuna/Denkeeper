@@ -138,9 +138,20 @@ pub struct IndexerState {
     /// Backed off until then (D26).
     pub disabled_till: Option<DateTime<Utc>>,
     pub initial_failure: Option<DateTime<Utc>>,
+    /// Why it rests: the last failed request's error (D191).
+    pub last_failure: Option<String>,
 }
 
 impl IndexerState {
+    /// Its name, with why it rests when that is known (D191; Sonarr
+    /// #6836): `Jackett (HTTP 503: down)`.
+    fn named_with_reason(&self) -> String {
+        match &self.last_failure {
+            Some(reason) => format!("{} ({reason})", self.name),
+            None => self.name.clone(),
+        }
+    }
+
     fn enabled(&self) -> bool {
         self.rss || self.automatic_search || self.interactive_search
     }
@@ -317,10 +328,10 @@ fn indexer_search_check(input: &HealthInput) -> Option<HealthIssue> {
 fn indexer_status_check(input: &HealthInput) -> Option<HealthIssue> {
     let enabled: Vec<&IndexerState> = input.indexers.iter().filter(|i| i.enabled()).collect();
     let since = input.now - Duration::hours(6);
-    let failing: Vec<&str> = enabled
+    let failing: Vec<String> = enabled
         .iter()
         .filter(|i| i.blocked(input.now) && i.initial_failure.is_some_and(|first| first > since))
-        .map(|i| i.name.as_str())
+        .map(|i| i.named_with_reason())
         .collect();
     if failing.is_empty() {
         return None;
@@ -330,7 +341,10 @@ fn indexer_status_check(input: &HealthInput) -> Option<HealthIssue> {
             "IndexerStatusCheck",
             IssueKind::Error,
             "indexerStatusAllUnavailable",
-            "All indexers are unavailable due to failures".to_owned(),
+            format!(
+                "All indexers are unavailable due to failures: {}",
+                failing.join(", ")
+            ),
             "#indexers-are-unavailable-due-to-failures",
         )
     } else {
@@ -764,6 +778,7 @@ pub async fn health_report(
                 interactive_search: indexer.definition.enable_interactive_search,
                 disabled_till: status.and_then(|s| s.disabled_till),
                 initial_failure: status.and_then(|s| s.initial_failure),
+                last_failure: status.and_then(|s| s.last_failure.clone()),
             }
         })
         .collect();
@@ -916,6 +931,7 @@ mod tests {
             interactive_search: true,
             disabled_till: None,
             initial_failure: None,
+            last_failure: None,
         }
     }
 
@@ -1046,6 +1062,26 @@ mod tests {
         assert_eq!(
             issues[0].message,
             "Indexers unavailable due to failures: Jackett"
+        );
+        // Why, when the failure was recorded (D191).
+        input.indexers[0].last_failure = Some("HTTP 503: Service Unavailable".to_owned());
+        assert_eq!(
+            run_checks(&input)[0].message,
+            "Indexers unavailable due to failures: Jackett (HTTP 503: Service Unavailable)"
+        );
+        input.indexers[1].disabled_till = Some(now + Duration::minutes(5));
+        input.indexers[1].initial_failure = Some(now - Duration::minutes(5));
+        let all = run_checks(&input);
+        let status = all
+            .iter()
+            .find(|issue| issue.source == "IndexerStatusCheck")
+            .unwrap();
+        assert!(
+            status
+                .message
+                .starts_with("All indexers are unavailable due to failures: Jackett (HTTP 503"),
+            "{}",
+            status.message
         );
 
         let mut input = healthy();
