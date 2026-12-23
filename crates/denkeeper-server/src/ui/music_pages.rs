@@ -232,6 +232,8 @@ struct ArtistDetailsPage {
     monitored: bool,
     monitor_new: &'static str,
     path: String,
+    /// Manual Import, opened on the artist's folder.
+    import_link: String,
     genres: String,
     quality_profile: String,
     metadata_profile: String,
@@ -376,6 +378,11 @@ pub async fn details(
         monitor_new: label(
             MONITOR_NEW,
             raw["monitorNewItems"].as_str().unwrap_or("all"),
+        ),
+        import_link: format!(
+            "{}/music/import?folder={}",
+            ui.url_base,
+            ui_access::percent_encode(raw["path"].as_str().unwrap_or_default())
         ),
         path: raw["path"].as_str().unwrap_or_default().to_owned(),
         genres: artist.genres.join(", "),
@@ -525,6 +532,9 @@ struct AlbumDetailsPage {
     notice: Option<&'static str>,
     releases: Vec<ReleaseRow>,
     media: Vec<MediumRows>,
+    files: Vec<AlbumFileRow>,
+    /// Manual Import, opened on the artist's folder.
+    import_link: String,
 }
 
 struct ReleaseRow {
@@ -542,6 +552,18 @@ struct TrackRow {
     number: String,
     title: String,
     duration: String,
+    /// 0 without a file.
+    track_file_id: i64,
+    /// The file's quality; empty without one.
+    quality: String,
+}
+
+/// One of the album's track files, as the page lists them.
+struct AlbumFileRow {
+    id: i64,
+    path: String,
+    quality: String,
+    size: String,
 }
 
 /// `m:ss`, or `h:mm:ss` from an hour.
@@ -622,6 +644,8 @@ fn medium_rows(media: &Value, tracks: &[Value]) -> Vec<MediumRows> {
                         number: track["trackNumber"].as_str().unwrap_or_default().to_owned(),
                         title: track["title"].as_str().unwrap_or_default().to_owned(),
                         duration: duration(track["duration"].as_i64().unwrap_or(0)),
+                        track_file_id: track["trackFileId"].as_i64().unwrap_or(0),
+                        quality: String::new(),
                     })
                     .collect(),
             }
@@ -630,7 +654,7 @@ fn medium_rows(media: &Value, tracks: &[Value]) -> Vec<MediumRows> {
 }
 
 /// The library album with this MusicBrainz id, with its artist.
-async fn album_by_mbid(ui: &UiState, mbid: &str) -> Result<Option<Value>, ApiCallError> {
+pub(crate) async fn album_by_mbid(ui: &UiState, mbid: &str) -> Result<Option<Value>, ApiCallError> {
     let path = format!(
         "/api/v1/album?foreignAlbumId={}",
         ui_access::percent_encode(mbid)
@@ -652,6 +676,8 @@ fn album_notice(key: Option<&str>) -> Option<&'static str> {
         "release" => Some("Release saved."),
         "added" => Some("Album added."),
         "AlbumSearch" => Some("Search queued."),
+        "grabbed" => Some("Release grabbed; it shows in the queue."),
+        "fileDeleted" => Some("Track file deleted."),
         _ => None,
     }
 }
@@ -700,6 +726,29 @@ pub async fn album(
     }
     let empty = Vec::new();
     let releases = album["releases"].as_array().unwrap_or(&empty);
+    let files: Vec<Value> = match ui
+        .api()
+        .get(&format!("/api/v1/trackfile?albumId={id}"))
+        .await
+    {
+        Ok(files) => files,
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let quality_of = |file: &Value| {
+        file["quality"]["quality"]["name"]
+            .as_str()
+            .unwrap_or("Unknown")
+            .to_owned()
+    };
+    let mut media = medium_rows(&album["media"], &tracks);
+    for track in media.iter_mut().flat_map(|medium| medium.tracks.iter_mut()) {
+        if let Some(file) = files.iter().find(|file| {
+            track.track_file_id > 0 && file["id"].as_i64() == Some(track.track_file_id)
+        }) {
+            track.quality = quality_of(file);
+        }
+    }
+    let artist_path = artist["path"].as_str().unwrap_or_default();
     let page = AlbumDetailsPage {
         frame: PageFrame::new(&ui, &viewer, &title, "/music"),
         disambiguation: album["disambiguation"]
@@ -733,7 +782,23 @@ pub async fn album(
                 monitored: release["monitored"].as_bool().unwrap_or(false),
             })
             .collect(),
-        media: medium_rows(&album["media"], &tracks),
+        media,
+        files: files
+            .iter()
+            .map(|file| AlbumFileRow {
+                id: file["id"].as_i64().unwrap_or(0),
+                path: file["path"].as_str().unwrap_or_default().to_owned(),
+                quality: quality_of(file),
+                size: crate::ui::series_index_page::format_bytes(
+                    file["size"].as_i64().unwrap_or(0),
+                ),
+            })
+            .collect(),
+        import_link: format!(
+            "{}/music/import?folder={}",
+            ui.url_base,
+            ui_access::percent_encode(artist_path)
+        ),
         title,
     };
     page_frame::render(&page, StatusCode::OK)
@@ -800,6 +865,39 @@ pub async fn search_album(
         .send(Method::POST, "/api/v1/command", Some(&body), Some(&client))
         .await;
     back_to_album(&ui, &mbid, sent, "AlbumSearch")
+}
+
+/// `POST /music/album/{mbid}/file/{file_id}/delete`: deletes one of the
+/// album's track files (`DELETE /api/v1/trackfile/{id}`); another
+/// album's file is a 404.
+pub async fn delete_track_file(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path((mbid, file_id)): Path<(String, i64)>,
+) -> Response {
+    let album = match album_by_mbid(&ui, &mbid).await {
+        Ok(Some(album)) => album,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let file: Value = match ui.api().get(&format!("/api/v1/trackfile/{file_id}")).await {
+        Ok(file) => file,
+        Err(ApiCallError::NotFound) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    if file["albumId"] != album["id"] {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let sent = ui
+        .api()
+        .send(
+            Method::DELETE,
+            &format!("/api/v1/trackfile/{file_id}"),
+            None,
+            Some(&client),
+        )
+        .await;
+    back_to_album(&ui, &mbid, sent, "fileDeleted")
 }
 
 #[derive(Debug, Deserialize)]

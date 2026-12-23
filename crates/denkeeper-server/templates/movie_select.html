@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar"><h1>{{ frame.title }}</h1><span class="count">{{ movies.len() }}</span></div>
+<div class="content">
+  <form action="{{ apply }}" method="post">
+    {% if !errors.is_empty() %}
+    <div class="alert danger" role="alert">{% for error in errors %}<div>{{ error }}</div>{% endfor %}</div>
+    {% endif %}
+    <input type="hidden" name="action" value="{{ action }}">
+    {% for (movie_id, _) in movies %}<input type="hidden" name="ids" value="{{ movie_id }}">{% endfor %}
+    <div class="form-page">
+      {% if action == "edit" %}
+      <div class="field">
+        <label for="monitored">Monitored</label>
+        <select id="monitored" name="monitored"><option value="">No Change</option><option value="true">Monitored</option><option value="false">Unmonitored</option></select>
+      </div>
+      <div class="field">
+        <label for="qualityProfileId">Quality Profile</label>
+        <select id="qualityProfileId" name="qualityProfileId"><option value="">No Change</option>{% for (profile_id, profile_name) in profiles %}<option value="{{ profile_id }}">{{ profile_name }}</option>{% endfor %}</select>
+      </div>
+      <div class="field">
+        <label for="minimumAvailability">Minimum Availability</label>
+        <select id="minimumAvailability" name="minimumAvailability"><option value="">No Change</option>{% for (availability_key, availability_label) in availability %}<option value="{{ availability_key }}">{{ availability_label }}</option>{% endfor %}</select>
+      </div>
+      <div class="field">
+        <label for="rootFolderPath">Root Folder</label>
+        <select id="rootFolderPath" name="rootFolderPath"><option value="">No Change</option>{% for folder in root_folders %}<option value="{{ folder }}">{{ folder }}</option>{% endfor %}</select>
+        <label class="checkbox"><input type="checkbox" name="moveFiles"> Move the movies' folders to the new root folder</label>
+      </div>
+      {% else if action == "tags" %}
+      <div class="field">
+        <label for="tags">Tags</label>
+        <input id="tags" type="text" name="tags" placeholder="kids, 4k">
+        <span class="help">Comma-separated labels; new ones are created when adding or replacing.</span>
+      </div>
+      <div class="field">
+        <label for="applyTags">Apply</label>
+        <select id="applyTags" name="applyTags"><option value="add">Add</option><option value="remove">Remove</option><option value="replace">Replace</option></select>
+      </div>
+      {% else if action == "delete" %}
+      <label class="checkbox"><input type="checkbox" name="deleteFiles"> Delete the movies' folders and files</label>
+      <label class="checkbox"><input type="checkbox" name="addImportExclusion"> Add to the import list exclusions</label>
+      {% endif %}
+      <h2>Movies</h2>
+      <ul class="select-list">{% for (_, movie_title) in movies %}<li>{{ movie_title }}</li>{% endfor %}</ul>
+    </div>
+    <div class="form-actions form-page">
+      <a class="button" href="{{ back }}">Cancel</a>
+      <button class="button {% if action == "delete" %}danger{% else %}primary{% endif %}" type="submit">{% if action == "delete" %}Delete{% else %}Apply{% endif %}</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

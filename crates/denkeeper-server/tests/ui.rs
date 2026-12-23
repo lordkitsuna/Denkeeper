@@ -1243,6 +1243,8 @@ async fn select_mode_edits_tags_monitors_renames_and_deletes(pool: PgPool) {
         "select mode isn't remembered"
     );
 
+    let reloaded = signed_in(&app, "GET", "/series/select", &cookie, None).await;
+    assert_eq!(reloaded.location.as_deref(), Some("/series?select=1"));
     let reply = post("/series/select", "action=edit".to_owned()).await;
     assert_eq!(
         reply.location.as_deref(),
@@ -5797,7 +5799,8 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     assert!(index.body.contains("Possible Heist"));
     assert!(index.body.contains("HD-1080p"));
     assert!(
-        index.body.contains(r#"class="episode-state "#) && !index.body.contains(">Downloaded<"),
+        index.body.contains(r#"class="episode-state "#)
+            && !index.body.contains(r#"episode-state downloaded"#),
         "the index shows the movie has no file: {}",
         index.body
     );
@@ -5870,6 +5873,91 @@ async fn a_movie_is_added_viewed_edited_and_deleted_through_the_pages(pool: PgPo
     .await;
     assert_eq!(stale.status, StatusCode::BAD_REQUEST);
     assert!(stale.body.contains("try searching again"), "{}", stale.body);
+
+    // The list's filter, sorting and select mode.
+    let id = api_json(&app, "/api/v3/movie").await[0]["id"].clone();
+    let downloaded = signed_in(&app, "GET", "/movies?filter=downloaded", &cookie, None).await;
+    assert!(
+        downloaded.body.contains("No movies match the filter")
+            && downloaded.body.contains("Filter: Downloaded")
+            && !downloaded.body.contains(r#"href="/movies/possible-heist"#),
+        "{}",
+        downloaded.body
+    );
+    let sorted = signed_in(&app, "GET", "/movies?sort=year&dir=desc", &cookie, None).await;
+    assert!(
+        sorted.body.contains("Possible Heist")
+            && sorted
+                .body
+                .contains(r#"href="/movies?sort=year">Year <span aria-hidden="true">"#),
+        "the year heading sorts the other way next: {}",
+        sorted.body
+    );
+    let selecting = signed_in(&app, "GET", "/movies?select=1", &cookie, None).await;
+    assert!(
+        selecting
+            .body
+            .contains(&format!(r#"name="ids" value="{id}" form="movie-select""#)),
+        "{}",
+        selecting.body
+    );
+    let none = signed_in(&app, "POST", "/movies/select", &cookie, Some("action=edit")).await;
+    assert_eq!(
+        none.location.as_deref(),
+        Some("/movies?select=1&notice=noneSelected")
+    );
+    let searched = signed_in(
+        &app,
+        "POST",
+        "/movies/select",
+        &cookie,
+        Some(&format!("action=search&ids={id}")),
+    )
+    .await;
+    assert_eq!(
+        searched.location.as_deref(),
+        Some("/movies?select=1&notice=searching")
+    );
+    let commands = api_json(&app, "/api/v3/command").await;
+    let search = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|command| command["name"] == "MoviesSearch")
+        .expect("MoviesSearch queued");
+    assert_eq!(search["body"]["movieIds"], json!([id]));
+    let options = signed_in(
+        &app,
+        "POST",
+        "/movies/select",
+        &cookie,
+        Some(&format!("action=edit&ids={id}")),
+    )
+    .await;
+    assert!(
+        options.body.contains("Edit Selected Movies") && options.body.contains("Possible Heist"),
+        "{}",
+        options.body
+    );
+    let edited = signed_in(
+        &app,
+        "POST",
+        "/movies/select/apply",
+        &cookie,
+        Some(&format!(
+            "action=edit&ids={id}&monitored=false&qualityProfileId=&minimumAvailability=inCinemas&rootFolderPath="
+        )),
+    )
+    .await;
+    assert_eq!(
+        edited.location.as_deref(),
+        Some("/movies?select=1&notice=edited")
+    );
+    let movie = api_json(&app, "/api/v3/movie").await;
+    assert_eq!(movie[0]["monitored"], false);
+    assert_eq!(movie[0]["minimumAvailability"], "inCinemas");
+    let reloaded = signed_in(&app, "GET", "/movies/select/apply", &cookie, None).await;
+    assert_eq!(reloaded.location.as_deref(), Some("/movies?select=1"));
 
     // Delete.
     let confirm = signed_in(
@@ -7908,6 +7996,71 @@ async fn an_artist_is_looked_up_and_added_through_the_music_pages(pool: PgPool) 
         page.body
     );
     assert!(page.body.contains(&format!(r#"href="/music/{ARTIST}""#)));
+    // Its searches, Manual Import on the artist's folder, each track's state.
+    assert!(
+        page.body
+            .contains(r#"href="/music/album/a1/search">Interactive Search"#)
+            && page.body.contains(r#"href="/music/import?folder="#)
+            && page
+                .body
+                .contains(r#"<span class="episode-state missing">Missing</span>"#),
+        "{}",
+        page.body
+    );
+    let search = signed_in(&app, "GET", "/music/album/a1/search", &cookie, None).await;
+    assert_eq!(search.status, StatusCode::OK, "{}", search.body);
+    assert!(
+        search.body.contains("Back to Album") && search.body.contains("No indexers to search"),
+        "{}",
+        search.body
+    );
+    // In the artist's folder under the root, which a delete refuses to
+    // touch while it is empty (an unmounted disk).
+    let kept_path = disk.path().join("Made Up Band").join("01 Song 1.flac");
+    std::fs::create_dir_all(kept_path.parent().unwrap()).unwrap();
+    std::fs::write(&kept_path, vec![0_u8; 2048]).unwrap();
+    let file_id: i32 = denkeeper_db::sqlx::query_scalar(
+        "WITH f AS (INSERT INTO track_files (album_id, path, size, modified, quality_id)
+                    VALUES ($1, $2, 2048, now(), 6) RETURNING id),
+              t AS (UPDATE tracks SET track_file_id = (SELECT id FROM f)
+                    WHERE foreign_track_id = 't1')
+         SELECT id FROM f",
+    )
+    .bind(album)
+    .bind(kept_path.to_str().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let page = signed_in(&app, "GET", "/music/album/a1", &cookie, None).await;
+    assert!(
+        page.body
+            .contains(r#"<span class="episode-state downloaded">"#)
+            && page.body.contains(kept_path.to_str().unwrap())
+            && page
+                .body
+                .contains(&format!("/music/album/a1/file/{file_id}/delete")),
+        "the track's file and its row: {}",
+        page.body
+    );
+    let deleted = signed_in(
+        &app,
+        "POST",
+        &format!("/music/album/a1/file/{file_id}/delete"),
+        &cookie,
+        Some(""),
+    )
+    .await;
+    assert_eq!(
+        deleted.location.as_deref(),
+        Some("/music/album/a1?notice=fileDeleted"),
+        "{} {}",
+        deleted.status,
+        deleted.body
+    );
+    assert_eq!(
+        api_json(&app, &format!("/api/v1/trackfile?albumId={album}")).await,
+        json!([])
+    );
     let other_release: i64 = denkeeper_db::sqlx::query_scalar(
         "SELECT id::int8 FROM album_releases WHERE foreign_release_id = 'b2'",
     )

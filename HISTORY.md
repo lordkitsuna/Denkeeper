@@ -3326,3 +3326,11 @@ D180. The findings D179 left, fixed one commit each.
 
 - `docs/feature-research.md`: upstream users' requests with links and votes, and the D183 pass's gaps; D184 records the owner's order and choices.
 
+
+## 2026-12-23: The UX pass's gaps
+
+- `music_pages::album`: each track's state and the album's files (`AlbumFileRow`), Manual Import on the artist's folder (also on the artist page); `delete_track_file` (`POST /music/album/{mbid}/file/{file_id}/delete`).
+- `interactive_search_page::show_album` and `grab_album` (`/music/album/{mbid}/search`, GET and `/grab`); `an_artist_is_looked_up_and_added_through_the_music_pages` checks the search page, the files and a delete.
+- `movie_pages::index`: `sort`, `dir`, `filter` and `select` (`MOVIE_SORTS`, `MOVIE_FILTERS`); `movie_select_pages` (`POST /movies/select` and `/movies/select/apply`, `movie_select.html`); `a_movie_is_added_viewed_edited_and_deleted_through_the_pages` checks the filter, sorting, a search and an edit.
+- `denkeeper.css`: failed posters as a plain panel.
+- `series_select_pages::reopen` and `movie_select_pages::reopen` answer a GET of the select pages with the list in select mode; `select_mode_edits_tags_monitors_renames_and_deletes` checks it.

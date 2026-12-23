@@ -60,6 +60,8 @@ pub(crate) struct MovieSummary {
     #[serde(default)]
     has_file: bool,
     #[serde(default)]
+    added: String,
+    #[serde(default)]
     size_on_disk: i64,
     #[serde(default)]
     remote_poster: Option<String>,
@@ -149,9 +151,54 @@ struct MovieIndexPage {
     frame: PageFrame,
     total: usize,
     rows: Vec<MovieRowView>,
+    headers: Vec<SortHeader>,
+    sorts: Vec<MenuLink>,
+    filters: Vec<MenuLink>,
+    filter_label: &'static str,
+    select: bool,
+    select_all: bool,
+    select_toggle: String,
+    select_all_href: String,
+    notice: Option<&'static str>,
 }
 
+/// A column heading; an empty `href` isn't sortable.
+struct SortHeader {
+    label: &'static str,
+    class: &'static str,
+    href: String,
+    arrow: &'static str,
+}
+
+struct MenuLink {
+    label: &'static str,
+    href: String,
+    active: bool,
+}
+
+/// The Movies list's sort keys: (key, column label, menu label).
+const MOVIE_SORTS: [(&str, &str, &str); 7] = [
+    ("title", "Movie Title", "Title"),
+    ("year", "Year", "Year"),
+    ("studio", "Studio", "Studio"),
+    ("profile", "Quality Profile", "Quality Profile"),
+    ("size", "Size", "Size on Disk"),
+    ("status", "Status", "Status"),
+    ("added", "", "Date Added"),
+];
+
+/// Radarr's index filters: (key, label).
+const MOVIE_FILTERS: [(&str, &str); 6] = [
+    ("all", "All"),
+    ("monitored", "Monitored Only"),
+    ("unmonitored", "Unmonitored"),
+    ("missing", "Missing"),
+    ("downloaded", "Downloaded"),
+    ("unavailable", "Not Available"),
+];
+
 struct MovieRowView {
+    id: i32,
     title: String,
     slug: String,
     search_text: String,
@@ -167,12 +214,107 @@ struct MovieRowView {
     size: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Clone, Deserialize)]
 pub struct IndexQuery {
     q: Option<String>,
+    sort: Option<String>,
+    dir: Option<String>,
+    filter: Option<String>,
+    select: Option<String>,
+    all: Option<String>,
+    notice: Option<String>,
 }
 
-/// `GET /movies`, by sort title; `?q=` keeps titles containing it.
+impl IndexQuery {
+    fn sort_key(&self) -> &'static str {
+        let asked = self.sort.as_deref().unwrap_or("title");
+        MOVIE_SORTS
+            .iter()
+            .find(|(key, _, _)| *key == asked)
+            .map_or("title", |(key, _, _)| key)
+    }
+
+    fn descending(&self) -> bool {
+        self.dir.as_deref() == Some("desc")
+    }
+
+    fn filter_key(&self) -> &'static str {
+        let asked = self.filter.as_deref().unwrap_or("all");
+        MOVIE_FILTERS
+            .iter()
+            .find(|(key, _)| *key == asked)
+            .map_or("all", |(key, _)| key)
+    }
+
+    fn selecting(&self) -> bool {
+        self.select.as_deref() == Some("1")
+    }
+
+    /// `/movies` with this query's choices and the given changes.
+    fn href(&self, base: &str, sort: &str, descending: bool, filter: &str, select: bool) -> String {
+        let mut pairs: Vec<(&str, String)> = Vec::new();
+        if let Some(q) = self.q.as_deref().filter(|q| !q.trim().is_empty()) {
+            pairs.push(("q", q.to_owned()));
+        }
+        if sort != "title" {
+            pairs.push(("sort", sort.to_owned()));
+        }
+        if descending {
+            pairs.push(("dir", "desc".to_owned()));
+        }
+        if filter != "all" {
+            pairs.push(("filter", filter.to_owned()));
+        }
+        if select {
+            pairs.push(("select", "1".to_owned()));
+        }
+        let query: String = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(pairs)
+            .finish();
+        if query.is_empty() {
+            format!("{base}/movies")
+        } else {
+            format!("{base}/movies?{query}")
+        }
+    }
+}
+
+/// Whether a movie passes the list's filter.
+fn passes(movie: &MovieSummary, filter: &str) -> bool {
+    match filter {
+        "monitored" => movie.monitored,
+        "unmonitored" => !movie.monitored,
+        "missing" => movie.monitored && movie.is_available && !movie.has_file,
+        "downloaded" => movie.has_file,
+        "unavailable" => !movie.is_available,
+        _ => true,
+    }
+}
+
+/// The order the Status column sorts in: downloaded, missing, not
+/// available, unmonitored.
+fn status_rank(movie: &MovieSummary) -> u8 {
+    match file_state(movie).1 {
+        "downloaded" => 0,
+        "missing" => 1,
+        "unaired" => 2,
+        _ => 3,
+    }
+}
+
+fn index_notice(key: Option<&str>) -> Option<&'static str> {
+    match key? {
+        "edited" => Some("Movies saved."),
+        "tagged" => Some("Tags saved."),
+        "deleted" => Some("Movies deleted."),
+        "searching" => Some("Search queued."),
+        "noneSelected" => Some("No movies were selected."),
+        _ => None,
+    }
+}
+
+/// `GET /movies`: sorted (`sort`, `dir`), filtered (`filter`, and `q`
+/// for titles containing it), with select mode (`select=1`).
 pub async fn index(
     State(ui): State<UiState>,
     Extension(viewer): Extension<Viewer>,
@@ -186,17 +328,82 @@ pub async fn index(
         Ok(profiles) => profiles,
         Err(error) => return page_frame::server_error(&error),
     };
-    let search = query.q.unwrap_or_default().trim().to_owned();
+    let search = query.q.clone().unwrap_or_default().trim().to_owned();
     let needle = search.to_lowercase();
     let total = movies.len();
+    let (sort, descending, filter) = (query.sort_key(), query.descending(), query.filter_key());
     let mut movies: Vec<MovieSummary> = movies
         .into_iter()
         .filter(|movie| needle.is_empty() || movie.title.to_lowercase().contains(&needle))
+        .filter(|movie| passes(movie, filter))
         .collect();
-    movies.sort_by(|a, b| a.sort_title.cmp(&b.sort_title));
+    movies.sort_by(|a, b| {
+        let order = match sort {
+            "year" => a.year.cmp(&b.year),
+            "studio" => a.studio.cmp(&b.studio),
+            "profile" => profile_name(&profiles, a.quality_profile_id)
+                .cmp(&profile_name(&profiles, b.quality_profile_id)),
+            "size" => a.size_on_disk.cmp(&b.size_on_disk),
+            "status" => status_rank(a).cmp(&status_rank(b)),
+            "added" => a.added.cmp(&b.added),
+            _ => std::cmp::Ordering::Equal,
+        };
+        let order = if descending { order.reverse() } else { order };
+        order.then_with(|| a.sort_title.cmp(&b.sort_title))
+    });
+    let base = ui.url_base.to_string();
+    let select = query.selecting();
+    let headers = [
+        ("title", ""),
+        ("year", "numeric"),
+        ("studio", "hide-small"),
+        ("profile", "hide-small"),
+        ("size", "numeric hide-small"),
+        ("status", ""),
+    ]
+    .into_iter()
+    .map(|(key, class)| {
+        let label = MOVIE_SORTS
+            .iter()
+            .find(|(sort_key, _, _)| *sort_key == key)
+            .map_or("", |(_, label, _)| label);
+        let current = key == sort;
+        SortHeader {
+            label,
+            class,
+            href: query.href(&base, key, current && !descending, filter, select),
+            arrow: match (current, descending) {
+                (false, _) => "",
+                (true, false) => "\u{25b2}",
+                (true, true) => "\u{25bc}",
+            },
+        }
+    })
+    .collect();
+    let sorts = MOVIE_SORTS
+        .iter()
+        .map(|(key, _, label)| MenuLink {
+            label,
+            href: query.href(&base, key, *key == sort && !descending, filter, select),
+            active: *key == sort,
+        })
+        .collect();
+    let filters = MOVIE_FILTERS
+        .iter()
+        .map(|(key, label)| MenuLink {
+            label,
+            href: query.href(&base, sort, descending, key, select),
+            active: *key == filter,
+        })
+        .collect();
+    let filter_label = MOVIE_FILTERS
+        .iter()
+        .find(|(key, _)| *key == filter)
+        .map_or("All", |(_, label)| label);
     let rows = movies
         .iter()
         .map(|movie| MovieRowView {
+            id: movie.id,
             title: movie.title.clone(),
             slug: movie.title_slug.clone(),
             search_text: movie.title.to_lowercase(),
@@ -224,7 +431,24 @@ pub async fn index(
         .collect();
     let mut frame = PageFrame::new(&ui, &viewer, "Movies", "/movies");
     frame.search = search;
-    page_frame::render(&MovieIndexPage { frame, total, rows }, StatusCode::OK)
+    let page = MovieIndexPage {
+        frame,
+        total,
+        rows,
+        headers,
+        sorts,
+        filters,
+        filter_label,
+        select,
+        select_all: select && query.all.as_deref() == Some("1"),
+        select_toggle: query.href(&base, sort, descending, filter, !select),
+        select_all_href: format!(
+            "{}&all=1",
+            query.href(&base, sort, descending, filter, true)
+        ),
+        notice: index_notice(query.notice.as_deref()),
+    };
+    page_frame::render(&page, StatusCode::OK)
 }
 
 // ---- Details ----

@@ -196,6 +196,99 @@ fn movie_release_row(item: &Value) -> ReleaseRow {
     }
 }
 
+/// `GET /music/album/{mbid}/search`: searches the album's indexers
+/// (`GET /api/v1/release?albumId=`) and lists what they found with
+/// Lidarr's decisions, whose resource has Radarr's flat shape.
+pub async fn show_album(
+    State(ui): State<UiState>,
+    Extension(viewer): Extension<Viewer>,
+    Path(mbid): Path<String>,
+) -> Response {
+    let here = format!("/music/album/{mbid}/search");
+    let album = match crate::ui::music_pages::album_by_mbid(&ui, &mbid).await {
+        Ok(Some(album)) => album,
+        Ok(None) => return other_pages::not_found_page(&ui, &viewer, &here),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let id = album["id"].as_i64().unwrap_or_default();
+    let (rows, error) = match ui
+        .api()
+        .get::<Vec<Value>>(&format!("/api/v1/release?albumId={id}"))
+        .await
+    {
+        Ok(found) => (found.iter().map(movie_release_row).collect(), None),
+        Err(error) => (Vec::new(), Some(error.summary())),
+    };
+    let no_indexers = rows.is_empty() && !has_search_indexer(&ui, "/api/v1/indexer").await;
+    let title = album["title"].as_str().unwrap_or_default();
+    let artist = album["artist"]["artistName"].as_str().unwrap_or_default();
+    let page = SearchPage {
+        frame: PageFrame::new(
+            &ui,
+            &viewer,
+            &format!("Interactive Search: {title}"),
+            "/music",
+        ),
+        back: format!("{}/music/album/{mbid}", ui.url_base),
+        back_label: "Back to Album",
+        grab: Some(format!("{}{here}/grab", ui.url_base)),
+        subject: if artist.is_empty() {
+            title.to_owned()
+        } else {
+            format!("{artist} \u{2013} {title}")
+        },
+        episode: None,
+        season: None,
+        rows,
+        error,
+        no_indexers,
+    };
+    page_frame::render(&page, StatusCode::OK)
+}
+
+/// `POST /music/album/{mbid}/search/grab`: grabs a release of the last
+/// album search (`guid`, `indexerId`) for the album, then back to it.
+pub async fn grab_album(
+    State(ui): State<UiState>,
+    Extension(client): Extension<ClientInfo>,
+    Path(mbid): Path<String>,
+    body: Bytes,
+) -> Response {
+    let album = match crate::ui::music_pages::album_by_mbid(&ui, &mbid).await {
+        Ok(Some(album)) => album,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => return page_frame::server_error(&error),
+    };
+    let posted = posted(&body);
+    let request = json!({
+        "guid": field(&posted, "guid").unwrap_or_default(),
+        "indexerId": number(&posted, "indexerId"),
+        "albumId": album["id"],
+    });
+    match ui
+        .api()
+        .send(
+            Method::POST,
+            "/api/v1/release",
+            Some(&request),
+            Some(&client),
+        )
+        .await
+    {
+        Ok(_) => Redirect::to(&format!(
+            "{}/music/album/{mbid}?notice=grabbed",
+            ui.url_base
+        ))
+        .into_response(),
+        Err(ApiCallError::NotFound) => (
+            StatusCode::BAD_REQUEST,
+            "Couldn't find requested release in cache, try searching again",
+        )
+            .into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, error.summary()).into_response(),
+    }
+}
+
 /// `GET /movies/{slug}/search`: searches the movie's indexers and lists
 /// what they found with Radarr's decisions.
 pub async fn show_movie(

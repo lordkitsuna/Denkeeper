@@ -6018,3 +6018,30 @@ The owner's choices for the two large ones:
   Rust, then tagged and named like any import; a single file that
   players and media servers can't split isn't kept as the track files.
 
+
+## D185. The UX pass's gaps closed (2026-12-23)
+
+The gaps D183 left, built first in D184's order:
+
+- **The album page** lists each track's state (its file's quality, or
+  Missing) and the album's track files with a delete per file
+  (`DELETE /api/v1/trackfile/{id}`, refused when the file is another
+  album's; the API's guard against an empty root folder still applies).
+  Interactive Search reads `GET /api/v1/release?albumId=` on the same
+  page the series and movies use, Lidarr's release resource having
+  Radarr's flat shape. Manual Import opens on the artist's folder from
+  the album and artist pages.
+- **The Movies list** sorts by its columns and Radarr's other keys (date
+  added), filters by Radarr's index filters (monitored, unmonitored,
+  missing, downloaded, not available), and has select mode as the
+  series index does: Edit, Set Tags and Delete go through Radarr's
+  `/api/v3/movie/editor`; Search queues `MoviesSearch` at once, since
+  it has no options. The movies' custom filters stay for the OR step
+  (D184), which reworks the filter builder for both lists.
+- **Posters that fail to load** show a plain panel instead of the
+  browser's broken-image icon. The CSP forbids inline `onerror`, and a
+  server-side check would cost a disk read per poster on every list, so
+  the stylesheet draws an image's `::after`, which browsers render only
+  for an image that failed.
+- **Reloading a select-mode page**, which was reached by a POST, now
+  redirects to the list in select mode rather than answering 405.

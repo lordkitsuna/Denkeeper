@@ -301,9 +301,9 @@ cargo sqlx prepare --workspace -- --all-targets --all-features
     `music_organize_page.rs` (the artist's Preview Rename and Preview
     Retag; D177),
     `music_profile_pages.rs` (Settings > Music's metadata profiles;
-    D177), `movie_pages.rs` (Movies: index, details, add, edit,
+    D177), `movie_pages.rs` (Movies: index with sorting and filters, details, add, edit,
     delete, Settings > Movies; D102; the movie's file and commands,
-    D152), `movie_import_page.rs` (Movies > Manual Import; D152),
+    D152), `movie_select_pages.rs` (the Movies list's select mode; D185), `movie_import_page.rs` (Movies > Manual Import; D152),
     `movie_naming_page.rs` (Settings > Movies > Naming; D152),
     `music_naming_page.rs` (Settings > Music > Naming; D177),
     `music_import_page.rs` (Music > Manual Import; D177),

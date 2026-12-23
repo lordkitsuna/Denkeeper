@@ -4,6 +4,8 @@
   <form action="{{ here }}/search" method="post">
     <button class="tool-button" type="submit">Search</button>
   </form>
+  <a class="tool-button" href="{{ here }}/search">Interactive Search</a>
+  <a class="tool-button" href="{{ import_link }}">Manual Import</a>
   <span class="toolbar-gap"></span>
   <a class="tool-button" href="{{ artist_link }}">{{ artist_name }}</a>
 </div>
@@ -52,15 +54,39 @@
     <h2>{{ medium.heading }}</h2>
     <div class="table-scroll">
     <table class="list">
-      <thead><tr><th class="numeric narrow">#</th><th>Title</th><th class="numeric">Duration</th></tr></thead>
+      <thead><tr><th class="numeric narrow">#</th><th>Title</th><th class="numeric">Duration</th><th>Status</th></tr></thead>
       <tbody>
         {% for track in medium.tracks %}
-        <tr><td class="numeric narrow">{{ track.number }}</td><td>{{ track.title }}</td><td class="numeric">{{ track.duration }}</td></tr>
+        <tr><td class="numeric narrow">{{ track.number }}</td><td>{{ track.title }}</td><td class="numeric">{{ track.duration }}</td><td>{% if track.quality.is_empty() %}<span class="episode-state missing">Missing</span>{% else %}<span class="episode-state downloaded">{{ track.quality }}</span>{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>
     </div>
   </section>
   {% endfor %}
+  {% if !files.is_empty() %}
+  <section class="settings-section">
+    <h2>Files <span class="count">{{ files.len() }}</span></h2>
+    <div class="table-scroll">
+    <table class="list">
+      <thead><tr><th>Path</th><th>Quality</th><th class="numeric">Size</th><th></th></tr></thead>
+      <tbody>
+        {% for file in files %}
+        <tr>
+          <td class="event-message">{{ file.path }}</td>
+          <td><span class="badge muted">{{ file.quality }}</span></td>
+          <td class="numeric">{{ file.size }}</td>
+          <td class="narrow">
+            <form action="{{ here }}/file/{{ file.id }}/delete" method="post">
+              <button class="icon-button" type="submit" title="Delete file" aria-label="Delete {{ file.path }}">&#10005;</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}

@@ -175,6 +175,12 @@ pub async fn choose(
     options_page(&ui, &viewer, action, &ids, Vec::new()).await
 }
 
+/// `GET` of the select pages, as a reload after an action asks: back to
+/// the list in select mode rather than a 405.
+pub async fn reopen(State(ui): State<UiState>) -> Response {
+    Redirect::to(&format!("{}/series?select=1", ui.url_base)).into_response()
+}
+
 /// A select's value unless it is "no change" (empty).
 fn changed<'a>(posted: &'a [(String, String)], name: &str) -> Option<&'a str> {
     field(posted, name).filter(|value| !value.is_empty())

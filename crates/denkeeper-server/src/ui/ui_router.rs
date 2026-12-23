@@ -31,6 +31,7 @@ use crate::ui::movie_import_page;
 use crate::ui::movie_list_pages;
 use crate::ui::movie_naming_page;
 use crate::ui::movie_pages;
+use crate::ui::movie_select_pages;
 use crate::ui::movie_wanted_pages;
 use crate::ui::music_import_page;
 use crate::ui::music_list_pages;
@@ -119,10 +120,21 @@ pub fn router(ui: UiState) -> Router {
             "/series/columns",
             routing::post(series_index_page::set_columns),
         )
-        .route("/series/select", routing::post(series_select_pages::choose))
+        .route(
+            "/series/select",
+            routing::get(series_select_pages::reopen).post(series_select_pages::choose),
+        )
+        .route(
+            "/movies/select",
+            routing::get(movie_select_pages::reopen).post(movie_select_pages::choose),
+        )
+        .route(
+            "/movies/select/apply",
+            routing::get(movie_select_pages::reopen).post(movie_select_pages::apply),
+        )
         .route(
             "/series/select/apply",
-            routing::post(series_select_pages::apply),
+            routing::get(series_select_pages::reopen).post(series_select_pages::apply),
         )
         .route("/series/filters", routing::get(series_filter_pages::list))
         .route(
@@ -167,7 +179,15 @@ pub fn router(ui: UiState) -> Router {
         )
         .route(
             "/music/album/{mbid}/search",
-            routing::post(music_pages::search_album),
+            routing::get(interactive_search_page::show_album).post(music_pages::search_album),
+        )
+        .route(
+            "/music/album/{mbid}/search/grab",
+            routing::post(interactive_search_page::grab_album),
+        )
+        .route(
+            "/music/album/{mbid}/file/{file_id}/delete",
+            routing::post(music_pages::delete_track_file),
         )
         .route("/music/{mbid}", routing::get(music_pages::details))
         .route("/music/{mbid}/monitor", routing::post(music_pages::monitor))

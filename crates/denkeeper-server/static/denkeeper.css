@@ -425,6 +425,11 @@ form.inline { display: inline; }
 /* Series details */
 .series-header { display: flex; gap: 24px; margin-bottom: 24px; }
 .series-header .poster { border-radius: var(--radius); object-fit: cover; background: var(--paperWarm); box-shadow: var(--shadow-card); }
+/* A cover that can't be loaded (none kept yet, and the remote one out of
+   reach) shows a plain panel, not the browser's broken-image icon: an
+   image's ::after is drawn only when the image fails. */
+img.poster, .poster-frame img, .overview-poster img { position: relative; }
+img.poster::after, .poster-frame img::after, .overview-poster img::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--bg-sunken); }
 .series-info { flex: 1; min-width: 0; }
 .series-title-line { display: flex; align-items: center; gap: 12px; }
 .series-title-line form { margin: 0; }

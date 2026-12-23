@@ -3,10 +3,27 @@
 <div class="toolbar">
   <h1>Movies</h1>
   <span class="count">{{ rows.len() }}</span>
+  <a class="tool-button{% if select %} filtered{% endif %}" href="{{ select_toggle }}">{% if select %}Stop Selecting{% else %}Select Movies{% endif %}</a>
+  {% if select %}<a class="tool-button" href="{{ select_all_href }}">Select All</a>{% endif %}
   <span class="toolbar-gap"></span>
+  <details class="row-menu">
+    <summary class="tool-button">Sort</summary>
+    <div class="popover menu-list">
+      {% for item in sorts %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
+    </div>
+  </details>
+  <details class="row-menu">
+    <summary class="tool-button{% if filter_label != "All" %} filtered{% endif %}">Filter: {{ filter_label }}</summary>
+    <div class="popover menu-list">
+      {% for item in filters %}<a href="{{ item.href }}"{% if item.active %} class="active" aria-current="true"{% endif %}>{{ item.label }}</a>{% endfor %}
+    </div>
+  </details>
   <a class="tool-button" href="{{ frame.base }}/movies/add">Add New</a>
 </div>
 <div class="content">
+  {% if let Some(notice) = notice %}
+  <div class="alert info" role="status">{{ notice }}</div>
+  {% endif %}
   {% if total == 0 %}
   <div class="empty">
     <h2>No movies yet</h2>
@@ -14,23 +31,22 @@
   </div>
   {% else %}
   {% if rows.is_empty() %}
-  <div class="empty"><p>No movies match &ldquo;{{ frame.search }}&rdquo;.</p></div>
+  <div class="empty"><p>{% if frame.search.is_empty() %}No movies match the filter.{% else %}No movies match &ldquo;{{ frame.search }}&rdquo;.{% endif %}</p></div>
   {% endif %}
   <div class="table-scroll">
   <table class="list" id="movie-table">
     <thead>
       <tr>
-        <th>Movie Title</th>
-        <th class="numeric">Year</th>
-        <th class="hide-small">Studio</th>
-        <th class="hide-small">Quality Profile</th>
-        <th class="numeric hide-small">Size</th>
-        <th>Status</th>
+        {% if select %}<th class="narrow"></th>{% endif %}
+        {% for column in headers %}
+        <th{% if !column.class.is_empty() %} class="{{ column.class }}"{% endif %}><a class="sort-link" href="{{ column.href }}">{{ column.label }}{% if !column.arrow.is_empty() %} <span aria-hidden="true">{{ column.arrow }}</span>{% endif %}</a></th>
+        {% endfor %}
       </tr>
     </thead>
     <tbody>
       {% for row in rows %}
       <tr data-title="{{ row.search_text }}"{% if !row.monitored %} class="unmonitored"{% endif %}>
+        {% if select %}<td class="narrow"><input class="select-box" type="checkbox" name="ids" value="{{ row.id }}" form="movie-select" aria-label="Select {{ row.title }}"{% if select_all %} checked{% endif %}></td>{% endif %}
         <td class="title"><span class="status-dot status-{{ row.status_class }}" title="{{ row.status }}"></span><a href="{{ frame.base }}/movies/{{ row.slug }}">{{ row.title }}</a></td>
         <td class="numeric">{{ row.year }}</td>
         <td class="hide-small">{{ row.studio }}</td>
@@ -42,6 +58,15 @@
     </tbody>
   </table>
   </div>
+  {% if select %}
+  <form id="movie-select" class="select-footer" action="{{ frame.base }}/movies/select" method="post">
+    <span class="muted">Check movies, then:</span>
+    <button class="button" type="submit" name="action" value="edit">Edit</button>
+    <button class="button" type="submit" name="action" value="search">Search</button>
+    <button class="button" type="submit" name="action" value="tags">Set Tags</button>
+    <button class="button danger" type="submit" name="action" value="delete">Delete</button>
+  </form>
+  {% endif %}
   {% endif %}
 </div>
 {% endblock %}
