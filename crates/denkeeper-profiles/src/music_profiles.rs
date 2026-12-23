@@ -52,7 +52,7 @@ const fn def(
 
 type Q = MusicQuality;
 
-const DEFAULTS: [MusicDefinition; 38] = [
+const DEFAULTS: [MusicDefinition; 39] = [
     def(Q::UNKNOWN, 1, None, 1, Some(350.0), 195.0),
     def(
         Q::MP3_008,
@@ -294,6 +294,8 @@ const DEFAULTS: [MusicDefinition; 38] = [
     def(Q::FLAC_24, 23, Some("Lossless"), 7, None, 895.0),
     def(Q::ALAC_24, 23, Some("Lossless"), 7, None, 895.0),
     def(Q::WAV, 24, None, 8, None, 895.0),
+    // Denkeeper's own (D191): above WAV, alone, in no default profile.
+    def(Q::DSD, 25, None, 9, None, 895.0),
 ];
 
 /// Lidarr's default definitions, in its order.
@@ -657,7 +659,7 @@ mod tests {
     fn every_quality_has_one_definition() {
         let mut ids: Vec<i32> = DEFAULTS.iter().map(|d| d.quality.id).collect();
         ids.sort_unstable();
-        assert_eq!(ids, (0..=37).collect::<Vec<_>>());
+        assert_eq!(ids, (0..=38).collect::<Vec<_>>());
     }
 
     #[test]
@@ -690,8 +692,8 @@ mod tests {
         let names: Vec<&str> = profiles.iter().map(|profile| profile.name).collect();
         assert_eq!(names, ["Any", "Lossless", "Standard"]);
         let any = &profiles[0];
-        // Unknown, five groups, Lossless's group, WAV.
-        assert_eq!(any.items.len(), 8);
+        // Unknown, five groups, Lossless's group, WAV, DSD (D191).
+        assert_eq!(any.items.len(), 9);
         assert_eq!(any.cutoff, 0, "Unknown stands alone");
         let lossless = &any.items[6];
         assert_eq!(
@@ -711,6 +713,13 @@ mod tests {
             "APE and WavPack too"
         );
         assert!(!any.items[7].allowed, "WAV isn't in Any");
+        assert_eq!(any.items[8].quality, Some(38));
+        assert!(
+            profiles
+                .iter()
+                .all(|profile| profile.items[8].quality == Some(38) && !profile.items[8].allowed),
+            "DSD is in no default profile"
+        );
         assert_eq!(profiles[1].cutoff, 1005);
         let standard = &profiles[2];
         assert_eq!(standard.cutoff, 1002, "MP3-192 is in the low lossy group");

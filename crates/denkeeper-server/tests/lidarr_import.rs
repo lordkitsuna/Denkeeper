@@ -73,11 +73,11 @@ async fn lidarrs_settings_come_over_into_the_music_library(pool: PgPool) {
         .iter()
         .map(|item| item.items.len().max(1))
         .sum::<usize>();
-    assert_eq!(listed, 38, "every quality listed, those it lacked added");
+    assert_eq!(listed, 39, "every quality listed, those it lacked added");
     assert!(
         report
             .text()
-            .contains("Music quality profile Lossless: 34 qualities it didn't list added")
+            .contains("Music quality profile Lossless: 35 qualities it didn't list added")
     );
 
     let metadata = music::music_metadata_profiles(&pool).await.unwrap();

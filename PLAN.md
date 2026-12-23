@@ -1352,4 +1352,5 @@ In the owner's order, each its own commit:
   - 21d10: an artist's aliases in indexer searches.
   - 21d11: an artist's albums monitored by release type.
   - 21d12: a MusicBrainz link pasted into Add New.
+  - 21d13: the DSD music quality.
 - 21e: single-file albums with a cue sheet, split into per-track FLAC.

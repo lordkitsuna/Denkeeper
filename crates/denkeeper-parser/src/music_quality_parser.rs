@@ -53,7 +53,7 @@ pattern!(
 );
 pattern!(
     CODEC,
-    r"\b(?:(?<MP1>MPEG Version \d(.5)? Audio, Layer 1|MP1)|(?<MP2>MPEG Version \d(.5)? Audio, Layer 2|MP2)|(?<MP3VBR>MP3.*VBR|MPEG Version \d(.5)? Audio, Layer 3 vbr)|(?<MP3CBR>MP3|MPEG Version \d(.5)? Audio, Layer 3)|(?<FLAC>(web)?flac(?:24(?:[-._ ]?bit)?)?|TR24)|(?<WAVPACK>wavpack|wv)|(?<ALAC>alac)|(?<WMA>WMA\d?)|(?<WAV>WAV|PCM)|(?<AAC>M4A|M4P|M4B|AAC|mp4a|MPEG-4 Audio(?!.*alac))|(?<OGG>OGG|OGA|Vorbis))\b|(?<APE>monkey's audio|[\[|\(].*\bape\b.*[\]|\)])|(?<OPUS>Opus Version \d(.5)? Audio|[\[|\(].*\bopus\b.*[\]|\)])",
+    r"\b(?:(?<MP1>MPEG Version \d(.5)? Audio, Layer 1|MP1)|(?<MP2>MPEG Version \d(.5)? Audio, Layer 2|MP2)|(?<MP3VBR>MP3.*VBR|MPEG Version \d(.5)? Audio, Layer 3 vbr)|(?<MP3CBR>MP3|MPEG Version \d(.5)? Audio, Layer 3)|(?<FLAC>(web)?flac(?:24(?:[-._ ]?bit)?)?|TR24)|(?<WAVPACK>wavpack|wv)|(?<DSD>DSD(?:64|128|256|512)?|DSF|DFF)|(?<ALAC>alac)|(?<WMA>WMA\d?)|(?<WAV>WAV|PCM)|(?<AAC>M4A|M4P|M4B|AAC|mp4a|MPEG-4 Audio(?!.*alac))|(?<OGG>OGG|OGA|Vorbis))\b|(?<APE>monkey's audio|[\[|\(].*\bape\b.*[\]|\)])|(?<OPUS>Opus Version \d(.5)? Audio|[\[|\(].*\bopus\b.*[\]|\)])",
     IGNORE_CASE
 );
 pattern!(WEB, r"\b(?<web>WEB)(?:\b|$|[ .])", IGNORE_CASE);
@@ -69,6 +69,8 @@ pub enum Codec {
     Alac,
     Ape,
     WavPack,
+    /// Direct Stream Digital (D191): not one of upstream's codecs.
+    Dsd,
     Wma,
     Aac,
     Ogg,
@@ -169,6 +171,7 @@ pub fn parse_music_quality(
         Codec::Alac if sample_24 => Q::ALAC_24,
         Codec::Alac => Q::ALAC,
         Codec::WavPack => Q::WAVPACK,
+        Codec::Dsd => Q::DSD,
         Codec::Ape => Q::APE,
         Codec::Wma => Q::WMA,
         Codec::Wav => Q::WAV,
@@ -228,6 +231,7 @@ pub fn parse_codec(name: &str) -> Codec {
         ("MP3VBR", Codec::Mp3Vbr),
         ("MP3CBR", Codec::Mp3Cbr),
         ("WAVPACK", Codec::WavPack),
+        ("DSD", Codec::Dsd),
         ("APE", Codec::Ape),
     ]
     .into_iter()
@@ -287,6 +291,7 @@ fn find_quality(codec: Codec, bitrate: i32, sample_size: i32) -> MusicQuality {
         Codec::Alac if sample_size == 24 => Q::ALAC_24,
         Codec::Alac => Q::ALAC,
         Codec::WavPack => Q::WAVPACK,
+        Codec::Dsd => Q::DSD,
         Codec::Ape => Q::APE,
         Codec::Wma => Q::WMA,
         Codec::Wav => Q::WAV,
@@ -346,8 +351,9 @@ fn quality_modifiers(name: &str, normalized: &str) -> MusicQualityModel {
 }
 
 /// Lidarr's `MediaFileExtensions`: the audio extensions it imports, and
-/// the quality the few lossless and Windows ones give on their own.
-const EXTENSIONS: [(&str, MusicQuality); 16] = [
+/// the quality the few lossless and Windows ones give on their own; DSD's
+/// two are Denkeeper's (D191).
+const EXTENSIONS: [(&str, MusicQuality); 18] = [
     (".mp2", MusicQuality::UNKNOWN),
     (".mp3", MusicQuality::UNKNOWN),
     (".m4a", MusicQuality::UNKNOWN),
@@ -361,6 +367,8 @@ const EXTENSIONS: [(&str, MusicQuality); 16] = [
     (".wv", MusicQuality::WAVPACK),
     (".flac", MusicQuality::FLAC),
     (".ape", MusicQuality::APE),
+    (".dsf", MusicQuality::DSD),
+    (".dff", MusicQuality::DSD),
     (".aif", MusicQuality::UNKNOWN),
     (".aiff", MusicQuality::UNKNOWN),
     (".aifc", MusicQuality::UNKNOWN),

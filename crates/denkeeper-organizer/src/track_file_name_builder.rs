@@ -184,6 +184,7 @@ pub fn audio_codec_name(format: &str) -> &'static str {
         Codec::Opus => "OPUS",
         Codec::Wav => "PCM",
         Codec::WavPack => "WavPack",
+        Codec::Dsd => "DSD",
         Codec::Wma => "WMA",
         Codec::Unknown => "Unknown",
     }

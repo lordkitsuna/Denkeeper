@@ -482,8 +482,9 @@ async fn status_says_lidarr_and_the_profiles_are_lidarrs(pool: PgPool) {
         &definitions.body,
     );
     let list = definitions.body.as_array().unwrap();
-    assert_eq!(list.len(), 38);
+    assert_eq!(list.len(), 39, "Lidarr's 38 and DSD (D191)");
     assert_eq!(list[0]["quality"]["name"], "Unknown");
+    assert_eq!(list[38]["quality"], json!({"id": 38, "name": "DSD"}));
     let first = list[1]["id"].as_i64().unwrap();
     let one = send(
         &app,

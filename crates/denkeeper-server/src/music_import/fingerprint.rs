@@ -104,7 +104,7 @@ pub enum FingerprintError {
     #[error("couldn't open the file: {0}")]
     Open(#[from] std::io::Error),
     /// No decoder or container for it here (Opus, APE, WavPack,
-    /// Musepack, WMA) or a broken file.
+    /// Musepack, WMA, DSD) or a broken file.
     #[error("couldn't decode the audio: {0}")]
     Decode(String),
     #[error("the file has no audio")]

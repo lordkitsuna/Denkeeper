@@ -1,6 +1,7 @@
 //! Music qualities as upstream Lidarr defines them
 //! (`NzbDrone.Core/Qualities/Quality.cs`; D177). Their ids are Lidarr's
-//! own and part of API v1 and stored data, so they are copied exactly.
+//! own and part of API v1 and stored data, so they are copied exactly;
+//! DSD (38) is Denkeeper's own, after Lidarr's last id (D191).
 //! Ported from Lidarr (GPLv3, Copyright Team Lidarr).
 
 use serde::Serialize;
@@ -55,9 +56,12 @@ impl MusicQuality {
     pub const APE: Self = quality(35, "APE");
     pub const WAVPACK: Self = quality(36, "WavPack");
     pub const ALAC_24: Self = quality(37, "ALAC 24bit");
+    /// Direct Stream Digital (`.dsf`, `.dff`): not Lidarr's (#4655), added
+    /// after its ids (D191).
+    pub const DSD: Self = quality(38, "DSD");
 
     /// Upstream's `Quality.All`, in its order (by weight, not by id).
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 39] = [
         Self::UNKNOWN,
         Self::MP3_008,
         Self::MP3_016,
@@ -96,6 +100,7 @@ impl MusicQuality {
         Self::FLAC_24,
         Self::ALAC_24,
         Self::WAV,
+        Self::DSD,
     ];
 
     /// Upstream's `FindById`; `None` for an id Lidarr doesn't have.
@@ -113,9 +118,10 @@ mod tests {
     fn ids_are_unique_and_found() {
         let mut ids: Vec<i32> = MusicQuality::ALL.iter().map(|quality| quality.id).collect();
         ids.sort_unstable();
-        assert_eq!(ids, (0..=37).collect::<Vec<_>>());
+        assert_eq!(ids, (0..=38).collect::<Vec<_>>());
         assert_eq!(MusicQuality::find_by_id(21), Some(MusicQuality::FLAC_24));
-        assert_eq!(MusicQuality::find_by_id(38), None);
+        assert_eq!(MusicQuality::find_by_id(38), Some(MusicQuality::DSD));
+        assert_eq!(MusicQuality::find_by_id(39), None);
         assert_eq!(
             serde_json::to_value(MusicQuality::MP3_VBR).unwrap(),
             serde_json::json!({"id": 2, "name": "MP3-VBR-V0"})

@@ -3516,3 +3516,8 @@ D180. The findings D179 left, fixed one commit each.
 
 - `parse_artist_term` reads artist and release group links as ids; Add New's hint says so.
 - Tests: `terms_are_ids_or_text` (links and other pages), the music pages test looks an artist up by its link.
+
+## 2026-12-23: The DSD quality (21d13, D191)
+
+- `MusicQuality::DSD` (38), `Codec::Dsd`, `.dsf` and `.dff`, its definition above WAV; migration 114 (its definition row, an unallowed item in every music profile).
+- Tests: `dsd_is_its_own_quality` (music_quality_parser), the profile and quality id tests, api_v1's definitions list, the Lidarr import's profile fill.

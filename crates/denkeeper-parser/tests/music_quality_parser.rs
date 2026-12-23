@@ -133,3 +133,33 @@ fn own_quality_names() {
 fn no_description_is_no_codec() {
     assert_eq!(parse_codec(""), Codec::Unknown);
 }
+
+/// DSD, Denkeeper's own quality (D191): by release name, by a file's
+/// audio description, by extension.
+#[test]
+fn dsd_is_its_own_quality() {
+    use denkeeper_parser::music_quality_parser::{is_music_extension, music_quality_for_extension};
+    for name in [
+        "Possible Band - First Light (2020) [DSD64]",
+        "Possible Band - First Light (2020) DSD256",
+        "Possible Band - First Light (2020) [DSF]",
+        "Possible Band - First Light (2020) [DSD]",
+    ] {
+        assert_eq!(
+            parse_music_quality(name, None, 0, 0).quality,
+            MusicQuality::DSD,
+            "{name}"
+        );
+    }
+    let file = parse_music_quality("01 One.dsf", Some("DSD Audio"), 5644, 1);
+    assert_eq!(file.quality, MusicQuality::DSD);
+    assert_eq!(parse_codec("DSD Audio"), Codec::Dsd);
+    assert_eq!(music_quality_for_extension(".DSF"), MusicQuality::DSD);
+    assert_eq!(music_quality_for_extension(".dff"), MusicQuality::DSD);
+    assert!(is_music_extension(".dsf") && is_music_extension(".dff"));
+    // A word that only starts alike is no codec.
+    assert_ne!(
+        parse_music_quality("Possible Band - DSDX (2020) [MP3-320]", None, 0, 0).quality,
+        MusicQuality::DSD
+    );
+}

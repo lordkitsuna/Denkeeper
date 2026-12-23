@@ -6413,3 +6413,14 @@ one commit each, recorded here as they land.
   page (a release's, a recording's) finds nothing rather than being
   searched as text: a release would need its release group looked up
   first, which no lookup here does yet.
+- **DSD quality** (21d13; Lidarr #4655). Music quality 38, "DSD", after
+  Lidarr's last id (its ids are copied, so a new one goes past them;
+  Lidarr clients see one more quality in the definitions and profile
+  items). `.dsf` and `.dff` are music files of that quality; a
+  release name with `DSD`, `DSD64` to `DSD512`, `DSF` or `DFF`, and
+  lofty's "DSD Audio" file description, read as it. Its definition
+  stands alone above WAV (weight 25); migration 114 adds it to every
+  quality profile, not allowed, so no profile starts grabbing DSD until
+  the user allows it. AcoustID fingerprints can't be taken (no pure-Rust
+  DSD decoder); identification falls back on tags and names, as for
+  APE and WavPack.
